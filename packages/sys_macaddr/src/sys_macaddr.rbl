@@ -13,6 +13,9 @@ module sys_macaddr
     constant _SM_MAX_ESCAPE_BYTES to 80
     constant _SM_MAX_DECIMAL_TEXT to 48
     constant _SM_MAX_DECIMAL_DIGITS to 38
+    // Bound raw decimal text before the grammar scan so hostile callers cannot
+    // force unbounded character-by-character work through the helper.
+    constant _SM_MAX_DECIMAL_RAW_TEXT to 512
     constant _sm_zero_decimal to decimal.from_text("0")
     constant _sm_255_decimal to decimal.from_text("255")
     // Smallest meaningful nonzero positive fractional threshold. Any nonzero
@@ -25,40 +28,150 @@ module sys_macaddr
     // Structured results may only report codes this package actually raises.
     constant _sm_known_codes to "invalid_type empty_input invalid_length invalid_group mixed_separator invalid_hex invalid_byte out_of_range internal_error"
 
-    to _sm_fail_fallback(message, seed_guard)
-        // Non-returning fallback path used only after assert() has been
-        // compiled out. Every primitive result is re-checked and the whole
-        // sequence loops forever if an engine returns nothing instead of
-        // raising, so this helper can never return normally.
+    to _sm_token_safe_code(code)
+        // Failure codes must be single safe ASCII tokens; unknown or unsafe
+        // codes never reach a framed error message.
+        if not is_text(code) then
+            give back "internal_error"
+        end
+        if length(code) < 1 or length(code) > 64 then
+            give back "internal_error"
+        end
+        set sm_ts_index to 0
+        while sm_ts_index < length(code)
+            set sm_ts_char to text.slice(code, sm_ts_index, 1)
+            set sm_ts_ok to no
+            if text.index_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", sm_ts_char) is not nothing then
+                set sm_ts_ok to yes
+            end
+            if sm_ts_ok is no then
+                give back "internal_error"
+            end
+            set sm_ts_index to sm_ts_index + 1
+        end
+        give back code
+    end
+
+    to _sm_sanitize_line_text(value)
+        // Preserve safe printable ASCII (including spaces used in existing
+        // diagnostics) but escape control and non-ASCII bytes so a direct
+        // failure message cannot inject a new record or split a scalar.
+        if not is_text(value) then
+            give back "<non-text>"
+        end
+        set sm_sl_text to value
+        try
+            if length(sm_sl_text) > _SM_MAX_ESCAPE_CHARS * 4 then
+                set sm_sl_text to text.slice(sm_sl_text, 0, _SM_MAX_ESCAPE_CHARS * 4)
+            end
+        catch sm_sl_slice_problem
+            give back "<unencodable>"
+        end
+        set sm_sl_bytes to nothing
+        try
+            set sm_sl_bytes to bytes.from_text(sm_sl_text)
+        catch sm_sl_text_problem
+            set sm_sl_bytes to nothing
+        end
+        if sm_sl_bytes is nothing then
+            give back "<unencodable>"
+        end
+        set sm_sl_out to []
+        set sm_sl_index to 0
+        while sm_sl_index < length(sm_sl_bytes)
+            set sm_sl_byte to sm_sl_bytes[sm_sl_index]
+            set sm_sl_safe to no
+            if sm_sl_byte >= 32 and sm_sl_byte <= 126 then
+                set sm_sl_safe to yes
+            end
+            if sm_sl_safe is yes then
+                set sm_sl_out to push(sm_sl_out, sm_sl_byte)
+            else
+                set sm_sl_high to math.floor(sm_sl_byte / 16)
+                set sm_sl_low to sm_sl_byte % 16
+                set sm_sl_out to push(sm_sl_out, 92)
+                set sm_sl_out to push(sm_sl_out, 120)
+                if sm_sl_high < 10 then
+                    set sm_sl_out to push(sm_sl_out, 48 + sm_sl_high)
+                else
+                    set sm_sl_out to push(sm_sl_out, 87 + sm_sl_high)
+                end
+                if sm_sl_low < 10 then
+                    set sm_sl_out to push(sm_sl_out, 48 + sm_sl_low)
+                else
+                    set sm_sl_out to push(sm_sl_out, 87 + sm_sl_low)
+                end
+            end
+            set sm_sl_index to sm_sl_index + 1
+        end
+        set sm_sl_result to nothing
+        try
+            set sm_sl_result to bytes.text(sm_sl_out)
+        catch sm_sl_result_problem
+            give back "<unencodable>"
+        end
+        give back sm_sl_result
+    end
+
+    to _sm_fail_fallback_attempts(message, seed_guard, empty_probe)
+        // Bounded fail-closed sequence used only after assert() has been
+        // compiled out. Every primitive is attempted a fixed number of times
+        // with no unbounded loop, so an engine where empty indexing returns
+        // nothing cannot hang the process; later guaranteed-fault primitives
+        // still raise. If every primitive were inert, the helper returns a
+        // non-nothing guard instead of spinning forever.
         set sm_ff_guard to seed_guard
         if sm_ff_guard is nothing then
-            set sm_ff_guard to to_number(message)
+            set sm_ff_guard to empty_probe()
         end
         if sm_ff_guard is nothing then
-            set sm_ff_guard to decimal.from_text(message)
+            set sm_ff_guard to empty_probe()
         end
         if sm_ff_guard is nothing then
-            set sm_ff_guard to [][0]
+            set sm_ff_guard to empty_probe()
         end
-        while yes
+        if sm_ff_guard is nothing then
+            set sm_ff_guard to to_number("redblue-invalid-number-token")
+        end
+        if sm_ff_guard is nothing then
+            set sm_ff_guard to decimal.from_text("redblue-invalid-decimal-token")
+        end
+        if sm_ff_guard is nothing then
+            set sm_ff_guard to math.floor("redblue-invalid-floor-token")
+        end
+        if sm_ff_guard is nothing then
+            set sm_ff_guard to {}.redblue_invalid_member
+        end
+        if sm_ff_guard is nothing then
             assert(no, message)
-            set sm_ff_guard to [][0]
-            if sm_ff_guard is nothing then
-                set sm_ff_guard to to_number(message)
-            end
-            if sm_ff_guard is nothing then
-                set sm_ff_guard to decimal.from_text(message)
-            end
+        end
+        if sm_ff_guard is nothing then
+            set sm_ff_guard to "internal_error-guard"
         end
         give back sm_ff_guard
     end
 
+    to _sm_fail_fallback(message, seed_guard)
+        // Non-returning fallback path used only after assert() has been
+        // compiled out. Bounded attempts re-check every primitive result.
+        set sm_ffr_guard to seed_guard
+        if sm_ffr_guard is nothing then
+            set sm_ffr_guard to to_number("sys_macaddr-invalid-number: " + message)
+        end
+        set sm_ffr_guard to _sm_fail_fallback_attempts(message, sm_ffr_guard, to ()
+            give back [][0]
+        end)
+        give back sm_ffr_guard
+    end
+
     to _sm_fail(code, detail)
-        set sm_fail_message to "sys_macaddr: " + code + ": " + detail
+        set sm_fail_code to _sm_token_safe_code(code)
+        set sm_fail_detail to _sm_sanitize_line_text(detail)
+        set sm_fail_message to "sys_macaddr: " + sm_fail_code + ": " + sm_fail_detail
         // Fail closed with a guaranteed runtime raise: assertions carry the
         // structured message, and indexing an empty list aborts even when a
         // host disables assertion checks. The helper re-checks every fallback
-        // result and never returns normally.
+        // result with a bounded attempt sequence and never loops forever.
         assert(no, sm_fail_message)
         set sm_fail_guard to [][0]
         give back _sm_fail_fallback(sm_fail_message, sm_fail_guard)
@@ -115,12 +228,45 @@ module sys_macaddr
         end
         // Bound the input before allocating its byte form. Direct helper calls
         // can pass arbitrarily long text, so slicing first keeps the allocation
-        // proportional to the escape limit rather than to the input.
+        // proportional to the escape limit rather than to the input. Every
+        // slice/encode step is guarded so astral, combining, surrogate, or
+        // malformed text never causes error conversion itself to throw.
         set sm_e_text to value
-        if length(sm_e_text) > _SM_MAX_ESCAPE_CHARS then
-            set sm_e_text to text.slice(sm_e_text, 0, _SM_MAX_ESCAPE_CHARS)
+        set sm_e_slice_ok to yes
+        try
+            if length(sm_e_text) > _SM_MAX_ESCAPE_CHARS then
+                set sm_e_text to text.slice(sm_e_text, 0, _SM_MAX_ESCAPE_CHARS)
+            end
+        catch sm_e_slice_problem
+            set sm_e_slice_ok to no
         end
-        set sm_e_bytes to bytes.from_text(sm_e_text)
+        if sm_e_slice_ok is no then
+            give back "<unencodable>"
+        end
+        set sm_e_bytes to nothing
+        try
+            set sm_e_bytes to bytes.from_text(sm_e_text)
+        catch sm_e_text_problem
+            set sm_e_bytes to nothing
+        end
+        if sm_e_bytes is nothing then
+            // A host that slices inside a surrogate pair can leave a scalar
+            // fragment at the truncation boundary. Shorten by whole characters
+            // (bounded by the escape limit) rather than throwing or emitting
+            // a split scalar.
+            set sm_e_retry to length(sm_e_text) - 1
+            while sm_e_retry > 0 and sm_e_bytes is nothing
+                try
+                    set sm_e_bytes to bytes.from_text(text.slice(sm_e_text, 0, sm_e_retry))
+                catch sm_e_retry_problem
+                    set sm_e_bytes to nothing
+                end
+                set sm_e_retry to sm_e_retry - 1
+            end
+        end
+        if sm_e_bytes is nothing then
+            give back "<unencodable>"
+        end
         set sm_e_limit to length(sm_e_bytes)
         if sm_e_limit > _SM_MAX_ESCAPE_BYTES then
             set sm_e_limit to _SM_MAX_ESCAPE_BYTES
@@ -159,12 +305,35 @@ module sys_macaddr
             end
             set sm_e_index to sm_e_index + 1
         end
-        give back bytes.text(sm_e_out)
+        set sm_e_result to nothing
+        try
+            set sm_e_result to bytes.text(sm_e_out)
+        catch sm_e_result_problem
+            give back "<unencodable>"
+        end
+        give back sm_e_result
+    end
+
+    to _sm_known_code(code)
+        if not is_text(code) then
+            give back no
+        end
+        for each sm_kc_candidate in text.split(_sm_known_codes, " ")
+            if code is sm_kc_candidate then
+                give back yes
+            end
+        end
+        give back no
     end
 
     to _sm_error_record(code, detail)
         // Construct package-owned structured errors only from internal
-        // validation paths, never by parsing arbitrary exception text.
+        // validation paths, never by parsing arbitrary exception text. Only
+        // package-known codes are emitted; anything else is normalized.
+        set sm_er_code to "internal_error"
+        if _sm_known_code(code) then
+            set sm_er_code to code
+        end
         set sm_er_detail to _sm_escape(detail)
         if length(sm_er_detail) > _SM_MAX_ESCAPE_BYTES then
             set sm_er_detail to text.slice(sm_er_detail, 0, _SM_MAX_ESCAPE_BYTES)
@@ -172,7 +341,7 @@ module sys_macaddr
         if sm_er_detail is "" then
             set sm_er_detail to "<empty>"
         end
-        give back {ok: no, value: nothing, code: code, detail: sm_er_detail, error: "sys_macaddr: " + code + ": " + sm_er_detail}
+        give back {ok: no, value: nothing, code: sm_er_code, detail: sm_er_detail, error: "sys_macaddr: " + sm_er_code + ": " + sm_er_detail}
     end
 
     to _sm_nibble(character)
@@ -361,7 +530,7 @@ module sys_macaddr
             give back nothing
         end
         set sm_dn_length to length(raw_text)
-        if sm_dn_length < 1 then
+        if sm_dn_length < 1 or sm_dn_length > _SM_MAX_DECIMAL_RAW_TEXT then
             give back nothing
         end
         set sm_dn_index to 0
@@ -450,111 +619,130 @@ module sys_macaddr
         give back sm_dn_result
     end
 
-    // True only when the value has no significant fractional digits. Decimal
-    // values are checked against their original floor; text is checked digit by
-    // digit so rounding through a host float cannot accept values such as
-    // 255.000000000000000001.
+    // Exact whole-decimal conversion via bounded integer comparisons. Never
+    // calls decimal.to_text on the caller-supplied decimal, so an enormous
+    // fractional scale on a whole value cannot materialize unbounded text.
+    to _sm_decimal_integer_text(value)
+        if type_of(value) is not "decimal" then
+            give back nothing
+        end
+        set sm_di_in_range to yes
+        try
+            if value < _sm_zero_decimal or value > _sm_255_decimal then
+                set sm_di_in_range to no
+            end
+        catch sm_di_range_problem
+            give back nothing
+        end
+        if sm_di_in_range is no then
+            give back nothing
+        end
+        set sm_di_low to 0
+        set sm_di_high to 255
+        while sm_di_low <= sm_di_high
+            set sm_di_mid to math.floor((sm_di_low + sm_di_high) / 2)
+            set sm_di_mid_decimal to nothing
+            try
+                set sm_di_mid_decimal to decimal.from_text(to_text(sm_di_mid))
+            catch sm_di_mid_problem
+                give back nothing
+            end
+            if sm_di_mid_decimal is nothing then
+                give back nothing
+            end
+            set sm_di_cmp to 0
+            try
+                if value < sm_di_mid_decimal then
+                    set sm_di_cmp to -1
+                else if value > sm_di_mid_decimal then
+                    set sm_di_cmp to 1
+                end
+            catch sm_di_cmp_problem
+                give back nothing
+            end
+            if sm_di_cmp is 0 then
+                give back to_text(sm_di_mid)
+            else if sm_di_cmp < 0 then
+                set sm_di_high to sm_di_mid - 1
+            else
+                set sm_di_low to sm_di_mid + 1
+            end
+        end
+        give back nothing
+    end
+
+    // Validate text grammar and range before accepting a whole-number text.
+    to _sm_decimal_whole_text_from_text(value)
+        if not is_text(value) then
+            give back nothing
+        end
+        set sm_wt_norm to _sm_decimal_normalize_text(value)
+        if sm_wt_norm is nothing then
+            give back nothing
+        end
+        if length(sm_wt_norm) < 1 or length(sm_wt_norm) > 3 then
+            give back nothing
+        end
+        set sm_wt_index to 0
+        while sm_wt_index < length(sm_wt_norm)
+            set sm_wt_char to text.slice(sm_wt_norm, sm_wt_index, 1)
+            if text.index_of("0123456789", sm_wt_char) is nothing then
+                give back nothing
+            end
+            set sm_wt_index to sm_wt_index + 1
+        end
+        set sm_wt_number to nothing
+        try
+            set sm_wt_number to to_number(sm_wt_norm)
+        catch sm_wt_number_problem
+            give back nothing
+        end
+        if not is_number(sm_wt_number) then
+            give back nothing
+        end
+        if sm_wt_number < 0 or sm_wt_number > 255 then
+            give back nothing
+        end
+        if sm_wt_number is not math.floor(sm_wt_number) then
+            give back nothing
+        end
+        give back to_text(math.floor(sm_wt_number))
+    end
+
+    // True only when the value is an exact whole number in 0..255. Decimal
+    // values are proven via bounded integer comparisons; text is validated
+    // against decimal grammar and range rather than accepting non-decimal text.
     to _sm_decimal_is_whole(value)
         if type_of(value) is "decimal" then
-            set sm_dw_in_range to yes
-            try
-                if value < _sm_zero_decimal or value > _sm_255_decimal then
-                    set sm_dw_in_range to no
-                end
-            catch sm_dw_range_problem
-                set sm_dw_in_range to no
-            end
-            if sm_dw_in_range is no then
+            if _sm_decimal_integer_text(value) is nothing then
                 give back no
             end
-            set sm_dw_floor to nothing
-            try
-                set sm_dw_floor to math.floor(value)
-            catch sm_dw_floor_problem
-                give back no
-            end
-            if sm_dw_floor is value then
-                give back yes
-            end
-            give back no
-        end
-        if not is_text(value) then
-            give back no
-        end
-        set sm_dw_dot to text.index_of(value, ".")
-        if sm_dw_dot is nothing then
             give back yes
         end
-        set sm_dw_index to sm_dw_dot + 1
-        while sm_dw_index < length(value)
-            if text.slice(value, sm_dw_index, 1) is not "0" then
-                give back no
-            end
-            set sm_dw_index to sm_dw_index + 1
+        if _sm_decimal_whole_text_from_text(value) is nothing then
+            give back no
         end
         give back yes
     end
 
     // Returns the exact whole-number decimal text, or nothing when the value is
-    // not a finite, in-range whole decimal. Magnitude is bounded first, then
-    // exactness is proven with floor/equality before any text conversion, so a
-    // hostile fractional scale cannot trigger a huge decimal.to_text expansion.
-    // Only the scale-zero floor is ever converted to text.
+    // not a finite, in-range whole decimal. Magnitude and integrality are
+    // proven by comparisons against small integer decimals only; the original
+    // decimal is never converted to text, so hostile fractional scales cannot
+    // trigger unbounded decimal.to_text expansion.
     to _sm_decimal_text(value)
         if type_of(value) is not "decimal" then
             give back nothing
         end
-        set sm_dt_in_range to yes
-        try
-            if value < _sm_zero_decimal or value > _sm_255_decimal then
-                set sm_dt_in_range to no
-            end
-        catch sm_dt_range_problem
-            set sm_dt_in_range to no
-        end
-        if sm_dt_in_range is no then
-            give back nothing
-        end
-        // Reject tiny nonzero fractions before any conversion as an explicit
-        // scale guard; whole values are not affected.
-        try
-            if value > _sm_zero_decimal and value < _sm_min_fraction_decimal then
-                give back nothing
-            end
-        catch sm_dt_scale_problem
-            give back nothing
-        end
-        set sm_dt_floor to nothing
-        try
-            set sm_dt_floor to math.floor(value)
-        catch sm_dt_floor_problem
-            give back nothing
-        end
-        // Exactness is checked against the original value, not against text
-        // derived from the floor (which would always look whole).
-        if sm_dt_floor is not value then
-            give back nothing
-        end
-        // floor() has scale zero and magnitude 0..255, so converting the floor
-        // (never the original packed value) is bounded to a few characters.
-        set sm_dt_raw to nothing
-        try
-            set sm_dt_raw to decimal.to_text(sm_dt_floor)
-        catch sm_dt_problem
-            give back nothing
-        end
-        if not is_text(sm_dt_raw) then
-            give back nothing
-        end
-        set sm_dt_text to _sm_decimal_normalize_text(sm_dt_raw)
+        set sm_dt_text to _sm_decimal_integer_text(value)
         if sm_dt_text is nothing then
             give back nothing
         end
-        // Defensive post-condition: never return fractional text.
-        if not _sm_decimal_is_whole(sm_dt_text) then
+        set sm_dt_norm to _sm_decimal_whole_text_from_text(sm_dt_text)
+        if sm_dt_norm is nothing then
             give back nothing
         end
-        give back sm_dt_text
+        give back sm_dt_norm
     end
 
     to _sm_byte_value_result(value, index)
@@ -798,18 +986,6 @@ module sys_macaddr
         give back no
     end
 
-    to _sm_known_code(code)
-        if not is_text(code) then
-            give back no
-        end
-        for each sm_kc_candidate in text.split(_sm_known_codes, " ")
-            if code is sm_kc_candidate then
-                give back yes
-            end
-        end
-        give back no
-    end
-
     to _sm_result_error(message)
         // Exception text is untrusted. It is sanitized into the detail field
         // but can never select a structured error code; only package-owned
@@ -1008,7 +1184,7 @@ module sys_macaddr
     // Non-throwing structured parse result: {ok: yes, value: canonical, ...}
     // or {ok: no, value: nothing, code, detail, error}. Callers can distinguish
     // malformed input from a missing/false value without relying on exceptions.
-    to parse_result(value)
+    to _sm_parse_result_unguarded(value)
         set sm_pr_result to nothing
         if is_text(value) then
             set sm_pr_result to _sm_text_validate(value, "MAC address")
@@ -1021,6 +1197,16 @@ module sys_macaddr
             give back sm_pr_result
         end
         give back {ok: yes, value: sm_pr_result.value, code: nothing, detail: nothing, error: nothing}
+    end
+
+    to parse_result(value)
+        // parse_result must never throw, even if a host rejects malformed
+        // text during slicing or conversion. Any unexpected host failure is
+        // normalized through the guarded structured error path.
+        set sm_pr_guarded to _sm_guard_result(to ()
+            give back _sm_parse_result_unguarded(value)
+        end)
+        give back sm_pr_guarded
     end
 
     // Returns canonical text or nothing when the input is invalid.
