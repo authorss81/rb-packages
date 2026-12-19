@@ -116,8 +116,8 @@ end
 test "slice3 gaps: stringify rejects empty delimiter options and orphan sections"
     import data_ini_config to I
     set qcg_bad to [
-        {kind: "ini_config", order: [], root: {}, sections: collections.namedtuple([], []), options: {delimiters: []}},
-        {kind: "ini_config", order: [], root: {}, sections: collections.namedtuple(["s"], [{k: "v"}]), options: {}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: collections.namedtuple([], []), options: {delimiters: []}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: collections.namedtuple(["s"], [{k: "v"}]), options: {}}
     ]
     set qcg_all_rejected to yes
     for each qcg_case in qcg_bad

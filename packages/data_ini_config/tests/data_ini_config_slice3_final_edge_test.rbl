@@ -92,8 +92,8 @@ end
 test "slice3 final: stringify rejects canonical configs with empty or bracketed section names"
     import data_ini_config to I
     set d3f_bad to [
-        {kind: "ini_config", order: [""], root: {}, sections: collections.namedtuple([""], [{k: "v"}]), options: {}},
-        {kind: "ini_config", order: ["a]b"], root: {}, sections: collections.namedtuple(["a]b"], [{k: "v"}]), options: {}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [""], root: {}, sections: collections.namedtuple([""], [{k: "v"}]), options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["a]b"], root: {}, sections: collections.namedtuple(["a]b"], [{k: "v"}]), options: {}}
     ]
     set d3f_all_rejected to yes
     for each d3f_case in d3f_bad
@@ -134,8 +134,8 @@ end
 
 test "slice3 final: malformed canonical order is rejected atomically by mutations and lookups"
     import data_ini_config to I
-    set d3f_duplicate to {kind: "ini_config", order: ["s", "s"], root: {}, sections: {s: {a: "1"}}, options: {}}
-    set d3f_missing to {kind: "ini_config", order: [], root: {}, sections: {s: {a: "1"}}, options: {}}
+    set d3f_duplicate to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s", "s"], root: {}, sections: {s: {a: "1"}}, options: {}}
+    set d3f_missing to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {s: {a: "1"}}, options: {}}
     set d3f_all_rejected to yes
     for each d3f_case in [d3f_duplicate, d3f_missing]
         set d3f_order_before to collections.field(d3f_case, "order")

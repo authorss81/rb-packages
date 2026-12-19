@@ -88,24 +88,36 @@ end
 test "slice3 adversarial: stringify rejects structurally inconsistent canonical configs"
     import data_ini_config to I
     set d3a_bad to [
-        {kind: "ini_config", order: [" s"], root: {}, sections: collections.namedtuple([" s"], [{a: "1"}]), options: {}},
-        {kind: "ini_config", order: ["s]"], root: {}, sections: collections.namedtuple(["s]"], [{a: "1"}]), options: {}},
-        {kind: "ini_config", order: ["s"], root: {}, sections: {s: {a: "x\ny"}}, options: {}},
-        {kind: "ini_config", order: ["s"], root: collections.namedtuple(["a=b"], ["v"]), sections: {s: {a: "1"}}, options: {}},
-        {kind: "ini_config", order: ["s"], root: {}, sections: {s: collections.namedtuple([";k"], ["v"])}, options: {}},
-        {kind: "ini_config", order: ["s"], root: {}, sections: {s: {a: nothing}}, options: {allow_no_value: no}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [" s"], root: {}, sections: collections.namedtuple([" s"], [{a: "1"}]), options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s]"], root: {}, sections: collections.namedtuple(["s]"], [{a: "1"}]), options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {a: "x\ny"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: collections.namedtuple(["a=b"], ["v"]), sections: {s: {a: "1"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: collections.namedtuple([";k"], ["v"])}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {a: nothing}}, options: {allow_no_value: no}}
+    ]
+    set d3a_expected to [
+        "section name must not have surrounding whitespace",
+        "section name must not contain ']'",
+        "text must not contain control characters",
+        "key must not contain delimiter '='",
+        "key must not start with comment prefix ';'",
+        "cannot serialize a key without a value unless allow_no_value is enabled"
     ]
     set d3a_all_rejected to yes
+    set d3a_case_index to 0
     for each d3a_case in d3a_bad
         set d3a_rejected to no
         try
             I.stringify(d3a_case)
-        catch d3a_problem
+        catch error of Runtime problem
+            expect contains(problem.message, "data_ini_config:") to be yes
+            expect contains(problem.message, d3a_expected[d3a_case_index]) to be yes
             set d3a_rejected to yes
         end
         if d3a_rejected is no then
             set d3a_all_rejected to no
         end
+        set d3a_case_index to d3a_case_index + 1
     end
     expect d3a_all_rejected to be yes
 end
@@ -122,17 +134,28 @@ test "slice3 adversarial: invalid mutations are atomic and leave input untouched
         {section: "s", key: "k", value: "x\ny"},
         {section: "s", key: "k", value: "x" + d3a_nul}
     ]
+    set d3a_expected to [
+        "section name must not contain ']'",
+        "key must not contain delimiter '='",
+        "key must not contain delimiter ':'",
+        "text must not contain control characters",
+        "text must not contain NUL bytes"
+    ]
     set d3a_all_rejected to yes
+    set d3a_case_index to 0
     for each d3a_case in d3a_bad
         set d3a_rejected to no
         try
             I.set_key(d3a_base, d3a_case.section, d3a_case.key, d3a_case.value)
-        catch d3a_problem
+        catch error of Runtime problem
+            expect contains(problem.message, "data_ini_config:") to be yes
+            expect contains(problem.message, d3a_expected[d3a_case_index]) to be yes
             set d3a_rejected to yes
         end
         if d3a_rejected is no then
             set d3a_all_rejected to no
         end
+        set d3a_case_index to d3a_case_index + 1
     end
     expect d3a_all_rejected to be yes
     expect I.stringify(d3a_base) to be d3a_rendered
@@ -141,7 +164,9 @@ test "slice3 adversarial: invalid mutations are atomic and leave input untouched
     set d3a_rejected to no
     try
         I.set_no_value(d3a_base, "s", "flag")
-    catch d3a_problem
+    catch error of Runtime problem
+        expect contains(problem.message, "data_ini_config:") to be yes
+        expect contains(problem.message, "set_key cannot write a key without a value unless allow_no_value is enabled") to be yes
         set d3a_rejected to yes
     end
     expect d3a_rejected to be yes

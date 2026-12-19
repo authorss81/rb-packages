@@ -20,7 +20,7 @@ end
 
 test "slice3 requeue hardening: get_key folds manual case-insensitive canonical names"
     import data_ini_config to I
-    set s3rh_manual to {kind: "ini_config", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x"}}, options: {case_sensitive: no}}
+    set s3rh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x"}}, options: {case_sensitive: no}}
     expect I.get_key(s3rh_manual, "Server", "Host") to be "x"
     expect I.get_key(s3rh_manual, "SERVER", "HOST") to be "x"
     expect I.get_key(s3rh_manual, "Server.Host") to be "x"
@@ -29,7 +29,7 @@ end
 
 test "slice3 requeue hardening: set_key merges into manual case-insensitive sections without duplicating"
     import data_ini_config to I
-    set s3rh_manual to {kind: "ini_config", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x", Port: "1"}}, options: {case_sensitive: no}}
+    set s3rh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x", Port: "1"}}, options: {case_sensitive: no}}
     set s3rh_updated to I.set_key(s3rh_manual, "SERVER", "HOST", "y")
     expect I.sections(s3rh_updated) to be ["server"]
     expect I.section_keys(s3rh_updated, "server") to be ["host", "port"]
@@ -39,12 +39,12 @@ end
 
 test "slice3 requeue hardening: set_root_key replaces folded keys and rejects malformed canonical options"
     import data_ini_config to I
-    set s3rh_manual to {kind: "ini_config", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x"}}, options: {case_sensitive: no}}
+    set s3rh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x"}}, options: {case_sensitive: no}}
     set s3rh_updated to I.set_root_key(s3rh_manual, "NAME", "Changed")
     expect I.section_keys(s3rh_updated, "") to be ["name"]
     expect I.get_key(s3rh_updated, "", "Name") to be "Changed"
     expect I.stringify(s3rh_updated) to be "name = Changed\n\n[server]\nhost = x\n"
-    set s3rh_bad to {kind: "ini_config", order: [], root: {}, sections: {}, options: "broken"}
+    set s3rh_bad to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {}, options: "broken"}
     set s3rh_rejected to no
     try
         I.set_root_key(s3rh_bad, "a", "1")
@@ -56,7 +56,7 @@ end
 
 test "slice3 requeue hardening: set_no_value updates manual case-insensitive sections"
     import data_ini_config to I
-    set s3rh_manual to {kind: "ini_config", order: ["Server"], root: {}, sections: {Server: {Host: "x"}}, options: {case_sensitive: no, allow_no_value: yes}}
+    set s3rh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Server"], root: {}, sections: {Server: {Host: "x"}}, options: {case_sensitive: no, allow_no_value: yes}}
     set s3rh_updated to I.set_no_value(s3rh_manual, "SERVER", "FLAG")
     expect I.sections(s3rh_updated) to be ["server"]
     expect I.section_keys(s3rh_updated, "Server") to be ["host", "flag"]
@@ -66,10 +66,10 @@ end
 
 test "slice3 requeue hardening: sections folds manual case-insensitive order and rejects folded duplicates"
     import data_ini_config to I
-    set s3rh_manual to {kind: "ini_config", order: ["Server", "Other"], root: {}, sections: {Server: {a: "1"}, Other: {b: "2"}}, options: {case_sensitive: no}}
+    set s3rh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Server", "Other"], root: {}, sections: {Server: {a: "1"}, Other: {b: "2"}}, options: {case_sensitive: no}}
     expect I.sections(s3rh_manual) to be ["server", "other"]
     expect I.sections(s3rh_manual, yes) to be ["", "server", "other"]
-    set s3rh_bad to {kind: "ini_config", order: ["S", "s"], root: {}, sections: {S: {a: "1"}, s: {b: "2"}}, options: {case_sensitive: no}}
+    set s3rh_bad to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["S", "s"], root: {}, sections: {S: {a: "1"}, s: {b: "2"}}, options: {case_sensitive: no}}
     set s3rh_rejected to no
     try
         I.sections(s3rh_bad)
@@ -81,7 +81,7 @@ end
 
 test "slice3 requeue hardening: stringify rejects unicode case-folding collisions and emits folded unicode"
     import data_ini_config to I
-    set s3rh_unicode_bad to {kind: "ini_config", order: ["Ä"], root: {}, sections: {Ä: {Ö: "1", ö: "2"}}, options: {case_sensitive: no}}
+    set s3rh_unicode_bad to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Ä"], root: {}, sections: {Ä: {Ö: "1", ö: "2"}}, options: {case_sensitive: no}}
     set s3rh_rejected to no
     try
         I.stringify(s3rh_unicode_bad)
@@ -89,13 +89,13 @@ test "slice3 requeue hardening: stringify rejects unicode case-folding collision
         set s3rh_rejected to yes
     end
     expect s3rh_rejected to be yes
-    set s3rh_unicode_ok to {kind: "ini_config", order: ["Ä"], root: {Ö: "Wért"}, sections: {Ä: {Ü: "x"}}, options: {case_sensitive: no}}
+    set s3rh_unicode_ok to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Ä"], root: {Ö: "Wért"}, sections: {Ä: {Ü: "x"}}, options: {case_sensitive: no}}
     expect I.stringify(s3rh_unicode_ok) to be "ö = Wért\n\n[ä]\nü = x\n"
 end
 
 test "slice3 requeue hardening: has_key folds manual case-insensitive canonical records"
     import data_ini_config to I
-    set s3rh_manual to {kind: "ini_config", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x", Flag: nothing}}, options: {case_sensitive: no}}
+    set s3rh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x", Flag: nothing}}, options: {case_sensitive: no}}
     expect I.has_key(s3rh_manual, "SERVER", "HOST") to be yes
     expect I.has_key(s3rh_manual, "Server.Flag") to be yes
     expect I.has_key(s3rh_manual, "", "NAME") to be yes
@@ -104,7 +104,7 @@ end
 
 test "slice3 requeue hardening: section_keys folds manual case-insensitive root and section keys"
     import data_ini_config to I
-    set s3rh_manual to {kind: "ini_config", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x"}}, options: {case_sensitive: no}}
+    set s3rh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x"}}, options: {case_sensitive: no}}
     expect I.section_keys(s3rh_manual, "") to be ["name"]
     expect I.section_keys(s3rh_manual, "SERVER") to be ["host"]
     expect I.section_keys(s3rh_manual, "server") to be ["host"]

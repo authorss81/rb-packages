@@ -101,7 +101,7 @@ end
 test "slice3 new: stringify follows config order instead of record field order"
     import data_ini_config to I
     set s3n_sections to collections.namedtuple(["a", "b"], [{x: "1"}, {y: "2"}])
-    set s3n_config to {kind: "ini_config", order: ["b", "a"], root: collections.namedtuple([], []), sections: s3n_sections, options: {}}
+    set s3n_config to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["b", "a"], root: collections.namedtuple([], []), sections: s3n_sections, options: {}}
     expect I.stringify(s3n_config) to be "[b]\ny = 2\n\n[a]\nx = 1\n"
     expect I.sections(s3n_config) to be ["b", "a"]
     expect I.section_keys(s3n_config, "a") to be ["x"]

@@ -160,7 +160,7 @@ test "slice3 more: stringify rejects manual config with malformed options type"
     import data_ini_config to I
     set d3_bad to no
     try
-        I.stringify({kind: "ini_config", order: [], root: {}, sections: {}, options: "bad"})
+        I.stringify({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {}, options: "bad"})
     catch e
         set d3_bad to yes
     end

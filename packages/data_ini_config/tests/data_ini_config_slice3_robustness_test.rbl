@@ -170,17 +170,23 @@ test "slice3 robustness: first delimiter wins across a configured delimiter list
     expect I.stringify(d3r_again) to be d3r_rendered
 end
 
-test "slice3 robustness: a BOM is stripped only at the document start"
+test "slice3 robustness: a BOM is stripped only at the document start and rejected inside values"
     import data_ini_config to I
     set d3r_bom to bytes.text([239, 187, 191])
-    set d3r_config to I.parse_ini(d3r_bom + "a = x" + d3r_bom + "y\n[s]\nk = " + d3r_bom + "\n")
-    expect I.get_key(d3r_config, "", "a") to be "x" + d3r_bom + "y"
-    expect I.get_key(d3r_config, "s", "k") to be d3r_bom
-    set d3r_rendered to I.stringify(d3r_config)
-    set d3r_again to I.parse_ini(d3r_rendered)
-    expect I.get_key(d3r_again, "", "a") to be "x" + d3r_bom + "y"
-    expect I.get_key(d3r_again, "s", "k") to be d3r_bom
-    expect I.stringify(d3r_again) to be d3r_rendered
+    set d3r_config to I.parse_ini(d3r_bom + "a = 1\n[s]\nk = 2\n")
+    expect I.get_key(d3r_config, "", "a") to be "1"
+    expect I.get_key(d3r_config, "s", "k") to be "2"
+    set d3r_bad_sources to [d3r_bom + "a = x" + d3r_bom + "y\n", d3r_bom + "a = 1\n[s]\nk = " + d3r_bom + "\n"]
+    for each d3r_bad_source in d3r_bad_sources
+        set d3r_rejected to no
+        try
+            I.parse_ini(d3r_bad_source)
+        catch error of Runtime d3r_problem
+            expect contains(d3r_problem.message, "Unicode format or bidi controls") to be yes
+            set d3r_rejected to yes
+        end
+        expect d3r_rejected to be yes
+    end
 end
 
 test "slice3 robustness: unicode folding preserves stored and emitted value case"

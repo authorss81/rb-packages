@@ -90,7 +90,7 @@ end
 
 test "slice3 hardening: stringify rejects malformed manual configs"
     import data_ini_config to I
-    set d3h_bad_no_value to {kind: "ini_config", order: ["s"], root: {}, sections: {s: {ok: nothing}}, options: {}}
+    set d3h_bad_no_value to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {ok: nothing}}, options: {}}
     set d3h_rejected to no
     try
         I.stringify(d3h_bad_no_value)

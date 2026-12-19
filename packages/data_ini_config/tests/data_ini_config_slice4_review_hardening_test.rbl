@@ -260,7 +260,7 @@ test "slice4 review: options are capped validated and quote-free for inline comm
         if rvh_caught is no then
             set rvh_all_rejected to no
         end
-        set rvh_manual to {kind: "ini_config", version: "1", order: [], root: {a: "1"}, sections: {}, options: rvh_options}
+        set rvh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: rvh_options}
         set rvh_caught to no
         try
             I.stringify(rvh_manual)

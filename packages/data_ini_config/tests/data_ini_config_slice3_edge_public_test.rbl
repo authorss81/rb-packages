@@ -119,7 +119,7 @@ end
 
 test "slice3 edge2: stringify rejects custom delimiters in keys and encodes inline markers"
     import data_ini_config to I
-    set s3e_bad to {kind: "ini_config", order: [], root: collections.namedtuple(["a|b"], ["1"]), sections: collections.namedtuple([], []), options: {delimiters: "|"}}
+    set s3e_bad to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: collections.namedtuple(["a|b"], ["1"]), sections: collections.namedtuple([], []), options: {delimiters: "|"}}
     set s3e_rejected to no
     try
         I.stringify(s3e_bad)

@@ -55,7 +55,7 @@ test "slice4 final: TAB and line breaks are rejected where allow_tab=no applies"
         if fr_caught is no then
             set fr_all_rejected to no
         end
-        set fr_manual to {kind: "ini_config", version: "1", order: [], root: {a: "1"}, sections: {}, options: fr_bad}
+        set fr_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: fr_bad}
         set fr_caught to no
         try
             I.stringify(fr_manual)
@@ -203,12 +203,17 @@ test "slice4 final: unsupported config versions fail closed"
     set fr_bad_versions to ["0", "2", "1.0", "v1", " 1", "", 1, yes, nothing]
     set fr_all_rejected to yes
     for each fr_version in fr_bad_versions
-        set fr_manual to {kind: "ini_config", version: fr_version, order: [], root: {a: "1"}, sections: {}, options: {}}
+        set fr_expected to "unsupported config version"
+        if not is_text(fr_version) then
+            set fr_expected to "config version must be text"
+        end
+        set fr_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: fr_version, order: [], root: {a: "1"}, sections: {}, options: {}}
         set fr_caught to no
         try
             I.stringify(fr_manual)
         catch error of Runtime problem
             expect contains(problem.message, "data_ini_config:") to be yes
+            expect contains(problem.message, fr_expected) to be yes
             set fr_caught to yes
         end
         if fr_caught is no then
@@ -226,6 +231,7 @@ test "slice4 final: unsupported config versions fail closed"
             I.get_key(fr_tampered, "", "a")
         catch error of Runtime problem
             expect contains(problem.message, "data_ini_config:") to be yes
+            expect contains(problem.message, fr_expected) to be yes
             set fr_caught to yes
         end
         if fr_caught is no then
@@ -248,7 +254,36 @@ test "slice4 final: unsupported config versions fail closed"
     try
         I.stringify(fr_no_version)
     catch error of Runtime problem
+        expect contains(problem.message, "data_ini_config:") to be yes
         expect contains(problem.message, "config version is required") to be yes
+        set fr_caught to yes
+    end
+    expect fr_caught to be yes
+
+    // Removing the marker from an otherwise complete canonical record fails closed.
+    set fr_no_marker_names to []
+    set fr_no_marker_vals to []
+    for each fr_name in fr_names
+        if fr_name is not "marker" then
+            set fr_no_marker_names to push(fr_no_marker_names, fr_name)
+            set fr_no_marker_vals to push(fr_no_marker_vals, collections.field(fr_cfg, fr_name))
+        end
+    end
+    set fr_no_marker to collections.namedtuple(fr_no_marker_names, fr_no_marker_vals)
+    set fr_caught to no
+    try
+        I.stringify(fr_no_marker)
+    catch error of Runtime problem
+        expect contains(problem.message, "data_ini_config:") to be yes
+        expect contains(problem.message, "config marker is required") to be yes
+        set fr_caught to yes
+    end
+    expect fr_caught to be yes
+    set fr_caught to no
+    try
+        I.get_key(fr_no_marker, "", "a")
+    catch error of Runtime problem
+        expect contains(problem.message, "config marker is required") to be yes
         set fr_caught to yes
     end
     expect fr_caught to be yes
@@ -285,6 +320,7 @@ test "slice4 final: worst-case 16 max-length prefixes stay fast at line cap"
     set fr_opts to {comment_prefixes: fr_prefixes, inline_comment_prefixes: fr_prefixes}
     set fr_source to "k = " + fr_value + "\n"
     expect length(fr_source) to be 65535
+    set fr_started to time.now()
     set fr_cfg to I.parse_ini(fr_source, fr_opts)
     expect I.get_key(fr_cfg, "", "k") to be fr_value
     set fr_again to I.parse_ini(I.stringify(fr_cfg), fr_opts)
@@ -313,6 +349,11 @@ test "slice4 final: worst-case 16 max-length prefixes stay fast at line cap"
         set fr_caught to yes
     end
     expect fr_caught to be yes
+    set fr_finished to time.now()
+    set fr_elapsed to (fr_finished.seconds - fr_started.seconds) + (fr_finished.nanoseconds - fr_started.nanoseconds) / 1000000000
+    // This workload exercised ~25s before the validation/caching fixes; keep a
+    // generous but real upper bound so regressions to quadratic behavior fail.
+    expect fr_elapsed < 35 to be yes
 end
 
 test "slice4 final: lookup keys and dotted lookups are explicitly capped"

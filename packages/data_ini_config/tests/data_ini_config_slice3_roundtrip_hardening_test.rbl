@@ -8,12 +8,12 @@
 test "slice3 roundtrip: inconsistent canonical configs are rejected"
     import data_ini_config to I
     set d3r_bad to [
-        {kind: "ini_config", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}},
-        {kind: "ini_config", order: [], root: {}, sections: {s: {a: "1"}}, options: {}},
-        {kind: "ini_config", order: ["s", "s"], root: {}, sections: {s: {a: "1"}}, options: {}},
-        {kind: "ini_config", order: ["s"], root: {}, sections: {s: {a: "1"}, t: {b: "2"}}, options: {}},
-        {kind: "ini_config", order: ["s"], root: {}, sections: {s: {a: "1"}}, options: "bad"},
-        {kind: "ini_config", order: [42], root: {}, sections: {}, options: {}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {s: {a: "1"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s", "s"], root: {}, sections: {s: {a: "1"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {a: "1"}, t: {b: "2"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {a: "1"}}, options: "bad"},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [42], root: {}, sections: {}, options: {}}
     ]
     set d3r_all_rejected to yes
     for each d3r_case in d3r_bad
@@ -32,17 +32,17 @@ end
 
 test "slice3 roundtrip: consistent manual canonical configs serialize deterministically"
     import data_ini_config to I
-    set d3r_manual to {kind: "ini_config", order: ["b", "a"], root: {root: "1"}, sections: {b: {y: "2"}, a: {x: "3"}}, options: {}}
+    set d3r_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["b", "a"], root: {root: "1"}, sections: {b: {y: "2"}, a: {x: "3"}}, options: {}}
     expect I.stringify(d3r_manual) to be "root = 1\n\n[b]\ny = 2\n\n[a]\nx = 3\n"
     set d3r_parsed to I.parse_ini(I.stringify(d3r_manual))
     expect I.sections(d3r_parsed) to be ["b", "a"]
     expect I.get_key(d3r_parsed, "a", "x") to be "3"
 
-    set d3r_empty to {kind: "ini_config", order: [], root: {}, sections: {}, options: {}}
+    set d3r_empty to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {}, options: {}}
     expect I.stringify(d3r_empty) to be ""
-    set d3r_root_only to {kind: "ini_config", order: [], root: {a: "1"}, sections: {}, options: {delimiters: ":"}}
+    set d3r_root_only to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: {delimiters: ":"}}
     expect I.stringify(d3r_root_only) to be "a : 1\n"
-    set d3r_no_options to {kind: "ini_config", order: ["s"], root: {}, sections: {s: {k: "v"}}}
+    set d3r_no_options to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {k: "v"}}}
     expect I.stringify(d3r_no_options) to be "[s]\nk = v\n"
 end
 

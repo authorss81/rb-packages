@@ -4,7 +4,7 @@
 // set_key, set_root_key, set_no_value, sections, stringify, has_key, and
 // section_keys. Locals use the s3fc_ prefix to avoid module collisions.
 
-test "slice3 failclosed: parse_ini strips one leading BOM, rejects BOM keys, and keeps inner BOM values"
+test "slice3 failclosed: parse_ini strips one leading BOM and rejects BOM keys and values"
     import data_ini_config to I
     set s3fc_bom to bytes.text([239, 187, 191])
     set s3fc_config to I.parse_ini(s3fc_bom + "a = v\n")
@@ -25,8 +25,14 @@ test "slice3 failclosed: parse_ini strips one leading BOM, rejects BOM keys, and
         set s3fc_rejected to yes
     end
     expect s3fc_rejected to be yes
-    set s3fc_inner to I.parse_ini("a = x" + s3fc_bom + "y\n")
-    expect I.get_key(s3fc_inner, "", "a") to be "x" + s3fc_bom + "y"
+    set s3fc_rejected to no
+    try
+        I.parse_ini("a = x" + s3fc_bom + "y\n")
+    catch error of Runtime s3fc_problem
+        expect contains(s3fc_problem.message, "Unicode format or bidi controls") to be yes
+        set s3fc_rejected to yes
+    end
+    expect s3fc_rejected to be yes
 end
 
 test "slice3 failclosed: get_key returns falsy stored text over fallback and misses case-folded keys"
@@ -146,7 +152,7 @@ end
 
 test "slice3 failclosed: sections rejects orphan section records and reports ordered names"
     import data_ini_config to I
-    set s3fc_orphan to {kind: "ini_config", version: "1", order: ["s"], root: {}, sections: {s: {k: "v"}, orphan: {x: "1"}}, options: {}}
+    set s3fc_orphan to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {k: "v"}, orphan: {x: "1"}}, options: {}}
     set s3fc_rejected to no
     try
         I.sections(s3fc_orphan)
@@ -161,7 +167,7 @@ test "slice3 failclosed: sections rejects orphan section records and reports ord
         set s3fc_rejected to yes
     end
     expect s3fc_rejected to be yes
-    set s3fc_config to {kind: "ini_config", version: "1", order: ["s"], root: {}, sections: {s: {k: "v"}}, options: {}}
+    set s3fc_config to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {k: "v"}}, options: {}}
     expect I.sections(s3fc_config) to be ["s"]
     expect I.sections(s3fc_config, yes) to be ["", "s"]
     expect I.sections(s3fc_config, "yes") to be ["", "s"]
@@ -173,7 +179,7 @@ end
 
 test "slice3 failclosed: stringify refuses corrupting manual empty values and leading BOM root keys"
     import data_ini_config to I
-    set s3fc_space_only to {kind: "ini_config", version: "1", order: [], root: {k: ""}, sections: {}, options: {delimiters: " "}}
+    set s3fc_space_only to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {k: ""}, sections: {}, options: {delimiters: " "}}
     set s3fc_rejected to no
     try
         I.stringify(s3fc_space_only)
@@ -182,14 +188,14 @@ test "slice3 failclosed: stringify refuses corrupting manual empty values and le
     end
     expect s3fc_rejected to be yes
 
-    set s3fc_multi to {kind: "ini_config", version: "1", order: [], root: {k: ""}, sections: {}, options: {delimiters: [" ", "="]}}
+    set s3fc_multi to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {k: ""}, sections: {}, options: {delimiters: [" ", "="]}}
     set s3fc_rendered to I.stringify(s3fc_multi)
     expect s3fc_rendered to be "k=\n"
     set s3fc_again to I.parse_ini(s3fc_rendered, {delimiters: [" ", "="]})
     expect I.get_key(s3fc_again, "", "k", "MISS") to be ""
 
     set s3fc_bom to bytes.text([239, 187, 191])
-    set s3fc_bom_first to {kind: "ini_config", version: "1", order: [], root: collections.namedtuple([s3fc_bom + "k"], ["v"]), sections: {}, options: {}}
+    set s3fc_bom_first to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: collections.namedtuple([s3fc_bom + "k"], ["v"]), sections: {}, options: {}}
     set s3fc_bom_bad to no
     try
         I.stringify(s3fc_bom_first)
@@ -198,7 +204,7 @@ test "slice3 failclosed: stringify refuses corrupting manual empty values and le
     end
     expect s3fc_bom_bad to be yes
 
-    set s3fc_bom_second to {kind: "ini_config", version: "1", order: [], root: collections.namedtuple(["a", s3fc_bom + "k"], ["1", "v"]), sections: {}, options: {}}
+    set s3fc_bom_second to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: collections.namedtuple(["a", s3fc_bom + "k"], ["1", "v"]), sections: {}, options: {}}
     set s3fc_bom_bad to no
     try
         I.stringify(s3fc_bom_second)
@@ -207,10 +213,14 @@ test "slice3 failclosed: stringify refuses corrupting manual empty values and le
     end
     expect s3fc_bom_bad to be yes
 
-    set s3fc_value_bom to {kind: "ini_config", version: "1", order: [], root: {a: "x" + s3fc_bom + "y"}, sections: {}, options: {}}
-    set s3fc_bom_rendered to I.stringify(s3fc_value_bom)
-    set s3fc_bom_again to I.parse_ini(s3fc_bom_rendered)
-    expect I.get_key(s3fc_bom_again, "", "a", "MISS") to be "x" + s3fc_bom + "y"
+    set s3fc_value_bom to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "x" + s3fc_bom + "y"}, sections: {}, options: {}}
+    set s3fc_bom_bad to no
+    try
+        I.stringify(s3fc_value_bom)
+    catch s3fc_problem
+        set s3fc_bom_bad to yes
+    end
+    expect s3fc_bom_bad to be yes
 end
 
 test "slice3 failclosed: has_key treats stored nothing as present and never trims lookup names"

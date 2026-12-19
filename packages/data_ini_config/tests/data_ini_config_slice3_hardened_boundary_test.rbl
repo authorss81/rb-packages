@@ -124,7 +124,7 @@ test "hardened: boolean options coerce strictly and fail closed on malformed val
     for each hb_value in hb_false_include
         expect I.sections(hb_config, hb_value) to be ["a"]
     end
-    set hb_bad_manual to {kind: "ini_config", version: "1", order: ["a"], root: {}, sections: {a: {k: "2"}}, options: {case_sensitive: [1]}}
+    set hb_bad_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["a"], root: {}, sections: {a: {k: "2"}}, options: {case_sensitive: [1]}}
     set hb_rejected to no
     try
         I.sections(hb_bad_manual)
@@ -132,7 +132,7 @@ test "hardened: boolean options coerce strictly and fail closed on malformed val
         set hb_rejected to yes
     end
     expect hb_rejected to be yes
-    set hb_manual_folded to {kind: "ini_config", version: "1", order: ["S"], root: {A: "1"}, sections: {S: {K: "2"}}, options: {case_sensitive: "FALSE"}}
+    set hb_manual_folded to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["S"], root: {A: "1"}, sections: {S: {K: "2"}}, options: {case_sensitive: "FALSE"}}
     expect I.stringify(hb_manual_folded) to be "a = 1\n\n[s]\nk = 2\n"
     expect I.get_key(hb_manual_folded, "s", "k") to be "2"
 end
@@ -142,10 +142,10 @@ test "hardened: canonical validation rejects partial metadata and inconsistent o
     set hb_partial to [
         {kind: "ini_config"},
         {kind: "ini_config", a: "1"},
-        {kind: "ini_config", order: []},
-        {kind: "ini_config", order: [], root: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: []},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}},
         {kind: "ini_config", root: {}, sections: {}},
-        {kind: "ini_config", order: [], sections: {}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], sections: {}}
     ]
     set hb_all_rejected to yes
     for each hb_case in hb_partial
@@ -224,12 +224,12 @@ test "hardened: canonical validation rejects partial metadata and inconsistent o
     end
     expect hb_all_rejected to be yes
     set hb_malformed to [
-        {kind: "ini_config", version: "1", order: ["s", "s"], root: {}, sections: {s: {a: "1"}}, options: {}},
-        {kind: "ini_config", version: "1", order: [], root: {}, sections: {s: {a: "1"}}, options: {}},
-        {kind: "ini_config", version: "1", order: ["s"], root: {}, sections: {s: {a: "1"}, orphan: {b: "2"}}, options: {}},
-        {kind: "ini_config", version: "1", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}},
-        {kind: "ini_config", version: "1", order: ["s"], root: [], sections: {s: {a: "1"}}, options: {}},
-        {kind: "ini_config", version: 1, order: ["s"], root: {}, sections: {s: {a: "1"}}, options: {}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s", "s"], root: {}, sections: {s: {a: "1"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {s: {a: "1"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: {a: "1"}, orphan: {b: "2"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: [], sections: {s: {a: "1"}}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: 1, order: ["s"], root: {}, sections: {s: {a: "1"}}, options: {}}
     ]
     set hb_all_rejected to yes
     for each hb_case in hb_malformed
@@ -313,14 +313,14 @@ test "hardened: canonical validation rejects partial metadata and inconsistent o
         expect collections.field(hb_case, "sections") to be hb_sections_before
     end
     expect hb_all_rejected to be yes
-    set hb_consistent to {kind: "ini_config", version: "1", order: ["s"], root: {r: "1"}, sections: {s: {k: "2"}}, options: {}}
+    set hb_consistent to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {r: "1"}, sections: {s: {k: "2"}}, options: {}}
     expect I.get_key(hb_consistent, "s", "k") to be "2"
     expect I.has_key(hb_consistent, "", "r") to be yes
     expect I.sections(hb_consistent) to be ["s"]
     expect I.section_keys(hb_consistent, "s") to be ["k"]
     expect I.stringify(hb_consistent) to be "r = 1\n\n[s]\nk = 2\n"
     expect I.get_key({kind: "other", a: "1"}, "", "a") to be "1"
-    expect I.stringify({kind: "ini_config", order: [], root: {}, sections: {}}) to be ""
+    expect I.stringify({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {}}) to be ""
 end
 
 test "hardened: whitespace comment prefixes are rejected everywhere without mutation"
@@ -378,7 +378,7 @@ test "hardened: whitespace comment prefixes are rejected everywhere without muta
     ]
     set hb_all_rejected to yes
     for each hb_options in hb_bad_options
-        set hb_manual to {kind: "ini_config", version: "1", order: [], root: {a: "1"}, sections: {}, options: hb_options}
+        set hb_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: hb_options}
         set hb_rejected to no
         try
             I.sections(hb_manual)
@@ -421,9 +421,14 @@ test "hardened: BOM invariants are unified across parse, stringify, lookups, and
     set hb_config to I.parse_ini(hb_bom + "a = 1\n[s]\nk = 2\n")
     expect I.stringify(hb_config) to be "a = 1\n\n[s]\nk = 2\n"
     expect text.index_of(I.stringify(hb_config), hb_bom) is nothing to be yes
-    set hb_with_bom_value to I.parse_ini("a = x" + hb_bom + "y\n")
-    set hb_rendered to I.stringify(hb_with_bom_value)
-    expect I.get_key(I.parse_ini(hb_rendered), "", "a") to be "x" + hb_bom + "y"
+    set hb_rejected to no
+    try
+        I.parse_ini("a = x" + hb_bom + "y\n")
+    catch error of Runtime hb_problem
+        expect contains(hb_problem.message, "Unicode format or bidi controls") to be yes
+        set hb_rejected to yes
+    end
+    expect hb_rejected to be yes
     set hb_bad_sources to [
         hb_bom + hb_bom + "a = 1\n",
         "a" + hb_bom + "b = 1\n",
@@ -446,10 +451,10 @@ test "hardened: BOM invariants are unified across parse, stringify, lookups, and
     end
     expect hb_all_rejected to be yes
     set hb_bad_configs to [
-        {kind: "ini_config", version: "1", order: [], root: collections.namedtuple([hb_bom + "k"], ["v"]), sections: {}, options: {}},
-        {kind: "ini_config", version: "1", order: [], root: collections.namedtuple(["a", hb_bom + "k"], ["1", "v"]), sections: {}, options: {}},
-        {kind: "ini_config", version: "1", order: ["s"], root: {}, sections: {s: collections.namedtuple([hb_bom + "k"], ["v"])}, options: {}},
-        {kind: "ini_config", version: "1", order: [hb_bom + "s"], root: {}, sections: collections.namedtuple([hb_bom + "s"], [{}]), options: {}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: collections.namedtuple([hb_bom + "k"], ["v"]), sections: {}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: collections.namedtuple(["a", hb_bom + "k"], ["1", "v"]), sections: {}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: collections.namedtuple([hb_bom + "k"], ["v"])}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [hb_bom + "s"], root: {}, sections: collections.namedtuple([hb_bom + "s"], [{}]), options: {}}
     ]
     set hb_all_rejected to yes
     for each hb_case in hb_bad_configs
@@ -505,9 +510,16 @@ test "hardened: BOM invariants are unified across parse, stringify, lookups, and
     end
     expect hb_rejected to be yes
     expect I.stringify(hb_clean) to be "a = 1\n"
-    set hb_bom_value_manual to {kind: "ini_config", version: "1", order: [], root: {a: "x" + hb_bom + "y"}, sections: {}, options: {}}
+    set hb_bom_value_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "x" + hb_bom + "y"}, sections: {}, options: {}}
     expect I.get_key(hb_bom_value_manual, "", "a") to be "x" + hb_bom + "y"
-    expect I.stringify(hb_bom_value_manual) to be "a = " + "x" + hb_bom + "y\n"
+    set hb_rejected to no
+    try
+        I.stringify(hb_bom_value_manual)
+    catch error of Runtime hb_problem
+        expect contains(hb_problem.message, "Unicode format or bidi controls") to be yes
+        set hb_rejected to yes
+    end
+    expect hb_rejected to be yes
 end
 
 test "hardened: explicit source, count, name, and value limits fail closed"
@@ -661,7 +673,7 @@ test "hardened: explicit source, count, name, and value limits fail closed"
     end
     expect hb_rejected to be yes
     expect I.stringify(hb_config) to be hb_before
-    set hb_overlong_value to {kind: "ini_config", version: "1", order: [], root: {a: hb_repeat_x}, sections: {}, options: {}}
+    set hb_overlong_value to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: hb_repeat_x}, sections: {}, options: {}}
     set hb_rejected to no
     try
         I.stringify(hb_overlong_value)

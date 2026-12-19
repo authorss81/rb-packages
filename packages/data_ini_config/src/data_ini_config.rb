@@ -10,6 +10,7 @@
 // an original pure Redblue implementation with no FFI or copied source.
 module data_ini_config
     constant INI_KIND to "ini_config"
+    constant INI_MARKER to "data_ini_config/canonical/v1"
     constant INI_VERSION to "1"
     constant INI_BOM to bytes.text([239, 187, 191])
     constant INI_DEFAULT_DELIMITERS to "=:"
@@ -27,6 +28,8 @@ module data_ini_config
     constant INI_MAX_DELIMITERS to 16
     constant INI_MAX_PREFIXES to 16
     constant INI_MAX_PREFIX_CHARS to 64
+    constant INI_MAX_LOOKUP_SEGMENTS to 64
+    constant INI_MAX_DOTTED_LOOKUP_CHARS to INI_MAX_KEY_CHARS + INI_MAX_SECTION_NAME_CHARS + 1
     to _ini_fail(reason)
         // Fail closed through an unconditional catchable runtime failure.
         set fail_detail to reason
@@ -137,6 +140,7 @@ module data_ini_config
                 _ini_fail("delimiters must not be line breaks")
             end
             _ini_reject_unsafe_controls(item, no)
+            _ini_reject_unicode_format(item)
             set out to _ini_unique_items(out, item)
         end
         give back out
@@ -155,6 +159,7 @@ module data_ini_config
             _ini_fail("comment prefixes must not contain NUL bytes")
         end
         _ini_reject_unsafe_controls(vpt_item, no)
+        _ini_reject_unicode_format(vpt_item)
         if text.index_of(vpt_item, "\n") is not nothing then
             _ini_fail("comment prefixes must not contain a newline")
         end
@@ -265,36 +270,158 @@ module data_ini_config
         end
         give back rn_value
     end
-    to _ini_reject_unsafe_controls(ruc_value, ruc_allow_tab)
-        set ruc_bytes to bytes.from_text(ruc_value)
-        set ruc_index to 0
-        while ruc_index < length(ruc_bytes)
-            set ruc_byte to ruc_bytes[ruc_index]
-            if ruc_byte < 32 then
-                if ruc_allow_tab is no or ruc_byte is not 9 then
-                    if ruc_byte is not 10 and ruc_byte is not 13 then
-                        _ini_fail("text must not contain control characters")
-                    end
+    to _ini_reject_controls_policy(rcp_value, rcp_allow_tab, rcp_allow_linebreaks)
+        // Explicit single-pass control policy. C0 controls other than TAB are
+        // always rejected. TAB requires allow_tab=yes. LF/CR require
+        // allow_linebreaks=yes and are never accepted in single-line fields.
+        // DEL, C1 controls, and Unicode line separators are always rejected.
+        set rcp_bytes to bytes.from_text(rcp_value)
+        set rcp_index to 0
+        while rcp_index < length(rcp_bytes)
+            set rcp_byte to rcp_bytes[rcp_index]
+            if rcp_byte is 9 then
+                if rcp_allow_tab is no then
+                    _ini_fail("text must not contain control characters")
                 end
-            else if ruc_byte is 127 then
+            else if rcp_byte is 10 or rcp_byte is 13 then
+                if rcp_allow_linebreaks is no then
+                    _ini_fail("text must not contain control characters")
+                end
+            else if rcp_byte < 32 then
                 _ini_fail("text must not contain control characters")
-            else if ruc_byte is 194 then
-                if ruc_index + 1 < length(ruc_bytes) then
-                    set ruc_next to ruc_bytes[ruc_index + 1]
-                    if ruc_next >= 128 and ruc_next <= 159 then
+            else if rcp_byte is 127 then
+                _ini_fail("text must not contain control characters")
+            else if rcp_byte is 194 then
+                if rcp_index + 1 < length(rcp_bytes) then
+                    set rcp_next to rcp_bytes[rcp_index + 1]
+                    if rcp_next >= 128 and rcp_next <= 159 then
                         _ini_fail("text must not contain control characters")
                     end
                 end
-            else if ruc_byte is 226 then
-                if ruc_index + 2 < length(ruc_bytes) then
-                    if ruc_bytes[ruc_index + 1] is 128 and (ruc_bytes[ruc_index + 2] is 168 or ruc_bytes[ruc_index + 2] is 169) then
+            else if rcp_byte is 226 then
+                if rcp_index + 2 < length(rcp_bytes) then
+                    if rcp_bytes[rcp_index + 1] is 128 and (rcp_bytes[rcp_index + 2] is 168 or rcp_bytes[rcp_index + 2] is 169) then
                         _ini_fail("text must not contain Unicode line separators")
                     end
                 end
             end
-            set ruc_index to ruc_index + 1
+            set rcp_index to rcp_index + 1
         end
-        give back ruc_value
+        give back rcp_value
+    end
+    to _ini_reject_unsafe_controls(ruc_value, ruc_allow_tab)
+        // Single-line field policy: line breaks are always rejected here.
+        give back _ini_reject_controls_policy(ruc_value, ruc_allow_tab, no)
+    end
+    to _ini_reject_unsafe_controls_source(ruc_value)
+        // Whole-source policy: source newlines are allowed (already
+        // normalized) and TAB is allowed inside keys, sections, and values.
+        give back _ini_reject_controls_policy(ruc_value, yes, yes)
+    end
+    to _ini_decode_codepoint(data, index)
+        // Decode the UTF-8 sequence starting at index into a codepoint.
+        // Inputs originate from bytes.from_text, so sequences are valid.
+        set dc_n to length(data)
+        if index >= dc_n then
+            give back -1
+        end
+        set dc_b0 to data[index]
+        if dc_b0 < 128 then
+            give back dc_b0
+        end
+        if dc_b0 >= 194 and dc_b0 <= 223 then
+            if index + 1 >= dc_n then
+                give back -1
+            end
+            give back (dc_b0 - 192) * 64 + (data[index + 1] - 128)
+        end
+        if dc_b0 >= 224 and dc_b0 <= 239 then
+            if index + 2 >= dc_n then
+                give back -1
+            end
+            give back (dc_b0 - 224) * 4096 + (data[index + 1] - 128) * 64 + (data[index + 2] - 128)
+        end
+        if dc_b0 >= 240 and dc_b0 <= 244 then
+            if index + 3 >= dc_n then
+                give back -1
+            end
+            give back (dc_b0 - 240) * 262144 + (data[index + 1] - 128) * 4096 + (data[index + 2] - 128) * 64 + (data[index + 3] - 128)
+        end
+        give back -1
+    end
+    to _ini_is_format_control(data, index)
+        // Report whether the UTF-8 sequence starting at index is a complete
+        // Unicode Cf (format control) codepoint: bidi/zero-width controls,
+        // Arabic/Syriac format marks, tag characters, and related ranges.
+        set fc_cp to _ini_decode_codepoint(data, index)
+        if fc_cp < 0 then
+            give back no
+        end
+        if fc_cp is 173 then
+            give back yes
+        end
+        if fc_cp >= 1536 and fc_cp <= 1541 then
+            give back yes
+        end
+        if fc_cp is 1564 or fc_cp is 1757 or fc_cp is 1807 then
+            give back yes
+        end
+        if fc_cp >= 2192 and fc_cp <= 2193 then
+            give back yes
+        end
+        if fc_cp is 2274 or fc_cp is 6158 then
+            give back yes
+        end
+        if fc_cp >= 8203 and fc_cp <= 8207 then
+            give back yes
+        end
+        if fc_cp >= 8234 and fc_cp <= 8238 then
+            give back yes
+        end
+        if fc_cp >= 8288 and fc_cp <= 8292 then
+            give back yes
+        end
+        if fc_cp >= 8294 and fc_cp <= 8303 then
+            give back yes
+        end
+        if fc_cp is 65279 then
+            give back yes
+        end
+        if fc_cp >= 65529 and fc_cp <= 65531 then
+            give back yes
+        end
+        if fc_cp is 69821 or fc_cp is 69837 then
+            give back yes
+        end
+        if fc_cp >= 78896 and fc_cp <= 78911 then
+            give back yes
+        end
+        if fc_cp >= 113824 and fc_cp <= 113827 then
+            give back yes
+        end
+        if fc_cp >= 119155 and fc_cp <= 119162 then
+            give back yes
+        end
+        if fc_cp is 917505 then
+            give back yes
+        end
+        if fc_cp >= 917536 and fc_cp <= 917631 then
+            give back yes
+        end
+        give back no
+    end
+    to _ini_reject_unicode_format(ruf_value)
+        set ruf_data to bytes.from_text(ruf_value)
+        set ruf_index to 0
+        while ruf_index < length(ruf_data)
+            if ruf_data[ruf_index] >= 194 then
+                if _ini_is_format_control(ruf_data, ruf_index) then
+                    _ini_fail("text must not contain Unicode format or bidi controls")
+                end
+            end
+            set ruf_index to ruf_index + 1
+        end
+        give back ruf_value
     end
     to _ini_record_has(rh_record, rh_key)
         if not is_record(rh_record) then
@@ -327,65 +454,83 @@ module data_ini_config
         end)
         give back collections.namedtuple(push(rs_names, rs_key), push(rs_values, rs_value))
     end
+    to _ini_validate_structural_name(value, label, max_len, is_section)
+        if not is_text(value) then
+            _ini_fail(label + " must be text")
+        end
+        if value is "" then
+            _ini_fail(label + " must not be empty")
+        end
+        if length(value) > max_len then
+            _ini_fail(label + " exceeds maximum length")
+        end
+        if text.trim(value) is not value then
+            _ini_fail(label + " must not have surrounding whitespace")
+        end
+        set vdata to bytes.from_text(value)
+        set vlen to length(vdata)
+        set vi to 0
+        while vi < vlen
+            set vb to vdata[vi]
+            if vb is 0 then
+                _ini_fail("text must not contain NUL bytes")
+            else if vb is 9 then
+                set vkeep to yes
+            else if vb is 10 then
+                _ini_fail(label + " must not contain a newline")
+            else if vb is 13 then
+                _ini_fail(label + " must not contain a carriage return")
+            else if vb < 32 or vb is 127 then
+                _ini_fail("text must not contain control characters")
+            else if vb is 194 then
+                if vi + 1 < vlen and vdata[vi + 1] >= 128 and vdata[vi + 1] <= 159 then
+                    _ini_fail("text must not contain control characters")
+                else if _ini_is_format_control(vdata, vi) then
+                    _ini_fail("text must not contain Unicode format or bidi controls")
+                end
+            else if vb is 226 then
+                if vi + 2 < vlen then
+                    set vb1 to vdata[vi + 1]
+                    set vb2 to vdata[vi + 2]
+                    if vb1 is 128 and (vb2 is 168 or vb2 is 169) then
+                        _ini_fail("text must not contain Unicode line separators")
+                    else if _ini_is_format_control(vdata, vi) then
+                        _ini_fail("text must not contain Unicode format or bidi controls")
+                    end
+                end
+            else if vb is 239 then
+                if vi + 2 < vlen then
+                    set vb1 to vdata[vi + 1]
+                    set vb2 to vdata[vi + 2]
+                    if vb1 is 187 and vb2 is 191 then
+                        _ini_fail(label + " must not contain a byte order mark")
+                    else if _ini_is_format_control(vdata, vi) then
+                        _ini_fail("text must not contain Unicode format or bidi controls")
+                    end
+                end
+            else if vb >= 194 then
+                if _ini_is_format_control(vdata, vi) then
+                    _ini_fail("text must not contain Unicode format or bidi controls")
+                end
+            end
+            if is_section is yes then
+                if vb is 91 then
+                    _ini_fail("section name must not contain '['")
+                else if vb is 93 then
+                    _ini_fail("section name must not contain ']'")
+                end
+            end
+            set vi to vi + 1
+        end
+        give back value
+    end
     to _ini_validate_section_name(vsn_name)
-        if not is_text(vsn_name) then
-            _ini_fail("section name must be text")
-        end
-        if vsn_name is "" then
-            _ini_fail("section name must not be empty")
-        end
-        if length(vsn_name) > INI_MAX_SECTION_NAME_CHARS then
-            _ini_fail("section name exceeds maximum length")
-        end
-        if text.trim(vsn_name) is not vsn_name then
-            _ini_fail("section name must not have surrounding whitespace")
-        end
-        _ini_reject_nul(vsn_name)
-        _ini_reject_unsafe_controls(vsn_name, yes)
-        if text.index_of(vsn_name, INI_BOM) is not nothing then
-            _ini_fail("section name must not contain a byte order mark")
-        end
-        if text.index_of(vsn_name, "\n") is not nothing then
-            _ini_fail("section name must not contain a newline")
-        end
-        if text.index_of(vsn_name, "\r") is not nothing then
-            _ini_fail("section name must not contain a carriage return")
-        end
-        if text.index_of(vsn_name, "[") is not nothing then
-            _ini_fail("section name must not contain '['")
-        end
-        if text.index_of(vsn_name, "]") is not nothing then
-            _ini_fail("section name must not contain ']'")
-        end
-        give back vsn_name
+        give back _ini_validate_structural_name(vsn_name, "section name", INI_MAX_SECTION_NAME_CHARS, yes)
     end
     to _ini_validate_key(vk_key)
-        if not is_text(vk_key) then
-            _ini_fail("key must be text")
-        end
-        if vk_key is "" then
-            _ini_fail("key must not be empty")
-        end
-        if length(vk_key) > INI_MAX_KEY_CHARS then
-            _ini_fail("key exceeds maximum length")
-        end
-        if text.trim(vk_key) is not vk_key then
-            _ini_fail("key must not have surrounding whitespace")
-        end
-        _ini_reject_nul(vk_key)
-        _ini_reject_unsafe_controls(vk_key, yes)
-        if text.index_of(vk_key, INI_BOM) is not nothing then
-            _ini_fail("key must not contain a byte order mark")
-        end
-        if text.index_of(vk_key, "\n") is not nothing then
-            _ini_fail("key must not contain a newline")
-        end
-        if text.index_of(vk_key, "\r") is not nothing then
-            _ini_fail("key must not contain a carriage return")
-        end
-        give back vk_key
+        give back _ini_validate_structural_name(vk_key, "key", INI_MAX_KEY_CHARS, no)
     end
-    to _ini_validate_record_limits(vrl_record, vrl_label, vrl_is_root)
+    to _ini_validate_record_limits(vrl_record, vrl_label, vrl_is_root, vrl_total)
         set vrl_names to keys(vrl_record)
         if vrl_is_root is yes then
             if length(vrl_names) > INI_MAX_ROOT_KEYS then
@@ -396,6 +541,9 @@ module data_ini_config
                 _ini_fail("section '" + vrl_label + "' exceeds maximum key count")
             end
         end
+        if vrl_total + length(vrl_names) > INI_MAX_TOTAL_KEYS then
+            _ini_fail("config exceeds maximum total key count")
+        end
         for each vrl_key in vrl_names
             if not is_text(vrl_key) then
                 _ini_fail("key must be text")
@@ -404,34 +552,59 @@ module data_ini_config
                 _ini_fail("key exceeds maximum length")
             end
             _ini_validate_key(vrl_key)
+            set vrl_value to collections.field(vrl_record, vrl_key)
+            if is_text(vrl_value) then
+                if length(vrl_value) > INI_MAX_VALUE_CHARS then
+                    _ini_fail("value exceeds maximum length")
+                end
+            end
         end
-        give back length(vrl_names)
+        give back vrl_total + length(vrl_names)
     end
     to _ini_validate_order_sections(vos_order, vos_sections)
         if not is_list(vos_order) then
             _ini_fail("config order must be a list")
         end
+        if length(vos_order) > INI_MAX_SECTIONS then
+            _ini_fail("config exceeds maximum section count")
+        end
         if not is_record(vos_sections) then
             _ini_fail("config sections must be a record")
+        end
+        set vos_record_names to keys(vos_sections)
+        if length(vos_record_names) > INI_MAX_SECTIONS then
+            _ini_fail("config exceeds maximum section count")
         end
         for each vos_name in vos_order
             if not is_text(vos_name) then
                 _ini_fail("section name must be text")
             end
         end
-        try
-            set vos_order_check to collections.namedtuple(vos_order, map(vos_order, to (vos_cb_name) give back nothing end))
-        catch vos_duplicate_order
-            _ini_fail("duplicate section in config order")
+        set vos_sorted_order to sort(vos_order)
+        set vos_order_index to 1
+        while vos_order_index < length(vos_sorted_order)
+            if vos_sorted_order[vos_order_index] is vos_sorted_order[vos_order_index - 1] then
+                _ini_fail("duplicate section in config order")
+            end
+            set vos_order_index to vos_order_index + 1
         end
-        set vos_record_names to keys(vos_sections)
+        for each vos_record_name in vos_record_names
+            if not is_text(vos_record_name) then
+                _ini_fail("section name must be text")
+            end
+        end
         if length(vos_record_names) is not length(vos_order) then
             _ini_fail("config sections do not match config order")
         end
-        for each vos_name2 in vos_order
-            if not _ini_record_has(vos_sections, vos_name2) then
-                _ini_fail("section '" + vos_name2 + "' is missing from config sections")
+        set vos_sorted_sections to sort(vos_record_names)
+        set vos_check_index to 0
+        while vos_check_index < length(vos_order)
+            if vos_sorted_order[vos_check_index] is not vos_sorted_sections[vos_check_index] then
+                _ini_fail("config sections do not match config order")
             end
+            set vos_check_index to vos_check_index + 1
+        end
+        for each vos_name2 in vos_order
             set vos_section_record to collections.field(vos_sections, vos_name2)
             if not is_record(vos_section_record) then
                 _ini_fail("section '" + vos_name2 + "' must be a record")
@@ -444,20 +617,14 @@ module data_ini_config
         set vcs_root to collections.field(vcs_config, "root")
         set vcs_sections to collections.field(vcs_config, "sections")
         _ini_validate_order_sections(vcs_order, vcs_sections)
-        if length(vcs_order) > INI_MAX_SECTIONS then
-            _ini_fail("config exceeds maximum section count")
-        end
-        set vcs_total to _ini_validate_record_limits(vcs_root, "root", yes)
+        set vcs_total to _ini_validate_record_limits(vcs_root, "root", yes, 0)
         for each vcs_name in vcs_order
             if length(vcs_name) > INI_MAX_SECTION_NAME_CHARS then
                 _ini_fail("section name exceeds maximum length")
             end
             _ini_validate_section_name(vcs_name)
             set vcs_record to collections.field(vcs_sections, vcs_name)
-            set vcs_total to vcs_total + _ini_validate_record_limits(vcs_record, vcs_name, no)
-        end
-        if vcs_total > INI_MAX_TOTAL_KEYS then
-            _ini_fail("config exceeds maximum total key count")
+            set vcs_total to _ini_validate_record_limits(vcs_record, vcs_name, no, vcs_total)
         end
         give back nothing
     end
@@ -500,10 +667,22 @@ module data_ini_config
             give back no
         end
         set ic_names to keys(ic_config)
+        if not ("marker" is in ic_names) then
+            give back no
+        end
+        if collections.field(ic_config, "marker") is not INI_MARKER then
+            give back no
+        end
         if not ("kind" is in ic_names) then
             give back no
         end
         if collections.field(ic_config, "kind") is not INI_KIND then
+            give back no
+        end
+        if not ("version" is in ic_names) then
+            give back no
+        end
+        if collections.field(ic_config, "version") is not INI_VERSION then
             give back no
         end
         if not ("order" is in ic_names) then
@@ -531,6 +710,27 @@ module data_ini_config
         end
         give back yes
     end
+    to _ini_looks_canonical(lc_config)
+        // Fail closed when a record carries any unambiguous canonical marker.
+        // A tampered canonical record (missing/renamed kind, tampered marker,
+        // or a canonical-shaped core) must never fall through to plain-record
+        // reinterpretation.
+        set lc_names to keys(lc_config)
+        if "marker" is in lc_names then
+            give back yes
+        end
+        if "kind" is in lc_names then
+            if collections.field(lc_config, "kind") is INI_KIND then
+                give back yes
+            end
+        end
+        if "order" is in lc_names and "root" is in lc_names and "sections" is in lc_names then
+            if is_list(collections.field(lc_config, "order")) and is_record(collections.field(lc_config, "root")) and is_record(collections.field(lc_config, "sections")) then
+                give back yes
+            end
+        end
+        give back no
+    end
     to _ini_from_plain_record(_ini_fpr_config)
         set _ini_fpr_root_keys to []
         set _ini_fpr_root_values to []
@@ -554,7 +754,7 @@ module data_ini_config
         end
         set _ini_fpr_root to collections.namedtuple(_ini_fpr_root_keys, _ini_fpr_root_values)
         set _ini_fpr_sections to collections.namedtuple(_ini_fpr_order, _ini_fpr_section_values)
-        set _ini_fpr_converted to {kind: INI_KIND, version: INI_VERSION, order: _ini_fpr_order, root: _ini_fpr_root, sections: _ini_fpr_sections, options: _ini_normalize_options(nothing)}
+        set _ini_fpr_converted to {kind: INI_KIND, marker: INI_MARKER, version: INI_VERSION, order: _ini_fpr_order, root: _ini_fpr_root, sections: _ini_fpr_sections, options: _ini_normalize_options(nothing)}
         _ini_validate_canonical_structure(_ini_fpr_converted)
         give back _ini_fpr_converted
     end
@@ -563,20 +763,39 @@ module data_ini_config
             give back ac_config
         end
         set ac_names to keys(ac_config)
-        set ac_has_ini_kind to no
-        if "kind" is in ac_names then
-            if collections.field(ac_config, "kind") is INI_KIND then
-                set ac_has_ini_kind to yes
-            end
-        end
-        if ac_has_ini_kind is yes then
-            if not _ini_is_config(ac_config) then
+        if _ini_looks_canonical(ac_config) is yes then
+            if not ("kind" is in ac_names) then
                 _ini_fail("malformed ini config record")
             end
-            if "version" is in ac_names then
-                if not is_text(collections.field(ac_config, "version")) then
-                    _ini_fail("config version must be text")
-                end
+            set ac_kind to collections.field(ac_config, "kind")
+            if not is_text(ac_kind) then
+                _ini_fail("config kind must be text")
+            end
+            if ac_kind is not INI_KIND then
+                _ini_fail("malformed ini config record")
+            end
+            if not ("marker" is in ac_names) then
+                _ini_fail("config marker is required")
+            end
+            set ac_marker to collections.field(ac_config, "marker")
+            if not is_text(ac_marker) then
+                _ini_fail("config marker must be text")
+            end
+            if ac_marker is not INI_MARKER then
+                _ini_fail("malformed ini config record")
+            end
+            if not ("version" is in ac_names) then
+                _ini_fail("config version is required")
+            end
+            if not is_text(collections.field(ac_config, "version")) then
+                _ini_fail("config version must be text")
+            end
+            set ac_version to collections.field(ac_config, "version")
+            if ac_version is not INI_VERSION then
+                _ini_fail("unsupported config version")
+            end
+            if not _ini_is_config(ac_config) then
+                _ini_fail("malformed ini config record")
             end
             _ini_validate_canonical_structure(ac_config)
             set ac_options to _ini_config_options(ac_config)
@@ -602,7 +821,7 @@ module data_ini_config
             end)
             set ac_folded_sections to collections.namedtuple(ac_sec_names, ac_sec_values)
             set ac_folded_root to _ini_fold_record(collections.field(ac_config, "root"), "key")
-            set ac_folded_config to {kind: INI_KIND, version: _ini_option(ac_config, "version", INI_VERSION), order: ac_folded_order, root: ac_folded_root, sections: ac_folded_sections, options: ac_options}
+            set ac_folded_config to {kind: INI_KIND, marker: INI_MARKER, version: ac_version, order: ac_folded_order, root: ac_folded_root, sections: ac_folded_sections, options: ac_options}
             _ini_validate_canonical_structure(ac_folded_config)
             give back ac_folded_config
         end
@@ -697,11 +916,23 @@ module data_ini_config
         if length(value) >= 2 then
             set first to text.slice(value, 0, 1)
             set last to text.slice(value, length(value) - 1, 1)
-            if first is "\"" and last is "\"" then
-                give back text.slice(value, 1, length(value) - 2)
-            end
-            if first is "'" and last is "'" then
-                give back text.slice(value, 1, length(value) - 2)
+            if first is last and (first is "\"" or first is "'") then
+                // Only strip the outer pair when the closing quote is not
+                // escaped by an odd run of backslashes.
+                set uq_slashes to 0
+                set uq_index to length(value) - 2
+                set uq_scanning to yes
+                while uq_index >= 1 and uq_scanning
+                    if text.slice(value, uq_index, 1) is "\\" then
+                        set uq_slashes to uq_slashes + 1
+                        set uq_index to uq_index - 1
+                    else
+                        set uq_scanning to no
+                    end
+                end
+                if (uq_slashes % 2) is 0 then
+                    give back text.slice(value, 1, length(value) - 2)
+                end
             end
         end
         give back value
@@ -765,13 +996,44 @@ module data_ini_config
         end
         give back luq_last
     end
+    to _ini_last_unescaped_quotes(luqs_value)
+        // Single linear scan recording the last unescaped index of each quote
+        // style so inline-comment stripping stays strictly linear.
+        set luqs_last_double to -1
+        set luqs_last_single to -1
+        set luqs_slashes to 0
+        set luqs_index to 0
+        while luqs_index < length(luqs_value)
+            set luqs_character to text.slice(luqs_value, luqs_index, 1)
+            if luqs_character is "\"" then
+                if (luqs_slashes % 2) is 0 then
+                    set luqs_last_double to luqs_index
+                end
+                set luqs_slashes to 0
+            else if luqs_character is "'" then
+                if (luqs_slashes % 2) is 0 then
+                    set luqs_last_single to luqs_index
+                end
+                set luqs_slashes to 0
+            else if luqs_character is "\\" then
+                set luqs_slashes to luqs_slashes + 1
+            else
+                set luqs_slashes to 0
+            end
+            set luqs_index to luqs_index + 1
+        end
+        give back {double: luqs_last_double, single: luqs_last_single}
+    end
     to _ini_has_prefix_at(value, position, prefixes)
         set remaining to length(value) - position
+        set at_character to text.slice(value, position, 1)
         for each prefix in prefixes
             set prefix_len to length(prefix)
             if prefix_len <= remaining then
-                if text.slice(value, position, prefix_len) is prefix then
-                    give back yes
+                if starts_with(prefix, at_character) then
+                    if text.slice(value, position, prefix_len) is prefix then
+                        give back yes
+                    end
                 end
             end
         end
@@ -781,8 +1043,9 @@ module data_ini_config
         if length(prefixes) is 0 then
             give back value
         end
-        set last_double to _ini_last_unescaped_quote(value, "\"")
-        set last_single to _ini_last_unescaped_quote(value, "'")
+        set quote_indices to _ini_last_unescaped_quotes(value)
+        set last_double to quote_indices.double
+        set last_single to quote_indices.single
         set quote to ""
         set escaped to no
         set index to 0
@@ -884,7 +1147,7 @@ module data_ini_config
         set text_source to text.replace(text_source, "\r\n", "\n")
         set text_source to text.replace(text_source, "\r", "\n")
         _ini_reject_nul(text_source)
-        _ini_reject_unsafe_controls(text_source, yes)
+        _ini_reject_unsafe_controls_source(text_source)
         set lines to text.split(text_source, "\n")
         if length(lines) > INI_MAX_LINES then
             _ini_fail("INI source exceeds maximum line count")
@@ -1004,7 +1267,7 @@ module data_ini_config
             give back _ini_finalize_entries(sec_record_x7.keys, sec_record_x7.values, strict, "section '" + sec_name + "'")
         end)
         set section_record to collections.namedtuple(order, section_records_list)
-        give back {kind: INI_KIND, version: INI_VERSION, order: order, root: root_record, sections: section_record, options: settings}
+        give back {kind: INI_KIND, marker: INI_MARKER, version: INI_VERSION, order: order, root: root_record, sections: section_record, options: settings}
     end
     to _ini_section_exists(config, name)
         if not is_text(name) then
@@ -1026,6 +1289,48 @@ module data_ini_config
         end
         give back no
     end
+    to _ini_check_lookup_args(la_section, la_key, la_dotted)
+        if la_dotted is yes then
+            if is_text(la_section) then
+                if length(la_section) > INI_MAX_DOTTED_LOOKUP_CHARS then
+                    _ini_fail("lookup key exceeds maximum length")
+                end
+            end
+            if is_text(la_key) then
+                if length(la_key) > INI_MAX_DOTTED_LOOKUP_CHARS then
+                    _ini_fail("lookup key exceeds maximum length")
+                end
+            end
+            give back nothing
+        end
+        if is_text(la_section) then
+            if length(la_section) > INI_MAX_SECTION_NAME_CHARS then
+                _ini_fail("lookup section exceeds maximum length")
+            end
+        end
+        if is_text(la_key) then
+            if length(la_key) > INI_MAX_KEY_CHARS then
+                _ini_fail("lookup key exceeds maximum length")
+            end
+        end
+        give back nothing
+    end
+    to _ini_dotted_splits(ds_source)
+        // Linear scan collecting dot positions for dotted lookups. The number
+        // of lookup splits is explicitly capped to keep lookups bounded.
+        set ds_splits to []
+        set ds_index to 0
+        while ds_index < length(ds_source)
+            if text.slice(ds_source, ds_index, 1) is "." then
+                if length(ds_splits) >= INI_MAX_LOOKUP_SEGMENTS then
+                    _ini_fail("dotted lookup exceeds maximum segment count")
+                end
+                set ds_splits to push(ds_splits, ds_index)
+            end
+            set ds_index to ds_index + 1
+        end
+        give back ds_splits
+    end
     to _ini_lookup_value(config, section, key)
         if not is_record(config) then
             give back {found: no, value: nothing}
@@ -1033,11 +1338,18 @@ module data_ini_config
         if not is_text(key) then
             give back {found: no, value: nothing}
         end
+        if length(key) > INI_MAX_KEY_CHARS then
+            // Out-of-range keys can never exist in a validated config.
+            give back {found: no, value: nothing}
+        end
         set lookup_section to section
         if lookup_section is nothing then
             set lookup_section to ""
         end
         if not is_text(lookup_section) then
+            give back {found: no, value: nothing}
+        end
+        if length(lookup_section) > INI_MAX_SECTION_NAME_CHARS then
             give back {found: no, value: nothing}
         end
         set case_sensitive to _ini_case_sensitive(config)
@@ -1069,6 +1381,7 @@ module data_ini_config
         set lookup_key to key
         set answer to fallback
         if lookup_key is nothing then
+            _ini_check_lookup_args(lookup_section, nothing, yes)
             set lookup_key to lookup_section
             set lookup_section to ""
             if is_text(lookup_key) then
@@ -1078,19 +1391,13 @@ module data_ini_config
                     if direct.found is yes then
                         give back direct.value
                     end
-                    set dotted_cursor to 0
-                    set dotted_remaining to dotted_source
-                    while text.index_of(dotted_remaining, ".") is not nothing
-                        set dotted_offset to text.index_of(dotted_remaining, ".")
-                        set dotted_index to dotted_cursor + dotted_offset
+                    for each dotted_index in _ini_dotted_splits(dotted_source)
                         set dotted_section to text.slice(dotted_source, 0, dotted_index)
                         set dotted_key to text.slice(dotted_source, dotted_index + 1, length(dotted_source) - dotted_index - 1)
                         set dotted to _ini_lookup_value(config, dotted_section, dotted_key)
                         if dotted.found is yes then
                             give back dotted.value
                         end
-                        set dotted_cursor to dotted_index + 1
-                        set dotted_remaining to text.slice(dotted_source, dotted_cursor, length(dotted_source) - dotted_cursor)
                     end
                     give back answer
                 end
@@ -1100,7 +1407,12 @@ module data_ini_config
                 set answer to lookup_key
                 set lookup_key to lookup_section
                 set lookup_section to ""
+                _ini_check_lookup_args(lookup_section, lookup_key, no)
+            else
+                _ini_check_lookup_args(lookup_section, lookup_key, no)
             end
+        else
+            _ini_check_lookup_args(lookup_section, lookup_key, no)
         end
         set result to _ini_lookup_value(config, lookup_section, lookup_key)
         if result.found is yes then
@@ -1120,24 +1432,19 @@ module data_ini_config
             set dotted_form to yes
             set dotted_source to lookup_key
         end
+        _ini_check_lookup_args(lookup_section, lookup_key, dotted_form)
         set direct to _ini_lookup_value(config, lookup_section, lookup_key)
         if direct.found is yes then
             give back yes
         end
         if dotted_form is yes then
             if is_text(dotted_source) then
-                set dotted_cursor to 0
-                set dotted_remaining to dotted_source
-                while text.index_of(dotted_remaining, ".") is not nothing
-                    set dotted_offset to text.index_of(dotted_remaining, ".")
-                    set dotted_index to dotted_cursor + dotted_offset
+                for each dotted_index in _ini_dotted_splits(dotted_source)
                     set dotted_section to text.slice(dotted_source, 0, dotted_index)
                     set dotted_key to text.slice(dotted_source, dotted_index + 1, length(dotted_source) - dotted_index - 1)
                     if _ini_lookup_value(config, dotted_section, dotted_key).found is yes then
                         give back yes
                     end
-                    set dotted_cursor to dotted_index + 1
-                    set dotted_remaining to text.slice(dotted_source, dotted_cursor, length(dotted_source) - dotted_cursor)
                 end
             end
         end
@@ -1151,6 +1458,9 @@ module data_ini_config
         end
         if not is_text(lookup_section) then
             give back []
+        end
+        if length(lookup_section) > INI_MAX_SECTION_NAME_CHARS then
+            _ini_fail("lookup section exceeds maximum length")
         end
         if lookup_section is "" then
             give back keys(_ini_root_record(config))
@@ -1195,11 +1505,16 @@ module data_ini_config
         end
         set inline_prefixes to _ini_option(settings, "inline_comment_prefixes", [])
         set strip_quotes to _ini_option(settings, "strip_quotes", no)
-        set candidates to [value, "\"" + value + "\"", "'" + value + "'"]
-        for each candidate in candidates
-            if _ini_decode_value(candidate, inline_prefixes, strip_quotes) is value then
-                give back candidate
-            end
+        if _ini_decode_value(value, inline_prefixes, strip_quotes) is value then
+            give back value
+        end
+        set quoted_candidate to "\"" + value + "\""
+        if _ini_decode_value(quoted_candidate, inline_prefixes, strip_quotes) is value then
+            give back quoted_candidate
+        end
+        set quoted_candidate to "'" + value + "'"
+        if _ini_decode_value(quoted_candidate, inline_prefixes, strip_quotes) is value then
+            give back quoted_candidate
         end
         _ini_fail("value cannot be safely encoded for the configured INI options")
         give back value
@@ -1227,21 +1542,6 @@ module data_ini_config
             give back _ini_encode_text(rendered, settings)
         end
         give back _ini_encode_text(to_text(value), settings)
-    end
-    to _ini_candidate_lines(key, value, encoded, delimiters)
-        if value is nothing then
-            give back [key]
-        end
-        set candidates to []
-        for each delimiter in delimiters
-            set candidates to push(candidates, key + " " + delimiter + " " + encoded)
-        end
-        if encoded is "" then
-            for each delimiter in delimiters
-                set candidates to push(candidates, key + delimiter + encoded)
-            end
-        end
-        give back candidates
     end
     to _ini_line_encodes(line, key, value, delimiters, comment_prefixes, inline_prefixes, strip_quotes, allow_no_value)
         set stripped to text.trim(line)
@@ -1299,13 +1599,33 @@ module data_ini_config
         if value is not nothing and not is_text(value) then
             set expected to encoded
         end
-        set candidates to _ini_candidate_lines(key, value, encoded, delimiters)
-        for each candidate in candidates
-            if _ini_line_encodes(candidate, key, expected, delimiters, comment_prefixes, inline_prefixes, strip_quotes, allow_no_value) then
-                if length(candidate) > INI_MAX_LINE_CHARS then
+        if value is nothing then
+            if _ini_line_encodes(key, key, expected, delimiters, comment_prefixes, inline_prefixes, strip_quotes, allow_no_value) then
+                if length(key) > INI_MAX_LINE_CHARS then
                     _ini_fail("serialized line exceeds maximum length")
                 end
-                give back candidate
+                give back key
+            end
+        else
+            for each delimiter in delimiters
+                set candidate to key + " " + delimiter + " " + encoded
+                if _ini_line_encodes(candidate, key, expected, delimiters, comment_prefixes, inline_prefixes, strip_quotes, allow_no_value) then
+                    if length(candidate) > INI_MAX_LINE_CHARS then
+                        _ini_fail("serialized line exceeds maximum length")
+                    end
+                    give back candidate
+                end
+            end
+            if encoded is "" then
+                for each delimiter in delimiters
+                    set candidate to key + delimiter + encoded
+                    if _ini_line_encodes(candidate, key, expected, delimiters, comment_prefixes, inline_prefixes, strip_quotes, allow_no_value) then
+                        if length(candidate) > INI_MAX_LINE_CHARS then
+                            _ini_fail("serialized line exceeds maximum length")
+                        end
+                        give back candidate
+                    end
+                end
             end
         end
         _ini_fail("value cannot be safely encoded for the configured INI options")
@@ -1340,12 +1660,14 @@ module data_ini_config
             if _ini_option(sc_settings, "allow_no_value", no) is not yes then
                 _ini_fail("set_key cannot write a key without a value unless allow_no_value is enabled")
             end
-        else if is_text(sc_target_value) then
-            if _ini_option(sc_settings, "strip_quotes", no) is yes then
-                _ini_validate_line_safe_text(sc_target_value)
+        else if _ini_option(sc_settings, "strip_quotes", no) is yes then
+            if is_text(sc_target_value) then
+                set sc_encoded_check to _ini_encode_text(sc_target_value, sc_settings)
             else
-                _ini_validate_value_text(sc_target_value)
+                set sc_encoded_check to _ini_value_text(sc_target_value, sc_settings)
             end
+        else if is_text(sc_target_value) then
+            _ini_validate_value_text(sc_target_value)
         end
         set sc_root to _ini_root_record(sc_config)
         set sc_section_records to _ini_sections_record(sc_config)
@@ -1366,7 +1688,7 @@ module data_ini_config
                 set sc_section_records to _ini_record_set(sc_section_records, sc_target_section, collections.namedtuple([sc_target_key], [sc_target_value]))
             end
         end
-        set sc_result to {kind: INI_KIND, version: INI_VERSION, order: sc_order, root: sc_root, sections: sc_section_records, options: _ini_config_options(sc_config)}
+        set sc_result to {kind: INI_KIND, marker: INI_MARKER, version: INI_VERSION, order: sc_order, root: sc_root, sections: sc_section_records, options: _ini_config_options(sc_config)}
         _ini_validate_canonical_structure(sc_result)
         give back sc_result
     end
@@ -1395,11 +1717,27 @@ module data_ini_config
         set delimiters to _ini_option(settings, "delimiters", ["="])
         set comment_prefixes to _ini_option(settings, "comment_prefixes", INI_DEFAULT_COMMENTS)
         set lines to []
+        set rendered_count to 0
+        set total_chars to 0
         set root to _ini_root_record(config)
         set order to _ini_order_of(config)
         set section_records to _ini_sections_record(config)
         for each key in keys(root)
-            append("lines", _ini_render_pair(key, collections.field(root, key), delimiters, comment_prefixes, settings))
+            set rendered_line to _ini_render_pair(key, collections.field(root, key), delimiters, comment_prefixes, settings)
+            if length(rendered_line) > INI_MAX_LINE_CHARS then
+                _ini_fail("serialized line exceeds maximum length")
+            end
+            set next_count to rendered_count + 1
+            if next_count + 1 > INI_MAX_LINES then
+                _ini_fail("serialized output exceeds maximum line count")
+            end
+            set next_chars to total_chars + length(rendered_line) + 1
+            if next_chars > INI_MAX_SOURCE_CHARS then
+                _ini_fail("serialized output exceeds maximum size")
+            end
+            append("lines", rendered_line)
+            set rendered_count to next_count
+            set total_chars to next_chars
         end
         for each name in order
             _ini_validate_section_name(name)
@@ -1407,32 +1745,57 @@ module data_ini_config
                 if name is in keys(section_records) then
                     set record to collections.field(section_records, name)
                     if is_record(record) then
-                        if length(lines) > 0 then
+                        if rendered_count > 0 then
+                            set next_count to rendered_count + 1
+                            if next_count + 1 > INI_MAX_LINES then
+                                _ini_fail("serialized output exceeds maximum line count")
+                            end
+                            set next_chars to total_chars + 1
+                            if next_chars > INI_MAX_SOURCE_CHARS then
+                                _ini_fail("serialized output exceeds maximum size")
+                            end
                             append("lines", "")
+                            set rendered_count to next_count
+                            set total_chars to next_chars
                         end
-                        append("lines", "[" + name + "]")
+                        set rendered_line to "[" + name + "]"
+                        if length(rendered_line) > INI_MAX_LINE_CHARS then
+                            _ini_fail("serialized line exceeds maximum length")
+                        end
+                        set next_count to rendered_count + 1
+                        if next_count + 1 > INI_MAX_LINES then
+                            _ini_fail("serialized output exceeds maximum line count")
+                        end
+                        set next_chars to total_chars + length(rendered_line) + 1
+                        if next_chars > INI_MAX_SOURCE_CHARS then
+                            _ini_fail("serialized output exceeds maximum size")
+                        end
+                        append("lines", rendered_line)
+                        set rendered_count to next_count
+                        set total_chars to next_chars
                         for each key in keys(record)
-                            append("lines", _ini_render_pair(key, collections.field(record, key), delimiters, comment_prefixes, settings))
+                            set rendered_line to _ini_render_pair(key, collections.field(record, key), delimiters, comment_prefixes, settings)
+                            if length(rendered_line) > INI_MAX_LINE_CHARS then
+                                _ini_fail("serialized line exceeds maximum length")
+                            end
+                            set next_count to rendered_count + 1
+                            if next_count + 1 > INI_MAX_LINES then
+                                _ini_fail("serialized output exceeds maximum line count")
+                            end
+                            set next_chars to total_chars + length(rendered_line) + 1
+                            if next_chars > INI_MAX_SOURCE_CHARS then
+                                _ini_fail("serialized output exceeds maximum size")
+                            end
+                            append("lines", rendered_line)
+                            set rendered_count to next_count
+                            set total_chars to next_chars
                         end
                     end
                 end
             end
         end
-        if length(lines) is 0 then
+        if rendered_count is 0 then
             give back ""
-        end
-        if length(lines) + 1 > INI_MAX_LINES then
-            _ini_fail("serialized output exceeds maximum line count")
-        end
-        set total_chars to 0
-        for each rendered_line in lines
-            if length(rendered_line) > INI_MAX_LINE_CHARS then
-                _ini_fail("serialized line exceeds maximum length")
-            end
-            set total_chars to total_chars + length(rendered_line) + 1
-        end
-        if total_chars > INI_MAX_SOURCE_CHARS then
-            _ini_fail("serialized output exceeds maximum size")
         end
         give back text.join(lines, "\n") + "\n"
     end

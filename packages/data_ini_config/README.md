@@ -7,6 +7,7 @@ and canonical serialization.
 
 - `parse_ini(source, options)` parses text or a list of lines into a config.
 - `get_key(config, section, key, fallback)` reads a key with a fallback.
+- `get_root_key(config, key, fallback)` and `get_section_key(config, section, key, fallback)` are explicit helpers that avoid three-argument overload ambiguity.
 - `set_key(config, section, key, value)` writes a non-`nothing` value into a
   section (or root with section `""`/`nothing`).
 - `set_root_key(config, key, value)` writes a root key without overload ambiguity.
@@ -38,6 +39,8 @@ expect I.stringify(config) to be "name = demo\n\n[server]\nhost = localhost\npor
 A config is a record with these fields:
 
 - `kind` is always `"ini_config"`.
+- `marker` is always `"data_ini_config/canonical/v1"`.
+- `version` is always `"1"`.
 - `order` is the list of section names in first-seen order.
 - `root` holds keys that appear before the first section.
 - `sections` maps each section name to its ordered key record.
@@ -53,8 +56,9 @@ across repeated round-trips. `get_key` never depends on record hash order.
 - Full-line comments beginning with `;` or `#`.
 - Blank lines and surrounding key/value whitespace.
 - A single leading UTF-8 BOM is stripped; LF, CRLF, and lone CR line endings.
-- Empty values, quoted values, and unicode in keys, values, and sections. BOM
-  bytes remain valid inside values, but are rejected in keys and section names.
+- Empty values, quoted values, and unicode in keys, values, and sections. A
+  leading UTF-8 BOM is stripped; BOM bytes and other Unicode Cf format/bidi
+  controls are rejected in keys, section names, values, and options.
 - Section names may contain spaces and dots.
 - Trailing comments after a section header.
 - Duplicate sections and keys are rejected by default.
@@ -82,7 +86,10 @@ BOM bytes in keys or section names, `nothing` writes through `set_key`,
 malformed or partial canonical metadata, invalid option coercions, limit
 violations, and syntax errors all fail through Redblue's normal catchable
 runtime failure (`try` / `catch`); they never silently fall back or mutate the
-input config.
+input config. Mutation values are validated through the same encoder used by
+`stringify`, and structured list/record values are bounded for nesting depth,
+item count, and rendered size. Error messages replace unsafe control and format
+characters with `?` and are bounded in length.
 
 ## Options
 
@@ -119,10 +126,11 @@ expect I.get_key(folded, "", "NAME") to be "Demo"
   the exact root key is absent. Splits are tried left to right, so a section
   named `my.section` resolves through `get_key(config, "my.section.key")`.
 - Three arguments: `get_key(config, section, key)` reads a section key with a
-  `nothing` fallback. `get_key(config, key, fallback)` reads a root key when the
-  fallback is a non-text value.
+  `nothing` fallback. The legacy root fallback form `get_key(config, key,
+  fallback)` only applies when the fallback is a non-text value.
 - Four arguments: explicit `section`, `key`, and `fallback`. Use `""` or
-  `nothing` as the section for root keys.
+  `nothing` as the section for root keys. Prefer the explicit `get_root_key`
+  and `get_section_key` helpers for text fallbacks.
 
 A missing key, a missing section, or a non-record config returns the fallback.
 A key that exists with the stored value `nothing` is distinguished from a
@@ -167,9 +175,9 @@ record-valued fields are sections and scalar fields are root keys. `get_key`,
 `has_key`, `sections`, `section_keys`, and `stringify` use that interpretation
 directly, and `set_key` converts a plain record before applying the mutation. A
 plain record whose `kind` field is `"ini_config"` is not treated as plain data:
-it must carry the complete valid canonical shape (`order`, `root`, `sections`,
-and optional `version`/`options`) or it is rejected as partial/malformed
-canonical metadata. Use a different `kind` value (or omit it) for ordinary
+it must carry the complete valid canonical shape (`marker`, `version`, `order`,
+`root`, and `sections`, plus optional `options`) or it is rejected as
+partial/malformed canonical metadata. Use a different `kind` value (or omit it) for ordinary
 records whose data happens to include a `kind` field.
 
 ## Serialization rules
@@ -208,7 +216,8 @@ no configured delimiter can represent the value without loss it raises
 instead of emitting a lossy line (for example an empty value that would trim
 away to a no-value key). Keys or section names containing byte order marks anywhere are rejected
 because the parser strips only a single leading source BOM and enforces
-BOM-free keys/section names; BOM bytes inside values are preserved. Keys
+BOM-free keys/section names; BOM bytes inside values are rejected along with
+all other Unicode Cf controls. Keys
 without values are only emitted when `allow_no_value` is enabled; otherwise
 `stringify` rejects them. No-value keys that would be truncated by a configured inline
 comment prefix are rejected, so they cannot silently lose text on the next

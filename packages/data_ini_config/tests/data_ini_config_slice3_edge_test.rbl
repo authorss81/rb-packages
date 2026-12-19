@@ -66,14 +66,14 @@ test "slice3: plain records with reserved field names remain ordinary data but p
     expect I.get_key(d3_again, "", "a") to be "1"
 end
 
-test "slice3: documented manual canonical shape without version is honored"
+test "slice3: documented manual canonical shape with marker and version is honored"
     import data_ini_config to I
-    set d3m_manual to {kind: "ini_config", order: ["s"], root: {a: "1"}, sections: {s: {b: "2"}}, options: {}}
+    set d3m_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {a: "1"}, sections: {s: {b: "2"}}, options: {}}
     expect I.get_key(d3m_manual, "", "a") to be "1"
     expect I.get_key(d3m_manual, "s", "b") to be "2"
     expect I.sections(d3m_manual) to be ["s"]
     expect I.stringify(d3m_manual) to be "a = 1\n\n[s]\nb = 2\n"
-    set d3m_pipe to {kind: "ini_config", order: ["s"], root: {a: "1"}, sections: {s: {b: "2"}}, options: {delimiters: "|"}}
+    set d3m_pipe to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {a: "1"}, sections: {s: {b: "2"}}, options: {delimiters: "|"}}
     expect I.stringify(d3m_pipe) to be "a | 1\n\n[s]\nb | 2\n"
 end
 

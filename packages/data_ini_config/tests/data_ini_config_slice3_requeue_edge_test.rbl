@@ -105,9 +105,9 @@ end
 test "slice3 requeue: stringify rejects invalid serialization options before emitting"
     import data_ini_config to I
     set req_bad to [
-        {kind: "ini_config", order: [], root: {a: "1"}, sections: {}, options: {delimiters: ""}},
-        {kind: "ini_config", order: [], root: {a: "1"}, sections: {}, options: {delimiters: ["=="]}},
-        {kind: "ini_config", order: [], root: {a: "1"}, sections: {}, options: {comment_prefixes: [""]}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: {delimiters: ""}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: {delimiters: ["=="]}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: {comment_prefixes: [""]}}
     ]
     set req_all_rejected to yes
     for each req_case in req_bad
@@ -143,7 +143,7 @@ end
 
 test "slice3 requeue: section_keys rejects a non-record canonical section entry"
     import data_ini_config to I
-    set req_config to {kind: "ini_config", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}}
+    set req_config to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}}
     set req_rejected to no
     try
         I.section_keys(req_config, "s")

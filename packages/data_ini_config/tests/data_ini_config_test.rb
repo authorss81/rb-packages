@@ -572,26 +572,29 @@ test "stringify quotes inline-marker values when strip_quotes is enabled"
     expect I.get_key(again, "", "d") to be "'left ; right'"
     expect I.stringify(again) to be rendered
 end
-test "stringify rejects inline-marker values that cannot round-trip without strip_quotes"
+test "mutation and stringify reject inline-marker values that cannot round-trip without strip_quotes"
     import data_ini_config to I
     set options to {inline_comment_prefixes: [";", "#"]}
     set config to I.parse_ini("a = x\n", options)
-    set config to I.set_key(config, "", "a", "left ; right")
-    set rejected to no
-    try
-        I.stringify(config)
-    catch problem
-        set rejected to yes
+    set bad_values to ["left ; right", "#x"]
+    for each bad_value in bad_values
+        set rejected to no
+        try
+            I.set_key(config, "", "a", bad_value)
+        catch error of Runtime problem
+            expect contains(problem.message, "cannot be safely encoded") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
+        set manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: collections.namedtuple(["a"], [bad_value]), sections: {}, options: options}
+        set rejected to no
+        try
+            I.stringify(manual)
+        catch problem
+            set rejected to yes
+        end
+        expect rejected to be yes
     end
-    expect rejected to be yes
-    set config to I.set_key(config, "", "a", "#x")
-    set rejected to no
-    try
-        I.stringify(config)
-    catch problem
-        set rejected to yes
-    end
-    expect rejected to be yes
     set config to I.set_key(config, "", "a", "said \"left ; right\"")
     set again to I.parse_ini(I.stringify(config), options)
     expect I.get_key(again, "", "a") to be "said \"left ; right\""

@@ -38,7 +38,7 @@ end
 test "slice3 resume: stringify folds case-insensitive names into a stable canonical form"
     import data_ini_config to I
     set res_opts to {case_sensitive: no}
-    set res_manual to {kind: "ini_config", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x"}}, options: res_opts}
+    set res_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["Server"], root: {Name: "Demo"}, sections: {Server: {Host: "x"}}, options: res_opts}
     set res_rendered to I.stringify(res_manual)
     expect res_rendered to be "name = Demo\n\n[server]\nhost = x\n"
     set res_again to I.parse_ini(res_rendered, res_opts)
@@ -47,9 +47,9 @@ test "slice3 resume: stringify folds case-insensitive names into a stable canoni
     expect I.stringify(res_again) to be res_rendered
 
     set res_bad to [
-        {kind: "ini_config", order: ["S", "s"], root: {}, sections: {S: {a: "1"}, s: {b: "2"}}, options: res_opts},
-        {kind: "ini_config", order: [], root: {A: "1", a: "2"}, sections: {}, options: res_opts},
-        {kind: "ini_config", order: ["S"], root: {}, sections: {S: {K: "1", k: "2"}}, options: res_opts}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["S", "s"], root: {}, sections: {S: {a: "1"}, s: {b: "2"}}, options: res_opts},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {A: "1", a: "2"}, sections: {}, options: res_opts},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["S"], root: {}, sections: {S: {K: "1", k: "2"}}, options: res_opts}
     ]
     set res_rejected to 0
     for each res_case in res_bad
@@ -61,17 +61,17 @@ test "slice3 resume: stringify folds case-insensitive names into a stable canoni
     end
     expect res_rejected to be 3
 
-    set res_sensitive to {kind: "ini_config", order: ["S"], root: {A: "1"}, sections: {S: {K: "v"}}, options: {}}
+    set res_sensitive to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["S"], root: {A: "1"}, sections: {S: {K: "v"}}, options: {}}
     expect I.stringify(res_sensitive) to be "A = 1\n\n[S]\nK = v\n"
 end
 
 test "slice3 resume: stringify rejects malformed canonical records instead of reinterpreting them"
     import data_ini_config to I
     set res_bad to [
-        {kind: "ini_config", order: [], root: "oops", sections: {}, options: {}},
-        {kind: "ini_config", order: "oops", root: {}, sections: {}, options: {}},
-        {kind: "ini_config", order: [], root: {}, sections: "oops", options: {}},
-        {kind: "ini_config", order: [], root: [], sections: {}, options: {}}
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: "oops", sections: {}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: "oops", root: {}, sections: {}, options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: "oops", options: {}},
+        {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: [], sections: {}, options: {}}
     ]
     set res_rejected to 0
     for each res_case in res_bad
@@ -105,7 +105,7 @@ test "slice3 resume: get_key rejects malformed canonical configs and still reads
     import data_ini_config to I
     set res_rejected to no
     try
-        I.get_key({kind: "ini_config", order: [], root: 42, sections: {}, options: {}}, "", "a", "fb")
+        I.get_key({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: 42, sections: {}, options: {}}, "", "a", "fb")
     catch res_problem
         set res_rejected to yes
     end
@@ -128,12 +128,12 @@ test "slice3 resume: get_key rejects malformed canonical configs and still reads
     expect I.get_key({kind: "other", a: "1"}, "", "a") to be "1"
     expect I.get_key({kind: "other", a: "1"}, "a") to be "1"
     expect I.get_key("not a record", "", "a", "fb") to be "fb"
-    expect I.get_key({kind: "ini_config", order: [], root: {a: "1"}, sections: {}, options: {}}, "", "a") to be "1"
+    expect I.get_key({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: {}}, "", "a") to be "1"
 end
 
 test "slice3 resume: set_key rejects shadowing options and malformed configs atomically"
     import data_ini_config to I
-    set res_shadow to {kind: "ini_config", order: [], root: {}, sections: {}, options: {comment_prefixes: ["["]}}
+    set res_shadow to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {}, options: {comment_prefixes: ["["]}}
     set res_rejected to no
     try
         I.set_key(res_shadow, "s", "k", "1")
@@ -159,7 +159,7 @@ test "slice3 resume: set_key rejects shadowing options and malformed configs ato
     expect collections.field(res_shadow, "root") to be {}
     expect collections.field(res_shadow, "sections") to be {}
 
-    set res_malformed to {kind: "ini_config", order: [], root: "oops", sections: {}, options: {}}
+    set res_malformed to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: "oops", sections: {}, options: {}}
     set res_bad to no
     try
         I.set_key(res_malformed, "s", "k", "1")
@@ -186,7 +186,7 @@ test "slice3 resume: set_root_key folds names and rejects malformed records"
 
     set res_rejected to no
     try
-        I.set_root_key({kind: "ini_config", order: [], root: [], sections: {}, options: {}}, "a", "1")
+        I.set_root_key({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: [], sections: {}, options: {}}, "a", "1")
     catch res_problem
         set res_rejected to yes
     end
@@ -206,7 +206,7 @@ test "slice3 resume: set_no_value writes folded sections and rejects malformed r
 
     set res_rejected to no
     try
-        I.set_no_value({kind: "ini_config", order: [], root: {}, sections: 5, options: {}}, "", "flag")
+        I.set_no_value({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: 5, options: {}}, "", "flag")
     catch res_problem
         set res_rejected to yes
     end
@@ -217,7 +217,7 @@ test "slice3 resume: sections rejects malformed canonical configs and keeps plai
     import data_ini_config to I
     set res_rejected to no
     try
-        I.sections({kind: "ini_config", order: 5, root: {}, sections: {}, options: {}})
+        I.sections({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: 5, root: {}, sections: {}, options: {}})
     catch res_problem
         set res_rejected to yes
     end
@@ -234,7 +234,7 @@ test "slice3 resume: has_key rejects malformed canonical configs and keeps liter
     import data_ini_config to I
     set res_rejected to no
     try
-        I.has_key({kind: "ini_config", order: [], root: {}, sections: [], options: {}}, "", "a")
+        I.has_key({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: [], options: {}}, "", "a")
     catch res_problem
         set res_rejected to yes
     end
@@ -259,7 +259,7 @@ test "slice3 resume: section_keys rejects malformed canonical configs and keeps 
     import data_ini_config to I
     set res_rejected to no
     try
-        I.section_keys({kind: "ini_config", order: [], root: {}, sections: 7, options: {}}, "")
+        I.section_keys({kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: 7, options: {}}, "")
     catch res_problem
         set res_rejected to yes
     end
@@ -285,7 +285,7 @@ test "slice3 resume stress: 200 uppercase sections fold into a stable lowercase 
         set res_records to push(res_records, collections.namedtuple([res_key], [to_text(res_index)]))
         set res_index to res_index + 1
     end
-    set res_config to {kind: "ini_config", order: res_order, root: {}, sections: collections.namedtuple(res_names, res_records), options: {case_sensitive: no}}
+    set res_config to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: res_order, root: {}, sections: collections.namedtuple(res_names, res_records), options: {case_sensitive: no}}
     set res_rendered to I.stringify(res_config)
     expect text.index_of(res_rendered, "Section_") is nothing to be yes
     expect text.index_of(res_rendered, "Key_") is nothing to be yes

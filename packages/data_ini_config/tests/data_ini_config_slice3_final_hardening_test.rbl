@@ -102,12 +102,12 @@ test "slice3 final hardening: sections coerces boolean include_root text and rej
     set fh_names to I.sections(fh_config)
     set fh_names to push(fh_names, "ghost")
     expect I.sections(fh_config) to be ["a"]
-    set fh_manual to {kind: "ini_config", order: [], root: {}, sections: {}, options: {}}
+    set fh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {}, sections: {}, options: {}}
     expect I.sections(fh_manual, yes) to be [""]
 end
 test "slice3 final hardening: stringify rejects empty delimiter options and space-delimited keys"
     import data_ini_config to I
-    set fh_bad to {kind: "ini_config", order: [], root: {a: "1"}, sections: {}, options: {delimiters: []}}
+    set fh_bad to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {a: "1"}, sections: {}, options: {delimiters: []}}
     set fh_rejected to no
     try
         I.stringify(fh_bad)
@@ -131,7 +131,7 @@ test "slice3 final hardening: stringify rejects empty delimiter options and spac
 end
 test "slice3 final hardening: has_key rejects malformed canonical section records"
     import data_ini_config to I
-    set fh_malformed to {kind: "ini_config", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}}
+    set fh_malformed to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["s"], root: {}, sections: {s: "not a record"}, options: {}}
     set fh_rejected to no
     try
         I.has_key(fh_malformed, "s", "x")
@@ -153,7 +153,7 @@ test "slice3 final hardening: has_key rejects malformed canonical section record
 end
 test "slice3 final hardening: section_keys rejects unordered or non-record canonical sections"
     import data_ini_config to I
-    set fh_manual to {kind: "ini_config", version: "1", order: [], root: {r: "1"}, sections: {orphan: {a: "1"}, bad: "nope"}, options: {}}
+    set fh_manual to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: [], root: {r: "1"}, sections: {orphan: {a: "1"}, bad: "nope"}, options: {}}
     set fh_rejected to no
     try
         I.section_keys(fh_manual, "orphan")
@@ -168,7 +168,7 @@ test "slice3 final hardening: section_keys rejects unordered or non-record canon
         set fh_rejected to yes
     end
     expect fh_rejected to be yes
-    set fh_bad_section to {kind: "ini_config", order: ["bad"], root: {}, sections: {bad: "nope"}, options: {}}
+    set fh_bad_section to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["bad"], root: {}, sections: {bad: "nope"}, options: {}}
     set fh_rejected to no
     try
         I.section_keys(fh_bad_section, "bad")
@@ -176,7 +176,7 @@ test "slice3 final hardening: section_keys rejects unordered or non-record canon
         set fh_rejected to yes
     end
     expect fh_rejected to be yes
-    set fh_valid to {kind: "ini_config", version: "1", order: ["orphan"], root: {r: "1"}, sections: {orphan: {a: "1"}}, options: {}}
+    set fh_valid to {kind: "ini_config", marker: "data_ini_config/canonical/v1", version: "1", order: ["orphan"], root: {r: "1"}, sections: {orphan: {a: "1"}}, options: {}}
     expect I.section_keys(fh_valid, "orphan") to be ["a"]
     expect I.section_keys(fh_valid, "missing") to be []
     expect I.section_keys(fh_valid, "") to be ["r"]
