@@ -104,6 +104,27 @@ test "hardening: normalize is canonical and agrees with comparison"
     expect V.cmp_equal("1.0", "1.0-1") to be no
 end
 
+test "hardening: trailing hyphen zero canonical congruence across boundaries"
+    import sys_version_compare to V
+    set equal_pairs to [["a--", "a-0-"], ["a--1", "a-0-1"], ["a--0", "a-0-0"], ["-0-", "--"], ["1:a--", "1:a-0-"], ["0:a--", "a-0-"], ["a--", "a-0-0"], ["a-0--", "a-00--"], ["a-0-", "a-00-"]]
+    set index to 0
+    while index < length(equal_pairs)
+        set pair to equal_pairs[index]
+        expect V.compare_versions(pair[0], pair[1]) to be 0
+        expect V.cmp_equal(pair[0], pair[1]) to be yes
+        expect V.normalize_version(pair[0]) to be V.normalize_version(pair[1])
+        set index to index + 1
+    end
+    expect V.normalize_version("a--") to be "a--0"
+    expect V.normalize_version("a-0-") to be "a--0"
+    expect V.normalize_version("a--1") to be "a--1"
+    expect V.normalize_version("a-0-1") to be "a--1"
+    expect V.normalize_version("a-0--") to be "a-0--0"
+    expect V.cmp_equal("a--1", "a-0-2") to be no
+    expect V.compare_versions("a--", "a-0-") to be 0
+    expect V.compare_versions("1:a--", "2:a--") to be -1
+end
+
 test "hardening: sort is stable and the relation is total and transitive"
     import sys_version_compare to V
     set shuffled to ["2:0", "1.0-10", "1.0~rc1", "1.0", "1.0+build", "1.0-1", "1.0a", "2:0", "1:1.0", "1.0.0", "0:1.0", "1.0"]

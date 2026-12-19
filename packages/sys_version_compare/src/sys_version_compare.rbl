@@ -8,10 +8,54 @@ module sys_version_compare
     constant SVC_MAX_VERSION_LENGTH to 4096
     constant SVC_MAX_SORT_TOTAL_BYTES to 65536
     constant SVC_MAX_SORT_WORK to 500000
+    constant SVC_MAX_NORMALIZE_RUNS to 4096
 
     to _svc_fail(kind, reason)
         assert(no, "sys_version_compare: " + kind + ": " + reason)
-        give back nothing
+        // Defense in depth: assertions can be disabled by a host. Keep a
+        // non-elidable failure on the rejected path so guards never fall
+        // through into partial results or confusing later operations.
+        set svc_fail_guard to [][0]
+        give back svc_fail_guard
+    end
+
+    to _svc_to_bytes(value, label)
+        try
+            give back bytes.from_text(value)
+        catch problem
+            give back _svc_fail("ValueError", label + " is not valid Unicode text")
+        end
+    end
+
+    to _svc_is_ascii_space(character)
+        if character is " " then
+            give back yes
+        end
+        if character is "\t" or character is "\n" or character is "\r" then
+            give back yes
+        end
+        if character is "\u000b" or character is "\u000c" then
+            give back yes
+        end
+        give back no
+    end
+
+    to _svc_trim_ascii(value)
+        set svc_ta_start to 0
+        set svc_ta_end to length(value)
+        while svc_ta_start < svc_ta_end
+            if not _svc_is_ascii_space(text.slice(value, svc_ta_start, 1)) then
+                break
+            end
+            set svc_ta_start to svc_ta_start + 1
+        end
+        while svc_ta_end > svc_ta_start
+            if not _svc_is_ascii_space(text.slice(value, svc_ta_end - 1, 1)) then
+                break
+            end
+            set svc_ta_end to svc_ta_end - 1
+        end
+        give back text.slice(value, svc_ta_start, svc_ta_end - svc_ta_start)
     end
 
     to _svc_require_text(value, label)
@@ -25,7 +69,7 @@ module sys_version_compare
         if length(value) > SVC_MAX_VERSION_LENGTH then
             give back _svc_fail("LimitError", label + " exceeds limit of " + to_text(SVC_MAX_VERSION_LENGTH) + " bytes")
         end
-        set svc_cl_data to bytes.from_text(value)
+        set svc_cl_data to _svc_to_bytes(value, label)
         if length(svc_cl_data) > SVC_MAX_VERSION_LENGTH then
             give back _svc_fail("LimitError", label + " exceeds limit of " + to_text(SVC_MAX_VERSION_LENGTH) + " bytes")
         end
@@ -43,10 +87,11 @@ module sys_version_compare
         if length(character) is not 1 then
             give back no
         end
-        if text.index_of(SVC_DIGITS_TEXT, character) is nothing then
+        set svc_idt_data to _svc_to_bytes(character, "character")
+        if length(svc_idt_data) is not 1 then
             give back no
         end
-        give back yes
+        give back _svc_is_digit(svc_idt_data[0])
     end
 
     to _svc_is_ascii_digits(value)
@@ -204,7 +249,7 @@ module sys_version_compare
     end
 
     to _svc_parse_version(value)
-        set svc_pv_source to text.trim(value)
+        set svc_pv_source to _svc_trim_ascii(value)
         set svc_pv_epoch to "0"
         set svc_pv_rest to svc_pv_source
         set svc_pv_colon to text.index_of(svc_pv_source, ":")
@@ -231,7 +276,12 @@ module sys_version_compare
         set svc_nf_length to length(value)
         set svc_nf_parts to []
         set svc_nf_index to 0
+        set svc_nf_runs to 0
         while svc_nf_index < svc_nf_length
+            set svc_nf_runs to svc_nf_runs + 1
+            if svc_nf_runs > SVC_MAX_NORMALIZE_RUNS then
+                give back _svc_fail("LimitError", "normalized fragment exceeds run limit of " + to_text(SVC_MAX_NORMALIZE_RUNS))
+            end
             set svc_nf_char to text.slice(value, svc_nf_index, 1)
             if _svc_is_digit_text(svc_nf_char) then
                 set svc_nf_start to svc_nf_index
@@ -269,6 +319,22 @@ module sys_version_compare
         if length(svc_nf_parts) is 0 then
             give back "0"
         end
+        if length(svc_nf_parts) > 1 then
+            set svc_nf_last_part to svc_nf_parts[length(svc_nf_parts) - 1]
+            if svc_nf_last_part is "0" then
+                set svc_nf_prev_part to svc_nf_parts[length(svc_nf_parts) - 2]
+                set svc_nf_prev_last to text.slice(svc_nf_prev_part, length(svc_nf_prev_part) - 1, 1)
+                if svc_nf_prev_last is "-" then
+                    set svc_nf_trimmed to []
+                    set svc_nf_trim_index to 0
+                    while svc_nf_trim_index < length(svc_nf_parts) - 1
+                        set svc_nf_trimmed to push(svc_nf_trimmed, svc_nf_parts[svc_nf_trim_index])
+                        set svc_nf_trim_index to svc_nf_trim_index + 1
+                    end
+                    set svc_nf_parts to svc_nf_trimmed
+                end
+            end
+        end
         set svc_nf_last_part to svc_nf_parts[length(svc_nf_parts) - 1]
         set svc_nf_last_char to text.slice(svc_nf_last_part, length(svc_nf_last_part) - 1, 1)
         if not _svc_is_digit_text(svc_nf_last_char) then
@@ -280,7 +346,7 @@ module sys_version_compare
     end
 
     to _svc_needs_zero_epoch_prefix(fragment)
-        set svc_nz_data to bytes.from_text(fragment)
+        set svc_nz_data to _svc_to_bytes(fragment, "normalized fragment")
         set svc_nz_index to 0
         while svc_nz_index < length(svc_nz_data)
             if not _svc_is_digit(svc_nz_data[svc_nz_index]) then
@@ -298,7 +364,7 @@ module sys_version_compare
 
     to _svc_prepare_version(value)
         set svc_pp_parsed to _svc_parse_version(value)
-        give back {epoch: svc_pp_parsed.epoch, epoch_data: bytes.from_text(svc_pp_parsed.epoch), upstream: svc_pp_parsed.upstream, upstream_data: bytes.from_text(svc_pp_parsed.upstream), revision: svc_pp_parsed.revision, revision_data: bytes.from_text(svc_pp_parsed.revision)}
+        give back {epoch: svc_pp_parsed.epoch, epoch_data: _svc_to_bytes(svc_pp_parsed.epoch, "epoch"), upstream: svc_pp_parsed.upstream, upstream_data: _svc_to_bytes(svc_pp_parsed.upstream, "upstream"), revision: svc_pp_parsed.revision, revision_data: _svc_to_bytes(svc_pp_parsed.revision, "revision")}
     end
 
     to _svc_prepare_checked(value, label)
@@ -356,7 +422,7 @@ module sys_version_compare
         set svc_nv_upstream to _svc_normalize_fragment(svc_nv_parsed.upstream)
         set svc_nv_revision to _svc_normalize_fragment(svc_nv_parsed.revision)
         set svc_nv_out to svc_nv_upstream
-        set svc_nv_upstream_bytes to bytes.from_text(svc_nv_upstream)
+        set svc_nv_upstream_bytes to _svc_to_bytes(svc_nv_upstream, "upstream")
         set svc_nv_upstream_has_hyphen to no
         set svc_nv_index to 0
         while svc_nv_index < length(svc_nv_upstream_bytes)

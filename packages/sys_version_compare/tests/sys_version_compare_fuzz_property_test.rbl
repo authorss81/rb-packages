@@ -198,6 +198,43 @@ test "fuzz edge: sort limit boundary and deterministic ordering"
     expect rejected to be yes
 end
 
+test "fuzz property: hyphen zero separator corpus preserves canonical congruence"
+    import sys_version_compare to V
+    set alphabet to ["-", "0", "1", "2", ":", "a", ".", "~"]
+    set state to 20261220
+    set samples to []
+    set sample_index to 0
+    while sample_index < 140
+        set state to (state * 25173 + 13849) % 65536
+        set target_length to state % 11
+        set chars to []
+        set char_index to 0
+        while char_index < target_length
+            set state to (state * 25173 + 13849) % 65536
+            set chars to push(chars, alphabet[state % length(alphabet)])
+            set char_index to char_index + 1
+        end
+        set samples to push(samples, text.join(chars, ""))
+        set sample_index to sample_index + 1
+    end
+    set index to 0
+    while index < length(samples)
+        set sample to samples[index]
+        set normalized to V.normalize_version(sample)
+        expect V.normalize_version(normalized) to be normalized
+        expect V.compare_versions(sample, normalized) to be 0
+        set other_index to index + 1
+        while other_index < length(samples)
+            set other to samples[other_index]
+            if V.compare_versions(sample, other) is 0 then
+                expect V.normalize_version(sample) to be V.normalize_version(other)
+            end
+            set other_index to other_index + 1
+        end
+        set index to index + 1
+    end
+end
+
 test "fuzz property: deterministic random corpus preserves order and normalization"
     import sys_version_compare to V
     set alphabet to ["0", "1", "2", "9", "a", "b", "Z", "-", ":", ".", "+", "~", " ", "\n", "\u0000", "\u0001", "\u001f", "é"]
@@ -235,6 +272,7 @@ test "fuzz property: deterministic random corpus preserves order and normalizati
                 expect V.cmp_equal(sample, other) to be yes
                 expect V.cmp_less(sample, other) to be no
                 expect V.cmp_greater(sample, other) to be no
+                expect V.normalize_version(sample) to be V.normalize_version(other)
             else if forward < 0 then
                 expect V.cmp_less(sample, other) to be yes
                 expect V.cmp_greater(sample, other) to be no
