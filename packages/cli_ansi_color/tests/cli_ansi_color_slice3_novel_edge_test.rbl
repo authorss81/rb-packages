@@ -62,14 +62,15 @@ test "slice3 novel hex_to_ansi rejects list options and resolves spelled backgro
     end
 end
 
-test "slice3 novel style_bold preserves a terminal ESC and expires it on strip"
+test "slice3 novel style_bold strips a terminal raw ESC"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "x" + esc
-    expect A.style_bold(payload) to be esc + "[1m" + payload + esc + "\\" + reset
+    expect A.style_bold(payload) to be esc + "[1mx" + reset
     expect A.strip_ansi(A.style_bold(payload)) to be "x"
     expect A.visible_len(A.style_bold(payload)) to be 1
+    expect A._ac_osc8_open("\u001b]0;title") to be no
     set caught to no
     try
         A.style_bold("\u009b")
@@ -110,12 +111,12 @@ test "slice3 novel bold mirrors style_bold for a terminal ESC and rejects numeri
     expect caught to be yes
 end
 
-test "slice3 novel dim preserves C1-only payloads and strips them to empty"
+test "slice3 novel dim strips C1-only payloads to empty"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "\u009c" + esc + "\\"
-    expect A.dim(payload) to be esc + "[2m" + payload + reset
+    expect A.dim(payload) to be esc + "[2m" + reset
     expect A.strip_ansi(A.dim(payload)) to be ""
     expect A.visible_len(A.dim(payload)) to be 0
     set caught to no

@@ -99,11 +99,11 @@ test "slice14 bold composes with itself and rejects empty records"
     expect caught to be yes
 end
 
-test "slice14 dim preserves NUL and C1 CSI payloads and rejects fractions"
+test "slice14 dim strips NUL while preserving allowed C1 SGR and rejects fractions"
     import cli_ansi_color as A
     set esc to "\u001b"
     set payload to "\u0000\u009b31mtail"
-    expect A.dim(payload) to be esc + "[2m" + payload + esc + "[0m"
+    expect A.dim(payload) to be esc + "[2m\u009b31mtail" + esc + "[0m"
     set caught to no
     try
         A.dim(1.5)

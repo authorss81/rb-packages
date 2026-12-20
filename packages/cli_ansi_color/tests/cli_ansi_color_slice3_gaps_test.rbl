@@ -57,14 +57,15 @@ test "slice3 gaps hex_to_ansi rejects interior controls and resolves nested swit
     expect A.hex_to_ansi("#102030", {background: "TRUE"}) to be bg
 end
 
-test "slice3 gaps style_bold and bold preserve multiline payloads verbatim"
+test "slice3 gaps style_bold and bold preserve multiline payloads and strip CR"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "first\nsecond\tthird\r\nfourth"
-    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
-    expect A.bold(payload) to be esc + "[1m" + payload + reset
-    expect A.strip_ansi(A.bold(payload)) to be payload
+    set cleaned to "first\nsecond\tthird\nfourth"
+    expect A.style_bold(payload) to be esc + "[1m" + cleaned + reset
+    expect A.bold(payload) to be esc + "[1m" + cleaned + reset
+    expect A.strip_ansi(A.bold(payload)) to be cleaned
     expect A.visible_len(A.bold(payload)) to be 22
 end
 

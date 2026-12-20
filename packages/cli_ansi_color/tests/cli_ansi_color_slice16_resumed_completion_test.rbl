@@ -29,12 +29,12 @@ test "slice16 colorize truncates long unknown labels and rejects empty hex recor
     expect caught to be yes
 end
 
-test "slice16 style_bold preserves C0 separators and rejects nested list payloads"
+test "slice16 style_bold strips unsafe C0 separators and rejects nested list payloads"
     import cli_ansi_color as A
     set esc to "\u001b"
     set payload to "a\u0000b\tc\rd\u001fe"
-    expect A.style_bold(payload) to be esc + "[1m" + payload + esc + "[0m"
-    expect A.strip_ansi(A.style_bold(payload)) to be payload
+    expect A.style_bold(payload) to be esc + "[1mab\tcde" + esc + "[0m"
+    expect A.strip_ansi(A.style_bold(payload)) to be "ab\tcde"
     set caught to no
     try
         A.style_bold([["x"]])

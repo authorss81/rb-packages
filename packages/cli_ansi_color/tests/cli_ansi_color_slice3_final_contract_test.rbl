@@ -1,13 +1,14 @@
-test "slice3 final contract colorize keeps RGB precedence over malformed hex and preserves NUL payloads"
+test "slice3 final contract colorize keeps RGB precedence over malformed hex and strips NUL payloads"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     expect A.colorize("x", {r: 0, g: 0, b: 0, hex: "#zzzzzz"}) to be esc + "[38;2;0;0;0mx" + reset
     expect A.colorize("x", {red: 255, green: 0, blue: 128, hex: 42}) to be esc + "[38;2;255;0;128mx" + reset
     set payload to "a\u0000b\u007fcaf\u00e9"
+    set cleaned to "abcaf\u00e9"
     set wrapped to A.colorize(payload, "cyan")
-    expect wrapped to be esc + "[36m" + payload + reset
-    expect A.strip_ansi(wrapped) to be payload
+    expect wrapped to be esc + "[36m" + cleaned + reset
+    expect A.strip_ansi(wrapped) to be cleaned
     expect A.visible_len(wrapped) to be 6
 end
 
@@ -42,14 +43,15 @@ test "slice3 final contract hex_to_ansi accepts padded uppercase prefixes and re
     expect caught to be yes
 end
 
-test "slice3 final contract style_bold preserves NUL CRLF DEL and astral unicode exactly"
+test "slice3 final contract style_bold strips NUL CR DEL and keeps LF astral unicode"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "a\u0000b\r\nc\u007f🙂"
+    set cleaned to "ab\nc🙂"
     set wrapped to A.style_bold(payload)
-    expect wrapped to be esc + "[1m" + payload + reset
-    expect A.strip_ansi(wrapped) to be payload
+    expect wrapped to be esc + "[1m" + cleaned + reset
+    expect A.strip_ansi(wrapped) to be cleaned
     expect A.visible_len(wrapped) to be 5
 end
 
@@ -58,18 +60,20 @@ test "slice3 final contract bold matches style_bold across control and newline p
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "line1\nline2\rc\u0000\u007f"
-    expect A.bold(payload) to be esc + "[1m" + payload + reset
+    set cleaned to "line1\nline2c"
+    expect A.bold(payload) to be esc + "[1m" + cleaned + reset
     expect A.bold(payload) to be A.style_bold(payload)
-    expect A.strip_ansi(A.bold(payload)) to be payload
+    expect A.strip_ansi(A.bold(payload)) to be cleaned
 end
 
-test "slice3 final contract dim preserves controls and rejects structured payloads"
+test "slice3 final contract dim strips unsafe controls and rejects structured payloads"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "hint\u0000\r\n\u007f\u00e9"
-    expect A.dim(payload) to be esc + "[2m" + payload + reset
-    expect A.strip_ansi(A.dim(payload)) to be payload
+    set cleaned to "hint\n\u00e9"
+    expect A.dim(payload) to be esc + "[2m" + cleaned + reset
+    expect A.strip_ansi(A.dim(payload)) to be cleaned
     set bads to [{text: "x"}, ["hint"], 1, yes]
     for each bad in bads
         set caught to no

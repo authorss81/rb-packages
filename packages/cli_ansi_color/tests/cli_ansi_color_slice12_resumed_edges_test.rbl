@@ -31,10 +31,10 @@ test "slice12 colorize collapses alias separators and rejects fractional palette
     expect caught to be yes
 end
 
-test "slice12 style_bold preserves embedded NUL and rejects lists"
+test "slice12 style_bold strips embedded NUL and rejects lists"
     import cli_ansi_color as A
     set esc to "\u001b"
-    expect A.style_bold("a\u0000b") to be esc + "[1ma\u0000b" + esc + "[0m"
+    expect A.style_bold("a\u0000b") to be esc + "[1mab" + esc + "[0m"
     set caught to no
     try
         A.style_bold(["x"])

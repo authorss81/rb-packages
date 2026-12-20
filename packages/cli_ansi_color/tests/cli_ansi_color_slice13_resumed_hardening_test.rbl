@@ -1,10 +1,10 @@
 // Slice 13 resumed hardening: one additional edge/failure assertion for each
 // exported public function, focusing on boundary inputs not pinned earlier.
 
-test "slice13 colorize preserves NUL payloads and rejects boolean colours"
+test "slice13 colorize strips NUL payloads and rejects boolean colours"
     import cli_ansi_color as A
     set esc to "\u001b"
-    expect A.colorize("a\u0000b", {hex: "#0f0"}) to be esc + "[38;2;0;255;0ma\u0000b" + esc + "[0m"
+    expect A.colorize("a\u0000b", {hex: "#0f0"}) to be esc + "[38;2;0;255;0mab" + esc + "[0m"
     set caught to no
     try
         A.colorize("x", yes)
@@ -73,10 +73,10 @@ test "slice13 bold preserves astral scalars and existing escapes"
     expect caught to be yes
 end
 
-test "slice13 dim preserves carriage return payloads and rejects booleans"
+test "slice13 dim strips carriage return payloads and rejects booleans"
     import cli_ansi_color as A
     set esc to "\u001b"
-    expect A.dim("a\rb") to be esc + "[2ma\rb" + esc + "[0m"
+    expect A.dim("a\rb") to be esc + "[2mab" + esc + "[0m"
     set caught to no
     try
         A.dim(no)

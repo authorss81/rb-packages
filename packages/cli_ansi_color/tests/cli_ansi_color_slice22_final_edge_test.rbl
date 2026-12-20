@@ -16,10 +16,10 @@ test "slice22 colorize rejects hostile unknown color labels without leaking cont
         expect text.index_of(problem.message, "\u001b") to be nothing
     end
     expect caught to be yes
-    // A bare ESC in caller text stays inside the styled payload but the reset
-    // is still protected by a terminating ST.
-    set styled to A.colorize("ok\u001b", 31)
-    expect text.ends_with(styled, "\u001b\\\u001b[0m") to be yes
+    // A bare ESC in caller text is raw C0 and is stripped rather than
+    // emitted into the styled payload.
+    set styled to A.colorize("ok\u001b", "red")
+    expect styled to be "\u001b[31mok\u001b[0m"
     expect A.strip_ansi(styled) to be "ok"
 end
 

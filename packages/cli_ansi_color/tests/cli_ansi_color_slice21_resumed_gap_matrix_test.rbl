@@ -8,7 +8,7 @@ test "slice21 colorize terminates an incomplete C1 DCS payload before reset"
     set esc to "\u001b"
     set reset to esc + "[0m"
     set text to "\u0090payload"
-    expect A.colorize(text, "red") to be esc + "[31m" + text + "\u001b\\" + reset
+    expect A.colorize(text, "red") to be esc + "[31m" + reset
     expect A.strip_ansi(A.colorize(text, "red")) to be ""
     expect A.visible_len(A.colorize(text, "red")) to be 0
 end
@@ -59,7 +59,7 @@ test "slice21 style_bold closes an incomplete C1 DCS payload before reset"
     set esc to "\u001b"
     set reset to esc + "[0m"
     set text to "\u0090dcs-body"
-    expect A.style_bold(text) to be esc + "[1m" + text + "\u001b\\" + reset
+    expect A.style_bold(text) to be esc + "[1m" + reset
     expect A.strip_ansi(A.style_bold(text)) to be ""
     expect A.style_bold("") to be esc + "[1m" + reset
 end
@@ -69,7 +69,7 @@ test "slice21 bold closes an unterminated OSC introducer before reset"
     set esc to "\u001b"
     set reset to esc + "[0m"
     set text to "title\u001b]"
-    expect A.bold(text) to be esc + "[1m" + text + "\u001b\\" + reset
+    expect A.bold(text) to be esc + "[1mtitle" + reset
     set caught to no
     try
         A.bold({nested: yes})
@@ -84,7 +84,7 @@ test "slice21 dim closes an incomplete C1 SOS payload before reset"
     set esc to "\u001b"
     set reset to esc + "[0m"
     set text to "\u0098sos-body"
-    expect A.dim(text) to be esc + "[2m" + text + "\u001b\\" + reset
+    expect A.dim(text) to be esc + "[2m" + reset
     expect A.strip_ansi(A.dim(text)) to be ""
     expect A.codepoint_len(A.dim("")) to be 0
 end

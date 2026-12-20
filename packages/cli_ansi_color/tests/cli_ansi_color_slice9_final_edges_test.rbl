@@ -16,11 +16,11 @@ test "slice9 colorize handles full six-digit boundaries and rejects non-text pay
     expect caught to be yes
 end
 
-test "slice9 style_bold preserves lone surrogateless control bytes and rejects lists"
+test "slice9 style_bold strips lone surrogateless control bytes and rejects lists"
     import cli_ansi_color as A
     set esc to "\u001b"
     set payload to "\u0000\u009b\u001fend"
-    expect A.style_bold(payload) to be esc + "[1m" + payload + esc + "[0m"
+    expect A.style_bold(payload) to be esc + "[1mend" + esc + "[0m"
     set caught to no
     try
         A.style_bold(["text"])
@@ -45,7 +45,7 @@ end
 test "slice9 dim handles C1-only payload and rejects booleans"
     import cli_ansi_color as A
     set payload to "\u009b\u009d\u009c"
-    expect A.dim(payload) to be "\u001b[2m" + payload + "\u001b[0m"
+    expect A.dim(payload) to be "\u001b[2m\u001b[0m"
     expect A.strip_ansi(A.dim(payload)) to be ""
     set caught to no
     try

@@ -42,7 +42,7 @@ test "slice17 hex parsing rejects ASCII-incompatible code points"
     expect A.hex_to_ansi("#000000") to be "\u001b[38;2;0;0;0m"
 end
 
-test "slice17 styled output retains a live trailing reset after truncated escapes"
+test "slice17 styled output strips truncated escapes and retains a live trailing reset"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
@@ -61,18 +61,32 @@ test "slice17 styled output retains a live trailing reset after truncated escape
     for each sample in samples
         set painted to A.colorize(sample, "red")
         expect ends_with(painted, reset) to be yes
-        expect ends_with(painted, esc + "\\" + reset) to be yes
         expect text.index_of(painted, "\u0018") to be nothing
-        expect A.visible_len(painted) to be A.visible_len("tail")
         set bolded to A.style_bold(sample)
-        expect ends_with(bolded, esc + "\\" + reset) to be yes
+        expect ends_with(bolded, reset) to be yes
         set dimmed to A.dim(sample)
-        expect ends_with(dimmed, esc + "\\" + reset) to be yes
+        expect ends_with(dimmed, reset) to be yes
         set fgd to A.fg_rgb(sample, 1, 2, 3)
-        expect ends_with(fgd, esc + "\\" + reset) to be yes
+        expect ends_with(fgd, reset) to be yes
         set c1 to A.colorize("x" + sample, "blue")
-        expect ends_with(c1, esc + "\\" + reset) to be yes
+        expect ends_with(c1, reset) to be yes
+        // String-introducer payloads are stripped completely rather than
+        // merely closed with ST.
+        expect text.index_of(painted, "payload") to be nothing
+        expect text.index_of(bolded, "payload") to be nothing
     end
+    // Incomplete raw escape sequences are stripped without leaving a raw
+    // ESC/C1 introducer behind; any remaining bytes are plain printable text.
+    expect A.strip_ansi(A.colorize("tail" + esc, "red")) to be "tail"
+    expect A.strip_ansi(A.style_bold("tail" + esc + "[")) to be "tail["
+    expect A.strip_ansi(A.style_bold("tail" + esc + "[31")) to be "tail[31"
+    expect A.strip_ansi(A.style_bold("tail" + esc + "(")) to be "tail("
+    expect A.strip_ansi(A.style_bold("tail\u009b31")) to be "tail31"
+    // An unterminated title OSC is still closed with ST before the RESET.
+    set unterminated_title to "tail" + esc + "]0;window title"
+    expect ends_with(A.colorize(unterminated_title, "red"), esc + "\\" + reset) to be yes
+    expect ends_with(A.style_bold(unterminated_title), esc + "\\" + reset) to be yes
+    expect A.strip_ansi(A.bold(unterminated_title)) to be "tail"
     // Complete sequences are untouched: no extra ST is inserted.
     set complete to "x" + esc + "[31m"
     expect A.style_bold(complete) to be esc + "[1m" + complete + reset

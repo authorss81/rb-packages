@@ -46,16 +46,17 @@ test "hex parsing still accepts ASCII-only canonical and prefixed forms"
     expect A.hex_to_ansi("0x000000") to be esc + "[38;2;0;0;0m"
 end
 
-test "styled text guarantees trailing reset when text ends mid-escape"
+test "styled text strips truncated escapes and guarantees trailing reset"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set st to esc + "\\"
     // Mid-CSI (no final byte) must not swallow reset.
     set mid_csi to A.colorize("hi" + esc + "[31", "red")
-    expect A.strip_ansi(mid_csi) to be "hi"
+    expect A.strip_ansi(mid_csi) to be "hi[31"
     expect text.ends_with(mid_csi, reset) to be yes
-    expect A.visible_len(mid_csi) to be 2
+    expect A.visible_len(mid_csi) to be 5
+    expect text.index_of(mid_csi, "hi" + esc + "[31") to be nothing
     // Mid-OSC (unterminated) must not swallow reset.
     set mid_osc to A.bold("x" + esc + "]0;title")
     expect A.strip_ansi(mid_osc) to be "x"

@@ -35,12 +35,13 @@ test "style_bold handles complete C1 string payloads without spurious ST and rej
     expect caught to be yes
 end
 
-test "bold alias preserves truncated escape hardening and rejects nothing"
+test "bold alias strips truncated escape introducers and rejects nothing"
     import cli_ansi_color as A
     set esc to "\u001b"
     set sample to "z" + esc + "["
     expect A.bold(sample) to be A.style_bold(sample)
-    expect text.ends_with(A.bold(sample), esc + "\\" + esc + "[0m") to be yes
+    expect A.bold(sample) to be esc + "[1mz[" + esc + "[0m"
+    expect text.index_of(A.bold(sample), esc + "[") to be 0
     set caught to no
     try
         A.bold(nothing)

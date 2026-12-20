@@ -81,9 +81,10 @@ test "already-closed and non-hyperlink OSC payloads gain no extra close"
     // OSC 8 with params opens the link, and the URI-empty close form closes it.
     set params_pair to esc + "]8;id=7;https://example.com" + st + "label" + esc + "]8;id=7;" + st
     expect A.style_bold(params_pair) to be esc + "[1m" + params_pair + esc + "[0m"
-    // "OSC 8 ;" without the second separator is malformed: fail closed.
+    // "OSC 8 ;" without the second separator is malformed: stripped by the
+    // strict allowlist rather than emitted raw.
     set malformed to esc + "]8;" + st
-    expect A.style_bold(malformed + "x") to be esc + "[1m" + malformed + "x" + esc + "]8;;" + st + esc + "[0m"
+    expect A.style_bold(malformed + "x") to be esc + "[1mx" + esc + "[0m"
 end
 
 test "C1 OSC and unterminated or ESC-aborted OSC 8 are neutralised"
@@ -100,10 +101,10 @@ test "C1 OSC and unterminated or ESC-aborted OSC 8 are neutralised"
     // Non-OSC-8 unterminated strings keep the existing ST-only behaviour.
     set raw_osc to esc + "]0;title"
     expect A.style_bold(raw_osc) to be esc + "[1m" + raw_osc + st + esc + "[0m"
-    // An ESC aborts the OSC before its terminator: hyperlink state is unknown
-    // so the module fails closed with a closer.
+    // An ESC aborts the OSC before its terminator: the malformed sequence
+    // is stripped (ESC + "x" is consumed as an ESC final sequence).
     set aborted to esc + "]8;;https://example.com" + esc
-    expect A.style_bold(aborted + "x") to be esc + "[1m" + aborted + "x" + st + close + esc + "[0m"
+    expect A.style_bold(aborted + "x") to be esc + "[1m" + esc + "[0m"
 end
 
 test "non-scalar environment hints fail closed"

@@ -59,7 +59,7 @@ test "final hex_to_ansi rejects malformed values and background switches"
     end
 end
 
-test "final style_bold rejects boolean payloads and preserves CRLF"
+test "final style_bold rejects boolean payloads and strips CR from CRLF"
     import cli_ansi_color as A
     set esc to "\u001b"
     set caught to no
@@ -69,7 +69,7 @@ test "final style_bold rejects boolean payloads and preserves CRLF"
         set caught to yes
     end
     expect caught to be yes
-    expect A.style_bold("a\r\nb") to be esc + "[1ma\r\nb" + esc + "[0m"
+    expect A.style_bold("a\r\nb") to be esc + "[1ma\nb" + esc + "[0m"
 end
 
 test "final supports_color handles oversized and empty env_file paths plus equals in list values"

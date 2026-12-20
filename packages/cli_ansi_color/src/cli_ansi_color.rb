@@ -34,6 +34,8 @@ module cli_ansi_color
     constant C1_SOS_BYTE to 152
     constant C1_PM_BYTE to 158
     constant C1_APC_BYTE to 159
+    constant OSC_MAX_DIGITS to 4
+    constant OSC_MAX_BODY to 4096
     constant INTERMEDIATE_MIN_BYTE to 32
     constant INTERMEDIATE_MAX_BYTE to 47
     constant CSI_PARAM_MAX_BYTE to 63
@@ -105,6 +107,61 @@ module cli_ansi_color
     ]
     constant AC_EMOJI_RANGES to [[169, 169], [174, 174], [8252, 8252], [8265, 8265], [8482, 8482], [8505, 8505], [8596, 8601], [8617, 8618], [8986, 8987], [9000, 9000], [9167, 9167], [9193, 9203], [9208, 9210], [9410, 9410], [9642, 9643], [9654, 9654], [9664, 9664], [9723, 9726], [9728, 9732], [9742, 9742], [9745, 9745], [9748, 9749], [9752, 9752], [9757, 9757], [9760, 9760], [9762, 9763], [9766, 9766], [9770, 9770], [9774, 9775], [9784, 9786], [9792, 9792], [9794, 9794], [9800, 9811], [9823, 9824], [9827, 9827], [9829, 9830], [9832, 9832], [9851, 9851], [9854, 9855], [9874, 9879], [9881, 9881], [9883, 9884], [9888, 9889], [9895, 9895], [9898, 9899], [9904, 9905], [9917, 9918], [9924, 9925], [9928, 9928], [9934, 9935], [9937, 9937], [9939, 9940], [9961, 9962], [9968, 9973], [9975, 9978], [9981, 9981], [9986, 9986], [9989, 9989], [9992, 9997], [9999, 9999], [10002, 10002], [10004, 10004], [10006, 10006], [10013, 10013], [10017, 10017], [10024, 10024], [10035, 10036], [10052, 10052], [10055, 10055], [10060, 10060], [10062, 10062], [10067, 10069], [10071, 10071], [10083, 10084], [10133, 10135], [10145, 10145], [10160, 10160], [10175, 10175], [10548, 10549], [11013, 11015], [11035, 11036], [11088, 11088], [11093, 11093], [12336, 12336], [12349, 12349], [12951, 12951], [12953, 12953], [126980, 126980], [127183, 127183], [127344, 127345], [127358, 127359], [127374, 127374], [127377, 127386], [127462, 127487], [127489, 127490], [127514, 127514], [127535, 127535], [127538, 127546], [127568, 127569], [127744, 127777], [127780, 127891], [127894, 127895], [127897, 127899], [127902, 127984], [127987, 127989], [127991, 127994], [128000, 128253], [128255, 128317], [128329, 128334], [128336, 128359], [128367, 128368], [128371, 128378], [128391, 128391], [128394, 128397], [128400, 128400], [128405, 128406], [128420, 128421], [128424, 128424], [128433, 128434], [128444, 128444], [128450, 128452], [128465, 128467], [128476, 128478], [128481, 128481], [128483, 128483], [128488, 128488], [128495, 128495], [128499, 128499], [128506, 128591], [128640, 128709], [128715, 128722], [128725, 128727], [128732, 128741], [128745, 128745], [128747, 128748], [128752, 128752], [128755, 128764], [128992, 129003], [129008, 129008], [129292, 129338], [129340, 129349], [129351, 129535], [129648, 129660], [129664, 129673], [129679, 129734], [129742, 129756], [129759, 129769], [129776, 129784]]
     constant AC_ZERO_RANGES to [[173, 173], [768, 879], [1155, 1161], [1425, 1469], [1471, 1471], [1473, 1474], [1476, 1477], [1479, 1479], [1536, 1541], [1552, 1562], [1564, 1564], [1611, 1631], [1648, 1648], [1750, 1757], [1759, 1764], [1767, 1768], [1770, 1773], [1807, 1807], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035], [2045, 2045], [2070, 2073], [2075, 2083], [2085, 2087], [2089, 2093], [2137, 2139], [2192, 2193], [2199, 2207], [2250, 2306], [2362, 2362], [2364, 2364], [2369, 2376], [2381, 2381], [2385, 2391], [2402, 2403], [2433, 2433], [2492, 2492], [2497, 2500], [2509, 2509], [2530, 2531], [2558, 2558], [2561, 2562], [2620, 2620], [2625, 2626], [2631, 2632], [2635, 2637], [2641, 2641], [2672, 2673], [2677, 2677], [2689, 2690], [2748, 2748], [2753, 2757], [2759, 2760], [2765, 2765], [2786, 2787], [2810, 2815], [2817, 2817], [2876, 2876], [2879, 2879], [2881, 2884], [2893, 2893], [2901, 2902], [2914, 2915], [2946, 2946], [3008, 3008], [3021, 3021], [3072, 3072], [3076, 3076], [3132, 3132], [3134, 3136], [3142, 3144], [3146, 3149], [3157, 3158], [3170, 3171], [3201, 3201], [3260, 3260], [3263, 3263], [3270, 3270], [3276, 3277], [3298, 3299], [3328, 3329], [3387, 3388], [3393, 3396], [3405, 3405], [3426, 3427], [3457, 3457], [3530, 3530], [3538, 3540], [3542, 3542], [3633, 3633], [3636, 3642], [3655, 3662], [3761, 3761], [3764, 3772], [3784, 3790], [3864, 3865], [3893, 3893], [3895, 3895], [3897, 3897], [3953, 3966], [3968, 3972], [3974, 3975], [3981, 3991], [3993, 4028], [4038, 4038], [4141, 4144], [4146, 4151], [4153, 4154], [4157, 4158], [4184, 4185], [4190, 4192], [4209, 4212], [4226, 4226], [4229, 4230], [4237, 4237], [4253, 4253], [4448, 4607], [4957, 4959], [5906, 5908], [5938, 5939], [5970, 5971], [6002, 6003], [6068, 6069], [6071, 6077], [6086, 6086], [6089, 6099], [6109, 6109], [6155, 6159], [6277, 6278], [6313, 6313], [6432, 6434], [6439, 6440], [6450, 6450], [6457, 6459], [6679, 6680], [6683, 6683], [6742, 6742], [6744, 6750], [6752, 6752], [6754, 6754], [6757, 6764], [6771, 6780], [6783, 6783], [6832, 6862], [6912, 6915], [6964, 6964], [6966, 6970], [6972, 6972], [6978, 6978], [7019, 7027], [7040, 7041], [7074, 7077], [7080, 7081], [7083, 7085], [7142, 7142], [7144, 7145], [7149, 7149], [7151, 7153], [7212, 7219], [7222, 7223], [7376, 7378], [7380, 7392], [7394, 7400], [7405, 7405], [7412, 7412], [7416, 7417], [7616, 7679], [8203, 8207], [8234, 8238], [8288, 8292], [8294, 8303], [8400, 8432], [11503, 11505], [11647, 11647], [11744, 11775], [12330, 12333], [12441, 12442], [42607, 42610], [42612, 42621], [42654, 42655], [42736, 42737], [43010, 43010], [43014, 43014], [43019, 43019], [43045, 43046], [43052, 43052], [43204, 43205], [43232, 43249], [43263, 43263], [43302, 43309], [43335, 43345], [43392, 43394], [43443, 43443], [43446, 43449], [43452, 43453], [43493, 43493], [43561, 43566], [43569, 43570], [43573, 43574], [43587, 43587], [43596, 43596], [43644, 43644], [43696, 43696], [43698, 43700], [43703, 43704], [43710, 43711], [43713, 43713], [43756, 43757], [43766, 43766], [44005, 44005], [44008, 44008], [44013, 44013], [64286, 64286], [65024, 65039], [65056, 65071], [65279, 65279], [65529, 65531], [66045, 66045], [66272, 66272], [66422, 66426], [68097, 68099], [68101, 68102], [68108, 68111], [68152, 68154], [68159, 68159], [68325, 68326], [68900, 68903], [68969, 68973], [69291, 69292], [69372, 69375], [69446, 69456], [69506, 69509], [69633, 69633], [69688, 69702], [69744, 69744], [69747, 69748], [69759, 69761], [69811, 69814], [69817, 69818], [69821, 69821], [69826, 69826], [69837, 69837], [69888, 69890], [69927, 69931], [69933, 69940], [70003, 70003], [70016, 70017], [70070, 70078], [70089, 70092], [70095, 70095], [70191, 70193], [70196, 70196], [70198, 70199], [70206, 70206], [70209, 70209], [70367, 70367], [70371, 70378], [70400, 70401], [70459, 70460], [70464, 70464], [70502, 70508], [70512, 70516], [70587, 70592], [70606, 70606], [70608, 70608], [70610, 70610], [70625, 70626], [70712, 70719], [70722, 70724], [70726, 70726], [70750, 70750], [70835, 70840], [70842, 70842], [70847, 70848], [70850, 70851], [71090, 71093], [71100, 71101], [71103, 71104], [71132, 71133], [71219, 71226], [71229, 71229], [71231, 71232], [71339, 71339], [71341, 71341], [71344, 71349], [71351, 71351], [71453, 71453], [71455, 71455], [71458, 71461], [71463, 71467], [71727, 71735], [71737, 71738], [71995, 71996], [71998, 71998], [72003, 72003], [72148, 72151], [72154, 72155], [72160, 72160], [72193, 72202], [72243, 72248], [72251, 72254], [72263, 72263], [72273, 72278], [72281, 72283], [72330, 72342], [72344, 72345], [72752, 72758], [72760, 72765], [72767, 72767], [72850, 72871], [72874, 72880], [72882, 72883], [72885, 72886], [73009, 73014], [73018, 73018], [73020, 73021], [73023, 73029], [73031, 73031], [73104, 73105], [73109, 73109], [73111, 73111], [73459, 73460], [73472, 73473], [73526, 73530], [73536, 73536], [73538, 73538], [73562, 73562], [78896, 78912], [78919, 78933], [90398, 90409], [90413, 90415], [92912, 92916], [92976, 92982], [94031, 94031], [94095, 94098], [94180, 94180], [113821, 113822], [113824, 113827], [118528, 118573], [118576, 118598], [119143, 119145], [119155, 119170], [119173, 119179], [119210, 119213], [119362, 119364], [121344, 121398], [121403, 121452], [121461, 121461], [121476, 121476], [121499, 121503], [121505, 121519], [122880, 122886], [122888, 122904], [122907, 122913], [122915, 122916], [122918, 122922], [123023, 123023], [123184, 123190], [123566, 123566], [123628, 123631], [124140, 124143], [124398, 124399], [125136, 125142], [125252, 125258], [127995, 127999], [917505, 917505], [917536, 917631], [917760, 917999]]
+    // Grapheme-cluster continuations: Mn/Me/Mc marks, ZWJ, variation
+    // selectors, emoji modifiers, keycaps, halfwidth voiced marks and tag
+    // characters. Sorted for binary search.
+    constant AC_GRAPHEME_EXTEND_RANGES to [[768, 879], [1155, 1161], [1425, 1469], [1471, 1471],
+        [1473, 1474], [1476, 1477], [1479, 1479], [1552, 1562], [1611, 1631], [1648, 1648], [1750, 1756],
+        [1759, 1764], [1767, 1768], [1770, 1773], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035],
+        [2045, 2045], [2070, 2073], [2075, 2083], [2085, 2087], [2089, 2093], [2137, 2139], [2199, 2207],
+        [2250, 2273], [2275, 2307], [2362, 2364], [2366, 2383], [2385, 2391], [2402, 2403], [2433, 2435],
+        [2492, 2492], [2494, 2500], [2503, 2504], [2507, 2509], [2519, 2519], [2530, 2531], [2558, 2558],
+        [2561, 2563], [2620, 2620], [2622, 2626], [2631, 2632], [2635, 2637], [2641, 2641], [2672, 2673],
+        [2677, 2677], [2689, 2691], [2748, 2748], [2750, 2757], [2759, 2761], [2763, 2765], [2786, 2787],
+        [2810, 2815], [2817, 2819], [2876, 2876], [2878, 2884], [2887, 2888], [2891, 2893], [2901, 2903],
+        [2914, 2915], [2946, 2946], [3006, 3010], [3014, 3016], [3018, 3021], [3031, 3031], [3072, 3076],
+        [3132, 3132], [3134, 3140], [3142, 3144], [3146, 3149], [3157, 3158], [3170, 3171], [3201, 3203],
+        [3260, 3260], [3262, 3268], [3270, 3272], [3274, 3277], [3285, 3286], [3298, 3299], [3315, 3315],
+        [3328, 3331], [3387, 3388], [3390, 3396], [3398, 3400], [3402, 3405], [3415, 3415], [3426, 3427],
+        [3457, 3459], [3530, 3530], [3535, 3540], [3542, 3542], [3544, 3551], [3570, 3571], [3633, 3633],
+        [3636, 3642], [3655, 3662], [3761, 3761], [3764, 3772], [3784, 3790], [3864, 3865], [3893, 3893],
+        [3895, 3895], [3897, 3897], [3902, 3903], [3953, 3972], [3974, 3975], [3981, 3991], [3993, 4028],
+        [4038, 4038], [4139, 4158], [4182, 4185], [4190, 4192], [4194, 4196], [4199, 4205], [4209, 4212],
+        [4226, 4237], [4239, 4239], [4250, 4253], [4957, 4959], [5906, 5909], [5938, 5940], [5970, 5971],
+        [6002, 6003], [6068, 6099], [6109, 6109], [6155, 6157], [6159, 6159], [6277, 6278], [6313, 6313],
+        [6432, 6443], [6448, 6459], [6679, 6683], [6741, 6750], [6752, 6780], [6783, 6783], [6832, 6862],
+        [6912, 6916], [6964, 6980], [7019, 7027], [7040, 7042], [7073, 7085], [7142, 7155], [7204, 7223],
+        [7376, 7378], [7380, 7400], [7405, 7405], [7412, 7412], [7415, 7417], [7616, 7679], [8205, 8205],
+        [8400, 8432], [11503, 11505], [11647, 11647], [11744, 11775], [12330, 12335], [12441, 12442],
+        [42607, 42610], [42612, 42621], [42654, 42655], [42736, 42737], [43010, 43010], [43014, 43014],
+        [43019, 43019], [43043, 43047], [43052, 43052], [43136, 43137], [43188, 43205], [43232, 43249],
+        [43263, 43263], [43302, 43309], [43335, 43347], [43392, 43395], [43443, 43456], [43493, 43493],
+        [43561, 43574], [43587, 43587], [43596, 43597], [43643, 43645], [43696, 43696], [43698, 43700],
+        [43703, 43704], [43710, 43711], [43713, 43713], [43755, 43759], [43765, 43766], [44003, 44010],
+        [44012, 44013], [64286, 64286], [65024, 65039], [65056, 65071], [65438, 65439], [66045, 66045],
+        [66272, 66272], [66422, 66426], [68097, 68099], [68101, 68102], [68108, 68111], [68152, 68154],
+        [68159, 68159], [68325, 68326], [68900, 68903], [68969, 68973], [69291, 69292], [69372, 69375],
+        [69446, 69456], [69506, 69509], [69632, 69634], [69688, 69702], [69744, 69744], [69747, 69748],
+        [69759, 69762], [69808, 69818], [69826, 69826], [69888, 69890], [69927, 69940], [69957, 69958],
+        [70003, 70003], [70016, 70018], [70067, 70080], [70089, 70092], [70094, 70095], [70188, 70199],
+        [70206, 70206], [70209, 70209], [70367, 70378], [70400, 70403], [70459, 70460], [70462, 70468],
+        [70471, 70472], [70475, 70477], [70487, 70487], [70498, 70499], [70502, 70508], [70512, 70516],
+        [70584, 70592], [70594, 70594], [70597, 70597], [70599, 70602], [70604, 70608], [70610, 70610],
+        [70625, 70626], [70709, 70726], [70750, 70750], [70832, 70851], [71087, 71093], [71096, 71104],
+        [71132, 71133], [71216, 71232], [71339, 71351], [71453, 71467], [71724, 71738], [71984, 71989],
+        [71991, 71992], [71995, 71998], [72000, 72000], [72002, 72003], [72145, 72151], [72154, 72160],
+        [72164, 72164], [72193, 72202], [72243, 72249], [72251, 72254], [72263, 72263], [72273, 72283],
+        [72330, 72345], [72751, 72758], [72760, 72767], [72850, 72871], [72873, 72886], [73009, 73014],
+        [73018, 73018], [73020, 73021], [73023, 73029], [73031, 73031], [73098, 73102], [73104, 73105],
+        [73107, 73111], [73459, 73462], [73472, 73473], [73475, 73475], [73524, 73530], [73534, 73538],
+        [73562, 73562], [78912, 78912], [78919, 78933], [90398, 90415], [92912, 92916], [92976, 92982],
+        [94031, 94031], [94033, 94087], [94095, 94098], [94180, 94180], [94192, 94193], [113821, 113822],
+        [118528, 118573], [118576, 118598], [119141, 119145], [119149, 119154], [119163, 119170],
+        [119173, 119179], [119210, 119213], [119362, 119364], [121344, 121398], [121403, 121452],
+        [121461, 121461], [121476, 121476], [121499, 121503], [121505, 121519], [122880, 122886],
+        [122888, 122904], [122907, 122913], [122915, 122916], [122918, 122922], [123023, 123023],
+        [123184, 123190], [123566, 123566], [123628, 123631], [124140, 124143], [124398, 124399],
+        [125136, 125142], [125252, 125258], [127995, 127999], [917536, 917631], [917760, 917999]]
     // Complete Unicode Cc/Cf/Zl/Zp table (plus the legacy extra zero-width
     // rejections already enforced here). Kept sorted for binary search.
     constant AC_UNSAFE_RANGES to [
@@ -179,14 +236,11 @@ module cli_ansi_color
         // `assert(no, ...)` raises Redblue's catchable Runtime failure carrying
         // this package-prefixed message.
         assert(no, cfc_fail_message)
-        // Defense in depth: if a host compiles assertions out, still raise an
-        // unconditional typed Runtime failure instead of letting validation
-        // fall through and emit malformed SGR such as `38;2;1.5;...`.
-        // Decimal parsing of the package-prefixed message always fails, and
-        // the out-of-bounds list read is a second independent trap.
-        set cfc_fail_guard to to_number(cfc_fail_message)
-        set cfc_fail_empty to []
-        give back cfc_fail_empty[length(cfc_fail_message) + 1]
+        // Bounded defense in depth if a host compiles assertions out: parsing
+        // the package-prefixed message as a number raises a catchable runtime
+        // failure immediately. There is deliberately no unbounded loop here,
+        // so a validation error can never hang the host.
+        give back to_number(cfc_fail_message)
     end
 
     to _field(cfc_field_record, cfc_field_key, cfc_field_fallback)
@@ -387,6 +441,10 @@ module cli_ansi_color
         give back _ac_is_in_ranges(ac_zr_code, AC_ZERO_RANGES)
     end
 
+    to _ac_is_grapheme_extend(ac_ge_code)
+        give back _ac_is_in_ranges(ac_ge_code, AC_GRAPHEME_EXTEND_RANGES)
+    end
+
     to _ac_is_emoji_base(ac_eb_code)
         give back _ac_is_in_ranges(ac_eb_code, AC_EMOJI_RANGES)
     end
@@ -516,26 +574,17 @@ module cli_ansi_color
             if ac_ce_end < ac_ce_count then
                 set ac_ce_code to _ac_code_at(ac_ce_source, ac_ce_end)
                 set ac_ce_code_span to _ac_span(ac_ce_source, ac_ce_end)
-                if ac_ce_code is 65038 or ac_ce_code is 65039 or (ac_ce_code >= 127995 and ac_ce_code <= 127999) then
+                if ac_ce_code is 8205 then
+                    // ZWJ is always a grapheme continuation. When the cluster
+                    // base is emoji it also joins the following emoji base
+                    // (including a regional-indicator pair) into the cluster.
                     set ac_ce_end to ac_ce_end + ac_ce_code_span
                     set ac_ce_more to yes
-                else if ac_ce_code >= 917536 and ac_ce_code <= 917631 then
                     if _ac_is_emoji_base(ac_ce_base) then
-                        set ac_ce_end to ac_ce_end + ac_ce_code_span
-                        set ac_ce_more to yes
-                    end
-                else if ac_ce_code is 8419 then
-                    if (ac_ce_base >= 48 and ac_ce_base <= 57) or ac_ce_base is 35 or ac_ce_base is 42 then
-                        set ac_ce_end to ac_ce_end + ac_ce_code_span
-                        set ac_ce_more to yes
-                    end
-                else if ac_ce_code is 8205 then
-                    if _ac_is_emoji_base(ac_ce_base) then
-                        set ac_ce_after to ac_ce_end + ac_ce_code_span
-                        if ac_ce_after < ac_ce_count then
-                            set ac_ce_next to _ac_code_at(ac_ce_source, ac_ce_after)
+                        if ac_ce_end < ac_ce_count then
+                            set ac_ce_next to _ac_code_at(ac_ce_source, ac_ce_end)
                             if _ac_is_emoji_base(ac_ce_next) then
-                                set ac_ce_after_end to ac_ce_after + _ac_span(ac_ce_source, ac_ce_after)
+                                set ac_ce_after_end to ac_ce_end + _ac_span(ac_ce_source, ac_ce_end)
                                 if ac_ce_next >= 127462 and ac_ce_next <= 127487 then
                                     if ac_ce_after_end < ac_ce_count then
                                         set ac_ce_pair to _ac_code_at(ac_ce_source, ac_ce_after_end)
@@ -547,10 +596,15 @@ module cli_ansi_color
                                 end
                                 set ac_ce_end to ac_ce_after_end
                                 set ac_ce_base to ac_ce_next
-                                set ac_ce_more to yes
                             end
                         end
                     end
+                else if _ac_is_grapheme_extend(ac_ce_code) then
+                    // Combining marks (Mn/Me/Mc), variation selectors,
+                    // emoji modifiers, keycaps, halfwidth voiced marks and
+                    // tag characters stay inside the base cluster.
+                    set ac_ce_end to ac_ce_end + ac_ce_code_span
+                    set ac_ce_more to yes
                 end
             end
         end
@@ -1079,11 +1133,275 @@ module cli_ansi_color
     constant OSC8_SEMICOLON_BYTE to 59
     constant OSC8_START_BYTE to 93
 
-    // True when an OSC 8 hyperlink (params non-empty) is left open. The scanner
-    // walks every OSC introducer, including C1 OSC, and remembers the state of
-    // the last well-formed OSC 8 command. Malformed or unterminated OSC 8
-    // commands fail closed (treated as open) so caller text can never leak a
-    // hyperlink into output that follows a styled span.
+    // Strict byte-validated allowlist for bytes inside an OSC payload:
+    // printable ASCII (including the parameter separator) and valid UTF-8
+    // scalar sequences, excluding all C0 controls, DEL, C1 controls (raw or
+    // C2-encoded), malformed/overlong UTF-8 and unsafe format/bidi scalars.
+    // This is deliberately stricter than merely excluding OSC terminators.
+    to _ac_osc_body_safe(ac_obs_source, ac_obs_start, ac_obs_stop)
+        set ac_obs_i to ac_obs_start
+        while ac_obs_i < ac_obs_stop
+            set ac_obs_b to ac_obs_source[ac_obs_i]
+            if ac_obs_b < 32 or ac_obs_b is 127 then
+                give back no
+            end
+            if ac_obs_b < 128 then
+                set ac_obs_i to ac_obs_i + 1
+            else
+                set ac_obs_span to _ac_span(ac_obs_source, ac_obs_i)
+                if ac_obs_span <= 1 or ac_obs_i + ac_obs_span > ac_obs_stop then
+                    give back no
+                end
+                set ac_obs_code to _ac_code_at(ac_obs_source, ac_obs_i)
+                if ac_obs_code < 0 then
+                    give back no
+                end
+                if ac_obs_code >= 128 and ac_obs_code <= 159 then
+                    give back no
+                end
+                if _ac_is_unsafe_code(ac_obs_code) then
+                    give back no
+                end
+                set ac_obs_i to ac_obs_i + ac_obs_span
+            end
+        end
+        give back yes
+    end
+
+    // OSC 8 URI validation: closing form (empty URI) is allowed. Non-empty
+    // URIs must be printable with no whitespace/controls, and must not carry
+    // script/data schemes known to execute or inject content in browsers.
+    to _ac_osc8_uri_allowed(ac_oa_source, ac_oa_start, ac_oa_stop)
+        if ac_oa_stop <= ac_oa_start then
+            give back yes
+        end
+        set ac_oa_i to ac_oa_start
+        while ac_oa_i < ac_oa_stop
+            set ac_oa_b to ac_oa_source[ac_oa_i]
+            if ac_oa_b <= 32 or ac_oa_b is 127 then
+                give back no
+            end
+            set ac_oa_i to ac_oa_i + 1
+        end
+        // Find an optional scheme prefix before any '/', '?' or '#'.
+        set ac_oa_scan to ac_oa_start
+        set ac_oa_colon to -1
+        while ac_oa_scan < ac_oa_stop
+            set ac_oa_b to ac_oa_source[ac_oa_scan]
+            if ac_oa_b is 58 then
+                set ac_oa_colon to ac_oa_scan
+                break
+            end
+            if ac_oa_b is 47 or ac_oa_b is 63 or ac_oa_b is 35 then
+                break
+            end
+            set ac_oa_scan to ac_oa_scan + 1
+        end
+        if ac_oa_colon < 0 then
+            give back yes
+        end
+        set ac_oa_scheme_len to ac_oa_colon - ac_oa_start
+        if ac_oa_scheme_len <= 0 or ac_oa_scheme_len > 32 then
+            give back no
+        end
+        // Scheme grammar: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )
+        set ac_oa_i to ac_oa_start
+        while ac_oa_i < ac_oa_colon
+            set ac_oa_b to ac_oa_source[ac_oa_i]
+            set ac_oa_ok to no
+            if ac_oa_b >= 65 and ac_oa_b <= 90 then
+                set ac_oa_ok to yes
+            else if ac_oa_b >= 97 and ac_oa_b <= 122 then
+                set ac_oa_ok to yes
+            else if ac_oa_i > ac_oa_start then
+                if ac_oa_b >= 48 and ac_oa_b <= 57 then
+                    set ac_oa_ok to yes
+                else if ac_oa_b is 43 or ac_oa_b is 45 or ac_oa_b is 46 then
+                    set ac_oa_ok to yes
+                end
+            end
+            if ac_oa_ok is not yes then
+                give back no
+            end
+            set ac_oa_i to ac_oa_i + 1
+        end
+        // Lowercase the short scheme and reject executable/data schemes.
+        set ac_oa_lower to ""
+        set ac_oa_i to ac_oa_start
+        while ac_oa_i < ac_oa_colon
+            set ac_oa_b to ac_oa_source[ac_oa_i]
+            if ac_oa_b >= 65 and ac_oa_b <= 90 then
+                set ac_oa_b to ac_oa_b + 32
+            end
+            set ac_oa_lower to ac_oa_lower + bytes.text([ac_oa_b])
+            set ac_oa_i to ac_oa_i + 1
+        end
+        if ac_oa_lower is "javascript" or ac_oa_lower is "data" or ac_oa_lower is "vbscript" then
+            give back no
+        end
+        give back yes
+    end
+
+    // Scan one OSC sequence starting after its introducer ("ESC ]" or C1 OSC).
+    // The returned record carries the command digits, the exact stop offset
+    // (always at least the end of the introducer), an allowlist verdict, and
+    // unified OSC 8 structure/open-state fields for sanitizer and state
+    // tracking alike.
+    to _ac_osc_scan(ac_osc_source, ac_osc_start, ac_osc_count)
+        set ac_osc_i to ac_osc_start
+        set ac_osc_command to -1
+        set ac_osc_digits to 0
+        set ac_osc_digits_ok to yes
+        while ac_osc_i < ac_osc_count
+            set ac_osc_b to ac_osc_source[ac_osc_i]
+            if ac_osc_b >= 48 and ac_osc_b <= 57 then
+                if ac_osc_digits >= OSC_MAX_DIGITS then
+                    set ac_osc_digits_ok to no
+                else
+                    if ac_osc_command < 0 then
+                        set ac_osc_command to 0
+                    end
+                    set ac_osc_command to ac_osc_command * 10 + (ac_osc_b - 48)
+                end
+                set ac_osc_digits to ac_osc_digits + 1
+                set ac_osc_i to ac_osc_i + 1
+            else
+                break
+            end
+        end
+        set ac_osc_prefix_ok to no
+        if ac_osc_digits > 0 and ac_osc_digits_ok is yes and ac_osc_command >= 0 then
+            if ac_osc_i >= ac_osc_count then
+                set ac_osc_prefix_ok to yes
+            else
+                set ac_osc_next to ac_osc_source[ac_osc_i]
+                if ac_osc_next is 59 or ac_osc_next is BEL_BYTE or ac_osc_next is ESC_BYTE or ac_osc_next is C1_LEAD_BYTE or ac_osc_next is CAN_BYTE or ac_osc_next is SUB_BYTE then
+                    set ac_osc_prefix_ok to yes
+                end
+            end
+        end
+        if ac_osc_prefix_ok is not yes then
+            set ac_osc_command to -1
+        end
+        // Locate the terminator. ESC inside the body aborts the OSC, and
+        // CAN/SUB also abort; all aborted forms are rejected. Oversized
+        // bodies fail closed and consume the remainder of the input.
+        set ac_osc_body_start to ac_osc_i
+        set ac_osc_j to ac_osc_body_start
+        set ac_osc_body_end to ac_osc_count
+        set ac_osc_stop to ac_osc_count
+        set ac_osc_term to "none"
+        set ac_osc_oversize to no
+        while ac_osc_j < ac_osc_count
+            if ac_osc_j - ac_osc_body_start > OSC_MAX_BODY then
+                set ac_osc_oversize to yes
+                break
+            end
+            set ac_osc_b to ac_osc_source[ac_osc_j]
+            if ac_osc_b is BEL_BYTE then
+                set ac_osc_body_end to ac_osc_j
+                set ac_osc_stop to ac_osc_j + 1
+                set ac_osc_term to "bel"
+                break
+            else if ac_osc_b is ESC_BYTE then
+                if ac_osc_j + 1 < ac_osc_count then
+                    if ac_osc_source[ac_osc_j + 1] is BACKSLASH_BYTE then
+                        set ac_osc_body_end to ac_osc_j
+                        set ac_osc_stop to ac_osc_j + 2
+                        set ac_osc_term to "st"
+                        break
+                    end
+                end
+                // A nested ESC is not a terminator. Keep scanning to the
+                // OSC terminator so the strict body check rejects and strips
+                // the entire sequence including any nested escapes.
+                set ac_osc_j to ac_osc_j + 1
+            else if ac_osc_b is CAN_BYTE or ac_osc_b is SUB_BYTE then
+                set ac_osc_body_end to ac_osc_j
+                set ac_osc_stop to ac_osc_j + 1
+                set ac_osc_term to "abort"
+                break
+            else if ac_osc_b is C1_LEAD_BYTE and ac_osc_j + 1 < ac_osc_count then
+                if ac_osc_source[ac_osc_j + 1] is C1_ST_BYTE then
+                    set ac_osc_body_end to ac_osc_j
+                    set ac_osc_stop to ac_osc_j + 2
+                    set ac_osc_term to "st"
+                    break
+                end
+                set ac_osc_j to ac_osc_j + 1
+            end
+            set ac_osc_j to ac_osc_j + 1
+        end
+        if ac_osc_oversize then
+            give back {command: -1, stop: ac_osc_count, allowed: no, osc8_ok: no, open: no}
+        end
+        if ac_osc_term is "abort" then
+            if ac_osc_stop <= ac_osc_start then
+                set ac_osc_stop to ac_osc_start + 1
+            end
+            give back {command: -1, stop: ac_osc_stop, allowed: no, osc8_ok: no, open: no}
+        end
+        if ac_osc_stop <= ac_osc_start then
+            set ac_osc_stop to ac_osc_start + 1
+        end
+        if ac_osc_command < 0 then
+            give back {command: -1, stop: ac_osc_stop, allowed: no, osc8_ok: no, open: no}
+        end
+        // Command number may carry leading zeros; normalize returned command
+        // numerically while preserving the original bytes when allowed.
+        set ac_osc_allowed to no
+        set ac_osc8_ok to no
+        set ac_osc8_open to no
+        if ac_osc_command is 0 or ac_osc_command is 2 then
+            // Optional single ';' introduces the title body; a bare command
+            // terminated immediately is an empty title.
+            if ac_osc_body_start >= ac_osc_body_end then
+                set ac_osc_allowed to yes
+            else if ac_osc_source[ac_osc_body_start] is 59 then
+                if _ac_osc_body_safe(ac_osc_source, ac_osc_body_start + 1, ac_osc_body_end) then
+                    set ac_osc_allowed to yes
+                end
+            end
+        else if ac_osc_command is 8 then
+            // Strict OSC 8 grammar: 8 ; params ; URI
+            if ac_osc_body_start < ac_osc_body_end then
+                if ac_osc_source[ac_osc_body_start] is 59 then
+                    set ac_osc_second to -1
+                    set ac_osc_k to ac_osc_body_start + 1
+                    while ac_osc_k < ac_osc_body_end
+                        if ac_osc_source[ac_osc_k] is 59 then
+                            set ac_osc_second to ac_osc_k
+                            break
+                        end
+                        set ac_osc_k to ac_osc_k + 1
+                    end
+                    if ac_osc_second >= 0 then
+                        if _ac_osc_body_safe(ac_osc_source, ac_osc_body_start + 1, ac_osc_body_end) then
+                            if _ac_osc8_uri_allowed(ac_osc_source, ac_osc_second + 1, ac_osc_body_end) then
+                                set ac_osc8_ok to yes
+                                set ac_osc_allowed to yes
+                                if ac_osc_second + 1 < ac_osc_body_end then
+                                    set ac_osc8_open to yes
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if ac_osc_command is 0 or ac_osc_command is 2 or ac_osc_command is 8 then
+            if ac_osc_allowed is not yes then
+                set ac_osc_command to -1
+            end
+        else
+            set ac_osc_allowed to no
+        end
+        give back {command: ac_osc_command, stop: ac_osc_stop, allowed: ac_osc_allowed, osc8_ok: ac_osc8_ok, open: ac_osc8_open}
+    end
+
+    // True when an OSC 8 hyperlink (non-empty URI) is left open. This walks
+    // the same unified OSC parser the sanitizer uses, so leading-zero command
+    // forms such as "0008" and C1-introduced OSC 8 track identically.
     to _ac_osc8_open(ac_o8_text)
         set ac_o8_source to bytes.from_text(ac_o8_text)
         set ac_o8_count to length(ac_o8_source)
@@ -1091,22 +1409,38 @@ module cli_ansi_color
         set ac_o8_open to no
         while ac_o8_index < ac_o8_count
             set ac_o8_byte to ac_o8_source[ac_o8_index]
+            set ac_o8_start to -1
             if ac_o8_byte is ESC_BYTE then
                 if ac_o8_index + 1 < ac_o8_count then
                     if ac_o8_source[ac_o8_index + 1] is OSC8_START_BYTE then
-                        set ac_o8_part to _ac_osc8_scan(ac_o8_source, ac_o8_index + 2, ac_o8_count)
+                        set ac_o8_start to ac_o8_index + 2
+                    end
+                end
+            else if ac_o8_byte is C1_LEAD_BYTE then
+                // C1 OSC is U+009D, encoded as the two-byte UTF-8 sequence
+                // C2 9D, not a bare continuation byte.
+                if ac_o8_index + 1 < ac_o8_count then
+                    if ac_o8_source[ac_o8_index + 1] is C1_OSC_BYTE then
+                        set ac_o8_start to ac_o8_index + 2
+                    end
+                end
+            end
+            if ac_o8_start >= 0 then
+                if ac_o8_start >= ac_o8_count then
+                    set ac_o8_index to ac_o8_count
+                else
+                    set ac_o8_part to _ac_osc_scan(ac_o8_source, ac_o8_start, ac_o8_count)
+                    // Only a well-formed OSC 8 command updates hyperlink state;
+                    // unrelated OSC strings are skipped verbatim.
+                    if ac_o8_part.osc8_ok is yes then
                         set ac_o8_open to ac_o8_part.open
-                        set ac_o8_index to ac_o8_part.next
+                    end
+                    if ac_o8_part.stop > ac_o8_index then
+                        set ac_o8_index to ac_o8_part.stop
                     else
                         set ac_o8_index to ac_o8_index + 1
                     end
-                else
-                    set ac_o8_index to ac_o8_index + 1
                 end
-            else if ac_o8_byte is C1_OSC_BYTE then
-                set ac_o8_part to _ac_osc8_scan(ac_o8_source, ac_o8_index + 1, ac_o8_count)
-                set ac_o8_open to ac_o8_part.open
-                set ac_o8_index to ac_o8_part.next
             else
                 set ac_o8_index to ac_o8_index + 1
             end
@@ -1114,55 +1448,255 @@ module cli_ansi_color
         give back ac_o8_open
     end
 
-    to _ac_osc8_scan(ac_os_source, ac_os_start, ac_os_count)
-        set ac_os_index to ac_os_start
-        while ac_os_index < ac_os_count
-            set ac_os_byte to ac_os_source[ac_os_index]
-            if ac_os_byte is BEL_BYTE or ac_os_byte is C1_ST_BYTE then
-                give back {open: _ac_osc8_body_open(ac_os_source, ac_os_start, ac_os_index), next: ac_os_index + 1}
-            end
-            if ac_os_byte is ESC_BYTE then
-                if ac_os_index + 1 < ac_os_count then
-                    if ac_os_source[ac_os_index + 1] is BACKSLASH_BYTE then
-                        give back {open: _ac_osc8_body_open(ac_os_source, ac_os_start, ac_os_index), next: ac_os_index + 2}
-                    end
-                end
-                // ESC aborts an OSC string: the hyperlink state is unknown, so
-                // treat it as open and let the caller neutralise it.
-                give back {open: yes, next: ac_os_index + 1}
-            end
-            set ac_os_index to ac_os_index + 1
+    to _ac_osc_is_allowed(ac_oa_command)
+        if ac_oa_command is 0 or ac_oa_command is 2 or ac_oa_command is 8 then
+            give back yes
         end
-        // Unterminated OSC string: fail closed.
-        give back {open: _ac_osc8_body_open(ac_os_source, ac_os_start, ac_os_count), next: ac_os_count}
+        give back no
     end
 
-    to _ac_osc8_body_open(ac_ob_source, ac_ob_start, ac_ob_stop)
-        if ac_ob_stop - ac_ob_start < 2 then
-            give back no
-        end
-        if ac_ob_source[ac_ob_start] is not OSC8_COMMAND_BYTE then
-            give back no
-        end
-        if ac_ob_source[ac_ob_start + 1] is not OSC8_SEMICOLON_BYTE then
-            give back no
-        end
-        // OSC 8 ; params ; URI ST — the hyperlink is open exactly when a
-        // non-empty URI follows the second semicolon ("OSC 8 ; ; ST" closes it).
-        set ac_ob_index to ac_ob_start + 2
-        while ac_ob_index < ac_ob_stop
-            if ac_ob_source[ac_ob_index] is OSC8_SEMICOLON_BYTE then
-                give back ac_ob_index + 1 < ac_ob_stop
+    to _ac_csi_scan(ac_cs_source, ac_cs_start, ac_cs_count)
+        set ac_cs_i to ac_cs_start
+        if ac_cs_i < ac_cs_count then
+            if ac_cs_source[ac_cs_i] is 91 then
+                set ac_cs_i to ac_cs_i + 1
             end
-            set ac_ob_index to ac_ob_index + 1
         end
-        // "OSC 8 ;" without the second separator is malformed: fail closed.
-        give back yes
+        set ac_cs_private to no
+        set ac_cs_sgr_safe to yes
+        set ac_cs_intermediate to no
+        while ac_cs_i < ac_cs_count
+            set ac_cs_b to ac_cs_source[ac_cs_i]
+            if ac_cs_b >= 64 and ac_cs_b <= 126 then
+                give back {stop: ac_cs_i + 1, private: ac_cs_private, final: ac_cs_b, complete: yes, sgr_safe: ac_cs_sgr_safe, intermediate: ac_cs_intermediate}
+            end
+            if ac_cs_b < 32 or ac_cs_b > 63 then
+                // Malformed CSI interrupted by a control or non-parameter
+                // byte: consume the introducer and collected bytes so the
+                // following bytes cannot complete a destructive sequence.
+                give back {stop: ac_cs_i, private: yes, final: -1, complete: yes, sgr_safe: no, intermediate: no}
+            end
+            if ac_cs_b >= 60 and ac_cs_b <= 63 then
+                set ac_cs_private to yes
+                set ac_cs_sgr_safe to no
+            else if ac_cs_b >= 32 and ac_cs_b <= 47 then
+                set ac_cs_intermediate to yes
+                set ac_cs_sgr_safe to no
+            else if ac_cs_b is not 48 and ac_cs_b is not 59 and ac_cs_b is not 58 and (ac_cs_b < 48 or ac_cs_b > 57) then
+                set ac_cs_sgr_safe to no
+            end
+            set ac_cs_i to ac_cs_i + 1
+        end
+        give back {stop: ac_cs_start, private: ac_cs_private, final: -1, complete: no, sgr_safe: no, intermediate: ac_cs_intermediate}
+    end
+
+    to _ac_csi_is_allowed(ac_cp_scan)
+        if ac_cp_scan.complete is not yes then
+            give back no
+        end
+        if ac_cp_scan.private is yes then
+            give back no
+        end
+        if ac_cp_scan.intermediate is yes then
+            give back no
+        end
+        if ac_cp_scan.sgr_safe is not yes then
+            give back no
+        end
+        if ac_cp_scan.final is 109 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _ac_string_stop(ac_ss_source, ac_ss_start, ac_ss_count)
+        set ac_ss_i to ac_ss_start
+        while ac_ss_i < ac_ss_count
+            set ac_ss_b to ac_ss_source[ac_ss_i]
+            if ac_ss_b is ESC_BYTE then
+                if ac_ss_i + 1 < ac_ss_count then
+                    if ac_ss_source[ac_ss_i + 1] is BACKSLASH_BYTE then
+                        give back ac_ss_i + 2
+                    end
+                end
+                set ac_ss_i to ac_ss_i + 1
+            else if ac_ss_b is C1_LEAD_BYTE then
+                if ac_ss_i + 1 < ac_ss_count then
+                    if ac_ss_source[ac_ss_i + 1] is C1_ST_BYTE then
+                        give back ac_ss_i + 2
+                    end
+                end
+                set ac_ss_i to ac_ss_i + 1
+            else if ac_ss_b is CAN_BYTE or ac_ss_b is SUB_BYTE then
+                give back ac_ss_i + 1
+            else
+                set ac_ss_i to ac_ss_i + 1
+            end
+        end
+        give back ac_ss_count
+    end
+
+    // Caller-text byte allowlist: printable ASCII (0x20..0x7E), UTF-8
+    // continuation/lead bytes (0x80..0xFF, validated as part of the source
+    // text), and the two documented safe whitespace controls TAB (0x09) and
+    // LF (0x0A). Every other C0 control (NUL, BEL, BS, CR, ESC, SO/SI, VT,
+    // FF, ...) and DEL (0x7F) is stripped. Recognised safe escape sequences
+    // are emitted only from their explicit parser branches, never from here.
+    to _ac_text_byte_safe(ac_tb_byte)
+        if ac_tb_byte is 9 or ac_tb_byte is 10 then
+            give back yes
+        end
+        if ac_tb_byte >= 32 and ac_tb_byte <= 126 then
+            give back yes
+        end
+        if ac_tb_byte >= 128 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _ac_sanitize_caller_text(ac_sc_text)
+        set ac_sc_source to bytes.from_text(ac_sc_text)
+        set ac_sc_count to length(ac_sc_source)
+        set ac_sc_out to []
+        set ac_sc_index to 0
+        while ac_sc_index < ac_sc_count
+            set ac_sc_byte to ac_sc_source[ac_sc_index]
+            set ac_sc_handled to no
+            if ac_sc_byte is ESC_BYTE then
+                if ac_sc_index + 1 < ac_sc_count then
+                    set ac_sc_next to ac_sc_source[ac_sc_index + 1]
+                    if ac_sc_next is 93 then
+                        // ESC ] OSC
+                        set ac_sc_scan to _ac_osc_scan(ac_sc_source, ac_sc_index + 2, ac_sc_count)
+                        if ac_sc_scan.allowed is yes then
+                            set ac_sc_j to ac_sc_index
+                                    while ac_sc_j < ac_sc_scan.stop
+                                        append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                        set ac_sc_j to ac_sc_j + 1
+                                    end
+                        end
+                        set ac_sc_index to ac_sc_scan.stop
+                        set ac_sc_handled to yes
+                    else if ac_sc_next is 91 then
+                        // ESC [ CSI
+                        set ac_sc_scan to _ac_csi_scan(ac_sc_source, ac_sc_index + 2, ac_sc_count)
+                        if ac_sc_scan.complete is yes then
+                            if _ac_csi_is_allowed(ac_sc_scan) then
+                                set ac_sc_j to ac_sc_index
+                                    while ac_sc_j < ac_sc_scan.stop
+                                        append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                        set ac_sc_j to ac_sc_j + 1
+                                    end
+                            end
+                            set ac_sc_index to ac_sc_scan.stop
+                            set ac_sc_handled to yes
+                        end
+                    else if ac_sc_next is 80 or ac_sc_next is 88 or ac_sc_next is 94 or ac_sc_next is 95 then
+                        // ESC P (DCS), ESC X (SOS), ESC ^ (PM), ESC _ (APC)
+                        set ac_sc_index to _ac_string_stop(ac_sc_source, ac_sc_index + 2, ac_sc_count)
+                        set ac_sc_handled to yes
+                    else if ac_sc_next is 92 then
+                        // Lone ST (ESC backslash)
+                        set ac_sc_index to ac_sc_index + 2
+                        set ac_sc_handled to yes
+                    else if ac_sc_next >= 32 and ac_sc_next <= 47 then
+                        // ESC intermediates followed by a final byte.
+                        set ac_sc_j to ac_sc_index + 1
+                        while ac_sc_j < ac_sc_count
+                            if ac_sc_source[ac_sc_j] >= 32 and ac_sc_source[ac_sc_j] <= 47 then
+                                set ac_sc_j to ac_sc_j + 1
+                            else
+                                break
+                            end
+                        end
+                        if ac_sc_j < ac_sc_count then
+                            if ac_sc_source[ac_sc_j] >= 48 and ac_sc_source[ac_sc_j] <= 126 then
+                                set ac_sc_index to ac_sc_j + 1
+                                set ac_sc_handled to yes
+                            else
+                                // Malformed ESC intermediate sequence interrupted
+                                // by a control byte: drop the introducer and
+                                // intermediates, leaving the following byte to
+                                // be processed as ordinary text.
+                                set ac_sc_index to ac_sc_j
+                                set ac_sc_handled to yes
+                            end
+                        end
+                    else if ac_sc_next >= 48 and ac_sc_next <= 126 then
+                        // Any other complete ESC Fe/Fs/Fp/Fn sequence (RIS,
+                        // save/restore cursor, charset shift, index, ...).
+                        set ac_sc_index to ac_sc_index + 2
+                        set ac_sc_handled to yes
+                    else if ac_sc_next is ESC_BYTE then
+                        // Drop a duplicate introducer; the next ESC is
+                        // processed normally on the following iteration.
+                        set ac_sc_index to ac_sc_index + 1
+                        set ac_sc_handled to yes
+                    else
+                        // ESC followed by an invalid control byte: strip ESC
+                        // and leave the following byte in place.
+                        set ac_sc_index to ac_sc_index + 1
+                        set ac_sc_handled to yes
+                    end
+                end
+            else if ac_sc_byte is C1_LEAD_BYTE and ac_sc_index + 1 < ac_sc_count then
+                set ac_sc_next to ac_sc_source[ac_sc_index + 1]
+                if ac_sc_next >= C1_MIN_BYTE and ac_sc_next <= C1_MAX_BYTE then
+                    if ac_sc_next is C1_OSC_BYTE then
+                        set ac_sc_scan to _ac_osc_scan(ac_sc_source, ac_sc_index + 2, ac_sc_count)
+                        if ac_sc_scan.allowed is yes then
+                            set ac_sc_j to ac_sc_index
+                                    while ac_sc_j < ac_sc_scan.stop
+                                        append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                        set ac_sc_j to ac_sc_j + 1
+                                    end
+                        end
+                        set ac_sc_index to ac_sc_scan.stop
+                        set ac_sc_handled to yes
+                    else if ac_sc_next is C1_CSI_BYTE then
+                        set ac_sc_scan to _ac_csi_scan(ac_sc_source, ac_sc_index + 2, ac_sc_count)
+                        if ac_sc_scan.complete is yes then
+                            if _ac_csi_is_allowed(ac_sc_scan) then
+                                set ac_sc_j to ac_sc_index
+                                    while ac_sc_j < ac_sc_scan.stop
+                                        append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                        set ac_sc_j to ac_sc_j + 1
+                                    end
+                            end
+                            set ac_sc_index to ac_sc_scan.stop
+                        else
+                            // Malformed/incomplete C1 CSI: drop the C1
+                            // introducer pair and leave following printable
+                            // bytes as ordinary text.
+                            set ac_sc_index to ac_sc_index + 2
+                        end
+                        set ac_sc_handled to yes
+                    else if ac_sc_next is C1_DCS_BYTE or ac_sc_next is C1_SOS_BYTE or ac_sc_next is C1_PM_BYTE or ac_sc_next is C1_APC_BYTE then
+                        // C1 DCS/SOS/PM/APC strings terminate at ST/CAN/SUB.
+                        set ac_sc_index to _ac_string_stop(ac_sc_source, ac_sc_index + 2, ac_sc_count)
+                        set ac_sc_handled to yes
+                    else
+                        // All other C1 controls (including standalone ST,
+                        // NEL, IND, RIS-like controls) are not allowed.
+                        set ac_sc_index to ac_sc_index + 2
+                        set ac_sc_handled to yes
+                    end
+                end
+            end
+            if not ac_sc_handled then
+                if _ac_text_byte_safe(ac_sc_byte) then
+                    append("ac_sc_out", ac_sc_byte)
+                end
+                set ac_sc_index to ac_sc_index + 1
+            end
+        end
+        give back bytes.text(ac_sc_out)
     end
 
     to _styled_text(st_prefix, st_text)
-        set st_body to st_text
-        if _ac_scan_end_mode(st_text) is not SCAN_NORMAL then
+        set st_body to _ac_sanitize_caller_text(st_text)
+        if _ac_scan_end_mode(st_body) is not SCAN_NORMAL then
             set st_body to st_body + ST_SEQUENCE
         end
         // Close an OSC 8 hyperlink left open by the caller's text before the
@@ -1441,6 +1975,11 @@ module cli_ansi_color
     end
 
     to _ac_path_under(cfc_pu_path, cfc_pu_root)
+        if cfc_pu_root is "/" then
+            // Descendants of the filesystem root begin with "/"; avoid
+            // building "//" which never matches a canonical absolute path.
+            give back text.starts_with(cfc_pu_path, "/")
+        end
         if cfc_pu_path is cfc_pu_root then
             give back yes
         end
@@ -1448,6 +1987,19 @@ module cli_ansi_color
             give back yes
         end
         give back no
+    end
+
+    to _ac_realpath(cfc_rp_path)
+        set cfc_rp_real to nothing
+        try
+            set cfc_rp_real to to_text(path.realpath(cfc_rp_path))
+        catch cfc_rp_error
+            set cfc_rp_real to nothing
+        end
+        if not is_text(cfc_rp_real) or cfc_rp_real is "" then
+            give back nothing
+        end
+        give back cfc_rp_real
     end
 
     to _ac_cwd_root()
@@ -1461,22 +2013,56 @@ module cli_ansi_color
             give back ""
         end
         for each cfc_cr_denied in ENV_FILE_DENIED_ROOTS
-            if _ac_path_under(cfc_cr_root, cfc_cr_denied) then
+            if cfc_cr_denied is "/" then
+                // Every absolute path is under "/", so only reject a root
+                // working directory there; specific denied roots still apply.
+                if cfc_cr_root is "/" then
+                    give back ""
+                end
+            else if _ac_path_under(cfc_cr_root, cfc_cr_denied) then
                 give back ""
+            end
+        end
+        // World-writable opt-in roots are never trusted merely because they
+        // happen to be the process working directory; callers must still pass
+        // allow_tmp_env_file explicitly.
+        for each cfc_cr_optin in ENV_FILE_OPT_IN_ROOTS
+            if _ac_path_under(cfc_cr_root, cfc_cr_optin) then
+                give back ""
+            end
+            set cfc_cr_optin_real to _ac_realpath(cfc_cr_optin)
+            if is_text(cfc_cr_optin_real) and cfc_cr_optin_real is not "" then
+                if _ac_path_under(cfc_cr_root, cfc_cr_optin_real) then
+                    give back ""
+                end
             end
         end
         give back cfc_cr_root
     end
 
     to _ac_path_is_allowed(cfc_pa_path, cfc_pa_allow_tmp)
+        // Specific denied roots always win, even over tmp opt-in.
+        for each cfc_pa_denied in ENV_FILE_DENIED_ROOTS
+            if cfc_pa_denied is not "/" then
+                if _ac_path_under(cfc_pa_path, cfc_pa_denied) then
+                    give back no
+                end
+                set cfc_pa_denied_real to _ac_realpath(cfc_pa_denied)
+                if is_text(cfc_pa_denied_real) and cfc_pa_denied_real is not "" then
+                    if _ac_path_under(cfc_pa_path, cfc_pa_denied_real) then
+                        give back no
+                    end
+                end
+            end
+        end
+        // Explicitly allowed roots: tmp opt-in roots only with opt-in, then
+        // the already-validated working directory.
         if cfc_pa_allow_tmp is yes then
             for each cfc_pa_root in ENV_FILE_OPT_IN_ROOTS
-                set cfc_pa_real to nothing
-                try
-                    set cfc_pa_real to to_text(path.realpath(cfc_pa_root))
-                catch cfc_pa_error
-                    set cfc_pa_real to nothing
+                if _ac_path_under(cfc_pa_path, cfc_pa_root) then
+                    give back yes
                 end
+                set cfc_pa_real to _ac_realpath(cfc_pa_root)
                 if is_text(cfc_pa_real) and cfc_pa_real is not "" then
                     if _ac_path_under(cfc_pa_path, cfc_pa_real) then
                         give back yes
@@ -1488,6 +2074,15 @@ module cli_ansi_color
         if cfc_pa_cwd is not "" then
             if _ac_path_under(cfc_pa_path, cfc_pa_cwd) then
                 give back yes
+            end
+        end
+        // The root "/" entry provides the catch-all default deny for every
+        // absolute path not covered by an explicit allow root above.
+        for each cfc_pa_denied in ENV_FILE_DENIED_ROOTS
+            if cfc_pa_denied is "/" then
+                if _ac_path_under(cfc_pa_path, cfc_pa_denied) then
+                    give back no
+                end
             end
         end
         give back no
@@ -1556,12 +2151,30 @@ module cli_ansi_color
         give back cfc_ls_stat
     end
 
+    to _ac_stat_is_finite_number(cfc_sf_value)
+        if not is_number(cfc_sf_value) then
+            give back no
+        end
+        // NaN is not equal to itself; infinities have a non-zero self
+        // difference. Both bounds checks below must never see NaN/infinity.
+        if cfc_sf_value is not cfc_sf_value then
+            give back no
+        end
+        if cfc_sf_value - cfc_sf_value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to _ac_stat_is_regular_file(cfc_rf_stat)
         if not is_record(cfc_rf_stat) then
             give back no
         end
-        if _field(cfc_rf_stat, "is_symlink", no) is yes then
-            give back no
+        set cfc_rf_keys to keys(cfc_rf_stat)
+        if contains(cfc_rf_keys, "is_symlink") then
+            if _field(cfc_rf_stat, "is_symlink", nothing) is not no then
+                give back no
+            end
         end
         if _field(cfc_rf_stat, "kind", "") is not "file" then
             give back no
@@ -1571,7 +2184,7 @@ module cli_ansi_color
         // another path outside the validated snapshot.
         if contains(keys(cfc_rf_stat), "nlink") then
             set cfc_rf_nlink to _field(cfc_rf_stat, "nlink", nothing)
-            if not is_number(cfc_rf_nlink) then
+            if not _ac_stat_is_finite_number(cfc_rf_nlink) then
                 give back no
             end
             if cfc_rf_nlink is not 1 then
@@ -1579,26 +2192,13 @@ module cli_ansi_color
             end
         end
         set cfc_rf_size to _field(cfc_rf_stat, "size", nothing)
-        if not is_number(cfc_rf_size) then
+        if not _ac_stat_is_finite_number(cfc_rf_size) then
             give back no
         end
         if cfc_rf_size < 0 or cfc_rf_size > ENV_FILE_MAX_BYTES then
             give back no
         end
         give back yes
-    end
-
-    to _ac_realpath(cfc_rp_path)
-        set cfc_rp_real to nothing
-        try
-            set cfc_rp_real to to_text(path.realpath(cfc_rp_path))
-        catch cfc_rp_error
-            set cfc_rp_real to nothing
-        end
-        if not is_text(cfc_rp_real) or cfc_rp_real is "" then
-            give back nothing
-        end
-        give back cfc_rp_real
     end
 
     to _ac_resolve(cfc_rs_path)
@@ -1612,6 +2212,55 @@ module cli_ansi_color
             give back nothing
         end
         give back cfc_rs_resolved
+    end
+
+    to _ac_stat_same(cfc_sa_a, cfc_sa_b)
+        if not is_record(cfc_sa_a) or not is_record(cfc_sa_b) then
+            give back no
+        end
+        // Structured field-by-field comparison: never concatenate unchecked
+        // values into a string identity that could collide across fields.
+        for each cfc_sa_key in ["dev", "ino", "mode", "nlink", "size", "mtime", "mtime_ns", "ctime", "ctime_ns"]
+            set cfc_sa_has_a to contains(keys(cfc_sa_a), cfc_sa_key)
+            set cfc_sa_has_b to contains(keys(cfc_sa_b), cfc_sa_key)
+            if cfc_sa_has_a is not cfc_sa_has_b then
+                give back no
+            end
+            if cfc_sa_has_a then
+                set cfc_sa_va to _field(cfc_sa_a, cfc_sa_key, nothing)
+                set cfc_sa_vb to _field(cfc_sa_b, cfc_sa_key, nothing)
+                if is_number(cfc_sa_va) and is_number(cfc_sa_vb) then
+                    if not _ac_stat_is_finite_number(cfc_sa_va) or not _ac_stat_is_finite_number(cfc_sa_vb) then
+                        give back no
+                    end
+                    if cfc_sa_va is not cfc_sa_vb then
+                        give back no
+                    end
+                else if is_text(cfc_sa_va) and is_text(cfc_sa_vb) then
+                    if cfc_sa_va is not cfc_sa_vb then
+                        give back no
+                    end
+                else
+                    give back no
+                end
+            end
+        end
+        set cfc_sa_sym_present_a to contains(keys(cfc_sa_a), "is_symlink")
+        set cfc_sa_sym_present_b to contains(keys(cfc_sa_b), "is_symlink")
+        if cfc_sa_sym_present_a is not cfc_sa_sym_present_b then
+            give back no
+        end
+        if cfc_sa_sym_present_a then
+            if _field(cfc_sa_a, "is_symlink", nothing) is not _field(cfc_sa_b, "is_symlink", nothing) then
+                give back no
+            end
+        end
+        set cfc_sa_kind_a to _field(cfc_sa_a, "kind", nothing)
+        set cfc_sa_kind_b to _field(cfc_sa_b, "kind", nothing)
+        if not is_text(cfc_sa_kind_a) or not is_text(cfc_sa_kind_b) then
+            give back no
+        end
+        give back cfc_sa_kind_a is cfc_sa_kind_b
     end
 
     to _ac_canonical_env_file(cfc_cef_path, cfc_cef_allow_tmp)
@@ -1675,6 +2324,25 @@ module cli_ansi_color
             give back nothing
         end
         set cfc_ref_size to _field(cfc_ref_stat, "size", 0)
+        // Resolve and re-inspect immediately before the read. The host only
+        // exposes path-based reads (no fd/open API), so this narrows the
+        // lstat -> read swap window as far as the portable surface allows:
+        // symlinks, FIFOs, devices, directories, hard links and oversized
+        // files are rejected before any read is attempted.
+        set cfc_ref_real_pre to _ac_realpath(cfc_ref_path)
+        if cfc_ref_real_pre is nothing or cfc_ref_real_pre is "" then
+            give back nothing
+        end
+        if cfc_ref_trusted is not yes and cfc_ref_real_pre is not cfc_ref_path then
+            give back nothing
+        end
+        set cfc_ref_stat_pre to _ac_lstat(cfc_ref_path)
+        if not _ac_stat_is_regular_file(cfc_ref_stat_pre) then
+            give back nothing
+        end
+        if not _ac_stat_same(cfc_ref_stat, cfc_ref_stat_pre) then
+            give back nothing
+        end
         set cfc_ref_raw to nothing
         try
             set cfc_ref_raw to files.read(cfc_ref_path)
@@ -1688,21 +2356,61 @@ module cli_ansi_color
         if length(cfc_ref_bytes) > ENV_FILE_MAX_BYTES then
             give back nothing
         end
-        // Post-read validation rejects TOCTOU swaps: the path must still
-        // resolve to the same canonical regular file of the same size.
+        // Post-read validation rejects TOCTOU swaps for both trusted /proc
+        // snapshots and caller-supplied paths: the path must still resolve to
+        // the same canonical regular file identity. /proc reports size 0, so
+        // only untrusted snapshots require an exact pre-read size match.
         if cfc_ref_trusted is not yes then
             if length(cfc_ref_bytes) is not cfc_ref_size then
                 give back nothing
             end
-            set cfc_ref_real_after to _ac_realpath(cfc_ref_path)
-            if cfc_ref_real_after is nothing or cfc_ref_real_after is not cfc_ref_path then
+        end
+        set cfc_ref_real_after to _ac_realpath(cfc_ref_path)
+        if cfc_ref_real_after is nothing or cfc_ref_real_after is not cfc_ref_real_pre then
+            give back nothing
+        end
+        if cfc_ref_trusted is not yes and cfc_ref_real_after is not cfc_ref_path then
+            give back nothing
+        end
+        set cfc_ref_stat_after to _ac_lstat(cfc_ref_path)
+        if not _ac_stat_is_regular_file(cfc_ref_stat_after) then
+            give back nothing
+        end
+        if not _ac_stat_same(cfc_ref_stat, cfc_ref_stat_after) then
+            give back nothing
+        end
+        if cfc_ref_trusted is not yes then
+            // Independent second bounded read catches same-size content
+            // replacement during the first read, then re-verifies identity,
+            // type and size once more.
+            set cfc_ref_recheck to nothing
+            try
+                set cfc_ref_recheck to files.read(cfc_ref_path)
+            catch cfc_ref_recheck_error
+                set cfc_ref_recheck to nothing
+            end
+            if not is_text(cfc_ref_recheck) then
                 give back nothing
             end
-            set cfc_ref_stat_after to _ac_lstat(cfc_ref_path)
-            if not _ac_stat_is_regular_file(cfc_ref_stat_after) then
+            if cfc_ref_recheck is not cfc_ref_raw then
                 give back nothing
             end
-            if _field(cfc_ref_stat_after, "size", -1) is not cfc_ref_size then
+            set cfc_ref_recheck_bytes to bytes.from_text(cfc_ref_recheck)
+            if length(cfc_ref_recheck_bytes) > ENV_FILE_MAX_BYTES then
+                give back nothing
+            end
+            if length(cfc_ref_recheck_bytes) is not cfc_ref_size then
+                give back nothing
+            end
+            set cfc_ref_real_final to _ac_realpath(cfc_ref_path)
+            if cfc_ref_real_final is nothing or cfc_ref_real_final is not cfc_ref_path then
+                give back nothing
+            end
+            set cfc_ref_stat_final to _ac_lstat(cfc_ref_path)
+            if not _ac_stat_is_regular_file(cfc_ref_stat_final) then
+                give back nothing
+            end
+            if not _ac_stat_same(cfc_ref_stat, cfc_ref_stat_final) then
                 give back nothing
             end
         end

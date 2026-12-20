@@ -24,14 +24,13 @@ test "slice20 colorize accepts uppercase unprefixed hex records and rejects sepa
     expect caught to be yes
 end
 
-test "slice20 style_bold closes a trailing ESC intermediate before reset"
+test "slice20 style_bold strips a trailing ESC intermediate and keeps reset"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
-    set st to esc + "\\"
     set payload to "a" + esc + "("
-    expect A.style_bold(payload) to be esc + "[1m" + payload + st + reset
-    expect A.strip_ansi(A.style_bold(payload)) to be "a"
+    expect A.style_bold(payload) to be esc + "[1ma(" + reset
+    expect A.strip_ansi(A.style_bold(payload)) to be "a("
     set caught to no
     try
         A.style_bold(nothing)
@@ -41,14 +40,13 @@ test "slice20 style_bold closes a trailing ESC intermediate before reset"
     expect caught to be yes
 end
 
-test "slice20 bold closes an incomplete private CSI payload before reset"
+test "slice20 bold strips incomplete private CSI control and keeps reset"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
-    set st to esc + "\\"
     set payload to "b" + esc + "[?"
-    expect A.bold(payload) to be esc + "[1m" + payload + st + reset
-    expect A.strip_ansi(A.bold(payload)) to be "b"
+    expect A.bold(payload) to be esc + "[1mb[?" + reset
+    expect A.strip_ansi(A.bold(payload)) to be "b[?"
     set caught to no
     try
         A.bold(123)

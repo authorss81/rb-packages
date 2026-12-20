@@ -54,13 +54,13 @@ test "slice3 function edges hex_to_ansi trims nested switches and rejects nested
     end
 end
 
-test "slice3 function edges style_bold preserves embedded escapes and C1 controls verbatim"
+test "slice3 function edges style_bold preserves safe SGR and strips unknown C1 strings and NUL"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to esc + "[31mred" + "\u009dtitle\u009c" + "\u0000"
-    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
-    expect A.strip_ansi(A.style_bold(payload)) to be "red\u0000"
+    expect A.style_bold(payload) to be esc + "[1m" + esc + "[31mred" + reset
+    expect A.strip_ansi(A.style_bold(payload)) to be "red"
     set caught to no
     try
         A.style_bold({text: payload})
@@ -86,7 +86,7 @@ test "slice3 function edges bold matches style_bold for control payloads and rej
     import cli_ansi_color as A
     set payload to "\u001b[31m\u009b0m\u0000"
     expect A.bold(payload) to be A.style_bold(payload)
-    expect A.strip_ansi(A.bold(payload)) to be "\u0000"
+    expect A.strip_ansi(A.bold(payload)) to be ""
     set caught to no
     try
         A.bold(nothing)

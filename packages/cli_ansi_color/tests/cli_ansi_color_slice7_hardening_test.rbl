@@ -26,14 +26,14 @@ test "slice7 colorize rejects padded unprefixed hex while keeping named colours 
     end
 end
 
-test "slice7 style_bold preserves truncated C1 CSI across the added reset and rejects negative zero"
+test "slice7 style_bold strips truncated C1 CSI introducer and rejects negative zero"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set wrapped to A.style_bold("x\u009b31")
-    expect wrapped to be esc + "[1mx\u009b31" + esc + "\\" + reset
-    expect A.strip_ansi(wrapped) to be "x"
-    expect A.visible_len(wrapped) to be 1
+    expect wrapped to be esc + "[1mx31" + esc + "[0m"
+    expect A.strip_ansi(wrapped) to be "x31"
+    expect A.visible_len(wrapped) to be 3
     set caught to no
     try
         A.style_bold(-0.0)
@@ -60,14 +60,14 @@ test "slice7 bold wraps a reset-only payload and rejects negative zero"
     expect caught to be yes
 end
 
-test "slice7 dim keeps an aborted C1 CSI control payload and rejects negative zero"
+test "slice7 dim strips an aborted C1 CSI control payload and NUL and rejects negative zero"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "\u009b31\u0000b"
     set wrapped to A.dim(payload)
-    expect wrapped to be esc + "[2m" + payload + reset
-    expect A.strip_ansi(wrapped) to be "\u0000b"
+    expect wrapped to be esc + "[2mb" + reset
+    expect A.strip_ansi(wrapped) to be "b"
     expect A.visible_len(wrapped) to be 1
     set caught to no
     try
