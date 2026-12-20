@@ -102,13 +102,26 @@ test "adversarial hardening: default lower limits reject before allocation"
     end
     expect text.contains(pixel_message, "media_image_resize:") to be yes
     expect text.contains(pixel_message, "configured pixel limit") to be yes
+    // The default 1,000,000-pixel cap itself is inclusive: a declared
+    // 1000x1000 image passes the cap gate (then fails the pixel-length check
+    // without allocating), while 1000x1001 fails the configured pixel limit
+    // before any pixel data is touched.
     set exact_cap_message to ""
     try
         R.resize_bilinear({width: 1000, height: 1000, pixels: []}, 1, 1)
     catch error of Runtime
         set exact_cap_message to to_text(error)
     end
+    expect text.contains(exact_cap_message, "media_image_resize:") to be yes
     expect text.contains(exact_cap_message, "length") to be yes
+    set over_cap_message to ""
+    try
+        R.resize_bilinear({width: 1000, height: 1001, pixels: []}, 1, 1)
+    catch error of Runtime
+        set over_cap_message to to_text(error)
+    end
+    expect text.contains(over_cap_message, "media_image_resize:") to be yes
+    expect text.contains(over_cap_message, "configured pixel limit") to be yes
     set channels to []
     set index to 0
     while index < 256
@@ -141,13 +154,14 @@ end
 test "adversarial hardening: configured limits accept exact boundary and reject one over"
     import media_image_resize to R
     set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set exact to R.resize_nearest(source, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 5})
+    // Validation = 4, operation = 4 source + 1 target = 5, total = 9.
+    set exact to R.resize_nearest(source, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 9})
     expect exact.width to be 1
     expect exact.height to be 1
     expect exact.pixels to be [4]
     set pixel_limits to {max_pixels: 3}
     set sample_limits to {max_samples: 3}
-    set work_limits to {max_work: 4}
+    set work_limits to {max_work: 8}
     set target_pixel_limits to {max_pixels: 5}
     set bad_limits to [0, "x", yes, [], {unknown: 1}, {max_pixels: 0}, {max_pixels: 0 - 1}, {max_pixels: 1.5}, {max_pixels: 4000001}, {max_samples: 16000001}, {max_work: 64000001}, {max_pixels: "4"}]
     set checks to 0

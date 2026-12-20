@@ -429,26 +429,34 @@ test "rotate_image expanded canvas has exact extents at rational angles"
     expect long.height to be 10
     expect length(long.pixels) to be 130
 end
-test "bilinear work limit counts only one source validation pass"
+test "bilinear work limit is cumulative across validation and operation"
     import media_image_resize to R
-    // 4 source samples plus one target pixel with bilinear factor 4 = 8.
+    // Validation = 4, operation = 4 source + 1 target * 4 = 8, total = 12.
     set image to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set result to R.resize_bilinear(image, 1, 1, {max_work: 8})
+    set result to R.resize_bilinear(image, 1, 1, {max_work: 12})
     expect result.pixels to be [3]
     set message to ""
     try
-        R.resize_bilinear(image, 1, 1, {max_work: 7})
+        R.resize_bilinear(image, 1, 1, {max_work: 11})
     catch error of Runtime
         set message to to_text(error)
     end
     expect text.contains(message, "media_image_resize:") to be yes
     expect text.contains(message, "configured work limit") to be yes
 end
-test "free rotation work limit counts only one source validation pass"
+test "free rotation work limit is cumulative across validation and operation"
     import media_image_resize to R
-    // 2x2 source validation = 4; 3x3 expanded canvas at 45 degrees = 9 * 5 = 45.
+    // Validation = 4; operation = 3x3 expanded canvas * 5 = 45; total = 49.
     set image to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set result to R.rotate_image(image, 45, yes, 0, {max_work: 45})
+    set result to R.rotate_image(image, 45, yes, 0, {max_work: 49})
     expect result.width to be 3
     expect result.height to be 3
+    set message to ""
+    try
+        R.rotate_image(image, 45, yes, 0, {max_work: 48})
+    catch error of Runtime
+        set message to to_text(error)
+    end
+    expect text.contains(message, "media_image_resize:") to be yes
+    expect text.contains(message, "configured work limit") to be yes
 end

@@ -31,29 +31,50 @@ test "slice3 round7: rotate_image snaps near quarter turns to exact pixel paths"
     expect free_clipped.width to be 3
     expect free_clipped.height to be 2
     expect length(free_clipped.pixels) to be 6
-    // Snapped angles still validate their background argument like exact turns.
+    // Exact and snapped right-angle paths ignore the unused background value.
+    set ignored to R.rotate_image(source, 90.0000004, no, [1])
+    set exact_90 to R.rotate_image(source, 90, no)
+    expect ignored.width to be exact_90.width
+    expect ignored.height to be exact_90.height
+    expect ignored.pixels to be exact_90.pixels
+    // The free path still validates its background argument.
     set caught to no
     try
-        R.rotate_image(source, 90.0000004, no, [1])
+        R.rotate_image(source, 90.001, no, [1])
     catch error of Runtime
         if text.contains(to_text(error), "media_image_resize:") then
             set caught to yes
         end
     end
     expect caught to be yes
+    // Exact/zero rotations charge validation plus copy work against max_work.
+    set limited_source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
+    for each angle in [0, 90, 180, 270, 360]
+        set at_limit to R.rotate_image(limited_source, angle, yes, nothing, {max_work: 24})
+        expect at_limit.width * at_limit.height to be 4
+        set message to ""
+        try
+            R.rotate_image(limited_source, angle, yes, nothing, {max_work: 23})
+        catch error of Runtime
+            set message to to_text(error)
+        end
+        expect text.contains(message, "media_image_resize:") to be yes
+        expect text.contains(message, "configured work limit") to be yes
+    end
 end
 
 test "slice3 round7: resize_nearest enforces exact channel-expanded limits"
     import media_image_resize to R
     set source to {width: 1, height: 1, pixels: [[1, 2, 3, 4]]}
-    set exact to R.resize_nearest(source, 2, 2, {max_pixels: 4, max_samples: 16, max_work: 20})
+    // Validation = 4, operation = 4 source + 16 target = 20, total = 24.
+    set exact to R.resize_nearest(source, 2, 2, {max_pixels: 4, max_samples: 16, max_work: 24})
     expect exact.width to be 2
     expect exact.height to be 2
     expect exact.pixels to be [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]]
     set cases to [
         [{max_pixels: 3}, "configured pixel limit"],
         [{max_samples: 15}, "configured sample limit"],
-        [{max_work: 19}, "configured work limit"]
+        [{max_work: 23}, "configured work limit"]
     ]
     for each item in cases
         set message to ""
@@ -91,15 +112,16 @@ test "slice3 round7: resize_bilinear enforces exact work boundary and rejects ma
     import media_image_resize to R
     set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
     set baseline to R.resize_bilinear(source, 1, 1)
-    set exact to R.resize_bilinear(source, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 8})
+    // Validation = 4, operation = 4 source + 4 target = 8, total = 12.
+    set exact to R.resize_bilinear(source, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 12})
     expect exact.width to be 1
     expect exact.height to be 1
     expect exact.pixels to be baseline.pixels
     set cases to [
         [{max_pixels: 3}, "configured pixel limit"],
         [{max_samples: 3}, "configured sample limit"],
-        [{max_work: 7}, "configured work limit"],
-        [{max_work: 3}, "configured work limit"]
+        [{max_work: 11}, "configured work limit"],
+        [{max_work: 7}, "configured work limit"]
     ]
     for each item in cases
         set message to ""
@@ -136,14 +158,15 @@ end
 test "slice3 round7: crop_image enforces exact source sample and work boundaries"
     import media_image_resize to R
     set source to {width: 2, height: 2, pixels: [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]}
-    set exact to R.crop_image(source, 1, 1, 1, 1, {max_pixels: 4, max_samples: 12, max_work: 12})
+    // Validation = 12, operation = 3, total = 15.
+    set exact to R.crop_image(source, 1, 1, 1, 1, {max_pixels: 4, max_samples: 12, max_work: 15})
     expect exact.width to be 1
     expect exact.height to be 1
     expect exact.pixels to be [[10, 11, 12]]
     set cases to [
         [{max_pixels: 3}, "configured pixel limit"],
         [{max_samples: 11}, "configured sample limit"],
-        [{max_work: 11}, "configured work limit"]
+        [{max_work: 14}, "configured work limit"]
     ]
     for each item in cases
         set message to ""
@@ -182,14 +205,15 @@ test "slice3 round7: rotate_image enforces exact expanded limits and rejects mal
     set baseline to R.rotate_image(source, 45, yes, 0)
     expect baseline.width to be 3
     expect baseline.height to be 3
-    set exact to R.rotate_image(source, 45, yes, 0, {max_pixels: 9, max_samples: 9, max_work: 45})
+    // Validation = 4, operation = 9 * 5 = 45, total = 49.
+    set exact to R.rotate_image(source, 45, yes, 0, {max_pixels: 9, max_samples: 9, max_work: 49})
     expect exact.width to be 3
     expect exact.height to be 3
     expect exact.pixels to be baseline.pixels
     set cases to [
         [{max_pixels: 8}, "configured pixel limit"],
         [{max_samples: 8}, "configured sample limit"],
-        [{max_work: 44}, "configured work limit"]
+        [{max_work: 48}, "configured work limit"]
     ]
     for each item in cases
         set message to ""

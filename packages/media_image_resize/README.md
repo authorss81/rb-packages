@@ -169,7 +169,12 @@ enforces the following limits before allocating output:
   This prevents extreme finite inputs from overflowing during bilinear
   interpolation or rotation sampling.
 - Rotation angles must be finite and are normalized modulo 360 degrees.
-- Internal exact-rotation helpers require `turns` to be an integer in `0..3`.
+- Internal exact-rotation helpers require `turns` to be an integer in `0..3`,
+  normalize/validate images defensively, and charge exact/zero-turn copy work.
+- Right-angle and zero-degree rotations ignore an unused `background` argument;
+  backgrounds are validated only on the free-rotation path.
+- Validation failures use an unconditional fail-closed guard so package errors
+  still raise even if a host strips assertions.
 - Row-list and record inputs are validated before flattened payload lists are
   allocated, and free rotation treats out-of-bounds samples as background
   instead of tolerance-clamping them to image edges.
@@ -212,7 +217,10 @@ rb test tests/media_image_resize_slice3_edge_round4_test.rbl
 rb test tests/media_image_resize_slice3_edge_round5_test.rbl
 rb test tests/media_image_resize_slice3_edge_round6_test.rbl
 rb test tests/media_image_resize_slice3_edge_round7_test.rbl
+rb test tests/media_image_resize_slice3_edge_round8_test.rbl
+rb test tests/media_image_resize_slice3_edge_round9_test.rbl
+rb test tests/media_image_resize_public_final_edge_test.rbl
 ```
 
-The original `.rb` suites are preserved and remain runnable with the same
-`rb test tests/...rb` commands.
+The `.rbl` suites are the single canonical test suite; duplicate `.rb` test
+copies were removed so each test runs once.

@@ -180,13 +180,13 @@ test "slice3 adversarial: negative extreme samples stay finite and exact"
     set image to {width: 2, height: 2, pixels: [floor, floor, floor, floor]}
     set resized to R.resize_bilinear(image, 3, 3)
     for each pixel in resized.pixels
-        expect pixel is pixel to be yes
+        expect R._mir_is_finite(pixel) to be yes
         expect math.abs(pixel) <= 1e300 to be yes
         expect pixel to be floor
     end
     set rotated to R.rotate_image(image, 45)
     for each pixel in rotated.pixels
-        expect pixel is pixel to be yes
+        expect R._mir_is_finite(pixel) to be yes
         expect math.abs(pixel) <= 1e300 to be yes
         expect pixel >= floor to be yes
         expect pixel <= 0 to be yes

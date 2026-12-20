@@ -100,9 +100,13 @@ test "slice3 round5: rotate_image canonicalizes signed-zero and full revolutions
         expect result.pixels to be base.pixels
     end
     expect source.pixels[0] to be [1, 2, 3]
+    set ignored to R.rotate_image(source, 0 - 0.0, yes, [[1, 2, 3]])
+    expect ignored.width to be base.width
+    expect ignored.height to be base.height
+    expect ignored.pixels to be base.pixels
     set caught to no
     try
-        R.rotate_image(source, 0 - 0.0, yes, [[1, 2, 3]])
+        R.rotate_image(source, 45, yes, [[1, 2, 3]])
     catch error of Runtime
         if text.contains(to_text(error), "media_image_resize:") then
             set caught to yes
