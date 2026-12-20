@@ -18,6 +18,16 @@
 // reachable through the host's module namespace.
 
 module crypto_ed25519
+    // Explicitly bind every runtime namespace used by this module. Without
+    // these module-scope imports, caller-scope variables named `math`, `hex`,
+    // `bytes`, or `text` can shadow ambient lookup and hijack arithmetic,
+    // decoding, or encoding inside keygen/sign/verify.
+    import math to math
+    import hex to hex
+    import bytes to bytes
+    import text to text
+    import hash to hash
+
     constant _ce_base to 16777216
     constant _ce_limbs to 11
     constant _ce_pow2 to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576, 2097152, 4194304, 8388608]
@@ -28,6 +38,8 @@ module crypto_ed25519
     constant _ce_max_key_bytes to 32
     constant _ce_max_signature_bytes to 64
     constant _ce_max_secret_bytes to 64
+    constant _ce_max_helper_list to 4096
+    constant _ce_max_concat_items to _ce_max_message_bytes + 128
     constant _ce_hex_codes to [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102, 65, 66, 67, 68, 69, 70]
 
     constant _ce_p to [16777197, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 32767]
@@ -385,6 +397,11 @@ module crypto_ed25519
         if not is_list(items) then
             _ce_fail("list value must be a list")
         end
+        // Direct calls are bounded so an internal helper cannot allocate an
+        // unbounded list even though all legitimate crypto values are small.
+        if length(items) > _ce_max_helper_list then
+            _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
+        end
         set ce_lc_out to []
         set ce_lc_i to 0
         while ce_lc_i < length(items)
@@ -435,6 +452,18 @@ module crypto_ed25519
     end
 
     to _ce_list_concat(left, right)
+        if not is_list(left) then
+            _ce_fail("left list value must be a list")
+        end
+        if not is_list(right) then
+            _ce_fail("right list value must be a list")
+        end
+        if length(left) > _ce_max_concat_items or length(right) > _ce_max_concat_items then
+            _ce_fail("list concatenation input is too large")
+        end
+        if length(left) + length(right) > _ce_max_concat_items then
+            _ce_fail("list concatenation result is too large")
+        end
         give back chain(left, right)
     end
 
@@ -455,12 +484,24 @@ module crypto_ed25519
     end
 
     to _ce_lists_equal(left, right)
+        if not is_list(left) then
+            _ce_fail("left list value must be a list")
+        end
+        if not is_list(right) then
+            _ce_fail("right list value must be a list")
+        end
+        if length(left) > _ce_max_helper_list or length(right) > _ce_max_helper_list then
+            _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
+        end
         if length(left) is not length(right) then
             give back no
         end
         set ce_le_diff to 0
         set ce_le_i to 0
         while ce_le_i < length(left)
+            if not _ce_is_finite_number(left[ce_le_i]) or not _ce_is_finite_number(right[ce_le_i]) then
+                _ce_fail("list equality inputs must contain finite numbers")
+            end
             set ce_le_delta to left[ce_le_i] - right[ce_le_i]
             set ce_le_diff to ce_le_diff + ce_le_delta * ce_le_delta
             set ce_le_i to ce_le_i + 1
