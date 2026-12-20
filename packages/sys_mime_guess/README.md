@@ -110,6 +110,14 @@ percent-decode. `mime_by_url_info`, `guess_mime_url` and
 `guess_mime_url_info` provide the same behavior with the info and convenience
 variants.
 
+Percent policy is explicit and deliberately single-decode: `mime_by_path`,
+`mime_by_relative_path`, `guess_mime` and `from_extension` reject every literal
+`%` because they never decode filesystem or extension input. URL helpers
+percent-decode exactly once; a valid `%25` therefore produces a literal `%` as
+ordinary URL filename text (`100%25.html` resolves as `text/html`), while raw
+`%`, malformed escapes and any residual `%HH` produced by double encoding
+(`%2525`, `%252e`) fail closed. No API decodes or normalizes twice.
+
 ```redblue
 expect M.mime_by_url("https://example.com/img/photo.PNG?x=1#top") to be "image/png"
 expect M.guess_mime_url("https://example.com/archive.tar.gz?download=1") to be "application/gzip"
@@ -201,6 +209,16 @@ expect M.is_active_extension("not-registered") to be yes
 expect M.is_active_extension(".env") to be yes
 expect M.is_active_extension("bin") to be yes
 ```
+
+### Unicode policy provenance
+
+The filename-safety and ASCII-fold range tables are generated from Python's
+`unicodedata` database for Unicode 16.0.0 by
+`tools/generate_unicode_tables.py`. `unicode_data_version()` returns
+`"16.0.0"`. Any non-ASCII code point whose NFKC compatibility mapping changes
+the text or whose full case fold can emit ASCII fails closed in path,
+extension and active-content guards; there is no partial hand-written NFKC
+fold table.
 
 ### Bounds and unknown-result helpers
 

@@ -96,11 +96,23 @@ test "adversarial: canonicalized path intent and Unicode component folding"
     expect M.guess_mime("/" + smg_adv_long + ".html?x=1") to be M.unknown_mime()
     // Non-ASCII dot components fail closed: U+017F LONG S folds to ASCII "s"
     // (a registered active extension), so they must never report passive.
-    expect M.guess_mime("file.\u017f.png") to be "image/png"
+    expect M.guess_mime("file.\u017f.png") to be M.unknown_mime()
+    expect M.mime_by_path("file.\u017f.png") to be M.unknown_mime()
     expect M.extension_classification("file.\u017f.png") to be "active"
     expect M.is_active_extension("file.\u017f.png") to be yes
     expect M.extension_classification("file.\u017fvg.png") to be "active"
     expect M.is_active_extension("file.\u017fvg.png") to be yes
+    // Substitution lookalikes in the modifier-letter and fullwidth ranges
+    // remain active and fail closed even though terminal resolution would
+    // otherwise use the ASCII suffix.
+    expect M.guess_mime("evil.\uA7F8tml.png") to be M.unknown_mime()
+    expect M.mime_by_path("evil.\uA7F8tml.png") to be M.unknown_mime()
+    expect M.from_extension("evil.\uA7F8tml.png") to be M.unknown_mime()
+    expect M.extension_of("evil.\uA7F8tml.png") to be ""
+    expect M.extension_classification("evil.\uA7F8tml.png") to be "active"
+    expect M.extension_classification("shell.p\uA7F8p.jpg") to be "active"
+    expect M.is_active_extension("shell.p\uA7F8p.jpg") to be yes
+    expect M.extension_classification("shell.\uff50\uff48\uff50.png") to be "active"
 end
 
 test "adversarial: extension_of returns compound registry suffixes and round-trips"

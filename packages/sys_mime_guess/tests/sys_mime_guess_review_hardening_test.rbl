@@ -46,7 +46,9 @@ test "review: Windows superscript device aliases fail closed"
     // ASCII device names and ordinary lookalike names retain their policy.
     expect M.mime_by_path("COM1.txt") to be M.unknown_mime()
     expect M.mime_by_path("LPT9.jpg") to be M.unknown_mime()
-    expect M.mime_by_path("COM\u00b9x.txt") to be "text/plain"
+    // Superscript digits fold to ASCII digits, so those stems also fail
+    // closed in path lookups even when the folded name is not a device.
+    expect M.mime_by_path("COM\u00b9x.txt") to be M.unknown_mime()
     expect M.mime_by_path("console.html") to be "text/html"
 end
 

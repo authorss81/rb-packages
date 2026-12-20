@@ -120,6 +120,17 @@ test "final: multi-extension names cannot bypass the active-content guard"
         expect M.extension_classification("dir/" + smg_fh_m) to be "active"
         expect M.is_active_extension(smg_fh_m) to be yes
         expect M.is_active_extension("dir/" + smg_fh_m) to be yes
+        // Multi-extension active names fail closed in all lookup APIs.
+        expect M.mime_by_path(smg_fh_m) to be M.unknown_mime()
+        expect M.mime_by_path("dir/" + smg_fh_m) to be M.unknown_mime()
+        expect M.guess_mime(smg_fh_m) to be M.unknown_mime()
+        expect M.guess_mime("dir/" + smg_fh_m) to be M.unknown_mime()
+        expect M.mime_by_url("https://example.com/" + smg_fh_m) to be M.unknown_mime()
+        expect M.mime_by_url("https://example.com/dir/" + smg_fh_m) to be M.unknown_mime()
+        expect M.mime_by_relative_path("dir/" + smg_fh_m) to be M.unknown_mime()
+        expect M.from_extension(smg_fh_m) to be M.unknown_mime()
+        expect M.extension_of(smg_fh_m) to be ""
+        expect M.extension_of("dir/" + smg_fh_m) to be ""
     end
     set smg_fh_safe_multi to [
         "archive.tar.gz", "notes.v1.md",
@@ -221,6 +232,24 @@ test "final: Windows trailing space and dot segments fail closed"
     // Ordinary dotted segments and safe names still resolve.
     expect M.mime_by_path("dir/sub/file.html") to be "text/html"
     expect M.mime_by_path("dir/file.name.html") to be "text/html"
+    // Windows reserved-device aliases with a space/dot-padded stem fail
+    // closed in path and direct extension lookups.
+    set smg_fh_devices to [
+        "CON .html", "COM1 .txt", "NUL .tar.gz", "AUX .png",
+        "PRN .jpg", "LPT9 .css", "CON .", "NUL..html",
+        "dir/CON .html", "dir/COM1 .txt"
+    ]
+    for each smg_fh_dev in smg_fh_devices
+        expect M.mime_by_path(smg_fh_dev) to be M.unknown_mime()
+        expect M.guess_mime(smg_fh_dev) to be M.unknown_mime()
+        expect M.from_extension(smg_fh_dev) to be M.unknown_mime()
+        expect M.is_known_extension(smg_fh_dev) to be no
+        expect M.extension_classification(smg_fh_dev) to be "unknown"
+        expect M.is_active_extension(smg_fh_dev) to be yes
+    end
+    // Ordinary names starting with those letters remain resolvable.
+    expect M.mime_by_path("CONsole.html") to be "text/html"
+    expect M.from_extension("NUL.txt") to be M.unknown_mime()
 end
 
 test "final: strict DNS host labels reject hyphens, underscores and numeric shorthand"
@@ -228,7 +257,8 @@ test "final: strict DNS host labels reject hyphens, underscores and numeric shor
     set smg_fh_badhosts to [
         "_bad.example.com", "bad_.example.com", "-bad.example.com",
         "bad-.example.com", "1.2.3", "999.999.999.999", "127.0.0.256",
-        "01.2.3.4", "1.2.3.4.5", "127", "123456"
+        "01.2.3.4", "1.2.3.4.5", "127", "123456", "0x", "0X",
+        "0x.0x.0x.0x", "0X.0X", "0xzz", "0x7f", "0x80000000"
     ]
     for each smg_fh_host in smg_fh_badhosts
         expect M.mime_by_url("https://" + smg_fh_host + "/x.html") to be M.unknown_mime()
@@ -261,4 +291,112 @@ test "final: hidden dotfiles fail closed identically in direct extension and pat
     expect M.from_extension("secret.txt") to be "text/plain"
     expect M.from_extension("report.final.PDF") to be "application/pdf"
     expect M.from_extension("tar.gz") to be "application/gzip"
+end
+
+test "final: terminal octet-stream .bin rows cannot hide embedded active components"
+    import sys_mime_guess as M
+    set smg_fh_bin_active to [
+        "shell.php.bin", "payload.html.bin", "macro.docm.bin",
+        "evil.svg.bin", "code.js.bin", "setup.exe.bin", "report.pdf.bin"
+    ]
+    for each smg_fh_ba in smg_fh_bin_active
+        expect M.extension_classification(smg_fh_ba) to be "active"
+        expect M.extension_classification("dir/" + smg_fh_ba) to be "active"
+        expect M.is_active_extension(smg_fh_ba) to be yes
+        expect M.is_active_extension("dir/" + smg_fh_ba) to be yes
+        expect M.mime_by_path(smg_fh_ba) to be M.unknown_mime()
+        expect M.mime_by_path("dir/" + smg_fh_ba) to be M.unknown_mime()
+        expect M.guess_mime(smg_fh_ba) to be M.unknown_mime()
+        expect M.mime_by_url("https://example.com/" + smg_fh_ba) to be M.unknown_mime()
+        expect M.mime_by_relative_path("dir/" + smg_fh_ba) to be M.unknown_mime()
+        expect M.from_extension(smg_fh_ba) to be M.unknown_mime()
+        expect M.extension_of(smg_fh_ba) to be ""
+    end
+    // Plain .bin remains a known octet-stream row classified unknown.
+    expect M.mime_by_path("data.bin") to be M.unknown_mime()
+    expect M.is_known_extension("data.bin") to be yes
+    expect M.extension_classification("data.bin") to be "unknown"
+    expect M.extension_classification("dir/data.bin") to be "unknown"
+    expect M.from_extension("bin") to be M.unknown_mime()
+    expect M.is_active_extension("data.bin") to be yes
+end
+
+test "final: leading Windows drive-root segment is not an active token"
+    import sys_mime_guess as M
+    expect M.mime_by_path("C:/docs/notes.MD") to be "text/markdown"
+    expect M.extension_classification("C:/docs/notes.MD") to be "passive"
+    expect M.is_active_extension("C:/docs/notes.MD") to be no
+    expect M.extension_classification("C:\\docs\\notes.txt") to be "passive"
+    expect M.is_active_extension("c:/docs/photo.png") to be no
+    expect M.extension_classification("C:/docs/data.bin") to be "unknown"
+    expect M.is_active_extension("C:/docs/data.bin") to be yes
+    expect M.extension_classification("C:/docs/shell.php.jpg") to be "active"
+    expect M.is_active_extension("C:/docs/shell.php.jpg") to be yes
+    expect M.mime_by_path("C:/docs/shell.php.jpg") to be M.unknown_mime()
+    // A drive root in a later segment still fails closed.
+    expect M.mime_by_path("dir/C:/notes.html") to be M.unknown_mime()
+    expect M.extension_classification("dir/C:/notes.html") to be "unknown"
+end
+
+test "final: non-ASCII-separated single-letter active tokens fail closed"
+    import sys_mime_guess as M
+    set smg_fh_nonascii_active to [
+        "shell.h\u00e9x.jpg", "shell.s\u00e9x.jpg",
+        "shell.c\u00e9h.png", "payload.h\u00e9x.txt"
+    ]
+    for each smg_fh_na in smg_fh_nonascii_active
+        expect M.extension_classification(smg_fh_na) to be "active"
+        expect M.is_active_extension(smg_fh_na) to be yes
+        expect M.mime_by_path(smg_fh_na) to be M.unknown_mime()
+        expect M.guess_mime(smg_fh_na) to be M.unknown_mime()
+        expect M.from_extension(smg_fh_na) to be M.unknown_mime()
+        expect M.extension_of(smg_fh_na) to be ""
+    end
+    expect M.extension_classification("dir/shell.h\u00e9x.jpg") to be "active"
+    // Accented single-letter stems keep the documented allowance instead of
+    // being rejected only because their compact form is an active letter.
+    expect M.mime_by_path("r\u00e9.html") to be "text/html"
+    expect M.guess_mime("r\u00e9.html") to be "text/html"
+    expect M.from_extension("r\u00e9.html") to be "text/html"
+    expect M.mime_by_path("r\u00e9.png") to be "image/png"
+    expect M.extension_classification("r\u00e9.png") to be "passive"
+    expect M.is_active_extension("r\u00e9.png") to be no
+    expect M.mime_by_path("r\u00e9sum\u00e9.png") to be "image/png"
+    expect M.extension_classification("r\u00e9sum\u00e9.png") to be "passive"
+    expect M.guess_mime("r\u00e9sum\u00e9.TXT") to be "text/plain"
+end
+
+test "final: oversized deep traversal and multi-megabyte UTF-8 paths fail closed before segment work"
+    import sys_mime_guess as M
+    set smg_fh_deep to ""
+    set smg_fh_di to 0
+    while smg_fh_di < 900
+        set smg_fh_deep to smg_fh_deep + "a/../"
+        set smg_fh_di to smg_fh_di + 1
+    end
+    set smg_fh_deep to smg_fh_deep + "shell.php"
+    expect length(smg_fh_deep) > M.max_path_input() to be yes
+    expect M.mime_by_path(smg_fh_deep) to be M.unknown_mime()
+    expect M.guess_mime(smg_fh_deep) to be M.unknown_mime()
+    expect M.mime_by_url("https://example.com/" + smg_fh_deep) to be M.unknown_mime()
+    expect M.from_extension(smg_fh_deep) to be M.unknown_mime()
+    expect M.extension_of(smg_fh_deep) to be ""
+    expect M.extension_classification(smg_fh_deep) to be "unknown"
+    expect M.is_active_extension(smg_fh_deep) to be yes
+    // 2 MiB of UTF-8 (1,048,576 two-byte characters) built by doubling.
+    set smg_fh_u8 to "\u00e9"
+    set smg_fh_ui to 0
+    while smg_fh_ui < 20
+        set smg_fh_u8 to smg_fh_u8 + smg_fh_u8
+        set smg_fh_ui to smg_fh_ui + 1
+    end
+    expect length(bytes.from_text(smg_fh_u8)) to be 2097152
+    set smg_fh_u8_path to smg_fh_u8 + "/shell.php"
+    expect M.mime_by_path(smg_fh_u8_path) to be M.unknown_mime()
+    expect M.guess_mime(smg_fh_u8_path) to be M.unknown_mime()
+    expect M.mime_by_url("https://example.com/" + smg_fh_u8_path) to be M.unknown_mime()
+    expect M.from_extension(smg_fh_u8_path) to be M.unknown_mime()
+    expect M.extension_of(smg_fh_u8_path) to be ""
+    expect M.extension_classification(smg_fh_u8_path) to be "unknown"
+    expect M.is_active_extension(smg_fh_u8_path) to be yes
 end

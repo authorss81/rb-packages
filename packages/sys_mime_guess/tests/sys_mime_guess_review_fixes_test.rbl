@@ -110,8 +110,8 @@ test "printable non-ASCII filename stems are accepted while unsafe code points f
     // Non-ASCII path components whose fold/NFKC form is ASCII fail closed in
     // the active-component scan rather than folding into or hiding active
     // extensions.
-    expect M.mime_by_path("file.\u017f.png") to be "image/png"
-    expect M.guess_mime("file.\u017f.png") to be "image/png"
+    expect M.mime_by_path("file.\u017f.png") to be M.unknown_mime()
+    expect M.guess_mime("file.\u017f.png") to be M.unknown_mime()
     expect M.extension_classification("file.\u017f.png") to be "active"
     expect M.is_active_extension("file.\u017f.png") to be yes
     expect M.extension_classification("file.\u017fvg.png") to be "active"

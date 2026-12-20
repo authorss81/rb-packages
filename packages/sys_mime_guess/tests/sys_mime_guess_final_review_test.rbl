@@ -16,12 +16,15 @@ test "Windows reserved device names and 8.3 aliases fail closed"
     expect M.extension_of("CON.html") to be ""
     expect M.mime_by_path("PROGRA~1/file.html") to be M.unknown_mime()
     expect M.mime_by_path("PROGRA~1/app.html") to be M.unknown_mime()
+    expect M.mime_by_path("PROGRA~A/file.html") to be M.unknown_mime()
+    expect M.mime_by_path("PROGRA~Z/file.html") to be M.unknown_mime()
+    expect M.mime_by_path("PROGRA~10/file.html") to be M.unknown_mime()
     expect M.mime_by_path("dir/FILE~2.html") to be M.unknown_mime()
     expect M.mime_by_url("https://example.com/PROGRA~1/file.html") to be M.unknown_mime()
     // Ordinary names that merely contain similar letters still resolve.
     expect M.mime_by_path("console.html") to be "text/html"
     expect M.mime_by_path("null.png") to be "image/png"
-    expect M.mime_by_path("file~backup.html") to be "text/html"
+    expect M.mime_by_path("file~-backup.html") to be "text/html"
 end
 
 test "protocol-relative and UNC paths fail closed; absolute paths are documented; relative mode is root-confined"
@@ -128,4 +131,79 @@ test "cross-API parser differential consistency for dangerous paths"
     expect M.mime_by_url("https://example.com/PROGRA~1/file.html") to be M.unknown_mime()
     expect M.mime_by_url("https://example.com/file.html%00.jpg") to be M.unknown_mime()
     expect M.mime_by_url("https://example.com/shell%3Bphp.jpg") to be M.unknown_mime()
+end
+
+test "NFKC fullwidth device names, shortnames and Windows-invalid characters fail closed"
+    import sys_mime_guess as M
+    // Fullwidth ASCII letters/digits/tilde NFKC-fold into reserved device
+    // names and 8.3 short-name aliases.
+    set smg_fr_nfkc_bad to [
+        "\uFF23\uFF2F\uFF2E.html",
+        "\uFF2E\uFF35\uFF2C.png",
+        "\uFF30\uFF32\uFF2F\uFF27\uFF32\uFF21\uFF5E\uFF11/file.html",
+        "dir/\uFF2C\uFF30\uFF34\uFF11.html",
+        "\uFF3C.html",
+        "\uFF1C.html",
+        "\uFF1E.html",
+        "\uFF5C.html",
+        "\uFF0A.html",
+        "file\uFE61.html",
+        "file\uFE64.html",
+        "file\uFE65.html"
+    ]
+    for each smg_fr_nfkc in smg_fr_nfkc_bad
+        expect M.mime_by_path(smg_fr_nfkc) to be M.unknown_mime()
+        expect M.guess_mime(smg_fr_nfkc) to be M.unknown_mime()
+        expect M.mime_by_relative_path(smg_fr_nfkc) to be M.unknown_mime()
+    end
+    expect M.mime_by_url("https://example.com/%EF%BC%A3%EF%BC%AF%EF%BC%AE.html") to be M.unknown_mime()
+    expect M.mime_by_url("https://example.com/%EF%BC%B0%EF%BC%B2%EF%BC%AF%EF%BC%A7%EF%BC%B2%EF%BC%A1%EF%BD%9E%EF%BC%91/file.html") to be M.unknown_mime()
+    // Small Form Variants (U+FE50-U+FE6B) fold to ASCII wildcards and
+    // angle brackets in every lookup path, including percent-encoded URLs.
+    for each smg_fr_small in ["file\uFE61.html", "file\uFE64.html", "file\uFE65.html", "file\uFE5F.html", "file\uFE6A.html"]
+        expect M.from_extension(smg_fr_small) to be M.unknown_mime()
+        expect M.extension_of(smg_fr_small) to be ""
+        expect M.mime_by_url("https://example.com/" + smg_fr_small) to be M.unknown_mime()
+    end
+    expect M.mime_by_url("https://example.com/file%EF%B9%A1.html") to be M.unknown_mime()
+    expect M.mime_by_url("https://example.com/file%EF%B9%A4.html") to be M.unknown_mime()
+    expect M.mime_by_url("https://example.com/file%EF%B9%A5.html") to be M.unknown_mime()
+    // NFKC-only foldable stems fail closed as well because a downstream
+    // normalizer could rewrite them into different ASCII filenames.
+    expect M.mime_by_path("\uFF21.html") to be M.unknown_mime()
+end
+
+test "mixed-separator UNC/authority prefixes fail closed"
+    import sys_mime_guess as M
+    set smg_fr_mixed to [
+        "/\\example.com\\share\\file.html",
+        "\\/example.com/share/file.html",
+        "/\\/example.com/file.html",
+        "\\/\\example.com/file.html"
+    ]
+    for each smg_fr_mix in smg_fr_mixed
+        expect M.mime_by_path(smg_fr_mix) to be M.unknown_mime()
+        expect M.guess_mime(smg_fr_mix) to be M.unknown_mime()
+        expect M.mime_by_relative_path(smg_fr_mix) to be M.unknown_mime()
+    end
+end
+
+test "URL paths reject Windows drive roots like relative paths"
+    import sys_mime_guess as M
+    expect M.mime_by_url("https://example.com/C:/secret.html") to be M.unknown_mime()
+    expect M.mime_by_url("https://example.com/c:/secret.html") to be M.unknown_mime()
+    expect M.mime_by_url("https://example.com/C%3A/secret.html") to be M.unknown_mime()
+    expect M.mime_by_url_info("https://example.com/C:/secret.html").known to be no
+    expect M.mime_by_relative_path("C:/secret.html") to be M.unknown_mime()
+    expect M.mime_by_path("C:/docs/notes.MD") to be "text/markdown"
+end
+
+test "leading-space path segments fail closed"
+    import sys_mime_guess as M
+    expect M.mime_by_path("dir/ file.html") to be M.unknown_mime()
+    expect M.mime_by_path("/ file.html") to be M.unknown_mime()
+    expect M.mime_by_path("dir\\ file.html") to be M.unknown_mime()
+    expect M.mime_by_relative_path("dir/ file.html") to be M.unknown_mime()
+    expect M.mime_by_url("https://example.com/dir/%20file.html") to be M.unknown_mime()
+    expect M.mime_by_path("my file.html") to be "text/html"
 end
