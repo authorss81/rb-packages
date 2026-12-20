@@ -145,7 +145,12 @@ same agreement rule (including nested record forms and netmask/hostmask
 suffixes). `parse_ip({ip: "1.2.3.4/24", cidr: "1.2.3.0/16"})` therefore returns
 `nothing`, while a matching record `cidr` field returns the four octets.
 Record prefix fields, nested records, and two-element `[address, prefix]` list
-forms must also agree with an explicit prefix. Two-element list prefixes may be
+forms must also agree with an explicit prefix. Block-shaped records that carry
+an address plus an explicit prefix field or embedded CIDR (for example
+`{octets: [1, 2, 3, 4], prefix: 24}`) are accepted consistently by every
+helper, including `u32_to_ip` and `prefix_to_mask`; bare-address records such
+as `{ip: "1.2.3.4"}` remain rejected by those block-only helpers, and records
+containing only a `prefix` field remain rejected by `prefix_to_mask`. Two-element list prefixes may be
 written as numeric prefixes, netmasks, or hostmasks, and `parse_ip` derives the
 effective prefix from a list block so that a conflicting record `cidr` field is
 rejected. `parse_ip` applies the same record-prefix agreement even when no

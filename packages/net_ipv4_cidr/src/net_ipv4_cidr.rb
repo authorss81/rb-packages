@@ -33,6 +33,17 @@ module net_ipv4_cidr
         give back work()
     end
 
+    to ncid_work_spend_many(work, count)
+        set ncid_wsm_index to 0
+        while ncid_wsm_index < count
+            if not ncid_work_spend(work) then
+                give back no
+            end
+            set ncid_wsm_index to ncid_wsm_index + 1
+        end
+        give back yes
+    end
+
     to ncid_work_memo_get(work, key)
         if not is_record(work) then
             give back {found: no, exhausted: no, value: nothing}
@@ -128,38 +139,10 @@ module net_ipv4_cidr
                     set ncid_bve_index to ncid_bve_index + 1
                 end
             else if is_record(ncid_bve_l) or is_record(ncid_bve_r) then
-                if not is_record(ncid_bve_l) or not is_record(ncid_bve_r) then
-                    give back no
-                end
-                set ncid_bve_lsnap to ncid_record_snapshot_raw(ncid_bve_l)
-                set ncid_bve_rsnap to ncid_record_snapshot_raw(ncid_bve_r)
-                if not ncid_bve_lsnap.ok or not ncid_bve_rsnap.ok then
-                    give back no
-                end
-                if ncid_bve_lsnap.count != ncid_bve_rsnap.count then
-                    give back no
-                end
-                set ncid_bve_index to 0
-                while ncid_bve_index < ncid_bve_lsnap.count
-                    set ncid_bve_name to ncid_bve_lsnap.names[ncid_bve_index]
-                    set ncid_bve_match to no
-                    set ncid_bve_right_index to 0
-                    while ncid_bve_right_index < ncid_bve_rsnap.count
-                        if not cache_spend() then
-                            give back no
-                        end
-                        if ncid_bve_rsnap.names[ncid_bve_right_index] is ncid_bve_name then
-                            set ncid_bve_match to yes
-                            break
-                        end
-                        set ncid_bve_right_index to ncid_bve_right_index + 1
-                    end
-                    if not ncid_bve_match then
-                        give back no
-                    end
-                    set ncid_bve_tasks to push(ncid_bve_tasks, [ncid_bve_lsnap.values[ncid_bve_index], ncid_bve_rsnap.values[ncid_bve_right_index], ncid_bve_depth + 1])
-                    set ncid_bve_index to ncid_bve_index + 1
-                end
+                // Memo keys never include attacker-controlled records directly:
+                // unequal or uncached record-shaped keys simply miss the cache,
+                // so no unbounded keys(record) work happens during comparisons.
+                give back no
             else
                 if is_number(ncid_bve_l) and is_number(ncid_bve_r) then
                     if ncid_bve_l != ncid_bve_r then
@@ -173,27 +156,6 @@ module net_ipv4_cidr
             end
         end
         give back yes
-    end
-
-    to ncid_record_snapshot_raw(record)
-        // Cache-key helper: one keys() pass and one field read per accepted
-        // name, never deeper than the record-field cap. Does not touch the main
-        // validation budget; callers charge the separate cache budget.
-        if not is_record(record) then
-            give back {ok: no, names: [], values: [], count: 0}
-        end
-        set ncid_rsr_names to keys(record)
-        set ncid_rsr_count to length(ncid_rsr_names)
-        if ncid_rsr_count > NCID_MAX_RECORD_FIELDS then
-            give back {ok: no, names: [], values: [], count: ncid_rsr_count}
-        end
-        set ncid_rsr_values to []
-        set ncid_rsr_index to 0
-        while ncid_rsr_index < ncid_rsr_count
-            set ncid_rsr_values to push(ncid_rsr_values, collections.field(record, ncid_rsr_names[ncid_rsr_index]))
-            set ncid_rsr_index to ncid_rsr_index + 1
-        end
-        give back {ok: yes, names: ncid_rsr_names, values: ncid_rsr_values, count: ncid_rsr_count}
     end
 
     to ncid_is_whitespace(character)
@@ -531,11 +493,14 @@ module net_ipv4_cidr
         end
         set ncid_rs_names to keys(record)
         set ncid_rs_count to length(ncid_rs_names)
+        // Charge the work budget for every materialized key. Once a wide record
+        // exhausts the budget, later calls fail before keys() is reached, so
+        // repeated wide-record access cannot multiply keys() work arbitrarily.
+        if not ncid_work_spend_many(work, ncid_rs_count) then
+            give back {present: yes, too_wide: yes, exhausted: yes, names: [], values: [], count: ncid_rs_count, record: record}
+        end
         if ncid_rs_count > NCID_MAX_RECORD_FIELDS then
             give back {present: yes, too_wide: yes, exhausted: no, names: [], values: [], count: ncid_rs_count, record: record}
-        end
-        if not ncid_work_spend(work) then
-            give back {present: yes, too_wide: yes, exhausted: yes, names: [], values: [], count: ncid_rs_count, record: record}
         end
         set ncid_rs_values to []
         set ncid_rs_index to 0
@@ -1073,7 +1038,9 @@ module net_ipv4_cidr
             give back yes
         end
         if ncid_rcw_field is nothing then
-            give back no
+            // A cidr key holding nothing is treated as absent, matching the
+            // prefix-alias convention and snapshot_field_any presence checks.
+            give back yes
         end
         if is_text(ncid_rcw_field) then
             if length(ncid_rcw_field) > NCID_MAX_RAW_TEXT then
@@ -1241,7 +1208,13 @@ module net_ipv4_cidr
         if snap.too_wide then
             give back no
         end
-        set ncid_rfcm_key to {kind: "record_fields", depth: depth, wildcard: ncid_wildcard_enabled(wildcard), value: record}
+        if snap is nothing then
+            give back no
+        end
+        if not snap.present or snap.too_wide then
+            give back no
+        end
+        set ncid_rfcm_key to {kind: "record_fields", depth: depth, wildcard: ncid_wildcard_enabled(wildcard), value: [snap.names, snap.values]}
         set ncid_rfcm_hit to ncid_work_memo_get(work, ncid_rfcm_key)
         if ncid_rfcm_hit.found then
             give back ncid_rfcm_hit.value
@@ -1319,7 +1292,7 @@ module net_ipv4_cidr
                 set ncid_rfc_cidr_mask_prefix to ncid_prefix_or_mask_value(ncid_rfc_cidr, wildcard)
                 if ncid_rfc_cidr_mask_prefix is nothing then
                     if ncid_parse_ipv4_text(ncid_rfc_cidr) is nothing then
-                        give back yes
+                        give back no
                     end
                     if not (ncid_rfc_address is nothing) then
                         give back no
@@ -1354,14 +1327,17 @@ module net_ipv4_cidr
             give back nothing
         end
         if is_record(value) then
-            set ncid_ipu_fast to ncid_fast_canonical_block(value)
+            set ncid_ipu_snap to ncid_record_snapshot(value, work)
+            if not ncid_ipu_snap.present or ncid_ipu_snap.too_wide then
+                give back nothing
+            end
+            set ncid_ipu_fast to ncid_fast_canonical_block(value, ncid_ipu_snap)
             if not (ncid_ipu_fast is NCID_NOT_CANONICAL) then
                 if ncid_ipu_fast is nothing then
                     give back nothing
                 end
                 give back ncid_octets_to_u32(ncid_ipu_fast.ip)
             end
-            set ncid_ipu_snap to ncid_record_snapshot(value, work)
             if not ncid_record_fields_consistent_with(value, ncid_ipu_snap, wildcard, depth, work) then
                 give back nothing
             end
@@ -1564,16 +1540,22 @@ module net_ipv4_cidr
         give back no
     end
 
-    to ncid_fast_canonical_block(record)
+    to ncid_fast_canonical_block(record, snap)
         // Recognizes the exact 25-field block shape returned by parse_cidr.
         // Every derived field is checked against a fresh computation, so a
         // forged record with the same key set but any corrupted alias or
-        // computed value is rejected rather than trusted.
+        // computed value is rejected rather than trusted. Width comes from the
+        // already-charged snapshot instead of another unbounded keys() call.
         if not is_record(record) then
             give back NCID_NOT_CANONICAL
         end
-        set ncid_fcb_names to keys(record)
-        if length(ncid_fcb_names) != 25 then
+        if snap is nothing then
+            give back NCID_NOT_CANONICAL
+        end
+        if not snap.present or snap.too_wide then
+            give back nothing
+        end
+        if snap.count != 25 then
             give back NCID_NOT_CANONICAL
         end
         if record.ip is nothing or record.octets is nothing or record.address is nothing or record.prefix is nothing or record.prefix_len is nothing or record.network is nothing or record.network_addr is nothing or record.network_octets is nothing or record.network_u32 is nothing or record.broadcast is nothing or record.broadcast_addr is nothing or record.broadcast_octets is nothing or record.broadcast_u32 is nothing or record.mask is nothing or record.netmask is nothing or record.mask_octets is nothing or record.mask_u32 is nothing or record.host_mask is nothing or record.hostmask is nothing or record.host_mask_octets is nothing or record.host_mask_u32 is nothing or record.size is nothing or record.num_addresses is nothing or record.cidr is nothing then
@@ -1680,27 +1662,38 @@ module net_ipv4_cidr
             give back nothing
         end
         if is_record(value) then
-            set ncid_pcv_hit to ncid_work_memo_get(work, {kind: "parse_cidr", depth: depth, wildcard: ncid_wildcard_enabled(wildcard), value: value})
+            set ncid_pcv_snap to ncid_record_snapshot(value, work)
+            if not ncid_pcv_snap.present or ncid_pcv_snap.too_wide then
+                give back nothing
+            end
+            set ncid_pcv_key to {kind: "parse_cidr", depth: depth, wildcard: ncid_wildcard_enabled(wildcard), value: [ncid_pcv_snap.names, ncid_pcv_snap.values]}
+            set ncid_pcv_hit to ncid_work_memo_get(work, ncid_pcv_key)
             if ncid_pcv_hit.found then
                 give back ncid_pcv_hit.value
             end
-            set ncid_pcv_result to ncid_parse_cidr_value_core(value, wildcard, depth, work)
-            ncid_work_memo_put(work, {kind: "parse_cidr", depth: depth, wildcard: ncid_wildcard_enabled(wildcard), value: value}, ncid_pcv_result)
+            set ncid_pcv_result to ncid_parse_cidr_value_core(value, wildcard, depth, work, ncid_pcv_snap)
+            ncid_work_memo_put(work, ncid_pcv_key, ncid_pcv_result)
             give back ncid_pcv_result
         end
-        give back ncid_parse_cidr_value_core(value, wildcard, depth, work)
+        give back ncid_parse_cidr_value_core(value, wildcard, depth, work, nothing)
     end
 
-    to ncid_parse_cidr_value_core(value, wildcard, depth, work)
+    to ncid_parse_cidr_value_core(value, wildcard, depth, work, snap)
         if is_record(value) then
-            set ncid_cv_fast to ncid_fast_canonical_block(value)
+            if snap is nothing then
+                give back nothing
+            end
+            set ncid_cv_snap to snap
+            if not ncid_cv_snap.present or ncid_cv_snap.too_wide then
+                give back nothing
+            end
+            set ncid_cv_fast to ncid_fast_canonical_block(value, ncid_cv_snap)
             if not (ncid_cv_fast is NCID_NOT_CANONICAL) then
                 if ncid_cv_fast is nothing then
                     give back nothing
                 end
                 give back ncid_cv_fast
             end
-            set ncid_cv_snap to ncid_record_snapshot(value, work)
             if not ncid_record_fields_consistent_with(value, ncid_cv_snap, wildcard, depth, work) then
                 give back nothing
             end
@@ -1882,7 +1875,11 @@ module net_ipv4_cidr
                 give back nothing
             end
             if is_record(value) then
-                set ncid_rc_fast to ncid_fast_canonical_block(value)
+                set ncid_rc_snap to ncid_record_snapshot(value, work)
+                if not ncid_rc_snap.present or ncid_rc_snap.too_wide then
+                    give back nothing
+                end
+                set ncid_rc_fast to ncid_fast_canonical_block(value, ncid_rc_snap)
                 if not (ncid_rc_fast is NCID_NOT_CANONICAL) then
                     if ncid_rc_fast is nothing then
                         give back nothing
@@ -1892,7 +1889,6 @@ module net_ipv4_cidr
                     end
                     give back ncid_rc_fast
                 end
-                set ncid_rc_snap to ncid_record_snapshot(value, work)
                 if not ncid_record_fields_consistent_with(value, ncid_rc_snap, wildcard, depth, work) then
                     give back nothing
                 end
@@ -2031,14 +2027,17 @@ module net_ipv4_cidr
             give back nothing
         end
         if is_record(value) then
-            set ncid_pip_fast to ncid_fast_canonical_block(value)
+            set ncid_pip_snap to ncid_record_snapshot(value, work)
+            if not ncid_pip_snap.present or ncid_pip_snap.too_wide then
+                give back nothing
+            end
+            set ncid_pip_fast to ncid_fast_canonical_block(value, ncid_pip_snap)
             if not (ncid_pip_fast is NCID_NOT_CANONICAL) then
                 if ncid_pip_fast is nothing then
                     give back nothing
                 end
                 give back ncid_copy_octets(ncid_pip_fast.ip)
             end
-            set ncid_pip_snap to ncid_record_snapshot(value, work)
             if not ncid_record_fields_consistent_with(value, ncid_pip_snap, wildcard, depth, work) then
                 give back nothing
             end
@@ -2098,6 +2097,9 @@ module net_ipv4_cidr
     end
 
     to ncid_parse_ip_entry(value, prefix, wildcard, work)
+        to ncid_pi_cache_spend()
+            give back ncid_work_spend(work)
+        end
         if not ncid_work_spend(work) then
             give back nothing
         end
@@ -2137,8 +2139,18 @@ module net_ipv4_cidr
                 give back nothing
             end
             if not (ncid_pi_record_cidr_field is nothing) then
-                if ncid_pi_record_cidr_field != ncid_pi_record_ip or is_record(ncid_pi_record_cidr_field) then
-                    set ncid_pi_record_cidr_values to push(ncid_pi_record_cidr_values, ncid_pi_record_cidr_field)
+                set ncid_pi_cidr_container to no
+                if is_record(ncid_pi_record_cidr_field) or is_list(ncid_pi_record_cidr_field) or is_record(ncid_pi_record_ip) or is_list(ncid_pi_record_ip) then
+                    set ncid_pi_cidr_container to yes
+                end
+                if ncid_pi_cidr_container then
+                    if not ncid_bounded_value_equal(ncid_pi_record_cidr_field, ncid_pi_record_ip, ncid_pi_cache_spend) then
+                        set ncid_pi_record_cidr_values to push(ncid_pi_record_cidr_values, ncid_pi_record_cidr_field)
+                    end
+                else
+                    if ncid_pi_record_cidr_field != ncid_pi_record_ip then
+                        set ncid_pi_record_cidr_values to push(ncid_pi_record_cidr_values, ncid_pi_record_cidr_field)
+                    end
                 end
             end
             set ncid_pi_record_prefix to ncid_snapshot_field_any(ncid_pi_snap, ["prefix", "prefix_len", "prefix_length", "bits"], nothing, work)
@@ -2251,35 +2263,78 @@ module net_ipv4_cidr
         give back ncid_parse_ip_value(value, wildcard, ncid_pi_depth + 1, work)
     end
 
+    to ncid_record_explicit_block(record, snap, wildcard, depth, work)
+        // Helpers accept a record as a block when it carries a non-nothing cidr
+        // field, a prefix alias field, or an address field that embeds a CIDR
+        // or pair block. Bare address records stay rejected, while every
+        // explicit block form resolves through parse_cidr_value so bare prefix,
+        // mask, hostmask, and integer cidr fields agree across all helpers.
+        if not is_record(record) then
+            give back nothing
+        end
+        set ncid_reb_cidr to ncid_snapshot_field_any(snap, ["cidr"], nothing, work)
+        if ncid_is_exhausted_marker(ncid_reb_cidr) then
+            give back nothing
+        end
+        set ncid_reb_explicit to no
+        if not (ncid_reb_cidr is nothing) then
+            set ncid_reb_explicit to yes
+        end
+        set ncid_reb_addr to ncid_snapshot_field_any(snap, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing, work)
+        if ncid_is_exhausted_marker(ncid_reb_addr) then
+            give back nothing
+        end
+        if not (ncid_reb_addr is nothing) then
+            set ncid_reb_prefix to ncid_snapshot_field_any(snap, ["prefix", "prefix_len", "prefix_length", "bits"], nothing, work)
+            if ncid_is_exhausted_marker(ncid_reb_prefix) then
+                give back nothing
+            end
+            if not (ncid_reb_prefix is nothing) then
+                set ncid_reb_explicit to yes
+            end
+            if is_record(ncid_reb_addr) then
+                set ncid_reb_explicit to yes
+            end
+            if is_list(ncid_reb_addr) then
+                if length(ncid_reb_addr) == 2 then
+                    set ncid_reb_explicit to yes
+                end
+            end
+            if is_text(ncid_reb_addr) then
+                if length(ncid_reb_addr) <= NCID_MAX_RAW_TEXT then
+                    if text.index_of(ncid_reb_addr, "/") is not nothing then
+                        set ncid_reb_explicit to yes
+                    end
+                end
+            end
+        end
+        if not ncid_reb_explicit then
+            give back nothing
+        end
+        give back ncid_parse_cidr_value(record, wildcard, depth + 1, work)
+    end
+
     to ncid_u32_to_ip_entry(value, wildcard, work)
         if not ncid_work_spend(work) then
             give back nothing
         end
         if is_record(value) then
-            set ncid_u32ip_fast to ncid_fast_canonical_block(value)
+            set ncid_u32ip_snap to ncid_record_snapshot(value, work)
+            if not ncid_u32ip_snap.present or ncid_u32ip_snap.too_wide then
+                give back nothing
+            end
+            set ncid_u32ip_fast to ncid_fast_canonical_block(value, ncid_u32ip_snap)
             if not (ncid_u32ip_fast is NCID_NOT_CANONICAL) then
                 if ncid_u32ip_fast is nothing then
                     give back nothing
                 end
                 give back ncid_u32ip_fast.address
             end
-            set ncid_u32ip_snap to ncid_record_snapshot(value, work)
             if not ncid_record_fields_consistent_with(value, ncid_u32ip_snap, wildcard, 0, work) then
                 give back nothing
             end
-            set ncid_u32ip_cidr to ncid_snapshot_field_any(ncid_u32ip_snap, ["cidr"], nothing, work)
-            if ncid_is_exhausted_marker(ncid_u32ip_cidr) then
-                give back nothing
-            end
-            set ncid_u32ip_is_block to no
-            if is_list(ncid_u32ip_cidr) or is_record(ncid_u32ip_cidr) or is_text(ncid_u32ip_cidr) then
-                set ncid_u32ip_is_block to yes
-            end
-            if not ncid_u32ip_is_block then
-                give back nothing
-            end
-            set ncid_u32ip_block to ncid_parse_cidr_value(ncid_u32ip_cidr, wildcard, 1, work)
-            if ncid_u32ip_block is nothing then
+            set ncid_u32ip_explicit to ncid_record_explicit_block(value, ncid_u32ip_snap, wildcard, 0, work)
+            if ncid_u32ip_explicit is nothing then
                 give back nothing
             end
             set ncid_u32ip_record_ip to ncid_snapshot_field_any(ncid_u32ip_snap, ["ip", "address", "octets", "addr", "host", "network", "network_addr"], nothing, work)
@@ -2287,7 +2342,7 @@ module net_ipv4_cidr
                 give back nothing
             end
             if ncid_u32ip_record_ip is nothing then
-                set ncid_u32ip_record_ip to ncid_u32ip_block.ip
+                give back ncid_u32ip_explicit.address
             end
             if is_list(ncid_u32ip_record_ip) then
                 if length(ncid_u32ip_record_ip) == 2 then
@@ -2296,6 +2351,17 @@ module net_ipv4_cidr
                         give back nothing
                     end
                     set ncid_u32ip_record_ip to ncid_u32ip_pair_block.ip
+                end
+            end
+            if is_text(ncid_u32ip_record_ip) then
+                if length(ncid_u32ip_record_ip) <= NCID_MAX_RAW_TEXT then
+                    if text.index_of(ncid_u32ip_record_ip, "/") is not nothing then
+                        set ncid_u32ip_text_block to ncid_parse_cidr_value(ncid_u32ip_record_ip, wildcard, 2, work)
+                        if ncid_u32ip_text_block is nothing then
+                            give back nothing
+                        end
+                        set ncid_u32ip_record_ip to ncid_u32ip_text_block.ip
+                    end
                 end
             end
             set ncid_u32ip_u32 to ncid_ip_to_u32(ncid_u32ip_record_ip, wildcard, 2, work)
@@ -2312,33 +2378,25 @@ module net_ipv4_cidr
             give back nothing
         end
         if is_record(value) then
-            set ncid_ptm_fast to ncid_fast_canonical_block(value)
+            set ncid_ptm_snap to ncid_record_snapshot(value, work)
+            if not ncid_ptm_snap.present or ncid_ptm_snap.too_wide then
+                give back nothing
+            end
+            set ncid_ptm_fast to ncid_fast_canonical_block(value, ncid_ptm_snap)
             if not (ncid_ptm_fast is NCID_NOT_CANONICAL) then
                 if ncid_ptm_fast is nothing then
                     give back nothing
                 end
                 give back ncid_ptm_fast.mask
             end
-            set ncid_ptm_snap to ncid_record_snapshot(value, work)
             if not ncid_record_fields_consistent_with(value, ncid_ptm_snap, wildcard, 0, work) then
                 give back nothing
             end
-            set ncid_ptm_record_cidr to ncid_snapshot_field_any(ncid_ptm_snap, ["cidr"], nothing, work)
-            if ncid_is_exhausted_marker(ncid_ptm_record_cidr) then
+            set ncid_ptm_explicit to ncid_record_explicit_block(value, ncid_ptm_snap, wildcard, 0, work)
+            if ncid_ptm_explicit is nothing then
                 give back nothing
             end
-            set ncid_ptm_is_block to no
-            if is_list(ncid_ptm_record_cidr) or is_record(ncid_ptm_record_cidr) or is_text(ncid_ptm_record_cidr) then
-                set ncid_ptm_is_block to yes
-            end
-            if not ncid_ptm_is_block then
-                give back nothing
-            end
-            set ncid_ptm_record_block to ncid_parse_cidr_value(ncid_ptm_record_cidr, wildcard, 1, work)
-            if ncid_ptm_record_block is nothing then
-                give back nothing
-            end
-            give back ncid_u32_to_text(ncid_mask_u32(ncid_ptm_record_block.prefix))
+            give back ncid_u32_to_text(ncid_mask_u32(ncid_ptm_explicit.prefix))
         end
         set ncid_ptm_prefix to ncid_prefix_value(value)
         if ncid_ptm_prefix is nothing then

@@ -858,11 +858,19 @@ test "hardening stress: adversarial text never crashes public helpers"
             expect prefix_number <= 32 to be yes
         end
         set contained to net_ipv4_cidr.contains("10.0.0.0/8", text)
-        expect contained to be net_ipv4_cidr.contains("10.0.0.0/8", text)
+        expect contained is yes or contained is no to be yes
         set valid_cidr to net_ipv4_cidr.is_valid_cidr(text)
-        expect valid_cidr to be net_ipv4_cidr.is_valid_cidr(text)
+        expect valid_cidr is yes or valid_cidr is no to be yes
         set index to index + 1
     end
+    expect net_ipv4_cidr.contains("10.0.0.0/8", "10.1.2.3") to be yes
+    expect net_ipv4_cidr.contains("10.0.0.0/8", "10.255.255.255") to be yes
+    expect net_ipv4_cidr.contains("10.0.0.0/8", "11.0.0.1") to be no
+    expect net_ipv4_cidr.contains("10.0.0.0/8", "garbage") to be no
+    expect net_ipv4_cidr.is_valid_cidr("10.1.2.3/8") to be yes
+    expect net_ipv4_cidr.is_valid_cidr("10.0.0.0/0") to be yes
+    expect net_ipv4_cidr.is_valid_cidr("10.0.0.0/33") to be no
+    expect net_ipv4_cidr.is_valid_cidr("garbage") to be no
 end
 
 test "hardening: parse_cidr record inputs honor explicit prefix agreement"
