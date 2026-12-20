@@ -50,9 +50,13 @@ Each write takes the value first, followed by an optional target slice and
 optional offset. For convenience, a target-first call such as
 `B.write_u16_le(buffer, offset, value)` is also accepted; buffer-first calls
 require all three positions explicitly (target, offset, value) so an explicit
-`nothing` value is rejected instead of being reinterpreted. No-target writes
-that pad with leading zero bytes are capped at 65,536 bytes of padding to keep
-huge offsets bounded.
+`nothing` value is rejected instead of being reinterpreted. Target writes with
+a missing or `nothing` offset are rejected rather than silently writing at
+offset 0. Unambiguous explicit forms are also exported for every width and
+order: `B.write_u16_le_into(value, target, offset)` writes into a buffer, and
+`B.write_u16_le_at(value, offset)` returns a zero-padded slice at an offset;
+both reject `nothing` targets/offsets. No-target writes that pad with leading
+zero bytes are capped at 65,536 bytes of padding to keep huge offsets bounded.
 
 ## Native order
 
@@ -62,8 +66,12 @@ loader/marker paths or process mapping pathnames. The Windows
 path-separator runtime contract selects little-endian. On Linux the running
 kernel's `/proc/version` machine token and `/proc/cpuinfo` machine fields are
 parsed with anchored, validated architecture-triplet matching and cross-checked
-against each other. Static binaries therefore work without any mapped-loader
-dependency, and attacker-created mmap paths cannot spoof or block detection.
+against each other. Attacker-created mmap paths cannot spoof or block detection,
+but runtime native detection requires positive architecture-token corroboration
+from a trusted loader/library mapping: token-less executable paths (including
+renamed emulators or static guests in `/usr/bin` or `/opt`) fail closed instead
+of establishing proof, so use the explicit `_le`/`_be` APIs when no tokenized
+mapping is available.
 Real-world ELF triplet forms (for example `x86_64-pc-linux-gnu`,
 `aarch64-unknown-linux-gnu`, `arm-linux-gnueabihf`, `mips64-linux-gnuabi64`,
 and `gcc-13.2.0`) are anchored and validated. Emulated/translated platform
@@ -71,9 +79,11 @@ scenarios and user-mode emulator mappings fail closed instead of guessing from
 host kernel text. Input size, line count, token count, and line length are
 bounded before parsing (line caps are enforced before splitting). Missing,
 oversized, ambiguous, or conflicting evidence fails closed
-with a catchable `sys_byteorder:` error rather than guessing; the single probe
-result (success or failure) is cached per process so repeated native calls
-cannot re-read or reparse kernel evidence. Darwin/BSD hosts without these
+with a catchable `sys_byteorder:` error rather than guessing; a successful
+probe result is cached per process so repeated native calls cannot re-read or
+reparse kernel evidence, while a transient failure (for example maps briefly
+unreadable) is retried on the next call instead of permanently disabling
+native APIs. Darwin/BSD hosts without these
 kernel interfaces also fail closed at runtime instead of guessing from rootfs
 paths.
 
@@ -108,6 +118,13 @@ OS-only fallback, and unknown platforms return `"unknown"`.
 diagnostic that is never consulted by runtime detection; it applies anchored
 markers only inside standard system loader/library/emulator paths and rejects
 line floods before splitting.
+`native_order_from_process_probe(version_text, cpuinfo_text, maps_text)` is a
+pure end-to-end proof classifier: kernel evidence must resolve an order and
+process maps must positively corroborate it with a matching trusted
+loader/library architecture token. Missing maps, token-less/static executable
+mappings, renamed or tokenized emulator mappings at any path, conflicting mapped
+tokens, and ambiguous kernel evidence fail closed as `"unknown"` or
+`"conflict"`.
 
 ## Validation hardening
 
@@ -117,7 +134,10 @@ line floods before splitting.
   enforced before floor/multiplication work. Trailing-zero and high-scale valid
   decimals still round-trip correctly.
 - All text-to-byte conversions are wrapped so any UTF-8 conversion failure is
-  reported as a `sys_byteorder:` package error.
+  reported as a `sys_byteorder:` package error. Bounds errors for short text
+  (up to 4096 characters) report the exact remaining UTF-8 byte count; for
+  larger text an O(1) early reject reports the remaining byte upper bound
+  (maximum 4 bytes per character minus offset) instead of scanning the input.
 - Non-finite numeric values (NaN, infinities) and values outside the exact
   safe-integer range are rejected before arithmetic or conversion. Decimal
   validation and every decimal range/modulo/division path is guarded so

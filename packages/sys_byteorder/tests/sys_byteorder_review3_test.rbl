@@ -63,6 +63,15 @@ test "review3: anchored cpuinfo evidence rejects substring spoofs and propagates
     expect B.native_order_from_evidence("", "system type : loongarchspoof", nothing) to be "unknown"
     expect B.native_order_from_evidence("", "system type : loongsonjunk", nothing) to be "unknown"
     expect B.native_order_from_evidence("", "cpu : coldfirejunk", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "cpu : alpha-spoof", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "cpu : coldfire-evil", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "system type : loongson-evil", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "cpu : loongson-evil", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "cpu : alpha-21264", nothing) to be "little"
+    expect B.native_order_from_evidence("", "cpu : alpha-ev67", nothing) to be "little"
+    expect B.native_order_from_evidence("", "cpu : coldfire-5206", nothing) to be "big"
+    expect B.native_order_from_evidence("", "cpu : coldfire-v4e", nothing) to be "big"
+    expect B.native_order_from_evidence("", "system type : Loongson-3A1000", nothing) to be "little"
     expect B.native_order_from_evidence("", "cpu model : sun4evil", nothing) to be "unknown"
     // Conflicting-prefix cases: rejected spoofs stay inert, while a real
     // conflicting token still propagates as "conflict".
@@ -229,6 +238,72 @@ test "review3: text reads and writes stay correct across conversion chunks"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: write_u16_le requires 1202 bytes of target but only 0 are available") to be yes
+    // Threshold-crossing multibyte text (>4096 chars): requests within the
+    // 4x maximum-byte envelope still use exact conversion and report exact
+    // remaining bytes; O(1) early rejects near the maximum report a remaining
+    // availability upper bound rather than a total length estimate.
+    set sb_big_multi to ""
+    set sb_i to 0
+    while sb_i < 5000
+        set sb_big_multi to sb_big_multi + "é"
+        set sb_i to sb_i + 1
+    end
+    expect length(sb_big_multi) to be 5000
+    expect length(bytes.from_text(sb_big_multi)) to be 10000
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.read_u16_le(sb_big_multi, 10000)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 10000 but only 0 are available") to be yes
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.read_u16_le(sb_big_multi, 19999)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 19999 but at most 1 are available") to be yes
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.write_u16_le(1, sb_big_multi, 19999)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: write_u16_le requires 20001 bytes of target but at most 1 are available") to be yes
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.read_u16_le(sb_big_multi, 20000)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 20000 but at most 0 are available") to be yes
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.write_u16_le(1, sb_big_multi, 20000)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: write_u16_le requires 20002 bytes of target but at most 0 are available") to be yes
+    set sb_big_written to B.write_u16_be(4660, sb_big_multi, 9998)
+    expect length(sb_big_written) to be 10000
+    expect sb_big_written[9998] to be 18
+    expect sb_big_written[9999] to be 52
 end
 
 test "review4: sh4 markers, suffix spoofs, map trust, and bounded line caps"

@@ -8,6 +8,9 @@ test "MIPS and MIPS64 big-endian cpuinfo fixtures resolve big"
     expect B.native_order_from_evidence("", sb_mips32, nothing) to be "big"
     set sb_mips64 to "system type : MIPS64\nmachine : mips64-loongson-3a\nprocessor : 0\ncpu model : MIPS64 R2\nisa : mips64r2"
     expect B.native_order_from_evidence("", sb_mips64, nothing) to be "big"
+    // Isolated MIPS64 board token must parse without other MIPS fields masking it.
+    expect B.native_order_from_evidence("", "machine : mips64-loongson-3a", nothing) to be "big"
+    expect B.native_order_from_evidence("", "machine : mips-malta", nothing) to be "big"
     set sb_mips_version to "Linux version 6.8.0 (mips64-linux-gnuabi64-gcc 13.2.0) #1 SMP"
     expect B.native_order_from_evidence(sb_mips_version, "", nothing) to be "big"
     expect B.native_order_from_evidence(sb_mips_version, sb_mips64, nothing) to be "big"
@@ -26,13 +29,19 @@ test "MIPS little-endian cpuinfo fixtures resolve little despite generic ISA fie
     expect B.native_order_from_evidence(sb_mipsel_version, sb_mips64el, nothing) to be "little"
 end
 
-test "MIPS ISA-only evidence is anchored and spoof resistant"
+test "MIPS ISA-only evidence is anchored, neutral, and spoof resistant"
     import sys_byteorder to B
-    expect B.native_order_from_evidence("", "isa : mips32r2", nothing) to be "big"
-    expect B.native_order_from_evidence("", "isa : mips64r6", nothing) to be "big"
-    expect B.native_order_from_evidence("", "isa : mips64n32", nothing) to be "big"
+    // Generic MIPS ISA/model evidence is endianness-neutral: mipsel kernels
+    // report the same ISA strings, so ambiguity fails closed as unknown.
+    expect B.native_order_from_evidence("", "isa : mips32r2", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "isa : mips64r6", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "isa : mips64n32", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "cpu model : MIPS 24Kc", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "system type : MIPS Malta", nothing) to be "unknown"
+    // Explicit little markers win even alongside generic ISA text.
     expect B.native_order_from_evidence("", "isa : mipsel", nothing) to be "little"
     expect B.native_order_from_evidence("", "isa : mips64el", nothing) to be "little"
+    expect B.native_order_from_evidence("", "isa : mipsel mips32r2", nothing) to be "little"
     // Arbitrary hyphen suffixes, unknown boards, and unrelated text are inert.
     expect B.native_order_from_evidence("", "machine : mips-evil", nothing) to be "unknown"
     expect B.native_order_from_evidence("", "machine : mips64-spoof", nothing) to be "unknown"
@@ -41,13 +50,14 @@ test "MIPS ISA-only evidence is anchored and spoof resistant"
     expect B.native_order_from_evidence("", "model name : MIPS 24Kc", nothing) to be "unknown"
 end
 
-test "generic MIPS evidence still conflicts with non-MIPS little evidence"
+test "explicit MIPS evidence still conflicts with non-MIPS little evidence"
     import sys_byteorder to B
-    // The generic-MIPS candidate must not mask a genuine contradictory
-    // architecture marker from the same kernel source.
+    // Explicit big MIPS board/kernel evidence must propagate conflicts.
     expect B.native_order_from_evidence("", "vendor_id : GenuineIntel\nmachine : mips-malta", nothing) to be "conflict"
-    expect B.native_order_from_evidence("", "machine : aarch64\nsystem type : MIPS Malta", nothing) to be "conflict"
+    expect B.native_order_from_evidence("", "machine : aarch64\nmachine : mips64-loongson-3a", nothing) to be "conflict"
     expect B.native_order_from_evidence("Linux version 6.8 (x86_64-linux-gnu-gcc) #1", "machine : mips-malta", nothing) to be "conflict"
+    // Generic MIPS family text is neutral and does not conflict.
+    expect B.native_order_from_evidence("", "machine : aarch64\nsystem type : MIPS Malta", nothing) to be "little"
 end
 
 test "missing /proc evidence fails closed as unknown"

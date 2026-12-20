@@ -21,7 +21,7 @@ test "hardening: large text rejects impossible offsets before conversion"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect contains(sb_message, "sys_byteorder: bounds error: read_u8 requires 1 bytes at offset 9007199254740991") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u8 requires 1 bytes at offset 9007199254740991 but at most 0 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -31,7 +31,7 @@ test "hardening: large text rejects impossible offsets before conversion"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect contains(sb_message, "sys_byteorder: bounds error: read_u64_be requires 8 bytes at offset 40000") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u64_be requires 8 bytes at offset 40000 but at most 0 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -41,7 +41,7 @@ test "hardening: large text rejects impossible offsets before conversion"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect contains(sb_message, "sys_byteorder: bounds error: write_u32_le requires") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: write_u32_le requires 9007199254740995 bytes of target but at most 0 are available") to be yes
     // Valid ends of large text remain exact.
     expect B.read_u8(sb_large, 9999) to be 57
     expect length(B.write_u8(7, sb_large, 9999)) to be 10000

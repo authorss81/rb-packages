@@ -45,12 +45,15 @@
 // Windows the compiled runtime path separator contract selects little-endian.
 // On Linux the running kernel's /proc/version machine token and /proc/cpuinfo
 // machine fields are parsed with anchored token/triplet validation,
-// cross-checked, and bounded before parsing. Static binaries therefore work
-// without any mapped-loader dependency, and attacker-created mmap paths can
-// never spoof or block detection. Missing, oversized, ambiguous, or
-// conflicting evidence fails closed with a "sys_byteorder:" error rather than
-// guessing; the single probe result (success or failure) is cached per process
-// so repeated native calls cannot re-read or reparse kernel evidence.
+// cross-checked, and bounded before parsing. Runtime native detection also
+// requires positive process-mapping architecture-token corroboration, so static
+// binaries without a tokenized loader/library mapping fail closed; use the
+// explicit _le/_be APIs there. Attacker-created mmap paths can never spoof or
+// block detection. Missing, oversized, ambiguous, or conflicting evidence fails
+// closed with a "sys_byteorder:" error rather than guessing; a successful probe
+// result is cached per process so repeated native calls cannot re-read or
+// reparse kernel evidence, while a transient failure (for example maps briefly
+// unreadable) is retried instead of permanently disabling native APIs.
 // native_is_little_endian and endian_name take no caller-supplied override;
 // callers cannot force an untrusted order token. native_order_from_evidence is
 // a pure diagnostic that applies the same anchored parser to supplied
@@ -91,12 +94,16 @@ module sys_byteorder
     set _sbo_i64_min_dec to decimal.from_text("-9223372036854775808")
     set _sbo_max_decimal_chars to 64
     set _sbo_max_decimal_scale to 18
+    // Precomputed bounded decimal guards (runtime exact decimals cap at 38
+    // integer digits and 18 fractional places). Kept as constants so hostile
+    // operands never trigger canonical text conversion to discover bounds.
+    set _sbo_dec_bound to decimal.from_text("99999999999999999999999999999999999999")
+    set _sbo_dec_scale to decimal.from_text("1000000000000000000")
     set _sbo_max_version_chars to 4096
     set _sbo_max_cpuinfo_chars to 262144
     set _sbo_max_probe_tokens to 128
     set _sbo_max_probe_pieces to 16
     set _sbo_max_cpuinfo_lines to 2048
-    set _sbo_max_cpuinfo_scan_chars to 262144
     set _sbo_max_probe_line_chars to 2048
     set _sbo_max_maps_chars to 1048576
     set _sbo_max_maps_lines to 65536
@@ -162,9 +169,11 @@ module sys_byteorder
     // is checked against the supported 64-bit range, and out-of-range operands
     // are additionally checked against a magnitude bound derived from
     // _sbo_max_decimal_chars (one digit of headroom is included so values at
-    // the character cap are still compared). The fractional scale is then
-    // bounded with _sbo_max_decimal_scale by multiplying by 10^scale and
-    // requiring an exact multiple, so no floor() call is needed at all.
+    // the character cap are still compared). The canonical form is also
+    // bounded for exponent/non-finite spellings and fractional scale before
+    // arithmetic. The fractional scale is then bounded with
+    // _sbo_max_decimal_scale by multiplying by 10^scale and requiring an
+    // exact multiple, so no floor() call is needed for in-range values.
     to _sbo_decimal_is_whole(value)
         if type_of(value) is not "decimal" then
             give back no
@@ -179,25 +188,14 @@ module sys_byteorder
             if value - value is not _sbo_zero then
                 give back no
             end
-            // Scale factor 10^_sbo_max_decimal_scale built with bounded
-            // iteration so the scale constant is enforced before arithmetic.
-            set sbo_dw_scale to _sbo_one
-            set sbo_dw_step to 0
-            while sbo_dw_step < _sbo_max_decimal_scale
-                set sbo_dw_scale to sbo_dw_scale * _sbo_ten
-                set sbo_dw_step to sbo_dw_step + 1
-            end
+            // Bounded range/form guards run before any canonical text,
+            // multiplication, modulo, or subtraction work. No decimal.to_text
+            // call is made here, so an oversized or high-precision decimal
+            // object cannot force a huge canonical allocation before
+            // rejection; comparisons against the precomputed 38-digit
+            // envelope are O(1) in decimal precision.
             if value > _sbo_u64_max_dec or value < _sbo_i64_min_dec then
-                // Outside the supported 64-bit envelope: reject oversized
-                // canonical forms before any arithmetic. The runtime exact
-                // decimal ceiling is 38 integer digits; the canonical text
-                // check then enforces the _sbo_max_decimal_chars cap on the
-                // bounded value.
-                set sbo_dw_bound to decimal.from_text("99999999999999999999999999999999999999")
-                if value > sbo_dw_bound or value < _sbo_zero - sbo_dw_bound then
-                    give back no
-                end
-                if length(decimal.to_text(value)) > _sbo_max_decimal_chars then
+                if value > _sbo_dec_bound or value < _sbo_zero - _sbo_dec_bound then
                     give back no
                 end
                 // Bounded-magnitude out-of-range value: floor work is capped
@@ -208,24 +206,23 @@ module sys_byteorder
                 end
                 give back no
             end
-            // In-range values: 10^scale multiplication stays within exact
-            // decimal precision (20 integer + 18 fractional digits). Work on
-            // the non-negative magnitude so negative modulo cannot mask a
-            // fractional remainder.
+            // In-range values: 10^18 multiplication stays within exact decimal
+            // precision (20 integer + 18 fractional digits). Work on the
+            // non-negative magnitude so negative modulo cannot mask a
+            // fractional remainder. Exact multiple of 10^18 <=> whole value
+            // with fractional scale bounded by _sbo_max_decimal_scale.
             set sbo_dw_magnitude to value
             if sbo_dw_magnitude < _sbo_zero then
                 set sbo_dw_magnitude to _sbo_zero - sbo_dw_magnitude
             end
-            set sbo_dw_scaled to sbo_dw_magnitude * sbo_dw_scale
+            set sbo_dw_scaled to sbo_dw_magnitude * _sbo_dec_scale
             if sbo_dw_scaled is not sbo_dw_scaled then
                 give back no
             end
             if sbo_dw_scaled - sbo_dw_scaled is not _sbo_zero then
                 give back no
             end
-            // Exact multiple of 10^scale <=> finite fractional scale <=
-            // _sbo_max_decimal_scale and all fractional digits are zero.
-            if sbo_dw_scaled % sbo_dw_scale is _sbo_zero then
+            if sbo_dw_scaled % _sbo_dec_scale is _sbo_zero then
                 give back yes
             end
         catch sbo_dw_problem
@@ -373,7 +370,7 @@ module sys_byteorder
 
     to _sbo_offset(offset, label)
         if offset is nothing then
-            give back 0
+            give back _sbo_fail(label + " must be a whole number that is not negative")
         end
         if type_of(offset) is "decimal" then
             if not _sbo_decimal_is_whole(offset) then
@@ -442,7 +439,10 @@ module sys_byteorder
     end
 
     to _sbo_read(data, offset, count, little, signed, fname)
-        set sbo_r_offset to _sbo_offset(offset, "offset")
+        set sbo_r_offset to 0
+        if offset is not nothing then
+            set sbo_r_offset to _sbo_offset(offset, "offset")
+        end
         set sbo_r_source to nothing
         set sbo_r_text_slice to no
         if is_text(data) then
@@ -450,11 +450,19 @@ module sys_byteorder
             // scanning: UTF-8 text of N characters encodes to at most 4*N
             // bytes, so an offset/width past that bound can never fit. This
             // rejects huge attacker-supplied offsets against huge text in
-            // O(1) without chunk slicing/conversion. Short text (<= precheck
+            // O(1) without chunk slicing/conversion and reports the remaining
+            // byte upper bound (4*N minus offset). Short text (<= precheck
             // threshold) uses exact fresh-chunk conversion so bounds messages
-            // report the honest remaining byte count.
+            // report the honest exact remaining byte count.
             if length(data) > _sbo_text_precheck_chars and sbo_r_offset > length(data) * 4 - count then
-                give back _sbo_fail("bounds error: " + fname + " requires " + to_text(count) + " bytes at offset " + to_text(sbo_r_offset) + " but at most " + to_text(length(data) * 4) + " are available")
+                // O(1) early reject: the text can hold at most 4*N bytes,
+                // so the remaining availability is bounded above by the
+                // maximum length minus the requested offset.
+                set sbo_r_avail_ub to length(data) * 4 - sbo_r_offset
+                if sbo_r_avail_ub < 0 then
+                    set sbo_r_avail_ub to 0
+                end
+                give back _sbo_fail("bounds error: " + fname + " requires " + to_text(count) + " bytes at offset " + to_text(sbo_r_offset) + " but at most " + to_text(sbo_r_avail_ub) + " are available")
             end
             set sbo_r_source to _sbo_text_byte_slice(data, sbo_r_offset, count, fname, "data")
             set sbo_r_text_slice to yes
@@ -592,16 +600,41 @@ module sys_byteorder
                     set sbo_e_ok to no
                 else if sbo_e_byte < _sbo_zero or sbo_e_byte > _sbo_255 then
                     set sbo_e_ok to no
+                else if math.floor(sbo_e_byte) is not sbo_e_byte then
+                    // Byte-integrality re-validation: fractional residues
+                    // from imprecise arithmetic are never truncated silently.
+                    set sbo_e_ok to no
                 else
-                    append("sbo_e_out", decimal.to_number(sbo_e_byte))
-                    set sbo_e_value to math.floor(sbo_e_value / _sbo_256)
-                    set sbo_e_index to sbo_e_index + 1
+                    set sbo_e_byte_num to decimal.to_number(sbo_e_byte)
+                    if sbo_e_byte_num is not math.floor(sbo_e_byte_num) or sbo_e_byte_num < 0 or sbo_e_byte_num > 255 then
+                        set sbo_e_ok to no
+                    else
+                        append("sbo_e_out", sbo_e_byte_num)
+                        set sbo_e_next to math.floor(sbo_e_value / _sbo_256) + _sbo_zero
+                        if sbo_e_next is not sbo_e_next or sbo_e_next < _sbo_zero or sbo_e_next > sbo_e_value then
+                            set sbo_e_ok to no
+                        else
+                            set sbo_e_value to sbo_e_next
+                            set sbo_e_index to sbo_e_index + 1
+                        end
+                    end
                 end
             end
         catch sbo_e_problem
             set sbo_e_ok to no
         end
-        if sbo_e_ok is not yes or sbo_e_index is not count then
+        if sbo_e_ok is not yes or sbo_e_index is not count or sbo_e_value is not _sbo_zero or length(sbo_e_out) is not count then
+            give back _sbo_fail("write value could not be encoded")
+        end
+        // Encode/decode invariant: the emitted little-order bytes must
+        // reconstruct the original non-negative value exactly.
+        set sbo_e_check to _sbo_zero
+        set sbo_e_ci to 0
+        while sbo_e_ci < count
+            set sbo_e_check to sbo_e_check + decimal.from_number(sbo_e_out[sbo_e_ci]) * _sbo_pow256[sbo_e_ci]
+            set sbo_e_ci to sbo_e_ci + 1
+        end
+        if sbo_e_check is not value then
             give back _sbo_fail("write value could not be encoded")
         end
         if little is not yes then
@@ -621,7 +654,22 @@ module sys_byteorder
             set sbo_w_value to _sbo_unsigned_value(value, count, fname + " value")
         end
         set sbo_w_bytes to _sbo_encode(sbo_w_value, count, little)
-        set sbo_w_offset to _sbo_offset(offset, "offset")
+        set sbo_w_offset to 0
+        if offset is not nothing then
+            set sbo_w_offset to _sbo_offset(offset, "offset")
+        else if target is not nothing then
+            // Target writes require an explicit (or omitted-at-position-2)
+            // offset. A missing/nothing offset for a sufficient target is
+            // rejected instead of silently writing at zero. Short targets
+            // still report their precise bounds failure for compatibility.
+            if is_list(target) and length(target) < count then
+                give back _sbo_write_bounds(fname, 0, count, length(target))
+            end
+            if is_text(target) and length(target) is 0 then
+                give back _sbo_write_bounds(fname, 0, count, 0)
+            end
+            give back _sbo_fail("offset must be a whole number that is not negative")
+        end
         if target is nothing then
             if sbo_w_offset is 0 then
                 give back sbo_w_bytes
@@ -672,7 +720,14 @@ module sys_byteorder
                 give back _sbo_write_bounds(fname, sbo_w_offset, count, 0)
             end
             if length(target) > _sbo_text_precheck_chars and sbo_w_offset > length(target) * 4 - count then
-                give back _sbo_fail("bounds error: " + fname + " requires " + _sbo_required_bytes(sbo_w_offset, count) + " bytes of target but at most " + to_text(length(target) * 4) + " are available")
+                // O(1) early reject: N characters encode to at most 4*N
+                // bytes, so remaining target availability is bounded above
+                // by 4*N minus the requested offset.
+                set sbo_w_avail_ub to length(target) * 4 - sbo_w_offset
+                if sbo_w_avail_ub < 0 then
+                    set sbo_w_avail_ub to 0
+                end
+                give back _sbo_fail("bounds error: " + fname + " requires " + _sbo_required_bytes(sbo_w_offset, count) + " bytes of target but at most " + to_text(sbo_w_avail_ub) + " are available")
             end
             // Count actual UTF-8 bytes in bounded chunks before materializing
             // the complete target output; bounds messages report remaining
@@ -725,6 +780,9 @@ module sys_byteorder
             if third is not nothing then
                 give back _sbo_fail("ambiguous write arguments: target must be a byte slice or text")
             end
+            if not is_number(second) and type_of(second) is not "decimal" then
+                give back _sbo_fail("ambiguous write arguments: target must be a byte slice or text (or the second argument must be a whole-number offset)")
+            end
             give back {value: first, target: nothing, offset: second}
         end
         give back {value: first, target: second, offset: third}
@@ -752,7 +810,8 @@ module sys_byteorder
         // such as "-pc-linux-gnu", "-unknown-linux-gnu", "-linux-gnueabihf",
         // "-linux-gnuabi64", and compiler version groups such as "gcc-13.2.0"
         // (digits/dots only). Arbitrary hyphen suffixes such as "-spoof",
-        // "-evil", or "-fake" never match.
+        // "-evil", or "-fake" never match. Tokenized linear checks replace
+        // per-character slicing scans.
         if length(suffix) is 0 then
             give back no
         end
@@ -761,39 +820,23 @@ module sys_byteorder
             give back no
         end
         set sbo_as_allowed to ["linux", "gnu", "musl", "gcc", "uclibc", "android", "gnueabi", "gnueabihf", "musleabi", "musleabihf", "gnuabi64", "eabi", "elf", "pc", "unknown", "redhat", "suse", "debian", "ubuntu"]
-        set sbo_as_gi to 0
-        while sbo_as_gi < length(sbo_as_groups)
-            set sbo_as_group to sbo_as_groups[sbo_as_gi]
+        for each sbo_as_group in sbo_as_groups
             if length(sbo_as_group) is 0 then
                 give back no
             end
-            set sbo_as_ci to 0
-            set sbo_as_is_numeric to yes
-            set sbo_as_prev_dot to yes
-            while sbo_as_ci < length(sbo_as_group)
-                set sbo_as_ch to text.slice(sbo_as_group, sbo_as_ci, 1)
-                if sbo_as_ch is "." then
-                    if sbo_as_prev_dot is yes then
-                        give back no
-                    end
-                    set sbo_as_prev_dot to yes
-                    set sbo_as_is_digits to no
-                else if text.contains("0123456789", sbo_as_ch) then
-                    set sbo_as_prev_dot to no
-                else if text.contains("abcdefghijklmnopqrstuvwxyz", sbo_as_ch) then
-                    set sbo_as_is_numeric to no
-                    set sbo_as_prev_dot to no
-                else
-                    give back no
-                end
-                set sbo_as_ci to sbo_as_ci + 1
-            end
             if text.contains(sbo_as_group, ".") then
                 // Only pure numeric version segments may contain dots.
-                if sbo_as_is_numeric is not yes or sbo_as_prev_dot is yes then
-                    give back no
+                set sbo_as_dot_parts to text.split(sbo_as_group, ".")
+                for each sbo_as_dot_part in sbo_as_dot_parts
+                    if not _sbo_text_is_digits(sbo_as_dot_part) then
+                        give back no
+                    end
                 end
-            else if sbo_as_is_numeric is not yes then
+            else if _sbo_text_is_digits(sbo_as_group) then
+                // Plain numeric groups are valid.
+            else if not _sbo_text_is_alnum(sbo_as_group) then
+                give back no
+            else
                 set sbo_as_known to no
                 for each sbo_as_ok in sbo_as_allowed
                     if sbo_as_group is sbo_as_ok then
@@ -804,7 +847,6 @@ module sys_byteorder
                     give back no
                 end
             end
-            set sbo_as_gi to sbo_as_gi + 1
         end
         give back yes
     end
@@ -844,34 +886,30 @@ module sys_byteorder
         give back no
     end
 
+    to _sbo_strip_chars(value, chars)
+        // Linear scan with a constant-size alphabet: removes every character
+        // in chars without per-input-character slicing loops.
+        set sbo_sc_out to value
+        set sbo_sc_i to 0
+        while sbo_sc_i < length(chars)
+            set sbo_sc_out to text.replace(sbo_sc_out, text.slice(chars, sbo_sc_i, 1), "")
+            set sbo_sc_i to sbo_sc_i + 1
+        end
+        give back sbo_sc_out
+    end
+
     to _sbo_text_is_alnum(token)
         if length(token) is 0 then
             give back no
         end
-        set sbo_ta_i to 0
-        while sbo_ta_i < length(token)
-            set sbo_ta_ch to text.slice(token, sbo_ta_i, 1)
-            if not text.contains("abcdefghijklmnopqrstuvwxyz0123456789", sbo_ta_ch) then
-                give back no
-            end
-            set sbo_ta_i to sbo_ta_i + 1
-        end
-        give back yes
+        give back length(_sbo_strip_chars(token, "abcdefghijklmnopqrstuvwxyz0123456789")) is 0
     end
 
     to _sbo_text_is_digits(token)
         if length(token) is 0 then
             give back no
         end
-        set sbo_td_i to 0
-        while sbo_td_i < length(token)
-            set sbo_td_ch to text.slice(token, sbo_td_i, 1)
-            if not text.contains("0123456789", sbo_td_ch) then
-                give back no
-            end
-            set sbo_td_i to sbo_td_i + 1
-        end
-        give back yes
+        give back length(_sbo_strip_chars(token, "0123456789")) is 0
     end
 
     to _sbo_riscv_suffix_valid(prefix, suffix)
@@ -888,12 +926,8 @@ module sys_byteorder
             // RV32E exists; RV64E is not a standard base ISA.
             set sbo_rs_allowed to "imafdceglqbjtxzvn"
         end
-        set sbo_rs_i to 0
-        while sbo_rs_i < length(sbo_rs_base)
-            if not text.contains(sbo_rs_allowed, text.slice(sbo_rs_base, sbo_rs_i, 1)) then
-                give back no
-            end
-            set sbo_rs_i to sbo_rs_i + 1
+        if length(_sbo_strip_chars(sbo_rs_base, sbo_rs_allowed)) is not 0 then
+            give back no
         end
         set sbo_rs_g to 1
         while sbo_rs_g < length(sbo_rs_groups)
@@ -905,33 +939,12 @@ module sys_byteorder
         give back yes
     end
 
-    to _sbo_mips_suffix_tail(suffix, digits)
-        // Tail after the leading MIPS ISA digits: bare ("32"), ABI ("64n32"),
-        // or a revision ("64r2"). Anything else is not a MIPS token.
-        if digits is 0 then
-            give back no
-        end
-        set sbo_mst_tail to text.slice(suffix, digits, length(suffix) - digits)
-        if length(sbo_mst_tail) is 0 then
-            give back yes
-        end
-        if sbo_mst_tail is "n32" then
-            give back yes
-        end
-        if text.starts_with(sbo_mst_tail, "r") then
-            set sbo_mst_rev to text.slice(sbo_mst_tail, 1, length(sbo_mst_tail) - 1)
-            if _sbo_text_is_digits(sbo_mst_rev) then
-                give back yes
-            end
-        end
-        give back no
-    end
-
     to _sbo_mips_suffix_valid(suffix)
         // Anchored MIPS/MIPS64 grammar: ISA names (mips1, mips32r2, mips64r6,
         // mips64n32) and board names (mips-malta, mips64-loongson-3a). Only
         // alphanumeric board groups are accepted so arbitrary hyphen suffixes
-        // such as "-evil" never match a real machine field.
+        // such as "-evil" never match a real machine field. Tokenized linear
+        // checks replace per-character digit scanning.
         if length(suffix) is 0 then
             give back yes
         end
@@ -981,15 +994,25 @@ module sys_byteorder
             end
             give back yes
         end
-        set sbo_msv_digits to 0
-        while sbo_msv_digits < length(suffix)
-            if text.contains("0123456789", text.slice(suffix, sbo_msv_digits, 1)) then
-                set sbo_msv_digits to sbo_msv_digits + 1
-            else
-                give back _sbo_mips_suffix_tail(suffix, sbo_msv_digits)
+        // Non-board suffixes: bare ISA digits, digits + "n32", or
+        // digits + "r" + digits (e.g. 32, 64n32, 32r2). Every operation below
+        // is a bounded token split/replace, never a per-character scan.
+        if _sbo_text_is_digits(suffix) then
+            give back yes
+        end
+        if text.ends_with(suffix, "n32") then
+            set sbo_msv_prefix to text.slice(suffix, 0, length(suffix) - 3)
+            if _sbo_text_is_digits(sbo_msv_prefix) then
+                give back yes
             end
         end
-        give back _sbo_mips_suffix_tail(suffix, sbo_msv_digits)
+        set sbo_msv_rev_parts to text.split(suffix, "r")
+        if length(sbo_msv_rev_parts) is 2 then
+            if _sbo_text_is_digits(sbo_msv_rev_parts[0]) and _sbo_text_is_digits(sbo_msv_rev_parts[1]) then
+                give back yes
+            end
+        end
+        give back no
     end
 
     to _sbo_arm_model_endian(value)
@@ -997,33 +1020,135 @@ module sys_byteorder
         // "model name : ARMv7 Processor rev 4 (v7l)". The kernel-provided
         // platform token in parentheses is authoritative for endianness:
         // v* l is little-endian, v* b is big-endian. Generic/free-text model
-        // names without that token remain inert.
+        // names without that token remain inert; contradictory l/b tokens in
+        // one model line fail closed as "conflict".
         set sbo_ame_lower to lowercase(value)
         if not (text.contains(sbo_ame_lower, "armv") or text.contains(sbo_ame_lower, "arm ")) then
             give back nothing
         end
+        set sbo_ame_little to no
+        set sbo_ame_big to no
         for each sbo_ame_part in text.split(sbo_ame_lower, " ")
             set sbo_ame_tok to trim(sbo_ame_part)
-            if sbo_ame_tok is "(v5l)" or sbo_ame_tok is "(v6l)" or sbo_ame_tok is "(v7l)" or sbo_ame_tok is "(v8l)" or sbo_ame_tok is "(v8l)" then
-                give back "little"
+            if sbo_ame_tok is "(v5l)" or sbo_ame_tok is "(v6l)" or sbo_ame_tok is "(v7l)" or sbo_ame_tok is "(v8l)" or sbo_ame_tok is "(v9l)" then
+                set sbo_ame_little to yes
             end
-            if sbo_ame_tok is "(v5b)" or sbo_ame_tok is "(v6b)" or sbo_ame_tok is "(v7b)" or sbo_ame_tok is "(v8b)" then
-                give back "big"
+            if sbo_ame_tok is "(v5b)" or sbo_ame_tok is "(v6b)" or sbo_ame_tok is "(v7b)" or sbo_ame_tok is "(v8b)" or sbo_ame_tok is "(v9b)" then
+                set sbo_ame_big to yes
             end
+        end
+        if sbo_ame_little is yes and sbo_ame_big is yes then
+            give back "conflict"
+        end
+        if sbo_ame_little is yes then
+            give back "little"
+        end
+        if sbo_ame_big is yes then
+            give back "big"
         end
         give back nothing
     end
 
-    to _sbo_mips_endian(value)
+    to _sbo_mips_endian(value, field)
         // Little-endian MIPS variants are always spelled with an "el" suffix
-        // (mipsel, mips64el); plain mips/mips64 machine fields are big-endian.
-        if _sbo_value_has_prefix_token(value, "mipsel", "mips") or _sbo_value_has_prefix_token(value, "mips64el", "mips") then
+        // (mipsel, mips64el). Generic ISA/model fields such as
+        // "isa : mips32r2" or "cpu model : MIPS 24Kc" are endianness-neutral
+        // because mipsel kernels report the same text. Explicit big-endian
+        // evidence is limited to bare machine/cpu machine tokens (mips/mips64)
+        // and validated MIPS/MIPS64 board names (mips-malta,
+        // mips64-loongson-3a). Evaluate little and big markers independently
+        // so mixed explicit evidence propagates as "conflict".
+        set sbo_me_little to no
+        set sbo_me_big to no
+        for each sbo_me_part in text.split(value, " ")
+            for each sbo_me_sub in text.split(sbo_me_part, "\t")
+                set sbo_me_tok to trim(sbo_me_sub)
+                if length(sbo_me_tok) > 0 then
+                    if sbo_me_tok is "mipsel" or sbo_me_tok is "mips64el" then
+                        set sbo_me_little to yes
+                    else if text.starts_with(sbo_me_tok, "mips64el-") then
+                        set sbo_me_suffix to text.slice(sbo_me_tok, 8, length(sbo_me_tok) - 8)
+                        if _sbo_mips_suffix_valid(sbo_me_suffix) then
+                            set sbo_me_little to yes
+                        end
+                    else if text.starts_with(sbo_me_tok, "mipsel-") then
+                        set sbo_me_suffix to text.slice(sbo_me_tok, 6, length(sbo_me_tok) - 6)
+                        if _sbo_mips_suffix_valid(sbo_me_suffix) then
+                            set sbo_me_little to yes
+                        end
+                    else if text.starts_with(sbo_me_tok, "mips64el") or text.starts_with(sbo_me_tok, "mipsel") then
+                        // Reject malformed little-prefixed tokens such as
+                        // mipsel32 or mipseljunk; only bare names and
+                        // validated hyphen board forms are accepted.
+                        set sbo_me_ignored to sbo_me_tok
+                    else if sbo_me_tok is "mips64" then
+                        if field is "machine" or field is "cpu" or field is "platform" then
+                            set sbo_me_big to yes
+                        end
+                    else if sbo_me_tok is "mips" then
+                        if field is "machine" or field is "cpu" or field is "platform" then
+                            set sbo_me_big to yes
+                        end
+                    else if text.starts_with(sbo_me_tok, "mips64-") then
+                        set sbo_me_suffix to text.slice(sbo_me_tok, 6, length(sbo_me_tok) - 6)
+                        if _sbo_mips_suffix_valid(sbo_me_suffix) then
+                            set sbo_me_big to yes
+                        end
+                    else if text.starts_with(sbo_me_tok, "mips-") then
+                        set sbo_me_suffix to text.slice(sbo_me_tok, 4, length(sbo_me_tok) - 4)
+                        if _sbo_mips_suffix_valid(sbo_me_suffix) then
+                            set sbo_me_big to yes
+                        end
+                    else if text.starts_with(sbo_me_tok, "mips64") then
+                        // Numeric-only machine tokens (mips64... archive
+                        // validation probes) are explicit in machine/cpu
+                        // fields; r/n32 ISA suffixes stay neutral.
+                        set sbo_me_suffix to text.slice(sbo_me_tok, 6, length(sbo_me_tok) - 6)
+                        if field is "machine" or field is "cpu" or field is "platform" then
+                            if _sbo_text_is_digits(sbo_me_suffix) then
+                                set sbo_me_big to yes
+                            end
+                        end
+                    else if text.starts_with(sbo_me_tok, "mips") then
+                        set sbo_me_suffix to text.slice(sbo_me_tok, 4, length(sbo_me_tok) - 4)
+                        if field is "machine" or field is "cpu" or field is "platform" then
+                            if _sbo_text_is_digits(sbo_me_suffix) then
+                                set sbo_me_big to yes
+                            end
+                        end
+                    end
+                    if sbo_me_little is yes and sbo_me_big is yes then
+                        give back "conflict"
+                    end
+                end
+            end
+        end
+        if sbo_me_little is yes then
             give back "little"
         end
-        if _sbo_value_has_prefix_token(value, "mips", "mips") then
+        if sbo_me_big is yes then
             give back "big"
         end
         give back nothing
+    end
+
+    to _sbo_mode_suffix_allowed(suffix, allowed)
+        if not text.starts_with(suffix, "-") then
+            give back no
+        end
+        set sbo_msa_body to text.slice(suffix, 1, length(suffix) - 1)
+        if length(sbo_msa_body) is 0 then
+            give back no
+        end
+        if _sbo_text_is_digits(sbo_msa_body) then
+            give back yes
+        end
+        for each sbo_msa_item in allowed
+            if sbo_msa_body is sbo_msa_item then
+                give back yes
+            end
+        end
+        give back no
     end
 
     to _sbo_value_has_prefix_token(value, prefix, mode)
@@ -1042,8 +1167,16 @@ module sys_byteorder
                         if sbo_vhp_suffix is "c" or sbo_vhp_suffix is "m" or sbo_vhp_suffix is "u" or sbo_vhp_suffix is "v" then
                             give back yes
                         end
-                    else if mode is "alpha" or mode is "coldfire" or mode is "loongson" then
-                        if text.starts_with(sbo_vhp_suffix, "-") and _sbo_text_is_alnum(text.slice(sbo_vhp_suffix, 1, length(sbo_vhp_suffix) - 1)) then
+                    else if mode is "alpha" then
+                        if _sbo_mode_suffix_allowed(sbo_vhp_suffix, ["ev4", "ev5", "ev6", "ev67", "ev68", "ev7", "ev8", "pca56", "tsunami", "generic"]) then
+                            give back yes
+                        end
+                    else if mode is "coldfire" then
+                        if _sbo_mode_suffix_allowed(sbo_vhp_suffix, ["v2", "v3", "v3e", "v4", "v4e", "m5206", "m5206e", "m5249", "m5272", "m5282", "m5307", "m5407", "m54455", "m5475", "m5485"]) then
+                            give back yes
+                        end
+                    else if mode is "loongson" then
+                        if _sbo_mode_suffix_allowed(sbo_vhp_suffix, ["1", "1a", "1b", "1c", "2", "2e", "2f", "2h", "2k", "3", "3a", "3b", "3c", "3d", "3e", "3a1000", "3a2000", "3a3000", "3a4000", "3a5000", "3a6000", "3b1000", "3b1500", "3c5000", "3c5000l", "2k1000", "2k0500", "2p0500"]) then
                             give back yes
                         end
                     else if mode is "m68k" then
@@ -1120,12 +1253,12 @@ module sys_byteorder
                     if sbo_ov_tokens_seen > _sbo_max_probe_tokens then
                         give back "conflict"
                     end
-                    for each sbo_ov_small in ["x86_64", "amd64", "i386", "i486", "i586", "i686", "aarch64", "armv6l", "armv7l", "armv8l", "arm", "ppc64le", "powerpc64le", "riscv32", "riscv64", "loongarch32", "loongarch64", "mipsel", "mips64el", "sh4", "alpha", "ia64"]
+                    for each sbo_ov_small in ["x86_64", "amd64", "i386", "i486", "i586", "i686", "aarch64", "armv5l", "armv6l", "armv7l", "armv8l", "armv9l", "arm", "ppc64le", "powerpc64le", "riscv32", "riscv64", "loongarch32", "loongarch64", "mipsel", "mips64el", "sh4", "alpha", "ia64"]
                         if _sbo_text_has_arch(sbo_ov_norm, sbo_ov_small) then
                             set sbo_ov_little to yes
                         end
                     end
-                    for each sbo_ov_large in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "sh4eb", "armeb", "aarch64_be", "mips", "mips64", "mips64n32", "ppc64", "powerpc", "powerpc64"]
+                    for each sbo_ov_large in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "sh4eb", "armeb", "armv5b", "armv6b", "armv7b", "armv8b", "armv9b", "aarch64_be", "mips", "mips64", "mips64n32", "ppc64", "powerpc", "powerpc64"]
                         if _sbo_text_has_arch(sbo_ov_norm, sbo_ov_large) then
                             set sbo_ov_big to yes
                         end
@@ -1166,11 +1299,8 @@ module sys_byteorder
             give back "conflict"
         end
         set sbo_oc_scan to lowercase(raw)
-        set sbo_oc_truncated to no
-        if length(sbo_oc_scan) > _sbo_max_cpuinfo_scan_chars then
-            set sbo_oc_scan to text.slice(sbo_oc_scan, 0, _sbo_max_cpuinfo_scan_chars)
-            set sbo_oc_truncated to yes
-        end
+        // Raw length was already capped at _sbo_max_cpuinfo_chars above, so
+        // the scan never needs a second truncation guard.
         // Enforce the line cap before splitting so a newline flood cannot
         // allocate an unbounded list only to be truncated afterwards.
         if text.count(sbo_oc_scan, "\n") + 1 > _sbo_max_cpuinfo_lines then
@@ -1181,7 +1311,6 @@ module sys_byteorder
         set sbo_oc_little to no
         set sbo_oc_big to no
         set sbo_oc_mips_el to no
-        set sbo_oc_mips_generic to no
         set sbo_oc_line_poisoned to no
         set sbo_oc_index to 0
         while sbo_oc_index < sbo_oc_limit
@@ -1219,17 +1348,16 @@ module sys_byteorder
                         if _sbo_value_has_token(sbo_oc_val, "ppc64") or _sbo_value_has_token(sbo_oc_val, "powerpc") or _sbo_value_has_token(sbo_oc_val, "powerpc64") or _sbo_value_has_token(sbo_oc_val, "m68k") then
                             set sbo_oc_big to yes
                         end
-                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val, "machine")
+                        if sbo_oc_mips is "conflict" then
+                            give back "conflict"
+                        end
                         if sbo_oc_mips is "little" then
                             set sbo_oc_little to yes
                             set sbo_oc_mips_el to yes
                         end
                         if sbo_oc_mips is "big" then
-                            // Generic MIPS ISA/model text is endianness-neutral on
-                            // its own: mipsel kernels also report "isa : mips32r2"
-                            // and "cpu model : MIPS ...". Hold it as a candidate
-                            // that an explicit mipsel/mips64el marker supersedes.
-                            set sbo_oc_mips_generic to yes
+                            set sbo_oc_big to yes
                         end
                     else if sbo_oc_key is "cpu" then
                         if _sbo_value_has_token(sbo_oc_val, "aarch64_be") or _sbo_value_has_token(sbo_oc_val, "armeb") or _sbo_value_has_token(sbo_oc_val, "sh4eb") or _sbo_value_has_token(sbo_oc_val, "mips64n32") then
@@ -1256,20 +1384,22 @@ module sys_byteorder
                         if _sbo_value_has_token(sbo_oc_val, "m68k") or _sbo_value_has_prefix_token(sbo_oc_val, "680", "m68k") or _sbo_value_has_prefix_token(sbo_oc_val, "coldfire", "coldfire") then
                             set sbo_oc_big to yes
                         end
-                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val, "cpu")
+                        if sbo_oc_mips is "conflict" then
+                            give back "conflict"
+                        end
                         if sbo_oc_mips is "little" then
                             set sbo_oc_little to yes
                             set sbo_oc_mips_el to yes
                         end
                         if sbo_oc_mips is "big" then
-                            // Generic MIPS ISA/model text is endianness-neutral on
-                            // its own: mipsel kernels also report "isa : mips32r2"
-                            // and "cpu model : MIPS ...". Hold it as a candidate
-                            // that an explicit mipsel/mips64el marker supersedes.
-                            set sbo_oc_mips_generic to yes
+                            set sbo_oc_big to yes
                         end
                     else if sbo_oc_key is "model name" then
                         set sbo_oc_arm to _sbo_arm_model_endian(sbo_oc_val)
+                        if sbo_oc_arm is "conflict" then
+                            give back "conflict"
+                        end
                         if sbo_oc_arm is "little" then
                             set sbo_oc_little to yes
                         end
@@ -1280,17 +1410,16 @@ module sys_byteorder
                         if _sbo_value_has_token(sbo_oc_val, "hppa") or _sbo_value_has_token(sbo_oc_val, "parisc") or _sbo_value_has_token(sbo_oc_val, "pa-risc") or _sbo_value_has_prefix_token(sbo_oc_val, "sun4", "sun4") or _sbo_value_has_token(sbo_oc_val, "sparc") or _sbo_value_has_token(sbo_oc_val, "sparc64") or _sbo_value_has_token(sbo_oc_val, "ultrasparc") then
                             set sbo_oc_big to yes
                         end
-                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val, "cpu model")
+                        if sbo_oc_mips is "conflict" then
+                            give back "conflict"
+                        end
                         if sbo_oc_mips is "little" then
                             set sbo_oc_little to yes
                             set sbo_oc_mips_el to yes
                         end
                         if sbo_oc_mips is "big" then
-                            // Generic MIPS ISA/model text is endianness-neutral on
-                            // its own: mipsel kernels also report "isa : mips32r2"
-                            // and "cpu model : MIPS ...". Hold it as a candidate
-                            // that an explicit mipsel/mips64el marker supersedes.
-                            set sbo_oc_mips_generic to yes
+                            set sbo_oc_big to yes
                         end
                     else if sbo_oc_key is "system type" then
                         if _sbo_value_has_prefix_token(sbo_oc_val, "loongarch", "loongarch") or _sbo_value_has_prefix_token(sbo_oc_val, "loongson", "loongson") then
@@ -1299,33 +1428,31 @@ module sys_byteorder
                         if _sbo_value_has_prefix_token(sbo_oc_val, "sun4", "sun4") or _sbo_value_has_token(sbo_oc_val, "sparc") or _sbo_value_has_token(sbo_oc_val, "sparc64") or _sbo_value_has_token(sbo_oc_val, "ultrasparc") then
                             set sbo_oc_big to yes
                         end
-                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val, "system type")
+                        if sbo_oc_mips is "conflict" then
+                            give back "conflict"
+                        end
                         if sbo_oc_mips is "little" then
                             set sbo_oc_little to yes
                             set sbo_oc_mips_el to yes
                         end
                         if sbo_oc_mips is "big" then
-                            // Generic MIPS ISA/model text is endianness-neutral on
-                            // its own: mipsel kernels also report "isa : mips32r2"
-                            // and "cpu model : MIPS ...". Hold it as a candidate
-                            // that an explicit mipsel/mips64el marker supersedes.
-                            set sbo_oc_mips_generic to yes
+                            set sbo_oc_big to yes
                         end
                     else if sbo_oc_key is "isa" then
                         if _sbo_value_has_prefix_token(sbo_oc_val, "rv32", "riscv") or _sbo_value_has_prefix_token(sbo_oc_val, "rv64", "riscv") or _sbo_value_has_prefix_token(sbo_oc_val, "loongarch", "loongarch") then
                             set sbo_oc_little to yes
                         end
-                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val, "isa")
+                        if sbo_oc_mips is "conflict" then
+                            give back "conflict"
+                        end
                         if sbo_oc_mips is "little" then
                             set sbo_oc_little to yes
                             set sbo_oc_mips_el to yes
                         end
                         if sbo_oc_mips is "big" then
-                            // Generic MIPS ISA/model text is endianness-neutral on
-                            // its own: mipsel kernels also report "isa : mips32r2"
-                            // and "cpu model : MIPS ...". Hold it as a candidate
-                            // that an explicit mipsel/mips64el marker supersedes.
-                            set sbo_oc_mips_generic to yes
+                            set sbo_oc_big to yes
                         end
                     else if sbo_oc_key is "cpu architecture" then
                         // ARM CPU architecture (for example "8") is shared by
@@ -1348,15 +1475,15 @@ module sys_byteorder
             end
             set sbo_oc_index to sbo_oc_index + 1
         end
-        if sbo_oc_line_poisoned is yes or sbo_oc_truncated is yes then
-            // Truncated, overlong-line, or over-limit evidence is never
-            // silently dropped: it poisons the source so another source
-            // cannot mask ambiguity.
+        if sbo_oc_line_poisoned is yes then
+            // Overlong-line or over-limit evidence is never silently
+            // dropped: it poisons the source so another source cannot mask
+            // ambiguity.
             give back "conflict"
         end
-        if sbo_oc_mips_generic is yes and sbo_oc_mips_el is no then
-            set sbo_oc_big to yes
-        end
+        // Generic MIPS/MIPS64 ISA and model text is endianness-neutral and
+        // never promoted to big: mipsel kernels report the same fields, so
+        // missing or ambiguous explicit markers fail closed as unknown.
         // Fail closed: ARM feature flags (e.g. asimd, which big-endian
         // aarch64_be also reports) and generic model/flag field presence are
         // not authoritative endianness evidence. Unrecognized signatures stay
@@ -1447,6 +1574,35 @@ module sys_byteorder
         give back "unknown"
     end
 
+    to _sbo_maps_field_list(line)
+        // Parse the five fixed /proc/self/maps columns and retain the whole
+        // pathname remainder, including embedded spaces. Splitting the entire
+        // line on whitespace would truncate paths at the first space and let
+        // emulator tokens or trusted prefixes hide behind crafted names.
+        set sbo_mf_pieces to text.split(text.replace(line, "\t", " "), " ")
+        set sbo_mf_out to []
+        set sbo_mf_index to 0
+        while sbo_mf_index < length(sbo_mf_pieces) and length(sbo_mf_out) < 5
+            if length(sbo_mf_pieces[sbo_mf_index]) > 0 then
+                append("sbo_mf_out", sbo_mf_pieces[sbo_mf_index])
+            end
+            set sbo_mf_index to sbo_mf_index + 1
+        end
+        if length(sbo_mf_out) < 5 then
+            give back sbo_mf_out
+        end
+        set sbo_mf_rest to []
+        while sbo_mf_index < length(sbo_mf_pieces)
+            append("sbo_mf_rest", sbo_mf_pieces[sbo_mf_index])
+            set sbo_mf_index to sbo_mf_index + 1
+        end
+        set sbo_mf_path to trim(text.join(sbo_mf_rest, " "))
+        if length(sbo_mf_path) > 0 then
+            append("sbo_mf_out", sbo_mf_path)
+        end
+        give back sbo_mf_out
+    end
+
     to _sbo_maps_boundary(ch)
         if _sbo_text_is_alnum(ch) then
             give back no
@@ -1458,52 +1614,78 @@ module sys_byteorder
     end
 
     to _sbo_maps_line_has_token(line, token)
+        // Tokenized linear scan: split on the token and inspect the characters
+        // immediately surrounding each occurrence. No per-character slicing.
+        set sbo_ml_span to length(token)
+        if sbo_ml_span is 0 then
+            give back no
+        end
         if not text.contains(line, token) then
             give back no
         end
-        set sbo_ml_span to length(token)
-        set sbo_ml_i to 0
-        while sbo_ml_i + sbo_ml_span <= length(line)
-            if text.slice(line, sbo_ml_i, sbo_ml_span) is token then
-                set sbo_ml_before_ok to yes
-                if sbo_ml_i > 0 then
-                    if not _sbo_maps_boundary(text.slice(line, sbo_ml_i - 1, 1)) then
-                        set sbo_ml_before_ok to no
-                    end
-                end
-                set sbo_ml_after_ok to yes
-                if sbo_ml_i + sbo_ml_span < length(line) then
-                    if not _sbo_maps_boundary(text.slice(line, sbo_ml_i + sbo_ml_span, 1)) then
-                        set sbo_ml_after_ok to no
-                    end
-                end
-                if sbo_ml_before_ok is yes and sbo_ml_after_ok is yes then
-                    give back yes
+        set sbo_ml_parts to text.split(line, token)
+        set sbo_ml_cursor to 0
+        set sbo_ml_pi to 0
+        while sbo_ml_pi < length(sbo_ml_parts) - 1
+            set sbo_ml_cursor to sbo_ml_cursor + length(sbo_ml_parts[sbo_ml_pi])
+            set sbo_ml_before_ok to yes
+            if sbo_ml_cursor > 0 then
+                if not _sbo_maps_boundary(text.slice(line, sbo_ml_cursor - 1, 1)) then
+                    set sbo_ml_before_ok to no
                 end
             end
-            set sbo_ml_i to sbo_ml_i + 1
+            set sbo_ml_after_pos to sbo_ml_cursor + sbo_ml_span
+            set sbo_ml_after_ok to yes
+            if sbo_ml_after_pos < length(line) then
+                if not _sbo_maps_boundary(text.slice(line, sbo_ml_after_pos, 1)) then
+                    set sbo_ml_after_ok to no
+                end
+            end
+            if sbo_ml_before_ok is yes and sbo_ml_after_ok is yes then
+                give back yes
+            end
+            set sbo_ml_cursor to sbo_ml_after_pos
+            set sbo_ml_pi to sbo_ml_pi + 1
         end
         give back no
     end
 
-    to _sbo_maps_line_path_trusted(line)
+    to _sbo_maps_line_path_trusted(line, allow_emulator_paths)
         // Map-path diagnostics are untrusted: only mappings whose path lives in
-        // standard system loader/library/emulator locations are eligible for
-        // marker matching. Arbitrary attacker-created paths such as
-        // /tmp/x86_64 or /tmp/s390x are inert. Runtime native-order detection
-        // does not consult maps at all.
-        set sbo_mt_parts to []
-        for each sbo_mt_piece in text.split(text.replace(line, "\t", " "), " ")
-            if length(sbo_mt_piece) > 0 then
-                append("sbo_mt_parts", sbo_mt_piece)
-            end
-        end
+        // standard system loader/library locations are eligible for marker
+        // matching. Arbitrary attacker-created paths such as /tmp/x86_64 or
+        // /tmp/s390x are inert. The public process-maps diagnostic also accepts
+        // standard /usr/bin/qemu-* and /bin/qemu-* emulator paths; runtime
+        // proof does not, because emulator tokens already fail closed before
+        // this helper is consulted.
+        set sbo_mt_parts to _sbo_maps_field_list(line)
         if length(sbo_mt_parts) < 6 then
             give back no
         end
         set sbo_mt_path to sbo_mt_parts[5]
-        for each sbo_mt_prefix in ["/lib/", "/lib64/", "/lib32/", "/libx32/", "/usr/lib/", "/usr/lib64/", "/usr/lib32/", "/usr/libx32/", "/usr/local/lib/", "/system/", "/apex/", "/vendor/lib/", "/usr/bin/qemu-", "/bin/qemu-"]
+        for each sbo_mt_prefix in ["/lib/", "/lib64/", "/lib32/", "/libx32/", "/usr/lib/", "/usr/lib64/", "/usr/lib32/", "/usr/libx32/", "/usr/local/lib/", "/system/", "/apex/", "/vendor/lib/"]
             if text.starts_with(sbo_mt_path, sbo_mt_prefix) then
+                give back yes
+            end
+        end
+        if allow_emulator_paths is yes then
+            if text.starts_with(sbo_mt_path, "/usr/bin/qemu-") or text.starts_with(sbo_mt_path, "/bin/qemu-") then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _sbo_maps_path_has_emulator(path)
+        // Emulator detection fails closed on the full pathname, tolerant of
+        // underscores, digits, spaces, case, and arbitrary installation
+        // directories (for example /tmp/qemu_s390x or /tmp/my qemu2).
+        if length(path) is 0 then
+            give back no
+        end
+        set sbo_mpe_lower to lowercase(path)
+        for each sbo_mpe_name in ["qemu", "box64", "box86", "fex", "rosetta", "wine", "wineserver"]
+            if text.contains(sbo_mpe_lower, sbo_mpe_name) then
                 give back yes
             end
         end
@@ -1543,7 +1725,7 @@ module sys_byteorder
             if length(sbo_mp_line) > 16384 then
                 give back "conflict"
             end
-            if _sbo_maps_line_path_trusted(sbo_mp_line) then
+            if _sbo_maps_line_path_trusted(sbo_mp_line, yes) then
                 if sbo_mp_little is no then
                     for each sbo_mp_tok in sbo_mp_little_markers
                         if _sbo_maps_line_has_token(sbo_mp_line, sbo_mp_tok) then
@@ -1578,27 +1760,21 @@ module sys_byteorder
         give back _sbo_order_from_process_maps_text(maps_text)
     end
 
-    to _sbo_maps_field_list(line)
-        set sbo_mf_out to []
-        for each sbo_mf_piece in text.split(text.replace(line, "\t", " "), " ")
-            if length(sbo_mf_piece) > 0 then
-                append("sbo_mf_out", sbo_mf_piece)
-            end
-        end
-        give back sbo_mf_out
-    end
-
     to _sbo_process_maps_proves_order(order, raw)
         // Process-local proof that the code actually mapped into this process
         // shares the byte order reported by kernel evidence. This is a positive
-        // corroboration, not a negative path heuristic:
+        // corroboration, never a negative path heuristic:
         //   * missing/empty/unparseable maps fail closed ("unknown");
         //   * an executable mapping must exist;
         //   * any emulator token anywhere in a mapping path (arbitrary location
         //     included) fails closed ("conflict");
         //   * executable mappings in standard system paths must not carry an
         //     architecture token contradicting the kernel evidence, and at
-        //     least one must positively corroborate it.
+        //     least one must positively carry a matching architecture token.
+        // Token-less executable paths are never proof of architecture: a
+        // renamed emulator or static guest in a system-looking directory
+        // (for example /opt/runner or /usr/bin/app) cannot corroborate host
+        // kernel evidence, so detection fails closed instead.
         // Emulated big-endian guests expose guest-architecture loader/library
         // paths (or an emulator binary path), so they cannot silently inherit
         // the host kernel's order.
@@ -1617,7 +1793,6 @@ module sys_byteorder
         if text.count(raw, "\n") + 1 > _sbo_max_maps_lines then
             give back "conflict"
         end
-        set sbo_pm_emulators to ["qemu", "box64", "box86", "fex", "rosetta", "wine", "wineserver"]
         set sbo_pm_little_tokens to ["x86_64", "x86-64", "amd64", "i386", "i486", "i586", "i686", "aarch64", "arm64", "armv5l", "armv6l", "armv7l", "armv8l", "arm", "ppc64le", "powerpc64le", "riscv32", "riscv64", "loongarch32", "loongarch64", "mipsel", "mips64el", "sh4", "alpha", "ia64"]
         set sbo_pm_big_tokens to ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "sh4eb", "armeb", "aarch64_be", "mips", "mips64", "mips64n32", "ppc64", "powerpc", "powerpc64"]
         set sbo_pm_exec_files to 0
@@ -1633,30 +1808,31 @@ module sys_byteorder
                     set sbo_pm_perms to sbo_pm_fields[1]
                     set sbo_pm_path to sbo_pm_fields[5]
                     // Emulator detection applies to every mapped path, at any
-                    // directory depth (e.g. /tmp/qemu-s390x, /opt/fex/..., /usr/local/bin/box64).
-                    if text.starts_with(sbo_pm_path, "/") then
-                        for each sbo_pm_emu in sbo_pm_emulators
-                            if _sbo_maps_line_has_token(sbo_pm_path, sbo_pm_emu) then
-                                give back "conflict"
-                            end
-                        end
+                    // directory depth and regardless of separator style or
+                    // embedded spaces (e.g. /tmp/qemu_s390x, /tmp/qemu2,
+                    // /usr/bin/qemu s390x, /opt/fex/..., /usr/local/bin/box64).
+                    if _sbo_maps_path_has_emulator(sbo_pm_path) then
+                        give back "conflict"
                     end
                     if text.contains(sbo_pm_perms, "x") and text.starts_with(sbo_pm_path, "/") then
                         set sbo_pm_exec_files to sbo_pm_exec_files + 1
-                        if _sbo_maps_line_path_trusted(sbo_pm_line) then
-                            for each sbo_pm_tok in sbo_pm_little_tokens
-                                if _sbo_maps_line_has_token(sbo_pm_path, sbo_pm_tok) then
+                        set sbo_pm_path_trusted to _sbo_maps_line_path_trusted(sbo_pm_line, no)
+                        for each sbo_pm_tok in sbo_pm_little_tokens
+                            if _sbo_maps_line_has_token(sbo_pm_path, sbo_pm_tok) then
+                                if sbo_pm_path_trusted is yes then
                                     set sbo_pm_saw_little to yes
                                 end
                             end
-                            for each sbo_pm_tok in sbo_pm_big_tokens
-                                if _sbo_maps_line_has_token(sbo_pm_path, sbo_pm_tok) then
+                        end
+                        for each sbo_pm_tok in sbo_pm_big_tokens
+                            if _sbo_maps_line_has_token(sbo_pm_path, sbo_pm_tok) then
+                                if sbo_pm_path_trusted is yes then
                                     set sbo_pm_saw_big to yes
                                 end
                             end
-                            if sbo_pm_saw_little is yes and sbo_pm_saw_big is yes then
-                                give back "conflict"
-                            end
+                        end
+                        if sbo_pm_saw_little is yes and sbo_pm_saw_big is yes then
+                            give back "conflict"
                         end
                     end
                 end
@@ -1672,6 +1848,9 @@ module sys_byteorder
             if sbo_pm_saw_big is yes then
                 give back "conflict"
             end
+            // Only a matching positively-tokenized trusted library/loader
+            // mapping corroborates the kernel evidence; token-less paths fail
+            // closed.
             if sbo_pm_saw_little is yes then
                 give back "proven"
             end
@@ -1723,10 +1902,11 @@ module sys_byteorder
         end
         // Kernel-generated text evidence only. /proc/version and /proc/cpuinfo
         // are produced by the running kernel, and /proc/self/maps is used only
-        // as a positive process-architecture proof. Missing or ambiguous maps
-        // fail closed; emulator mappings at any path fail closed too, so
-        // emulated guests with a different endianness can never inherit the
-        // host kernel's order. Overlapping or oversized evidence fails closed.
+        // as a positive architecture-token proof. Missing, ambiguous, or
+        // token-less maps fail closed; emulator mappings at any path fail
+        // closed too, so emulated guests or renamed emulators with a static
+        // guest can never inherit the host kernel's order. Overlapping or
+        // oversized evidence fails closed.
         set sbo_nf_version to nothing
         try
             set sbo_nf_version to files.read("/proc/version")
@@ -1762,13 +1942,15 @@ module sys_byteorder
         if _sbo_native_probe_done is yes then
             give back _sbo_native_probe_little
         end
-        // Probe once per process and cache both successful and failed results.
-        // Repeated native calls cannot re-read or reparse kernel evidence, so
-        // contradictory or missing evidence fails closed without a per-call
-        // DoS window; callers see a stable error instead of transient flapping.
+        // Cache only successful detections. A transient probe failure (for
+        // example /proc/self/maps briefly unreadable at startup) must not
+        // permanently disable native APIs for the whole process; the next
+        // native call retries detection.
         set sbo_np_order to _sbo_native_from_platform()
-        set _sbo_native_probe_done to yes
-        set _sbo_native_probe_little to sbo_np_order
+        if sbo_np_order is yes or sbo_np_order is no then
+            set _sbo_native_probe_done to yes
+            set _sbo_native_probe_little to sbo_np_order
+        end
         give back sbo_np_order
     end
 
@@ -1960,6 +2142,346 @@ module sys_byteorder
         give back _sbo_write(sbo_wi64n_args.value, 8, _sbo_native_little(), yes, sbo_wi64n_args.target, sbo_wi64n_args.offset, "write_i64_native")
     end
 
+    to write_u8_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u8_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u8_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 1, yes, no, target, offset, "write_u8_into")
+    end
+
+    to write_u8_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u8_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 1, yes, no, nothing, offset, "write_u8_at")
+    end
+
+    to write_i8_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i8_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i8_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 1, yes, yes, target, offset, "write_i8_into")
+    end
+
+    to write_i8_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i8_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 1, yes, yes, nothing, offset, "write_i8_at")
+    end
+
+    to write_u16_le_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u16_le_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u16_le_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, yes, no, target, offset, "write_u16_le_into")
+    end
+
+    to write_u16_le_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u16_le_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, yes, no, nothing, offset, "write_u16_le_at")
+    end
+
+    to write_u16_be_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u16_be_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u16_be_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, no, no, target, offset, "write_u16_be_into")
+    end
+
+    to write_u16_be_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u16_be_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, no, no, nothing, offset, "write_u16_be_at")
+    end
+
+    to write_u16_native_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u16_native_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u16_native_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, _sbo_native_little(), no, target, offset, "write_u16_native_into")
+    end
+
+    to write_u16_native_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u16_native_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, _sbo_native_little(), no, nothing, offset, "write_u16_native_at")
+    end
+
+    to write_i16_le_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i16_le_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i16_le_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, yes, yes, target, offset, "write_i16_le_into")
+    end
+
+    to write_i16_le_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i16_le_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, yes, yes, nothing, offset, "write_i16_le_at")
+    end
+
+    to write_i16_be_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i16_be_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i16_be_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, no, yes, target, offset, "write_i16_be_into")
+    end
+
+    to write_i16_be_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i16_be_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, no, yes, nothing, offset, "write_i16_be_at")
+    end
+
+    to write_i16_native_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i16_native_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i16_native_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, _sbo_native_little(), yes, target, offset, "write_i16_native_into")
+    end
+
+    to write_i16_native_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i16_native_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 2, _sbo_native_little(), yes, nothing, offset, "write_i16_native_at")
+    end
+
+    to write_u32_le_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u32_le_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u32_le_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, yes, no, target, offset, "write_u32_le_into")
+    end
+
+    to write_u32_le_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u32_le_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, yes, no, nothing, offset, "write_u32_le_at")
+    end
+
+    to write_u32_be_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u32_be_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u32_be_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, no, no, target, offset, "write_u32_be_into")
+    end
+
+    to write_u32_be_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u32_be_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, no, no, nothing, offset, "write_u32_be_at")
+    end
+
+    to write_u32_native_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u32_native_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u32_native_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, _sbo_native_little(), no, target, offset, "write_u32_native_into")
+    end
+
+    to write_u32_native_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u32_native_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, _sbo_native_little(), no, nothing, offset, "write_u32_native_at")
+    end
+
+    to write_i32_le_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i32_le_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i32_le_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, yes, yes, target, offset, "write_i32_le_into")
+    end
+
+    to write_i32_le_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i32_le_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, yes, yes, nothing, offset, "write_i32_le_at")
+    end
+
+    to write_i32_be_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i32_be_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i32_be_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, no, yes, target, offset, "write_i32_be_into")
+    end
+
+    to write_i32_be_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i32_be_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, no, yes, nothing, offset, "write_i32_be_at")
+    end
+
+    to write_i32_native_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i32_native_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i32_native_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, _sbo_native_little(), yes, target, offset, "write_i32_native_into")
+    end
+
+    to write_i32_native_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i32_native_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 4, _sbo_native_little(), yes, nothing, offset, "write_i32_native_at")
+    end
+
+    to write_u64_le_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u64_le_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u64_le_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, yes, no, target, offset, "write_u64_le_into")
+    end
+
+    to write_u64_le_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u64_le_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, yes, no, nothing, offset, "write_u64_le_at")
+    end
+
+    to write_u64_be_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u64_be_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u64_be_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, no, no, target, offset, "write_u64_be_into")
+    end
+
+    to write_u64_be_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u64_be_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, no, no, nothing, offset, "write_u64_be_at")
+    end
+
+    to write_u64_native_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_u64_native_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_u64_native_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, _sbo_native_little(), no, target, offset, "write_u64_native_into")
+    end
+
+    to write_u64_native_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_u64_native_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, _sbo_native_little(), no, nothing, offset, "write_u64_native_at")
+    end
+
+    to write_i64_le_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i64_le_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i64_le_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, yes, yes, target, offset, "write_i64_le_into")
+    end
+
+    to write_i64_le_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i64_le_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, yes, yes, nothing, offset, "write_i64_le_at")
+    end
+
+    to write_i64_be_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i64_be_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i64_be_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, no, yes, target, offset, "write_i64_be_into")
+    end
+
+    to write_i64_be_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i64_be_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, no, yes, nothing, offset, "write_i64_be_at")
+    end
+
+    to write_i64_native_into(value, target, offset)
+        if target is nothing then
+            give back _sbo_fail("write_i64_native_into target must be a byte slice or text")
+        end
+        if offset is nothing then
+            give back _sbo_fail("write_i64_native_into offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, _sbo_native_little(), yes, target, offset, "write_i64_native_into")
+    end
+
+    to write_i64_native_at(value, offset)
+        if offset is nothing then
+            give back _sbo_fail("write_i64_native_at offset must be a whole number that is not negative")
+        end
+        give back _sbo_write(value, 8, _sbo_native_little(), yes, nothing, offset, "write_i64_native_at")
+    end
+
     to native_is_little_endian()
         give back _sbo_native_little()
     end
@@ -1971,5 +2493,5 @@ module sys_byteorder
         give back "big"
     end
 
-    export read_u8, read_i8, read_u16_le, read_u16_be, read_u16_native, read_u32_le, read_u32_be, read_u32_native, read_u64_le, read_u64_be, read_u64_native, read_i16_le, read_i16_be, read_i16_native, read_i32_le, read_i32_be, read_i32_native, read_i64_le, read_i64_be, read_i64_native, write_u8, write_i8, write_u16_le, write_u16_be, write_u16_native, write_u32_le, write_u32_be, write_u32_native, write_u64_le, write_u64_be, write_u64_native, write_i16_le, write_i16_be, write_i16_native, write_i32_le, write_i32_be, write_i32_native, write_i64_le, write_i64_be, write_i64_native, native_is_little_endian, endian_name, native_order_from_evidence, native_order_from_platform, native_order_from_process_maps
+    export read_u8, read_i8, read_u16_le, read_u16_be, read_u16_native, read_u32_le, read_u32_be, read_u32_native, read_u64_le, read_u64_be, read_u64_native, read_i16_le, read_i16_be, read_i16_native, read_i32_le, read_i32_be, read_i32_native, read_i64_le, read_i64_be, read_i64_native, write_u8, write_i8, write_u16_le, write_u16_be, write_u16_native, write_u32_le, write_u32_be, write_u32_native, write_u64_le, write_u64_be, write_u64_native, write_i16_le, write_i16_be, write_i16_native, write_i32_le, write_i32_be, write_i32_native, write_i64_le, write_i64_be, write_i64_native, native_is_little_endian, endian_name, native_order_from_evidence, native_order_from_platform, native_order_from_process_maps, native_order_from_process_probe, write_u8_into, write_u8_at, write_i8_into, write_i8_at, write_u16_le_into, write_u16_le_at, write_u16_be_into, write_u16_be_at, write_u16_native_into, write_u16_native_at, write_i16_le_into, write_i16_le_at, write_i16_be_into, write_i16_be_at, write_i16_native_into, write_i16_native_at, write_u32_le_into, write_u32_le_at, write_u32_be_into, write_u32_be_at, write_u32_native_into, write_u32_native_at, write_i32_le_into, write_i32_le_at, write_i32_be_into, write_i32_be_at, write_i32_native_into, write_i32_native_at, write_u64_le_into, write_u64_le_at, write_u64_be_into, write_u64_be_at, write_u64_native_into, write_u64_native_at, write_i64_le_into, write_i64_le_at, write_i64_be_into, write_i64_be_at, write_i64_native_into, write_i64_native_at
 end
