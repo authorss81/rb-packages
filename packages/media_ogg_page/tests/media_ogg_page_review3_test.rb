@@ -128,13 +128,13 @@ test "CRC and XOR tables are rebuilt deterministically with no poisonable module
         set xor_removed to yes
     end
     expect xor_removed to be yes
-    set sample to 0
-    while sample < 256
-        expect P._mop_xor8(sample, 0) to be sample
-        expect P._mop_xor8(sample, 255) to be 255 - sample
-        expect P._mop_xor8(sample, 17) to be P._mop_xor8(17, sample)
-        set sample to sample + 1
+    set xor8_removed to no
+    try
+        set removed_xor8 to P._mop_xor8(17, 34)
+    catch error of Runtime
+        set xor8_removed to yes
     end
+    expect xor8_removed to be yes
 
     // Repeated CRC work remains stable after materializing large tables.
     expect P.compute_crc32(page) to be expected

@@ -105,7 +105,13 @@ test "CRC table accessors return copies and use the shared byte-split tables"
     set fresh_crc to P._mop_crc_table()
     expect fresh_crc[0] to be 0
     expect fresh_crc[1] to be 79764919
-    expect P._mop_xor8(170, 85) to be 255
+    set xor_removed to no
+    try
+        set removed_xor8 to P._mop_xor8(170, 85)
+    catch error of Runtime
+        set xor_removed to yes
+    end
+    expect xor_removed to be yes
 
     set built_again to P.build_page({body: [1, 2, 3, 4, 5], segments: [5], serial: 42, sequence: 3})
     expect built_again to be page

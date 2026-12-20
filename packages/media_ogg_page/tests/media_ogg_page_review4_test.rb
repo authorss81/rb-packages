@@ -351,38 +351,26 @@ test "reachable CRC table helpers reject forged tables and bad ranges"
     end
 end
 
-test "reachable nibble XOR and checksum splice helpers validate table and page bytes"
+test "stale XOR exports are removed and checksum splice helper validates page bytes"
     import media_ogg_page to P
     set nibble to P._mop_nibble_table()
     expect length(nibble) to be 256
-    expect P._mop_xor8_with_table(nibble, 171, 205) to be P._mop_xor8(171, 205)
-
-    set short_table to []
-    set index to 0
-    while index < 255
-        append("short_table", nibble[index])
-        set index to index + 1
+    set stale_exports_removed to yes
+    try
+        set stale_xor8 to P._mop_xor8(171, 205)
+        set stale_exports_removed to no
+    catch error of Runtime
+        set stale_exports_removed to yes
     end
-    set bad_table to []
-    set index to 0
-    while index < 256
-        if index is 0 then
-            append("bad_table", 16)
-        else
-            append("bad_table", nibble[index])
-        end
-        set index to index + 1
+    expect stale_exports_removed to be yes
+    set stale_with_table_removed to yes
+    try
+        set stale_xor8_table to P._mop_xor8_with_table(nibble, 171, 205)
+        set stale_with_table_removed to no
+    catch error of Runtime
+        set stale_with_table_removed to yes
     end
-    set table_cases to [short_table, bad_table, [1.5]]
-    for each table in table_cases
-        set caught to no
-        try
-            P._mop_xor8_with_table(table, 1, 2)
-        catch error of Runtime
-            set caught to yes
-        end
-        expect caught to be yes
-    end
+    expect stale_with_table_removed to be yes
 
     set page to P.build_page({body: [1], segments: [1]})
     set spliced to P._mop_splice_checksum(page, 0)
