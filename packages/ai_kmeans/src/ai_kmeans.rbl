@@ -29,6 +29,120 @@ module ai_kmeans
     constant AKM_SEED_DEFAULT_KMEANSPP to 42
     constant AKM_SEED_DEFAULT_RANDOM to 987654321
     constant AKM_SEED_MODULUS to 2147483647
+    constant AKM_MAX_VALUE_DEPTH to 64
+    constant AKM_MAX_VALUE_NODES to 524288
+    to _akm_capped_keys(record)
+        // `keys()` is the only runtime entry point for enumerating a record.
+        // Materialize the field names once, reject oversized records before
+        // any per-field value lookup, and never repeat the scan in callers.
+        if not is_record(record) then
+            give back nothing
+        end
+        set akm_ck_names to keys(record)
+        if length(akm_ck_names) > AKM_MAX_OPTION_KEYS then
+            give back nothing
+        end
+        give back akm_ck_names
+    end
+    to _akm_same_value_iter(left, right, budget)
+        // Redblue module variables are shared across recursive calls, so use
+        // an explicit work deque for bounded structural equality.
+        set akm_svi_work to collections.deque([[left, right, 0]])
+        while length(akm_svi_work) > 0
+            set akm_svi_popped to collections.pop_right(akm_svi_work)
+            set akm_svi_work to akm_svi_popped.deque
+            set akm_svi_task to akm_svi_popped.value
+            set akm_svi_left to akm_svi_task[0]
+            set akm_svi_right to akm_svi_task[1]
+            set akm_svi_depth to akm_svi_task[2]
+            if budget.remaining <= 0 then
+                set budget.exceeded to yes
+                give back no
+            end
+            set budget.remaining to budget.remaining - 1
+            if akm_svi_depth > AKM_MAX_VALUE_DEPTH then
+                set budget.exceeded to yes
+                give back no
+            end
+            if is_record(akm_svi_left) or is_record(akm_svi_right) then
+                if not is_record(akm_svi_left) or not is_record(akm_svi_right) then
+                    give back no
+                end
+                set akm_svi_left_keys to _akm_capped_keys(akm_svi_left)
+                set akm_svi_right_keys to _akm_capped_keys(akm_svi_right)
+                if akm_svi_left_keys is nothing or akm_svi_right_keys is nothing then
+                    set budget.exceeded to yes
+                    give back no
+                end
+                if length(akm_svi_left_keys) is not length(akm_svi_right_keys) then
+                    give back no
+                end
+                set akm_svi_count to length(akm_svi_left_keys)
+                set akm_svi_cost to akm_svi_count * akm_svi_count * 4
+                if akm_svi_cost > budget.remaining then
+                    set budget.exceeded to yes
+                    give back no
+                end
+                set budget.remaining to budget.remaining - akm_svi_cost
+                set akm_svi_index to 0
+                while akm_svi_index < akm_svi_count
+                    set akm_svi_key to akm_svi_left_keys[akm_svi_index]
+                    set akm_svi_found to no
+                    set akm_svi_scan to 0
+                    while akm_svi_scan < length(akm_svi_right_keys)
+                        if akm_svi_right_keys[akm_svi_scan] is akm_svi_key then
+                            set akm_svi_found to yes
+                        end
+                        set akm_svi_scan to akm_svi_scan + 1
+                    end
+                    if not akm_svi_found then
+                        give back no
+                    end
+                    set akm_svi_left_value to collections.field(akm_svi_left, akm_svi_key)
+                    set akm_svi_right_value to collections.field(akm_svi_right, akm_svi_key)
+                    set akm_svi_work to collections.push_right(akm_svi_work, [akm_svi_left_value, akm_svi_right_value, akm_svi_depth + 1])
+                    set akm_svi_index to akm_svi_index + 1
+                end
+            else if is_list(akm_svi_left) or is_list(akm_svi_right) then
+                if not is_list(akm_svi_left) or not is_list(akm_svi_right) then
+                    give back no
+                end
+                set akm_svi_left_len to length(akm_svi_left)
+                set akm_svi_right_len to length(akm_svi_right)
+                if akm_svi_left_len is not akm_svi_right_len then
+                    give back no
+                end
+                if akm_svi_left_len > budget.remaining then
+                    set budget.exceeded to yes
+                    give back no
+                end
+                set akm_svi_list_index to 0
+                while akm_svi_list_index < akm_svi_left_len
+                    set akm_svi_work to collections.push_right(akm_svi_work, [akm_svi_left[akm_svi_list_index], akm_svi_right[akm_svi_list_index], akm_svi_depth + 1])
+                    set akm_svi_list_index to akm_svi_list_index + 1
+                end
+            else if is_text(akm_svi_left) or is_text(akm_svi_right) then
+                if not is_text(akm_svi_left) or not is_text(akm_svi_right) then
+                    give back no
+                end
+                set akm_svi_text_len to length(akm_svi_left)
+                if akm_svi_text_len is not length(akm_svi_right) then
+                    give back no
+                end
+                if akm_svi_text_len > budget.remaining then
+                    set budget.exceeded to yes
+                    give back no
+                end
+                set budget.remaining to budget.remaining - akm_svi_text_len
+                if akm_svi_left is not akm_svi_right then
+                    give back no
+                end
+            else if akm_svi_left is not akm_svi_right then
+                give back no
+            end
+        end
+        give back yes
+    end
     to _akm_fail(reason)
         assert(no, "ai_kmeans: " + reason)
         give back nothing
@@ -161,6 +275,34 @@ module ai_kmeans
     end
     to _akm_guard_work(work, label)
         give back _akm_guard_work_limit(work, label, AKM_MAX_WORK)
+    end
+    to _akm_same_value_bounded(left, right, label)
+        set akm_sv_budget to {remaining: AKM_MAX_VALUE_NODES, exceeded: no}
+        set akm_sv_result to _akm_same_value_iter(left, right, akm_sv_budget)
+        set akm_sv_used to AKM_MAX_VALUE_NODES - akm_sv_budget.remaining
+        if akm_sv_used < 0 then
+            set akm_sv_used to 0
+        end
+        _akm_guard_work(akm_sv_used, label)
+        if akm_sv_budget.exceeded then
+            _akm_fail(label + " exceeds the maximum work budget")
+        end
+        give back akm_sv_result
+    end
+    to _akm_limit_precheck(limit, label, minimum)
+        if limit is nothing then
+            give back nothing
+        end
+        if not _akm_is_finite_number(limit) then
+            _akm_fail(label + " exceeds the maximum work budget")
+        end
+        if limit > AKM_MAX_WORK then
+            set limit to AKM_MAX_WORK
+        end
+        if limit < minimum then
+            _akm_fail(label + " exceeds the maximum work budget")
+        end
+        give back limit
     end
     to _akm_vector_validation_cost(dim)
         // _akm_is_vector scans every coordinate before the copy loop.
@@ -296,8 +438,17 @@ module ai_kmeans
         if length(value) > AKM_MAX_CENTROIDS then
             give back no
         end
+        set akm_ivl_cells to 0
         for each akm_ivl_item in value
             if not is_list(akm_ivl_item) then
+                give back no
+            end
+            set akm_ivl_len to length(akm_ivl_item)
+            if akm_ivl_len is 0 or akm_ivl_len > AKM_MAX_VECTOR_LENGTH then
+                give back no
+            end
+            set akm_ivl_cells to akm_ivl_cells + akm_ivl_len
+            if akm_ivl_cells > AKM_MAX_CENTROID_CELLS then
                 give back no
             end
         end
@@ -574,7 +725,8 @@ module ai_kmeans
                 else
                     set akm_o_conflict to no
                     try
-                        set akm_o_conflict to akm_o_candidate is not akm_o_value
+                        set akm_o_equal to _akm_same_value_bounded(akm_o_candidate, akm_o_value, "options alias comparison")
+                        set akm_o_conflict to not akm_o_equal
                     catch error of Runtime failure
                         set akm_o_conflict to yes
                     end
@@ -629,8 +781,8 @@ module ai_kmeans
         if not is_record(value) then
             _akm_fail("options must be a record when provided")
         end
-        set akm_o_keys to keys(value)
-        if length(akm_o_keys) > AKM_MAX_OPTION_KEYS then
+        set akm_o_keys to _akm_capped_keys(value)
+        if akm_o_keys is nothing then
             _akm_fail("options must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys")
         end
         // Bound each key with a prefix probe before any full-length scan.
@@ -825,6 +977,7 @@ module ai_kmeans
         give back akm_if_out
     end
     to _akm_initial_first(points, k, limit)
+        set limit to _akm_limit_precheck(limit, "first initialization", 28)
         set akm_if_points to _akm_points(points)
         set akm_if_k to _akm_k(k, length(akm_if_points), "k")
         _akm_first_budget(akm_if_points, akm_if_k, "first initialization", limit)
@@ -855,6 +1008,7 @@ module ai_kmeans
         give back akm_ifa_out
     end
     to _akm_initial_farthest(points, k, limit)
+        set limit to _akm_limit_precheck(limit, "farthest-first initialization", 27)
         set akm_ifa_points to _akm_points(points)
         set akm_ifa_k to _akm_k(k, length(akm_ifa_points), "k")
         _akm_scan_init_budget(akm_ifa_points, akm_ifa_k, "farthest-first initialization", limit)
@@ -916,6 +1070,7 @@ module ai_kmeans
         give back akm_ik_out
     end
     to _akm_initial_kmeanspp(points, k, limit, seed)
+        set limit to _akm_limit_precheck(limit, "kmeans++ initialization", 27)
         set akm_ik_points to _akm_points(points)
         set akm_ik_k to _akm_k(k, length(akm_ik_points), "k")
         _akm_scan_init_budget(akm_ik_points, akm_ik_k, "kmeans++ initialization", limit)
@@ -962,6 +1117,7 @@ module ai_kmeans
         give back akm_ir_out
     end
     to _akm_initial_random(points, k, limit, seed)
+        set limit to _akm_limit_precheck(limit, "random initialization", 32)
         set akm_ir_points to _akm_points(points)
         set akm_ir_k to _akm_k(k, length(akm_ir_points), "k")
         _akm_random_budget(akm_ir_points, akm_ir_k, "random initialization", limit)
@@ -977,7 +1133,46 @@ module ai_kmeans
         end
         give back _akm_initial_random_core(akm_ir_points, akm_ir_k, akm_ir_seed_value)
     end
+    to _akm_init_mode_name(mode)
+        if not is_text(mode) then
+            _akm_fail("init must be text, a centroid list, or omitted")
+        end
+        set akm_imn_len to 0
+        set akm_imn_ok to yes
+        try
+            set akm_imn_len to length(mode)
+        catch error of Runtime failure
+            set akm_imn_ok to no
+        end
+        if akm_imn_ok is no then
+            _akm_fail("unknown init mode: " + _akm_safe_text(mode))
+        end
+        if akm_imn_len > AKM_MAX_INIT_TEXT_LENGTH then
+            _akm_fail("init mode must not exceed " + to_text(AKM_MAX_INIT_TEXT_LENGTH) + " characters")
+        end
+        set akm_imn_name to ""
+        try
+            set akm_imn_name to lowercase(text.trim(mode))
+        catch error of Runtime failure
+            set akm_imn_name to lowercase(text.trim(_akm_safe_text(mode)))
+        end
+        if akm_imn_name is "first" or akm_imn_name is "sample" then
+            give back akm_imn_name
+        end
+        if akm_imn_name is "kmeans++" or akm_imn_name is "kmeanspp" or akm_imn_name is "k-means++" or akm_imn_name is "k-meanspp" then
+            give back akm_imn_name
+        end
+        if akm_imn_name is "random" then
+            give back akm_imn_name
+        end
+        if akm_imn_name is "farthest" or akm_imn_name is "farthestfirst" or akm_imn_name is "farthest-first" or akm_imn_name is "auto" then
+            give back akm_imn_name
+        end
+        _akm_fail("unknown init mode: " + _akm_safe_text(mode))
+        give back nothing
+    end
     to _akm_initial(points, k, options, limit)
+        set limit to _akm_limit_precheck(limit, "initialization", 24)
         set akm_i_points to _akm_points(points)
         set akm_i_k to _akm_k(k, length(akm_i_points), "k")
         set akm_i_dim to length(akm_i_points[0])
@@ -1018,9 +1213,32 @@ module ai_kmeans
                 end
             end
         end
+        set akm_i_name to "explicit"
+        if is_list(akm_i_mode) then
+            if akm_i_explicit is not nothing then
+                set akm_i_mode_equal to no
+                try
+                    set akm_i_mode_equal to _akm_same_value_bounded(akm_i_explicit, akm_i_mode, "initialization alias comparison")
+                catch error of Runtime failure
+                    set akm_i_mode_equal to no
+                end
+                if not akm_i_mode_equal then
+                    _akm_fail("options 'centroids' and 'init' conflict")
+                end
+            else
+                set akm_i_explicit to akm_i_mode
+            end
+        else if is_text(akm_i_mode) then
+            // Validate the mode type/value even when explicit centroids are
+            // supplied so invalid `init` options fail closed.
+            set akm_i_name to _akm_init_mode_name(akm_i_mode)
+        else if akm_i_explicit is nothing then
+            _akm_fail("init must be text, a centroid list, or omitted")
+        else
+            _akm_fail("init must be text, a centroid list, or omitted")
+        end
         if akm_i_explicit is nothing and is_list(akm_i_mode) then
             set akm_i_explicit to akm_i_mode
-            set akm_i_mode to "explicit"
         end
         if akm_i_explicit is not nothing then
             set akm_i_centroids to _akm_centroids(akm_i_explicit, akm_i_dim, "initial centroids")
@@ -1036,31 +1254,6 @@ module ai_kmeans
                 _akm_guard_work_limit(akm_i_explicit_work, "explicit initialization", limit)
             end
             give back akm_i_centroids
-        end
-        if not is_text(akm_i_mode) then
-            _akm_fail("init must be text, a centroid list, or omitted")
-        end
-        set akm_i_mode_len to 0
-        set akm_i_mode_ok to yes
-        try
-            set akm_i_mode_len to length(akm_i_mode)
-        catch error of Runtime failure
-            set akm_i_mode_ok to no
-        end
-        if akm_i_mode_ok is no then
-            _akm_fail("unknown init mode: " + _akm_safe_text(akm_i_mode))
-        end
-        if akm_i_mode_len > AKM_MAX_INIT_TEXT_LENGTH then
-            _akm_fail("init mode must not exceed " + to_text(AKM_MAX_INIT_TEXT_LENGTH) + " characters")
-        end
-        // Trim surrounding whitespace (including tabs and newlines) from the
-        // bounded mode text before sanitizing, while keeping sanitized text
-        // for error reflection so control characters never leak into errors.
-        set akm_i_name to ""
-        try
-            set akm_i_name to lowercase(text.trim(akm_i_mode))
-        catch error of Runtime failure
-            set akm_i_name to lowercase(text.trim(_akm_safe_text(akm_i_mode)))
         end
         if akm_i_name is "first" or akm_i_name is "sample" then
             _akm_first_budget(akm_i_points, akm_i_k, "first initialization", limit)
@@ -1287,6 +1480,7 @@ module ai_kmeans
         set akm_iv_points to _akm_points(akm_in_points)
         set akm_iv_dim to length(akm_iv_points[0])
         set akm_iv_centroids to _akm_centroids(akm_in_centroids, akm_iv_dim, "centroids")
+        _akm_guard_work(_akm_inertia_total_cost(length(akm_iv_points), length(akm_iv_centroids), akm_iv_dim), "_akm_inertia_value")
         set akm_iv_assignments to _akm_assignments(akm_in_assignments, length(akm_iv_points), length(akm_iv_centroids))
         set akm_in_points to akm_iv_points
         set akm_in_centroids to akm_iv_centroids
@@ -1489,7 +1683,8 @@ module ai_kmeans
                         // field override the canonical `cluster_centers`.
                         set akm_pr_conflict to no
                         try
-                            set akm_pr_conflict to akm_pr_candidate is not akm_pr_selected
+                            set akm_pr_equal to _akm_same_value_bounded(akm_pr_candidate, akm_pr_selected, "predict centroid comparison")
+                            set akm_pr_conflict to not akm_pr_equal
                         catch error of Runtime failure
                             set akm_pr_conflict to yes
                         end

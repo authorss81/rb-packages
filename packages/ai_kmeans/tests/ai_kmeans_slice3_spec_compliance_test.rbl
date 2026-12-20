@@ -124,12 +124,19 @@ test "the initialization alias is accepted for explicit centroids"
     expect model.assignments to be [1, 0]
     expect model.inertia to be 0
 end
-test "explicit centroids take precedence over initialization text and lists"
+test "explicit centroids validate initialization text and reject conflicting lists"
     import ai_kmeans to K
     set text_model to K.kmeans_fit([[0, 0], [10, 0]], 2, {init: "first", centroids: [[10, 0], [0, 0]]})
     expect text_model.assignments to be [1, 0]
-    set list_model to K.kmeans_fit([[0, 0], [10, 0]], 2, {init: [[0, 0], [10, 0]], centroids: [[10, 0], [0, 0]]})
-    expect list_model.assignments to be [1, 0]
+    set equal_model to K.kmeans_fit([[0, 0], [10, 0]], 2, {init: [[10, 0], [0, 0]], centroids: [[10, 0], [0, 0]]})
+    expect equal_model.assignments to be [1, 0]
+    set caught to no
+    try
+        K.kmeans_fit([[0, 0], [10, 0]], 2, {init: [[0, 0], [10, 0]], centroids: [[10, 0], [0, 0]]})
+    catch error of Runtime failure
+        set caught to contains(failure.message, "ai_kmeans: options 'centroids' and 'init' conflict")
+    end
+    expect caught to be yes
 end
 test "every documented first-init alias matches the canonical first mode"
     import ai_kmeans to K

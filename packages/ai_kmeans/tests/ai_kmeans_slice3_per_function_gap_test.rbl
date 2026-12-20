@@ -155,12 +155,24 @@ test "inertia accepts an explicit nothing after assignments and rejects nothing 
     expect points_caught to be yes
 end
 
-test "kmeans_fit explicit centroids ignore an invalid init value"
+test "kmeans_fit explicit centroids reject an invalid init value"
     import ai_kmeans to K
-    set model to K.kmeans_fit([[0, 0], [10, 0]], 2, {centroids: [[0, 0], [10, 0]], init: {bad: yes}, tolerance: 0})
-    expect model.centroids to be [[0, 0], [10, 0]]
-    expect model.assignments to be [0, 1]
-    expect model.converged to be yes
+    set record_caught to no
+    try
+        K.kmeans_fit([[0, 0], [10, 0]], 2, {centroids: [[0, 0], [10, 0]], init: {bad: yes}, tolerance: 0})
+    catch error of Runtime failure
+        set record_caught to contains(failure.message, "ai_kmeans: init must be text, a centroid list, or omitted")
+    end
+    expect record_caught to be yes
+    set unknown_caught to no
+    try
+        K.kmeans_fit([[0, 0], [10, 0]], 2, {centroids: [[0, 0], [10, 0]], init: "not-a-mode"})
+    catch error of Runtime failure
+        set unknown_caught to contains(failure.message, "ai_kmeans: unknown init mode: not-a-mode")
+    end
+    expect unknown_caught to be yes
+    set valid to K.kmeans_fit([[0, 0], [10, 0]], 2, {centroids: [[0, 0], [10, 0]], init: "first", tolerance: 0})
+    expect valid.centroids to be [[0, 0], [10, 0]]
 end
 
 test "kmeans_fit rejects nothing explicit-centroid option values"

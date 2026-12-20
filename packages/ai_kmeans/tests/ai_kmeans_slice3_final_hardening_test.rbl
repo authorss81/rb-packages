@@ -104,9 +104,16 @@ test "predict rejects malformed points for every model alias"
     expect alias_caught to be yes
     expect underscored_caught to be yes
 end
-test "explicit centroids take precedence over an unknown init name"
+test "explicit centroids reject an unknown init name"
     import ai_kmeans to K
-    set model to K.kmeans_fit([[0, 0], [10, 0]], 2, {init: "not-a-mode", centroids: [[0, 0], [10, 0]]})
+    set caught to no
+    try
+        K.kmeans_fit([[0, 0], [10, 0]], 2, {init: "not-a-mode", centroids: [[0, 0], [10, 0]]})
+    catch error of Runtime failure
+        set caught to contains(failure.message, "ai_kmeans: unknown init mode: not-a-mode")
+    end
+    expect caught to be yes
+    set model to K.kmeans_fit([[0, 0], [10, 0]], 2, {init: "first", centroids: [[0, 0], [10, 0]]})
     expect model.assignments to be [0, 1]
     expect model.inertia to be 0
     expect model.converged to be yes

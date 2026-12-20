@@ -69,8 +69,15 @@ test "kmeans_fit rejects explicit nothing init aliases even with explicit centro
     expect second_caught to be yes
     expect contains(first_message, "ai_kmeans: init must be text, a centroid list, or omitted") to be yes
     expect contains(second_message, "ai_kmeans: init must be text, a centroid list, or omitted") to be yes
-    set valid to K.kmeans_fit(points, 2, {centroids: [[0], [10]], init: "ignored"})
+    set valid to K.kmeans_fit(points, 2, {centroids: [[0], [10]], init: "first"})
     expect valid.centroids to be [[0], [10]]
+    set invalid_mode_caught to no
+    try
+        K.kmeans_fit(points, 2, {centroids: [[0], [10]], init: "ignored"})
+    catch error of Runtime failure
+        set invalid_mode_caught to contains(failure.message, "ai_kmeans: unknown init mode: ignored")
+    end
+    expect invalid_mode_caught to be yes
 end
 
 test "predict rejects an empty later centroid alias instead of preferring centroids"
