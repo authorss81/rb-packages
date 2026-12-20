@@ -5,11 +5,13 @@
 // braced form, and the RFC 8141 urn:uuid form. uuid_format accepts either
 // text or a byte list and always returns lowercase canonical text, while
 // uuid_hex and the format helper functions expose compact, uppercase, braced,
-// and URN renderings. The accepted wrapper dialect is lenient for input:
-// "urn:uuid:{...}" and compact values are accepted and normalized to
-// canonical output; callers crossing trust boundaries must emit uuid_format,
-// uuid_hex, uuid_format_braced, or uuid_format_urn output (not raw input) for
-// conformant downstream parsers such as strict RFC 8141 URN consumers. uuid_version reads the 4-bit version field,
+// and URN renderings. The default parser is a lenient input dialect for
+// interoperability: "urn:uuid:{...}" and compact values are accepted and
+// normalized to canonical output. Callers crossing a trust boundary must use
+// uuid_parse_strict / uuid_parse_bytes_strict / uuid_normalize_strict, which
+// accept only exact canonical 8-4-4-4-12 text or that same text behind one
+// "urn:uuid:" prefix and reject braces, compact text, duplicate prefixes, and
+// all outer whitespace. uuid_version reads the 4-bit version field,
 // uuid_variant classifies byte 8, uuid_is_nil / uuid_is_max distinguish the
 // RFC 9562 special UUIDs, uuid_is_valid reports whether a value is any accepted
 // text form or a valid sixteen-byte list, and uuid_equal compares two values
@@ -18,7 +20,23 @@
 // API also accept sixteen-byte lists; use uuid_parse_bytes (or uuid_normalize
 // for canonical text) when a strict list-aware path is needed. uuid_is_canonical
 // accepts only exact lowercase 8-4-4-4-12 text with no trimming or wrappers.
-// uuid_equal_bytes compares two already-parsed byte lists in constant time.
+// uuid_parse_strict / uuid_parse_bytes_strict / uuid_normalize_strict /
+// uuid_is_valid_strict are the strict RFC surface: they reject the lenient
+// hybrid wrappers, control whitespace, and decimal byte elements.
+// uuid_parse_canonical is the strict, trust-boundary default for validation and
+// normalization (strict parse in, canonical text out), and uuid_equal_strict
+// strict-parses both operands before the constant-time comparison. The lenient
+// uuid_parse / uuid_format / uuid_is_valid / uuid_equal family is a legacy
+// interoperability dialect and must not be used across a trust boundary.
+// The strict text scanner bounds raw length before case folding, requires
+// printable ASCII only, and rejects any input whose lowercase mapping changes
+// the character count (so overlong Unicode lookalikes cannot smuggle bytes
+// into the hex scanner).
+// uuid_constant_time_equal compares two already-parsed canonical byte lists
+// (sixteen plain whole numbers in 0..255) with a fixed iteration count and
+// branchless difference accumulation, and rejects text, decimals, and other
+// shapes with `no` instead of parsing them.
+// uuid_equal_bytes compares two values after lenient normalization.
 // Only ASCII text is accepted, and parsing is strict-first:
 // raw text is capped at DUP_MAX_RAW_TEXT characters before any trimming, and
 // every raw byte must be printable ASCII or one of the six ASCII whitespace
@@ -38,13 +56,15 @@
 // Because uuid_parse is text-only while uuid_is_valid also accepts lists,
 // callers validating mixed input must not infer parseability from
 // uuid_is_valid. uuid_equal is a convenience comparison and must not be used to
-// distinguish "malformed" from "not equal". uuid_equal_bytes and uuid_equal
-// compare all sixteen bytes in a fixed iteration count with branchless
-// difference accumulation once both operands are valid byte lists; malformed
-// inputs still return early as `no`, so secret/token comparison must parse
-// first and handle parse failure as a hard rejection. Decimal byte elements are
-// bounded to the 0..255 finite range and checked for whole values before
-// decimal text/number conversion.
+// distinguish "malformed" from "not equal". uuid_equal_bytes normalizes both
+// operands (so text, decimals, and lists are accepted) and then compares all
+// sixteen bytes in a fixed iteration count; malformed inputs still return early
+// as `no`. For secret/token comparison, parse both operands with the strict
+// path first and then call uuid_constant_time_equal on the resulting canonical
+// byte lists, which never parses inside the comparison. Decimal byte elements
+// are bounded to the 0..255 finite range and checked for exact integrality with
+// numeric arithmetic; decimal text is never materialized, so adversarial scale
+// or precision cannot force unbounded allocation.
 //
 // The layout follows RFC 9562 (which obsoletes RFC 4122) and the parsing
 // behaviour is informed by Python's uuid module, Go's google/uuid package,
@@ -53,6 +73,7 @@
 module data_uuid_parse
     constant DUP_HEX to "0123456789abcdef"
     constant DUP_MAX_RAW_TEXT to 64
+    constant DUP_MAX_STRICT_TEXT to 45
     set _dup_dec_zero to decimal.from_text("0")
     set _dup_dec_max to decimal.from_text("255")
 
@@ -67,6 +88,10 @@ module data_uuid_parse
     end
 
     to _dup_decimal_byte_number(value)
+        // Bound the value numerically before any conversion. decimal.to_text is
+        // never called: adversarial decimals can carry a scale/precision that
+        // would force a large text allocation, so integrality is decided with
+        // bounded numeric arithmetic instead.
         set dup_dbn_bounded to no
         try
             if value is value then
@@ -84,22 +109,27 @@ module data_uuid_parse
         if dup_dbn_bounded is no then
             give back nothing
         end
-        set dup_dbn_text to nothing
-        try
-            set dup_dbn_text to decimal.to_text(value)
-        catch dup_dbn_text_problem
-            give back nothing
-        end
-        if dup_dbn_text is nothing then
-            give back nothing
-        end
-        if text.index_of(dup_dbn_text, ".") is not nothing then
-            give back nothing
-        end
         set dup_dbn_number to nothing
         try
             set dup_dbn_number to decimal.to_number(value)
         catch dup_dbn_number_problem
+            give back nothing
+        end
+        if not is_number(dup_dbn_number) then
+            give back nothing
+        end
+        // Exact round-trip: a decimal that cannot be represented as a number
+        // without losing value (fractional or over-precise) is rejected. This
+        // replaces the former "." / "e" text scan without materializing text.
+        set dup_dbn_exact to no
+        try
+            if decimal.from_number(dup_dbn_number) is value then
+                set dup_dbn_exact to yes
+            end
+        catch dup_dbn_exact_problem
+            set dup_dbn_exact to no
+        end
+        if dup_dbn_exact is no then
             give back nothing
         end
         give back dup_dbn_number
@@ -280,6 +310,167 @@ module data_uuid_parse
         give back dup_hex
     end
 
+    to _dup_is_strict_ascii_text(value)
+        // Strict text gate: every character must be printable ASCII
+        // (0x21..0x7E). No whitespace at all, no controls, no DEL, no BOM,
+        // no zero-width characters, no NBSP, and no lookalike digits. The byte
+        // length must equal the character length so multi-byte encodings are
+        // rejected before any case folding can run.
+        if not is_text(value) then
+            give back no
+        end
+        set dup_isat_bytes to nothing
+        try
+            set dup_isat_bytes to bytes.from_text(value)
+        catch dup_isat_problem
+            give back no
+        end
+        if length(dup_isat_bytes) is not length(value) then
+            give back no
+        end
+        for each dup_isat_byte in dup_isat_bytes
+            if dup_isat_byte < 33 then
+                give back no
+            end
+            if dup_isat_byte > 126 then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _dup_strict_hex_text(value)
+        // Strict RFC text only: exact 36-character canonical 8-4-4-4-12 text or
+        // the same text behind a single "urn:uuid:" prefix. No trimming, no
+        // braces, no compact form, no duplicate prefixes, no control bytes.
+        // Length is bounded before case folding, the raw text must be printable
+        // ASCII, and lowercase must not change the character count: Unicode
+        // characters that expand under case mapping (for example U+0130) can
+        // therefore never reach the hex scanner.
+        if not is_text(value) then
+            give back nothing
+        end
+        set dup_sht_raw_length to length(value)
+        if dup_sht_raw_length is not 36 and dup_sht_raw_length is not DUP_MAX_STRICT_TEXT then
+            give back nothing
+        end
+        if _dup_is_strict_ascii_text(value) is no then
+            give back nothing
+        end
+        set dup_sht_lower to nothing
+        try
+            set dup_sht_lower to lowercase(value)
+        catch dup_sht_problem
+            give back nothing
+        end
+        if length(dup_sht_lower) is not dup_sht_raw_length then
+            give back nothing
+        end
+        set dup_sht_body to dup_sht_lower
+        if length(dup_sht_body) is DUP_MAX_STRICT_TEXT then
+            if text.slice(dup_sht_body, 0, 9) is not "urn:uuid:" then
+                give back nothing
+            end
+            set dup_sht_body to text.slice(dup_sht_body, 9, 36)
+        end
+        if length(dup_sht_body) is not 36 then
+            give back nothing
+        end
+        set dup_sht_hex to ""
+        set dup_sht_index to 0
+        while dup_sht_index < 36
+            if dup_sht_index is 8 or dup_sht_index is 13 or dup_sht_index is 18 or dup_sht_index is 23 then
+                if text.slice(dup_sht_body, dup_sht_index, 1) is not "-" then
+                    give back nothing
+                end
+            else
+                if _dup_hex_value(text.slice(dup_sht_body, dup_sht_index, 1)) is nothing then
+                    give back nothing
+                end
+                set dup_sht_hex to dup_sht_hex + text.slice(dup_sht_body, dup_sht_index, 1)
+            end
+            set dup_sht_index to dup_sht_index + 1
+        end
+        give back dup_sht_hex
+    end
+
+    to _dup_parse_text_strict(value)
+        set dup_pts_hex to _dup_strict_hex_text(value)
+        if dup_pts_hex is nothing then
+            give back nothing
+        end
+        give back _dup_bytes_from_hex(dup_pts_hex)
+    end
+
+    to _dup_strict_byte_number(value)
+        if type_of(value) is not "number" then
+            give back nothing
+        end
+        if not is_number(value) then
+            give back nothing
+        end
+        set dup_sbn_whole to nothing
+        try
+            if value is value then
+                if value is math.floor(value) then
+                    set dup_sbn_whole to value
+                end
+            end
+        catch dup_sbn_problem
+            give back nothing
+        end
+        if dup_sbn_whole is nothing then
+            give back nothing
+        end
+        if dup_sbn_whole < 0 then
+            give back nothing
+        end
+        if dup_sbn_whole > 255 then
+            give back nothing
+        end
+        give back dup_sbn_whole
+    end
+
+    to _dup_strict_bytes(value)
+        // Strict list-aware path: strict text or a list of exactly sixteen plain
+        // whole numbers in 0..255. Decimal elements are not canonical bytes and
+        // are rejected here even though the lenient path normalizes them.
+        if is_text(value) then
+            give back _dup_parse_text_strict(value)
+        end
+        if not is_list(value) then
+            give back nothing
+        end
+        if length(value) is not 16 then
+            give back nothing
+        end
+        set dup_sb_normalized to []
+        for each dup_sb_item in value
+            set dup_sb_byte to _dup_strict_byte_number(dup_sb_item)
+            if dup_sb_byte is nothing then
+                give back nothing
+            end
+            set dup_sb_normalized to push(dup_sb_normalized, dup_sb_byte)
+        end
+        give back dup_sb_normalized
+    end
+
+    to _dup_is_canonical_byte_list(value)
+        if not is_list(value) then
+            give back no
+        end
+        if length(value) is not 16 then
+            give back no
+        end
+        set dup_icbl_ok to yes
+        for each dup_icbl_item in value
+            if _dup_strict_byte_number(dup_icbl_item) is nothing then
+                set dup_icbl_ok to no
+            end
+        end
+        give back dup_icbl_ok
+    end
+
     to _dup_bytes_from_hex(hex_text)
         set dup_bytes to []
         set dup_index to 0
@@ -352,6 +543,37 @@ module data_uuid_parse
 
     to uuid_parse_bytes(value)
         give back _dup_normalize_bytes(value)
+    end
+
+    to uuid_parse_strict(value)
+        // Strict RFC text parse: canonical 8-4-4-4-12 or urn:uuid: plus the same
+        // text. Hybrid lenient forms and any outer whitespace are rejected.
+        give back _dup_parse_text_strict(value)
+    end
+
+    to uuid_parse_bytes_strict(value)
+        give back _dup_strict_bytes(value)
+    end
+
+    to uuid_normalize_strict(value)
+        set dup_ns_bytes to _dup_strict_bytes(value)
+        if dup_ns_bytes is nothing then
+            give back nothing
+        end
+        give back _dup_canonical_from_bytes(dup_ns_bytes)
+    end
+
+    to uuid_parse_canonical(value)
+        // Trust-boundary convenience entry point: strict parse in, canonical
+        // lowercase text out (or nothing). This is the recommended default for
+        // validation and normalization paths; the lenient hybrid dialect stays
+        // available only through the explicitly named uuid_parse / uuid_format
+        // family for legacy interoperability.
+        set dup_pc_bytes to _dup_strict_bytes(value)
+        if dup_pc_bytes is nothing then
+            give back nothing
+        end
+        give back _dup_canonical_from_bytes(dup_pc_bytes)
     end
 
     to uuid_normalize(value)
@@ -463,6 +685,62 @@ module data_uuid_parse
         give back yes
     end
 
+    to uuid_is_valid_strict(value)
+        if _dup_strict_bytes(value) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to uuid_constant_time_equal(left, right)
+        // Strict constant-time primitive: both operands must already be canonical
+        // sixteen-element whole-number byte lists. Text, decimals, nested lists,
+        // and malformed shapes are rejected with `no` instead of being parsed, so
+        // content-dependent parsing never runs inside the comparison.
+        // Contract note: validation of both operands (fixed shape checks) always
+        // completes before the sixteen-iteration comparison loop starts; the
+        // early `no` returns happen before any timing-sensitive accumulation and
+        // are safe for the intended already-canonical-operand use. This is not a
+        // general constant-time comparator for arbitrary attacker-shaped input;
+        // parse with uuid_parse_strict / uuid_parse_bytes_strict first, or use
+        // uuid_equal_strict, which validates both sides before comparing.
+        set dup_cte_left_ok to _dup_is_canonical_byte_list(left)
+        set dup_cte_right_ok to _dup_is_canonical_byte_list(right)
+        if dup_cte_left_ok is no then
+            give back no
+        end
+        if dup_cte_right_ok is no then
+            give back no
+        end
+        set dup_cte_diff to 0
+        set dup_cte_index to 0
+        while dup_cte_index < 16
+            set dup_cte_delta to left[dup_cte_index] - right[dup_cte_index]
+            set dup_cte_diff to dup_cte_diff + dup_cte_delta * dup_cte_delta
+            set dup_cte_index to dup_cte_index + 1
+        end
+        if dup_cte_diff is 0 then
+            give back yes
+        end
+        give back no
+    end
+
+    to uuid_equal_strict(left, right)
+        // Trust-boundary equality: both operands go through the strict parser
+        // (canonical text, one urn:uuid: prefix, or a plain sixteen-byte list)
+        // before the constant-time comparison. Lenient wrappers, whitespace,
+        // and decimal byte elements are rejected with `no`, never normalized.
+        set dup_es_left to _dup_strict_bytes(left)
+        if dup_es_left is nothing then
+            give back no
+        end
+        set dup_es_right to _dup_strict_bytes(right)
+        if dup_es_right is nothing then
+            give back no
+        end
+        give back uuid_constant_time_equal(dup_es_left, dup_es_right)
+    end
+
     to uuid_equal_bytes(left, right)
         set dup_eqb_left to _dup_normalize_bytes(left)
         set dup_eqb_right to _dup_normalize_bytes(right)
@@ -519,4 +797,7 @@ module data_uuid_parse
     export uuid_hex, uuid_format_upper, uuid_format_compact, uuid_format_braced, uuid_format_urn
     export uuid_variant, uuid_is_valid, uuid_equal, uuid_is_max
     export uuid_parse_bytes, uuid_normalize, uuid_is_canonical, uuid_equal_bytes
+    export uuid_parse_strict, uuid_parse_bytes_strict, uuid_normalize_strict
+    export uuid_is_valid_strict, uuid_constant_time_equal
+    export uuid_parse_canonical, uuid_equal_strict
 end

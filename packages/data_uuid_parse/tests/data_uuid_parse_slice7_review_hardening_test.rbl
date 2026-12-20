@@ -112,22 +112,43 @@ test "slice7 non-finite and overflow-like numeric elements are rejected across A
         expect U.uuid_equal("00000000-0000-0000-0000-000000000000", s7_list) to be no
     end
 
-    set s7_nonfinite_candidates to []
+    // Deterministic non-finite guard: this runtime rejects non-finite
+    // construction instead of producing NaN/Infinity, so each attempt must
+    // raise rather than silently yielding a value that later reaches a parser.
+    set s7_built to no
     try
         set s7_nan_candidate to math.sqrt(0 - 1)
-        if s7_nan_candidate is not s7_nan_candidate then
-            set s7_nonfinite_candidates to push(s7_nonfinite_candidates, s7_nan_candidate)
-        end
-    catch error
+        set s7_built to yes
+    catch s7_nan_problem
+        set s7_built to no
     end
+    expect s7_built to be no
+    set s7_built to no
     try
         set s7_inf_candidate to 1.0e308 * 10.0
-        if s7_inf_candidate - s7_inf_candidate is not 0 then
-            set s7_nonfinite_candidates to push(s7_nonfinite_candidates, s7_inf_candidate)
-        end
-    catch error
+        set s7_built to yes
+    catch s7_inf_problem
+        set s7_built to no
     end
-    for each s7_nonfinite in s7_nonfinite_candidates
+    expect s7_built to be no
+    set s7_built to no
+    try
+        set s7_inf_candidate to math.exp(1000.0)
+        set s7_built to yes
+    catch s7_exp_problem
+        set s7_built to no
+    end
+    expect s7_built to be no
+    set s7_built to no
+    try
+        set s7_nan_candidate to 0.0 / 0.0
+        set s7_built to yes
+    catch s7_zero_div_problem
+        set s7_built to no
+    end
+    expect s7_built to be no
+    // The extreme finite doubles that remain constructible are still rejected.
+    for each s7_nonfinite in [1.0e308, 0 - 1.0e308, 5.0e-324]
         set s7_list to s7_list_at(16, 15, s7_nonfinite)
         expect U.uuid_format(s7_list) to be nothing
         expect U.uuid_hex(s7_list) to be nothing

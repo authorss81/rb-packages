@@ -1,7 +1,7 @@
 {
   "name": "data_uuid_parse",
   "version": "0.1.0",
-  "description": "Pure Redblue UUID parsing, formatting, normalization, canonical validation, constant-time byte comparison, variant and version detection, and nil/max checks per RFC 9562.",
+  "description": "Pure Redblue UUID parsing, formatting, normalization, strict RFC validation, canonical constant-time byte comparison, variant and version detection, and nil/max checks per RFC 9562.",
   "author": "authorss81",
   "license": "MIT",
   "main": "src/data_uuid_parse.rb",
