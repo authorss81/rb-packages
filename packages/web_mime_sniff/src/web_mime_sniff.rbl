@@ -633,6 +633,14 @@ module web_mime_sniff
 
     to strip_query_and_fragment(value)
         set wms_v to value
+        // Keep the Windows extended-length device prefix "\\?\" intact: its
+        // question mark is a namespace marker, not a URL query delimiter.
+        // A genuine "?" / "#" later in the path is still stripped.
+        set wms_device_prefix to ""
+        if starts_with(wms_v, "\\\\?\\") then
+            set wms_device_prefix to "\\\\?\\"
+            set wms_v to text.slice(wms_v, 3, length(wms_v) - 3)
+        end
         set wms_question to text.index_of(wms_v, "?")
         set wms_hash to text.index_of(wms_v, "#")
         set wms_cut to nothing
@@ -649,7 +657,26 @@ module web_mime_sniff
         if wms_cut is not nothing then
             set wms_v to text.slice(wms_v, 0, wms_cut)
         end
-        give back wms_v
+        give back wms_device_prefix + wms_v
+    end
+
+    to port_is_valid(value)
+        if value is "" then
+            give back no
+        end
+        // The longest valid decimal port (65535) is five digits.
+        if length(value) is greater than 5 then
+            give back no
+        end
+        set wms_digits to "0123456789"
+        set wms_index to 0
+        while wms_index < length(value)
+            if text.index_of(wms_digits, text.slice(value, wms_index, 1)) is nothing then
+                give back no
+            end
+            set wms_index to wms_index + 1
+        end
+        give back yes
     end
 
     to url_authority_is_valid(authority, scheme)
@@ -666,9 +693,26 @@ module web_mime_sniff
         if text.index_of(authority, " ") is not nothing then
             give back no
         end
+        // Raw controls and non-ASCII bytes never belong in an authority:
+        // hosts must be ASCII (IDNA/punycode) and anything else is
+        // percent-encoded. This also blocks NBSP and other Unicode spaces
+        // that trim() would otherwise leave inside the host.
+        set wms_authority_bytes to bytes.from_text(authority)
+        for each wms_byte in wms_authority_bytes
+            if wms_byte is less than 33 then
+                give back no
+            end
+            if wms_byte is greater than 126 then
+                give back no
+            end
+        end
         set wms_at to text.last_index_of(authority, "@")
         set wms_hostport to authority
         if wms_at is not nothing then
+            // Empty userinfo ("@host") or a dangling "@" ("user@") is invalid.
+            if wms_at is 0 then
+                give back no
+            end
             if wms_at is length(authority) - 1 then
                 give back no
             end
@@ -677,15 +721,52 @@ module web_mime_sniff
         if wms_hostport is "" then
             give back no
         end
-        set wms_open to text.index_of(wms_hostport, "[")
-        set wms_close to text.index_of(wms_hostport, "]")
-        if wms_open is not nothing or wms_close is not nothing then
-            if wms_open is not 0 or wms_close is nothing then
+        if starts_with(wms_hostport, "[") then
+            // Bracketed IPv6 literal, optionally followed by ":port".
+            set wms_close to text.index_of(wms_hostport, "]")
+            if wms_close is nothing then
                 give back no
             end
             if wms_close is 1 then
                 give back no
             end
+            set wms_inner to text.slice(wms_hostport, 1, wms_close - 1)
+            if text.index_of(wms_inner, "[") is not nothing then
+                give back no
+            end
+            if text.index_of(wms_inner, "]") is not nothing then
+                give back no
+            end
+            set wms_tail_start to wms_close + 1
+            set wms_tail to text.slice(wms_hostport, wms_tail_start, length(wms_hostport) - wms_tail_start)
+            if wms_tail is "" then
+                give back yes
+            end
+            if not starts_with(wms_tail, ":") then
+                give back no
+            end
+            if not port_is_valid(text.slice(wms_tail, 1, length(wms_tail) - 1)) then
+                give back no
+            end
+            give back yes
+        end
+        // Unbracketed brackets are always malformed in an authority.
+        if text.index_of(wms_hostport, "[") is not nothing then
+            give back no
+        end
+        if text.index_of(wms_hostport, "]") is not nothing then
+            give back no
+        end
+        set wms_colon to text.index_of(wms_hostport, ":")
+        if wms_colon is nothing then
+            give back yes
+        end
+        set wms_host to text.slice(wms_hostport, 0, wms_colon)
+        if wms_host is "" then
+            give back no
+        end
+        if not port_is_valid(text.slice(wms_hostport, wms_colon + 1, length(wms_hostport) - wms_colon - 1)) then
+            give back no
         end
         give back yes
     end

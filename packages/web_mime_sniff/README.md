@@ -100,12 +100,13 @@ is_registered_mime("text/whatever")           // no
 ### `is_safe_to_inline(value)`
 
 Returns `yes` only for a registry-validated media type on a small allowlist of
-inert inline payloads (plain text, CSV, JSON, PDF, non-SVG raster images, common
-audio/video, and web fonts). Textual formats that can execute or embed active
-content (`text/html`, `application/xhtml+xml`, `image/svg+xml`, XML, JavaScript,
-PHP, and unregistered structured suffixes) return `no`. `is_text_mime` remains
-the textual-family classifier; use `is_safe_to_inline` for a Content-Disposition
-inline decision.
+inert inline payloads (plain text, CSV, JSON, selected raster images, common
+audio/video, and web fonts). Textual or active content that can execute scripts
+or embed active content (`text/html`, `application/xhtml+xml`, `image/svg+xml`,
+XML, JavaScript, PHP, PDF), exotic registered raster formats (TIFF, HEIC,
+JPEG XL, PSD), and unregistered structured suffixes return `no`. `is_text_mime`
+remains the textual-family classifier; use `is_safe_to_inline` for a
+`Content-Disposition` inline decision.
 
 ```redblue
 is_safe_to_inline("text/plain")      // yes
@@ -162,7 +163,13 @@ is_safe_to_inline("image/svg+xml")   // no
   `application/pdf`), while `file;v=1.txt` remains extensionless.
 - URL authorities, userinfo, ports, IPv6 hosts, protocol-relative URLs,
   extensionless paths, and trailing separators are handled without treating the
-  authority as a filename.
+  authority as a filename. Authorities must be ASCII (raw controls, spaces,
+  NBSP, and non-ASCII bytes are rejected; IDNA hosts must be punycode or
+  percent-encoded), userinfo cannot be empty, ports must be 1-5 decimal digits,
+  and bracketed IPv6 literals must close cleanly with no trailing junk.
+- Windows extended-length device paths keep their `\\?\` prefix instead of
+  being truncated at the question mark, so `\\?\C:\dir\file.txt` and UNC
+  variants still resolve. A real query or fragment after the path is stripped.
 - Unicode filenames keep ASCII extension semantics; case folding is ASCII-only,
   so fullwidth or homoglyph suffixes such as `file.ＨＴＭＬ` intentionally resolve
   to `nothing` rather than being normalized to `html`. Percent-encoded dots,
@@ -228,6 +235,9 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_trim_injection_test.
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_final_hardening_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_requeued_edge_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice4_review_hardening_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice5_review_fixes_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_authority_hardening_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_type_safety_test.rbl
 ```
 
 All suites use the canonical `.rbl` extension with no `.rb` mirror. Slice 3
@@ -238,5 +248,7 @@ scheme/matrix-parameter boundaries, malformed authority markers, and spaced
 matrix parameters. Slice 4 pins review findings: trailing semicolon suffix
 stripping, the 4 KiB cap, registry validation and safe-inline separation,
 scheme allowlisting, percent-encoded scheme rejection, bidi/format controls, and
-ambiguous-extension documentation. See `docs/ledger/web_mime_sniff.md` for the
-hardening notes.
+ambiguous-extension documentation. Slice 3 follow-up suites pin authority
+host/userinfo/IPv6/port validation, Windows `\\?\` device prefixes, non-text
+input rejection in every helper, quoted URL parameters, and exact UTF-8 byte
+cap boundaries. See `docs/ledger/web_mime_sniff.md` for the hardening notes.
