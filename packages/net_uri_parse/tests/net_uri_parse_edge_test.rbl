@@ -255,10 +255,10 @@ test "net_uri_parse edge: IPv6 IPvFuture and rejects zones"
     import net_uri_parse as U
     expect U.parse_uri("http://[::]/").host to be "[::]"
     expect U.parse_uri("http://[1:2:3:4:5:6:7:8]/").host to be "[1:2:3:4:5:6:7:8]"
-    expect U.parse_uri("http://[1:2:3:4:5:6:7::]/").host to be "[1:2:3:4:5:6:7::]"
-    expect U.parse_uri("http://[::1:2:3:4:5:6:7]/").host to be "[::1:2:3:4:5:6:7]"
+    expect U.parse_uri("http://[1:2:3:4:5:6:7::]/").host to be "[1:2:3:4:5:6:7:0]"
+    expect U.parse_uri("http://[::1:2:3:4:5:6:7]/").host to be "[0:1:2:3:4:5:6:7]"
     expect U.parse_uri("http://[::ffff:192.168.1.1]/").host to be "[::ffff:192.168.1.1]"
-    expect U.parse_uri("http://[1:2:3:4:5:6:192.0.2.1]/").host to be "[1:2:3:4:5:6:192.0.2.1]"
+    expect U.parse_uri("http://[1:2:3:4:5:6:192.0.2.1]/").host to be "[1:2:3:4:5:6:c000:201]"
     expect U.parse_uri("http://[fe80::1]/").host to be "[fe80::1]"
     expect U.parse_uri("http://[v1.!$&'()*+,;=:]/").host to be "[v1.!$&'()*+,;=:]"
     expect U.parse_uri("http://[VF.Foo:Bar]/").host to be "[vf.foo:bar]"
@@ -330,8 +330,15 @@ test "net_uri_parse edge: normalize canonicalizes and stays idempotent"
     expect U.normalize_uri("wss://example.com:443/x") to be "wss://example.com/x"
     expect U.normalize_uri("git://example.com:9418/x") to be "git://example.com:9418/x"
     expect U.normalize_uri("http://example.com:0/x") to be "http://example.com:0/x"
-    expect U.normalize_uri("urn:/a/..//x") to be "urn:/.//x"
-    expect U.normalize_uri("a/../../..//evil") to be "../..//evil"
+    for each bad_guard in ["urn:/a/..//x", "a/../../..//evil"]
+        set guard_caught to no
+        try
+            U.normalize_uri(bad_guard)
+        catch error of Runtime
+            set guard_caught to yes
+        end
+        expect guard_caught to be yes
+    end
 
     set cases to [
         "HTTP://Ex%41mple.COM:80/a/./b/../c?q=%7e#%2f",
@@ -340,8 +347,6 @@ test "net_uri_parse edge: normalize canonicalizes and stays idempotent"
         "wss://example.com:443/x",
         "git://example.com:9418/x",
         "http://example.com:0/x",
-        "urn:/a/..//x",
-        "a/../../..//evil",
         "http://[FE80::1]:80/x",
         "file:///tmp/a%20b",
         "mailto:User@Example.COM?subject=%7e"
@@ -402,9 +407,20 @@ test "net_uri_parse edge: join handles spec matrix and authority guards"
     expect U.join_uri("", "a/../b") to be "b"
     expect U.join_uri("urn:a", "//evil") to be "urn://evil"
     expect U.parse_uri(U.join_uri("urn:a", "//evil")).host to be "evil"
-    expect U.join_uri("urn:a", "/..//evil") to be "urn:/.//evil"
-    expect U.parse_uri(U.join_uri("urn:a", "/..//evil")).host is nothing to be yes
-    expect U.join_uri("http://a/b", "/.//evil") to be "http://a//evil"
+    set join_guard_caught to no
+    try
+        U.join_uri("urn:a", "/..//evil")
+    catch error of Runtime
+        set join_guard_caught to yes
+    end
+    expect join_guard_caught to be yes
+    set join_guard_caught to no
+    try
+        U.join_uri("http://a/b", "/.//evil")
+    catch error of Runtime
+        set join_guard_caught to yes
+    end
+    expect join_guard_caught to be yes
     expect U.join_uri("http://a/b?q", "//g?x#f") to be "http://g?x#f"
     expect U.join_uri("http://a/b?q", "?") to be "http://a/b?"
     expect U.join_uri("http://a/b?q", "#") to be "http://a/b?q#"
@@ -444,7 +460,6 @@ test "net_uri_parse edge: format_uri round trips parsed edge references"
         "?#",
         "/?",
         "/#",
-        "urn:/.//evil",
         "mailto:User@Example.COM?subject=hi#top",
         "../a/./b/../c"
     ]
@@ -455,7 +470,13 @@ test "net_uri_parse edge: format_uri round trips parsed edge references"
         expect reparsed.href to be parsed.href
     end
     set rec to {scheme: "urn", authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "//evil", query: nothing, fragment: nothing}
-    expect U.format_uri(rec) to be "urn:/.//evil"
+    set rec_caught to no
+    try
+        U.format_uri(rec)
+    catch error of Runtime
+        set rec_caught to yes
+    end
+    expect rec_caught to be yes
     set bads to ["https://example.com", 42, yes, no, []]
     for each bad in bads
         set caught to no

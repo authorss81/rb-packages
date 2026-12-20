@@ -1935,25 +1935,20 @@ test "net_uri_parse: enforce DNS host and label length limits"
     expect format_caught to be yes
 end
 
-test "net_uri_parse: normalize keeps authority-less paths starting with double slashes unambiguous"
+test "net_uri_parse: normalize rejects authority-less paths that normalize to double slashes"
     import net_uri_parse as U
-    expect U.normalize_uri("/.//evil") to be "/.//evil"
-    expect U.normalize_uri("/..//evil") to be "/.//evil"
-    expect U.normalize_uri("/a/..//evil") to be "/.//evil"
-    expect U.normalize_uri("a/../../..//evil") to be "../..//evil"
-    expect U.normalize_uri("urn:/.//evil") to be "urn:/.//evil"
-    expect U.normalize_uri("urn:/..//evil") to be "urn:/.//evil"
-    expect U.normalize_uri("urn:/a/..//evil") to be "urn:/.//evil"
-    expect U.normalize_uri("x:/.//y") to be "x:/.//y"
     expect U.normalize_uri("urn:a//..//b") to be "urn:a//b"
     expect U.normalize_uri("urn:/a//..//b") to be "urn:/a//b"
     expect U.normalize_uri("http://example.com//evil") to be "http://example.com//evil"
 
-    set cases to ["/.//evil", "/..//evil", "/a/..//evil", "urn:/.//evil", "urn:/a/..//evil", "x:/.//y"]
-    for each case in cases
-        set normalized to U.normalize_uri(case)
-        expect U.parse_uri(normalized).host is nothing to be yes
-        expect U.normalize_uri(normalized) to be normalized
+    for each unsafe in ["/.//evil", "/..//evil", "/a/..//evil", "a/../../..//evil", "urn:/.//evil", "urn:/..//evil", "urn:/a/..//evil", "x:/.//y"]
+        set caught to no
+        try
+            U.normalize_uri(unsafe)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
     end
 end
 
@@ -2088,47 +2083,57 @@ test "net_uri_parse: strict query validation fails closed on nested invalid UTF-
     expect U.query_pairs_strict("a=%2541&b=%2525") to be [["a", "%41"], ["b", "%25"]]
 end
 
-test "net_uri_parse: join guards authority-free paths that would look like an authority"
+test "net_uri_parse: join rejects reference paths that normalize to an authority or scheme"
     import net_uri_parse as U
-    expect U.join_uri("a/b", "/.//evil") to be "/.//evil"
-    expect U.join_uri("a/b", "/a/..//evil") to be "/.//evil"
-    expect U.join_uri("", "/.//evil") to be "/.//evil"
-    expect U.join_uri("/a", "/.//evil") to be "/.//evil"
-    expect U.join_uri("urn:a", "/.//evil") to be "urn:/.//evil"
-    expect U.join_uri("urn:a", "/..//evil") to be "urn:/.//evil"
-    expect U.join_uri("urn:a", "x/../../..//evil") to be "urn:/evil"
-    expect U.join_uri("urn:a/b", "../../..//evil") to be "urn:/evil"
-    expect U.join_uri("mailto:x@y", "/..//evil") to be "mailto:/.//evil"
-    expect U.join_uri("javascript:alert(1)", "/..//evil") to be "javascript:/.//evil"
-    expect U.join_uri("http://a/b", "/.//evil") to be "http://a//evil"
-
-    set cases to [
-        ["a/b", "/.//evil"],
-        ["a/b", "/a/..//evil"],
-        ["", "/.//evil"],
-        ["/a", "/.//evil"],
-        ["urn:a", "/.//evil"],
-        ["urn:a", "/..//evil"],
-        ["urn:a", "x/../../..//evil"],
-        ["mailto:x@y", "/..//evil"],
-        ["javascript:alert(1)", "/..//evil"]
-    ]
-    for each case in cases
-        set joined to U.join_uri(case[0], case[1])
-        expect U.parse_uri(joined).host is nothing to be yes
+    for each unsafe_ref in ["/.//evil", "/a/..//evil", "/..//evil", "x/../../..//evil"]
+        set caught to no
+        try
+            U.join_uri("a/b", unsafe_ref)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
     end
-
+    for each unsafe_urn_ref in ["/.//evil", "/..//evil"]
+        set caught to no
+        try
+            U.join_uri("urn:a", unsafe_urn_ref)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set x_guard_caught to no
+    try
+        U.join_uri("urn:a", "x/../../..//evil")
+    catch error of Runtime
+        set x_guard_caught to yes
+    end
+    expect x_guard_caught to be yes
+    expect U.join_uri("urn:a/b", "../../..//evil") to be "urn:/evil"
     expect U.join_uri("http://a/b", "//evil") to be "http://evil"
     expect U.join_uri("urn:a", "//evil") to be "urn://evil"
     expect U.parse_uri(U.join_uri("urn:a", "//evil")).host to be "evil"
 end
 
-test "net_uri_parse: format_uri guards authority-free paths that start with double slashes"
+test "net_uri_parse: format_uri rejects authority-free paths starting with double slashes"
     import net_uri_parse as U
     set rec to {scheme: "urn", authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "//evil", query: nothing, fragment: nothing}
-    expect U.format_uri(rec) to be "urn:/.//evil"
+    set caught to no
+    try
+        U.format_uri(rec)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
     set relative to {scheme: nothing, authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "//evil", query: nothing, fragment: nothing}
-    expect U.format_uri(relative) to be "/.//evil"
+    set rel_caught to no
+    try
+        U.format_uri(relative)
+    catch error of Runtime
+        set rel_caught to yes
+    end
+    expect rel_caught to be yes
     set with_authority to {scheme: "http", authority: "a", userinfo: nothing, username: nothing, password: nothing, host: "a", port: nothing, path: "//evil", query: nothing, fragment: nothing}
     expect U.format_uri(with_authority) to be "http://a//evil"
 end

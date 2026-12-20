@@ -145,8 +145,13 @@ test "net_uri_parse hardening final: format_uri component precedence and empty s
     expect U.format_uri(host_port) to be "//h:8080/x"
 
     set empty_scheme to {scheme: "", authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "b:c", query: nothing, fragment: nothing}
-    expect U.format_uri(empty_scheme) to be "./b:c"
-    expect U.parse_uri(U.format_uri(empty_scheme)).scheme is nothing to be yes
+    set empty_scheme_caught to no
+    try
+        U.format_uri(empty_scheme)
+    catch error of Runtime
+        set empty_scheme_caught to yes
+    end
+    expect empty_scheme_caught to be yes
 
     set empty_tails to {scheme: "urn", authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "a", query: "", fragment: ""}
     expect U.format_uri(empty_tails) to be "urn:a?#"

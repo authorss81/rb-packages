@@ -101,15 +101,17 @@ test "net_uri_parse review4: normalization preserves encoded dots and relative p
     expect U.normalize_uri("urn:a/%2e/b") to be "urn:a/%2E/b"
     expect U.parse_uri(U.normalize_uri("http://h/a/%2e/b")).path to be "/a/%2E/b"
 
-    // A relative path that drops parents before an empty segment stays relative.
-    expect U.normalize_uri("a/..//b") to be ".//b"
-    expect U.normalize_uri("a/..///evil") to be ".///evil"
-    expect U.normalize_uri("a/..//evil") to be ".//evil"
-    expect U.parse_uri(U.normalize_uri("a/..//evil")).scheme is nothing to be yes
-    expect U.parse_uri(U.normalize_uri("a/..//evil")).authority is nothing to be yes
-    expect U.parse_uri(U.normalize_uri("a/..//evil")).path to be ".//evil"
-    expect U.normalize_uri(U.normalize_uri("a/..//evil")) to be ".//evil"
-    expect U.normalize_uri(U.normalize_uri("a/..///evil")) to be ".///evil"
+    // Relative paths whose RFC normalization begins with "//" are refused
+    // instead of being hidden behind a dot-segment guard.
+    for each bad_rel in ["a/..//b", "a/..///evil", "a/..//evil"]
+        set rel_caught to no
+        try
+            U.normalize_uri(bad_rel)
+        catch error of Runtime
+            set rel_caught to yes
+        end
+        expect rel_caught to be yes
+    end
 end
 
 test "net_uri_parse review4: query keys use exact token matching"
@@ -233,8 +235,6 @@ test "net_uri_parse review4: parse format normalize join differential stays cons
         "http://h/a/%2E/b?x=%41",
         "http://h/a/%2Fb",
         "a/./b/../c",
-        "a/..//b",
-        "a/..///evil",
         "HTTP://Example.COM:80/a/./b?q=%7e",
         "urn:/a/../b",
         "mailto:User@Example.COM"

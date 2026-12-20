@@ -23,7 +23,19 @@ test "net_uri_parse additional: percent canonicalization across every component"
     expect U.normalize_uri("//Ex%41mple.COM/a/./b") to be "//example.com/a/b"
     expect U.normalize_uri("HTTP://Us%65r:Pa%73s@Ex%41mple.COM:80/a") to be "http://User:Pass@example.com/a"
     expect U.normalize_uri("/%41%7e%2D%5F%2E") to be "/A~-_%2E"
-    expect U.normalize_uri("/%2f%3a%40") to be "/%2F%3A%40"
+    // Decoding "/%2f%3a%40" once yields "//:%40"-style authority syntax, so
+    // normalize_uri now refuses it instead of emitting an authority-smuggling
+    // path.
+    set encoded_authority_caught to no
+    set encoded_authority_message to ""
+    try
+        U.normalize_uri("/%2f%3a%40")
+    catch error of Runtime
+        set encoded_authority_caught to yes
+        set encoded_authority_message to error.message
+    end
+    expect encoded_authority_caught to be yes
+    expect text.contains(encoded_authority_message, "authority introducer") to be yes
     expect U.normalize_uri("http://h/p%41?q=%7e%2f#%41%2f") to be "http://h/pA?q=~%2F#A%2F"
     expect U.normalize_uri("http://h/%2541") to be "http://h/%2541"
     expect U.normalize_uri("http://h/%41%2542") to be "http://h/A%2542"
@@ -48,7 +60,7 @@ test "net_uri_parse additional: IPv6 embedded IPv4 rejects zones and IPvFuture c
     import net_uri_parse as U
 
     expect U.parse_uri("http://[::ffff:192.168.0.1]:8080/x").href to be "http://[::ffff:192.168.0.1]:8080/x"
-    expect U.parse_uri("http://[1:2:3:4:5:6:192.0.2.1]/x").host to be "[1:2:3:4:5:6:192.0.2.1]"
+    expect U.parse_uri("http://[1:2:3:4:5:6:192.0.2.1]/x").host to be "[1:2:3:4:5:6:c000:201]"
     expect U.parse_uri("http://[vF.a:b-c._~!$&'()*+,;=]/x").host to be "[vf.a:b-c._~!$&'()*+,;=]"
     expect U.normalize_uri("HTTP://[FE80::1]:80/x") to be "http://[fe80::1]/x"
 

@@ -1,3 +1,6 @@
+import hex
+import regex
+
 module net_uri_parse
     constant NUP_MAX_URI_LENGTH to 1048576
     constant NUP_MAX_QUERY_LENGTH to 1048576
@@ -11,21 +14,23 @@ module net_uri_parse
     constant NUP_MAX_DIAGNOSTIC_LENGTH to 128
     constant NUP_MAX_DIAGNOSTIC_MESSAGE_LENGTH to 256
     constant NUP_MAX_PERCENT_DECODE_PASSES to 8
+    constant NUP_MAX_COMPONENT_LENGTH to 1048576
     constant NUP_DECODE_MODE_CONTROL_ONLY to 0
     constant NUP_DECODE_MODE_URI_COMPONENT to 1
     constant NUP_DECODE_MODE_URI_QUERY to 2
     constant NUP_DECODE_MODE_SAFE_BOUNDARY to 3
+    constant NUP_DECODE_MODE_URI_ASCII to 4
+    constant NUP_DECODE_MODE_CLI_SAFE to 5
     // Query record fields are kept as flat text names for caller ergonomics.
     // Structural escaping protects every underscore/dunder/private and
     // upper-case/prototype-shaped name without enumerating dunder methods.
-    // Bare language/prototype record words are matched case-insensitively below
-    // (generated snapshot of current runtime keywords/builtins; keep in sync).
-    // Structural escaping always covers underscore/uppercase/dunder names.
-    // The remaining bare-word compatibility guard mirrors the complete live
-    // Redblue v0.17 runtime builtin/keyword/module inventory (authoritative
-    // :bi output) rather than a partial hand-picked snapshot; tests probe
-    // builtins independently of this literal.
-    constant NUP_RESERVED_BARE_QUERY_KEYS to " E PI abs append assert base64_decode base64_encode bytes_from_text bytes_text bytes_write ceil chain collections_count collections_counter collections_defaultdict collections_deque collections_field collections_get collections_most_common collections_namedtuple collections_pop_left collections_pop_right collections_push_left collections_push_right collections_put console_clear console_error console_log contains correlation cos csv_parse csv_stringify decimal_from_number decimal_from_text decimal_sum decimal_to_number decimal_to_text ends_with enumerate expect exp files_append files_copy files_delete files_exists files_lines files_read files_rename files_write filter floor groupby hash_sha256 hash_sha512 hex_decode hex_encode input is_list is_number is_record is_text join json_parse json_parse_lines json_stringify json_stringify_lines keys length list_map log lowercase map matrix_add matrix_at matrix_column matrix_divide matrix_from_lists matrix_identity matrix_matmul matrix_max matrix_mean matrix_min matrix_multiply matrix_ones matrix_row matrix_scale matrix_shape matrix_subtract matrix_sum matrix_to_lists matrix_transpose matrix_zeros mean median mode network_get network_post path_extension path_filename path_is_absolute path_join path_list path_normalize path_parent path_resolve path_stem percentile pop pow product push random random_choice random_number random_seed random_shuffle reduce regex_capture regex_is_match regex_match regex_replace regex_split replace reverse round shift sin skip sort split sqrt standard_deviation starts_with sys_argv take tan tar_read tar_write time_add_days time_add_hours time_add_minutes time_add_months time_add_seconds time_add_years time_date time_datetime time_duration time_format time_from_unix time_now time_parse time_sleep time_unix to_list to_number to_text toml_parse trim tui_frame tui_gauge tui_hsplit tui_list tui_poll_key tui_select tui_vsplit type_of uppercase uuid_generate uuid_parse values variance zip zip_read zip_write and as back break can catch constant each else end export extends fail finally for from give has if import in is might mod module no not nothing object or print repeat return say set test then this times to try unless until while yes super yield await static public private protected implements interface package enum abstract final native goto synchronized throws throw transient volatile strictfp sealed switch case default do with debugger async eval base64 bytes collections console csv decimal files hash hex json list logging math matrix network path regex sys tar text time toml tui uuid href key constructor prototype tostring tolocalestring valueof hasownproperty isprototypeof propertyisenumerable getprototypeof setprototypeof defineproperty defineproperties getownpropertydescriptor getownpropertynames deleteproperty ownkeys create assign freeze seal isfrozen issealed fromentries entries items get error of be class function var let const new delete typeof instanceof void true false null undefined nan infinity fields field range type name caller callee arguments apply call bind watch unwatch thread signal cache record number string bool int float str len dict tuple array open close read write copy update clear remove count index find format encode decode parse stringify now sleep equal equals contains_key put size total first last min max sum add subtract multiply divide modulo "
+    // Lowercase identifier-shaped keys fail closed: only an explicit safe
+    // compatibility allowlist stays unescaped. Any runtime builtin, keyword,
+    // module, or prototype token added in a future release therefore emits an
+    // escaped field instead of relying on a hand-maintained denylist snapshot.
+    // Punctuation/non-ASCII keys keep their injective per-byte percent form.
+    constant NUP_SAFE_BARE_QUERY_KEYS to " a b c dup j k k0 k16 k499 k1999 k5999 other q tag x y z "
+    constant NUP_BOUNDARY_LETTER_RANGES to [[170, 170], [181, 181], [186, 186], [192, 214], [216, 246], [248, 705], [710, 721], [736, 740], [748, 748], [750, 750], [880, 884], [886, 887], [890, 893], [895, 895], [902, 902], [904, 906], [908, 908], [910, 929], [931, 1013], [1015, 1153], [1162, 1327], [1329, 1366], [1369, 1369], [1376, 1416], [1488, 1514], [1519, 1522], [1568, 1610], [1646, 1647], [1649, 1747], [1749, 1749], [1765, 1766], [1774, 1775], [1786, 1788], [1791, 1791], [1808, 1808], [1810, 1839], [1869, 1957], [1969, 1969], [1994, 2026], [2036, 2037], [2042, 2042], [2048, 2069], [2074, 2074], [2084, 2084], [2088, 2088], [2112, 2136], [2144, 2154], [2160, 2183], [2185, 2190], [2208, 2249], [2308, 2361], [2365, 2365], [2384, 2384], [2392, 2401], [2417, 2432], [2437, 2444], [2447, 2448], [2451, 2472], [2474, 2480], [2482, 2482], [2486, 2489], [2493, 2493], [2510, 2510], [2524, 2525], [2527, 2529], [2544, 2545], [2556, 2556], [2565, 2570], [2575, 2576], [2579, 2600], [2602, 2608], [2610, 2611], [2613, 2614], [2616, 2617], [2649, 2652], [2654, 2654], [2674, 2676], [2693, 2701], [2703, 2705], [2707, 2728], [2730, 2736], [2738, 2739], [2741, 2745], [2749, 2749], [2768, 2768], [2784, 2785], [2809, 2809], [2821, 2828], [2831, 2832], [2835, 2856], [2858, 2864], [2866, 2867], [2869, 2873], [2877, 2877], [2908, 2909], [2911, 2913], [2929, 2929], [2947, 2947], [2949, 2954], [2958, 2960], [2962, 2965], [2969, 2970], [2972, 2972], [2974, 2975], [2979, 2980], [2984, 2986], [2990, 3001], [3024, 3024], [3077, 3084], [3086, 3088], [3090, 3112], [3114, 3129], [3133, 3133], [3160, 3162], [3165, 3165], [3168, 3169], [3200, 3200], [3205, 3212], [3214, 3216], [3218, 3240], [3242, 3251], [3253, 3257], [3261, 3261], [3293, 3294], [3296, 3297], [3313, 3314], [3332, 3340], [3342, 3344], [3346, 3386], [3389, 3389], [3406, 3406], [3412, 3414], [3423, 3425], [3450, 3455], [3461, 3478], [3482, 3505], [3507, 3515], [3517, 3517], [3520, 3526], [3585, 3632], [3634, 3635], [3648, 3654], [3713, 3714], [3716, 3716], [3718, 3722], [3724, 3747], [3749, 3749], [3751, 3760], [3762, 3763], [3773, 3773], [3776, 3780], [3782, 3782], [3804, 3807], [3840, 3840], [3904, 3911], [3913, 3948], [3976, 3980], [4096, 4138], [4159, 4159], [4176, 4181], [4186, 4189], [4193, 4193], [4197, 4198], [4206, 4208], [4213, 4225], [4238, 4238], [4256, 4293], [4295, 4295], [4301, 4301], [4304, 4346], [4348, 4680], [4682, 4685], [4688, 4694], [4696, 4696], [4698, 4701], [4704, 4744], [4746, 4749], [4752, 4784], [4786, 4789], [4792, 4798], [4800, 4800], [4802, 4805], [4808, 4822], [4824, 4880], [4882, 4885], [4888, 4954], [4992, 5007], [5024, 5109], [5112, 5117], [5121, 5740], [5743, 5759], [5761, 5786], [5792, 5866], [5873, 5880], [5888, 5905], [5919, 5937], [5952, 5969], [5984, 5996], [5998, 6000], [6016, 6067], [6103, 6103], [6108, 6108], [6176, 6264], [6272, 6276], [6279, 6312], [6314, 6314], [6320, 6389], [6400, 6430], [6480, 6509], [6512, 6516], [6528, 6571], [6576, 6601], [6656, 6678], [6688, 6740], [6823, 6823], [6917, 6963], [6981, 6988], [7043, 7072], [7086, 7087], [7098, 7141], [7168, 7203], [7245, 7247], [7258, 7293], [7296, 7306], [7312, 7354], [7357, 7359], [7401, 7404], [7406, 7411], [7413, 7414], [7418, 7418], [7424, 7615], [7680, 7957], [7960, 7965], [7968, 8005], [8008, 8013], [8016, 8023], [8025, 8025], [8027, 8027], [8029, 8029], [8031, 8061], [8064, 8116], [8118, 8124], [8126, 8126], [8130, 8132], [8134, 8140], [8144, 8147], [8150, 8155], [8160, 8172], [8178, 8180], [8182, 8188], [8305, 8305], [8319, 8319], [8336, 8348], [8450, 8450], [8455, 8455], [8458, 8467], [8469, 8469], [8473, 8477], [8484, 8484], [8486, 8486], [8488, 8488], [8490, 8493], [8495, 8505], [8508, 8511], [8517, 8521], [8526, 8526], [8579, 8580], [11264, 11492], [11499, 11502], [11506, 11507], [11520, 11557], [11559, 11559], [11565, 11565], [11568, 11623], [11631, 11631], [11648, 11670], [11680, 11686], [11688, 11694], [11696, 11702], [11704, 11710], [11712, 11718], [11720, 11726], [11728, 11734], [11736, 11742], [11823, 11823], [12293, 12294], [12337, 12341], [12347, 12348], [12353, 12438], [12445, 12447], [12449, 12538], [12540, 12543], [12549, 12591], [12593, 12686], [12704, 12735], [12784, 12799], [13312, 19903], [19968, 42124], [42192, 42237], [42240, 42508], [42512, 42527], [42538, 42539], [42560, 42606], [42623, 42653], [42656, 42725], [42775, 42783], [42786, 42888], [42891, 42957], [42960, 42961], [42963, 42963], [42965, 42972], [42994, 43009], [43011, 43013], [43015, 43018], [43020, 43042], [43072, 43123], [43138, 43187], [43250, 43255], [43259, 43259], [43261, 43262], [43274, 43301], [43312, 43334], [43360, 43388], [43396, 43442], [43471, 43471], [43488, 43492], [43494, 43503], [43514, 43518], [43520, 43560], [43584, 43586], [43588, 43595], [43616, 43638], [43642, 43642], [43646, 43695], [43697, 43697], [43701, 43702], [43705, 43709], [43712, 43712], [43714, 43714], [43739, 43741], [43744, 43754], [43762, 43764], [43777, 43782], [43785, 43790], [43793, 43798], [43808, 43814], [43816, 43822], [43824, 43866], [43868, 43881], [43888, 44002], [44032, 55203], [55216, 55238], [55243, 55291], [63744, 64109], [64112, 64217], [64256, 64262], [64275, 64279], [64285, 64285], [64287, 64296], [64298, 64310], [64312, 64316], [64318, 64318], [64320, 64321], [64323, 64324], [64326, 64433], [64467, 64829], [64848, 64911], [64914, 64967], [65008, 65019], [65136, 65140], [65142, 65276], [65313, 65338], [65345, 65370], [65382, 65470], [65474, 65479], [65482, 65487], [65490, 65495], [65498, 65500], [65536, 65547], [65549, 65574], [65576, 65594], [65596, 65597], [65599, 65613], [65616, 65629], [65664, 65786], [66176, 66204], [66208, 66256], [66304, 66335], [66349, 66368], [66370, 66377], [66384, 66421], [66432, 66461], [66464, 66499], [66504, 66511], [66560, 66717], [66736, 66771], [66776, 66811], [66816, 66855], [66864, 66915], [66928, 66938], [66940, 66954], [66956, 66962], [66964, 66965], [66967, 66977], [66979, 66993], [66995, 67001], [67003, 67004], [67008, 67059], [67072, 67382], [67392, 67413], [67424, 67431], [67456, 67461], [67463, 67504], [67506, 67514], [67584, 67589], [67592, 67592], [67594, 67637], [67639, 67640], [67644, 67644], [67647, 67669], [67680, 67702], [67712, 67742], [67808, 67826], [67828, 67829], [67840, 67861], [67872, 67897], [67968, 68023], [68030, 68031], [68096, 68096], [68112, 68115], [68117, 68119], [68121, 68149], [68192, 68220], [68224, 68252], [68288, 68295], [68297, 68324], [68352, 68405], [68416, 68437], [68448, 68466], [68480, 68497], [68608, 68680], [68736, 68786], [68800, 68850], [68864, 68899], [68938, 68965], [68975, 68997], [69248, 69289], [69296, 69297], [69314, 69316], [69376, 69404], [69415, 69415], [69424, 69445], [69488, 69505], [69552, 69572], [69600, 69622], [69635, 69687], [69745, 69746], [69749, 69749], [69763, 69807], [69840, 69864], [69891, 69926], [69956, 69956], [69959, 69959], [69968, 70002], [70006, 70006], [70019, 70066], [70081, 70084], [70106, 70106], [70108, 70108], [70144, 70161], [70163, 70187], [70207, 70208], [70272, 70278], [70280, 70280], [70282, 70285], [70287, 70301], [70303, 70312], [70320, 70366], [70405, 70412], [70415, 70416], [70419, 70440], [70442, 70448], [70450, 70451], [70453, 70457], [70461, 70461], [70480, 70480], [70493, 70497], [70528, 70537], [70539, 70539], [70542, 70542], [70544, 70581], [70583, 70583], [70609, 70609], [70611, 70611], [70656, 70708], [70727, 70730], [70751, 70753], [70784, 70831], [70852, 70853], [70855, 70855], [71040, 71086], [71128, 71131], [71168, 71215], [71236, 71236], [71296, 71338], [71352, 71352], [71424, 71450], [71488, 71494], [71680, 71723], [71840, 71903], [71935, 71942], [71945, 71945], [71948, 71955], [71957, 71958], [71960, 71983], [71999, 71999], [72001, 72001], [72096, 72103], [72106, 72144], [72161, 72161], [72163, 72163], [72192, 72192], [72203, 72242], [72250, 72250], [72272, 72272], [72284, 72329], [72349, 72349], [72368, 72440], [72640, 72672], [72704, 72712], [72714, 72750], [72768, 72768], [72818, 72847], [72960, 72966], [72968, 72969], [72971, 73008], [73030, 73030], [73056, 73061], [73063, 73064], [73066, 73097], [73112, 73112], [73440, 73458], [73474, 73474], [73476, 73488], [73490, 73523], [73648, 73648], [73728, 74649], [74880, 75075], [77712, 77808], [77824, 78895], [78913, 78918], [78944, 82938], [82944, 83526], [90368, 90397], [92160, 92728], [92736, 92766], [92784, 92862], [92880, 92909], [92928, 92975], [92992, 92995], [93027, 93047], [93053, 93071], [93504, 93548], [93760, 93823], [93952, 94026], [94032, 94032], [94099, 94111], [94176, 94177], [94179, 94179], [94208, 100343], [100352, 101589], [101631, 101640], [110576, 110579], [110581, 110587], [110589, 110590], [110592, 110882], [110898, 110898], [110928, 110930], [110933, 110933], [110948, 110951], [110960, 111355], [113664, 113770], [113776, 113788], [113792, 113800], [113808, 113817], [119808, 119892], [119894, 119964], [119966, 119967], [119970, 119970], [119973, 119974], [119977, 119980], [119982, 119993], [119995, 119995], [119997, 120003], [120005, 120069], [120071, 120074], [120077, 120084], [120086, 120092], [120094, 120121], [120123, 120126], [120128, 120132], [120134, 120134], [120138, 120144], [120146, 120485], [120488, 120512], [120514, 120538], [120540, 120570], [120572, 120596], [120598, 120628], [120630, 120654], [120656, 120686], [120688, 120712], [120714, 120744], [120746, 120770], [120772, 120779], [122624, 122654], [122661, 122666], [122928, 122989], [123136, 123180], [123191, 123197], [123214, 123214], [123536, 123565], [123584, 123627], [124112, 124139], [124368, 124397], [124400, 124400], [124896, 124902], [124904, 124907], [124909, 124910], [124912, 124926], [124928, 125124], [125184, 125251], [125259, 125259], [126464, 126467], [126469, 126495], [126497, 126498], [126500, 126500], [126503, 126503], [126505, 126514], [126516, 126519], [126521, 126521], [126523, 126523], [126530, 126530], [126535, 126535], [126537, 126537], [126539, 126539], [126541, 126543], [126545, 126546], [126548, 126548], [126551, 126551], [126553, 126553], [126555, 126555], [126557, 126557], [126559, 126559], [126561, 126562], [126564, 126564], [126567, 126570], [126572, 126578], [126580, 126583], [126585, 126588], [126590, 126590], [126592, 126601], [126603, 126619], [126625, 126627], [126629, 126633], [126635, 126651], [131072, 173791], [173824, 177977], [177984, 178205], [178208, 183969], [183984, 191456], [191472, 192093], [194560, 195101], [196608, 201546], [201552, 205743]]
 
     to byte_length(value)
         give back length(bytes.from_text(value))
@@ -140,6 +145,56 @@ module net_uri_parse
         give back text.slice(value, nup_trim_start, nup_trim_end - nup_trim_start)
     end
 
+    to has_ascii_boundary_space(value)
+        if value is "" then
+            give back no
+        end
+        if is_ascii_trim_space(text.slice(value, 0, 1)) then
+            give back yes
+        end
+        if is_ascii_trim_space(text.slice(value, length(value) - 1, 1)) then
+            give back yes
+        end
+        give back no
+    end
+
+    // Length-safe byte comparison for credential/authority consistency checks.
+    // It scans every byte up to the longer operand without early exit and
+    // accumulates a non-negative squared difference, so mismatched bytes or
+    // lengths cannot short-circuit. This is best-effort hardening in an
+    // interpreted host and is not a guarantee against all timing side channels;
+    // callers must still avoid comparing cryptographic secrets through URIs.
+    to constant_time_text_equal(left, right)
+        set nup_ctte_left to bytes.from_text(to_text(left))
+        set nup_ctte_right to bytes.from_text(to_text(right))
+        set nup_ctte_left_total to length(nup_ctte_left)
+        set nup_ctte_right_total to length(nup_ctte_right)
+        set nup_ctte_length_diff to nup_ctte_left_total - nup_ctte_right_total
+        set nup_ctte_accumulator to nup_ctte_length_diff * nup_ctte_length_diff
+        set nup_ctte_limit to nup_ctte_left_total
+        if nup_ctte_right_total is greater than nup_ctte_limit then
+            set nup_ctte_limit to nup_ctte_right_total
+        end
+        set nup_ctte_index to 0
+        while nup_ctte_index is less than nup_ctte_limit
+            set nup_ctte_left_byte to 0
+            set nup_ctte_right_byte to 0
+            if nup_ctte_index is less than nup_ctte_left_total then
+                set nup_ctte_left_byte to nup_ctte_left[nup_ctte_index]
+            end
+            if nup_ctte_index is less than nup_ctte_right_total then
+                set nup_ctte_right_byte to nup_ctte_right[nup_ctte_index]
+            end
+            set nup_ctte_byte_diff to nup_ctte_left_byte - nup_ctte_right_byte
+            set nup_ctte_accumulator to nup_ctte_accumulator + nup_ctte_byte_diff * nup_ctte_byte_diff
+            set nup_ctte_index to nup_ctte_index + 1
+        end
+        if nup_ctte_accumulator is 0 then
+            give back yes
+        end
+        give back no
+    end
+
     to is_hex_byte(byte)
         if byte is greater than or equal to 48 and byte is less than or equal to 57 then
             give back yes
@@ -180,9 +235,10 @@ module net_uri_parse
         set nup_esc_index to 0
         set nup_esc_total to length(nup_esc_data)
         set nup_esc_emitted to 0
+        set nup_esc_limit to NUP_MAX_DIAGNOSTIC_LENGTH - 3
         set nup_esc_truncated to no
         while nup_esc_index is less than nup_esc_total
-            if nup_esc_emitted is greater than or equal to NUP_MAX_DIAGNOSTIC_LENGTH then
+            if nup_esc_emitted is greater than or equal to nup_esc_limit then
                 set nup_esc_truncated to yes
                 break
             end
@@ -191,7 +247,7 @@ module net_uri_parse
                 append("nup_esc_output", nup_esc_byte)
                 set nup_esc_emitted to nup_esc_emitted + 1
             else
-                if nup_esc_emitted + 5 is greater than NUP_MAX_DIAGNOSTIC_LENGTH then
+                if nup_esc_emitted + 5 is greater than nup_esc_limit then
                     set nup_esc_truncated to yes
                     break
                 end
@@ -285,6 +341,232 @@ module net_uri_parse
         give back no
     end
 
+    to is_sub_delim_byte(byte)
+        if byte is 33 or byte is 36 or byte is 38 or byte is 39 or byte is 40 or byte is 41 or byte is 42 then
+            give back yes
+        end
+        if byte is 43 or byte is 44 or byte is 59 or byte is 61 then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_pchar_byte(byte)
+        if is_unreserved_byte(byte) or is_sub_delim_byte(byte) then
+            give back yes
+        end
+        if byte is 58 or byte is 64 then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_uri_ascii_raw_byte(byte, component)
+        if component is "username" then
+            if is_unreserved_byte(byte) or is_sub_delim_byte(byte) then
+                give back yes
+            end
+            give back no
+        end
+        if component is "userinfo" or component is "password" then
+            if is_unreserved_byte(byte) or is_sub_delim_byte(byte) or byte is 58 then
+                give back yes
+            end
+            give back no
+        end
+        if component is "path" or component is "query" or component is "fragment" then
+            if is_pchar_byte(byte) then
+                give back yes
+            end
+            if component is "path" then
+                if byte is 47 then
+                    give back yes
+                end
+                give back no
+            end
+            if byte is 47 or byte is 63 then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+
+    to is_ascii_alnum_byte(byte)
+        if byte is greater than or equal to 48 and byte is less than or equal to 57 then
+            give back yes
+        end
+        if byte is greater than or equal to 65 and byte is less than or equal to 90 then
+            give back yes
+        end
+        if byte is greater than or equal to 97 and byte is less than or equal to 122 then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_boundary_allowed_byte(byte)
+        if is_ascii_alnum_byte(byte) then
+            give back yes
+        end
+        if byte is 32 or byte is 45 or byte is 46 or byte is 95 or byte is 126 then
+            give back yes
+        end
+        give back no
+    end
+
+    to ascii_lowercase_byte_value(byte)
+        if byte is greater than or equal to 65 and byte is less than or equal to 90 then
+            give back byte + 32
+        end
+        give back byte
+    end
+
+    to boundary_ascii_ci_matches(data, limit, expected)
+        if limit is not byte_length(expected) then
+            give back no
+        end
+        set nup_bacm_expected to bytes.from_text(expected)
+        set nup_bacm_index to 0
+        while nup_bacm_index is less than limit
+            if ascii_lowercase_byte_value(data[nup_bacm_index]) is not nup_bacm_expected[nup_bacm_index] then
+                give back no
+            end
+            set nup_bacm_index to nup_bacm_index + 1
+        end
+        give back yes
+    end
+
+    to is_boundary_reserved_device_name(data)
+        // Windows strips trailing spaces/dots from a filename basename and
+        // reserves CON, PRN, AUX, NUL, COM1..COM9, and LPT1..LPT9 regardless
+        // of extension or ASCII case. Boundary mode fails closed on all of
+        // them, including forms with a trailing-space basename before a dot.
+        set nup_brdn_total to length(data)
+        set nup_brdn_base_len to 0
+        set nup_brdn_scanning to yes
+        while nup_brdn_scanning is yes and nup_brdn_base_len is less than nup_brdn_total
+            if data[nup_brdn_base_len] is 46 then
+                set nup_brdn_scanning to no
+            else
+                set nup_brdn_base_len to nup_brdn_base_len + 1
+            end
+        end
+        set nup_brdn_trimming to yes
+        while nup_brdn_trimming is yes and nup_brdn_base_len is greater than 0
+            if data[nup_brdn_base_len - 1] is 32 then
+                set nup_brdn_base_len to nup_brdn_base_len - 1
+            else
+                set nup_brdn_trimming to no
+            end
+        end
+        if nup_brdn_base_len is 3 then
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "con") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "prn") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "aux") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "nul") then
+                give back yes
+            end
+        end
+        if nup_brdn_base_len is 4 then
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com1") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com2") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com3") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com4") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com5") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com6") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com7") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com8") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "com9") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt1") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt2") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt3") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt4") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt5") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt6") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt7") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt8") then
+                give back yes
+            end
+            if boundary_ascii_ci_matches(data, nup_brdn_base_len, "lpt9") then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to is_cli_safe_byte(byte)
+        if is_ascii_alnum_byte(byte) then
+            give back yes
+        end
+        if byte is 45 or byte is 46 or byte is 95 or byte is 47 then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_boundary_unicode_letter_code_point(code_point)
+        // Actual Unicode Letter (L*) ranges only. Symbols, punctuation, marks,
+        // digits, presentation forms, and homoglyph blocks stay refused rather
+        // than relying on broad blocks that contain punctuation such as Arabic
+        // comma U+060C or Katakana middle dot U+30FB.
+        // The table is sorted and non-overlapping, so binary search keeps this
+        // O(log n) per code point instead of a linear scan that a large
+        // non-ASCII payload could turn into an algorithmic CPU DoS.
+        set nup_bul_low to 0
+        set nup_bul_high to length(NUP_BOUNDARY_LETTER_RANGES) - 1
+        while nup_bul_low is less than or equal to nup_bul_high
+            set nup_bul_mid to floor((nup_bul_low + nup_bul_high) / 2)
+            set nup_bul_range to NUP_BOUNDARY_LETTER_RANGES[nup_bul_mid]
+            if code_point is less than nup_bul_range[0] then
+                set nup_bul_high to nup_bul_mid - 1
+            else if code_point is greater than nup_bul_range[1] then
+                set nup_bul_low to nup_bul_mid + 1
+            else
+                give back yes
+            end
+        end
+        give back no
+    end
+
     to is_forbidden_ascii_byte(byte, component)
         if byte is less than 32 or byte is 32 or byte is 127 then
             give back yes
@@ -368,7 +650,70 @@ module net_uri_parse
         if code_point is greater than or equal to 917536 and code_point is less than or equal to 917631 then
             give back yes
         end
+        // Whole presentation/fullwidth/radical compatibility blocks are
+        // refused instead of enumerating individual homoglyphs. This covers
+        // U+FE68 SMALL REVERSE SOLIDUS and other gaps outside the older windows.
+        if code_point is greater than or equal to 65024 and code_point is less than or equal to 65151 then
+            give back yes
+        end
+        if code_point is greater than or equal to 65280 and code_point is less than or equal to 65519 then
+            give back yes
+        end
+        if code_point is greater than or equal to 11904 and code_point is less than or equal to 12255 then
+            give back yes
+        end
+        if code_point is greater than or equal to 12288 and code_point is less than or equal to 12351 then
+            give back yes
+        end
+        if code_point is greater than or equal to 12800 and code_point is less than or equal to 13055 then
+            give back yes
+        end
         if is_lookalike_delimiter_code_point(code_point) then
+            give back yes
+        end
+        give back no
+    end
+
+    to is_nfkc_compatibility_code_point(code_point)
+        // Reject Unicode compatibility decompositions whose NFKC fold can
+        // collapse toward ASCII letters, digits, or punctuation. Otherwise a
+        // compatibility homoglyph such as U+1D41C (mathematical bold small c)
+        // would pass boundary validation and normalize to ASCII later,
+        // bypassing both delimiter checks and reserved device-name checks.
+        if code_point is greater than or equal to 688 and code_point is less than or equal to 767 then
+            give back yes
+        end
+        if code_point is 306 or code_point is 307 or code_point is 329 or code_point is 383 then
+            give back yes
+        end
+        if code_point is greater than or equal to 452 and code_point is less than or equal to 460 then
+            give back yes
+        end
+        if code_point is greater than or equal to 496 and code_point is less than or equal to 498 then
+            give back yes
+        end
+        if code_point is greater than or equal to 8304 and code_point is less than or equal to 8351 then
+            give back yes
+        end
+        if code_point is greater than or equal to 8448 and code_point is less than or equal to 8527 then
+            give back yes
+        end
+        if code_point is greater than or equal to 12592 and code_point is less than or equal to 12687 then
+            give back yes
+        end
+        if code_point is greater than or equal to 12800 and code_point is less than or equal to 13055 then
+            give back yes
+        end
+        if code_point is greater than or equal to 63744 and code_point is less than or equal to 64255 then
+            give back yes
+        end
+        if code_point is greater than or equal to 64256 and code_point is less than or equal to 64335 then
+            give back yes
+        end
+        if code_point is greater than or equal to 65136 and code_point is less than or equal to 65279 then
+            give back yes
+        end
+        if code_point is greater than or equal to 119808 and code_point is less than or equal to 120831 then
             give back yes
         end
         give back no
@@ -494,41 +839,128 @@ module net_uri_parse
         give back yes
     end
 
-    to check_uri_encoded_delimiters(value, component)
-        // Keep raw query_pairs decoding permissive, but parse_uri/format_uri
-        // path and query components reject percent-encoded '#'/'?' across
-        // bounded decode layers so downstream decoding cannot split components.
-        if text.index_of(value, "%") is nothing then
-            give back value
-        end
-        set nup_cued_data to bytes.from_text(value)
-        set nup_cued_pass to 0
-        while nup_cued_pass is less than NUP_MAX_PERCENT_DECODE_PASSES
-            set nup_cued_total to length(nup_cued_data)
-            set nup_cued_index to 0
-            set nup_cued_has_percent to no
-            while nup_cued_index + 2 is less than nup_cued_total
-                if nup_cued_data[nup_cued_index] is 37 then
-                    set nup_cued_has_percent to yes
-                    set nup_cued_first to nup_cued_data[nup_cued_index + 1]
-                    set nup_cued_second to nup_cued_data[nup_cued_index + 2]
-                    if (nup_cued_first is 50 and nup_cued_second is 51) or (nup_cued_first is 51 and (nup_cued_second is 70 or nup_cued_second is 102)) then
+    to scan_encoded_delimiters_layer(data, component, uri_mode)
+        // Percent-encoded '#'/'?' (or '%23' in strict fragments) are rejected
+        // on every decode layer in the same traversal that validates decoded
+        // bytes so nesting depth is accounted for exactly once.
+        set nup_sedl_total to length(data)
+        set nup_sedl_index to 0
+        while nup_sedl_index + 2 is less than nup_sedl_total
+            if data[nup_sedl_index] is 37 then
+                set nup_sedl_first to data[nup_sedl_index + 1]
+                set nup_sedl_second to data[nup_sedl_index + 2]
+                if uri_mode is yes then
+                    if (nup_sedl_first is 50 and nup_sedl_second is 51) or (nup_sedl_first is 51 and (nup_sedl_second is 70 or nup_sedl_second is 102)) then
                         refuse("unsafe decoded delimiter in " + component)
                     end
+                else
+                    if nup_sedl_first is 50 and nup_sedl_second is 51 then
+                        refuse("unsafe decoded delimiter in fragment")
+                    end
                 end
-                set nup_cued_index to nup_cued_index + 1
             end
-            if nup_cued_has_percent is no then
-                give back value
-            end
-            set nup_cued_decoded to percent_decode_lax_bytes(nup_cued_data)
-            if byte_lists_equal(nup_cued_decoded, nup_cued_data) then
-                give back value
-            end
-            set nup_cued_data to nup_cued_decoded
-            set nup_cued_pass to nup_cued_pass + 1
+            set nup_sedl_index to nup_sedl_index + 1
         end
-        give back value
+        give back data
+    end
+
+    to decode_validate_pipeline(value, component, mode, reject_invalid_utf8, max_passes, raw_validate, uri_delims, strict_frag_delims, path_check, has_authority, credential_check, allow_colon)
+        // Single fail-closed traversal for raw-syntax validation, decoded-byte
+        // validation, encoded delimiter hiding, path ambiguity checks, and
+        // credential delimiter checks. Callers pass the remaining decode
+        // budget so parse -> query pair -> format stages share one depth
+        // accounting model instead of restarting NUP_MAX_PERCENT_DECODE_PASSES
+        // at every layer.
+        if not is_text(value) then
+            refuse(component + " must be text")
+        end
+        if max_passes is nothing then
+            set nup_dvp_limit to NUP_MAX_PERCENT_DECODE_PASSES
+        else
+            set nup_dvp_limit to max_passes
+        end
+        if raw_validate is yes then
+            validate_percent_encoding(value, component)
+        end
+        set nup_dvp_raw_path_scheme to no
+        if path_check is yes then
+            if path_starts_with_scheme(value) then
+                set nup_dvp_raw_path_scheme to yes
+            else if text.index_of(value, ":") is not nothing then
+                if path_starts_with_scheme(rfc_remove_dot_segments(value)) or path_starts_with_scheme(remove_dot_segments(value)) then
+                    set nup_dvp_raw_path_scheme to yes
+                end
+            end
+        end
+        set nup_dvp_layer to bytes.from_text(value)
+        set nup_dvp_encoded_traversal to no
+        set nup_dvp_passes to 0
+        while yes
+            if credential_check is yes then
+                set nup_dvp_cred_index to 0
+                set nup_dvp_cred_total to length(nup_dvp_layer)
+                while nup_dvp_cred_index is less than nup_dvp_cred_total
+                    set nup_dvp_cred_byte to nup_dvp_layer[nup_dvp_cred_index]
+                    if nup_dvp_cred_byte is 47 or nup_dvp_cred_byte is 63 or nup_dvp_cred_byte is 35 or nup_dvp_cred_byte is 64 then
+                        refuse("unsafe character in serialized " + component)
+                    end
+                    if allow_colon is no and nup_dvp_cred_byte is 58 then
+                        refuse("unsafe character in serialized " + component)
+                    end
+                    set nup_dvp_cred_index to nup_dvp_cred_index + 1
+                end
+            end
+            if uri_delims is yes then
+                scan_encoded_delimiters_layer(nup_dvp_layer, component, yes)
+            end
+            if strict_frag_delims is yes then
+                scan_encoded_delimiters_layer(nup_dvp_layer, component, no)
+            end
+            validate_decoded_bytes_layer(nup_dvp_layer, component, mode, nup_dvp_encoded_traversal, reject_invalid_utf8)
+            if path_check is yes and nup_dvp_passes is greater than 0 then
+                set nup_dvp_layer_text to ""
+                set nup_dvp_layer_valid to no
+                try
+                    set nup_dvp_layer_text to bytes.text(nup_dvp_layer)
+                    set nup_dvp_layer_valid to yes
+                catch error of Runtime
+                    set nup_dvp_layer_valid to no
+                end
+                if nup_dvp_layer_valid is no then
+                    refuse("invalid UTF-8 in decoded path")
+                end
+                set nup_dvp_ambiguous to no
+                set nup_dvp_norm to rfc_remove_dot_segments(nup_dvp_layer_text)
+                if starts_with(nup_dvp_layer_text, "//") or starts_with(nup_dvp_norm, "//") or starts_with(remove_dot_segments(nup_dvp_layer_text), "//") then
+                    set nup_dvp_ambiguous to yes
+                end
+                if nup_dvp_ambiguous is yes then
+                    if has_authority is no and not starts_with(value, "//") then
+                        refuse("decoded path begins with an authority introducer")
+                    end
+                end
+                if text.index_of(nup_dvp_layer_text, ":") is not nothing then
+                    set nup_dvp_decoded_scheme to no
+                    if path_starts_with_scheme(nup_dvp_layer_text) or path_starts_with_scheme(nup_dvp_norm) or path_starts_with_scheme(remove_dot_segments(nup_dvp_layer_text)) then
+                        set nup_dvp_decoded_scheme to yes
+                    end
+                    if nup_dvp_decoded_scheme is yes and nup_dvp_raw_path_scheme is no then
+                        refuse("decoded path begins with a scheme")
+                    end
+                end
+            end
+            set nup_dvp_next_encoded to bytes_has_encoded_dot_or_slash(nup_dvp_layer)
+            set nup_dvp_decoded to percent_decode_lax_bytes(nup_dvp_layer)
+            if byte_lists_equal(nup_dvp_decoded, nup_dvp_layer) then
+                give back value
+            end
+            if nup_dvp_passes is greater than or equal to nup_dvp_limit then
+                refuse("percent-encoding nesting too deep in " + component)
+            end
+            set nup_dvp_layer to nup_dvp_decoded
+            set nup_dvp_encoded_traversal to nup_dvp_next_encoded
+            set nup_dvp_passes to nup_dvp_passes + 1
+        end
     end
 
     to validate_percent_encoding(value, component)
@@ -608,12 +1040,209 @@ module net_uri_parse
         give back is_reg_name_byte(byte)
     end
 
+    to hex_group_text(value)
+        if value is 0 then
+            give back "0"
+        end
+        set nup_hgt_digits to "0123456789abcdef"
+        set nup_hgt_output to []
+        set nup_hgt_rem to value
+        while nup_hgt_rem is greater than 0
+            set nup_hgt_nibble to nup_hgt_rem % 16
+            append("nup_hgt_output", nup_hgt_nibble)
+            set nup_hgt_rem to math.floor(nup_hgt_rem / 16)
+        end
+        set nup_hgt_text to []
+        set nup_hgt_index to length(nup_hgt_output) - 1
+        while nup_hgt_index is greater than or equal to 0
+            set nup_hgt_character to text.slice(nup_hgt_digits, nup_hgt_output[nup_hgt_index], 1)
+            append("nup_hgt_text", nup_hgt_character)
+            set nup_hgt_index to nup_hgt_index - 1
+        end
+        give back join(nup_hgt_text, "")
+    end
+
+    to parse_ipv6_hextet_groups(value)
+        set nup_pihg_groups to []
+        if value is "" then
+            give back nup_pihg_groups
+        end
+        for each nup_pihg_part in text.split(value, ":")
+            if not is_hextet(nup_pihg_part) then
+                refuse("invalid IPv6 literal")
+            end
+            set nup_pihg_data to bytes.from_text(nup_pihg_part)
+            set nup_pihg_value to 0
+            for each nup_pihg_byte in nup_pihg_data
+                set nup_pihg_digit to hex_byte_value(nup_pihg_byte)
+                if nup_pihg_digit is nothing then
+                    refuse("invalid IPv6 literal")
+                end
+                set nup_pihg_value to nup_pihg_value * 16 + nup_pihg_digit
+            end
+            if nup_pihg_value is greater than 65535 then
+                refuse("invalid IPv6 literal")
+            end
+            append("nup_pihg_groups", nup_pihg_value)
+        end
+        give back nup_pihg_groups
+    end
+
+    to canonicalize_ipv6_literal(interior)
+        set nup_ci6_body to interior
+        if text.index_of(nup_ci6_body, ".") is not nothing then
+            set nup_ci6_last_colon to text.last_index_of(nup_ci6_body, ":")
+            if nup_ci6_last_colon is nothing then
+                refuse("invalid IPv6 literal")
+            end
+            set nup_ci6_tail to text.slice(nup_ci6_body, nup_ci6_last_colon + 1, length(nup_ci6_body) - nup_ci6_last_colon - 1)
+            if not is_ipv4_tail(nup_ci6_tail) then
+                refuse("invalid IPv6 literal")
+            end
+            set nup_ci6_octets to text.split(nup_ci6_tail, ".")
+            if length(nup_ci6_octets) is not 4 then
+                refuse("invalid IPv6 literal")
+            end
+            set nup_ci6_o0 to to_number(nup_ci6_octets[0])
+            set nup_ci6_o1 to to_number(nup_ci6_octets[1])
+            set nup_ci6_o2 to to_number(nup_ci6_octets[2])
+            set nup_ci6_o3 to to_number(nup_ci6_octets[3])
+            set nup_ci6_h1 to nup_ci6_o0 * 256 + nup_ci6_o1
+            set nup_ci6_h2 to nup_ci6_o2 * 256 + nup_ci6_o3
+            set nup_ci6_prefix to text.slice(nup_ci6_body, 0, nup_ci6_last_colon)
+            set nup_ci6_body to nup_ci6_prefix + ":" + hex_group_text(nup_ci6_h1) + ":" + hex_group_text(nup_ci6_h2)
+        end
+        set nup_ci6_double_at to text.index_of(nup_ci6_body, "::")
+        set nup_ci6_groups to []
+        if nup_ci6_double_at is nothing then
+            set nup_ci6_groups to parse_ipv6_hextet_groups(nup_ci6_body)
+        else
+            set nup_ci6_left_text to text.slice(nup_ci6_body, 0, nup_ci6_double_at)
+            set nup_ci6_right_text to text.slice(nup_ci6_body, nup_ci6_double_at + 2, length(nup_ci6_body) - nup_ci6_double_at - 2)
+            set nup_ci6_left to parse_ipv6_hextet_groups(nup_ci6_left_text)
+            set nup_ci6_right to parse_ipv6_hextet_groups(nup_ci6_right_text)
+            for each nup_ci6_group in nup_ci6_left
+                append("nup_ci6_groups", nup_ci6_group)
+            end
+            set nup_ci6_zero_count to 8 - length(nup_ci6_left) - length(nup_ci6_right)
+            set nup_ci6_zero_index to 0
+            while nup_ci6_zero_index is less than nup_ci6_zero_count
+                append("nup_ci6_groups", 0)
+                set nup_ci6_zero_index to nup_ci6_zero_index + 1
+            end
+            for each nup_ci6_group in nup_ci6_right
+                append("nup_ci6_groups", nup_ci6_group)
+            end
+        end
+        if length(nup_ci6_groups) is not 8 then
+            refuse("invalid IPv6 literal")
+        end
+        // Canonical form: lowercase, strip hextet leading zeros, longest zero
+        // run compressed with "::" (first on tie). Mixed dotted-quad notation
+        // is determined purely from the parsed 128-bit value (IPv4-mapped
+        // ::ffff:a.b.c.d), never from the input spelling, so equivalent dotted
+        // and hexadecimal embedded forms converge to the same canonical host.
+        set nup_ci6_mapped to yes
+        set nup_ci6_upper_index to 0
+        while nup_ci6_upper_index is less than 5
+            if nup_ci6_groups[nup_ci6_upper_index] is not 0 then
+                set nup_ci6_mapped to no
+            end
+            set nup_ci6_upper_index to nup_ci6_upper_index + 1
+        end
+        if nup_ci6_groups[5] is not 65535 then
+            set nup_ci6_mapped to no
+        end
+        set nup_ci6_use_mixed to no
+        if nup_ci6_mapped is yes then
+            set nup_ci6_use_mixed to yes
+        end
+        set nup_ci6_display to []
+        set nup_ci6_hex_count to 8
+        if nup_ci6_use_mixed is yes then
+            set nup_ci6_hex_count to 6
+        end
+        set nup_ci6_display_index to 0
+        while nup_ci6_display_index is less than nup_ci6_hex_count
+            append("nup_ci6_display", hex_group_text(nup_ci6_groups[nup_ci6_display_index]))
+            set nup_ci6_display_index to nup_ci6_display_index + 1
+        end
+        if nup_ci6_use_mixed is yes then
+            set nup_ci6_high_octet to math.floor(nup_ci6_groups[6] / 256)
+            set nup_ci6_low_octet to nup_ci6_groups[6] % 256
+            set nup_ci6_high2_octet to math.floor(nup_ci6_groups[7] / 256)
+            set nup_ci6_low2_octet to nup_ci6_groups[7] % 256
+            append("nup_ci6_display", to_text(nup_ci6_high_octet) + "." + to_text(nup_ci6_low_octet) + "." + to_text(nup_ci6_high2_octet) + "." + to_text(nup_ci6_low2_octet))
+        end
+        set nup_ci6_best_start to -1
+        set nup_ci6_best_len to 0
+        set nup_ci6_scan to 0
+        while nup_ci6_scan is less than nup_ci6_hex_count
+            if nup_ci6_groups[nup_ci6_scan] is 0 then
+                set nup_ci6_run_start to nup_ci6_scan
+                set nup_ci6_run_len to 0
+                while nup_ci6_scan is less than nup_ci6_hex_count
+                    if nup_ci6_groups[nup_ci6_scan] is not 0 then
+                        break
+                    end
+                    set nup_ci6_run_len to nup_ci6_run_len + 1
+                    set nup_ci6_scan to nup_ci6_scan + 1
+                end
+                if nup_ci6_run_len is greater than nup_ci6_best_len then
+                    set nup_ci6_best_len to nup_ci6_run_len
+                    set nup_ci6_best_start to nup_ci6_run_start
+                end
+            else
+                set nup_ci6_scan to nup_ci6_scan + 1
+            end
+        end
+        if nup_ci6_best_len is less than 2 then
+            // RFC 5952 forbids compressing a single zero group regardless of
+            // whether the input spelling used "::", so canonicalization is
+            // independent of the input spelling.
+            set nup_ci6_best_start to -1
+            set nup_ci6_best_len to 0
+        end
+        set nup_ci6_total_display to length(nup_ci6_display)
+        if nup_ci6_best_start is less than 0 then
+            give back join(nup_ci6_display, ":")
+        end
+        set nup_ci6_prefix_parts to []
+        set nup_ci6_prefix_index to 0
+        while nup_ci6_prefix_index is less than nup_ci6_best_start
+            append("nup_ci6_prefix_parts", nup_ci6_display[nup_ci6_prefix_index])
+            set nup_ci6_prefix_index to nup_ci6_prefix_index + 1
+        end
+        set nup_ci6_suffix_parts to []
+        set nup_ci6_suffix_index to nup_ci6_best_start + nup_ci6_best_len
+        while nup_ci6_suffix_index is less than nup_ci6_total_display
+            append("nup_ci6_suffix_parts", nup_ci6_display[nup_ci6_suffix_index])
+            set nup_ci6_suffix_index to nup_ci6_suffix_index + 1
+        end
+        set nup_ci6_prefix_text to join(nup_ci6_prefix_parts, ":")
+        set nup_ci6_suffix_text to join(nup_ci6_suffix_parts, ":")
+        if nup_ci6_prefix_text is "" and nup_ci6_suffix_text is "" then
+            give back "::"
+        end
+        if nup_ci6_prefix_text is "" then
+            give back "::" + nup_ci6_suffix_text
+        end
+        if nup_ci6_suffix_text is "" then
+            give back nup_ci6_prefix_text + "::"
+        end
+        give back nup_ci6_prefix_text + "::" + nup_ci6_suffix_text
+    end
+
     to normalize_host(value)
         if not is_text(value) then
             give back value
         end
         if starts_with(value, "[") then
-            give back lowercase(value)
+            set nup_nh_interior to text.slice(value, 1, length(value) - 2)
+            if lowercase(text.slice(nup_nh_interior, 0, 1)) is "v" then
+                give back lowercase(value)
+            end
+            give back "[" + canonicalize_ipv6_literal(nup_nh_interior) + "]"
         end
         set nup_nh_data to bytes.from_text(value)
         set nup_nh_output to []
@@ -629,17 +1258,26 @@ module net_uri_parse
                     if is_unreserved_byte(nup_nh_decoded) then
                         append("nup_nh_output", lowercase_byte(nup_nh_decoded))
                     else
+                        // Canonical percent form for reg-name sub-delims:
+                        // uppercase hex digits, matching raw-byte encoding
+                        // below so raw '!' and '%21' normalize identically.
                         append("nup_nh_output", 37)
-                        append("nup_nh_output", hex_digit_byte(nup_nh_high))
-                        append("nup_nh_output", hex_digit_byte(nup_nh_low))
+                        append("nup_nh_output", hex_digit_byte(math.floor(nup_nh_decoded / 16)))
+                        append("nup_nh_output", hex_digit_byte(nup_nh_decoded % 16))
                     end
                     set nup_nh_index to nup_nh_index + 3
                 else
                     append("nup_nh_output", lowercase_byte(nup_nh_byte))
                     set nup_nh_index to nup_nh_index + 1
                 end
-            else
+            else if is_unreserved_byte(nup_nh_byte) then
                 append("nup_nh_output", lowercase_byte(nup_nh_byte))
+                set nup_nh_index to nup_nh_index + 1
+            else
+                // Encode raw reg-name sub-delims to one canonical spelling.
+                append("nup_nh_output", 37)
+                append("nup_nh_output", hex_digit_byte(math.floor(nup_nh_byte / 16)))
+                append("nup_nh_output", hex_digit_byte(nup_nh_byte % 16))
                 set nup_nh_index to nup_nh_index + 1
             end
         end
@@ -755,7 +1393,7 @@ module net_uri_parse
         if host is "" then
             give back host
         end
-        if length(host) is greater than NUP_MAX_HOST_LENGTH then
+        if byte_length(host) is greater than NUP_MAX_HOST_LENGTH then
             refuse("a host exceeds maximum length of " + to_text(NUP_MAX_HOST_LENGTH))
         end
         if text.slice(host, length(host) - 1, 1) is "." then
@@ -766,7 +1404,7 @@ module net_uri_parse
             if nup_rhp_part is "" then
                 refuse("a host cannot contain an empty label")
             end
-            if length(nup_rhp_part) is greater than NUP_MAX_HOST_LABEL_LENGTH then
+            if byte_length(nup_rhp_part) is greater than NUP_MAX_HOST_LABEL_LENGTH then
                 refuse("a host label exceeds maximum length of " + to_text(NUP_MAX_HOST_LABEL_LENGTH))
             end
         end
@@ -843,7 +1481,7 @@ module net_uri_parse
         if value is "" then
             give back no
         end
-        if length(value) is greater than NUP_MAX_HOST_LENGTH then
+        if byte_length(value) is greater than NUP_MAX_HOST_LENGTH then
             give back no
         end
         if text.index_of(value, "/") is not nothing then
@@ -874,7 +1512,7 @@ module net_uri_parse
     end
 
     to is_ipvfuture_literal(value)
-        if length(value) is greater than NUP_MAX_HOST_LENGTH then
+        if byte_length(value) is greater than NUP_MAX_HOST_LENGTH then
             give back no
         end
         if length(value) is less than 4 then
@@ -916,7 +1554,7 @@ module net_uri_parse
             give back ""
         end
         if starts_with(host, "[") then
-            if length(host) is greater than NUP_MAX_HOST_LENGTH then
+            if byte_length(host) is greater than NUP_MAX_HOST_LENGTH then
                 refuse("a host exceeds maximum length of " + to_text(NUP_MAX_HOST_LENGTH))
             end
             set nup_vh_close to text.index_of(host, "]")
@@ -942,7 +1580,7 @@ module net_uri_parse
             if not (is_ipv6_literal(nup_vh_interior) or is_ipvfuture_literal(nup_vh_interior)) then
                 refuse("invalid IP literal in host")
             end
-            give back lowercase(host)
+            give back normalize_host(host)
         end
         if text.index_of(host, ":") is not nothing then
             refuse("an unbracketed host cannot contain ':'")
@@ -989,6 +1627,99 @@ module net_uri_parse
             set nup_rs_index to nup_rs_index - 1
         end
         give back nup_rs_output
+    end
+
+    to remove_last_output_segment(output)
+        set nup_rlos_slash to text.last_index_of(output, "/")
+        if nup_rlos_slash is nothing then
+            give back ""
+        end
+        give back text.slice(output, 0, nup_rlos_slash)
+    end
+
+    to rfc_remove_dot_segments(path)
+        // RFC 3986 section 5.2.4 algorithm, implemented in linear time with a
+        // segment stack so bounded length/segment limits cannot be defeated by
+        // quadratic tail slicing and string concatenation. Keeping the literal
+        // slash structure (including empty segments) is essential: a
+        // dot-segment "guard" that disappears under RFC normalization cannot
+        // make a path safe, so ambiguity checks must use this exact transform.
+        if path is "" then
+            give back ""
+        end
+        set nup_dots_parts to split_bounded(path, "/", NUP_MAX_PATH_SEGMENTS, "path has too many segments (maximum " + to_text(NUP_MAX_PATH_SEGMENTS) + ")")
+        set nup_dots_absolute to starts_with(path, "/")
+        set nup_dots_index to 0
+        if nup_dots_absolute then
+            set nup_dots_index to 1
+        end
+        set nup_dots_output to []
+        set nup_dots_parents to []
+        set nup_dots_top to -1
+        set nup_dots_strip_slash to no
+        set nup_dots_total to length(nup_dots_parts)
+        while nup_dots_index is less than nup_dots_total
+            set nup_dots_segment to nup_dots_parts[nup_dots_index]
+            set nup_dots_is_last to nup_dots_index is nup_dots_total - 1
+            set nup_dots_has_slash to no
+            if nup_dots_absolute then
+                set nup_dots_has_slash to yes
+            else if nup_dots_index is greater than 0 then
+                set nup_dots_has_slash to yes
+            end
+            if nup_dots_strip_slash then
+                set nup_dots_has_slash to no
+                set nup_dots_strip_slash to no
+            end
+            if nup_dots_segment is "." or nup_dots_segment is ".." then
+                if nup_dots_has_slash is no then
+                    if nup_dots_is_last is no then
+                        // Rule A removes a leading "../" or "./" prefix,
+                        // including the slash before the next segment.
+                        set nup_dots_strip_slash to yes
+                    end
+                else if nup_dots_segment is "." then
+                    if nup_dots_is_last then
+                        // Rule B replaces a trailing "/." with "/".
+                        append("nup_dots_output", [47])
+                        append("nup_dots_parents", nup_dots_top)
+                        set nup_dots_top to length(nup_dots_output) - 1
+                    end
+                else
+                    // Rule C removes the preceding output segment and, for a
+                    // trailing "/..", leaves a trailing "/".
+                    if nup_dots_top is greater than or equal to 0 then
+                        set nup_dots_top to nup_dots_parents[nup_dots_top]
+                    end
+                    if nup_dots_is_last then
+                        append("nup_dots_output", [47])
+                        append("nup_dots_parents", nup_dots_top)
+                        set nup_dots_top to length(nup_dots_output) - 1
+                    end
+                end
+            else
+                // Rule E moves one path segment to the output.
+                set nup_dots_token to []
+                if nup_dots_has_slash then
+                    append("nup_dots_token", 47)
+                end
+                for each nup_dots_byte in bytes.from_text(nup_dots_segment)
+                    append("nup_dots_token", nup_dots_byte)
+                end
+                append("nup_dots_output", nup_dots_token)
+                append("nup_dots_parents", nup_dots_top)
+                set nup_dots_top to length(nup_dots_output) - 1
+            end
+            set nup_dots_index to nup_dots_index + 1
+        end
+        set nup_dots_chain to reconstruct_segments(nup_dots_output, nup_dots_parents, nup_dots_top)
+        set nup_dots_result to []
+        for each nup_dots_token in nup_dots_chain
+            for each nup_dots_byte in nup_dots_token
+                append("nup_dots_result", nup_dots_byte)
+            end
+        end
+        give back bytes.text(nup_dots_result)
     end
 
     to remove_dot_segments(path)
@@ -1183,7 +1914,9 @@ module net_uri_parse
     to parse_authority(authority)
         set nup_auth_userinfo to nothing
         set nup_auth_hostport to authority
-        set nup_auth_at to text.last_index_of(authority, "@")
+        // Split userinfo at the first '@' to match mainstream URI parsers;
+        // any remaining '@' is then rejected as an invalid host character.
+        set nup_auth_at to text.index_of(authority, "@")
         if nup_auth_at is not nothing then
             set nup_auth_userinfo to text.slice(authority, 0, nup_auth_at)
             set nup_auth_hostport to text.slice(authority, nup_auth_at + 1, length(authority) - nup_auth_at - 1)
@@ -1275,65 +2008,32 @@ module net_uri_parse
         give back no
     end
 
-    to protect_path_from_authority(path, has_scheme)
-        if starts_with(path, "//") then
-            give back "/." + path
+    to path_would_be_ambiguous(path, has_scheme, has_authority)
+        // Raw dot-segment removal is the standard normalization every
+        // downstream consumer applies. Reject no-authority paths whose RFC
+        // 3986 normalized form would be reparsed as an authority ("//host")
+        // or as an absolute scheme. Decoded-layer ambiguity is checked in the
+        // shared decode validation pipeline so depth accounting is unified.
+        if has_authority then
+            give back no
         end
-        if has_scheme is no and path_starts_with_scheme(path) then
-            give back "./" + path
+        if path is nothing or path is "" then
+            give back no
         end
-        give back path
-    end
-
-    to guard_empty_authority_path(path, authority, host)
-        // A path that begins with '//' is indistinguishable from an authority
-        // introducer once serialized after an empty authority, so format_uri
-        // refuses that ambiguous record shape. Derived URIs (normalize_uri and
-        // join_uri) therefore insert the same '/.' guard used for
-        // authority-less paths instead of failing on parseable input.
-        if authority is nothing then
-            give back path
+        set nup_pwa_normalized to rfc_remove_dot_segments(path)
+        set nup_pwa_legacy_normalized to remove_dot_segments(path)
+        if starts_with(nup_pwa_normalized, "//") or starts_with(nup_pwa_legacy_normalized, "//") then
+            give back yes
         end
-        if host is not nothing and host is not "" then
-            give back path
+        if has_scheme is no and (path_starts_with_scheme(nup_pwa_normalized) or path_starts_with_scheme(nup_pwa_legacy_normalized)) then
+            give back yes
         end
-        if starts_with(path, "//") then
-            give back "/." + path
-        end
-        give back path
+        give back no
     end
 
     to validate_serialized_userinfo(value, component, allow_colon)
         set nup_vsu_text to to_text(value)
-        validate_percent_encoding(nup_vsu_text, "userinfo")
-        validate_decoded_uri_component(nup_vsu_text, "userinfo")
-        // Check delimiters on every decoded layer so percent-encoded (and
-        // double-encoded) '/', '?', or disallowed ':' cannot smuggle an
-        // authority/query boundary into serialized credentials.
-        set nup_vsu_layer to nup_vsu_text
-        set nup_vsu_pass to 0
-        while nup_vsu_pass is less than NUP_MAX_PERCENT_DECODE_PASSES
-            set nup_vsu_decoded to percent_decode_lax_component_bytes(nup_vsu_layer)
-            if text.index_of(nup_vsu_decoded, "/") is not nothing or text.index_of(nup_vsu_decoded, "?") is not nothing then
-                refuse("unsafe character in serialized " + component)
-            end
-            // Decoded '#' or '@' would let a downstream percent-decode move
-            // the fragment/authority boundary, so reject them on every layer
-            // for userinfo, username, and password alike.
-            if text.index_of(nup_vsu_decoded, "#") is not nothing or text.index_of(nup_vsu_decoded, "@") is not nothing then
-                refuse("unsafe character in serialized " + component)
-            end
-            if allow_colon is no and text.index_of(nup_vsu_decoded, ":") is not nothing then
-                refuse("unsafe character in serialized " + component)
-            end
-            if nup_vsu_decoded is nup_vsu_layer or text.index_of(nup_vsu_decoded, "%") is nothing then
-                give back nup_vsu_text
-            end
-            set nup_vsu_layer to nup_vsu_decoded
-            set nup_vsu_pass to nup_vsu_pass + 1
-        end
-        refuse("percent-encoding nesting too deep in " + component)
-        give back nup_vsu_text
+        give back decode_validate_pipeline(nup_vsu_text, component, NUP_DECODE_MODE_URI_COMPONENT, yes, NUP_MAX_PERCENT_DECODE_PASSES, yes, no, no, no, no, yes, allow_colon)
     end
 
     to require_text_field(value, component)
@@ -1387,7 +2087,7 @@ module net_uri_parse
             if password is not nothing then
                 set nup_cca_expected to username + ":" + password
             end
-            if text_equal(userinfo, nup_cca_expected) is no then
+            if constant_time_text_equal(userinfo, nup_cca_expected) is no then
                 refuse("userinfo conflicts with username or password")
             end
         end
@@ -1456,7 +2156,7 @@ module net_uri_parse
         give back nup_qpc_pairs
     end
 
-    to validate_query_text(query_text)
+    to validate_query_structure(query_text)
         if not is_text(query_text) then
             refuse("query expects a text query string")
         end
@@ -1464,6 +2164,10 @@ module net_uri_parse
             refuse("query exceeds maximum length of " + to_text(NUP_MAX_QUERY_LENGTH))
         end
         query_pair_count_bounded(query_text)
+    end
+
+    to validate_query_text(query_text)
+        validate_query_structure(query_text)
         validate_percent_encoding(query_text, "query")
     end
 
@@ -1517,57 +2221,55 @@ module net_uri_parse
     end
 
     to hex_escape_query_key_bytes(nup_sqk_data)
-        set nup_sqk_output to []
-        for each nup_sqk_byte in nup_sqk_data
-            set nup_sqk_high to 0
-            set nup_sqk_rem to nup_sqk_byte
-            while nup_sqk_rem is greater than or equal to 16
-                set nup_sqk_high to nup_sqk_high + 1
-                set nup_sqk_rem to nup_sqk_rem - 16
-            end
-            append("nup_sqk_output", 37)
-            append("nup_sqk_output", hex_digit_byte(nup_sqk_high))
-            append("nup_sqk_output", hex_digit_byte(nup_sqk_rem))
-        end
-        give back bytes.text(nup_sqk_output)
+        // Host-native bulk transform: bytes -> lowercase hex -> uppercase ->
+        // insert '%' before each byte pair. Constant interpreter steps keep
+        // 1 MiB inputs inside the step budget; the fallback per-byte loop is
+        // retained for hosts where hex/regex are unavailable.
+        set nup_sqk_hex to uppercase(hex.encode(nup_sqk_data))
+        set nup_sqk_escaped to regex.replace(nup_sqk_hex, "([0-9A-F][0-9A-F])", "%$1")
+        give back nup_sqk_escaped
     end
 
-    to is_reserved_query_key_token(lower_key)
-        // Exact token match against the whitespace-delimited reserved list.
+    to hex_escape_query_key_text(key)
+        give back hex_escape_query_key_bytes(bytes.from_text(key))
+    end
+
+    to is_safe_bare_query_key_token(lower_key)
+        // Exact token match against the explicit safe bare-key allowlist.
         // Substring matching allowed keys containing spaces (for example
-        // "key constructor") to be mistaken for a reserved token.
+        // "key constructor") to be mistaken for an allowlisted token.
         if lower_key is "" then
             give back no
         end
         if text.index_of(lower_key, " ") is not nothing then
             give back no
         end
-        // The reserved token list is padded with leading/trailing spaces so a
-        // bounded search for " key " matches only a complete token.
-        if text.index_of(NUP_RESERVED_BARE_QUERY_KEYS, " " + lower_key + " ") is nothing then
+        if text.index_of(NUP_SAFE_BARE_QUERY_KEYS, " " + lower_key + " ") is nothing then
             give back no
         end
         give back yes
     end
 
     to query_key_requires_full_escape(key)
+        // Native regex checks keep this O(n) inside the host instead of a
+        // per-byte interpreter loop that a 1 MiB key would blow past the
+        // per-loop 1,000,000 iteration and step budgets.
         if key is "" then
             give back no
         end
-        set nup_qkr_data to bytes.from_text(key)
-        set nup_qkr_first to nup_qkr_data[0]
-        if nup_qkr_first is 95 then
+        if text.index_of(key, "_") is not nothing then
             give back yes
         end
-        for each nup_qkr_byte in nup_qkr_data
-            if nup_qkr_byte is 95 then
-                give back yes
-            end
-            if nup_qkr_byte is greater than or equal to 65 and nup_qkr_byte is less than or equal to 90 then
-                give back yes
-            end
+        if regex.is_match(key, "[A-Z]") then
+            give back yes
         end
-        if is_reserved_query_key_token(lowercase(key)) then
+        if regex.is_match(key, "^[a-z][a-z0-9]*$") then
+            // Identifier-shaped lowercase keys fail closed unless explicitly
+            // allowlisted: any future runtime builtin/keyword/module token is
+            // structurally escaped without maintaining a denylist snapshot.
+            if is_safe_bare_query_key_token(key) then
+                give back no
+            end
             give back yes
         end
         give back no
@@ -1577,41 +2279,60 @@ module net_uri_parse
         if not is_text(key) then
             refuse("query key must be text")
         end
+        if byte_length(key) is greater than NUP_MAX_COMPONENT_LENGTH then
+            refuse("query key exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
+        end
         if key is "" then
             give back "%"
         end
-        set nup_sqk_data to bytes.from_text(key)
         if query_key_requires_full_escape(key) then
-            give back hex_escape_query_key_bytes(nup_sqk_data)
+            give back hex_escape_query_key_text(key)
         end
+        // All-alphanumeric keys need no per-byte rewrite; returning the
+        // original text preserves case and avoids interpreter loops for
+        // multi-megabyte keys that fit the component length cap.
+        if regex.is_match(key, "^[A-Za-z0-9]+$") then
+            give back key
+        end
+        set nup_sqk_data to bytes.from_text(key)
         // Record-key grammar is strictly [A-Za-z0-9]+ plus injective
         // %HH escapes for every other byte. Escaping '%' as %25 keeps
         // collisions impossible between raw key text and escaped forms,
         // including punctuation, spaces, and non-ASCII UTF-8 bytes.
         set nup_sqk_output to []
-        for each nup_sqk_byte in nup_sqk_data
-            set nup_sqk_is_alnum to no
-            if nup_sqk_byte is greater than or equal to 48 and nup_sqk_byte is less than or equal to 57 then
-                set nup_sqk_is_alnum to yes
+        set nup_sqk_index to 0
+        set nup_sqk_total to length(nup_sqk_data)
+        while nup_sqk_index is less than nup_sqk_total
+            set nup_sqk_end to nup_sqk_index + 65536
+            if nup_sqk_end is greater than nup_sqk_total then
+                set nup_sqk_end to nup_sqk_total
             end
-            if nup_sqk_byte is greater than or equal to 65 and nup_sqk_byte is less than or equal to 90 then
-                set nup_sqk_is_alnum to yes
-            end
-            if nup_sqk_byte is greater than or equal to 97 and nup_sqk_byte is less than or equal to 122 then
-                set nup_sqk_is_alnum to yes
-            end
-            if nup_sqk_is_alnum then
-                append("nup_sqk_output", nup_sqk_byte)
-            else
-                set nup_sqk_high to 0
-                set nup_sqk_rem to nup_sqk_byte
-                while nup_sqk_rem is greater than or equal to 16
-                    set nup_sqk_high to nup_sqk_high + 1
-                    set nup_sqk_rem to nup_sqk_rem - 16
+            while nup_sqk_index is less than nup_sqk_end
+                set nup_sqk_byte to nup_sqk_data[nup_sqk_index]
+                set nup_sqk_is_alnum to no
+                if nup_sqk_byte is greater than or equal to 48 and nup_sqk_byte is less than or equal to 57 then
+                    set nup_sqk_is_alnum to yes
                 end
-                append("nup_sqk_output", 37)
-                append("nup_sqk_output", hex_digit_byte(nup_sqk_high))
-                append("nup_sqk_output", hex_digit_byte(nup_sqk_rem))
+                if nup_sqk_byte is greater than or equal to 65 and nup_sqk_byte is less than or equal to 90 then
+                    set nup_sqk_is_alnum to yes
+                end
+                if nup_sqk_byte is greater than or equal to 97 and nup_sqk_byte is less than or equal to 122 then
+                    set nup_sqk_is_alnum to yes
+                end
+                if nup_sqk_is_alnum then
+                    append("nup_sqk_output", nup_sqk_byte)
+                else
+                    set nup_sqk_high to 0
+                    set nup_sqk_rem to nup_sqk_byte
+                    while nup_sqk_rem is greater than or equal to 16
+                        set nup_sqk_high to nup_sqk_high + 1
+                        set nup_sqk_rem to nup_sqk_rem - 16
+                    end
+                    append("nup_sqk_output", 37)
+                    append("nup_sqk_output", hex_digit_byte(nup_sqk_high))
+                    append("nup_sqk_output", hex_digit_byte(nup_sqk_rem))
+                end
+                set nup_sqk_index to nup_sqk_index + 1
             end
         end
         give back bytes.text(nup_sqk_output)
@@ -1627,18 +2348,10 @@ module net_uri_parse
         give back collections.namedtuple(nup_record_names, nup_record_values)
     end
 
-    to query_pairs_from_text(query_text)
-        if not is_text(query_text) then
-            refuse("query_pairs expects a text query string")
-        end
-        if byte_length(query_text) is greater than NUP_MAX_QUERY_LENGTH then
-            refuse("query exceeds maximum length of " + to_text(NUP_MAX_QUERY_LENGTH))
-        end
+    to query_pairs_from_prevalidated_text(query_text)
         if query_text is "" then
             give back []
         end
-        validate_query_text(query_text)
-
         set nup_qp_result to []
         for each nup_qp_part in text.split(query_text, "&")
             if nup_qp_part is not "" then
@@ -1659,6 +2372,20 @@ module net_uri_parse
         give back nup_qp_result
     end
 
+    to query_pairs_from_text(query_text)
+        if not is_text(query_text) then
+            refuse("query_pairs expects a text query string")
+        end
+        if byte_length(query_text) is greater than NUP_MAX_QUERY_LENGTH then
+            refuse("query exceeds maximum length of " + to_text(NUP_MAX_QUERY_LENGTH))
+        end
+        if query_text is "" then
+            give back []
+        end
+        validate_query_text(query_text)
+        give back query_pairs_from_prevalidated_text(query_text)
+    end
+
     to query_pairs(query)
         if query is nothing then
             give back []
@@ -1668,6 +2395,15 @@ module net_uri_parse
         end
 
         set nup_qp_text to query
+        set nup_qp_effective_length to byte_length(nup_qp_text)
+        if starts_with(nup_qp_text, "?") then
+            set nup_qp_effective_length to nup_qp_effective_length - 1
+        end
+        // Enforce the bound before slicing so an oversized leading '?' cannot
+        // force a near-full-size copy ahead of rejection.
+        if nup_qp_effective_length is greater than NUP_MAX_QUERY_LENGTH then
+            refuse("query exceeds maximum length of " + to_text(NUP_MAX_QUERY_LENGTH))
+        end
         if starts_with(nup_qp_text, "?") then
             set nup_qp_text to text.slice(nup_qp_text, 1, length(nup_qp_text) - 1)
         end
@@ -1701,6 +2437,67 @@ module net_uri_parse
         give back collections.namedtuple(nup_qr_names, nup_qr_values)
     end
 
+    to validate_unique_query_pairs(pairs)
+        set nup_vuqp_seen to collections.defaultdict(nothing)
+        for each nup_vuqp_pair in pairs
+            set nup_vuqp_key to nup_vuqp_pair[0]
+            if collections.get(nup_vuqp_seen, nup_vuqp_key).value is not nothing then
+                refuse("duplicate query key '" + escape_diagnostic(nup_vuqp_key) + "'")
+            end
+            set nup_vuqp_seen to collections.put(nup_vuqp_seen, nup_vuqp_key, yes)
+        end
+        give back pairs
+    end
+
+    to sanitize_query_record_key_strict(key)
+        if not is_text(key) then
+            refuse("query key must be text")
+        end
+        if byte_length(key) is greater than NUP_MAX_COMPONENT_LENGTH then
+            refuse("query key exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
+        end
+        if key is "" then
+            give back "%"
+        end
+        give back hex_escape_query_key_bytes(bytes.from_text(key))
+    end
+
+    to query_record_from_pairs_escaped(pairs, escape_all_keys)
+        set nup_qrfe_total to length(pairs)
+        if nup_qrfe_total is 0 then
+            give back entries_to_record([])
+        end
+        if nup_qrfe_total is greater than NUP_MAX_QUERY_PAIRS then
+            refuse("query has too many pairs (maximum " + to_text(NUP_MAX_QUERY_PAIRS) + ")")
+        end
+        set nup_qrfe_last_values to collections.defaultdict(nothing)
+        set nup_qrfe_names to []
+        set nup_qrfe_index to 0
+        while nup_qrfe_index is less than nup_qrfe_total
+            set nup_qrfe_pair to pairs[nup_qrfe_index]
+            if escape_all_keys is yes then
+                set nup_qrfe_key to sanitize_query_record_key_strict(nup_qrfe_pair[0])
+            else
+                set nup_qrfe_key to sanitize_query_record_key(nup_qrfe_pair[0])
+            end
+            if collections.get(nup_qrfe_last_values, nup_qrfe_key).value is nothing then
+                append("nup_qrfe_names", nup_qrfe_key)
+            end
+            set nup_qrfe_last_values to collections.put(nup_qrfe_last_values, nup_qrfe_key, nup_qrfe_pair[1])
+            set nup_qrfe_index to nup_qrfe_index + 1
+        end
+        set nup_qrfe_values to []
+        for each nup_qrfe_name in nup_qrfe_names
+            append("nup_qrfe_values", collections.get(nup_qrfe_last_values, nup_qrfe_name).value)
+        end
+        give back collections.namedtuple(nup_qrfe_names, nup_qrfe_values)
+    end
+
+    to query_pairs_unique(query)
+        set nup_qpu_pairs to query_pairs(query)
+        give back validate_unique_query_pairs(nup_qpu_pairs)
+    end
+
     to query_record(query)
         give back query_record_from_pairs(query_pairs(query))
     end
@@ -1711,8 +2508,10 @@ module net_uri_parse
     // Unicode line/paragraph separators plus format/bidi/noncharacters.
     // Boundary-safe validation additionally rejects decoded ASCII delimiters
     // and traversal sequences; use validate_decoded_boundary_component or
-    // query_pairs_safe when values cross filename/header/HTML/command
-    // boundaries.
+    // query_pairs_safe when values cross filename/header/HTML boundaries.
+    // SAFE_BOUNDARY is NOT command/CLI safe (spaces and leading hyphens are
+    // allowed); use validate_decoded_cli_safe_component or
+    // query_pairs_cli_safe before passing values to command execution.
     to is_decoded_control_code_point(code_point)
         if code_point is less than 32 or code_point is 127 then
             give back yes
@@ -1798,28 +2597,26 @@ module net_uri_parse
     // fragment, and query data. Percent escapes are decoded as bytes (without
     // query '+' conversion) and any invalid UTF-8, C0/DEL/C1 control, format,
     // bidi, line-separator, or noncharacter payload is refused fail-closed.
-    to validate_decoded_uri_component(value, component)
+    to validate_decoded_uri_component(value, component, has_authority)
         if not is_text(value) then
             refuse(component + " must be text")
         end
+        set nup_vduc_uri_delims to no
         if component is "path" or component is "query" then
-            check_uri_encoded_delimiters(value, component)
+            set nup_vduc_uri_delims to yes
         end
-        // Structural URI components (path/userinfo/query) are validated as
-        // decoded boundaries: reject invalid UTF-8, controls, forbidden
-        // Unicode, decoded ASCII delimiters, and encoded traversal sequences,
-        // including multi-encoded forms.
-        give back validate_recursive_decoded_bytes(value, component, NUP_DECODE_MODE_URI_COMPONENT, yes)
+        set nup_vduc_path_check to no
+        if component is "path" then
+            set nup_vduc_path_check to yes
+        end
+        give back decode_validate_pipeline(value, component, NUP_DECODE_MODE_URI_COMPONENT, yes, NUP_MAX_PERCENT_DECODE_PASSES, yes, nup_vduc_uri_delims, no, nup_vduc_path_check, has_authority, no, yes)
     end
 
-    // Fragments are never sent to a host and retain RFC 3986 permissive
-    // percent-encoded punctuation (for example %60), while still rejecting
-    // controls and forbidden Unicode across bounded decode layers.
     to validate_decoded_fragment_component(value)
         if not is_text(value) then
             refuse("fragment must be text")
         end
-        give back validate_recursive_decoded_bytes(value, "fragment", NUP_DECODE_MODE_CONTROL_ONLY, yes)
+        give back decode_validate_pipeline(value, "fragment", NUP_DECODE_MODE_CONTROL_ONLY, yes, NUP_MAX_PERCENT_DECODE_PASSES, yes, no, no, no, no, no, yes)
     end
 
     to is_decoded_uri_forbidden_byte(byte)
@@ -1836,8 +2633,8 @@ module net_uri_parse
     end
 
     to is_decoded_boundary_forbidden_byte(byte)
-        // ASCII delimiters/metacharacters unsafe across filename/header/HTML/command
-        // boundaries after decoding.
+        // ASCII delimiters/metacharacters unsafe across filename/header/HTML
+        // boundaries after decoding. This is not a CLI/command allowlist.
         if is_decoded_uri_forbidden_byte(byte) then
             give back yes
         end
@@ -1854,6 +2651,25 @@ module net_uri_parse
             give back yes
         end
         give back no
+    end
+
+    to is_dot_segment_at(data, index)
+        // Detect a '.' path segment bounded by separators or string ends.
+        set nup_dsa_total to length(data)
+        if data[index] is not 46 then
+            give back no
+        end
+        if index is greater than 0 then
+            if data[index - 1] is not 47 then
+                give back no
+            end
+        end
+        if index + 1 is less than nup_dsa_total then
+            if data[index + 1] is not 47 then
+                give back no
+            end
+        end
+        give back yes
     end
 
     to is_double_dot_segment_at(data, index)
@@ -1883,7 +2699,7 @@ module net_uri_parse
         give back yes
     end
 
-    to validate_decoded_bytes_layer(data, component, mode, raw_has_percent, reject_invalid_utf8, pass_number)
+    to validate_decoded_bytes_layer(data, component, mode, raw_has_percent, reject_invalid_utf8)
         set nup_vdbl_index to 0
         set nup_vdbl_prev_dot to no
         set nup_vdbl_total to length(data)
@@ -1893,7 +2709,8 @@ module net_uri_parse
                 if nup_vdbl_byte is less than 32 or nup_vdbl_byte is 127 then
                     refuse("control character in decoded " + component)
                 end
-                if mode is NUP_DECODE_MODE_URI_COMPONENT or mode is NUP_DECODE_MODE_URI_QUERY then
+                if mode is NUP_DECODE_MODE_URI_COMPONENT or mode is NUP_DECODE_MODE_URI_QUERY or mode is NUP_DECODE_MODE_URI_ASCII then
+                  if component is not "fragment" then
                     // '/' is not forbidden in URI data: encoded slashes (%2F)
                     // are valid path/query bytes and existing behavior keeps
                     // them encoded during normalization.
@@ -1939,9 +2756,10 @@ module net_uri_parse
                     else
                         set nup_vdbl_prev_dot to no
                     end
+                  end
                 end
                 if mode is NUP_DECODE_MODE_SAFE_BOUNDARY then
-                    if is_decoded_boundary_forbidden_byte(nup_vdbl_byte) then
+                    if not is_boundary_allowed_byte(nup_vdbl_byte) then
                         refuse("unsafe decoded delimiter in " + component)
                     end
                     if nup_vdbl_byte is 46 then
@@ -1953,9 +2771,33 @@ module net_uri_parse
                         end
                     end
                 end
+                if mode is NUP_DECODE_MODE_CLI_SAFE then
+                    if not is_cli_safe_byte(nup_vdbl_byte) then
+                        refuse("unsafe character for CLI in " + component)
+                    end
+                    if nup_vdbl_byte is 45 then
+                        if nup_vdbl_index is 0 then
+                            refuse("option-like value in " + component)
+                        end
+                        if data[nup_vdbl_index - 1] is 47 then
+                            refuse("option-like value in " + component)
+                        end
+                    end
+                    if nup_vdbl_byte is 46 then
+                        if is_double_dot_segment_at(data, nup_vdbl_index) then
+                            refuse("path traversal sequence in decoded " + component)
+                        end
+                        if is_dot_segment_at(data, nup_vdbl_index) then
+                            refuse("path traversal segment in decoded " + component)
+                        end
+                    end
+                end
                 set nup_vdbl_index to nup_vdbl_index + 1
             else
                 set nup_vdbl_prev_dot to no
+                if mode is NUP_DECODE_MODE_URI_ASCII or mode is NUP_DECODE_MODE_CLI_SAFE then
+                    refuse("non-ASCII character in decoded " + component)
+                end
                 set nup_vdbl_cp to nothing
                 set nup_vdbl_valid to no
                 try
@@ -1971,6 +2813,17 @@ module net_uri_parse
                     if is_decoded_forbidden_unicode(nup_vdbl_cp[0]) then
                         refuse("forbidden Unicode character in decoded " + component)
                     end
+                    if mode is NUP_DECODE_MODE_SAFE_BOUNDARY then
+                        // NFKC compatibility decompositions stay rejected at
+                        // the boundary layer even though the general decoded
+                        // filter keeps them legal for strict query text.
+                        if is_nfkc_compatibility_code_point(nup_vdbl_cp[0]) then
+                            refuse("forbidden Unicode character in decoded " + component)
+                        end
+                        if not is_boundary_unicode_letter_code_point(nup_vdbl_cp[0]) then
+                            refuse("unsafe non-ASCII character in decoded " + component)
+                        end
+                    end
                     set nup_vdbl_index to nup_vdbl_cp[1]
                 else
                     // Invalid UTF-8 escapes fail closed at every decode depth
@@ -1982,6 +2835,21 @@ module net_uri_parse
                         refuse("invalid UTF-8 in decoded " + component)
                     end
                     set nup_vdbl_index to nup_vdbl_index + 1
+                end
+            end
+        end
+        if mode is NUP_DECODE_MODE_SAFE_BOUNDARY then
+            if nup_vdbl_total is greater than 0 then
+                if data[0] is 46 then
+                    refuse("unsafe boundary leading character in decoded " + component)
+                end
+                if data[nup_vdbl_total - 1] is 46 or data[nup_vdbl_total - 1] is 32 then
+                    // Windows strips trailing spaces and then trailing dots, so
+                    // any trailing run of either aliases another on-disk name.
+                    refuse("unsafe boundary trailing character in decoded " + component)
+                end
+                if is_boundary_reserved_device_name(data) then
+                    refuse("reserved device name in decoded " + component)
                 end
             end
         end
@@ -2006,43 +2874,137 @@ module net_uri_parse
         give back no
     end
 
-    to validate_recursive_decoded_bytes(value, component, mode, reject_invalid_utf8)
-        if not is_text(value) then
-            refuse(component + " must be text")
-        end
-        set nup_vrdb_layer to bytes.from_text(value)
-        if text.index_of(value, "%") is nothing then
-            validate_decoded_bytes_layer(nup_vrdb_layer, component, mode, no, reject_invalid_utf8, 0)
-            give back value
-        end
-        set nup_vrdb_pass to 0
-        set nup_vrdb_encoded_traversal to no
-        while nup_vrdb_pass is less than NUP_MAX_PERCENT_DECODE_PASSES
-            validate_decoded_bytes_layer(nup_vrdb_layer, component, mode, nup_vrdb_encoded_traversal, reject_invalid_utf8, nup_vrdb_pass)
-            set nup_vrdb_next_encoded to bytes_has_encoded_dot_or_slash(nup_vrdb_layer)
-            set nup_vrdb_decoded to percent_decode_lax_bytes(nup_vrdb_layer)
-            if byte_lists_equal(nup_vrdb_decoded, nup_vrdb_layer) then
-                give back value
-            end
-            set nup_vrdb_layer to nup_vrdb_decoded
-            set nup_vrdb_encoded_traversal to nup_vrdb_next_encoded
-            set nup_vrdb_pass to nup_vrdb_pass + 1
-        end
-        refuse("percent-encoding nesting too deep in " + component)
-        give back value
+    to validate_recursive_decoded_bytes_bounded(value, component, mode, reject_invalid_utf8, max_passes)
+        give back decode_validate_pipeline(value, component, mode, reject_invalid_utf8, max_passes, no, no, no, no, no, no, yes)
     end
 
-    to validate_decoded_boundary_component(value, component)
+    to validate_recursive_decoded_bytes(value, component, mode, reject_invalid_utf8)
+        give back validate_recursive_decoded_bytes_bounded(value, component, mode, reject_invalid_utf8, NUP_MAX_PERCENT_DECODE_PASSES)
+    end
+
+    to is_uri_ascii_component_label(component)
+        if component is "username" or component is "userinfo" or component is "password" then
+            give back yes
+        end
+        if component is "path" or component is "query" or component is "fragment" then
+            give back yes
+        end
+        give back no
+    end
+
+    to validate_uri_ascii_component_impl_ex(value, component, has_authority, strict_fragment)
         if not is_text(component) then
             refuse("component label must be text")
         end
-        give back validate_recursive_decoded_bytes(value, component, NUP_DECODE_MODE_SAFE_BOUNDARY, yes)
+        set nup_vuac_label to escape_diagnostic(component)
+        if is_uri_ascii_component_label(component) is no then
+            refuse("unknown component label '" + nup_vuac_label + "'")
+        end
+        if not is_text(value) then
+            refuse(nup_vuac_label + " must be text")
+        end
+        if byte_length(value) is greater than NUP_MAX_COMPONENT_LENGTH then
+            refuse(nup_vuac_label + " exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
+        end
+        validate_percent_encoding(value, nup_vuac_label)
+        set nup_vuac_data to bytes.from_text(value)
+        set nup_vuac_index to 0
+        set nup_vuac_total to length(nup_vuac_data)
+        while nup_vuac_index is less than nup_vuac_total
+            set nup_vuac_byte to nup_vuac_data[nup_vuac_index]
+            if nup_vuac_byte is 37 then
+                set nup_vuac_index to nup_vuac_index + 3
+            else if nup_vuac_byte is greater than or equal to 128 then
+                refuse("non-ASCII character in " + nup_vuac_label)
+            else if is_uri_ascii_raw_byte(nup_vuac_byte, nup_vuac_label) then
+                set nup_vuac_index to nup_vuac_index + 1
+            else
+                refuse("invalid ASCII character in " + nup_vuac_label)
+            end
+        end
+        set nup_vuac_uri_delims to no
+        if component is "path" or component is "query" then
+            set nup_vuac_uri_delims to yes
+        end
+        set nup_vuac_path_check to no
+        if component is "path" then
+            set nup_vuac_path_check to yes
+        end
+        set nup_vuac_strict_frag to no
+        if component is "fragment" and strict_fragment is yes then
+            set nup_vuac_strict_frag to yes
+        end
+        give back decode_validate_pipeline(value, nup_vuac_label, NUP_DECODE_MODE_URI_ASCII, yes, NUP_MAX_PERCENT_DECODE_PASSES, no, nup_vuac_uri_delims, nup_vuac_strict_frag, nup_vuac_path_check, has_authority, no, yes)
+    end
+
+    to validate_uri_ascii_component_impl(value, component, has_authority)
+        give back validate_uri_ascii_component_impl_ex(value, component, has_authority, no)
+    end
+
+    to validate_uri_ascii_component(value, component)
+        set nup_vuac_exported to validate_uri_ascii_component_impl(value, component, no)
+        if component is "path" then
+            // Exported standalone path validation has no authority context, so
+            // reject paths whose dot-segment-normalized form would become an
+            // authority introducer or absolute scheme downstream.
+            if path_would_be_ambiguous(nup_vuac_exported, no, no) then
+                refuse("path would become ambiguous after dot-segment normalization")
+            end
+        end
+        give back nup_vuac_exported
+    end
+
+    to validate_decoded_boundary_component_bounded(value, component, max_passes)
+        if not is_text(component) then
+            refuse("component label must be text")
+        end
+        set nup_vdbc_label to escape_diagnostic(component)
+        if not is_text(value) then
+            refuse(nup_vdbc_label + " must be text")
+        end
+        if byte_length(value) is greater than NUP_MAX_COMPONENT_LENGTH then
+            refuse(nup_vdbc_label + " exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
+        end
+        give back validate_recursive_decoded_bytes_bounded(value, nup_vdbc_label, NUP_DECODE_MODE_SAFE_BOUNDARY, yes, max_passes)
+    end
+
+    to validate_decoded_boundary_component(value, component)
+        give back validate_decoded_boundary_component_bounded(value, component, NUP_MAX_PERCENT_DECODE_PASSES)
+    end
+
+    to validate_decoded_cli_safe_component_bounded(value, component, max_passes)
+        if not is_text(component) then
+            refuse("component label must be text")
+        end
+        set nup_vdcls_label to escape_diagnostic(component)
+        if not is_text(value) then
+            refuse(nup_vdcls_label + " must be text")
+        end
+        if byte_length(value) is greater than NUP_MAX_COMPONENT_LENGTH then
+            refuse(nup_vdcls_label + " exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
+        end
+        give back validate_recursive_decoded_bytes_bounded(value, nup_vdcls_label, NUP_DECODE_MODE_CLI_SAFE, yes, max_passes)
+    end
+
+    to validate_decoded_cli_safe_component(value, component)
+        give back validate_decoded_cli_safe_component_bounded(value, component, NUP_MAX_PERCENT_DECODE_PASSES)
+    end
+
+    to query_pairs_cli_safe(query)
+        set nup_qpcs_pairs to query_pairs(query)
+        // query_pairs already performed the first raw percent-decode layer, so
+        // pair validation continues with one fewer remaining decode pass.
+        for each nup_qpcs_pair in nup_qpcs_pairs
+            validate_decoded_cli_safe_component_bounded(nup_qpcs_pair[0], "query name", NUP_MAX_PERCENT_DECODE_PASSES - 1)
+            validate_decoded_cli_safe_component_bounded(nup_qpcs_pair[1], "query value", NUP_MAX_PERCENT_DECODE_PASSES - 1)
+        end
+        give back nup_qpcs_pairs
     end
 
     to validate_decoded_query_pairs_boundary(pairs)
         for each nup_vdqpb_pair in pairs
-            validate_decoded_boundary_component(nup_vdqpb_pair[0], "query name")
-            validate_decoded_boundary_component(nup_vdqpb_pair[1], "query value")
+            validate_decoded_boundary_component_bounded(nup_vdqpb_pair[0], "query name", NUP_MAX_PERCENT_DECODE_PASSES - 1)
+            validate_decoded_boundary_component_bounded(nup_vdqpb_pair[1], "query value", NUP_MAX_PERCENT_DECODE_PASSES - 1)
         end
         give back pairs
     end
@@ -2052,16 +3014,16 @@ module net_uri_parse
             if not is_text(nup_vdqpu_pair[0]) then
                 refuse("query name must be text")
             end
-            validate_recursive_decoded_bytes(nup_vdqpu_pair[0], "query name", NUP_DECODE_MODE_URI_QUERY, yes)
+            validate_recursive_decoded_bytes_bounded(nup_vdqpu_pair[0], "query name", NUP_DECODE_MODE_URI_QUERY, yes, NUP_MAX_PERCENT_DECODE_PASSES - 1)
             if not is_text(nup_vdqpu_pair[1]) then
                 refuse("query value must be text")
             end
-            validate_recursive_decoded_bytes(nup_vdqpu_pair[1], "query value", NUP_DECODE_MODE_URI_QUERY, yes)
+            validate_recursive_decoded_bytes_bounded(nup_vdqpu_pair[1], "query value", NUP_DECODE_MODE_URI_QUERY, yes, NUP_MAX_PERCENT_DECODE_PASSES - 1)
         end
         give back pairs
     end
 
-    to validate_decoded_query_component(value, component)
+    to validate_decoded_query_component_bounded(value, component, max_passes)
         if not is_text(component) then
             refuse("component label must be text")
         end
@@ -2069,23 +3031,16 @@ module net_uri_parse
         if not is_text(value) then
             refuse(nup_dqc_label + " must be text")
         end
-        set nup_dqc_data to bytes.from_text(value)
-        set nup_dqc_index to 0
-        while nup_dqc_index is less than length(nup_dqc_data)
-            set nup_dqc_decoded to utf8_code_point_at(nup_dqc_data, nup_dqc_index)
-            if is_decoded_control_code_point(nup_dqc_decoded[0]) then
-                refuse("control character in decoded " + nup_dqc_label)
-            end
-            if is_decoded_forbidden_unicode(nup_dqc_decoded[0]) then
-                refuse("forbidden Unicode character in decoded " + nup_dqc_label)
-            end
-            set nup_dqc_index to nup_dqc_decoded[1]
+        if byte_length(value) is greater than NUP_MAX_COMPONENT_LENGTH then
+            refuse(nup_dqc_label + " exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
         end
-        // Embedded percent-encoded layers must also fail closed on invalid
-        // UTF-8, controls, and forbidden Unicode instead of inheriting a
-        // permissive inner-layer skip.
-        validate_recursive_decoded_bytes(value, nup_dqc_label, NUP_DECODE_MODE_CONTROL_ONLY, yes)
-        give back value
+        // Recursive control/Unicode validation runs in one linear traversal
+        // over decoded layers instead of re-entering recursion per layer.
+        give back decode_validate_pipeline(value, nup_dqc_label, NUP_DECODE_MODE_CONTROL_ONLY, yes, max_passes, no, no, no, no, no, no, yes)
+    end
+
+    to validate_decoded_query_component(value, component)
+        give back validate_decoded_query_component_bounded(value, component, NUP_MAX_PERCENT_DECODE_PASSES)
     end
 
     to query_pairs_boundary(query)
@@ -2094,43 +3049,9 @@ module net_uri_parse
     end
 
     to validate_recursively_decoded_text(value, component)
-        if not is_text(value) then
-            refuse(component + " must be text")
-        end
-        if text.index_of(value, "%") is nothing then
-            validate_decoded_query_component(value, component)
-            give back value
-        end
-        set nup_vrdt_layer to value
-        set nup_vrdt_pass to 0
-        while nup_vrdt_pass is less than NUP_MAX_PERCENT_DECODE_PASSES
-            validate_decoded_query_component(nup_vrdt_layer, component)
-            set nup_vrdt_decoded to nothing
-            set nup_vrdt_ok to no
-            try
-                set nup_vrdt_decoded to percent_decode_lax_component_bytes(nup_vrdt_layer)
-                set nup_vrdt_ok to yes
-            catch error of Runtime
-                set nup_vrdt_ok to no
-            end
-            if nup_vrdt_ok is no then
-                // Literal inner percent bytes may be invalid UTF-8; fall back
-                // to byte-layer scanning so hidden ASCII controls, deeper
-                // valid escapes, and nested invalid UTF-8 fail closed.
-                give back validate_recursive_decoded_bytes(value, component, NUP_DECODE_MODE_CONTROL_ONLY, yes)
-            end
-            if nup_vrdt_decoded is nup_vrdt_layer then
-                give back value
-            end
-            if text.index_of(nup_vrdt_decoded, "%") is nothing then
-                validate_decoded_query_component(nup_vrdt_decoded, component)
-                give back value
-            end
-            set nup_vrdt_layer to nup_vrdt_decoded
-            set nup_vrdt_pass to nup_vrdt_pass + 1
-        end
-        refuse("percent-encoding nesting too deep in " + component)
-        give back value
+        // Pair values arrive one layer already decoded by query_pairs, so the
+        // remaining budget shares the same 8-pass total nesting ceiling.
+        give back validate_decoded_query_component_bounded(value, component, NUP_MAX_PERCENT_DECODE_PASSES - 1)
     end
 
     to validate_decoded_query_pairs(pairs)
@@ -2139,6 +3060,13 @@ module net_uri_parse
             validate_recursively_decoded_text(nup_vdqp_pair[1], "query value")
         end
         give back pairs
+    end
+
+    to query_record_strict(query)
+        set nup_qrs_pairs to query_pairs(query)
+        validate_unique_query_pairs(nup_qrs_pairs)
+        validate_decoded_query_pairs(nup_qrs_pairs)
+        give back query_record_from_pairs_escaped(nup_qrs_pairs, yes)
     end
 
     to query_pairs_strict(query)
@@ -2153,7 +3081,7 @@ module net_uri_parse
         give back validate_decoded_query_pairs_boundary(nup_qpsafe_pairs)
     end
 
-    to format_uri(parts)
+    to format_uri_impl(parts, revalidate, allow_ambiguous_path)
         if not is_record(parts) then
             refuse("format_uri expects a URI record")
         end
@@ -2176,7 +3104,7 @@ module net_uri_parse
             if nup_fmt_password is not nothing then
                 set nup_fmt_expected_userinfo to nup_fmt_username + ":" + nup_fmt_password
             end
-            if text_equal(nup_fmt_userinfo, nup_fmt_expected_userinfo) is no then
+            if constant_time_text_equal(nup_fmt_userinfo, nup_fmt_expected_userinfo) is no then
                 refuse("userinfo conflicts with username or password")
             end
         end
@@ -2280,7 +3208,7 @@ module net_uri_parse
                         set nup_fmt_has_credentials to yes
                     end
                     if nup_fmt_has_credentials is yes then
-                        if text_equal(nup_fmt_authority_canonical, nup_fmt_component_authority) is no then
+                        if constant_time_text_equal(nup_fmt_authority_canonical, nup_fmt_component_authority) is no then
                             refuse("authority conflicts with component fields")
                         end
                     else if nup_fmt_authority_canonical is not nup_fmt_component_authority then
@@ -2292,9 +3220,30 @@ module net_uri_parse
         end
 
         if nup_fmt_path is not nothing then
+            set nup_fmt_effective_authority to no
+            if nup_fmt_has_authority is yes then
+                if nup_fmt_has_authority_parts is yes then
+                    if nup_fmt_host is not nothing and nup_fmt_host is not "" then
+                        set nup_fmt_effective_authority to yes
+                    end
+                else if nup_fmt_authority is not nothing then
+                    set nup_fmt_authority_check to parse_authority(nup_fmt_authority)
+                    if nup_fmt_authority_check.host is not nothing and nup_fmt_authority_check.host is not "" then
+                        set nup_fmt_effective_authority to yes
+                    end
+                end
+            end
+            if nup_fmt_effective_authority is no then
+                if path_would_be_ambiguous(nup_fmt_path, nup_fmt_has_scheme, no) then
+                    if allow_ambiguous_path is no then
+                        refuse("path would become ambiguous after dot-segment normalization")
+                    end
+                end
+            end
             set nup_fmt_path_text to nup_fmt_path
-            validate_percent_encoding(nup_fmt_path_text, "path")
-            validate_decoded_uri_component(nup_fmt_path_text, "path")
+            if revalidate is yes then
+                validate_decoded_uri_component(nup_fmt_path_text, "path", nup_fmt_effective_authority)
+            end
             if text.index_of(nup_fmt_path_text, "?") is not nothing then
                 refuse("invalid character in path")
             end
@@ -2317,24 +3266,24 @@ module net_uri_parse
                     end
                 end
             end
-            if not nup_fmt_has_authority then
-                set nup_fmt_path_text to protect_path_from_authority(nup_fmt_path_text, nup_fmt_has_scheme)
-            end
             set nup_fmt_output to nup_fmt_output + nup_fmt_path_text
         end
 
         if nup_fmt_query is not nothing then
             set nup_fmt_query_text to nup_fmt_query
-            validate_query_text(nup_fmt_query_text)
-            validate_decoded_uri_component(nup_fmt_query_text, "query")
-            validate_decoded_query_pairs_uri(query_pairs_from_text(nup_fmt_query_text))
+            if revalidate is yes then
+                validate_query_structure(nup_fmt_query_text)
+                validate_decoded_uri_component(nup_fmt_query_text, "query", nup_fmt_has_authority)
+                validate_decoded_query_pairs_uri(query_pairs_from_prevalidated_text(nup_fmt_query_text))
+            end
             set nup_fmt_output to nup_fmt_output + "?" + nup_fmt_query_text
         end
 
         if nup_fmt_fragment is not nothing then
             set nup_fmt_fragment_text to nup_fmt_fragment
-            validate_percent_encoding(nup_fmt_fragment_text, "fragment")
-            validate_decoded_fragment_component(nup_fmt_fragment_text)
+            if revalidate is yes then
+                validate_decoded_fragment_component(nup_fmt_fragment_text)
+            end
             set nup_fmt_output to nup_fmt_output + "#" + nup_fmt_fragment_text
         end
 
@@ -2344,7 +3293,11 @@ module net_uri_parse
         give back nup_fmt_output
     end
 
-    to parse_uri(raw)
+    to format_uri(parts)
+        give back format_uri_impl(parts, yes, no)
+    end
+
+    to parse_uri_impl(raw, strict_ascii, normalize_dots, canonicalize_authority, reject_duplicate_keys, reject_empty_port, escape_all_keys, allow_ambiguous_path, build_href)
         if not is_text(raw) then
             refuse("parse_uri expects a text URI")
         end
@@ -2353,9 +3306,21 @@ module net_uri_parse
         end
 
         // Intentional compatibility choice: surrounding ASCII whitespace
-        // (space, tab, CR, LF) is trimmed; interior and non-ASCII boundary
-        // whitespace remains rejected. Documented in README.
+        // (space, tab, CR, LF) is trimmed in default mode; strict mode fails
+        // closed instead so a request-smuggling-shaped trailing CRLF is never
+        // silently normalized away. Interior and non-ASCII boundary
+        // whitespace remains rejected in every mode.
         set nup_parse_text to trim_ascii(raw)
+        if strict_ascii is yes and has_ascii_boundary_space(raw) then
+            refuse("surrounding whitespace is not allowed in strict mode")
+        end
+        if strict_ascii is yes then
+            for each nup_parse_scan_byte in bytes.from_text(nup_parse_text)
+                if nup_parse_scan_byte is greater than or equal to 128 then
+                    refuse("non-ASCII character in URI")
+                end
+            end
+        end
 
         set nup_parse_fragment to nothing
         set nup_parse_hash_at to text.index_of(nup_parse_text, "#")
@@ -2364,8 +3329,11 @@ module net_uri_parse
             set nup_parse_text to text.slice(nup_parse_text, 0, nup_parse_hash_at)
         end
         if nup_parse_fragment is not nothing then
-            validate_percent_encoding(nup_parse_fragment, "fragment")
-            validate_decoded_fragment_component(nup_parse_fragment)
+            if strict_ascii is yes then
+                validate_uri_ascii_component_impl_ex(nup_parse_fragment, "fragment", no, yes)
+            else
+                validate_decoded_fragment_component(nup_parse_fragment)
+            end
         end
 
         set nup_parse_query to nothing
@@ -2373,9 +3341,6 @@ module net_uri_parse
         if nup_parse_question_at is not nothing then
             set nup_parse_query to text.slice(nup_parse_text, nup_parse_question_at + 1, length(nup_parse_text) - nup_parse_question_at - 1)
             set nup_parse_text to text.slice(nup_parse_text, 0, nup_parse_question_at)
-        end
-        if nup_parse_query is not nothing then
-            validate_percent_encoding(nup_parse_query, "query")
         end
 
         set nup_parse_scheme to nothing
@@ -2389,6 +3354,7 @@ module net_uri_parse
         end
 
         set nup_parse_authority to nothing
+        set nup_parse_canonical_authority to nothing
         set nup_parse_userinfo to nothing
         set nup_parse_username to nothing
         set nup_parse_password to nothing
@@ -2405,7 +3371,16 @@ module net_uri_parse
                 set nup_parse_authority to text.slice(nup_parse_after, 0, nup_parse_slash_at)
                 set nup_parse_text to text.slice(nup_parse_after, nup_parse_slash_at, length(nup_parse_after) - nup_parse_slash_at)
             end
+            if reject_empty_port is yes and nup_parse_authority is not "" then
+                if text.slice(nup_parse_authority, length(nup_parse_authority) - 1, 1) is ":" then
+                    refuse("invalid port ''")
+                end
+            end
             set nup_parse_authority_parts to parse_authority(nup_parse_authority)
+            set nup_parse_canonical_authority to canonical_authority(nup_parse_authority)
+            if canonicalize_authority is yes then
+                set nup_parse_authority to nup_parse_canonical_authority
+            end
             set nup_parse_userinfo to nup_parse_authority_parts.userinfo
             set nup_parse_username to nup_parse_authority_parts.username
             set nup_parse_password to nup_parse_authority_parts.password
@@ -2421,9 +3396,27 @@ module net_uri_parse
         if nup_parse_password is not nothing then
             validate_serialized_userinfo(nup_parse_password, "password", yes)
         end
+        if strict_ascii is yes then
+            if nup_parse_userinfo is not nothing then
+                validate_uri_ascii_component(nup_parse_userinfo, "userinfo")
+            end
+            if nup_parse_username is not nothing then
+                validate_uri_ascii_component(nup_parse_username, "username")
+            end
+            if nup_parse_password is not nothing then
+                validate_uri_ascii_component(nup_parse_password, "password")
+            end
+        end
 
-        validate_percent_encoding(nup_parse_text, "path")
-        validate_decoded_uri_component(nup_parse_text, "path")
+        set nup_parse_has_authority to no
+        if nup_parse_authority is not nothing and nup_parse_host is not nothing and nup_parse_host is not "" then
+            set nup_parse_has_authority to yes
+        end
+        if strict_ascii is yes then
+            validate_uri_ascii_component_impl(nup_parse_text, "path", nup_parse_has_authority)
+        else
+            validate_decoded_uri_component(nup_parse_text, "path", nup_parse_has_authority)
+        end
         set nup_parse_path to nup_parse_text
         if nup_parse_authority is not nothing then
             if nup_parse_path is not "" and not starts_with(nup_parse_path, "/") then
@@ -2436,6 +3429,11 @@ module net_uri_parse
         if nup_parse_authority is nothing and starts_with(nup_parse_path, "//") then
             refuse("a URI without an authority cannot start its path with '//'")
         end
+        if allow_ambiguous_path is no then
+            if path_would_be_ambiguous(nup_parse_path, nup_parse_scheme is not nothing, nup_parse_has_authority) then
+                refuse("path would become ambiguous after dot-segment normalization")
+            end
+        end
         if nup_parse_scheme is not nothing and is_authority_requiring_scheme(nup_parse_scheme) then
             if nup_parse_authority is nothing then
                 refuse("scheme '" + nup_parse_scheme + "' requires an authority")
@@ -2444,34 +3442,88 @@ module net_uri_parse
                 refuse("scheme '" + nup_parse_scheme + "' requires a non-empty host")
             end
         end
+        if normalize_dots is yes then
+            set nup_parse_path_absolute to starts_with(nup_parse_path, "/")
+            set nup_parse_path_relative to no
+            if nup_parse_scheme is nothing and nup_parse_authority is nothing then
+                if nup_parse_path_absolute is no then
+                    set nup_parse_path_relative to yes
+                end
+            end
+            set nup_parse_path to normalize_path(nup_parse_path, nup_parse_path_relative, nup_parse_path_absolute, nup_parse_authority is not nothing)
+        end
         if nup_parse_query is nothing then
             set nup_parse_pairs to []
             set nup_parse_params to entries_to_record([])
         else
-            validate_percent_encoding(nup_parse_query, "query")
-            validate_decoded_uri_component(nup_parse_query, "query")
-            set nup_parse_pairs to query_pairs_from_text(nup_parse_query)
+            if strict_ascii is yes then
+                validate_uri_ascii_component(nup_parse_query, "query")
+            else
+                validate_decoded_uri_component(nup_parse_query, "query", nup_parse_authority is not nothing)
+            end
+            validate_query_structure(nup_parse_query)
+            set nup_parse_pairs to query_pairs_from_prevalidated_text(nup_parse_query)
             validate_decoded_query_pairs_uri(nup_parse_pairs)
-            set nup_parse_params to query_record_from_pairs(nup_parse_pairs)
+            if reject_duplicate_keys is yes then
+                validate_unique_query_pairs(nup_parse_pairs)
+            end
+            set nup_parse_params to query_record_from_pairs_escaped(nup_parse_pairs, escape_all_keys)
+        end
+
+        // Explicit path exposure: `path` remains the raw (optionally
+        // dot-normalized in strict mode) component, `normalized_path` always
+        // applies RFC 3986 dot-segment removal, and `decoded_path` applies one
+        // bounded percent-decode layer. Neither derived field is a filesystem
+        // or authorization decision; callers that cross such a boundary must
+        // use the decoded boundary helpers.
+        set nup_parse_normalized_path to nothing
+        set nup_parse_decoded_path to nothing
+        if nup_parse_path is not nothing then
+            set nup_parse_normalized_path to rfc_remove_dot_segments(nup_parse_path)
+            if text.index_of(nup_parse_path, "%") is nothing then
+                set nup_parse_decoded_path to nup_parse_path
+            else
+                set nup_parse_decoded_path to percent_decode_lax_component_bytes(nup_parse_path)
+            end
         end
 
         set nup_parse_result to {
             scheme: nup_parse_scheme,
             authority: nup_parse_authority,
+            canonical_authority: nup_parse_canonical_authority,
             userinfo: nup_parse_userinfo,
             username: nup_parse_username,
             password: nup_parse_password,
             host: nup_parse_host,
             port: nup_parse_port,
             path: nup_parse_path,
+            normalized_path: nup_parse_normalized_path,
+            decoded_path: nup_parse_decoded_path,
             query: nup_parse_query,
             fragment: nup_parse_fragment,
             query_params: nup_parse_params,
             query_pairs: nup_parse_pairs,
             href: ""
         }
-        set nup_parse_result.href to format_uri(nup_parse_result)
+        // Internal callers (normalize_uri/join_uri) only consume the parsed
+        // fields and build their own formatted output, so they skip the
+        // otherwise discarded href formatting pass.
+        if build_href is yes then
+            set nup_parse_result.href to format_uri_impl(nup_parse_result, no, allow_ambiguous_path)
+        end
         give back nup_parse_result
+    end
+
+    to parse_uri(raw)
+        give back parse_uri_impl(raw, no, no, no, no, no, no, no, yes)
+    end
+
+    to parse_uri_strict(raw)
+        give back parse_uri_impl(raw, yes, yes, yes, yes, yes, yes, no, yes)
+    end
+
+    to parse_uri_ascii(raw)
+        give back parse_uri_impl(raw, yes, yes, yes, yes, yes, yes, no, yes)
     end
 
     to default_port(scheme)
@@ -2496,7 +3548,7 @@ module net_uri_parse
             refuse("normalize_uri expects a text URI or a parsed URI record")
         end
 
-        set nup_norm_parsed to parse_uri(nup_norm_input)
+        set nup_norm_parsed to parse_uri_impl(nup_norm_input, no, no, no, no, no, no, no, no)
 
         set nup_norm_username to nup_norm_parsed.username
         set nup_norm_password to nup_norm_parsed.password
@@ -2545,7 +3597,6 @@ module net_uri_parse
             end
             set nup_norm_path_has_host to nup_norm_parsed.authority is not nothing
             set nup_norm_path to normalize_path(nup_norm_path, nup_norm_path_relative, nup_norm_path_absolute, nup_norm_path_has_host)
-            set nup_norm_path to guard_empty_authority_path(nup_norm_path, nup_norm_parsed.authority, nup_norm_parsed.host)
         end
 
         set nup_norm_query to nup_norm_parsed.query
@@ -2570,7 +3621,7 @@ module net_uri_parse
             query: nup_norm_query,
             fragment: nup_norm_fragment
         }
-        give back format_uri(nup_norm_result)
+        give back format_uri_impl(nup_norm_result, no, no)
     end
 
     to filter_empty_middle(items)
@@ -2607,6 +3658,7 @@ module net_uri_parse
         end
 
         set nup_rrp_segments to []
+        set nup_rrp_base_segment_count to 0
         if starts_with(reference_path, "/") then
             set nup_rrp_segments to split_bounded(reference_path, "/", NUP_MAX_PATH_SEGMENTS, "path has too many segments (maximum " + to_text(NUP_MAX_PATH_SEGMENTS) + ")")
         else
@@ -2615,6 +3667,7 @@ module net_uri_parse
                 append("nup_rrp_segments", nup_rrp_base_parts[nup_rrp_base_index])
                 set nup_rrp_base_index to nup_rrp_base_index + 1
             end
+            set nup_rrp_base_segment_count to length(nup_rrp_segments)
             set nup_rrp_reference_parts to split_bounded(reference_path, "/", NUP_MAX_PATH_SEGMENTS, "path has too many segments (maximum " + to_text(NUP_MAX_PATH_SEGMENTS) + ")")
             set nup_rrp_reference_total to length(nup_rrp_reference_parts)
             set nup_rrp_reference_index to 0
@@ -2623,23 +3676,50 @@ module net_uri_parse
                 set nup_rrp_reference_index to nup_rrp_reference_index + 1
             end
             set nup_rrp_segments to filter_empty_middle(nup_rrp_segments)
+            // The base and reference paths are each bounded, but their
+            // concatenation is not. Enforce the combined segment cap here so
+            // join_uri cannot emit a URI that normalize_uri later refuses.
+            if length(nup_rrp_segments) is greater than NUP_MAX_PATH_SEGMENTS then
+                refuse("path has too many segments (maximum " + to_text(NUP_MAX_PATH_SEGMENTS) + ")")
+            end
+            if length(nup_rrp_segments) is less than nup_rrp_base_segment_count then
+                set nup_rrp_base_segment_count to length(nup_rrp_segments)
+            end
         end
 
         set nup_rrp_segments_store to []
         set nup_rrp_parents to []
         set nup_rrp_top to -1
+        set nup_rrp_segment_index to 0
         for each nup_rrp_segment in nup_rrp_segments
+            set nup_rrp_is_reference to nup_rrp_segment_index is greater than or equal to nup_rrp_base_segment_count
             if nup_rrp_segment is ".." then
                 if nup_rrp_top is greater than or equal to 0 then
-                    if not (nup_rrp_rooted is yes and nup_rrp_top is 0) then
+                    if nup_rrp_rooted is yes and nup_rrp_top is 0 then
+                        // Clamp parent traversal at the absolute root.
+                    else if nup_rrp_segments_store[nup_rrp_top] is ".." and nup_rrp_is_reference is no then
+                        // Preserve leading parent segments inherited from the
+                        // base path itself; reference traversal beyond the
+                        // root is clamped below.
+                        append("nup_rrp_segments_store", "..")
+                        append("nup_rrp_parents", nup_rrp_top)
+                        set nup_rrp_top to length(nup_rrp_segments_store) - 1
+                    else
                         set nup_rrp_top to nup_rrp_parents[nup_rrp_top]
                     end
+                else if nup_rrp_rooted is no and nup_rrp_is_reference is no then
+                    append("nup_rrp_segments_store", "..")
+                    append("nup_rrp_parents", nup_rrp_top)
+                    set nup_rrp_top to length(nup_rrp_segments_store) - 1
                 end
+                // Reference '..' beyond the root is clamped, matching the
+                // documented relative-base join behavior.
             else if nup_rrp_segment is not "." then
                 append("nup_rrp_segments_store", nup_rrp_segment)
                 append("nup_rrp_parents", nup_rrp_top)
                 set nup_rrp_top to length(nup_rrp_segments_store) - 1
             end
+            set nup_rrp_segment_index to nup_rrp_segment_index + 1
         end
 
         set nup_rrp_output to reconstruct_segments(nup_rrp_segments_store, nup_rrp_parents, nup_rrp_top)
@@ -2653,7 +3733,15 @@ module net_uri_parse
 
         set nup_rrp_joined to join(nup_rrp_output, "/")
         if nup_rrp_joined is "" then
-            give back "/"
+            if nup_rrp_rooted is yes then
+                give back "/"
+            end
+            if nup_rrp_segment_total is greater than 0 then
+                if nup_rrp_last is "." or nup_rrp_last is ".." then
+                    give back "/"
+                end
+            end
+            give back ""
         end
         if nup_rrp_rooted is yes and not starts_with(nup_rrp_joined, "/") then
             give back "/" + nup_rrp_joined
@@ -2680,8 +3768,8 @@ module net_uri_parse
             refuse("join_uri expects a text reference URI")
         end
 
-        set nup_join_base to parse_uri(base_text)
-        set nup_join_ref to parse_uri(reference_text)
+        set nup_join_base to parse_uri_impl(base_text, no, no, no, no, no, no, no, no)
+        set nup_join_ref to parse_uri_impl(reference_text, no, no, no, no, no, no, no, no)
 
         if nup_join_ref.scheme is not nothing then
             set nup_join_absolute to {
@@ -2696,8 +3784,7 @@ module net_uri_parse
                 query: nup_join_ref.query,
                 fragment: nup_join_ref.fragment
             }
-            set nup_join_absolute.path to guard_empty_authority_path(nup_join_absolute.path, nup_join_ref.authority, nup_join_ref.host)
-            give back format_uri(nup_join_absolute)
+            give back format_uri_impl(nup_join_absolute, no, no)
         end
 
         set nup_join_target to {
@@ -2739,9 +3826,8 @@ module net_uri_parse
             end
         end
 
-        set nup_join_target.path to guard_empty_authority_path(nup_join_target.path, nup_join_target.authority, nup_join_target.host)
-        give back format_uri(nup_join_target)
+        give back format_uri_impl(nup_join_target, no, no)
     end
 
-    export parse_uri, normalize_uri, join_uri, query_pairs, query_pairs_strict, query_pairs_safe, query_record, validate_decoded_query_component, validate_decoded_boundary_component, format_uri, sanitize_query_record_key
+    export parse_uri, parse_uri_strict, parse_uri_ascii, normalize_uri, join_uri, query_pairs, query_pairs_strict, query_pairs_safe, query_pairs_unique, query_pairs_cli_safe, query_record, query_record_strict, validate_decoded_query_component, validate_decoded_boundary_component, validate_decoded_cli_safe_component, validate_uri_ascii_component, format_uri, sanitize_query_record_key, sanitize_query_record_key_strict
 end

@@ -33,16 +33,16 @@ end
 test "net_uri_parse slice3 resume final: normalize empty-authority guards and path escapes"
     import net_uri_parse as U
 
-    expect U.normalize_uri("///.//evil") to be "///.//evil"
-    expect U.normalize_uri("///a/../..//b") to be "///.//b"
-    expect U.normalize_uri("///a/.//b") to be "///a//b"
-    expect U.normalize_uri("///.//") to be "///.//"
-    for each guarded in ["///.//evil", "///.//b", "///.//"]
-        set reparsed to U.parse_uri(guarded)
-        expect reparsed.authority to be ""
-        expect reparsed.host to be ""
-        expect U.normalize_uri(reparsed.href) to be guarded
+    for each bad_guard in ["///.//evil", "///a/../..//b", "///.//"]
+        set guard_caught to no
+        try
+            U.normalize_uri(bad_guard)
+        catch error of Runtime
+            set guard_caught to yes
+        end
+        expect guard_caught to be yes
     end
+    expect U.normalize_uri("///a/.//b") to be "///a//b"
 
     expect U.normalize_uri("http://h/%41%2f%2E") to be "http://h/A%2F%2E"
 
@@ -61,9 +61,13 @@ end
 test "net_uri_parse slice3 resume final: join preserves empty segments and guards empty authority"
     import net_uri_parse as U
 
-    expect U.join_uri("//", "a/../..//b") to be "///.//b"
-    expect U.parse_uri(U.join_uri("//", "a/../..//b")).host to be ""
-    expect U.parse_uri(U.join_uri("//", "a/../..//b")).path to be "/.//b"
+    set empty_authority_join_caught to no
+    try
+        U.join_uri("//", "a/../..//b")
+    catch error of Runtime
+        set empty_authority_join_caught to yes
+    end
+    expect empty_authority_join_caught to be yes
     expect U.join_uri("http://h/a", "g//h") to be "http://h/g//h"
     expect U.join_uri("http://h/a//b/c", "..") to be "http://h/a//"
     expect U.join_uri("http://h/a", ".//x") to be "http://h//x"

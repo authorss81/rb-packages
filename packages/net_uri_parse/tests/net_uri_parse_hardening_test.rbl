@@ -359,11 +359,21 @@ test "net_uri_parse hardening: empty components round trip without gaining struc
         expect text.contains(caught_message, "net_uri_parse: ") to be yes
     end
     set guarded to {scheme: "urn", authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "//evil", query: nothing, fragment: nothing}
-    expect U.format_uri(guarded) to be "urn:/.//evil"
-    expect U.parse_uri(U.format_uri(guarded)).host is nothing to be yes
+    set guarded_caught to no
+    try
+        U.format_uri(guarded)
+    catch error of Runtime
+        set guarded_caught to yes
+    end
+    expect guarded_caught to be yes
     set triple to {scheme: nothing, authority: nothing, userinfo: nothing, username: nothing, password: nothing, host: nothing, port: nothing, path: "///evil", query: nothing, fragment: nothing}
-    expect U.format_uri(triple) to be "/.///evil"
-    expect U.parse_uri(U.format_uri(triple)).host is nothing to be yes
+    set triple_caught to no
+    try
+        U.format_uri(triple)
+    catch error of Runtime
+        set triple_caught to yes
+    end
+    expect triple_caught to be yes
 end
 
 test "net_uri_parse hardening: bounded stress keeps normalization and joins stable"
@@ -430,8 +440,15 @@ test "net_uri_parse hardening: relative normalization preserves separators and l
     expect U.normalize_uri(".//a/..") to be ".//"
     expect U.normalize_uri(".//../a") to be "./a"
     expect U.normalize_uri("./") to be "./"
-    expect U.normalize_uri("./a:b") to be "./a:b"
-    expect U.normalize_uri("./http://evil") to be "./http://evil"
+    for each unsafe_guard in ["./a:b", "./http://evil"]
+        set guard_caught to no
+        try
+            U.normalize_uri(unsafe_guard)
+        catch error of Runtime
+            set guard_caught to yes
+        end
+        expect guard_caught to be yes
+    end
 end
 
 test "net_uri_parse hardening: rootless scheme dot segments clamp without gaining authority"
@@ -442,8 +459,15 @@ test "net_uri_parse hardening: rootless scheme dot segments clamp without gainin
     expect U.normalize_uri("urn:a/b/..") to be "urn:a/"
     expect U.normalize_uri("x:./a/..") to be "x:"
     expect U.normalize_uri("x:.//a") to be "x:.//a"
-    expect U.normalize_uri("urn:/..//evil") to be "urn:/.//evil"
-    expect U.normalize_uri("urn:/../..//evil") to be "urn:/.//evil"
+    for each unsafe_urn_guard in ["urn:/..//evil", "urn:/../..//evil"]
+        set guard_caught to no
+        try
+            U.normalize_uri(unsafe_urn_guard)
+        catch error of Runtime
+            set guard_caught to yes
+        end
+        expect guard_caught to be yes
+    end
     set cases to ["a/b/..", ".//evil", "./", "urn:a/b/..", "x:.//a"]
     for each c in cases
         set once to U.normalize_uri(c)

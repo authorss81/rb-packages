@@ -388,7 +388,13 @@ test "net_uri_parse slice3 requeue: format_uri edge and failure coverage"
         query: nothing,
         fragment: nothing
     }
-    expect U.format_uri(rel_scheme) to be "./a:b"
+    set rel_scheme_caught to no
+    try
+        U.format_uri(rel_scheme)
+    catch error of Runtime
+        set rel_scheme_caught to yes
+    end
+    expect rel_scheme_caught to be yes
 
     set rel_auth to {
         scheme: nothing,
@@ -402,7 +408,13 @@ test "net_uri_parse slice3 requeue: format_uri edge and failure coverage"
         query: nothing,
         fragment: nothing
     }
-    expect U.format_uri(rel_auth) to be "/.//evil/x"
+    set rel_auth_caught to no
+    try
+        U.format_uri(rel_auth)
+    catch error of Runtime
+        set rel_auth_caught to yes
+    end
+    expect rel_auth_caught to be yes
 
     set scheme_auth_guard to {
         scheme: "http",

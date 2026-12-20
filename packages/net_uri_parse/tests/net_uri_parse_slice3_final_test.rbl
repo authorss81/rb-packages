@@ -141,7 +141,13 @@ test "net_uri_parse slice3 final: scheme and opaque path boundaries round trip"
     expect U.parse_uri(":x").href to be ":x"
     expect U.parse_uri("a/b:c").scheme is nothing to be yes
     expect U.parse_uri("a/b:c").path to be "a/b:c"
-    expect U.normalize_uri("./a:b") to be "./a:b"
+    set scheme_guard_caught to no
+    try
+        U.normalize_uri("./a:b")
+    catch error of Runtime
+        set scheme_guard_caught to yes
+    end
+    expect scheme_guard_caught to be yes
     expect U.normalize_uri("a/b:c") to be "a/b:c"
 end
 

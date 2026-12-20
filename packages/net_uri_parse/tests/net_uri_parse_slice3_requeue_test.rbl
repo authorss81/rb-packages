@@ -108,6 +108,16 @@ test "net_uri_parse requeue: format_uri serializes query-only and fragment-only 
     expect U.format_uri({fragment: "f"}) to be "#f"
     expect U.format_uri({query: "q"}) to be "?q"
     expect U.format_uri({scheme: "urn", query: "q", fragment: "f"}) to be "urn:?q#f"
-    expect U.format_uri({scheme: nothing, authority: nothing, path: "//x"}) to be "/.//x"
-    expect U.format_uri({scheme: "urn", authority: nothing, path: "//x"}) to be "urn:/.//x"
+    for each guard_rec in [
+        {scheme: nothing, authority: nothing, path: "//x"},
+        {scheme: "urn", authority: nothing, path: "//x"}
+    ]
+        set guard_caught to no
+        try
+            U.format_uri(guard_rec)
+        catch error of Runtime
+            set guard_caught to yes
+        end
+        expect guard_caught to be yes
+    end
 end

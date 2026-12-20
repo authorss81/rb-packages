@@ -31,18 +31,15 @@ end
 test "net_uri_parse guard: normalize protects a relative path that gains a scheme"
     import net_uri_parse as U
 
-    set colon to U.normalize_uri("a/../b:c")
-    expect colon to be "./b:c"
-    expect U.parse_uri(colon).scheme is nothing to be yes
-    expect U.parse_uri(colon).path to be "./b:c"
-
-    set authority to U.normalize_uri("a/../http://evil")
-    expect authority to be "./http://evil"
-    expect U.parse_uri(authority).scheme is nothing to be yes
-    expect U.parse_uri(authority).authority is nothing to be yes
-    expect U.parse_uri(authority).host is nothing to be yes
-    expect U.parse_uri(authority).path to be "./http://evil"
-    expect U.normalize_uri(authority) to be authority
+    for each bad_norm in ["a/../b:c", "a/../http://evil"]
+        set norm_guard_caught to no
+        try
+            U.normalize_uri(bad_norm)
+        catch error of Runtime
+            set norm_guard_caught to yes
+        end
+        expect norm_guard_caught to be yes
+    end
 
     expect U.normalize_uri("a/../:x") to be ":x"
     expect U.normalize_uri("a/../1a:x") to be "1a:x"
@@ -51,25 +48,25 @@ end
 test "net_uri_parse guard: join protects relative results and keeps absolute ones"
     import net_uri_parse as U
 
-    set colon to U.join_uri("a/b", "../c:d")
-    expect colon to be "./c:d"
-    expect U.parse_uri(colon).scheme is nothing to be yes
-    expect U.parse_uri(colon).path to be "./c:d"
+    for each bad_ref in ["../c:d", "../http:evil"]
+        set join_guard_caught to no
+        try
+            U.join_uri("a/b", bad_ref)
+        catch error of Runtime
+            set join_guard_caught to yes
+        end
+        expect join_guard_caught to be yes
+    end
 
-    set scheme_like to U.join_uri("a/b", "../http:evil")
-    expect scheme_like to be "./http:evil"
-    expect U.parse_uri(scheme_like).scheme is nothing to be yes
-    expect U.parse_uri(scheme_like).path to be "./http:evil"
-
-    set absolute to U.join_uri("http://h/a/b", "../c:d")
-    expect absolute to be "http://h/c:d"
-    expect U.parse_uri(absolute).host to be "h"
-    expect U.parse_uri(absolute).path to be "/c:d"
-
-    set rooted to U.join_uri("http://h/a/b", "../http://evil")
-    expect rooted to be "http://h/http://evil"
-    expect U.parse_uri(rooted).host to be "h"
-    expect U.parse_uri(rooted).path to be "/http://evil"
+    for each bad_abs_ref in ["../c:d", "../http://evil"]
+        set abs_guard_caught to no
+        try
+            U.join_uri("http://h/a/b", bad_abs_ref)
+        catch error of Runtime
+            set abs_guard_caught to yes
+        end
+        expect abs_guard_caught to be yes
+    end
 end
 
 test "net_uri_parse guard: query_pairs keeps empty runs and rejects stray keys"
@@ -98,13 +95,19 @@ end
 test "net_uri_parse guard: format_uri protects ambiguous relative paths"
     import net_uri_parse as U
 
-    expect U.format_uri({scheme: nothing, authority: nothing, path: "b:c"}) to be "./b:c"
-    expect U.format_uri({scheme: nothing, authority: nothing, path: "http://evil"}) to be "./http://evil"
+    for each bad_record in [
+        {scheme: nothing, authority: nothing, path: "b:c"},
+        {scheme: nothing, authority: nothing, path: "http://evil"}
+    ]
+        set fmt_guard_caught to no
+        try
+            U.format_uri(bad_record)
+        catch error of Runtime
+            set fmt_guard_caught to yes
+        end
+        expect fmt_guard_caught to be yes
+    end
     expect U.format_uri({scheme: "urn", authority: nothing, path: "b:c"}) to be "urn:b:c"
     expect U.format_uri({scheme: nothing, authority: "h", path: "/b:c"}) to be "//h/b:c"
     expect U.format_uri({scheme: nothing, authority: nothing, path: ":x"}) to be ":x"
-
-    set guarded to U.format_uri({scheme: nothing, authority: nothing, path: "b:c"})
-    expect U.parse_uri(guarded).scheme is nothing to be yes
-    expect U.parse_uri(guarded).path to be "./b:c"
 end
