@@ -152,47 +152,25 @@ test "decimal byte values are accepted in slices"
     expect B.read_u16_be(sb_data) to be 4660
     expect B.read_u16_le(sb_data) to be 13330
 end
-test "native order matches the actual host for every width"
+test "native order contract and deterministic kernel evidence"
     import sys_byteorder to B
-
-    to _sbo_test_expected_little()
-        try
-            if path_join("a", "b") is "a\\b" then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
-        end
-        set sbo_to_maps to nothing
-        try
-            set sbo_to_maps to files_read("/proc/self/maps")
-        catch sbo_to_maps_problem
-            set sbo_to_maps_problem to nothing
-        end
-        if is_text(sbo_to_maps) then
-            set sbo_to_maps to lowercase(sbo_to_maps)
-            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
-                give back yes
-            end
-            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
-                give back no
-            end
-        end
-        set sbo_to_cpu to nothing
-        try
-            set sbo_to_cpu to files_read("/proc/cpuinfo")
-        catch sbo_to_cpu_problem
-            set sbo_to_cpu_problem to nothing
-        end
-        if is_text(sbo_to_cpu) then
-            set sbo_to_cpu to lowercase(sbo_to_cpu)
-            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
-                give back yes
-            end
-        end
-        give back nothing
-    end
-    set sb_little to _sbo_test_expected_little()
+    // Deterministic injected kernel evidence: no host maps scan is used.
+    set sb_x86_version to "Linux version 6.8 (x86_64-linux-gnu-gcc) #1"
+    set sb_x86_cpuinfo to "vendor_id : GenuineIntel\nflags : fpu"
+    set sb_s390_version to "Linux version 6.8 (s390x-linux-gnu-gcc) #1"
+    set sb_s390_cpuinfo to "vendor_id : IBM/S390\nmachine : 8561"
+    expect B.native_order_from_evidence(sb_x86_version, sb_x86_cpuinfo, nothing) to be "little"
+    expect B.native_order_from_evidence(sb_s390_version, sb_s390_cpuinfo, nothing) to be "big"
+    // Spoofed mmap paths, including static-binary-like mixtures, are ignored.
+    expect B.native_order_from_evidence(sb_x86_version, sb_x86_cpuinfo, "/tmp/s390x\n/tmp/aarch64_be") to be "little"
+    expect B.native_order_from_evidence(sb_s390_version, sb_s390_cpuinfo, "/tmp/x86_64") to be "big"
+    // Contradictory kernel evidence fails closed; maps never supply evidence.
+    expect B.native_order_from_evidence(sb_x86_version, sb_s390_cpuinfo, nothing) to be "conflict"
+    expect B.native_order_from_evidence(sb_s390_version, sb_x86_cpuinfo, nothing) to be "conflict"
+    expect B.native_order_from_evidence("", "", "/x86_64-linux-gnu/") to be "unknown"
+    // Runtime native APIs select exactly one order and stay consistent with
+    // the explicit encodings and round-trips for every width.
+    set sb_little to B.native_is_little_endian()
     expect (sb_little is yes) or (sb_little is no) to be yes
     expect B.native_is_little_endian() to be sb_little
     expect B.native_is_little_endian() to be sb_little

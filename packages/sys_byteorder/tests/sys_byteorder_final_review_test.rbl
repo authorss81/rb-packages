@@ -1,0 +1,171 @@
+// Final review hardening for sys_byteorder (pkg-sys-247).
+// Covers O(1) early bounds for large text, real-world ELF triplet formats,
+// emulation fail-closed behavior, decimal pre-arithmetic guards, and cpuinfo
+// newline-flood rejection before splitting.
+
+test "hardening: large text rejects impossible offsets before conversion"
+    import sys_byteorder to B
+    set sb_large to ""
+    set sb_i to 0
+    while sb_i < 1000
+        set sb_large to sb_large + "0123456789"
+        set sb_i to sb_i + 1
+    end
+    expect length(sb_large) to be 10000
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.read_u8(sb_large, 9007199254740991)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u8 requires 1 bytes at offset 9007199254740991") to be yes
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.read_u64_be(sb_large, 40000)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u64_be requires 8 bytes at offset 40000") to be yes
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.write_u32_le(1, sb_large, 9007199254740991)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: write_u32_le requires") to be yes
+    // Valid ends of large text remain exact.
+    expect B.read_u8(sb_large, 9999) to be 57
+    expect length(B.write_u8(7, sb_large, 9999)) to be 10000
+    set sb_written to B.write_u8(7, sb_large, 9999)
+    expect sb_written[9999] to be 7
+    expect sb_written[9998] to be 56
+end
+
+test "hardening: real-world ELF triplet formats are anchored and classified"
+    import sys_byteorder to B
+    expect B.native_order_from_evidence("Linux version 6.8.0-45-generic (buildd@lcy02-amd64-038) (x86_64-linux-gnu-gcc (Ubuntu 13.2.0-23ubuntu4) 13.2.0) #1 SMP", "", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (x86_64-pc-linux-gnu-gcc) #1", "", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (x86_64-unknown-linux-gnu-gcc) #1", "", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (aarch64-unknown-linux-gnu-gcc-13.2.0) #1", "", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (arm-linux-gnueabihf-gcc) #1", "", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (powerpc64le-unknown-linux-gnu-gcc) #1", "", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64-linux-gnuabi64-gcc) #1", "", nothing) to be "big"
+    expect B.native_order_from_evidence("Linux version 6.8 (s390x-redhat-linux-gnu-gcc) #1", "", nothing) to be "big"
+    expect B.native_order_from_evidence("Linux version 6.8 (x86_64-linux-gnu-gcc-13.2.0) #1", "", nothing) to be "little"
+    // Unvalidated suffixes and malformed numeric version groups still reject.
+    expect B.native_order_from_evidence("Linux version 6.8 (x86_64-evil-linux-gnu) #1", "", nothing) to be "unknown"
+    expect B.native_order_from_evidence("Linux version 6.8 (x86_64-linux-gnu-gcc-13..2) #1", "", nothing) to be "unknown"
+    expect B.native_order_from_evidence("Linux version 6.8 (x86_64-linux-gnu-gcc-13.2.) #1", "", nothing) to be "unknown"
+end
+
+test "hardening: emulated platform scenarios fail closed"
+    import sys_byteorder to B
+    set sb_x86_version to "Linux version 6.8 (x86_64-linux-gnu-gcc) #1"
+    for each sb_emu in ["qemu", "qemu-user", "qemu-s390x", "rosetta", "box64", "box86", "fex", "wine"]
+        expect B.native_order_from_platform(sb_emu, sb_x86_version, "", nothing) to be "unknown"
+    end
+    // Direct kernel evidence classification remains available for explicit
+    // non-emulated Linux/Darwin calls.
+    expect B.native_order_from_platform("linux", sb_x86_version, "", nothing) to be "little"
+    expect B.native_order_from_platform("windows", "", "", nothing) to be "little"
+    // Contradictory host/guest kernel evidence still fails closed.
+    expect B.native_order_from_evidence(sb_x86_version, "machine : s390x", nothing) to be "conflict"
+end
+
+test "hardening: decimal guards reject adversarial operands before range errors"
+    import sys_byteorder to B
+    set sb_extreme to nothing
+    try
+        set sb_extreme to decimal.from_text("999999999999999999999999999999999999999999999999999999999999999999999999")
+    catch sb_extreme_problem
+        set sb_extreme to nothing
+    end
+    if sb_extreme is not nothing then
+        set sb_caught to no
+        set sb_message to ""
+        try
+            B.write_u8(sb_extreme)
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "sys_byteorder:") to be yes
+    end
+    // 38-digit whole values keep the range error, not a whole-number error.
+    set sb_high_whole to decimal.from_text("99999999999999999999999999999999999999")
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.write_u64_le(sb_high_whole)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "does not fit in 8 unsigned bytes") to be yes
+    // Negative high-precision fraction is rejected as non-whole.
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.write_u16_le(decimal.from_text("-0.999999999999999999"))
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "write_u16_le value must be a whole number") to be yes
+    // Over-scale fraction and oversized offset fail with package errors.
+    set sb_over_scale to nothing
+    try
+        set sb_over_scale to decimal.from_text("0.0000000000000000001")
+    catch sb_over_scale_problem
+        set sb_over_scale to nothing
+    end
+    if sb_over_scale is not nothing then
+        set sb_caught to no
+        set sb_message to ""
+        try
+            B.write_u8(sb_over_scale)
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "sys_byteorder:") to be yes
+    end
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.read_u8([1], decimal.from_text("9007199254740992"))
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "offset is too large") to be yes
+    // Trailing zeros within the supported scale still round-trip.
+    expect B.write_u16_be(decimal.from_text("4660.000000000000000000")) to be [18, 52]
+end
+
+test "hardening: cpuinfo newline flood is rejected before line splitting"
+    import sys_byteorder to B
+    set sb_flood to "\n"
+    while length(sb_flood) < 60000
+        set sb_flood to sb_flood + sb_flood
+    end
+    expect length(sb_flood) < 262144 to be yes
+    expect B.native_order_from_evidence("", sb_flood, nothing) to be "conflict"
+    expect B.native_order_from_evidence("", sb_flood + "vendor_id : AuthenticAMD", nothing) to be "conflict"
+    // Normal multi-line cpuinfo still classifies.
+    expect B.native_order_from_evidence("", "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: X\nflags\t\t: fpu", nothing) to be "little"
+end

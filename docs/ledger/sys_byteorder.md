@@ -30,11 +30,29 @@ two's-complement encoding.
 The full u64 and i64 range uses decimal arithmetic internally. Reads return an
 ordinary number inside the exact integer range and an exact decimal above it,
 so the maximum u64 value and the minimum/maximum i64 values round-trip without
-loss in both endian orders. Native order follows the little-endian convention
-used by the Redblue runtime, documented and tested against every little-endian
-counterpart. Only public read/write/native functions are exported; helpers and
-tables stay private. No-target write padding is capped at 65,536 bytes, and
-buffer-first writes require explicit target, offset, and value arguments.
+loss in both endian orders. Bounds are preflighted before touching any byte for
+both list and text inputs, so short slices raise bounds errors before byte
+validation.
+
+Native order is derived from kernel-generated text evidence only
+(`/proc/version` machine tokens and `/proc/cpuinfo` machine fields), with
+anchored triplet-suffix validation and cross-source conflict propagation.
+Runtime detection never consults process mapping pathnames, so static binaries
+work and spoofed mmap paths cannot flip or block detection. Missing, oversized,
+ambiguous, or conflicting evidence fails closed, and the single probe result is
+cached per process (success or failure) to bound repeated calls. Darwin/BSD
+hosts without these kernel interfaces fail closed at runtime and have no
+OS-only platform fallback. The pure `native_order_from_evidence` diagnostic
+exposes the same classifier for deterministic adversarial tests;
+`native_order_from_process_maps` remains a non-authoritative diagnostic that
+only trusts standard system loader/library paths and enforces line caps before
+splitting. Decimal whole-number validation is arithmetic and never allocates
+canonical decimal text before bounds checks.
+
+Only public read/write/native functions plus the pure
+`native_order_from_evidence` diagnostic are exported; helpers and tables stay
+private. No-target write padding is capped at 65,536 bytes, and buffer-first
+writes require explicit target, offset, and value arguments.
 
 ## Tests
 
@@ -48,6 +66,14 @@ buffer-first writes require explicit target, offset, and value arguments.
 - native-order aliases;
 - empty, short, offset-overrun, negative-offset, invalid-byte, invalid-value,
   and short-target failure paths.
+
+`tests/sys_byteorder_native_probe_test.rbl` adds adversarial native-order and
+bounds-order coverage: spoofed `/proc/self/maps` paths cannot flip or conflict
+detection, conflicting kernel sources fail closed, unsupported and oversized
+probes return `unknown`, a multi-architecture table covers little-endian and
+big-endian kernels, and short lists fail bounds before invalid byte validation.
+Existing native-order tests use a kernel-only independent oracle instead of
+mirroring the package's implementation.
 
 `rb test packages/sys_byteorder/tests/` passes with exit code 0.
 

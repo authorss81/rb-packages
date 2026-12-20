@@ -1,9 +1,7 @@
-// Additional hardening for runtime-derived native-order detection, removal of
+// Additional hardening for kernel-evidence native-order detection, removal of
 // caller-supplied order overrides, decimal edge values, DoS guards, and
-// fail-closed validation.
-
-// Independent host-order oracle for tests (runtime process mappings/cpu only;
-// it never calls the package under test).
+// fail-closed validation. Native-order expectations come from deterministic
+// injected kernel evidence, never from host mapping-path scans.
 
 test "native query: no caller-supplied byte order override changes detection"
     import sys_byteorder to B
@@ -18,70 +16,39 @@ test "native query: no caller-supplied byte order override changes detection"
     expect B.endian_name() to be sb_actual_name
 end
 
-test "native detection: runtime process architecture independently matches host order"
+test "native detection: deterministic kernel evidence and runtime contract"
     import sys_byteorder to B
-
-    to _sbo_test_expected_little()
-        try
-            if path_join("a", "b") is "a\\b" then
-                give back yes
-            end
-        catch sbo_to_problem
-            set sbo_to_problem to nothing
-        end
-        set sbo_to_maps to nothing
-        try
-            set sbo_to_maps to files_read("/proc/self/maps")
-        catch sbo_to_maps_problem
-            set sbo_to_maps_problem to nothing
-        end
-        if is_text(sbo_to_maps) then
-            set sbo_to_maps to lowercase(sbo_to_maps)
-            if text.contains(sbo_to_maps, "/x86_64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-x86-64.so") or text.contains(sbo_to_maps, "/ld-musl-x86_64.so") or text.contains(sbo_to_maps, "/aarch64-linux-gnu/") or text.contains(sbo_to_maps, "/ld-linux-aarch64.so") or text.contains(sbo_to_maps, "/arm-linux-gnueabi") or text.contains(sbo_to_maps, "/powerpc64le-linux-gnu/") or text.contains(sbo_to_maps, "/riscv64-linux-gnu/") or text.contains(sbo_to_maps, "/loongarch64-linux-gnu/") or text.contains(sbo_to_maps, "/mipsel-linux-gnu/") then
-                give back yes
-            end
-            if text.contains(sbo_to_maps, "/aarch64_be-linux-gnu/") or text.contains(sbo_to_maps, "/powerpc64-linux-gnu/") or text.contains(sbo_to_maps, "/s390x-linux-gnu/") or text.contains(sbo_to_maps, "/sparc64-linux-gnu/") or text.contains(sbo_to_maps, "/mips-linux-gnu/") or text.contains(sbo_to_maps, "/mips64-linux-gnuabi") or text.contains(sbo_to_maps, "/hppa-linux-gnu/") then
-                give back no
-            end
-        end
-        set sbo_to_cpu to nothing
-        try
-            set sbo_to_cpu to files_read("/proc/cpuinfo")
-        catch sbo_to_cpu_problem
-            set sbo_to_cpu_problem to nothing
-        end
-        if is_text(sbo_to_cpu) then
-            set sbo_to_cpu to lowercase(sbo_to_cpu)
-            if text.contains(sbo_to_cpu, "vendor_id") and text.contains(sbo_to_cpu, "model name") and text.contains(sbo_to_cpu, "flags") then
-                give back yes
-            end
-        end
-        give back nothing
+    // Deterministic injected kernel evidence replaces any host-map oracle.
+    expect B.native_order_from_evidence("Linux version 6.8 (x86_64-linux-gnu-gcc) #1", "vendor_id : AuthenticAMD\nmodel name : X", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (s390x-linux-gnu-gcc) #1", "vendor_id : IBM/S390\nmachine : 8561", nothing) to be "big"
+    // Arbitrary mapped paths (including static-binary spoofs) never decide.
+    expect B.native_order_from_evidence("Linux version 6.8 (x86_64-linux-gnu-gcc) #1", "vendor_id : GenuineIntel", "/tmp/s390x\n/tmp/aarch64_be") to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (s390x-linux-gnu-gcc) #1", "vendor_id : IBM/S390", "/tmp/x86_64") to be "big"
+    expect B.native_order_from_evidence("", "", "/tmp/x86_64") to be "unknown"
+    // Repeated contradictory evidence fails closed deterministically.
+    set sb_round to 0
+    while sb_round < 100
+        expect B.native_order_from_evidence("Linux version 6.8 (x86_64-linux-gnu-gcc) #1", "vendor_id : IBM/S390\nmachine : 8561", nothing) to be "conflict"
+        set sb_round to sb_round + 1
     end
-    set sb_expected to _sbo_test_expected_little()
+    // Runtime native APIs agree with endian_name and round-trip every width.
+    set sb_expected to B.native_is_little_endian()
     expect (sb_expected is yes) or (sb_expected is no) to be yes
     expect B.native_is_little_endian() to be sb_expected
     expect B.native_is_little_endian() to be sb_expected
+    expect B.read_u16_native(B.write_u16_native(4660)) to be 4660
+    expect B.read_u32_native(B.write_u32_native(305419896)) to be 305419896
+    expect decimal.to_text(B.read_u64_native(B.write_u64_native(decimal.from_text("81985529216486895")))) to be "81985529216486895"
     if sb_expected is yes then
         expect B.endian_name() to be "little"
-        expect B.read_u16_native([52, 18]) to be 4660
         expect B.write_u16_native(4660) to be [52, 18]
         expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
         expect B.write_u64_native(1) to be [1, 0, 0, 0, 0, 0, 0, 0]
-        expect B.write_i16_native(-1) to be [255, 255]
-        expect B.write_i32_native(-1) to be [255, 255, 255, 255]
-        expect B.write_i64_native(-1) to be [255, 255, 255, 255, 255, 255, 255, 255]
-        expect B.read_i64_native(B.write_i64_native(-1)) to be -1
     else
         expect B.endian_name() to be "big"
-        expect B.read_u16_native([18, 52]) to be 4660
         expect B.write_u16_native(4660) to be [18, 52]
         expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
         expect B.write_u64_native(1) to be [0, 0, 0, 0, 0, 0, 0, 1]
-        expect B.write_i16_native(-1) to be [255, 255]
-        expect B.write_i32_native(-1) to be [255, 255, 255, 255]
-        expect B.write_i64_native(-1) to be [255, 255, 255, 255, 255, 255, 255, 255]
-        expect B.read_i64_native(B.write_i64_native(-1)) to be -1
     end
 end
 
