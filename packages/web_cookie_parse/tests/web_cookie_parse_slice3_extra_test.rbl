@@ -102,12 +102,14 @@ test "slice3 extra: get_cookie_value rejects non-text names and missing sources 
 end
 test "slice3 extra: cookie_attributes ignores Cookie-labeled lists and preserves unknown attrs"
     import web_cookie_parse to W
-    set attrs to W.cookie_attributes(["Cookie: a=1; b=2", "Path=/x", "HttpOnly"])
+    set attrs to W.cookie_attributes(["Cookie: a=1; b=2", "Set-Cookie: sid=1; Path=/x", "HttpOnly"])
     expect attrs.path to be "/x"
     expect attrs.http_only to be yes
     expect attrs.a is nothing to be yes
     expect length(keys(attrs)) to be 2
-    set unknown to W.cookie_attributes("X-Custom=1; Path=/")
+    set refused to W.cookie_attributes("X-Custom=1; Path=/")
+    expect length(keys(refused)) to be 0
+    set unknown to W.cookie_attributes("Set-Cookie: sid=1; X-Custom=1; Path=/")
     expect unknown.x_custom to be "1"
     expect unknown.path to be "/"
 end

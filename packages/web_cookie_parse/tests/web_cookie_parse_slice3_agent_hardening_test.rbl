@@ -2,7 +2,7 @@
 
 test "agent hardening: cookie_attributes accepts attributes as text or list"
     import web_cookie_parse to W
-    set from_text to W.cookie_attributes({name: "a", value: "b", attributes: "Path=/x; Secure; HttpOnly"})
+    set from_text to W.cookie_attributes({name: "a", value: "b", attributes: "Set-Cookie: a=b; Path=/x; Secure; HttpOnly"})
     expect from_text.path to be "/x"
     expect from_text.secure to be yes
     expect from_text.http_only to be yes
@@ -10,7 +10,7 @@ test "agent hardening: cookie_attributes accepts attributes as text or list"
     expect from_labeled.path to be "/y"
     expect from_labeled.same_site to be "Lax"
     expect from_labeled.a is nothing to be yes
-    set from_list to W.cookie_attributes({name: "a", value: "b", attributes: ["Path=/z", "Secure", {name: "X", value: "1"}]})
+    set from_list to W.cookie_attributes({name: "a", value: "b", attributes: ["Set-Cookie: sid=1; Path=/z", "Secure", {name: "X", value: "1"}]})
     expect from_list.path to be "/z"
     expect from_list.secure to be yes
     expect from_list.x to be "1"

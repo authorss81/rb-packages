@@ -78,14 +78,17 @@ module web_cookie_parse
         if not is_text(value) then
             give back no
         end
+        if length(value) > wcp_max_name_length then
+            give back no
+        end
         set wcp_valid_name_text to trim(value)
         if wcp_valid_name_text is "" or starts_with(wcp_valid_name_text, "$") then
             give back no
         end
-        if _has_control_byte(wcp_valid_name_text) then
+        if _byte_length(wcp_valid_name_text) > wcp_max_name_length then
             give back no
         end
-        if _byte_length(wcp_valid_name_text) > wcp_max_name_length then
+        if _has_control_byte(wcp_valid_name_text) then
             give back no
         end
         for each wcp_valid_name_byte in bytes.from_text(wcp_valid_name_text)
@@ -100,6 +103,9 @@ module web_cookie_parse
     // silently rewrite a name.
     to _is_valid_attribute_name(value)
         if not is_text(value) then
+            give back no
+        end
+        if length(value) > wcp_max_attribute_name_length then
             give back no
         end
         // Structured keys are already tokenized; only wire segments are trimmed
@@ -118,14 +124,45 @@ module web_cookie_parse
         end
         give back yes
     end
+    // Unicode line/paragraph separators and NEL are not ASCII control bytes
+    // but still split log lines and downstream text handling, so every value
+    // policy rejects their UTF-8 byte sequences.
+    to _has_unicode_line_separator(value)
+        set wcp_uls_bytes to bytes.from_text(value)
+        set wcp_uls_length to length(wcp_uls_bytes)
+        set wcp_uls_index to 0
+        while wcp_uls_index < wcp_uls_length
+            set wcp_uls_byte to wcp_uls_bytes[wcp_uls_index]
+            if wcp_uls_byte is 194 and wcp_uls_index + 1 < wcp_uls_length then
+                if wcp_uls_bytes[wcp_uls_index + 1] is 133 then
+                    give back yes
+                end
+            end
+            if wcp_uls_byte is 226 and wcp_uls_index + 2 < wcp_uls_length then
+                if wcp_uls_bytes[wcp_uls_index + 1] is 128 then
+                    if wcp_uls_bytes[wcp_uls_index + 2] is 168 or wcp_uls_bytes[wcp_uls_index + 2] is 169 then
+                        give back yes
+                    end
+                end
+            end
+            set wcp_uls_index to wcp_uls_index + 1
+        end
+        give back no
+    end
     to _is_valid_cookie_value(value)
         if not is_text(value) then
+            give back no
+        end
+        if length(value) > wcp_max_value_length then
+            give back no
+        end
+        if _byte_length(value) > wcp_max_value_length then
             give back no
         end
         if _has_control_byte(value) then
             give back no
         end
-        if _byte_length(value) > wcp_max_value_length then
+        if _has_unicode_line_separator(value) then
             give back no
         end
         give back yes
@@ -267,16 +304,15 @@ module web_cookie_parse
     // global work queue: nested/aliased containers are counted once per visit
     // and a hard node budget makes fan-out and cyclic graphs terminate without
     // unbounded recursion. Overflow fails closed by returning over the cap.
-    to _raw_input_bytes(value, depth)
+    to _raw_input_bytes(value)
         if is_text(value) then
             give back _byte_length(value)
         end
         if not is_record(value) and not is_list(value) then
             give back 0
         end
-        if depth <= 0 then
-            give back 0
-        end
+        // The traversal below is iterative and node-budgeted, so it accounts
+        // for every reachable nested node and byte regardless of depth.
         // Shallow scalar records are by far the common shape. Compute their
         // exact byte total without allocating the generic work queue and task
         // pairs; a malformed or oversized record falls through to the bounded
@@ -287,7 +323,11 @@ module web_cookie_parse
                 set wcp_raw_fast_name to collections.field(value, "name")
                 set wcp_raw_fast_value to collections.field(value, "value")
                 if is_text(wcp_raw_fast_name) and is_text(wcp_raw_fast_value) then
-                    give back 9 + _byte_length(wcp_raw_fast_name) + _byte_length(wcp_raw_fast_value)
+                    set wcp_raw_fast_scalar_total to 9 + _byte_length(wcp_raw_fast_name) + _byte_length(wcp_raw_fast_value)
+                    if wcp_raw_fast_scalar_total > wcp_max_total_input_bytes then
+                        give back wcp_max_total_input_bytes + 1
+                    end
+                    give back wcp_raw_fast_scalar_total
                 end
             end
             set wcp_raw_flat_total to 0
@@ -321,13 +361,11 @@ module web_cookie_parse
         end
         set wcp_raw_total to 0
         set wcp_raw_nodes to 0
-        set wcp_raw_work to collections.deque([[value, depth]])
+        set wcp_raw_work to collections.deque([value])
         while length(wcp_raw_work) > 0
             set wcp_raw_popped to collections.pop_right(wcp_raw_work)
             set wcp_raw_work to wcp_raw_popped.deque
-            set wcp_raw_task to wcp_raw_popped.value
-            set wcp_raw_item_value to wcp_raw_task[0]
-            set wcp_raw_item_depth to wcp_raw_task[1]
+            set wcp_raw_item_value to wcp_raw_popped.value
             set wcp_raw_nodes to wcp_raw_nodes + 1
             if wcp_raw_nodes > wcp_max_raw_nodes then
                 give back wcp_max_total_input_bytes + 1
@@ -337,12 +375,12 @@ module web_cookie_parse
                 if wcp_raw_total > wcp_max_total_input_bytes then
                     give back wcp_raw_total
                 end
-            else if wcp_raw_item_depth > 0 then
+            else if is_record(wcp_raw_item_value) or is_list(wcp_raw_item_value) then
                 if is_record(wcp_raw_item_value) then
                     for each wcp_raw_record_key in keys(wcp_raw_item_value)
                         set wcp_raw_total to wcp_raw_total + _byte_length(_as_text(wcp_raw_record_key, ""))
                         set wcp_raw_record_item to collections.field(wcp_raw_item_value, wcp_raw_record_key)
-                        set wcp_raw_work to collections.push_right(wcp_raw_work, [wcp_raw_record_item, wcp_raw_item_depth - 1])
+                        set wcp_raw_work to collections.push_right(wcp_raw_work, wcp_raw_record_item)
                         if wcp_raw_nodes + length(wcp_raw_work) > wcp_max_raw_nodes then
                             give back wcp_max_total_input_bytes + 1
                         end
@@ -352,7 +390,7 @@ module web_cookie_parse
                     end
                 else if is_list(wcp_raw_item_value) then
                     for each wcp_raw_list_item in wcp_raw_item_value
-                        set wcp_raw_work to collections.push_right(wcp_raw_work, [wcp_raw_list_item, wcp_raw_item_depth - 1])
+                        set wcp_raw_work to collections.push_right(wcp_raw_work, wcp_raw_list_item)
                         if wcp_raw_nodes + length(wcp_raw_work) > wcp_max_raw_nodes then
                             give back wcp_max_total_input_bytes + 1
                         end
@@ -380,6 +418,54 @@ module web_cookie_parse
         end
         give back yes
     end
+    // Numeric flag text accepts only plain decimal spellings; interpreter
+    // number coercion also accepts 0x1/1e3-style forms that are not cookie
+    // boolean words and must not enable flags.
+    to _is_plain_decimal_text(value)
+        if not is_text(value) then
+            give back no
+        end
+        set wcp_pdt_bytes to bytes.from_text(value)
+        set wcp_pdt_length to length(wcp_pdt_bytes)
+        if wcp_pdt_length is 0 then
+            give back no
+        end
+        set wcp_pdt_index to 0
+        if wcp_pdt_bytes[0] is 43 or wcp_pdt_bytes[0] is 45 then
+            set wcp_pdt_index to 1
+        end
+        if wcp_pdt_index >= wcp_pdt_length then
+            give back no
+        end
+        set wcp_pdt_before to 0
+        set wcp_pdt_after to 0
+        set wcp_pdt_dot to no
+        while wcp_pdt_index < wcp_pdt_length
+            set wcp_pdt_byte to wcp_pdt_bytes[wcp_pdt_index]
+            if wcp_pdt_byte is 46 then
+                if wcp_pdt_dot then
+                    give back no
+                end
+                set wcp_pdt_dot to yes
+            else if wcp_pdt_byte >= 48 and wcp_pdt_byte <= 57 then
+                if wcp_pdt_dot then
+                    set wcp_pdt_after to wcp_pdt_after + 1
+                else
+                    set wcp_pdt_before to wcp_pdt_before + 1
+                end
+            else
+                give back no
+            end
+            set wcp_pdt_index to wcp_pdt_index + 1
+        end
+        if wcp_pdt_before is 0 then
+            give back no
+        end
+        if wcp_pdt_dot and wcp_pdt_after is 0 then
+            give back no
+        end
+        give back yes
+    end
     to _is_yes(value)
         if value is yes then
             give back yes
@@ -397,6 +483,9 @@ module web_cookie_parse
             give back yes
         end
         if is_text(value) then
+            if length(value) > wcp_max_attribute_length then
+                give back no
+            end
             set wcp_yes_word to lowercase(trim(value))
             if wcp_yes_word is "yes" or wcp_yes_word is "true" or wcp_yes_word is "1" or wcp_yes_word is "on" then
                 give back yes
@@ -404,8 +493,12 @@ module web_cookie_parse
             if wcp_yes_word is "" then
                 give back no
             end
+            if not _is_plain_decimal_text(wcp_yes_word) then
+                give back no
+            end
             // Numeric text must agree with numeric flags: any non-zero finite
-            // number is truthy, while zero and malformed/non-finite text are not.
+            // plain decimal is truthy, while zero and malformed/non-finite text
+            // are not.
             set wcp_yes_number to nothing
             try
                 set wcp_yes_number to to_number(wcp_yes_word)
@@ -455,11 +548,56 @@ module web_cookie_parse
     // RFC 6265 section 5.3: the first occurrence of a Set-Cookie attribute
     // wins and later duplicates are ignored. Callers still count every valid
     // occurrence toward the attribute cap so input cap accounting is stable.
+    to _entry_map_has_key(entry_map, key)
+        // defaultdict lookup is O(1); attribute values are never nothing, so
+        // the default sentinel distinguishes presence without scanning entries.
+        give back collections.get(entry_map, key).value is not nothing
+    end
     to _put_attribute_first(entry_map, key, value)
-        if collections.get(entry_map, key).value is nothing then
+        if not _entry_map_has_key(entry_map, key) then
             give back collections.put(entry_map, key, value)
         end
         give back entry_map
+    end
+    // Unknown extension names keep their historical hyphen-to-underscore
+    // spelling when they are alone, but an underscore spelling that collides
+    // with it must remain addressable instead of being silently dropped. The
+    // escaped form doubles underscores and encodes hyphen/space uniquely.
+    to _escape_unknown_attribute_key(source)
+        set wcp_euak_chunks to []
+        for each wcp_euak_byte in bytes.from_text(source)
+            if wcp_euak_byte is 95 then
+                append("wcp_euak_chunks", "__")
+            else if wcp_euak_byte is 45 then
+                append("wcp_euak_chunks", "_h_")
+            else if wcp_euak_byte is 32 then
+                append("wcp_euak_chunks", "_s_")
+            else
+                append("wcp_euak_chunks", bytes.text([wcp_euak_byte]))
+            end
+        end
+        give back _join_chunks(wcp_euak_chunks)
+    end
+    to _put_attribute_pair(entry_map, sources, raw_name, key, value)
+        if _is_known_attribute(key) then
+            if not _entry_map_has_key(entry_map, key) then
+                give back [collections.put(entry_map, key, value), sources]
+            end
+            give back [entry_map, sources]
+        end
+        set wcp_uap_source to lowercase(trim(raw_name))
+        if not _entry_map_has_key(entry_map, key) then
+            give back [collections.put(entry_map, key, value), collections.put(sources, key, wcp_uap_source)]
+        end
+        set wcp_uap_existing to collections.get(sources, key).value
+        if wcp_uap_existing is wcp_uap_source then
+            give back [entry_map, sources]
+        end
+        set wcp_uap_candidate to _escape_unknown_attribute_key(wcp_uap_source)
+        while _entry_map_has_key(entry_map, wcp_uap_candidate) or wcp_uap_candidate is key
+            set wcp_uap_candidate to wcp_uap_candidate + "_"
+        end
+        give back [collections.put(entry_map, wcp_uap_candidate, value), collections.put(sources, wcp_uap_candidate, wcp_uap_source)]
     end
     to _entries_to_record(entries)
         set wcp_record_names to []
@@ -501,54 +639,11 @@ module web_cookie_parse
         end
         give back wcp_header_text
     end
-    // Multiple Cookie header lines are equivalent to one semicolon-joined line.
+    // Only validated text reaches this helper; list inputs are handled by
+    // _cookie_pairs directly so no unreachable container branch can hide here.
     to _header_text(header)
         if is_text(header) then
             give back header
-        end
-        if header is nothing then
-            give back ""
-        end
-        if is_list(header) then
-            set wcp_header_parts to []
-            set wcp_header_bytes to 0
-            for each wcp_header_item in header
-                set wcp_header_piece to nothing
-                if is_text(wcp_header_item) then
-                    set wcp_header_piece to wcp_header_item
-                else if is_record(wcp_header_item) then
-                    // Record entries already represent structured name/value
-                    // fields. Validate both sides before re-joining them so
-                    // delimiters or control bytes in a record cannot split the
-                    // flattened header into extra cookies or attributes.
-                    set wcp_header_record_keys to keys(wcp_header_item)
-                    set wcp_header_record_name_raw to ""
-                    set wcp_header_record_value_raw to ""
-                    if contains(wcp_header_record_keys, "name") then
-                        set wcp_header_record_name_raw to collections.field(wcp_header_item, "name")
-                    end
-                    if contains(wcp_header_record_keys, "value") then
-                        set wcp_header_record_value_raw to collections.field(wcp_header_item, "value")
-                    end
-                    if not is_record(wcp_header_record_name_raw) and not is_list(wcp_header_record_name_raw) and not is_record(wcp_header_record_value_raw) and not is_list(wcp_header_record_value_raw) then
-                        set wcp_header_record_name to trim(_as_text(wcp_header_record_name_raw, ""))
-                        set wcp_header_record_value to _as_text(wcp_header_record_value_raw, "")
-                        if _is_valid_cookie_name(wcp_header_record_name) and _is_wire_cookie_value(wcp_header_record_value) then
-                            set wcp_header_piece to wcp_header_record_name + "=" + wcp_header_record_value
-                        end
-                    end
-                end
-                if wcp_header_piece is not nothing then
-                    set wcp_header_bytes to wcp_header_bytes + _byte_length(wcp_header_piece) + 2
-                    if wcp_header_bytes > wcp_max_header_length then
-                        // Fail closed directly instead of returning a truncated
-                        // sentinel that a future caller could mistake for input.
-                        give back ""
-                    end
-                    set wcp_header_parts to push(wcp_header_parts, wcp_header_piece)
-                end
-            end
-            give back text.join(wcp_header_parts, "; ")
         end
         give back ""
     end
@@ -681,6 +776,9 @@ module web_cookie_parse
     to _single_header_pairs_result(header)
         set wcp_single_pairs to []
         set wcp_single_text to _header_text(header)
+        if length(wcp_single_text) > wcp_max_header_length then
+            give back {pairs: wcp_single_pairs, overflow: no}
+        end
         if _byte_length(wcp_single_text) > wcp_max_header_length then
             give back {pairs: wcp_single_pairs, overflow: no}
         end
@@ -808,7 +906,7 @@ module web_cookie_parse
                         set wcp_pairs_junk to wcp_pairs_junk + 1
                     end
                 else if is_record(wcp_pairs_header_item) then
-                    set wcp_pairs_bytes to wcp_pairs_bytes + _raw_input_bytes(wcp_pairs_header_item, 3) + 2
+                    set wcp_pairs_bytes to wcp_pairs_bytes + _raw_input_bytes(wcp_pairs_header_item) + 2
                     if wcp_pairs_bytes > wcp_max_total_input_bytes then
                         give back []
                     end
@@ -853,11 +951,19 @@ module web_cookie_parse
                 set wcp_passthrough_raw_value to collections.field(header, wcp_passthrough_key)
                 set wcp_passthrough_name to _as_text(wcp_passthrough_key, "")
                 set wcp_passthrough_value to _as_text(wcp_passthrough_raw_value, "")
-                set wcp_passthrough_bytes to wcp_passthrough_bytes + _byte_length(wcp_passthrough_name) + _raw_input_bytes(wcp_passthrough_raw_value, 3)
+                set wcp_passthrough_bytes to wcp_passthrough_bytes + _byte_length(wcp_passthrough_name) + _raw_input_bytes(wcp_passthrough_raw_value)
                 if wcp_passthrough_bytes > wcp_max_total_input_bytes then
                     give back collections.namedtuple([], [])
                 end
-                if not is_record(wcp_passthrough_raw_value) and not is_list(wcp_passthrough_raw_value) and _is_valid_cookie_name(wcp_passthrough_name) and _is_wire_cookie_value(wcp_passthrough_value) then
+                set wcp_passthrough_key_ok to yes
+                if is_number(wcp_passthrough_key) and not _is_finite_number(wcp_passthrough_key) then
+                    set wcp_passthrough_key_ok to no
+                end
+                set wcp_passthrough_value_ok to yes
+                if is_number(wcp_passthrough_raw_value) and not _is_finite_number(wcp_passthrough_raw_value) then
+                    set wcp_passthrough_value_ok to no
+                end
+                if wcp_passthrough_key_ok and wcp_passthrough_value_ok and not is_record(wcp_passthrough_raw_value) and not is_list(wcp_passthrough_raw_value) and _is_valid_cookie_name(wcp_passthrough_name) and _is_wire_cookie_value(wcp_passthrough_value) then
                     // Keys that collapse to the same trimmed name must merge
                     // like wire duplicates: first position, last value. Passing
                     // duplicates to namedtuple would raise on untrusted records.
@@ -962,7 +1068,7 @@ module web_cookie_parse
                     set wcp_pair_list_candidate to _first_option_with_keys(wcp_pair_list_item, wcp_pair_list_item_keys, ["name", "key"], nothing)
                 end
                 set wcp_pair_list_value to _field_with_keys(wcp_pair_list_item, wcp_pair_list_item_keys, "value", nothing)
-                set wcp_pair_list_bytes to wcp_pair_list_bytes + _raw_input_bytes(wcp_pair_list_item, 3)
+                set wcp_pair_list_bytes to wcp_pair_list_bytes + _raw_input_bytes(wcp_pair_list_item)
                 if wcp_pair_list_bytes > wcp_max_total_input_bytes then
                     give back nothing
                 end
@@ -971,7 +1077,7 @@ module web_cookie_parse
                     set wcp_pair_list_result to wcp_pair_list_checked
                 end
             else if is_list(wcp_pair_list_item) then
-                set wcp_pair_list_bytes to wcp_pair_list_bytes + _raw_input_bytes(wcp_pair_list_item, 3)
+                set wcp_pair_list_bytes to wcp_pair_list_bytes + _raw_input_bytes(wcp_pair_list_item)
                 if wcp_pair_list_bytes > wcp_max_total_input_bytes then
                     give back nothing
                 end
@@ -999,7 +1105,7 @@ module web_cookie_parse
             give back nothing
         end
         if is_text(value) then
-            if not _is_valid_cookie_value(value) then
+            if not _is_structured_cookie_value(value) then
                 give back nothing
             end
             give back value
@@ -1029,7 +1135,7 @@ module web_cookie_parse
             set wcp_rtl_scanned to wcp_rtl_scanned + 1
             set wcp_rtl_key_text to _as_text(wcp_rtl_key, "")
             set wcp_rtl_raw_value to collections.field(record, wcp_rtl_key)
-            set wcp_rtl_bytes to wcp_rtl_bytes + _byte_length(wcp_rtl_key_text) + _raw_input_bytes(wcp_rtl_raw_value, 3)
+            set wcp_rtl_bytes to wcp_rtl_bytes + _byte_length(wcp_rtl_key_text) + _raw_input_bytes(wcp_rtl_raw_value)
             if wcp_rtl_bytes > wcp_max_total_input_bytes then
                 give back nothing
             end
@@ -1182,6 +1288,50 @@ module web_cookie_parse
         end
         give back _join_chunks(wcp_enc_attr_chunks)
     end
+    // Attribute values keep the header grammar intact: separators, quotes,
+    // backslashes, controls, and non-ASCII bytes are never valid attr values.
+    to _has_unsafe_attribute_byte(value)
+        if not is_text(value) then
+            give back yes
+        end
+        for each wcp_uab_byte in bytes.from_text(value)
+            if _is_unsafe_byte(wcp_uab_byte) or wcp_uab_byte is 34 or wcp_uab_byte is 44 or wcp_uab_byte is 59 or wcp_uab_byte is 61 or wcp_uab_byte is 92 then
+                give back yes
+            end
+        end
+        give back no
+    end
+    // Expires carries an HTTP-date: the comma between weekday and date is a
+    // required literal separator, while CTLs, semicolons, quotes, backslashes,
+    // equals signs, and non-ASCII still cannot appear unescaped.
+    to _has_unsafe_expires_byte(value)
+        if not is_text(value) then
+            give back yes
+        end
+        for each wcp_ueb_byte in bytes.from_text(value)
+            if _is_unsafe_byte(wcp_ueb_byte) or wcp_ueb_byte is 34 or wcp_ueb_byte is 59 or wcp_ueb_byte is 61 or wcp_ueb_byte is 92 then
+                give back yes
+            end
+        end
+        give back no
+    end
+    to _encode_expires(value)
+        set wcp_enc_exp_chunks to []
+        for each wcp_enc_exp_byte in bytes.from_text(value)
+            if _has_unsafe_expires_single(wcp_enc_exp_byte) then
+                append("wcp_enc_exp_chunks", _percent_byte(wcp_enc_exp_byte))
+            else
+                append("wcp_enc_exp_chunks", bytes.text([wcp_enc_exp_byte]))
+            end
+        end
+        give back _join_chunks(wcp_enc_exp_chunks)
+    end
+    to _has_unsafe_expires_single(byte)
+        if _is_unsafe_byte(byte) or byte is 34 or byte is 59 or byte is 61 or byte is 92 then
+            give back yes
+        end
+        give back no
+    end
     to _max_age_text(value)
         if value is nothing then
             give back ""
@@ -1196,8 +1346,13 @@ module web_cookie_parse
                 give back ""
             end
         end
-        if is_text(value) and _byte_length(value) > wcp_max_attribute_length then
-            give back ""
+        if is_text(value) then
+            if length(value) > wcp_max_attribute_length then
+                give back ""
+            end
+            if _byte_length(value) > wcp_max_attribute_length then
+                give back ""
+            end
         end
         set wcp_age_text to trim(_as_text(value, ""))
         if wcp_age_text is "" or _byte_length(wcp_age_text) > wcp_max_attribute_length then
@@ -1247,14 +1402,13 @@ module web_cookie_parse
         give back no
     end
     to _quote_value(value)
-        set wcp_escape_chunks to []
-        for each wcp_escape_byte in bytes.from_text(value)
-            if wcp_escape_byte is 92 or wcp_escape_byte is 34 then
-                append("wcp_escape_chunks", 92)
-            end
-            append("wcp_escape_chunks", wcp_escape_byte)
+        // Values reach this helper after _encode_value, which already
+        // percent-encodes DQUOTE and backslash; wrapping is therefore literal.
+        // Guard future callers so an unencoded quote/backslash fails closed.
+        if _has_quote_or_backslash_byte(value) then
+            give back ""
         end
-        give back "\"" + bytes.text(wcp_escape_chunks) + "\""
+        give back "\"" + value + "\""
     end
     to _serialize_value(value, options)
         if _is_yes(_first_option(options, ["raw", "unquoted", "no_quote", "noQuotes"], no)) then
@@ -1271,6 +1425,9 @@ module web_cookie_parse
             give back "Strict"
         end
         if is_text(value) then
+            if length(value) > wcp_max_attribute_length then
+                give back ""
+            end
             set wcp_same_site_word to lowercase(trim(value))
             if wcp_same_site_word is "strict" then
                 give back "Strict"
@@ -1286,6 +1443,9 @@ module web_cookie_parse
     end
     to _priority(value)
         if is_text(value) then
+            if length(value) > wcp_max_attribute_length then
+                give back ""
+            end
             set wcp_priority_word to lowercase(trim(value))
             if wcp_priority_word is "low" then
                 give back "Low"
@@ -1301,6 +1461,9 @@ module web_cookie_parse
     end
     to _attribute_key(raw_name)
         if not is_text(raw_name) then
+            give back ""
+        end
+        if length(raw_name) > wcp_max_attribute_name_length then
             give back ""
         end
         if _byte_length(raw_name) > wcp_max_attribute_name_length then
@@ -1369,14 +1532,29 @@ module web_cookie_parse
     // cookie_attributes list behaviour while parse_set_cookie canonicalises.
     to _structured_attribute_value(key, value, canonical)
         if is_text(value) then
-            if _has_control_byte(value) then
+            if length(value) > wcp_max_attribute_length then
                 give back nothing
             end
             if _byte_length(value) > wcp_max_attribute_length then
                 give back nothing
             end
+            if _has_control_byte(value) then
+                give back nothing
+            end
+            if key is "expires" then
+                if _has_unsafe_expires_byte(value) then
+                    give back nothing
+                end
+            else if not _is_flag_attribute(key) and key is not "max_age" and key is not "same_site" and key is not "priority" then
+                if _has_unsafe_attribute_byte(value) then
+                    give back nothing
+                end
+            end
         end
         if is_number(value) and not _is_finite_number(value) then
+            give back nothing
+        end
+        if value is nothing then
             give back nothing
         end
         if _is_flag_attribute(key) then
@@ -1420,6 +1598,13 @@ module web_cookie_parse
             if wcp_norm_attribute_text is "" or _byte_length(wcp_norm_attribute_text) > wcp_max_attribute_length then
                 give back nothing
             end
+            if key is "expires" then
+                if _has_unsafe_expires_byte(wcp_norm_attribute_text) then
+                    give back nothing
+                end
+            else if _has_unsafe_attribute_byte(wcp_norm_attribute_text) then
+                give back nothing
+            end
             give back wcp_norm_attribute_text
         end
         // Unknown structured attributes keep scalar values, but a nested
@@ -1433,6 +1618,7 @@ module web_cookie_parse
     // enforcing the same attribute-count cap as wire parsing.
     to _attribute_entries_from_record(source, canonical)
         set wcp_rec_map to collections.defaultdict(nothing)
+        set wcp_rec_sources to collections.defaultdict(nothing)
         set wcp_rec_count to 0
         set wcp_rec_scanned to 0
         set wcp_rec_bytes to 0
@@ -1446,7 +1632,7 @@ module web_cookie_parse
             set wcp_rec_scanned to wcp_rec_scanned + 1
             set wcp_rec_key_text to _as_text(wcp_rec_key, "")
             set wcp_rec_raw_value to collections.field(source, wcp_rec_key)
-            set wcp_rec_bytes to wcp_rec_bytes + _byte_length(wcp_rec_key_text) + _raw_input_bytes(wcp_rec_raw_value, 3)
+            set wcp_rec_bytes to wcp_rec_bytes + _byte_length(wcp_rec_key_text) + _raw_input_bytes(wcp_rec_raw_value)
             if wcp_rec_bytes > wcp_max_total_input_bytes then
                 give back []
             end
@@ -1454,15 +1640,31 @@ module web_cookie_parse
             if wcp_rec_attribute_key is not "" and _is_valid_attribute_name(wcp_rec_key_text) then
                 set wcp_rec_value to _structured_attribute_value(wcp_rec_attribute_key, wcp_rec_raw_value, canonical)
                 if wcp_rec_value is not nothing then
-                    set wcp_rec_map to _put_attribute_first(wcp_rec_map, wcp_rec_attribute_key, wcp_rec_value)
+                    set wcp_rec_put to _put_attribute_pair(wcp_rec_map, wcp_rec_sources, wcp_rec_key_text, wcp_rec_attribute_key, wcp_rec_value)
+                    set wcp_rec_map to wcp_rec_put[0]
+                    set wcp_rec_sources to wcp_rec_put[1]
                     set wcp_rec_count to wcp_rec_count + 1
                 end
             end
         end
         give back _entry_map_entries(wcp_rec_map)
     end
+    // Unlabeled text is ambiguous between a Cookie header and an
+    // attribute-only list. Refuse it whenever any segment carries "=" so a
+    // request-controlled cookie pair can never be reinterpreted as Set-Cookie
+    // attributes (Domain/Path/Secure injection). Bare flag words remain safe.
+    to _has_unlabeled_pair_segment(segments)
+        for each wcp_hups_segment in segments
+            set wcp_hups_part to trim(wcp_hups_segment)
+            if wcp_hups_part is not "" and text.index_of(wcp_hups_part, "=") is not nothing then
+                give back yes
+            end
+        end
+        give back no
+    end
     to _attribute_entries_from_segments(segments, start)
         set wcp_attr_map to collections.defaultdict(nothing)
+        set wcp_attr_sources to collections.defaultdict(nothing)
         set wcp_attr_count to 0
         set wcp_attr_scanned to 0
         set wcp_attr_segment_length to length(segments)
@@ -1533,8 +1735,21 @@ module web_cookie_parse
                             end
                         end
                     end
+                    if wcp_attr_keep is yes and is_text(wcp_attr_value) then
+                        if wcp_attr_key is "expires" then
+                            if _has_unsafe_expires_byte(wcp_attr_value) then
+                                set wcp_attr_keep to no
+                            end
+                        else if not _is_flag_attribute(wcp_attr_key) and wcp_attr_key is not "max_age" and wcp_attr_key is not "same_site" and wcp_attr_key is not "priority" then
+                            if _has_unsafe_attribute_byte(wcp_attr_value) then
+                                set wcp_attr_keep to no
+                            end
+                        end
+                    end
                     if wcp_attr_keep is yes then
-                        set wcp_attr_map to _put_attribute_first(wcp_attr_map, wcp_attr_key, wcp_attr_value)
+                        set wcp_attr_put to _put_attribute_pair(wcp_attr_map, wcp_attr_sources, wcp_attr_name, wcp_attr_key, wcp_attr_value)
+                        set wcp_attr_map to wcp_attr_put[0]
+                        set wcp_attr_sources to wcp_attr_put[1]
                         set wcp_attr_count to wcp_attr_count + 1
                     end
                 end
@@ -1563,9 +1778,13 @@ module web_cookie_parse
         set wcp_ar_has_none to no
         set wcp_ar_has_secure to no
         set wcp_ar_has_secure_key to no
+        set wcp_ar_has_partitioned to no
         for each wcp_ar_entry in wcp_ar_map.entries
             if wcp_ar_entry[0] is "same_site" and wcp_ar_entry[1] is "None" then
                 set wcp_ar_has_none to yes
+            end
+            if wcp_ar_entry[0] is "partitioned" and _is_yes(wcp_ar_entry[1]) then
+                set wcp_ar_has_partitioned to yes
             end
             if wcp_ar_entry[0] is "secure" then
                 set wcp_ar_has_secure_key to yes
@@ -1573,6 +1792,18 @@ module web_cookie_parse
                     set wcp_ar_has_secure to yes
                 end
             end
+        end
+        // RFC 6265bis: Partitioned cookies must be Secure. Parsing paths drop
+        // Partitioned when no Secure was observed on the input; SameSite=None
+        // repair happens afterwards and must not rescue Partitioned.
+        if wcp_ar_has_partitioned and not wcp_ar_has_secure then
+            set wcp_ar_kept_entries to []
+            for each wcp_ar_partition_entry in _entry_map_entries(wcp_ar_map)
+                if wcp_ar_partition_entry.key is not "partitioned" then
+                    append("wcp_ar_kept_entries", wcp_ar_partition_entry)
+                end
+            end
+            set wcp_ar_map to _entries_to_map(wcp_ar_kept_entries)
         end
         if wcp_ar_has_none and not wcp_ar_has_secure then
             if wcp_ar_has_secure_key or length(wcp_ar_map.entries) < wcp_max_attribute_count then
@@ -1716,7 +1947,10 @@ module web_cookie_parse
             give back _parse_set_cookie_record("", "", [])
         end
         set wcp_set_text to header
-        if wcp_set_text is "" or _byte_length(wcp_set_text) > wcp_max_header_length then
+        if wcp_set_text is "" or length(wcp_set_text) > wcp_max_header_length then
+            give back _parse_set_cookie_record("", "", [])
+        end
+        if _byte_length(wcp_set_text) > wcp_max_header_length then
             give back _parse_set_cookie_record("", "", [])
         end
         if _header_label(wcp_set_text) is "cookie" then
@@ -1763,6 +1997,7 @@ module web_cookie_parse
     end
     to _attribute_entries_from_list(items, canonical)
         set wcp_attr_list_map to collections.defaultdict(nothing)
+        set wcp_attr_list_sources to collections.defaultdict(nothing)
         set wcp_attr_list_count to 0
         set wcp_attr_list_scanned to 0
         set wcp_attr_list_bytes to 0
@@ -1774,31 +2009,22 @@ module web_cookie_parse
                 give back []
             end
             set wcp_attr_list_scanned to wcp_attr_list_scanned + 1
-            set wcp_attr_list_bytes to wcp_attr_list_bytes + _raw_input_bytes(wcp_attr_list_item, 3) + 2
+            set wcp_attr_list_bytes to wcp_attr_list_bytes + _raw_input_bytes(wcp_attr_list_item) + 2
             if wcp_attr_list_bytes > wcp_max_total_input_bytes then
                 give back []
             end
             if is_record(wcp_attr_list_item) then
                 set wcp_attr_list_item_keys to keys(wcp_attr_list_item)
-                if contains(wcp_attr_list_item_keys, "name") then
-                    set wcp_attr_list_raw_key to _as_text(collections.field(wcp_attr_list_item, "name"), "")
+                if not _has_conflicting_alias_with_keys(wcp_attr_list_item, wcp_attr_list_item_keys, ["name", "key"]) then
+                    set wcp_attr_list_raw_key to _as_text(_first_option_with_keys(wcp_attr_list_item, wcp_attr_list_item_keys, ["name", "key"], nothing), "")
                     set wcp_attr_list_raw_value to _field_with_keys(wcp_attr_list_item, wcp_attr_list_item_keys, "value", yes)
                     set wcp_attr_list_key to _attribute_key(wcp_attr_list_raw_key)
                     if wcp_attr_list_key is not "" and _is_valid_attribute_name(wcp_attr_list_raw_key) then
                         set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, wcp_attr_list_raw_value, canonical)
                         if wcp_attr_list_value is not nothing then
-                            set wcp_attr_list_map to _put_attribute_first(wcp_attr_list_map, wcp_attr_list_key, wcp_attr_list_value)
-                            set wcp_attr_list_count to wcp_attr_list_count + 1
-                        end
-                    end
-                else if contains(wcp_attr_list_item_keys, "key") then
-                    set wcp_attr_list_raw_key to _as_text(collections.field(wcp_attr_list_item, "key"), "")
-                    set wcp_attr_list_raw_value to _field_with_keys(wcp_attr_list_item, wcp_attr_list_item_keys, "value", yes)
-                    set wcp_attr_list_key to _attribute_key(wcp_attr_list_raw_key)
-                    if wcp_attr_list_key is not "" and _is_valid_attribute_name(wcp_attr_list_raw_key) then
-                        set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, wcp_attr_list_raw_value, canonical)
-                        if wcp_attr_list_value is not nothing then
-                            set wcp_attr_list_map to _put_attribute_first(wcp_attr_list_map, wcp_attr_list_key, wcp_attr_list_value)
+                            set wcp_attr_list_put to _put_attribute_pair(wcp_attr_list_map, wcp_attr_list_sources, wcp_attr_list_raw_key, wcp_attr_list_key, wcp_attr_list_value)
+                            set wcp_attr_list_map to wcp_attr_list_put[0]
+                            set wcp_attr_list_sources to wcp_attr_list_put[1]
                             set wcp_attr_list_count to wcp_attr_list_count + 1
                         end
                     end
@@ -1811,29 +2037,38 @@ module web_cookie_parse
                     if wcp_attr_list_key is not "" and _is_valid_attribute_name(wcp_attr_list_raw_key) then
                         set wcp_attr_list_value to _structured_attribute_value(wcp_attr_list_key, wcp_attr_list_raw_value, canonical)
                         if wcp_attr_list_value is not nothing then
-                            set wcp_attr_list_map to _put_attribute_first(wcp_attr_list_map, wcp_attr_list_key, wcp_attr_list_value)
+                            set wcp_attr_list_put to _put_attribute_pair(wcp_attr_list_map, wcp_attr_list_sources, wcp_attr_list_raw_key, wcp_attr_list_key, wcp_attr_list_value)
+                            set wcp_attr_list_map to wcp_attr_list_put[0]
+                            set wcp_attr_list_sources to wcp_attr_list_put[1]
                             set wcp_attr_list_count to wcp_attr_list_count + 1
                         end
                     end
                 end
             else if is_text(wcp_attr_list_item) then
-                if _header_label(wcp_attr_list_item) is not "cookie" and _byte_length(wcp_attr_list_item) <= wcp_max_header_length then
+                if length(wcp_attr_list_item) <= wcp_max_header_length and _byte_length(wcp_attr_list_item) <= wcp_max_header_length and _header_label(wcp_attr_list_item) is not "cookie" then
                     set wcp_attr_list_text to _header_value(wcp_attr_list_item)
                     if wcp_attr_list_text is not "" then
                         set wcp_attr_list_segments to _split_quoted(wcp_attr_list_text, ";")
                         set wcp_attr_list_start to 0
+                        set wcp_attr_list_accept to yes
                         if _header_label(wcp_attr_list_item) is "set-cookie" then
                             set wcp_attr_list_start to 1
                             if length(wcp_attr_list_segments) > 0 and _is_attribute_segment(wcp_attr_list_segments[0]) then
                                 set wcp_attr_list_start to 0
                             end
+                        else if _has_unlabeled_pair_segment(wcp_attr_list_segments) then
+                            set wcp_attr_list_accept to no
                         end
-                        for each wcp_attr_list_entry in _attribute_entries_from_segments(wcp_attr_list_segments, wcp_attr_list_start)
-                            if wcp_attr_list_count >= wcp_max_attribute_count then
-                                give back _entry_map_entries(wcp_attr_list_map)
+                        if wcp_attr_list_accept then
+                            for each wcp_attr_list_entry in _attribute_entries_from_segments(wcp_attr_list_segments, wcp_attr_list_start)
+                                if wcp_attr_list_count >= wcp_max_attribute_count then
+                                    give back _entry_map_entries(wcp_attr_list_map)
+                                end
+                                set wcp_attr_list_put to _put_attribute_pair(wcp_attr_list_map, wcp_attr_list_sources, wcp_attr_list_entry.key, wcp_attr_list_entry.key, wcp_attr_list_entry.value)
+                                set wcp_attr_list_map to wcp_attr_list_put[0]
+                                set wcp_attr_list_sources to wcp_attr_list_put[1]
+                                set wcp_attr_list_count to wcp_attr_list_count + 1
                             end
-                            set wcp_attr_list_map to _put_attribute_first(wcp_attr_list_map, wcp_attr_list_entry.key, wcp_attr_list_entry.value)
-                            set wcp_attr_list_count to wcp_attr_list_count + 1
                         end
                     end
                 end
@@ -1849,7 +2084,13 @@ module web_cookie_parse
             give back _attribute_entries_from_list(source, yes)
         end
         if is_text(source) then
-            if _header_label(source) is "cookie" or _byte_length(source) > wcp_max_header_length then
+            if length(source) > wcp_max_header_length then
+                give back []
+            end
+            if _byte_length(source) > wcp_max_header_length then
+                give back []
+            end
+            if _header_label(source) is "cookie" then
                 give back []
             end
             set wcp_nested_segments to _split_quoted(_header_value(source), ";")
@@ -1859,6 +2100,8 @@ module web_cookie_parse
                 if length(wcp_nested_segments) > 0 and _is_attribute_segment(wcp_nested_segments[0]) then
                     set wcp_nested_start to 0
                 end
+            else if _has_unlabeled_pair_segment(wcp_nested_segments) then
+                give back []
             end
             give back _attribute_entries_from_segments(wcp_nested_segments, wcp_nested_start)
         end
@@ -1866,6 +2109,7 @@ module web_cookie_parse
     end
     to _structured_mentions_domain(value)
         set wcp_smd_nodes to 0
+        set wcp_smd_bytes to 0
         set wcp_smd_work to collections.deque([[value, 0]])
         while length(wcp_smd_work) > 0
             set wcp_smd_popped to collections.pop_right(wcp_smd_work)
@@ -1878,19 +2122,46 @@ module web_cookie_parse
                 give back yes
             end
             if is_record(wcp_smd_item) then
+                if wcp_smd_depth >= 16 then
+                    give back yes
+                end
                 set wcp_smd_item_keys to keys(wcp_smd_item)
                 for each wcp_smd_key in wcp_smd_item_keys
-                    if _attribute_key(_as_text(wcp_smd_key, "")) is "domain" then
+                    set wcp_smd_key_text to _as_text(wcp_smd_key, "")
+                    set wcp_smd_bytes to wcp_smd_bytes + _byte_length(wcp_smd_key_text)
+                    if wcp_smd_bytes > wcp_max_total_input_bytes then
                         give back yes
                     end
-                end
-                if (contains(wcp_smd_item_keys, "key") or contains(wcp_smd_item_keys, "name")) and contains(wcp_smd_item_keys, "value") then
-                    set wcp_smd_entry_name to _first_option_with_keys(wcp_smd_item, wcp_smd_item_keys, ["key", "name"], nothing)
-                    if is_text(wcp_smd_entry_name) and _attribute_key(wcp_smd_entry_name) is "domain" then
+                    if _attribute_key(wcp_smd_key_text) is "domain" then
                         give back yes
+                    end
+                    set wcp_smd_record_item to collections.field(wcp_smd_item, wcp_smd_key)
+                    if is_record(wcp_smd_record_item) or is_list(wcp_smd_record_item) or is_text(wcp_smd_record_item) then
+                        set wcp_smd_work to collections.push_right(wcp_smd_work, [wcp_smd_record_item, wcp_smd_depth + 1])
+                        if wcp_smd_nodes + length(wcp_smd_work) > wcp_max_raw_nodes then
+                            give back yes
+                        end
+                    end
+                end
+                if contains(wcp_smd_item_keys, "value") then
+                    if contains(wcp_smd_item_keys, "key") then
+                        set wcp_smd_key_alias to collections.field(wcp_smd_item, "key")
+                        if is_text(wcp_smd_key_alias) and _attribute_key(wcp_smd_key_alias) is "domain" then
+                            give back yes
+                        end
+                    end
+                    if contains(wcp_smd_item_keys, "name") then
+                        set wcp_smd_name_alias to collections.field(wcp_smd_item, "name")
+                        if is_text(wcp_smd_name_alias) and _attribute_key(wcp_smd_name_alias) is "domain" then
+                            give back yes
+                        end
                     end
                 end
             else if is_text(wcp_smd_item) then
+                set wcp_smd_bytes to wcp_smd_bytes + _byte_length(wcp_smd_item)
+                if wcp_smd_bytes > wcp_max_total_input_bytes then
+                    give back yes
+                end
                 set wcp_smd_segments to _split_plain(wcp_smd_item, ";")
                 for each wcp_smd_segment in wcp_smd_segments
                     set wcp_smd_part to trim(wcp_smd_segment)
@@ -1905,9 +2176,17 @@ module web_cookie_parse
                         end
                     end
                 end
-            else if is_list(wcp_smd_item) and wcp_smd_depth < 16 then
+            else if is_list(wcp_smd_item) then
+                if wcp_smd_depth >= 16 then
+                    give back yes
+                end
                 for each wcp_smd_child in wcp_smd_item
-                    set wcp_smd_work to collections.push_right(wcp_smd_work, [wcp_smd_child, wcp_smd_depth + 1])
+                    if is_record(wcp_smd_child) or is_list(wcp_smd_child) or is_text(wcp_smd_child) then
+                        set wcp_smd_work to collections.push_right(wcp_smd_work, [wcp_smd_child, wcp_smd_depth + 1])
+                        if wcp_smd_nodes + length(wcp_smd_work) > wcp_max_raw_nodes then
+                            give back yes
+                        end
+                    end
                 end
             end
         end
@@ -1927,13 +2206,14 @@ module web_cookie_parse
             set wcp_fast_raw_name to collections.field(record, "name")
             set wcp_fast_raw_value to collections.field(record, "value")
             if is_text(wcp_fast_raw_name) and is_text(wcp_fast_raw_value) then
+              if length(wcp_fast_raw_name) <= wcp_max_name_length then
                 set wcp_fast_name to trim(wcp_fast_raw_name)
                 if wcp_fast_name is not "" and not starts_with(wcp_fast_name, "$") and not starts_with(wcp_fast_name, "__Host-") and not starts_with(wcp_fast_name, "__Secure-") then
-                    set wcp_fast_name_bytes to bytes.from_text(wcp_fast_name)
                     set wcp_fast_name_ok to yes
-                    if length(wcp_fast_name_bytes) > wcp_max_name_length then
+                    if _byte_length(wcp_fast_name) > wcp_max_name_length then
                         set wcp_fast_name_ok to no
                     else
+                        set wcp_fast_name_bytes to bytes.from_text(wcp_fast_name)
                         for each wcp_fast_nb in wcp_fast_name_bytes
                             if not _is_token_byte(wcp_fast_nb) then
                                 set wcp_fast_name_ok to no
@@ -1941,11 +2221,13 @@ module web_cookie_parse
                         end
                     end
                     if wcp_fast_name_ok then
-                        set wcp_fast_value_bytes to bytes.from_text(wcp_fast_raw_value)
                         set wcp_fast_value_ok to yes
-                        if length(wcp_fast_value_bytes) > wcp_max_value_length then
+                        if length(wcp_fast_raw_value) > wcp_max_value_length then
+                            set wcp_fast_value_ok to no
+                        else if _byte_length(wcp_fast_raw_value) > wcp_max_value_length then
                             set wcp_fast_value_ok to no
                         else
+                            set wcp_fast_value_bytes to bytes.from_text(wcp_fast_raw_value)
                             for each wcp_fast_vb in wcp_fast_value_bytes
                                 if wcp_fast_vb < 32 or wcp_fast_vb is 127 or wcp_fast_vb is 34 or wcp_fast_vb is 44 or wcp_fast_vb is 59 or wcp_fast_vb is 92 or wcp_fast_vb > 126 then
                                     set wcp_fast_value_ok to no
@@ -1957,6 +2239,7 @@ module web_cookie_parse
                         end
                     end
                 end
+              end
             end
         end
         if contains(wcp_fast_keys, "name") or contains(wcp_fast_keys, "key") or contains(wcp_fast_keys, "value") then
@@ -1986,6 +2269,7 @@ module web_cookie_parse
                 end
             end
             set wcp_rec_cookie_map to collections.defaultdict(nothing)
+            set wcp_rec_cookie_sources to collections.defaultdict(nothing)
             set wcp_rec_cookie_count to 0
             set wcp_rec_cookie_scanned to 0
             set wcp_rec_cookie_bytes to 0
@@ -2000,7 +2284,7 @@ module web_cookie_parse
                     set wcp_rec_cookie_scanned to wcp_rec_cookie_scanned + 1
                     set wcp_rec_cookie_key_text to _as_text(wcp_rec_cookie_key, "")
                     set wcp_rec_cookie_raw_value to collections.field(record, wcp_rec_cookie_key)
-                    set wcp_rec_cookie_bytes to wcp_rec_cookie_bytes + _byte_length(wcp_rec_cookie_key_text) + _raw_input_bytes(wcp_rec_cookie_raw_value, 3)
+                    set wcp_rec_cookie_bytes to wcp_rec_cookie_bytes + _byte_length(wcp_rec_cookie_key_text) + _raw_input_bytes(wcp_rec_cookie_raw_value)
                     if wcp_rec_cookie_bytes > wcp_max_total_input_bytes then
                         give back _parse_set_cookie_record("", "", [])
                     end
@@ -2008,7 +2292,9 @@ module web_cookie_parse
                     if wcp_rec_cookie_attr_key is not "" and _is_valid_attribute_name(wcp_rec_cookie_key_text) then
                         set wcp_rec_cookie_attr_value to _structured_attribute_value(wcp_rec_cookie_attr_key, wcp_rec_cookie_raw_value, yes)
                         if wcp_rec_cookie_attr_value is not nothing then
-                            set wcp_rec_cookie_map to _put_attribute_first(wcp_rec_cookie_map, wcp_rec_cookie_attr_key, wcp_rec_cookie_attr_value)
+                            set wcp_rec_cookie_put to _put_attribute_pair(wcp_rec_cookie_map, wcp_rec_cookie_sources, wcp_rec_cookie_key_text, wcp_rec_cookie_attr_key, wcp_rec_cookie_attr_value)
+                            set wcp_rec_cookie_map to wcp_rec_cookie_put[0]
+                            set wcp_rec_cookie_sources to wcp_rec_cookie_put[1]
                             set wcp_rec_cookie_count to wcp_rec_cookie_count + 1
                         end
                     end
@@ -2016,12 +2302,14 @@ module web_cookie_parse
             end
             if contains(wcp_fast_keys, "attributes") then
                 set wcp_rec_cookie_nested to _field_with_keys(record, wcp_fast_keys, "attributes", nothing)
-                if _raw_input_bytes(wcp_rec_cookie_nested, 3) + wcp_rec_cookie_bytes > wcp_max_total_input_bytes then
+                if _raw_input_bytes(wcp_rec_cookie_nested) + wcp_rec_cookie_bytes > wcp_max_total_input_bytes then
                     give back _parse_set_cookie_record("", "", [])
                 end
                 for each wcp_rec_cookie_nested_entry in _nested_attribute_entries(wcp_rec_cookie_nested)
                     if wcp_rec_cookie_count < wcp_max_attribute_count then
-                        set wcp_rec_cookie_map to _put_attribute_first(wcp_rec_cookie_map, wcp_rec_cookie_nested_entry.key, wcp_rec_cookie_nested_entry.value)
+                        set wcp_rec_cookie_put to _put_attribute_pair(wcp_rec_cookie_map, wcp_rec_cookie_sources, wcp_rec_cookie_nested_entry.key, wcp_rec_cookie_nested_entry.key, wcp_rec_cookie_nested_entry.value)
+                        set wcp_rec_cookie_map to wcp_rec_cookie_put[0]
+                        set wcp_rec_cookie_sources to wcp_rec_cookie_put[1]
                         set wcp_rec_cookie_count to wcp_rec_cookie_count + 1
                     end
                 end
@@ -2039,6 +2327,7 @@ module web_cookie_parse
                 give back _parse_set_cookie_record("", "", _nested_attribute_entries(wcp_rec_nested_attrs))
             end
             set wcp_rec_attrs_map to collections.defaultdict(nothing)
+            set wcp_rec_attrs_sources to collections.defaultdict(nothing)
             set wcp_rec_attrs_count to 0
             set wcp_rec_attrs_scanned to 0
             set wcp_rec_attrs_bytes to 0
@@ -2053,7 +2342,7 @@ module web_cookie_parse
                     set wcp_rec_attrs_scanned to wcp_rec_attrs_scanned + 1
                     set wcp_rec_attrs_key_text to _as_text(wcp_rec_attrs_key, "")
                     set wcp_rec_attrs_raw_value to collections.field(record, wcp_rec_attrs_key)
-                    set wcp_rec_attrs_bytes to wcp_rec_attrs_bytes + _byte_length(wcp_rec_attrs_key_text) + _raw_input_bytes(wcp_rec_attrs_raw_value, 3)
+                    set wcp_rec_attrs_bytes to wcp_rec_attrs_bytes + _byte_length(wcp_rec_attrs_key_text) + _raw_input_bytes(wcp_rec_attrs_raw_value)
                     if wcp_rec_attrs_bytes > wcp_max_total_input_bytes then
                         give back _parse_set_cookie_record("", "", [])
                     end
@@ -2061,7 +2350,9 @@ module web_cookie_parse
                     if wcp_rec_attrs_norm_key is not "" and _is_valid_attribute_name(wcp_rec_attrs_key_text) then
                         set wcp_rec_attrs_value to _structured_attribute_value(wcp_rec_attrs_norm_key, wcp_rec_attrs_raw_value, yes)
                         if wcp_rec_attrs_value is not nothing then
-                            set wcp_rec_attrs_map to _put_attribute_first(wcp_rec_attrs_map, wcp_rec_attrs_norm_key, wcp_rec_attrs_value)
+                            set wcp_rec_attrs_put to _put_attribute_pair(wcp_rec_attrs_map, wcp_rec_attrs_sources, wcp_rec_attrs_key_text, wcp_rec_attrs_norm_key, wcp_rec_attrs_value)
+                            set wcp_rec_attrs_map to wcp_rec_attrs_put[0]
+                            set wcp_rec_attrs_sources to wcp_rec_attrs_put[1]
                             set wcp_rec_attrs_count to wcp_rec_attrs_count + 1
                         end
                     end
@@ -2085,7 +2376,7 @@ module web_cookie_parse
                 if wcp_set_list_count >= wcp_max_cookie_count then
                     give back wcp_set_list_result
                 end
-                set wcp_set_list_bytes to wcp_set_list_bytes + _raw_input_bytes(wcp_set_list_item, 3) + 2
+                set wcp_set_list_bytes to wcp_set_list_bytes + _raw_input_bytes(wcp_set_list_item) + 2
                 if wcp_set_list_bytes > wcp_max_total_input_bytes then
                     give back []
                 end
@@ -2112,18 +2403,22 @@ module web_cookie_parse
         give back _parse_set_cookie_text(header)
     end
     // Return only the attributes of a Set-Cookie value, or of an attribute list.
-    // A leading cookie pair is stripped only when the source is explicitly
-    // labeled "Set-Cookie:"; unlabeled text is treated as attribute-only so an
-    // unknown leading attribute is never silently discarded.
+    // Labeled Set-Cookie text strips the leading cookie pair and keeps unknown
+    // extension attributes. Unlabeled text is treated as an attribute-only
+    // string, but unknown name/value pairs are dropped so an unlabeled cookie
+    // header cannot inject attacker-controlled fields into the attribute record.
     to cookie_attributes(source)
         if source is nothing then
             give back collections.namedtuple([], [])
         end
         if is_text(source) then
-            if _header_label(source) is "cookie" then
+            if length(source) > wcp_max_header_length then
                 give back collections.namedtuple([], [])
             end
             if _byte_length(source) > wcp_max_header_length then
+                give back collections.namedtuple([], [])
+            end
+            if _header_label(source) is "cookie" then
                 give back collections.namedtuple([], [])
             end
             if _header_label(source) is "set-cookie" then
@@ -2135,7 +2430,11 @@ module web_cookie_parse
                 give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_segments, wcp_attrs_start))
             end
             set wcp_attrs_segments to _split_quoted(_header_value(source), ";")
-            give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_segments, 0))
+            if _has_unlabeled_pair_segment(wcp_attrs_segments) then
+                give back collections.namedtuple([], [])
+            end
+            set wcp_attrs_entries to _attribute_entries_from_segments(wcp_attrs_segments, 0)
+            give back _attributes_record(wcp_attrs_entries)
         end
         if is_list(source) then
             give back _attributes_record(_attribute_entries_from_list(source, no))
@@ -2151,7 +2450,13 @@ module web_cookie_parse
                     give back _attributes_record(_attribute_entries_from_list(wcp_attrs_nested, no))
                 end
                 if is_text(wcp_attrs_nested) then
-                    if _header_label(wcp_attrs_nested) is "cookie" or _byte_length(wcp_attrs_nested) > wcp_max_header_length then
+                    if length(wcp_attrs_nested) > wcp_max_header_length then
+                        give back collections.namedtuple([], [])
+                    end
+                    if _byte_length(wcp_attrs_nested) > wcp_max_header_length then
+                        give back collections.namedtuple([], [])
+                    end
+                    if _header_label(wcp_attrs_nested) is "cookie" then
                         give back collections.namedtuple([], [])
                     end
                     if _header_label(wcp_attrs_nested) is "set-cookie" then
@@ -2163,10 +2468,15 @@ module web_cookie_parse
                         give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_nested_segments, wcp_attrs_nested_start))
                     end
                     set wcp_attrs_nested_segments to _split_quoted(_header_value(wcp_attrs_nested), ";")
-                    give back _attributes_record(_attribute_entries_from_segments(wcp_attrs_nested_segments, 0))
+                    if _has_unlabeled_pair_segment(wcp_attrs_nested_segments) then
+                        give back collections.namedtuple([], [])
+                    end
+                    set wcp_attrs_nested_entries to _attribute_entries_from_segments(wcp_attrs_nested_segments, 0)
+                    give back _attributes_record(wcp_attrs_nested_entries)
                 end
             end
             set wcp_attrs_map to collections.defaultdict(nothing)
+            set wcp_attrs_sources to collections.defaultdict(nothing)
             set wcp_attrs_count to 0
             set wcp_attrs_scanned to 0
             set wcp_attrs_bytes to 0
@@ -2181,7 +2491,7 @@ module web_cookie_parse
                     set wcp_attrs_scanned to wcp_attrs_scanned + 1
                     set wcp_attrs_raw_key to _as_text(wcp_attrs_key, "")
                     set wcp_attrs_raw_value to collections.field(source, wcp_attrs_key)
-                    set wcp_attrs_bytes to wcp_attrs_bytes + _byte_length(wcp_attrs_raw_key) + _raw_input_bytes(wcp_attrs_raw_value, 3)
+                    set wcp_attrs_bytes to wcp_attrs_bytes + _byte_length(wcp_attrs_raw_key) + _raw_input_bytes(wcp_attrs_raw_value)
                     if wcp_attrs_bytes > wcp_max_total_input_bytes then
                         give back collections.namedtuple([], [])
                     end
@@ -2189,7 +2499,9 @@ module web_cookie_parse
                     if wcp_attrs_norm_key is not "" and _is_valid_attribute_name(wcp_attrs_raw_key) then
                         set wcp_attrs_value to _structured_attribute_value(wcp_attrs_norm_key, wcp_attrs_raw_value, no)
                         if wcp_attrs_value is not nothing then
-                            set wcp_attrs_map to _put_attribute_first(wcp_attrs_map, wcp_attrs_norm_key, wcp_attrs_value)
+                            set wcp_attrs_put to _put_attribute_pair(wcp_attrs_map, wcp_attrs_sources, wcp_attrs_raw_key, wcp_attrs_norm_key, wcp_attrs_value)
+                            set wcp_attrs_map to wcp_attrs_put[0]
+                            set wcp_attrs_sources to wcp_attrs_put[1]
                             set wcp_attrs_count to wcp_attrs_count + 1
                         end
                     end
@@ -2230,8 +2542,10 @@ module web_cookie_parse
         give back key
     end
     to _render_attribute(key, value)
-        if is_text(key) and _byte_length(key) > wcp_max_attribute_name_length then
-            give back ""
+        if is_text(key) then
+            if length(key) > wcp_max_attribute_name_length or _byte_length(key) > wcp_max_attribute_name_length then
+                give back ""
+            end
         end
         set wcp_render_key to _attribute_key(key)
         if _is_known_attribute(wcp_render_key) then
@@ -2274,15 +2588,25 @@ module web_cookie_parse
         if is_record(value) or is_list(value) then
             give back ""
         end
+        if is_text(value) then
+            if length(value) > wcp_max_attribute_length then
+                give back ""
+            end
+        end
         set wcp_render_value_text to _as_text(value, "")
         if wcp_render_key is "path" or wcp_render_key is "domain" or wcp_render_key is "expires" then
             set wcp_render_value_text to trim(wcp_render_value_text)
+        end
+        if length(wcp_render_value_text) > wcp_max_attribute_length then
+            give back ""
         end
         if _byte_length(wcp_render_value_text) > wcp_max_attribute_length then
             give back ""
         end
         if wcp_render_key is "max_age" then
             set wcp_render_text to _max_age_text(value)
+        else if wcp_render_key is "expires" then
+            set wcp_render_text to _encode_expires(wcp_render_value_text)
         else
             set wcp_render_text to _encode_attribute(wcp_render_value_text)
         end
@@ -2324,11 +2648,30 @@ module web_cookie_parse
         give back [wcp_output_state, push(emitted, key)]
     end
     to _append_rendered_attribute(state, key, rendered, emitted)
+        if rendered is "" then
+            give back [state, emitted]
+        end
         set wcp_rendered_before_state to state
         set wcp_rendered_before_emitted to emitted
-        set wcp_rendered_applied to _append_output_attribute(state, key, rendered, emitted)
+        set wcp_rendered_state to state
+        set wcp_rendered_emitted to emitted
+        // RFC 6265bis: Partitioned implies Secure. Add the companion before
+        // Partitioned so the header stays canonical; fail closed and roll back
+        // both if the byte cap cannot fit Secure.
+        if key is "partitioned" and not _has_name(wcp_rendered_emitted, "secure") then
+            set wcp_rendered_secure_first to _append_output_attribute(wcp_rendered_state, "secure", "Secure", wcp_rendered_emitted)
+            if not _has_name(wcp_rendered_secure_first[1], "secure") then
+                give back [wcp_rendered_before_state, wcp_rendered_before_emitted]
+            end
+            set wcp_rendered_state to wcp_rendered_secure_first[0]
+            set wcp_rendered_emitted to wcp_rendered_secure_first[1]
+        end
+        set wcp_rendered_applied to _append_output_attribute(wcp_rendered_state, key, rendered, wcp_rendered_emitted)
         set wcp_rendered_state to wcp_rendered_applied[0]
         set wcp_rendered_emitted to wcp_rendered_applied[1]
+        if key is "partitioned" and not _has_name(wcp_rendered_emitted, "partitioned") then
+            give back [wcp_rendered_before_state, wcp_rendered_before_emitted]
+        end
         if _has_name(wcp_rendered_emitted, key) and key is "same_site" and rendered is "SameSite=None" and not _has_name(wcp_rendered_emitted, "secure") then
             set wcp_rendered_secure to _append_output_attribute(wcp_rendered_state, "secure", "Secure", wcp_rendered_emitted)
             set wcp_rendered_state to wcp_rendered_secure[0]
@@ -2345,6 +2688,9 @@ module web_cookie_parse
     // spelling; name=value text is routed through the normal renderer so known
     // attributes are validated, canonicalised, and cannot duplicate an option.
     to _append_extra_text(state, raw, emitted)
+        if length(raw) > wcp_max_attribute_length then
+            give back [state, emitted]
+        end
         if _byte_length(raw) > wcp_max_attribute_length then
             give back [state, emitted]
         end
@@ -2402,7 +2748,7 @@ module web_cookie_parse
                     give back [wcp_extra_initial_state, wcp_extra_initial_emitted]
                 end
                 set wcp_extra_scanned to wcp_extra_scanned + 1
-                set wcp_extra_bytes to wcp_extra_bytes + _raw_input_bytes(wcp_extra_item, 3) + 2
+                set wcp_extra_bytes to wcp_extra_bytes + _raw_input_bytes(wcp_extra_item) + 2
                 if wcp_extra_bytes > wcp_max_total_input_bytes then
                     give back [wcp_extra_initial_state, wcp_extra_initial_emitted]
                 end
@@ -2410,21 +2756,8 @@ module web_cookie_parse
                     // Oversized textual extras are dropped before trimming/scanning.
                 else if is_record(wcp_extra_item) then
                     set wcp_extra_item_keys to keys(wcp_extra_item)
-                    if contains(wcp_extra_item_keys, "name") then
-                        set wcp_extra_raw_name to _as_text(collections.field(wcp_extra_item, "name"), "")
-                        set wcp_extra_key to _attribute_key(wcp_extra_raw_name)
-                        if wcp_extra_key is not "" and not _has_name(emitted, wcp_extra_key) then
-                            set wcp_extra_rendered to _render_attribute(wcp_extra_raw_name, _extra_record_value(wcp_extra_item, wcp_extra_item_keys, wcp_extra_key))
-                            set wcp_extra_before_len to length(emitted)
-                            set wcp_extra_applied to _append_rendered_attribute(state, wcp_extra_key, wcp_extra_rendered, emitted)
-                            set state to wcp_extra_applied[0]
-                            set emitted to wcp_extra_applied[1]
-                            if length(emitted) > wcp_extra_before_len then
-                                set wcp_extra_count to wcp_extra_count + 1
-                            end
-                        end
-                    else if contains(wcp_extra_item_keys, "key") then
-                        set wcp_extra_raw_name to _as_text(collections.field(wcp_extra_item, "key"), "")
+                    if not _has_conflicting_alias_with_keys(wcp_extra_item, wcp_extra_item_keys, ["name", "key"]) then
+                        set wcp_extra_raw_name to _as_text(_first_option_with_keys(wcp_extra_item, wcp_extra_item_keys, ["name", "key"], nothing), "")
                         set wcp_extra_key to _attribute_key(wcp_extra_raw_name)
                         if wcp_extra_key is not "" and not _has_name(emitted, wcp_extra_key) then
                             set wcp_extra_rendered to _render_attribute(wcp_extra_raw_name, _extra_record_value(wcp_extra_item, wcp_extra_item_keys, wcp_extra_key))
@@ -2472,13 +2805,14 @@ module web_cookie_parse
                 end
                 set wcp_extra_scanned to wcp_extra_scanned + 1
                 set wcp_extra_raw_value to collections.field(extra, wcp_extra_key_raw)
-                set wcp_extra_bytes to wcp_extra_bytes + _byte_length(_as_text(wcp_extra_key_raw, "")) + _raw_input_bytes(wcp_extra_raw_value, 3)
+                set wcp_extra_bytes to wcp_extra_bytes + _byte_length(_as_text(wcp_extra_key_raw, "")) + _raw_input_bytes(wcp_extra_raw_value)
                 if wcp_extra_bytes > wcp_max_total_input_bytes then
                     give back [wcp_extra_initial_state, wcp_extra_initial_emitted]
                 end
-                set wcp_extra_key to _attribute_key(wcp_extra_key_raw)
+                set wcp_extra_key_text to _as_text(wcp_extra_key_raw, "")
+                set wcp_extra_key to _attribute_key(wcp_extra_key_text)
                 if wcp_extra_key is not "" and not _has_name(emitted, wcp_extra_key) then
-                    set wcp_extra_rendered to _render_attribute(wcp_extra_key_raw, wcp_extra_raw_value)
+                    set wcp_extra_rendered to _render_attribute(wcp_extra_key_text, wcp_extra_raw_value)
                     set wcp_extra_before_len to length(emitted)
                     set wcp_extra_applied to _append_rendered_attribute(state, wcp_extra_key, wcp_extra_rendered, emitted)
                     set state to wcp_extra_applied[0]
@@ -2658,8 +2992,11 @@ module web_cookie_parse
         if not is_record(wcp_serialize_options) then
             set wcp_serialize_options to {}
         end
+        if length(wcp_serialize_value) > wcp_max_value_length then
+            give back ""
+        end
         set wcp_serialize_trimmed_name to trim(wcp_serialize_name)
-        if _byte_length(wcp_serialize_trimmed_name) > wcp_max_name_length or _byte_length(wcp_serialize_value) > wcp_max_value_length then
+        if length(wcp_serialize_trimmed_name) > wcp_max_name_length or _byte_length(wcp_serialize_trimmed_name) > wcp_max_name_length or _byte_length(wcp_serialize_value) > wcp_max_value_length then
             give back ""
         end
         // Reserved "$" names are skipped by every parser, so emitting one
@@ -2667,15 +3004,24 @@ module web_cookie_parse
         if wcp_serialize_trimmed_name is "" or starts_with(wcp_serialize_trimmed_name, "$") then
             give back ""
         end
-        set wcp_serialize_path to trim(_option_text(_first_option(wcp_serialize_options, ["path", "Path"], nothing)))
-        set wcp_serialize_domain to trim(_option_text(_first_option(wcp_serialize_options, ["domain", "Domain"], nothing)))
+        set wcp_serialize_raw_path to _option_text(_first_option(wcp_serialize_options, ["path", "Path"], nothing))
+        set wcp_serialize_path to ""
+        if length(wcp_serialize_raw_path) <= wcp_max_attribute_length then
+            set wcp_serialize_path to trim(wcp_serialize_raw_path)
+        end
+        set wcp_serialize_raw_domain to _option_text(_first_option(wcp_serialize_options, ["domain", "Domain"], nothing))
+        set wcp_serialize_domain to ""
+        if length(wcp_serialize_raw_domain) <= wcp_max_attribute_length then
+            set wcp_serialize_domain to trim(wcp_serialize_raw_domain)
+        end
         set wcp_serialize_same_site_text to ""
         set wcp_serialize_same_site to _first_option(wcp_serialize_options, ["same_site", "same-site", "sameSite", "samesite", "SameSite"], nothing)
         if wcp_serialize_same_site is not nothing and wcp_serialize_same_site is not no then
             set wcp_serialize_same_site_text to _same_site(wcp_serialize_same_site)
         end
+        set wcp_serialize_partitioned_requested to _is_yes(_first_option(wcp_serialize_options, ["partitioned", "Partitioned"], no))
         set wcp_serialize_secure_requested to no
-        if _is_yes(_first_option(wcp_serialize_options, ["secure", "Secure"], no)) or wcp_serialize_same_site_text is "None" then
+        if _is_yes(_first_option(wcp_serialize_options, ["secure", "Secure"], no)) or wcp_serialize_same_site_text is "None" or wcp_serialize_partitioned_requested then
             set wcp_serialize_secure_requested to yes
         end
         set wcp_serialize_token to _encode_token(wcp_serialize_trimmed_name)
@@ -2699,9 +3045,13 @@ module web_cookie_parse
             set wcp_serialize_state to wcp_serialize_applied[0]
             set wcp_serialize_emitted to wcp_serialize_applied[1]
         end
-        set wcp_serialize_expires to trim(_option_text(_first_option(wcp_serialize_options, ["expires", "Expires"], nothing)))
+        set wcp_serialize_raw_expires to _option_text(_first_option(wcp_serialize_options, ["expires", "Expires"], nothing))
+        set wcp_serialize_expires to ""
+        if length(wcp_serialize_raw_expires) <= wcp_max_attribute_length then
+            set wcp_serialize_expires to trim(wcp_serialize_raw_expires)
+        end
         if wcp_serialize_expires is not "" and _byte_length(wcp_serialize_expires) <= wcp_max_attribute_length then
-            set wcp_serialize_applied to _append_output_attribute(wcp_serialize_state, "expires", "Expires=" + _encode_attribute(wcp_serialize_expires), wcp_serialize_emitted)
+            set wcp_serialize_applied to _append_output_attribute(wcp_serialize_state, "expires", "Expires=" + _encode_expires(wcp_serialize_expires), wcp_serialize_emitted)
             set wcp_serialize_state to wcp_serialize_applied[0]
             set wcp_serialize_emitted to wcp_serialize_applied[1]
         end
@@ -2732,7 +3082,7 @@ module web_cookie_parse
             set wcp_serialize_state to wcp_serialize_applied[0]
             set wcp_serialize_emitted to wcp_serialize_applied[1]
         end
-        if _is_yes(_first_option(wcp_serialize_options, ["partitioned", "Partitioned"], no)) then
+        if wcp_serialize_partitioned_requested then
             set wcp_serialize_applied to _append_output_attribute(wcp_serialize_state, "partitioned", "Partitioned", wcp_serialize_emitted)
             set wcp_serialize_state to wcp_serialize_applied[0]
             set wcp_serialize_emitted to wcp_serialize_applied[1]

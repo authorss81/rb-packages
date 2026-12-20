@@ -27,7 +27,7 @@ test "slice12: serialize_cookie quotes space-only values, encodes spaces in name
     expect W.serialize_cookie("a", "b", {max_age: 1.5}) to be "a=b"
     expect W.serialize_cookie("a", "", {max_age: "-5"}) to be "a=; Max-Age=-5"
     expect W.serialize_cookie("a", "b", {priority: "invalid"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {expires: "Wed, 21 Oct 2015 07:28:00 GMT"}) to be "a=b; Expires=Wed%2C 21 Oct 2015 07:28:00 GMT"
+    expect W.serialize_cookie("a", "b", {expires: "Wed, 21 Oct 2015 07:28:00 GMT"}) to be "a=b; Expires=Wed, 21 Oct 2015 07:28:00 GMT"
 end
 
 test "slice12: parse_set_cookie keeps first duplicate attribute and rejects signed Max-Age"

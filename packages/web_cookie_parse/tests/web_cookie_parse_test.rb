@@ -117,7 +117,7 @@ end
 test "web_cookie_parse: serializes every standard attribute in order"
     import web_cookie_parse as W
     set header to W.serialize_cookie("session", "abc", {path: "/app", domain: "example.com", expires: "Wed, 21 Oct 2015 07:28:00 GMT", max_age: 3600, same_site: "lax", secure: yes, http_only: yes, partitioned: yes, priority: "high"})
-    expect header to be "session=abc; Path=/app; Domain=example.com; Expires=Wed%2C 21 Oct 2015 07:28:00 GMT; Max-Age=3600; SameSite=Lax; Secure; HttpOnly; Partitioned; Priority=High"
+    expect header to be "session=abc; Path=/app; Domain=example.com; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Max-Age=3600; SameSite=Lax; Secure; HttpOnly; Partitioned; Priority=High"
 end
 
 test "web_cookie_parse: serializes aliases and text booleans"
@@ -216,9 +216,9 @@ test "web_cookie_parse: cookie_attributes reads raw headers"
     expect length(keys(attrs)) to be 4
 end
 
-test "web_cookie_parse: cookie_attributes reads attribute-only text"
+test "web_cookie_parse: cookie_attributes reads labeled attribute-only text"
     import web_cookie_parse as W
-    set attrs to W.cookie_attributes("Path=/; Domain=example.com; SameSite=None; Secure")
+    set attrs to W.cookie_attributes("Set-Cookie: sid=xyz; Path=/; Domain=example.com; SameSite=None; Secure")
     expect attrs.path to be "/"
     expect attrs.domain to be "example.com"
     expect attrs.same_site to be "None"
@@ -424,11 +424,7 @@ test "web_cookie_parse: cookie_attributes handles lists of labeled header string
     set request_only to W.cookie_attributes(["Cookie: a=1"])
     expect length(keys(request_only)) to be 0
     set bare to W.cookie_attributes(["sid=xyz; Domain=example.com; SameSite=None"])
-    expect bare.sid to be "xyz"
-    expect bare.domain to be "example.com"
-    expect bare.same_site to be "None"
-    expect bare.secure to be yes
-    expect length(keys(bare)) to be 4
+    expect length(keys(bare)) to be 0
 end
 
 test "web_cookie_parse: extra attribute pair lists preserve custom name casing"

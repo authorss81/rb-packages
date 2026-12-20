@@ -50,7 +50,7 @@ test "slice11: parse_set_cookie rejects ambiguous record aliases and Cookie-labe
     expect length(keys(request_labeled.attributes)) to be 0
     set quotes to W.parse_set_cookie("a=\"x\\\";y\"; Path=\"/p;q\"; Max-Age=\"1 0\"; Secure")
     expect quotes.name to be "a"
-    expect quotes.path to be "/p;q"
+    expect quotes.path is nothing to be yes
     expect quotes.max_age is nothing to be yes
     expect quotes.secure to be yes
 end
@@ -58,7 +58,7 @@ end
 test "slice11: cookie_attributes handles quoted delimiters, nested precedence, and malformed labels"
     import web_cookie_parse to W
     set attrs to W.cookie_attributes("Set-Cookie: a=\"x;y\"; Path=\"/p;q\"; SameSite=None; Priority=\"high\"")
-    expect attrs.path to be "/p;q"
+    expect attrs.path is nothing to be yes
     expect attrs.same_site to be "None"
     expect attrs.secure to be yes
     expect attrs.priority to be "High"
@@ -68,8 +68,7 @@ test "slice11: cookie_attributes handles quoted delimiters, nested precedence, a
     set request_labeled to W.cookie_attributes("Cookie: sid=1; Path=/evil")
     expect length(keys(request_labeled)) to be 0
     set spaced_label to W.cookie_attributes("Set-Cookie : a=b; Path=/")
-    expect keys(spaced_label) to be ["path"]
-    expect spaced_label.path to be "/"
+    expect length(keys(spaced_label)) to be 0
 end
 
 test "slice11: format_set_cookie mirrors alias conflict hardening and trims hostile whitespace"

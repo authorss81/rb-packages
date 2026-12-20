@@ -153,13 +153,16 @@ test "web_cookie_parse hardening: empty known attributes are omitted while unkno
     expect cookie.attributes.x_empty to be ""
 end
 
-test "web_cookie_parse hardening: quoted attribute values may contain separators and escapes"
+test "web_cookie_parse hardening: quoted attribute values with separators and escapes are rejected"
     import web_cookie_parse as W
     set cookie to W.parse_set_cookie("a=b; Path=\"x;y\"; X=\"q\\\"r\"")
-    expect cookie.path to be "x;y"
-    expect cookie.attributes.x to be "q\"r"
+    expect cookie.path is nothing to be yes
+    expect cookie.attributes.x is nothing to be yes
+    set safe to W.parse_set_cookie("a=b; Path=\" /ok \"; X=\"plain\"")
+    expect safe.path to be "/ok"
+    expect safe.attributes.x to be "plain"
     set values to W.cookie_attributes("Set-Cookie: a=b; Domain=\"e;x\"; SameSite=None")
-    expect values.domain to be "e;x"
+    expect values.domain is nothing to be yes
     expect values.same_site to be "None"
 end
 
@@ -167,19 +170,21 @@ test "web_cookie_parse hardening: stray quotes in attributes cannot hide later a
     import web_cookie_parse as W
     set cookie to W.parse_set_cookie("a=b; X=foo\"bar; Path=/p; Y=2\"")
     expect cookie.path to be "/p"
-    expect cookie.attributes.x to be "foo\"bar"
-    expect cookie.attributes.y to be "2\""
-    set attrs to W.cookie_attributes("X=foo\"bar; Path=/p; Y=2\"")
+    expect cookie.attributes.x is nothing to be yes
+    expect cookie.attributes.y is nothing to be yes
+    set attrs to W.cookie_attributes("Set-Cookie: sid=1; X=foo\"bar; Path=/p; Y=2\"")
     expect attrs.path to be "/p"
-    expect attrs.y to be "2\""
+    expect attrs.x is nothing to be yes
+    expect attrs.y is nothing to be yes
 end
 
 test "web_cookie_parse hardening: unknown attribute keys are normalised and first value wins"
     import web_cookie_parse as W
     set cookie to W.parse_set_cookie("a=b; X-Custom=1; x custom = 2; X_CUSTOM=3; Secure; secure=no")
     expect cookie.attributes.x_custom to be "1"
+    expect cookie.attributes.x__custom to be "3"
     expect cookie.secure to be yes
-    expect length(keys(cookie.attributes)) to be 2
+    expect keys(cookie.attributes) to be ["x_custom", "x__custom", "secure"]
 end
 
 test "web_cookie_parse hardening: malformed Set-Cookie text returns empty records safely"
@@ -309,7 +314,7 @@ test "web_cookie_parse hardening: cookie_attributes handles junk and mixed lists
     expect length(keys(W.cookie_attributes(42))) to be 0
     expect length(keys(W.cookie_attributes(yes))) to be 0
     expect length(keys(W.cookie_attributes([]))) to be 0
-    set attrs to W.cookie_attributes(["Path=/one", {name: "Path", value: "/two"}, ["Secure", yes], "Cookie: a=1", "HttpOnly"])
+    set attrs to W.cookie_attributes(["Set-Cookie: sid=1; Path=/one", {name: "Path", value: "/two"}, ["Secure", yes], "Cookie: a=1", "HttpOnly"])
     expect attrs.path to be "/one"
     expect attrs.secure to be yes
     expect attrs.http_only to be yes
@@ -408,8 +413,8 @@ test "web_cookie_parse hardening: an unterminated quote cannot keep unsafe reque
     expect cookies.c to be "3"
     set cookie to W.parse_set_cookie("a=\"x;y\"; Path=\"p;q\"; Z=\"unterminated; Secure")
     expect cookie.value to be "x;y"
-    expect cookie.path to be "p;q"
-    expect cookie.attributes.z to be "\"unterminated"
+    expect cookie.path is nothing to be yes
+    expect cookie.attributes.z is nothing to be yes
     expect cookie.secure to be yes
 end
 
@@ -430,21 +435,16 @@ test "web_cookie_parse hardening: SameSite None always emits Secure"
     expect W.serialize_cookie("a", "b", {attributes: ["SameSite=None", "Secure"]}) to be "a=b; SameSite=None; Secure"
 end
 
-test "web_cookie_parse hardening: cookie_attributes only strips a labeled cookie pair"
+test "web_cookie_parse hardening: cookie_attributes refuses unlabeled cookie pairs"
     import web_cookie_parse as W
     set attrs to W.cookie_attributes("X-Custom=1; Path=/p; Secure")
-    expect attrs.x_custom to be "1"
-    expect attrs.path to be "/p"
-    expect attrs.secure to be yes
-    expect length(keys(attrs)) to be 3
+    expect length(keys(attrs)) to be 0
     set labeled to W.cookie_attributes("Set-Cookie: X-Custom=1; Path=/p; Secure")
     expect labeled.path to be "/p"
     expect labeled.secure to be yes
     expect length(keys(labeled)) to be 2
     set listed to W.cookie_attributes(["X-Custom=1; Path=/p"])
-    expect listed.x_custom to be "1"
-    expect listed.path to be "/p"
-    expect length(keys(listed)) to be 2
+    expect length(keys(listed)) to be 0
 end
 
 test "web_cookie_parse hardening: an explicit nothing does not shadow a later alias"

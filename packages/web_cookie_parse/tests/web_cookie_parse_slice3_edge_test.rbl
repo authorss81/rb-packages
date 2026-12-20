@@ -78,14 +78,15 @@ test "edge: the attribute cap spans mixed pair and text list sources"
         set parts to push(parts, "Y" + to_text(text_index) + "=" + to_text(text_index))
         set text_index to text_index + 1
     end
-    set entries to push(entries, text.join(parts, "; "))
+    set entries to push(entries, "Set-Cookie: " + text.join(parts, "; "))
     set attrs to W.cookie_attributes(entries)
     expect length(keys(attrs)) to be 1024
     expect attrs.p0 to be "0"
     expect attrs.p599 to be "599"
     expect attrs.y0 to be "0"
     expect attrs.y422 to be "422"
-    expect "y423" is in keys(attrs) to be no
+    expect attrs.y423 to be "423"
+    expect "y424" is in keys(attrs) to be no
 end
 test "edge: invalid structured attributes do not consume the attribute cap"
     import web_cookie_parse to W
@@ -143,11 +144,13 @@ test "edge: structured flags become booleans in every attribute source"
     set records to W.cookie_attributes([{name: "Secure", value: "no"}, {key: "HttpOnly", value: "on"}, {name: "Partitioned", value: yes}])
     expect records.secure to be no
     expect records.http_only to be yes
-    expect records.partitioned to be yes
+    expect "partitioned" is in keys(records) to be no
     set parsed to W.parse_set_cookie({secure: "off", http_only: "1", partitioned: "true"})
     expect parsed.secure to be no
     expect parsed.http_only to be yes
-    expect parsed.partitioned to be yes
+    expect parsed.partitioned to be no
+    set parsed_secure to W.parse_set_cookie({secure: yes, http_only: "1", partitioned: "true"})
+    expect parsed_secure.partitioned to be yes
 end
 test "edge: invalid structured known attributes never reach serialized output"
     import web_cookie_parse to W

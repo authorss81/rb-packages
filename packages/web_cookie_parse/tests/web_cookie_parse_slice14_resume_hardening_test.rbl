@@ -54,8 +54,7 @@ test "slice14 cookie_attributes: labeled lists ignore Cookie lines and keep firs
     expect attrs.path is nothing to be yes
     expect attrs.secure to be yes
     set legacy to W.cookie_attributes(["Path=/one", "Cookie: Path=/evil", "Path=/two; Secure"])
-    expect legacy.path to be "/one"
-    expect legacy.secure to be yes
+    expect length(keys(legacy)) to be 0
     set numeric to W.cookie_attributes({max_age: 0, http_only: yes})
     expect numeric.max_age to be "0"
     expect numeric.http_only to be yes

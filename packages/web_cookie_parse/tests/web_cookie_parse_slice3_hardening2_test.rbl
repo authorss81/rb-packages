@@ -74,7 +74,7 @@ test "slice3 hardening2: cookie_attributes reads nested containers and skips jun
     expect nested_text.path to be "/n"
     expect nested_text.same_site to be "None"
     expect nested_text.secure to be yes
-    set nested_list to W.cookie_attributes({attributes: [["Domain", "example.com"], {key: "HttpOnly", value: yes}, "Priority=High"]})
+    set nested_list to W.cookie_attributes({attributes: [["Domain", "example.com"], {key: "HttpOnly", value: yes}, ["Priority", "High"]]})
     expect nested_list.domain to be "example.com"
     expect nested_list.http_only to be yes
     expect nested_list.priority to be "High"

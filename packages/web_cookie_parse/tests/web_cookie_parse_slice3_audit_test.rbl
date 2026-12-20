@@ -9,15 +9,18 @@ test "slice3 audit: quoted known attributes are validated and canonicalised"
     expect cookie.max_age to be "60"
     expect cookie.same_site to be "Lax"
     expect cookie.priority to be "High"
-    expect cookie.path to be "a;b"
-    expect cookie.attributes.x to be "v;w"
+    expect cookie.path is nothing to be yes
+    expect cookie.attributes.x is nothing to be yes
+    set safe_quoted to W.parse_set_cookie("a=b; Path=\" /safe \"; X=\"plain\"")
+    expect safe_quoted.path to be "/safe"
+    expect safe_quoted.attributes.x to be "plain"
     set invalid to W.parse_set_cookie("a=b; Max-Age=\"6 0\"; SameSite=\"bogus\"; Priority=\"urgent\"")
     expect invalid.max_age is nothing to be yes
     expect invalid.same_site is nothing to be yes
     expect invalid.priority is nothing to be yes
     expect length(keys(invalid.attributes)) to be 0
     set escaped to W.parse_set_cookie("a=b; X=\"a\\\"b;c\"")
-    expect escaped.attributes.x to be "a\"b;c"
+    expect escaped.attributes.x is nothing to be yes
 end
 test "slice3 audit: header labels are case-insensitive and whitespace tolerant"
     import web_cookie_parse to W
@@ -112,15 +115,16 @@ test "slice3 audit: parse-derived control bytes are rejected before reserializat
     set value to W.get_cookie_value(cookies, "a")
     expect value is nothing to be yes
     set attrs to W.cookie_attributes("a=b; Path=/x\r\nSet-Cookie: evil=1")
-    expect keys(attrs) to be ["a"]
+    expect length(keys(attrs)) to be 0
     expect attrs.path is nothing to be yes
 end
-test "slice3 audit: cookie_attributes treats unlabeled text as attribute-only"
+test "slice3 audit: cookie_attributes refuses unlabeled pairs and reads labeled Set-Cookie"
     import web_cookie_parse to W
     set raw to W.cookie_attributes("sid=xyz; Path=/; Secure")
-    expect raw.sid to be "xyz"
-    expect raw.path to be "/"
-    expect raw.secure to be yes
+    expect length(keys(raw)) to be 0
+    set bare to W.cookie_attributes("Secure; HttpOnly")
+    expect bare.secure to be yes
+    expect bare.http_only to be yes
     set request to W.cookie_attributes("Cookie: sid=xyz; Path=/; Secure")
     expect length(keys(request)) to be 0
     set response to W.cookie_attributes("Set-Cookie: sid=xyz; Path=/; Secure")
@@ -135,7 +139,7 @@ test "slice3 audit: list attribute sources normalise aliases and values"
     expect attrs.http_only to be yes
     expect attrs.priority to be "high"
     expect keys(attrs) to be ["same_site", "http_only", "priority"]
-    set labeled to W.cookie_attributes(["Set-Cookie: a=b; Path=/one; Secure", "Path=/two; HttpOnly"])
+    set labeled to W.cookie_attributes(["Set-Cookie: a=b; Path=/one; Secure", "Set-Cookie: c=d; Path=/two; HttpOnly"])
     expect labeled.path to be "/one"
     expect labeled.secure to be yes
     expect labeled.http_only to be yes

@@ -96,8 +96,8 @@ test "slice4 cookie_attributes: labeled Set-Cookie strips cookie pairs and keeps
     expect length(keys(flag_first)) to be 2
     set nested to W.cookie_attributes({attributes: "Set-Cookie: Domain=example.com; Partitioned"})
     expect nested.domain is nothing to be yes
-    expect nested.partitioned to be yes
-    expect length(keys(nested)) to be 1
+    expect "partitioned" is in keys(nested) to be no
+    expect length(keys(nested)) to be 0
     set listed to W.cookie_attributes(["Set-Cookie: Path=/l; Secure", "Set-Cookie: sid=1; Domain=e.com"])
     expect listed.path is nothing to be yes
     expect listed.secure to be yes
@@ -122,7 +122,7 @@ test "slice4 format_set_cookie: duplicate extras and flags stay canonical"
     set header to W.format_set_cookie("a", "b", {path: "/p", attributes: ["Path=/evil", "SameSite=None", "Secure", ["HttpOnly", "on"], ["Partitioned", "off"]]})
     expect header to be "a=b; Path=/p; SameSite=None; Secure; HttpOnly"
     set flags to W.format_set_cookie("a", "b", {attributes: [["Secure", "off"], ["HttpOnly", "on"], ["Partitioned", 1]]})
-    expect flags to be "a=b; HttpOnly; Partitioned"
+    expect flags to be "a=b; HttpOnly; Secure; Partitioned"
     set injection to W.format_set_cookie("a", "b", {path: "/ok; HttpOnly"})
     expect contains(injection, "; HttpOnly") to be no
     expect injection to be "a=b; Path=/ok%3B HttpOnly"

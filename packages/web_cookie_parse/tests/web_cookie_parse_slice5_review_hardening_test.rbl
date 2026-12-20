@@ -32,8 +32,7 @@ test "slice5 review: labeled Set-Cookie keeps attribute-named cookie pairs"
     expect labeled_flag.path to be "/"
     expect length(keys(labeled_flag)) to be 1
     set bare_attrs to W.cookie_attributes("Path=/; Secure")
-    expect bare_attrs.path to be "/"
-    expect bare_attrs.secure to be yes
+    expect length(keys(bare_attrs)) to be 0
 end
 
 test "slice5 review: UTF-8 name and value byte caps are exact"
@@ -83,7 +82,7 @@ test "slice5 review: UTF-8 header and attribute byte caps are exact"
     expect length(path_ok) to be 8192
     set path_over to path_ok + "é"
     set parsed to W.parse_set_cookie("a=b; Path=" + path_ok)
-    expect parsed.path to be path_ok
+    expect parsed.path is nothing to be yes
     set serialized_path to W.serialize_cookie("a", "b", {path: path_ok})
     expect starts_with(serialized_path, "a=b; Path=") to be yes
     expect contains(serialized_path, "%C3%A9") to be yes
@@ -91,7 +90,7 @@ test "slice5 review: UTF-8 header and attribute byte caps are exact"
     expect dropped_path.path is nothing to be yes
     expect W.serialize_cookie("a", "b", {path: path_over}) to be "a=b"
     set attrs to W.cookie_attributes("a=b; Path=" + path_ok)
-    expect attrs.path to be path_ok
+    expect attrs.path is nothing to be yes
     set attrs_over to W.cookie_attributes("a=b; Path=" + path_over)
     expect attrs_over.path is nothing to be yes
     set value_unicode to ""

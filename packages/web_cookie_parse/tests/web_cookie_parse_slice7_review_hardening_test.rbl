@@ -7,13 +7,13 @@
 
 test "slice7 review: cookie_attributes normalises SameSite=None to Secure everywhere"
     import web_cookie_parse to W
-    set text_attrs to W.cookie_attributes("Path=/; SameSite=None")
+    set text_attrs to W.cookie_attributes("Set-Cookie: a=b; Path=/; SameSite=None")
     expect text_attrs.same_site to be "None"
     expect text_attrs.secure to be yes
     set labeled to W.cookie_attributes("Set-Cookie: a=b; SameSite=None")
     expect labeled.same_site to be "None"
     expect labeled.secure to be yes
-    set listed to W.cookie_attributes(["Set-Cookie: a=b; SameSite=None", "Domain=e.com"])
+    set listed to W.cookie_attributes(["Set-Cookie: a=b; SameSite=None", "Set-Cookie: sid=1; Domain=e.com"])
     expect listed.same_site to be "None"
     expect listed.secure to be yes
     expect listed.domain to be "e.com"

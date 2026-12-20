@@ -18,7 +18,7 @@ test "slice3 hardening: control bytes in names are rejected by all parsers"
     expect length(keys(response.attributes)) to be 0
     set filtered to W.parse_set_cookie("a=b; X\r\nY=1; Path=/")
     expect keys(filtered.attributes) to be ["path"]
-    expect keys(W.cookie_attributes("Path=/; X\r\nY=1")) to be ["path"]
+    expect keys(W.cookie_attributes("Set-Cookie: a=b; Path=/; X\r\nY=1")) to be ["path"]
     set bad_record to collections.namedtuple(["path", "x\ny"], ["/", "z"])
     expect keys(W.cookie_attributes(bad_record)) to be ["path"]
     set listed_attrs to W.cookie_attributes([{name: "Path", value: "/"}, {name: "Y\rZ", value: "1"}])

@@ -61,7 +61,7 @@ test "final hardening: parse_set_cookie normalises an attributes-only record"
     expect cookie.max_age is nothing to be yes
     expect cookie.attributes.x_custom to be "v"
     expect "max_age" is in keys(cookie.attributes) to be no
-    set from_text to W.parse_set_cookie({attributes: "Path=/t; SameSite=None; Secure"})
+    set from_text to W.parse_set_cookie({attributes: "Set-Cookie: a=b; Path=/t; SameSite=None; Secure"})
     expect from_text.path to be "/t"
     expect from_text.same_site to be "None"
     expect from_text.secure to be yes

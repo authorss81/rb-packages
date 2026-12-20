@@ -45,7 +45,7 @@ end
 
 test "slice13 cookie_attributes: ignores control-byte attribute names and values"
     import web_cookie_parse as W
-    set attrs to W.cookie_attributes("Path=/; X" + bytes.text([10]) + "Bad=1; Good=yes; Domain=ex" + bytes.text([127]) + "ample.com")
+    set attrs to W.cookie_attributes("Set-Cookie: sid=1; Path=/; X" + bytes.text([10]) + "Bad=1; Good=yes; Domain=ex" + bytes.text([127]) + "ample.com")
     expect attrs.path to be "/"
     expect attrs.good to be "yes"
     expect attrs.domain is nothing to be yes
