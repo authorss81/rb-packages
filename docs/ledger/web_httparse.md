@@ -13,9 +13,12 @@ Redblue with no FFI, native shims, external processes, placeholders, or TODOs.
 
 ## Public API
 
-- `parse_request_line(input)`
-- `parse_status_line(input)`
-- `parse_headers(input, limit)`
+- `parse_request_line(input, options?)`
+- `parse_status_line(input, options?)`
+- `parse_headers(input, options?)`
+- `parse_headers_only(input, options?)`
+- `parse_headers_strict(input, options?)`
+- `parse_message_headers(input, options?)`
 - `find_header(headers, name)`
 - `header_values(headers, name)`
 - `validate_token(value)`
@@ -27,7 +30,9 @@ All parse functions return a result record with `status` set to `complete`,
 
 ## Behaviour
 
-- Request and status lines accept CRLF and LF-only endings.
+- Strict CRLF framing is the default. A bare LF is a hard `bare_lf` error;
+  callers that require legacy permissive framing must pass `{allow_lf: yes}` (or
+  `{strict_crlf: no}` / `{line_endings: "any"}`).
 - A lone CR is a hard `bare_cr` error; a trailing CR is partial because the LF
   may arrive in a later buffer.
 - Methods are validated against the RFC 9110 token grammar.
@@ -35,20 +40,26 @@ All parse functions return a result record with `status` set to `complete`,
   bytes are rejected with `invalid_header_name`.
 - Header values allow HTAB, SP, VCHAR, and obs-text. NUL, other C0 controls, and
   DEL are rejected with `invalid_header_value`.
+- Text or byte-list inputs are decoded structurally. Byte-list elements must be
+  finite integers `0..255`; fractional, out-of-range, NaN, Infinity, and
+  non-number elements return `invalid_byte` instead of being coerced. Non-text
+  and non-list containers return `invalid_input`.
 - Duplicate headers stay ordered. `find_header` returns the first
-  case-insensitive match and `header_values` returns every match.
-- Obs-fold continuations are appended to the previous value with a single space;
-  an orphan continuation is `invalid_obs_fold`.
-- `parse_headers` also accepts a complete HTTP message and skips a valid
-  request-line or status-line prefix, so the acceptance message
-  `GET / HTTP/1.1\r\nHost: x\r\n\r\n` reports the full consumed byte count and a
-  header count of one.
+  case-insensitive match and `header_values` returns every text match; records
+  with non-text `name` or `value` fields are skipped safely without raising.
+- Obs-fold continuations are appended to the previous value with a single space
+  in linear time (pending-header folding plus one join); an orphan continuation
+  is `invalid_obs_fold`.
+- `parse_headers` is strict headers-only by default and does not sniff or skip
+  start lines. Complete messages require an explicit `{skip_start_line: yes}`
+  mode or `{offset: N}`. `parse_message_headers` is the explicit skip-start-line
+  alias. Malformed start lines are still rejected, never silently discarded.
 - Header lists are bounded: default `MAX_HEADERS` is 1024, configurable through
-  the optional `limit` argument (number or `{max_headers}`/`{limit}` record),
-  with a hard `MAX_HEADER_COUNT` of 65536. Exceeding the limit returns
-  `too_many_headers`.
-- Header-block input is capped at `MAX_INPUT_LENGTH` (16 MiB) with
-  `input_too_large`.
+  the options record (`max_headers`/`limit` or a numeric second argument), with a
+  hard `MAX_HEADER_COUNT` of 65536. Exceeding the limit returns
+  `too_many_headers`; malformed limit values fall back safely.
+- Request-line, status-line, and header-block input is capped at
+  `MAX_INPUT_LENGTH` (16 MiB) with `input_too_large`.
 - Spans are byte offsets into the input buffer: `name_start`/`name_end`,
   `value_start`/`value_end`, and `*_span` records with `start`, `stop`,
   `finish`, and `length`.
@@ -60,6 +71,13 @@ partial request lines and truncated header blocks, invalid methods and versions,
 status-line variants, structured header-name and header-value errors, LF-only
 input, bare CR rejection, obs-fold, OWS trimming, duplicate lookup, token
 grammar, header-count limits, arbitrary control bytes, and raw span recovery.
+
+`tests/web_httparse_review_hardening_test.rbl` pins the security review fixes:
+strict CRLF rejection with exact `bare_lf` positions, explicit start-line/offset
+modes, structural byte-list validation (`invalid_byte`/`invalid_input`),
+malformed non-text header records, raw invalid UTF-8 byte lists, malformed
+numeric limits, oversized request/status-line inputs, and linear obs-fold
+scaling.
 
 `tests/web_httparse_edge_hardening_test.rbl` adds real-world hardening coverage:
 authority and asterisk request targets, status-line framing and control bytes,

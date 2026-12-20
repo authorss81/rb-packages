@@ -21,9 +21,10 @@ test "request line parses method, target, version, and consumed bytes"
     expect line.target_span.stop to be 10
 end
 
-test "request line supports LF-only endings and absolute-form targets"
+test "request line supports explicit LF-only mode and absolute-form targets"
     import web_httparse to H
-    set line to H.parse_request_line("POST http://example.test/a?b=c HTTP/1.0\n")
+    expect H.parse_request_line("POST http://example.test/a?b=c HTTP/1.0\n").error_code to be "bare_lf"
+    set line to H.parse_request_line("POST http://example.test/a?b=c HTTP/1.0\n", {allow_lf: yes})
     expect line.status to be "complete"
     expect line.method to be "POST"
     expect line.target to be "http://example.test/a?b=c"
@@ -110,7 +111,8 @@ test "full request parse composes line and headers on the same input"
     set request to H.parse_request_line(message)
     expect request.status to be "complete"
     expect request.consumed to be 16
-    set headers to H.parse_headers(message)
+    expect H.parse_headers(message).error_code to be "missing_colon"
+    set headers to H.parse_headers(message, {skip_start_line: yes})
     expect headers.status to be "complete"
     expect headers.count to be 1
     expect headers.consumed to be length(message)
@@ -161,12 +163,15 @@ test "invalid header values and missing colons are structured errors"
     expect del.error_code to be "invalid_header_value"
 end
 
-test "bare CR is rejected safely while LF-only lines are accepted"
+test "bare CR is rejected safely while LF-only lines require explicit mode"
     import web_httparse to H
     set bare to H.parse_headers("Host: x\rX: y\r\n\r\n")
     expect bare.status to be "error"
     expect bare.error_code to be "bare_cr"
-    set lf_only to H.parse_headers("Host: x\nX: y\n\n")
+    set strict_lf to H.parse_headers("Host: x\nX: y\n\n")
+    expect strict_lf.status to be "error"
+    expect strict_lf.error_code to be "bare_lf"
+    set lf_only to H.parse_headers("Host: x\nX: y\n\n", {allow_lf: yes})
     expect lf_only.status to be "complete"
     expect lf_only.count to be 2
     expect lf_only.headers[1].value to be "y"
@@ -248,20 +253,48 @@ test "default header cap and explicit smaller cap are enforced"
     expect huge.error_code to be "too_many_headers"
 end
 
-test "arbitrary control bytes never panic the parser"
+test "arbitrary control bytes return exact structured outcomes"
     import web_httparse to H
-    set samples to [bytes.text([0]), bytes.text([1, 2, 3]), "\r", "\n", "\r\n", "GET\r\n", ":\r\n\r\n", "X\r\n\r\n"]
-    for each sample in samples
+    set partial_samples to [bytes.text([0]), bytes.text([1, 2, 3]), "\r"]
+    for each sample in partial_samples
         set request to H.parse_request_line(sample)
         set status to H.parse_status_line(sample)
         set headers to H.parse_headers(sample)
-        set request_ok to request.status is "complete" or request.status is "partial" or request.status is "error"
-        set status_ok to status.status is "complete" or status.status is "partial" or status.status is "error"
-        set headers_ok to headers.status is "complete" or headers.status is "partial" or headers.status is "error"
-        expect request_ok to be yes
-        expect status_ok to be yes
-        expect headers_ok to be yes
+        expect request.status to be "partial"
+        expect status.status to be "partial"
+        expect headers.status to be "partial"
     end
+    set bare_lf_request to H.parse_request_line("\n")
+    expect bare_lf_request.status to be "error"
+    expect bare_lf_request.error_code to be "bare_lf"
+    expect bare_lf_request.position to be 0
+    set bare_lf_status to H.parse_status_line("\n")
+    expect bare_lf_status.status to be "error"
+    expect bare_lf_status.error_code to be "bare_lf"
+    expect bare_lf_status.position to be 0
+    set bare_lf_headers to H.parse_headers("\n")
+    expect bare_lf_headers.status to be "error"
+    expect bare_lf_headers.error_code to be "bare_lf"
+    expect bare_lf_headers.position to be 0
+    set empty_request to H.parse_request_line("\r\n")
+    expect empty_request.status to be "error"
+    expect empty_request.error_code to be "empty_request_line"
+    set empty_status to H.parse_status_line("\r\n")
+    expect empty_status.status to be "error"
+    expect empty_status.error_code to be "empty_status_line"
+    set empty_headers to H.parse_headers("\r\n")
+    expect empty_headers.status to be "complete"
+    expect empty_headers.count to be 0
+    expect empty_headers.consumed to be 2
+    expect H.parse_request_line("GET\r\n").error_code to be "missing_space"
+    expect H.parse_status_line("GET\r\n").error_code to be "missing_space"
+    expect H.parse_headers("GET\r\n").error_code to be "missing_colon"
+    expect H.parse_request_line(":\r\n\r\n").error_code to be "missing_space"
+    expect H.parse_status_line(":\r\n\r\n").error_code to be "missing_space"
+    expect H.parse_headers(":\r\n\r\n").error_code to be "invalid_header_name"
+    expect H.parse_request_line("X\r\n\r\n").error_code to be "missing_space"
+    expect H.parse_status_line("X\r\n\r\n").error_code to be "missing_space"
+    expect H.parse_headers("X\r\n\r\n").error_code to be "missing_colon"
 end
 
 test "header records retain raw spans into the original buffer"
