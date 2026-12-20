@@ -270,3 +270,50 @@ test "fuzz sentinel records stay consistent with their fields"
         set width to width + 1
     end
 end
+
+test "fuzz malformed digest lengths and token lookups never raise"
+    import media_ebml_varint to E
+    set lengths to [0, 1, 7, 31, 32, 62, 63, 64, 65, 127]
+    for each probe_length in lengths
+        set probe to ""
+        set index to 0
+        while index < probe_length
+            set probe to probe + "a"
+            set index to index + 1
+        end
+        if probe_length is 64 then
+            expect E._mev_digest_equal(probe, probe) to be yes
+        else
+            expect E._mev_digest_equal(probe, probe) to be no
+        end
+        expect E._mev_digest_equal(probe, probe + "a") to be no
+        expect E._mev_lookup_view_token(probe) to be nothing
+        expect E._mev_registry_revoke(probe, nothing, nothing) to be yes
+    end
+end
+
+test "fuzz decimal and number byte lists produce identical bindings"
+    import media_ebml_varint to E
+    set seed to 12345
+    set iteration to 0
+    while iteration < 20
+        set seed to (seed * 48271) % 2147483647
+        set b0 to seed % 256
+        set seed to (seed * 48271) % 2147483647
+        set b1 to seed % 256
+        set seed to (seed * 48271) % 2147483647
+        set b2 to seed % 256
+        set numbers to [b0, b1, b2]
+        set decimals to [decimal.from_number(b0), decimal.from_number(b1), decimal.from_number(b2)]
+        set number_view to E.buffer_view(numbers, {scope: "fuzz-canonical"})
+        set decimal_view to E.buffer_view(decimals, {scope: "fuzz-canonical"})
+        expect number_view.binding is decimal_view.binding to be yes
+        expect number_view.data is numbers to be yes
+        expect decimal_view.data is numbers to be yes
+        expect E.verify_view({kind: "media_ebml_varint.buffer_view", token: number_view.token, scope: "fuzz-canonical", length: 3, data: decimals}).ok to be yes
+        expect E.verify_view({kind: "media_ebml_varint.buffer_view", token: number_view.token, scope: "fuzz-canonical", length: 3, data: [b0, b1, (b2 + 1) % 256]}).ok to be no
+        expect E.release_view(number_view).released to be yes
+        expect E.release_view(decimal_view).released to be yes
+        set iteration to iteration + 1
+    end
+end

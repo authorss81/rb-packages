@@ -589,3 +589,199 @@ test "oversized decimal and numeric magnitudes fail without expansion"
     end
     expect caught to be yes
 end
+
+test "view-only lifecycle APIs reject cursor handles without revoking them"
+    import media_ebml_varint to E
+    set cursor to E.vint_cursor([128, 129], {scope: "role-sep"})
+    set original_token to cursor.token
+    set caught to no
+    set message to ""
+    try
+        E.detach_view(cursor)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "cursor") to be yes
+    // The rejected detach must not revoke the cursor or mint a plain view.
+    expect cursor.token is original_token to be yes
+    expect E.cursor_next(cursor).record.value to be 0
+    // A forged plain-view-shaped record carrying a cursor token is rejected
+    // before any registry mutation as well.
+    set forged to {kind: "media_ebml_varint.buffer_view", token: cursor.token, scope: "role-sep", length: 2, data: [128, 129]}
+    set caught to no
+    try
+        E.detach_view(forged)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "cursor") to be yes
+    set caught to no
+    try
+        E.redact_view(cursor)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "cursor") to be yes
+    set caught to no
+    try
+        E.redact_view(forged)
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    // The cursor is still a live cursor handle, not a plain view.
+    expect E.verify_view(forged).ok to be no
+    expect E.cursor_next(cursor).record.value to be 0
+    expect E.release_cursor(cursor).released to be yes
+    expect E.release_cursor(cursor).released to be no
+end
+
+test "cursor option kind and position tampering fails closed"
+    import media_ebml_varint to E
+    set cursor to E.vint_cursor([128, 129, 130], {scope: "cursor-tamper"})
+    set first to E.cursor_next(cursor)
+    expect first.record.value to be 0
+    set next_offset to first.cursor.offset
+    expect next_offset to be 1
+    set base to {
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        cursor: yes,
+        cursor_kind: "size",
+        scope: "cursor-tamper",
+        session: "cursor-tamper",
+        length: 3,
+        size: 3,
+        offset: 1,
+        start: 1,
+        lenient: yes,
+        allow_unknown: no,
+        max_id_length: 4,
+        done: no,
+        binding: cursor.binding,
+        token: cursor.token,
+        view_token: cursor.token,
+        handle: cursor.token
+    }
+    // A faithful reconstruction of the registered state still advances.
+    expect E.cursor_next(base).record.value to be 1
+    set tampered to [
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "cursor-tamper", session: "cursor-tamper", length: 3, size: 3, offset: 1, start: 1, lenient: no, allow_unknown: no, max_id_length: 4, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "cursor-tamper", session: "cursor-tamper", length: 3, size: 3, offset: 1, start: 1, lenient: yes, allow_unknown: yes, max_id_length: 4, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "cursor-tamper", session: "cursor-tamper", length: 3, size: 3, offset: 1, start: 1, lenient: yes, allow_unknown: no, max_id_length: 2, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "element_id", scope: "cursor-tamper", session: "cursor-tamper", length: 3, size: 3, offset: 1, start: 1, lenient: yes, allow_unknown: no, max_id_length: 4, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token}
+    ]
+    for each candidate in tampered
+        set caught to no
+        set message to ""
+        try
+            E.cursor_next(candidate)
+        catch error of Runtime failure
+            set caught to yes
+            set message to to_text(failure.message)
+        end
+        expect caught to be yes
+        expect contains(message, "media_ebml_varint:") to be yes
+    end
+    // Rewinding a cursor before its registered origin position fails closed.
+    set origin_cursor to E.vint_cursor([128, 129], {offset: 1, scope: "cursor-origin"})
+    set origin_first to E.cursor_next(origin_cursor)
+    expect origin_first.record.value to be 1
+    set rewound to {
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        cursor: yes,
+        cursor_kind: "size",
+        scope: "cursor-origin",
+        session: "cursor-origin",
+        length: 2,
+        size: 2,
+        offset: 0,
+        start: 0,
+        lenient: yes,
+        allow_unknown: no,
+        max_id_length: 4,
+        done: no,
+        binding: origin_cursor.binding,
+        token: origin_cursor.token,
+        view_token: origin_cursor.token,
+        handle: origin_cursor.token
+    }
+    set caught to no
+    set message to ""
+    try
+        E.cursor_next(rewound)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "precedes") to be yes
+    expect E.release_cursor(cursor).released to be yes
+    expect E.release_cursor(origin_cursor).released to be yes
+end
+
+test "decimal and number byte aliases share a canonical byte binding"
+    import media_ebml_varint to E
+    set d128 to decimal.from_text("128")
+    set d129 to decimal.from_text("129")
+    set decimal_view to E.buffer_view([d128, d129], {scope: "canonical"})
+    set number_view to E.buffer_view([128, 129], {scope: "canonical"})
+    expect decimal_view.binding is number_view.binding to be yes
+    expect decimal_view.data is [128, 129] to be yes
+    expect E.read_vint_at(decimal_view, 0).value to be 0
+    expect E.read_vint_at(decimal_view, 1).value to be 1
+    // verify_view accepts an equivalent decimal alias and rejects a payload
+    // that differs even when it carries the declared binding.
+    set alias_ok to E.verify_view({kind: "media_ebml_varint.buffer_view", token: decimal_view.token, scope: "canonical", length: 2, data: [d128, d129]})
+    expect alias_ok.ok to be yes
+    set alias_bad to E.verify_view({kind: "media_ebml_varint.buffer_view", token: decimal_view.token, scope: "canonical", length: 2, data: [128, 130]})
+    expect alias_bad.ok to be no
+    set declared_bad to E.verify_view({kind: "media_ebml_varint.buffer_view", token: decimal_view.token, scope: "canonical", length: 2, binding: number_view.binding, data: [128, 130]})
+    expect declared_bad.ok to be no
+    set bytes_alias_bad to E.verify_view({kind: "media_ebml_varint.buffer_view", token: decimal_view.token, scope: "canonical", length: 2, bytes: [128, 130]})
+    expect bytes_alias_bad.ok to be no
+    // Different payloads in the same scope keep distinct bindings.
+    expect E.buffer_view([129, 128], {scope: "canonical"}).binding is number_view.binding to be no
+    expect E.release_view(decimal_view).released to be yes
+    expect E.release_view(number_view).released to be yes
+end
+
+test "digest comparison handles malformed lengths without host errors"
+    import media_ebml_varint to E
+    set view_a to E.buffer_view([1], {scope: "digest-edge"})
+    set view_b to E.buffer_view([2], {scope: "digest-edge"})
+    set digest to view_a.binding
+    expect length(digest) to be 64
+    expect E._mev_digest_equal(digest, digest) to be yes
+    expect E._mev_digest_equal(digest, view_b.binding) to be no
+    expect E._mev_digest_equal(digest, text.slice(digest, 0, 63)) to be no
+    expect E._mev_digest_equal(digest, digest + "x") to be no
+    expect E._mev_digest_equal(text.slice(digest, 0, 63), text.slice(digest, 0, 63)) to be no
+    expect E._mev_digest_equal("", "") to be no
+    expect E._mev_digest_equal("short", "short") to be no
+    expect E._mev_digest_equal("a", "a") to be no
+    expect E._mev_digest_equal(1, 1) to be no
+    expect E._mev_digest_equal(nothing, nothing) to be no
+    expect E._mev_digest_equal(digest, 1) to be no
+    // Short or malformed tokens never raise through public lookup paths.
+    expect E._mev_lookup_view_token("short") to be nothing
+    expect E._mev_lookup_view_token("") to be nothing
+    expect E._mev_lookup_view_token(1) to be nothing
+    set malformed_handle to {kind: "media_ebml_varint.buffer_view", token: "short", scope: "digest-edge", length: 1, data: [1]}
+    expect E.verify_view(malformed_handle).ok to be no
+    expect E.release_view(malformed_handle).released to be no
+    expect E._mev_registry_revoke("short", nothing, nothing) to be yes
+    expect E.release_view(view_a).released to be yes
+    expect E.release_view(view_b).released to be yes
+end

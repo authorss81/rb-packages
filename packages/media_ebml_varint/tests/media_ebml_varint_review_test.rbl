@@ -183,6 +183,23 @@ test "nonzero-offset decoded records self-validate in is_unknown_size"
         set caught to yes
     end
     expect caught to be yes
+    // Exact-width slices cannot claim a nonzero start outside the slice.
+    set bad_starts to [
+        {bytes: [255], width: 1, start: 999, next: 1000, unknown: yes},
+        {bytes: [255], width: 1, start: 1, next: 2},
+        {bytes: [255], width: 1, offset: 3}
+    ]
+    for each candidate in bad_starts
+        set caught to no
+        try
+            E.is_unknown_size(candidate)
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    // The exact slice with start 0 remains valid.
+    expect E.is_unknown_size({bytes: [255], width: 1, start: 0, next: 1, unknown: yes}) to be yes
 end
 
 test "hostile unicode option keys and multibyte numeric text stay safe"

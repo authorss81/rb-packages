@@ -181,9 +181,43 @@ test "cursors decode linearly and fail closed when forged"
     expect third.record.unknown to be yes
     expect third.record.next to be 3
     expect third.done to be yes
+    expect third.cursor.done to be yes
     set fourth to E.cursor_next(third.cursor)
     expect fourth.done to be yes
+    expect fourth.cursor.done to be yes
     expect fourth.record to be nothing
+    // Reaching the exact buffer end via an unnormalized done: no cursor also
+    // returns a normalized cursor with done: yes.
+    set end_base to E.vint_cursor([128], {scope: "cursor-end-normalize"})
+    set at_end to {
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        cursor: yes,
+        cursor_kind: "size",
+        scope: "cursor-end-normalize",
+        session: "cursor-end-normalize",
+        length: 1,
+        size: 1,
+        offset: 1,
+        start: 1,
+        lenient: yes,
+        allow_unknown: no,
+        max_id_length: 4,
+        done: no,
+        binding: end_base.binding,
+        token: end_base.token,
+        view_token: end_base.token,
+        handle: end_base.token
+    }
+    set ended to E.cursor_next(at_end)
+    expect ended.done to be yes
+    expect ended.record to be nothing
+    expect ended.cursor.done to be yes
+    expect ended.cursor.offset to be 1
+    expect E.cursor_next(ended.cursor).cursor.done to be yes
+    expect E.release_cursor(end_base).released to be yes
     expect length(E.read_all_vints([128, 129, 255])) to be 3
     // Element IDs use the same cursor machinery.
     set id_cursor to E.element_id_cursor([191, 192])

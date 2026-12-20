@@ -149,6 +149,69 @@ test "cursors are scoped and are never evicted by view cache pressure"
     expect caught to be yes
 end
 
+test "per-scope quotas prevent cursor and view starvation across scopes"
+    import media_ebml_varint to E
+    set one_mib_text to "a"
+    set step to 0
+    while step < 20
+        set one_mib_text to one_mib_text + one_mib_text
+        set step to step + 1
+    end
+    set one_mib to bytes.from_text(one_mib_text)
+    set source_view to E.buffer_view(one_mib, {scope: "starvation-source"})
+    // Reuse the validated source handle so quota tests do not rescan 1 MiB.
+    set source_handle to {
+        kind: "media_ebml_varint.buffer_view",
+        token: source_view.token,
+        scope: "starvation-source",
+        length: 1048576
+    }
+    // A cursor hog is bounded by its own-scope byte quota and cannot consume
+    // the global byte budget needed by other scopes.
+    set hog_cursors to []
+    set blocked to no
+    set step to 0
+    while step < 8 and blocked is no
+        try
+            append("hog_cursors", E.vint_cursor(source_handle, 0, {scope: "starvation-cursor-hog"}))
+        catch error of Runtime failure
+            set blocked to yes
+        end
+        set step to step + 1
+    end
+    expect blocked to be yes
+    expect length(hog_cursors) to be 4
+    // A victim scope can still allocate both a view and a cursor.
+    set victim_view to E.buffer_view([128, 129], {scope: "starvation-victim"})
+    expect E.read_vint(victim_view, 0) to be 0
+    set victim_cursor to E.vint_cursor([128, 129], {scope: "starvation-victim"})
+    expect E.cursor_next(victim_cursor).record.value to be 0
+    expect E.release_cursor(victim_cursor).released to be yes
+    expect E.release_view(victim_view).released to be yes
+    // A view hog only cycles within its own scope quota; another scope keeps
+    // independent view bytes and cursor capacity.
+    set hog_views to []
+    set step to 0
+    while step < 5
+        append("hog_views", E.buffer_view(source_handle, {scope: "starvation-view-hog"}))
+        set step to step + 1
+    end
+    expect length(hog_views) to be 5
+    set fresh_view to E.buffer_view([191], {scope: "starvation-victim-2"})
+    expect E.read_vint(fresh_view, 0) to be 63
+    set fresh_cursor to E.vint_cursor([191], {scope: "starvation-victim-2"})
+    expect E.cursor_next(fresh_cursor).record.value to be 63
+    expect E.release_view(fresh_view).released to be yes
+    expect E.release_cursor(fresh_cursor).released to be yes
+    for each item in hog_cursors
+        expect E.release_cursor(item).released to be yes
+    end
+    for each item in hog_views
+        E.release_view(item)
+    end
+    expect E.release_view(source_view).released to be yes
+end
+
 test "global registry pressure cannot evict another tenant's live handles"
     import media_ebml_varint to E
     set protected_view to E.buffer_view([128, 129], {scope: "protected-tenant"})
