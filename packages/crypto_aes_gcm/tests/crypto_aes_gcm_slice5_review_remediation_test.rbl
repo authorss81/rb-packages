@@ -30,14 +30,45 @@ test "remediation: CSPRNG nonce generator returns fresh 96-bit nonces"
         set seen to push(seen, nonce)
         set index to index + 1
     end
-    // Returned nonce lists are independent: mutating one must not alter the
-    // module's later output or any other returned nonce.
+    // Returned nonce lists are independent values: reassigning/pushing one
+    // must not alter the stored list, another returned nonce, or later module
+    // output. Redblue lists have value semantics, so alias mutation is
+    // impossible by construction; assert both non-aliasing and fresh state.
     set first to seen[0]
-    set first to push(first, 255)
+    set extended to push(first, 255)
+    expect length(first) to be 12
+    expect length(extended) to be 13
+    expect extended is not first to be yes
     expect length(seen[0]) to be 12
+    set second_independent to seen[1]
+    expect second_independent is not first to be yes
+    expect second_independent is not extended to be yes
     set fresh to A.aes_gcm_generate_nonce()
     expect length(fresh) to be 12
     expect fresh is not seen[0] to be yes
+    expect fresh is not second_independent to be yes
+    expect fresh is not extended to be yes
+    // Repeated calls through a fixed test source reproduce the same value
+    // (proving no hidden mutable generator state or cached alias leaks across
+    // calls); a different source triplet yields a different nonce.
+    to remediation_fixed_uuid_source_a()
+        give back ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"]
+    end
+    to remediation_fixed_uuid_source_b()
+        give back ["00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005", "00000000-0000-4000-8000-000000000006"]
+    end
+    set ack to A.aes_gcm_educational_acknowledgment()
+    set fixed_a1 to A.aes_gcm_generate_nonce_with_source(remediation_fixed_uuid_source_a, ack)
+    set fixed_a2 to A.aes_gcm_generate_nonce_with_source(remediation_fixed_uuid_source_a, ack)
+    set fixed_b to A.aes_gcm_generate_nonce_with_source(remediation_fixed_uuid_source_b, ack)
+    expect fixed_a1 to be fixed_a2
+    expect fixed_a1 is not fixed_b to be yes
+    set fixed_extended to push(fixed_a1, 255)
+    expect length(fixed_a1) to be 12
+    expect length(fixed_extended) to be 13
+    set fixed_a1_again to A.aes_gcm_generate_nonce_with_source(remediation_fixed_uuid_source_a, ack)
+    expect fixed_a1_again to be fixed_a1
+    expect length(fixed_a1_again) to be 12
     set boundary to A.aes_gcm_security_boundary()
     expect boundary.nonce_policy.generated_by_module to be yes
     expect boundary.nonce_policy.generator_bytes to be 12

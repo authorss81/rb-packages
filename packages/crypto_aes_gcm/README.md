@@ -30,8 +30,14 @@ import crypto_aes_gcm to A
 ```
 
 Keys, nonces, plaintexts, ciphertexts, tags, and additional authenticated data
-accept either text, which is converted with UTF-8, or a list of whole-number
-byte values from `0` to `255`.
+accept either text, which is converted with UTF-8 byte-for-byte, or a list of
+whole-number byte values from `0` to `255`. Text is **never** hex-decoded: a
+32-character hex-looking text key is a 32-byte ASCII AES-256 key, not an
+intended 16-byte AES-128 key. Always call `hex.decode(...)` explicitly for
+hex-encoded key material. Pure Redblue values are immutable and cannot be
+securely zeroized; avoid retaining keys or plaintext, keep secrets out of logs
+and snapshots, and use a platform implementation with explicit zeroization for
+production use.
 
 ## API
 
@@ -144,15 +150,35 @@ Returns a fresh 12-byte (96-bit) nonce derived from operating-system CSPRNG
 UUIDv4 values validated for format and distinctness, concatenated, and hashed
 with SHA-256. The generator never reuses a value by construction, and every
 call returns an independent byte list. Callers that persist nonces across
-processes must still enforce uniqueness.
+processes must still enforce uniqueness. Host RNG, hashing, UTF-8 conversion,
+and callback failures are normalized to module-prefixed fail-closed errors.
+
+### `aes_gcm_generate_nonce_with_source(source, acknowledgment)`
+
+Test-only deterministic seam that requires an explicit educational
+acknowledgment before invoking `source`. A caller-chosen source can make nonces
+fully predictable, so this entry point is **never for production use**; it is
+exposed only for deterministic tests and reports that status in
+`aes_gcm_security_boundary().nonce_policy`. Callback throws, non-callable
+sources, malformed triplets, and host hash failures all fail closed with
+module-prefixed bounded errors.
 
 ### `aes_gcm_nonce_tracker(acknowledgment)`
 
 Creates caller-threaded immutable nonce-reuse state. The tracker is a record
 with `entries` capped at 1024 key/nonce pairs; the cap prevents unbounded
-growth and fails closed at the bound. Trackers carry the educational
-acknowledgment and are validated on every use; malformed, tampered, or
-wrongly-classified trackers are rejected.
+growth and fails closed at the bound. Entries store only fixed 32-byte key and
+key/nonce fingerprint digests (marker `fingerprinted: yes`); raw key material
+is never retained in returned tracker state. Legacy raw entries supplied in a
+caller-constructed tracker are validated and converted to fingerprints, and a
+rolling `digest` plus `count` bind the fingerprint list to avoid rehashing all
+history on every update. Caller-supplied digest state is never trusted
+blindly: the digest must be 64 hexadecimal characters, both `digest` and
+`count` must be present together, `count` must equal the entries length, and
+the digest is recomputed over the normalized entries and compared before the
+tracker is advanced. Trackers carry the educational acknowledgment and are
+validated on every use; malformed, tampered, or wrongly-classified trackers are
+rejected. Trackers remain advisory, mutable, and caller-controlled.
 
 ### `aes_gcm_encrypt_unique` / `aes_gcm_seal_unique`
 
@@ -196,9 +222,15 @@ these probes so numeric coverage cannot pass on a constructor error alone.
   combined sealed data 4096 + requested tag length (4108–4112 bytes),
   additional authenticated data 4096 bytes, nonce 256 bytes, key 32 bytes,
   and tag 16 bytes. A single combined work cap of 8208 bytes
-  (`_ag_max_combined_bytes`) bounds data + AAD + tag in one call, so total
-  hashing/encryption work stays bounded even when each individual cap is
-  satisfied. Pure Redblue interprets
+  (`_ag_max_combined_bytes`) bounds exact GHASH work in one call:
+  `pad16(data) + pad16(AAD) + 16` (the length block) plus J0 nonce-hashing
+  work, where a 12-byte nonce adds 0 GHASH bytes and any other nonce adds
+  `pad16(nonce) + 16` bytes (up to 272 bytes at the 256-byte nonce cap).
+  Partial tail blocks are counted at their padded size, so unaligned lengths
+  cannot understate the cap. Total hashing/encryption work therefore stays
+  bounded even when each individual cap is satisfied. For example, a 16-byte
+  nonce with maximum 4096-byte data and maximum 4096-byte AAD exceeds the
+  combined cap and is rejected before key expansion. Pure Redblue interprets
   AES and GHASH per block/bit, so these caps keep worst-case CPU and memory
   bounded under the runtime step budget and reject untrusted input before any
   hashing or encryption starts. Hosts with a larger execution budget can raise
@@ -220,15 +252,27 @@ these probes so numeric coverage cannot pass on a constructor error alone.
 - Ciphertext records may carry the tag inline, omit the `tag` field and supply
   the tag separately, or set `tag: nothing` and supply it separately. An inline
   tag combined with a separate non-`nothing` tag is rejected as ambiguous, and a
-  record with neither an inline tag nor a separate tag fails closed.
+  record with neither an inline tag nor a separate tag fails closed. Ciphertext
+  records and educational/tracker records are capped at 16 fields and tracker
+  entries at 8 fields through a single bounded `keys()` materialization per
+  record (the only field-enumeration primitive the runtime provides), rejected
+  immediately at the cap before any value scanning or crypto work.
+- The internal fixed-iteration tag comparison validates both tag byte lists as
+  whole numbers in 0..255 before subtracting, so malformed elements fail closed
+  instead of raising or propagating NaN. The loop visits all bytes without an
+  early exit, but it branches on byte validity and executes secret-dependent
+  interpreter operations; it is not constant-time. Public decrypt validates
+  tags before comparison and rejects strings, negatives, out-of-range values,
+  fractional floats, NaN, and Infinity with a module-prefixed error.
 - Byte lists and numeric arguments are validated eagerly with explicit
   always-on errors: negative, fractional, out-of-range, non-finite (NaN or
   Infinity), and oversized values raise a runtime error before crypto work.
   Non-finite rejection uses an explicit `value - value is 0` check rather than
   NaN comparisons, because NaN compares false against both range bounds. The
   internal failure helper never returns a value on any host: it asserts, then
-  traps through independent runtime errors, then loops forever as a final
-  fail-closed guard.
+  falls back to an independent runtime abort (indexing an empty list) if a host
+  disables assertion checks, so failures always raise in bounded time without
+  looping forever.
   Accepted whole-number floats (for example `12.0`) and negative zero (`-0`)
   are canonicalized to ordinary integer byte values (`12` and `0`) across
   keys, nonces, plaintexts, ciphertexts, tags, AAD, and combined sealed data.
@@ -255,9 +299,10 @@ these probes so numeric coverage cannot pass on a constructor error alone.
   cannot land on only one load path.
 - Authentication tag comparison is a private exact-length primitive: callers
   truncate the computed tag to the caller-selected `tag_length`, then compare
-  equal-length 12-16 byte tags in a fixed-iteration loop with no early exit or
-  data-dependent branch on tag contents. Supplied prefixes, extensions, and
-  mismatched lengths are rejected.
+  equal-length 12-16 byte tags in a fixed-iteration loop with no early exit.
+  The loop still branches on byte validity and is not constant-time or
+  side-channel hardened (see the boundary below). Supplied prefixes,
+  extensions, and mismatched lengths are rejected.
 
 ## Side-channel usage boundary (normative)
 

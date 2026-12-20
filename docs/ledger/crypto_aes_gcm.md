@@ -391,3 +391,38 @@ over 19 test files. No `[BLOCKED_BY_CORE]` items.
   `src/crypto_aes_gcm.rb`, `modules/crypto_aes_gcm.rb`, and the canonical
   `modules/crypto_aes_gcm.rbl` symlink.
 - `ops-core/verify.sh crypto_aes_gcm` exits 0 over all 24 test files.
+
+## Resume fix (generated-nonce source seam)
+
+- `_ag_uuid_nonce_candidate` now returns the documented 3-element UUIDv4
+  triplet list instead of an already-derived record, so `aes_gcm_generate_nonce`
+  works again.
+- `_ag_generate_nonce_with_source` avoids relying on eager boolean evaluation:
+  malformed non-list source results fall through to the bounded fail-closed
+  `crypto_aes_gcm:` error instead of raising an internal `length` runtime error.
+- Added a regression test in `crypto_aes_gcm_slice3_edge_gap_test.rbl` covering
+  deterministic valid-source output and non-list source rejection, preserving
+  all prior tests. `ops-core/verify.sh crypto_aes_gcm` exits 0.
+
+
+## Slice 7 review remediation pass (pkg-crypto-169)
+
+- Corrected the tag-comparison comment and README wording: fixed-iteration
+  loop with no early exit, but branches on byte validity and is not
+  constant-time.
+- Hardened UUIDv4 validation against Unicode lowercase expansion (`U+0130`
+  etc.) by rechecking the lowercased length and variant/version slice length.
+  Validated SHA-256 digest hex characters before `hex.decode` so malformed host
+  hash returns fail closed with a `crypto_aes_gcm:` error.
+- Changed tracker state to fingerprint-only entries (32-byte key and
+  key/nonce digests, marker `fingerprinted: yes`), added rolling `digest` and
+  `count` fields, and kept legacy raw tracker input normalized to fingerprints
+  on output. Added explicit byte-equality reuse tests and deterministic digest
+  checks.
+- Made combined work accounting exact GHASH work:
+  `pad16(data) + pad16(AAD) + 16 + nonce J0 work`, including padded tail blocks.
+- Documented in README and boundary metadata that text keys are UTF-8 bytes
+  (never hex-decoded) and that pure Redblue cannot zeroize keys/plaintext, with
+  explicit deployment guidance.
+- Added `tests/crypto_aes_gcm_slice7_edge_hardening_test.rbl` (4 tests).
+- `ops-core/verify.sh crypto_aes_gcm` exits 0 over 29 test files.

@@ -570,3 +570,28 @@ test "gap production_open: quarantine gate precedes sealed payload and tag_lengt
     end
     expect rejected to be 1
 end
+
+test "gap generate_nonce_with_source: malformed non-list source fails closed with module error"
+    import crypto_aes_gcm to A
+    to gap_valid_uuid_source()
+        give back ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"]
+    end
+    to gap_record_source()
+        give back {ok: yes, nonce: [1, 2, 3]}
+    end
+    set ack to A.aes_gcm_educational_acknowledgment()
+    set first to A.aes_gcm_generate_nonce_with_source(gap_valid_uuid_source, ack)
+    set second to A.aes_gcm_generate_nonce_with_source(gap_valid_uuid_source, ack)
+    expect length(first) to be 12
+    // Deterministic seam reproduces the same 12-byte nonce twice.
+    expect first to be second
+    set rejected to 0
+    try
+        A.aes_gcm_generate_nonce_with_source(gap_record_source, ack)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        expect contains(problem.message, "12-byte nonce") to be yes
+        set rejected to rejected + 1
+    end
+    expect rejected to be 1
+end

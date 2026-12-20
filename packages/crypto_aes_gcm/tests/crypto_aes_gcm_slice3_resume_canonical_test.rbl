@@ -21,8 +21,15 @@ test "resume canonical: whole-float tracker entries canonicalize and collide"
         set float_nonce to push(float_nonce, nonce[index] + 0.0)
         set index to index + 1
     end
-    set tampered to A.aes_gcm_nonce_tracker(ack)
-    set tampered.entries to [{key: float_key, nonce: float_nonce}]
+    // Legacy tracker without digest/count: stale module digest state must be
+    // omitted (or it would fail closed as tampered) before entries normalize.
+    set tampered to {
+        acknowledged: yes,
+        classification: "educational-non-production",
+        production_ready: no,
+        side_channel_resistant: no,
+        entries: [{key: float_key, nonce: float_nonce}]
+    }
     // The float entry encodes the same key/nonce bytes, so reuse is rejected.
     set rejected to 0
     try
