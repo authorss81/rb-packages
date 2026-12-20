@@ -36,7 +36,7 @@ test "code_width single numeric form rejects ambiguous 3 through 7 values with e
     set expected_msg to "media_gif_lzw: next code must be at least clear_code + 2"
     expect contains(actual_msg, expected_msg) to be yes
 end
-test "reset_dictionary alias fields are snapshots of the same values"
+test "reset_dictionary alias fields are independent equal copies"
     import media_gif_lzw to L
     set mins to [2, 3, 4, 5, 6, 7, 8]
     for each min_size in mins
@@ -47,6 +47,14 @@ test "reset_dictionary alias fields are snapshots of the same values"
         expect collections.field(state, "table") to be collections.field(state, "dictionary")
         expect collections.field(state, "reverse") to be collections.field(state, "transitions")
         expect collections.field(state, "literal_reverse") to be collections.field(state, "reverse_literals")
+        set table_alias to state.table
+        append("table_alias", [0])
+        expect length(state.table) to be 0
+        expect length(state.dictionary) to be 0
+        set reverse_alias to state.transitions
+        set reverse_alias to collections.put(reverse_alias, "4,0", 6)
+        expect collections.get(state.reverse, "4,0").value to be nothing
+        expect collections.get(state.transitions, "4,0").value to be nothing
     end
 end
 test "text encode converts once and reports exact UTF-8 byte accounting errors"

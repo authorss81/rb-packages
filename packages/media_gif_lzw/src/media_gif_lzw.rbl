@@ -510,6 +510,32 @@ module media_gif_lzw
         give back _mg_fail("clear_code must be a power of two from 4 to 256")
         give back 2
     end
+    to _mg_required_field(record, key, context)
+        // Fail-closed named field access for attacker-supplied records:
+        // shape errors and missing/unreadable fields become package-prefixed
+        // failures instead of leaking host exceptions.
+        set mg_rf_context to _mg_check_label(context, "field context")
+        if not is_record(record) then
+            give back _mg_fail(mg_rf_context + " must be a record")
+        end
+        set mg_rf_raw_key to key
+        if not is_text(key) then
+            give back _mg_fail(mg_rf_context + " field key must be text")
+        end
+        set mg_rf_key to _mg_check_label(key, "field key")
+        set mg_rf_found to no
+        set mg_rf_value to nothing
+        try
+            set mg_rf_value to collections.field(record, mg_rf_raw_key)
+            set mg_rf_found to yes
+        catch mg_rf_problem
+            set mg_rf_found to no
+        end
+        if mg_rf_found is no then
+            give back _mg_fail(mg_rf_context + " is missing field '" + mg_rf_key + "'")
+        end
+        give back mg_rf_value
+    end
     to _mg_cw_list_field(record, key, expected_len)
         if not is_record(record) then
             give back _mg_fail("code_width record must be a record")
@@ -608,11 +634,11 @@ module media_gif_lzw
                 set mg_cw_found to no
                 set mg_cw_width to nothing
                 if "code_width" is in mg_cw_keys then
-                    set mg_cw_width to _mg_require_width(collections.field(value, "code_width"), "code width")
+                    set mg_cw_width to _mg_require_width(_mg_required_field(value, "code_width", "code_width record"), "code width")
                     set mg_cw_found to yes
                 end
                 if "code_size" is in mg_cw_keys then
-                    set mg_cw_size to _mg_require_width(collections.field(value, "code_size"), "code size")
+                    set mg_cw_size to _mg_require_width(_mg_required_field(value, "code_size", "code_width record"), "code size")
                     if mg_cw_found is yes and mg_cw_size is not mg_cw_width then
                         give back _mg_fail("code_width and code_size must match when both are given")
                     end
@@ -620,7 +646,7 @@ module media_gif_lzw
                     set mg_cw_found to yes
                 end
                 if "width" is in mg_cw_keys then
-                    set mg_cw_width_alias to _mg_require_width(collections.field(value, "width"), "width")
+                    set mg_cw_width_alias to _mg_require_width(_mg_required_field(value, "width", "code_width record"), "width")
                     if mg_cw_found is yes and mg_cw_width_alias is not mg_cw_width then
                         give back _mg_fail("code_width, code_size, and width must match when given together")
                     end
@@ -631,12 +657,12 @@ module media_gif_lzw
                 set mg_cw_min_explicit to no
                 set mg_cw_min to nothing
                 if "min_code_size" is in mg_cw_keys then
-                    set mg_cw_min to _mg_require_min(collections.field(value, "min_code_size"), "minimum code size")
+                    set mg_cw_min to _mg_require_min(_mg_required_field(value, "min_code_size", "code_width record"), "minimum code size")
                     set mg_cw_min_found to yes
                     set mg_cw_min_explicit to yes
                 end
                 if "min" is in mg_cw_keys then
-                    set mg_cw_min_alias to _mg_require_min(collections.field(value, "min"), "minimum code size")
+                    set mg_cw_min_alias to _mg_require_min(_mg_required_field(value, "min", "code_width record"), "minimum code size")
                     if mg_cw_min_found is yes and mg_cw_min_alias is not mg_cw_min then
                         give back _mg_fail("min and min_code_size must match when both are given")
                     end
@@ -645,12 +671,12 @@ module media_gif_lzw
                     set mg_cw_min_explicit to yes
                 end
                 if "mode" is in mg_cw_keys then
-                    set mg_cw_mode to _mg_reset_mode(collections.field(value, "mode"))
+                    set mg_cw_mode to _mg_reset_mode(_mg_required_field(value, "mode", "code_width record"))
                 end
                 set mg_cw_clear_found to no
                 set mg_cw_clear_value to nothing
                 if "clear_code" is in mg_cw_keys then
-                    set mg_cw_cc to _mg_to_whole(collections.field(value, "clear_code"), "clear_code")
+                    set mg_cw_cc to _mg_to_whole(_mg_required_field(value, "clear_code", "code_width record"), "clear_code")
                     if mg_cw_cc < 4 or mg_cw_cc > 256 then
                         give back _mg_fail("clear_code must be from 4 to 256")
                     end
@@ -663,7 +689,7 @@ module media_gif_lzw
                     set mg_cw_clear_found to yes
                 end
                 if "clear" is in mg_cw_keys then
-                    set mg_cw_clear_alias to _mg_to_whole(collections.field(value, "clear"), "clear")
+                    set mg_cw_clear_alias to _mg_to_whole(_mg_required_field(value, "clear", "code_width record"), "clear")
                     if mg_cw_clear_alias < 4 or mg_cw_clear_alias > 256 then
                         give back _mg_fail("clear must be from 4 to 256")
                     end
@@ -691,7 +717,7 @@ module media_gif_lzw
                 set mg_cw_end_found to no
                 set mg_cw_end_value to nothing
                 if "end_code" is in mg_cw_keys then
-                    set mg_cw_ec to _mg_to_whole(collections.field(value, "end_code"), "end_code")
+                    set mg_cw_ec to _mg_to_whole(_mg_required_field(value, "end_code", "code_width record"), "end_code")
                     if mg_cw_ec < 5 or mg_cw_ec > 257 then
                         give back _mg_fail("end_code must be from 5 to 257")
                     end
@@ -704,7 +730,7 @@ module media_gif_lzw
                     set mg_cw_end_found to yes
                 end
                 if "eoi_code" is in mg_cw_keys then
-                    set mg_cw_eoi to _mg_to_whole(collections.field(value, "eoi_code"), "eoi_code")
+                    set mg_cw_eoi to _mg_to_whole(_mg_required_field(value, "eoi_code", "code_width record"), "eoi_code")
                     if mg_cw_eoi < 5 or mg_cw_eoi > 257 then
                         give back _mg_fail("eoi_code must be from 5 to 257")
                     end
@@ -720,7 +746,7 @@ module media_gif_lzw
                     set mg_cw_end_found to yes
                 end
                 if "end_of_information" is in mg_cw_keys then
-                    set mg_cw_eoi_name to _mg_to_whole(collections.field(value, "end_of_information"), "end_of_information")
+                    set mg_cw_eoi_name to _mg_to_whole(_mg_required_field(value, "end_of_information", "code_width record"), "end_of_information")
                     if mg_cw_eoi_name < 5 or mg_cw_eoi_name > 257 then
                         give back _mg_fail("end_of_information must be from 5 to 257")
                     end
@@ -754,7 +780,7 @@ module media_gif_lzw
                 set mg_cw_next_found to no
                 set mg_cw_next_value to nothing
                 if "next_code" is in mg_cw_keys then
-                    set mg_cw_nc to _mg_to_whole(collections.field(value, "next_code"), "next_code")
+                    set mg_cw_nc to _mg_to_whole(_mg_required_field(value, "next_code", "code_width record"), "next_code")
                     if mg_cw_nc < 0 or mg_cw_nc > MG_MAX_CODE + 1 then
                         give back _mg_fail("next_code must be from 0 to 4096")
                     end
@@ -767,7 +793,7 @@ module media_gif_lzw
                     set mg_cw_next_found to yes
                 end
                 if "next" is in mg_cw_keys then
-                    set mg_cw_next_alias to _mg_to_whole(collections.field(value, "next"), "next")
+                    set mg_cw_next_alias to _mg_to_whole(_mg_required_field(value, "next", "code_width record"), "next")
                     if mg_cw_next_alias < 0 or mg_cw_next_alias > MG_MAX_CODE + 1 then
                         give back _mg_fail("next must be from 0 to 4096")
                     end
@@ -783,7 +809,7 @@ module media_gif_lzw
                     set mg_cw_next_found to yes
                 end
                 if "entries" is in mg_cw_keys then
-                    set mg_cw_entries to _mg_to_whole(collections.field(value, "entries"), "entries")
+                    set mg_cw_entries to _mg_to_whole(_mg_required_field(value, "entries", "code_width record"), "entries")
                     if mg_cw_entries < 0 or mg_cw_entries > MG_MAX_CODE + 1 then
                         give back _mg_fail("entries must be from 0 to 4096")
                     end
@@ -801,7 +827,7 @@ module media_gif_lzw
                 set mg_cw_overflow_found to no
                 set mg_cw_overflow_value to nothing
                 if "overflow" is in mg_cw_keys then
-                    set mg_cw_overflow to _mg_to_whole(collections.field(value, "overflow"), "overflow")
+                    set mg_cw_overflow to _mg_to_whole(_mg_required_field(value, "overflow", "code_width record"), "overflow")
                     if mg_cw_overflow < 8 or mg_cw_overflow > 4096 then
                         give back _mg_fail("overflow must be from 8 to 4096")
                     end
@@ -830,32 +856,32 @@ module media_gif_lzw
                 set mg_cw_table_len to nothing
                 if "table" is in mg_cw_keys then
                     _mg_cw_list_field(value, "table", nothing)
-                    set mg_cw_table_len to length(collections.field(value, "table"))
+                    set mg_cw_table_len to length(_mg_required_field(value, "table", "code_width record"))
                 end
                 set mg_cw_dictionary_len to nothing
                 if "dictionary" is in mg_cw_keys then
                     _mg_cw_list_field(value, "dictionary", nothing)
-                    set mg_cw_dictionary_len to length(collections.field(value, "dictionary"))
+                    set mg_cw_dictionary_len to length(_mg_required_field(value, "dictionary", "code_width record"))
                 end
                 set mg_cw_reverse_len to nothing
                 if "reverse" is in mg_cw_keys then
                     _mg_cw_dict_field(value, "reverse", nothing)
-                    set mg_cw_reverse_len to length(collections.field(collections.field(value, "reverse"), "entries"))
+                    set mg_cw_reverse_len to length(_mg_required_field(_mg_required_field(value, "reverse", "code_width record"), "entries", "code_width reverse"))
                 end
                 set mg_cw_transitions_len to nothing
                 if "transitions" is in mg_cw_keys then
                     _mg_cw_dict_field(value, "transitions", nothing)
-                    set mg_cw_transitions_len to length(collections.field(collections.field(value, "transitions"), "entries"))
+                    set mg_cw_transitions_len to length(_mg_required_field(_mg_required_field(value, "transitions", "code_width record"), "entries", "code_width transitions"))
                 end
                 set mg_cw_literal_observed to nothing
                 if "literal_reverse" is in mg_cw_keys then
                     _mg_cw_dict_field(value, "literal_reverse", nothing)
-                    set mg_cw_literal_observed to length(collections.field(collections.field(value, "literal_reverse"), "entries"))
+                    set mg_cw_literal_observed to length(_mg_required_field(_mg_required_field(value, "literal_reverse", "code_width record"), "entries", "code_width literal_reverse"))
                 end
                 set mg_cw_reverse_literals_observed to nothing
                 if "reverse_literals" is in mg_cw_keys then
                     _mg_cw_dict_field(value, "reverse_literals", nothing)
-                    set mg_cw_reverse_literals_observed to length(collections.field(collections.field(value, "reverse_literals"), "entries"))
+                    set mg_cw_reverse_literals_observed to length(_mg_required_field(_mg_required_field(value, "reverse_literals", "code_width record"), "entries", "code_width reverse_literals"))
                 end
                 if mg_cw_literal_observed is not nothing and mg_cw_reverse_literals_observed is not nothing then
                     if mg_cw_literal_observed is not mg_cw_reverse_literals_observed then
@@ -922,6 +948,27 @@ module media_gif_lzw
                     end
                     if mg_cw_reverse_literals_observed is not nothing and mg_cw_reverse_literals_observed is not mg_cw_literal_len then
                         give back _mg_fail("code_width record reverse_literals has inconsistent length")
+                    end
+                end
+                // Alias pairs describe the same logical state, so equal lengths
+                // are not enough: contradictory contents must fail closed.
+                if "table" is in mg_cw_keys and "dictionary" is in mg_cw_keys then
+                    if _mg_required_field(value, "table", "code_width record") is not _mg_required_field(value, "dictionary", "code_width record") then
+                        give back _mg_fail("code_width record table and dictionary must match when both are given")
+                    end
+                end
+                if "reverse" is in mg_cw_keys and "transitions" is in mg_cw_keys then
+                    set mg_cw_rev_entries to _mg_required_field(_mg_required_field(value, "reverse", "code_width record"), "entries", "code_width reverse")
+                    set mg_cw_trans_entries to _mg_required_field(_mg_required_field(value, "transitions", "code_width record"), "entries", "code_width transitions")
+                    if mg_cw_rev_entries is not mg_cw_trans_entries then
+                        give back _mg_fail("code_width record reverse and transitions must match when both are given")
+                    end
+                end
+                if "literal_reverse" is in mg_cw_keys and "reverse_literals" is in mg_cw_keys then
+                    set mg_cw_lit_entries to _mg_required_field(_mg_required_field(value, "literal_reverse", "code_width record"), "entries", "code_width literal_reverse")
+                    set mg_cw_rlit_entries to _mg_required_field(_mg_required_field(value, "reverse_literals", "code_width record"), "entries", "code_width reverse_literals")
+                    if mg_cw_lit_entries is not mg_cw_rlit_entries then
+                        give back _mg_fail("code_width record literal_reverse and reverse_literals must match when both are given")
                     end
                 end
                 if mg_cw_min_found is yes then
@@ -1116,6 +1163,41 @@ module media_gif_lzw
     to _mg_empty_pair_table()
         give back collections.defaultdict(nothing)
     end
+    to _mg_copy_list(source)
+        if not is_list(source) then
+            give back _mg_fail("state list source must be a list")
+        end
+        set mg_cpl_out to []
+        set mg_cpl_index to 0
+        while mg_cpl_index < length(source)
+            append("mg_cpl_out", source[mg_cpl_index])
+            set mg_cpl_index to mg_cpl_index + 1
+        end
+        give back mg_cpl_out
+    end
+    to _mg_copy_pair_table(source)
+        if not is_record(source) then
+            give back _mg_fail("state dictionary source must be a dictionary")
+        end
+        set mg_cpt_entries to _mg_required_field(source, "entries", "state dictionary source")
+        if not is_list(mg_cpt_entries) then
+            give back _mg_fail("state dictionary source entries must be a list")
+        end
+        if length(mg_cpt_entries) > MG_MAX_CODE + 1 then
+            give back _mg_fail("state dictionary source exceeds dictionary ceiling")
+        end
+        set mg_cpt_out to collections.defaultdict(nothing)
+        set mg_cpt_index to 0
+        while mg_cpt_index < length(mg_cpt_entries)
+            set mg_cpt_entry to mg_cpt_entries[mg_cpt_index]
+            if not is_list(mg_cpt_entry) or length(mg_cpt_entry) is not 2 then
+                give back _mg_fail("state dictionary source entries must be key/value pairs")
+            end
+            set mg_cpt_out to collections.put(mg_cpt_out, mg_cpt_entry[0], mg_cpt_entry[1])
+            set mg_cpt_index to mg_cpt_index + 1
+        end
+        give back mg_cpt_out
+    end
     to reset_dictionary(min_code_size, mode)
         set mg_rd_arg to min_code_size
         set mg_rd_mode_arg to mode
@@ -1127,16 +1209,16 @@ module media_gif_lzw
             end
             set mg_rd_record_keys to keys(mg_rd_record)
             if "mode" is in mg_rd_record_keys then
-                set mg_rd_mode_arg to collections.field(mg_rd_record, "mode")
+                set mg_rd_mode_arg to _mg_required_field(mg_rd_record, "mode", "reset_dictionary record")
             end
             set mg_rd_min_found to no
             set mg_rd_min_value to nothing
             if "min_code_size" is in mg_rd_record_keys then
-                set mg_rd_min_value to _mg_require_min(collections.field(mg_rd_record, "min_code_size"), "minimum code size")
+                set mg_rd_min_value to _mg_require_min(_mg_required_field(mg_rd_record, "min_code_size", "reset_dictionary record"), "minimum code size")
                 set mg_rd_min_found to yes
             end
             if "min" is in mg_rd_record_keys then
-                set mg_rd_min_alias to _mg_require_min(collections.field(mg_rd_record, "min"), "minimum code size")
+                set mg_rd_min_alias to _mg_require_min(_mg_required_field(mg_rd_record, "min", "reset_dictionary record"), "minimum code size")
                 if mg_rd_min_found is yes and mg_rd_min_alias is not mg_rd_min_value then
                     give back _mg_fail("min and min_code_size must match when both are given")
                 end
@@ -1160,12 +1242,14 @@ module media_gif_lzw
         set mg_rd_next to mg_rd_clear + 2
         set mg_rd_width to mg_rd_min + 1
         set mg_rd_table to _mg_decode_table(mg_rd_clear)
+        set mg_rd_dictionary to _mg_copy_list(mg_rd_table)
         set mg_rd_literal_reverse to _mg_literal_reverse_table(mg_rd_clear)
+        set mg_rd_reverse_literals to _mg_copy_pair_table(mg_rd_literal_reverse)
         set mg_rd_reverse to _mg_empty_pair_table()
-        // Aliases receive the same snapshot value so table/dictionary,
-        // literal_reverse/reverse_literals, and reverse/transitions never
-        // diverge when a caller inspects or drives the state machine manually.
-        give back {mode: mg_rd_mode, min_code_size: mg_rd_min, clear_code: mg_rd_clear, clear: mg_rd_clear, end_code: mg_rd_end, eoi_code: mg_rd_end, end_of_information: mg_rd_end, next_code: mg_rd_next, next: mg_rd_next, code_size: mg_rd_width, code_width: mg_rd_width, width: mg_rd_width, overflow: _mg_pow2(mg_rd_width), table: mg_rd_table, dictionary: mg_rd_table, reverse: mg_rd_reverse, transitions: mg_rd_reverse, literal_reverse: mg_rd_literal_reverse, reverse_literals: mg_rd_literal_reverse, entries: mg_rd_next}
+        set mg_rd_transitions to _mg_copy_pair_table(mg_rd_reverse)
+        // Alias fields hold independent copies so mutating one alias can never
+        // silently rewrite another state view.
+        give back {mode: mg_rd_mode, min_code_size: mg_rd_min, clear_code: mg_rd_clear, clear: mg_rd_clear, end_code: mg_rd_end, eoi_code: mg_rd_end, end_of_information: mg_rd_end, next_code: mg_rd_next, next: mg_rd_next, code_size: mg_rd_width, code_width: mg_rd_width, width: mg_rd_width, overflow: _mg_pow2(mg_rd_width), table: mg_rd_table, dictionary: mg_rd_dictionary, reverse: mg_rd_reverse, transitions: mg_rd_transitions, literal_reverse: mg_rd_literal_reverse, reverse_literals: mg_rd_reverse_literals, entries: mg_rd_next}
     end
     to _mg_option_bool(options, key, fallback)
         set mg_ob_raw_key to key
@@ -1480,7 +1564,12 @@ module media_gif_lzw
                 give back _mg_fail("max_output must not be negative")
             end
         end
-        set mg_wc_out to out
+        set mg_wc_out to []
+        set mg_wc_copy_index to 0
+        while mg_wc_copy_index < length(out)
+            append("mg_wc_out", out[mg_wc_copy_index])
+            set mg_wc_copy_index to mg_wc_copy_index + 1
+        end
         set mg_wc_pending to []
         set mg_wc_buffer to mg_wc_buffer + mg_wc_code * _mg_pow2(mg_wc_nbits)
         set mg_wc_nbits to mg_wc_nbits + mg_wc_width
@@ -1631,13 +1720,13 @@ module media_gif_lzw
         _mg_validate_keys(options, ["unpacked", "codes", "min", "min_code_size", "max_input", "max_output", "max_codes", "strict"], "decode option")
         set mg_ds_min to _mg_require_min(min_code_size, "minimum code size")
         if _mg_option_has(options, "min") then
-            set mg_ds_min_alias to _mg_require_min(collections.field(options, "min"), "minimum code size")
+            set mg_ds_min_alias to _mg_require_min(_mg_required_field(options, "min", "decode option"), "minimum code size")
             if mg_ds_min_alias is not mg_ds_min then
                 give back _mg_fail("min option must match minimum code size")
             end
         end
         if _mg_option_has(options, "min_code_size") then
-            set mg_ds_min_alias2 to _mg_require_min(collections.field(options, "min_code_size"), "minimum code size")
+            set mg_ds_min_alias2 to _mg_require_min(_mg_required_field(options, "min_code_size", "decode option"), "minimum code size")
             if mg_ds_min_alias2 is not mg_ds_min then
                 give back _mg_fail("min_code_size option must match minimum code size")
             end
@@ -1652,7 +1741,7 @@ module media_gif_lzw
             end
         end
         if _mg_option_has(options, "codes") then
-            set mg_ds_codes_opt to collections.field(options, "codes")
+            set mg_ds_codes_opt to _mg_required_field(options, "codes", "decode option")
             if mg_ds_codes_opt is not yes and mg_ds_codes_opt is not no then
                 give back _mg_fail("codes option must be yes or no")
             end
@@ -1981,7 +2070,7 @@ module media_gif_lzw
         if options is not nothing and not is_record(options) then
             give back _mg_fail("options must be a record or nothing")
         end
-        _mg_validate_keys(options, ["unpacked", "codes", "max_input", "max_output", "max_codes", "strict"], "decode_codes option")
+        _mg_validate_keys(options, ["unpacked", "codes", "min", "min_code_size", "max_input", "max_output", "max_codes", "strict"], "decode_codes option")
         set mg_ldc_alias_flag to _mg_option_alias_bool(options, "unpacked", "codes", yes)
         if mg_ldc_alias_flag is no then
             give back _mg_fail("unpacked and codes options must be yes when given to lzw_decode_codes")
@@ -2010,11 +2099,11 @@ module media_gif_lzw
             set mg_ld_min_found to no
             set mg_ld_record_min to nothing
             if "min_code_size" is in mg_ld_record_keys then
-                set mg_ld_record_min to _mg_require_min(collections.field(mg_ld_record, "min_code_size"), "minimum code size")
+                set mg_ld_record_min to _mg_require_min(_mg_required_field(mg_ld_record, "min_code_size", "decode record"), "minimum code size")
                 set mg_ld_min_found to yes
             end
             if "min" is in mg_ld_record_keys then
-                set mg_ld_min_alias to _mg_require_min(collections.field(mg_ld_record, "min"), "minimum code size")
+                set mg_ld_min_alias to _mg_require_min(_mg_required_field(mg_ld_record, "min", "decode record"), "minimum code size")
                 if mg_ld_min_found is yes and mg_ld_min_alias is not mg_ld_record_min then
                     give back _mg_fail("min and min_code_size must match when both are given")
                 end
@@ -2038,12 +2127,12 @@ module media_gif_lzw
                 give back _mg_fail("decode record must contain only one of codes, data, or bytes")
             end
             if "codes" is in mg_ld_record_keys then
-                set mg_ld_arg to collections.field(mg_ld_record, "codes")
+                set mg_ld_arg to _mg_required_field(mg_ld_record, "codes", "decode record")
                 set mg_ld_force_unpacked to yes
             else if "data" is in mg_ld_record_keys then
-                set mg_ld_arg to collections.field(mg_ld_record, "data")
+                set mg_ld_arg to _mg_required_field(mg_ld_record, "data", "decode record")
             else if "bytes" is in mg_ld_record_keys then
-                set mg_ld_arg to collections.field(mg_ld_record, "bytes")
+                set mg_ld_arg to _mg_required_field(mg_ld_record, "bytes", "decode record")
             end
             set mg_ld_unpacked to _mg_option_bool(mg_ld_record, "unpacked", no)
             if mg_ld_force_unpacked is yes and _mg_option_has(mg_ld_record, "unpacked") and mg_ld_unpacked is no then
@@ -2062,14 +2151,14 @@ module media_gif_lzw
                 set mg_ld_record_key to mg_ld_record_keys[mg_ld_record_key_index]
                 if mg_ld_record_key is not "codes" and mg_ld_record_key is not "data" and mg_ld_record_key is not "bytes" then
                     append("mg_ld_opt_names", mg_ld_record_key)
-                    append("mg_ld_opt_values", collections.field(mg_ld_record, mg_ld_record_key))
+                    append("mg_ld_opt_values", _mg_required_field(mg_ld_record, mg_ld_record_key, "decode record"))
                 end
                 set mg_ld_record_key_index to mg_ld_record_key_index + 1
             end
             set mg_ld_opts to collections.namedtuple(mg_ld_opt_names, mg_ld_opt_values)
         else
             set mg_ld_opts to options
-            _mg_validate_keys(mg_ld_opts, ["unpacked", "codes", "max_input", "max_output", "max_codes", "strict"], "decode option")
+            _mg_validate_keys(mg_ld_opts, ["unpacked", "codes", "min", "min_code_size", "max_input", "max_output", "max_codes", "strict"], "decode option")
             set mg_ld_unpacked to _mg_option_alias_bool(options, "unpacked", "codes", no)
         end
         set mg_ld_min to _mg_min_or_default(mg_ld_min_arg)

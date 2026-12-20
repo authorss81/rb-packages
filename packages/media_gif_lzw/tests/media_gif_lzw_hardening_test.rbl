@@ -582,7 +582,7 @@ test "unknown option and record keys fail closed across every entry point"
         end
         expect caught to be yes
     end
-    set bad_decode to [{strcit: yes}, {max_outpt: 10}, {unpacked: yes, typo: 1}, {min_code_size: 2}]
+    set bad_decode to [{strcit: yes}, {max_outpt: 10}, {unpacked: yes, typo: 1}, {min_code_size: 3}]
     for each opts in bad_decode
         set caught to no
         try
