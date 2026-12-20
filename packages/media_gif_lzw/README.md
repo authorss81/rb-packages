@@ -84,7 +84,8 @@ headroom. Both limits must be finite whole numbers from 0 through 1,000,000,000
 and raise an explicit `media_gif_lzw:` error when exceeded or malformed,
 including for the encoder's final partial byte. Explicit `nothing` is rejected
 for every security limit rather than disabling it. Text input limits are
-checked against UTF-8 bytes in bounded slices with a single conversion pass.
+checked against UTF-8 bytes in bounded, budget-sized slices, so oversized
+multibyte text is rejected before an unbounded UTF-8 byte list is allocated.
 
 ### `lzw_decode(data, min_code_size, options)`
 
@@ -106,7 +107,11 @@ and the code capacity of `max_input` (roughly three 3-bit codes per packed byte
 at `min_code_size = 2`, or one per unpacked item). The derived budget and any
 explicit `max_codes` are capped at 999,999 codes so the decoder stays below the
 VM's fixed 1,000,000-iteration `while` ceiling; an explicit `max_codes` above
-999,999 is rejected with a `media_gif_lzw:` error. Independent hard per-call
+999,999 is rejected with a `media_gif_lzw:` error. Requesting `max_codes`
+between 266,240 and 999,999 is accepted for bounded streams but cannot authorize
+more than the hard 266,240-code work ceiling below: crossing that ceiling fails
+with a catchable work-budget error, so the effective cap on actual decoding
+work is 266,240 codes. Independent hard per-call
 work ceilings still apply to actual work: 266,240 decoded codes, 262,144 decoded
 output symbols, 397,312 packed input bytes, 266,240 unpacked input codes,
 262,144 encode input symbols, and 262,144 encode text symbols. Requested

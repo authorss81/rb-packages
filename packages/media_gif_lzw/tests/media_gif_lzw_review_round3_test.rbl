@@ -17,6 +17,7 @@ test "decimal precision boundaries are validated exactly at numeric entrypoints"
     try
         L.validate_min_code_size(fractional, yes)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -63,6 +64,7 @@ test "decimal precision boundaries are validated exactly at numeric entrypoints"
                 L.reset_dictionary(bad_case.value)
             end
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set case_caught to yes
             set case_message to failure.message
         end
@@ -98,6 +100,7 @@ test "code_width validates inferred end codes and collection lengths consistentl
         try
             L.code_width(record)
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
             set failure_message to failure.message
         end
@@ -128,6 +131,7 @@ test "direct _mg_bytes enforces work ceilings for text and list inputs"
         try
             L._mg_bytes(case.value, case.label)
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
             set failure_message to failure.message
         end
@@ -170,6 +174,7 @@ test "mode validation bounds huge text before trimming or lowercasing"
                 L.code_width({code_width: 4, mode: huge})
             end
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
             set failure_message to failure.message
         end
@@ -203,6 +208,7 @@ test "_mg_write_code leaves caller output untouched on max_output failure"
     try
         L._mg_write_code(out, 0, 7, 4, 12, 1)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end

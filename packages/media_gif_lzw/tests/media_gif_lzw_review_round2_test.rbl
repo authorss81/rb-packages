@@ -15,6 +15,7 @@ test "code_width single numeric form rejects ambiguous 3 through 7 values with e
         try
             L.code_width(value)
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
             set actual_msg to failure.message
         end
@@ -27,6 +28,7 @@ test "code_width single numeric form rejects ambiguous 3 through 7 values with e
     try
         L.code_width(4, 2)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set actual_msg to failure.message
     end
@@ -63,6 +65,7 @@ test "text encode converts once and reports exact UTF-8 byte accounting errors"
         try
             L.lzw_encode(case.text, 8, {max_input: case.max_input})
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
             set actual_msg to failure.message
         end
@@ -75,6 +78,7 @@ test "text encode converts once and reports exact UTF-8 byte accounting errors"
     try
         L.lzw_encode([0, 1, "bad"], 8, {max_input: 2})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set actual_msg to failure.message
     end
@@ -95,6 +99,7 @@ test "decode text conversion reports exact UTF-8 byte limit errors"
         try
             L.lzw_decode(case.text, 8, {max_input: case.max_input})
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
             set actual_msg to failure.message
         end
@@ -116,6 +121,7 @@ test "near-envelope packed input accepts default 397312-byte text and fails catc
     try
         L.lzw_decode(exact, 8)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set actual_msg to failure.message
     end
@@ -129,6 +135,7 @@ test "near-envelope packed input accepts default 397312-byte text and fails catc
     try
         L.lzw_decode(too_big, 8)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set actual_msg to failure.message
     end
@@ -150,6 +157,7 @@ test "near-envelope derived max_codes clear flood fails catchably with exact mes
     try
         L.lzw_decode_codes(codes, 2, {max_input: 5000, max_output: 1})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set actual_msg to failure.message
     end
@@ -165,6 +173,7 @@ test "explicit max_codes ceiling accepts 999999 on a bounded stream and rejects 
     try
         L.lzw_decode_codes([4, 0, 5], 2, {max_codes: 1000000})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set actual_msg to failure.message
     end

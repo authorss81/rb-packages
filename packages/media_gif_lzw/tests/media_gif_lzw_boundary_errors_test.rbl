@@ -17,6 +17,7 @@ test "packed input envelope accepts exactly max_input bytes and rejects one more
     try
         L.lzw_decode(packed, 2, {max_input: base_len, strict: no})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -45,6 +46,7 @@ test "derived max_codes scales with explicit max_input for an all-clear stream"
     try
         L.lzw_decode_codes(codes, 8, {max_input: 4200, max_output: 1})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -56,6 +58,7 @@ test "derived max_codes scales with explicit max_input for an all-clear stream"
     try
         L.lzw_decode_codes(codes, 8, {max_input: 4201, max_output: 1, max_codes: 4199})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -87,6 +90,7 @@ test "min_code_size 2 packed clear stream at exact code budget decodes completel
     try
         L.lzw_decode(packed, 2, {max_input: 3, max_codes: 6, max_output: 0})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -114,6 +118,7 @@ test "code budget caps a min_code_size 2 clear flood and rejects over-ceiling ma
     try
         L.lzw_decode(packed, 2, {max_input: 3, max_codes: 6, max_output: 0})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -125,6 +130,7 @@ test "code budget caps a min_code_size 2 clear flood and rejects over-ceiling ma
     try
         L.lzw_decode(packed, 2, {max_codes: 1000000})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -143,6 +149,7 @@ test "unpacked envelope admits output exactly at max_output despite clear/EOI ov
     try
         L.lzw_decode_codes(codes, 7, {max_output: 3})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -169,6 +176,7 @@ test "max_output rejects a reachable expansion one symbol past the boundary"
     try
         L.lzw_decode_codes(codes, 8, {max_input: 14, max_codes: 14, max_output: 21})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -199,6 +207,7 @@ test "explicit max_codes still overrides derived default"
     try
         L.lzw_decode_codes(codes, 8, {max_output: 1000000, max_codes: 3})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -218,6 +227,7 @@ test "default packed decode input envelope rejects oversized text before convers
     try
         L.lzw_decode(big, 2)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -238,6 +248,7 @@ test "explicit nothing does not disable decode security limits"
         try
             L.lzw_decode_codes([256, 0, 257], 8, opts)
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
             set failure_message to failure.message
         end
@@ -250,6 +261,7 @@ test "explicit nothing does not disable decode security limits"
     try
         L.lzw_decode_codes([256, 0, 257], 8, {max_codes: 1000000})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end

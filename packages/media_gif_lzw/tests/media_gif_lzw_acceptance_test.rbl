@@ -25,7 +25,8 @@ test "truncated input returns an explicit error"
     set caught to no
     try
         L.lzw_decode([68, 52], 2)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -35,7 +36,8 @@ test "code wider than current width returns an explicit error"
     set caught to no
     try
         L.lzw_decode_codes([4, 8, 5], 2)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -48,12 +50,14 @@ test "minimum code size below 2 or above 8 is rejected"
         set caught_decode to no
         try
             L.lzw_encode([0], bad)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught_encode to yes
         end
         try
             L.lzw_decode([44], bad)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught_decode to yes
         end
         expect caught_encode to be yes
@@ -68,7 +72,8 @@ test "data before initial clear code returns an explicit error"
     set caught to no
     try
         L.lzw_decode_codes([0, 5], 2)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes

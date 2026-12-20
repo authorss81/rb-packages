@@ -15,6 +15,7 @@ test "explicit max_input cannot push text conversion past the work ceiling"
     try
         L.lzw_encode(big, 8, {max_input: 1000000000, max_output: 1000000000})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -25,6 +26,7 @@ test "explicit max_input cannot push text conversion past the work ceiling"
     try
         L.lzw_decode(big, 8, {max_input: 1000000000})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -45,6 +47,7 @@ test "explicit max_input cannot push packed list validation past the work ceilin
     try
         L.lzw_decode(packed, 8, {max_input: 1000000000})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -65,6 +68,7 @@ test "explicit max_input cannot push unpacked code validation past the work ceil
     try
         L.lzw_decode_codes(codes, 8, {max_input: 1000000000, max_output: 1000000000})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -94,6 +98,7 @@ test "explicit max_output cannot outrun the decode output work ceiling"
     try
         L.lzw_decode_codes(codes, 8, {max_input: 1000000000, max_output: 1000000000})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end

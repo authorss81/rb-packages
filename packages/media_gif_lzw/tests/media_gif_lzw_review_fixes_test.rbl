@@ -15,7 +15,8 @@ test "strict mode rejects trailing zero bytes as well as non-zero bytes"
         set caught to no
         try
             L.lzw_decode(stream, 2, {strict: yes})
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -33,7 +34,8 @@ test "strict mode rejects trailing zero bytes as well as non-zero bytes"
     set caught to no
     try
         L.lzw_decode_codes([0, 5], 2, {strict: yes})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -41,14 +43,16 @@ test "strict mode rejects trailing zero bytes as well as non-zero bytes"
     set caught to no
     try
         L.lzw_decode([68, 52, 5, 0], 2)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_decode_codes([4, 0, 1, 5, 4, 0, 5], 2)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -56,7 +60,8 @@ test "strict mode rejects trailing zero bytes as well as non-zero bytes"
     set caught to no
     try
         L.lzw_decode({data: [68, 52, 5, 0], min_code_size: 2, strict: yes})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -136,7 +141,8 @@ test "code_width validates every accepted state alias and rejects contradictions
         set caught to no
         try
             L.code_width(record)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -146,7 +152,8 @@ test "code_width validates every accepted state alias and rejects contradictions
         set caught to no
         try
             L.code_width(pair[0], pair[1])
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -213,7 +220,8 @@ test "six public functions work and internal helpers guard direct misuse"
             else
                 L._mg_decode_stream([68, 52, 5], 2, no, {bogus: yes})
             end
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -228,7 +236,8 @@ test "direct _mg_decode_stream rejects oversized and malformed input before elem
     set caught to no
     try
         L._mg_decode_stream(oversized, 2, no, {max_input: 2})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -237,7 +246,8 @@ test "direct _mg_decode_stream rejects oversized and malformed input before elem
     set caught to no
     try
         L._mg_decode_stream(oversized_codes, 2, yes, {max_input: 3})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -245,7 +255,8 @@ test "direct _mg_decode_stream rejects oversized and malformed input before elem
     set caught to no
     try
         L._mg_decode_stream(oversized, 2, no, {max_input: -1})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -255,7 +266,8 @@ test "direct _mg_decode_stream rejects oversized and malformed input before elem
     set caught to no
     try
         L._mg_decode_stream([68, 52, 5, 0], 2, no, nothing)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -280,7 +292,8 @@ test "_mg_decode_stream validates every element and limit without a bypass flag"
         set caught to no
         try
             L._mg_decode_stream(case.data, 2, case.unpacked, nothing)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -290,7 +303,8 @@ test "_mg_decode_stream validates every element and limit without a bypass flag"
     set caught to no
     try
         L._mg_decode_stream([68, 52, 5], 2, no, {max_input: 2})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -322,6 +336,7 @@ test "unknown keys fail closed without crashing across every entry point"
                 L.code_width(item.record)
             end
         catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
             set failure_message to failure.message
         end
@@ -348,6 +363,7 @@ test "unknown keys fail closed without crashing across every entry point"
     try
         L.lzw_encode([0], 2, long_record)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -398,14 +414,16 @@ test "lzw_decode record codes input and positional codes toggle fail closed when
     set caught to no
     try
         L.lzw_decode([68, 52, 5], 2, {codes: yes})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_decode({codes: yes, min: 2})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -495,7 +513,8 @@ test "reachable internal helpers reject malformed direct arguments"
             else if case_id is 45 then
                 L._mg_bytes([0], 42)
             end
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -532,7 +551,8 @@ test "direct _mg_decode_stream validates alias option values instead of ignoring
         set caught to no
         try
             L._mg_decode_stream([68, 52, 5], 2, no, opts)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -542,7 +562,8 @@ test "direct _mg_decode_stream validates alias option values instead of ignoring
         set caught to no
         try
             L._mg_decode_stream([4, 0, 5], 2, yes, opts)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes

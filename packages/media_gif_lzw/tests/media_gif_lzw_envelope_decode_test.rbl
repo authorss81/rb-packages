@@ -160,6 +160,7 @@ test "valid packed stream at the full 397312-byte default input envelope with EO
     try
         L.lzw_decode(packed, 8)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -193,6 +194,7 @@ test "valid unpacked stream at the full 266240-code default input envelope with 
     try
         L.lzw_decode_codes(overflow, 8)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end

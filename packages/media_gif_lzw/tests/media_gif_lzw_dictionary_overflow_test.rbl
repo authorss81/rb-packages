@@ -38,6 +38,7 @@ test "strict unpacked decoding accepts code 4095 then requires a clear code"
     try
         L.lzw_decode_codes(bad, 8)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -162,6 +163,7 @@ test "strict packed decoding accepts code 4095 then requires a clear code"
     try
         L.lzw_decode(packed_bad, 8)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -258,6 +260,7 @@ test "unpacked data code one past code 4095 is rejected explicitly"
     try
         L.lzw_decode_codes(codes, 8)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end

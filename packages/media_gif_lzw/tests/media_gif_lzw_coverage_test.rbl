@@ -13,7 +13,8 @@ test "validate_min_code_size rejects booleans and collections in strict mode"
         set caught to no
         try
             L.validate_min_code_size(bad, yes)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -26,7 +27,8 @@ test "code_width rejects invalid minimum sizes and negative next codes"
         set caught to no
         try
             L.code_width(bad)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -34,7 +36,8 @@ test "code_width rejects invalid minimum sizes and negative next codes"
     set caught to no
     try
         L.code_width(-1, 8)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -54,7 +57,8 @@ test "reset_dictionary accepts record minimum sizes and rejects bad ones"
         set caught to no
         try
             L.reset_dictionary(bad)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -67,7 +71,8 @@ test "lzw_encode rejects non-byte indices and negative limits"
         set caught to no
         try
             L.lzw_encode(bad, 2)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -77,7 +82,8 @@ test "lzw_encode rejects non-byte indices and negative limits"
         set caught to no
         try
             L.lzw_encode([0], 2, opts)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -89,7 +95,8 @@ test "lzw_decode rejects malformed input and strict trailing bytes"
     set caught to no
     try
         L.lzw_decode(42, 2)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -98,7 +105,8 @@ test "lzw_decode rejects malformed input and strict trailing bytes"
         set caught to no
         try
             L.lzw_decode([68, 52, 5], 2, opts)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -112,7 +120,8 @@ test "lzw_decode rejects malformed input and strict trailing bytes"
     set caught to no
     try
         L.lzw_decode([68, 52, 5, 0], 2, {strict: yes})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -122,7 +131,8 @@ test "lzw_decode_codes rejects fractional codes and negative limits"
     set caught to no
     try
         L.lzw_decode_codes([4, 1.5, 5], 2)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -131,7 +141,8 @@ test "lzw_decode_codes rejects fractional codes and negative limits"
         set caught to no
         try
             L.lzw_decode_codes([4, 0, 5], 2, opts)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes

@@ -20,6 +20,7 @@ test "explicit max_codes cannot outrun the unpacked decode code work ceiling"
     try
         L.lzw_decode_codes(codes, 8, {max_input: 1000000000, max_output: 1000000000, max_codes: 999999})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -60,6 +61,7 @@ test "explicit packed max_codes cannot outrun the packed decode code work ceilin
     try
         L.lzw_decode(packed, 2, {max_input: 1000000000, max_output: 1000000000, max_codes: 999999})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end

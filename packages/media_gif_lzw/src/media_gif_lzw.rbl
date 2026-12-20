@@ -53,6 +53,13 @@ module media_gif_lzw
     // Explicit nothing is rejected for every security limit rather than
     // silently disabling one bound while the derived code budget still applies.
     constant MG_MAX_LIMIT to 1000000000
+    // Bound option/record key enumeration before validation loops can spend
+    // unbounded work on hostile records.
+    constant MG_MAX_OPTION_KEYS to 64
+    // Bound attacker-supplied labels/key names and failure reasons before they
+    // are concatenated into error text.
+    constant MG_MAX_LABEL_LENGTH to 64
+    constant MG_MAX_ERROR_REASON to 512
     // Redblue enforces a hard 1,000,000-iteration ceiling per while loop. The
     // decoder consumes one code per iteration, so cap the code budget one
     // below that ceiling; the extra iteration lets the package max_codes guard
@@ -93,51 +100,173 @@ module media_gif_lzw
     // rejected for every security limit, explicit max_codes above MG_MAX_CODES
     // is rejected, and a caller-supplied max_codes takes precedence within that
     // ceiling.
-    to _mg_fail(reason)
-        set mg_f_reason to "invalid input"
+    to _mg_safe_reason(reason)
+        // Bound and sanitize failure reasons before concatenation so direct
+        // helper calls cannot inject control characters or force large text
+        // allocations. Printable ASCII is preserved; everything else becomes
+        // '?' and the result is capped at MG_MAX_ERROR_REASON characters.
+        set mg_sr_text to "invalid input"
         if is_text(reason) then
-            set mg_f_reason to reason
+            set mg_sr_len to length(reason)
+            set mg_sr_take to mg_sr_len
+            if mg_sr_take > MG_MAX_ERROR_REASON then
+                set mg_sr_take to MG_MAX_ERROR_REASON
+            end
+            set mg_sr_out to ""
+            set mg_sr_index to 0
+            while mg_sr_index < mg_sr_take
+                set mg_sr_char to text.slice(reason, mg_sr_index, 1)
+                set mg_sr_byte to -1
+                try
+                    set mg_sr_bytes to bytes.from_text(mg_sr_char)
+                    if length(mg_sr_bytes) is 1 then
+                        set mg_sr_byte to mg_sr_bytes[0]
+                    end
+                catch mg_sr_problem
+                    set mg_sr_byte to -1
+                end
+                if mg_sr_byte >= 32 and mg_sr_byte <= 126 then
+                    set mg_sr_out to mg_sr_out + mg_sr_char
+                else
+                    set mg_sr_out to mg_sr_out + "?"
+                end
+                set mg_sr_index to mg_sr_index + 1
+            end
+            if mg_sr_len > MG_MAX_ERROR_REASON then
+                set mg_sr_out to mg_sr_out + "..."
+            end
+            set mg_sr_text to mg_sr_out
         end
+        give back mg_sr_text
+    end
+    to _mg_sanitize_token(value, max_chars, allow_space)
+        // Conservative printable token: [A-Za-z0-9_.-] plus optional ASCII
+        // space for human-readable labels. The caller supplies already bounded
+        // text; this scan itself never inspects beyond max_chars characters.
+        set mg_san_len to length(value)
+        set mg_san_take to mg_san_len
+        if mg_san_take > max_chars then
+            set mg_san_take to max_chars
+        end
+        set mg_san_out to ""
+        set mg_san_index to 0
+        while mg_san_index < mg_san_take
+            set mg_san_char to text.slice(value, mg_san_index, 1)
+            set mg_san_byte to -1
+            try
+                set mg_san_bytes to bytes.from_text(mg_san_char)
+                if length(mg_san_bytes) is 1 then
+                    set mg_san_byte to mg_san_bytes[0]
+                end
+            catch mg_san_problem
+                set mg_san_byte to -1
+            end
+            set mg_san_safe to no
+            if mg_san_byte is 45 or mg_san_byte is 46 or mg_san_byte is 95 or (mg_san_byte >= 48 and mg_san_byte <= 57) or (mg_san_byte >= 65 and mg_san_byte <= 90) or (mg_san_byte >= 97 and mg_san_byte <= 122) then
+                set mg_san_safe to yes
+            end
+            if allow_space and mg_san_byte is 32 then
+                set mg_san_safe to yes
+            end
+            if mg_san_safe then
+                set mg_san_out to mg_san_out + mg_san_char
+            else
+                set mg_san_out to mg_san_out + "?"
+            end
+            set mg_san_index to mg_san_index + 1
+        end
+        if mg_san_len > max_chars then
+            set mg_san_out to mg_san_out + "..."
+        end
+        give back mg_san_out
+    end
+    to _mg_fail(reason)
+        set mg_f_reason to _mg_safe_reason(reason)
         assert(no, "media_gif_lzw: " + mg_f_reason)
         // Assertions supply the descriptive message, but they are not the
         // fail-closed primitive. If a host strips or disables them, the
         // structurally non-returning guard still raises a catchable runtime
-        // failure instead of letting a cap or validation return nothing.
-        _mg_fail_closed()
+        // failure instead of returning nothing.
+        _mg_fail_closed(mg_f_reason)
     end
-    to _mg_fail_closed()
-        // Structurally non-returning: division by zero always raises a runtime
-        // failure in Redblue, independent of assertion support or input data.
-        // Hold the divisor in variables so constant folding cannot change it.
+    to _mg_fail_closed(reason)
+        set mg_fc_reason to _mg_safe_reason(reason)
+        // Carry the package prefix through the assertion in normal hosts,
+        // while the unconditional division-by-zero below remains a structural
+        // non-returning guard independent of assertion support or host
+        // missing-field error formatting.
+        assert(no, "media_gif_lzw: " + mg_fc_reason)
         set mg_fc_divisor to 0
         set mg_fc_result to 1 / mg_fc_divisor
         give back mg_fc_result
     end
-    to _mg_decimal_whole(value, label)
-        // decimal.to_number rounds to IEEE-754 and can make a fractional
-        // decimal such as 2.000000000000000001 look like an integer. Validate
-        // integrality on the exact canonical decimal text before converting.
-        set mg_dw_ok to yes
-        set mg_dw_text to ""
-        set mg_dw_number to nothing
+    to _mg_check_label(label, noun)
+        // Internal helpers are reachable through normal module imports, so
+        // their label/key arguments are bounded and sanitized before any
+        // error message concatenation can amplify attacker-controlled text or
+        // inject CR/LF/ANSI/control bytes into diagnostics.
+        set mg_cl_noun to "label"
+        if is_text(noun) then
+            if length(noun) <= MG_MAX_LABEL_LENGTH then
+                set mg_cl_noun to _mg_sanitize_token(noun, MG_MAX_LABEL_LENGTH, yes)
+            end
+        end
+        if not is_text(label) then
+            give back _mg_fail(mg_cl_noun + " must be text")
+        end
+        if length(label) > MG_MAX_LABEL_LENGTH then
+            give back _mg_fail(mg_cl_noun + " exceeds limit of " + to_text(MG_MAX_LABEL_LENGTH) + " characters")
+        end
+        give back _mg_sanitize_token(label, MG_MAX_LABEL_LENGTH, yes)
+    end
+    to _mg_decimal_exact_whole(value)
+        // Convert through IEEE-754 first (bounded output) and confirm the
+        // exact decimal round-trips. This rejects fractional values such as
+        // 2.000000000000000001 without materializing arbitrary-precision
+        // decimal.to_text output.
+        set mg_dew_ok to yes
+        set mg_dew_number to nothing
         try
-            set mg_dw_text to decimal.to_text(value)
-            set mg_dw_number to decimal.to_number(value)
-        catch mg_dw_problem
-            set mg_dw_ok to no
+            set mg_dew_number to decimal.to_number(value)
+        catch mg_dew_problem
+            set mg_dew_ok to no
         end
-        if mg_dw_ok is no then
-            give back _mg_fail(label + " must be a whole number")
+        if mg_dew_ok is no then
+            give back nothing
         end
-        if not is_text(mg_dw_text) then
-            give back _mg_fail(label + " must be a whole number")
+        if not is_number(mg_dew_number) then
+            give back nothing
         end
-        if contains(mg_dw_text, ".") or contains(mg_dw_text, "e") or contains(mg_dw_text, "E") then
+        if mg_dew_number is not mg_dew_number then
+            give back nothing
+        end
+        if mg_dew_number - mg_dew_number is not 0 then
+            give back nothing
+        end
+        if mg_dew_number is not math.floor(mg_dew_number) then
+            give back nothing
+        end
+        set mg_dew_roundtrip to nothing
+        try
+            set mg_dew_roundtrip to decimal.from_number(mg_dew_number)
+        catch mg_dew_problem
+            give back nothing
+        end
+        if mg_dew_roundtrip is not value then
+            give back nothing
+        end
+        give back mg_dew_number
+    end
+    to _mg_decimal_whole(value, label)
+        set label to _mg_check_label(label, "value label")
+        set mg_dw_number to _mg_decimal_exact_whole(value)
+        if mg_dw_number is nothing then
             give back _mg_fail(label + " must be a whole number")
         end
         give back mg_dw_number
     end
     to _mg_to_whole(value, label)
+        set label to _mg_check_label(label, "value label")
         if type_of(value) is "decimal" then
             set value to _mg_decimal_whole(value, label)
         end
@@ -155,24 +284,8 @@ module media_gif_lzw
         end
         give back value
     end
-    to _mg_whole_at(value, noun, index)
-        // Fast path for validated whole numbers avoids building an error
-        // label string for every element of large byte/code lists.
-        if type_of(value) is "decimal" then
-            give back _mg_to_whole(value, noun + " at index " + to_text(index))
-        end
-        if not is_number(value) then
-            give back _mg_fail(noun + " at index " + to_text(index) + " must be a number")
-        end
-        if value - value is not 0 then
-            give back _mg_fail(noun + " at index " + to_text(index) + " must be a finite number")
-        end
-        if value % 1 is not 0 then
-            give back _mg_fail(noun + " at index " + to_text(index) + " must be a whole number")
-        end
-        give back value
-    end
     to _mg_require_min(value, label)
+        set label to _mg_check_label(label, "value label")
         set mg_rm_min to _mg_to_whole(value, label)
         if mg_rm_min < MG_MIN_CODE_SIZE or mg_rm_min > MG_MAX_MIN_CODE_SIZE then
             give back _mg_fail(label + " must be from 2 to 8")
@@ -180,6 +293,7 @@ module media_gif_lzw
         give back mg_rm_min
     end
     to _mg_require_width(value, label)
+        set label to _mg_check_label(label, "value label")
         set mg_rw_width to _mg_to_whole(value, label)
         if mg_rw_width < MG_MIN_CODE_SIZE + 1 or mg_rw_width > MG_MAX_CODE_SIZE then
             give back _mg_fail(label + " must be from 3 to 12")
@@ -195,12 +309,26 @@ module media_gif_lzw
         if is_text(value) then
             // Text keys need no conversion; scan only a bounded prefix.
             set mg_sk_text to value
-        else if value is nothing or type_of(value) is "yes/no" or is_number(value) or type_of(value) is "decimal" then
-            // Scalar conversion output is inherently short. Arbitrary records,
-            // lists, dictionaries, and objects are not converted because
-            // to_text could allocate unbounded output before truncation.
+        else if value is nothing or type_of(value) is "yes/no" or is_number(value) then
+            // Fixed-width scalar conversion output is bounded. Arbitrary
+            // records, lists, dictionaries, and objects are not converted
+            // because to_text could allocate unbounded output.
             try
                 set mg_sk_text to to_text(value)
+            catch mg_sk_problem
+                set mg_sk_ok to no
+            end
+        else if type_of(value) is "decimal" then
+            // Never materialize arbitrary-precision decimal text as a key.
+            // Convert to a finite IEEE-754 number first so display text stays
+            // bounded regardless of decimal precision or scale.
+            try
+                set mg_sk_number to decimal.to_number(value)
+                if is_number(mg_sk_number) and mg_sk_number is mg_sk_number and mg_sk_number - mg_sk_number is 0 then
+                    set mg_sk_text to to_text(mg_sk_number)
+                else
+                    set mg_sk_ok to no
+                end
             catch mg_sk_problem
                 set mg_sk_ok to no
             end
@@ -210,36 +338,7 @@ module media_gif_lzw
         if mg_sk_ok is no or not is_text(mg_sk_text) then
             give back "<unprintable>"
         end
-        set mg_sk_len to length(mg_sk_text)
-        set mg_sk_limit to 64
-        set mg_sk_take to mg_sk_len
-        if mg_sk_take > mg_sk_limit then
-            set mg_sk_take to mg_sk_limit
-        end
-        set mg_sk_out to ""
-        set mg_sk_index to 0
-        while mg_sk_index < mg_sk_take
-            set mg_sk_char to text.slice(mg_sk_text, mg_sk_index, 1)
-            set mg_sk_byte to -1
-            try
-                set mg_sk_bytes to bytes.from_text(mg_sk_char)
-                if length(mg_sk_bytes) is 1 then
-                    set mg_sk_byte to mg_sk_bytes[0]
-                end
-            catch mg_sk_char_problem
-                set mg_sk_byte to -1
-            end
-            if mg_sk_byte is 45 or mg_sk_byte is 46 or mg_sk_byte is 95 or (mg_sk_byte >= 48 and mg_sk_byte <= 57) or (mg_sk_byte >= 65 and mg_sk_byte <= 90) or (mg_sk_byte >= 97 and mg_sk_byte <= 122) then
-                set mg_sk_out to mg_sk_out + mg_sk_char
-            else
-                set mg_sk_out to mg_sk_out + "?"
-            end
-            set mg_sk_index to mg_sk_index + 1
-        end
-        if mg_sk_len > mg_sk_limit then
-            set mg_sk_out to mg_sk_out + "..."
-        end
-        give back mg_sk_out
+        give back _mg_sanitize_token(mg_sk_text, 64, no)
     end
     to _mg_validate_keys(record, allowed, label)
         if record is nothing then
@@ -251,20 +350,38 @@ module media_gif_lzw
         if not is_list(allowed) then
             give back _mg_fail("keys validation allowed keys must be a list")
         end
-        if not is_text(label) then
-            give back _mg_fail("keys validation label must be text")
+        set label to _mg_check_label(label, "keys validation label")
+        if length(allowed) > MG_MAX_OPTION_KEYS then
+            give back _mg_fail("keys validation allowed keys exceed limit of " + to_text(MG_MAX_OPTION_KEYS))
         end
         set mg_vk_allowed_index to 0
         while mg_vk_allowed_index < length(allowed)
-            if not is_text(allowed[mg_vk_allowed_index]) then
+            set mg_vk_allowed to allowed[mg_vk_allowed_index]
+            if not is_text(mg_vk_allowed) then
                 give back _mg_fail("keys validation allowed keys must be text")
+            end
+            if length(mg_vk_allowed) > MG_MAX_LABEL_LENGTH then
+                give back _mg_fail("keys validation allowed keys exceed limit of " + to_text(MG_MAX_LABEL_LENGTH) + " characters")
             end
             set mg_vk_allowed_index to mg_vk_allowed_index + 1
         end
+        // Redblue exposes record keys only through keys(record); check the
+        // materialized count immediately and before any per-key scan so a
+        // hostile record is rejected as soon as the runtime returns its key
+        // list, and reject unknown keys without building extra structures.
         set mg_vk_keys to keys(record)
+        if length(mg_vk_keys) > MG_MAX_OPTION_KEYS then
+            give back _mg_fail(label + " has too many keys: at most " + to_text(MG_MAX_OPTION_KEYS) + " allowed")
+        end
         set mg_vk_index to 0
         while mg_vk_index < length(mg_vk_keys)
             set mg_vk_key to mg_vk_keys[mg_vk_index]
+            // Allowed keys are at most MG_MAX_LABEL_LENGTH characters, so an
+            // oversized key can never match; skip the membership comparison
+            // and avoid touching a huge key in any error frame.
+            if is_text(mg_vk_key) and length(mg_vk_key) > MG_MAX_LABEL_LENGTH then
+                give back _mg_fail("unknown " + label + " key '" + _mg_safe_key(mg_vk_key) + "'")
+            end
             if not (mg_vk_key is in allowed) then
                 give back _mg_fail("unknown " + label + " key '" + _mg_safe_key(mg_vk_key) + "'")
             end
@@ -293,22 +410,8 @@ module media_gif_lzw
         end
         set mg_vm_number to value
         if type_of(value) is "decimal" then
-            set mg_vm_ok to yes
-            set mg_vm_text to ""
-            try
-                set mg_vm_text to decimal.to_text(value)
-                set mg_vm_number to decimal.to_number(value)
-            catch mg_vm_problem
-                set mg_vm_ok to no
-            end
-            if mg_vm_ok is yes then
-                if not is_text(mg_vm_text) then
-                    set mg_vm_ok to no
-                else if contains(mg_vm_text, ".") or contains(mg_vm_text, "e") or contains(mg_vm_text, "E") then
-                    set mg_vm_ok to no
-                end
-            end
-            if mg_vm_ok is no then
+            set mg_vm_number to _mg_decimal_exact_whole(value)
+            if mg_vm_number is nothing then
                 if mg_vm_strict is yes then
                     give back _mg_fail("minimum code size must be a whole number from 2 to 8")
                 end
@@ -348,8 +451,13 @@ module media_gif_lzw
         give back yes
     end
     to _mg_width_for_next(next_code, min_code_size)
-        set mg_wn_width to min_code_size + 1
-        while mg_wn_width < MG_MAX_CODE_SIZE and next_code >= _mg_pow2(mg_wn_width)
+        set mg_wn_next to _mg_to_whole(next_code, "next_code")
+        if mg_wn_next < 0 or mg_wn_next > MG_MAX_CODE + 1 then
+            give back _mg_fail("next_code must be from 0 to 4096")
+        end
+        set mg_wn_min to _mg_require_min(min_code_size, "minimum code size")
+        set mg_wn_width to mg_wn_min + 1
+        while mg_wn_width < MG_MAX_CODE_SIZE and mg_wn_next >= _mg_pow2(mg_wn_width)
             set mg_wn_width to mg_wn_width + 1
         end
         give back mg_wn_width
@@ -406,9 +514,8 @@ module media_gif_lzw
         if not is_record(record) then
             give back _mg_fail("code_width record must be a record")
         end
-        if not is_text(key) then
-            give back _mg_fail("code_width field key must be text")
-        end
+        set mg_clf_raw_key to key
+        set key to _mg_check_label(key, "code_width field key")
         if expected_len is not nothing then
             set mg_clf_expected to _mg_to_whole(expected_len, "expected length")
             if mg_clf_expected < 0 then
@@ -416,9 +523,18 @@ module media_gif_lzw
             end
             set expected_len to mg_clf_expected
         end
-        set mg_clf_value to collections.field(record, key)
-        if not is_list(mg_clf_value) then
+        set mg_clf_found to yes
+        set mg_clf_value to nothing
+        try
+            set mg_clf_value to collections.field(record, mg_clf_raw_key)
+        catch mg_clf_problem
+            set mg_clf_found to no
+        end
+        if mg_clf_found is no or not is_list(mg_clf_value) then
             give back _mg_fail("code_width record " + key + " must be a list")
+        end
+        if length(mg_clf_value) > MG_MAX_CODE + 1 then
+            give back _mg_fail("code_width record " + key + " exceeds dictionary ceiling")
         end
         if expected_len is not nothing and length(mg_clf_value) is not expected_len then
             give back _mg_fail("code_width record " + key + " has inconsistent length")
@@ -429,9 +545,8 @@ module media_gif_lzw
         if not is_record(record) then
             give back _mg_fail("code_width record must be a record")
         end
-        if not is_text(key) then
-            give back _mg_fail("code_width field key must be text")
-        end
+        set mg_cdf_raw_key to key
+        set key to _mg_check_label(key, "code_width field key")
         if expected_len is not nothing then
             set mg_cdf_expected to _mg_to_whole(expected_len, "expected length")
             if mg_cdf_expected < 0 then
@@ -439,16 +554,40 @@ module media_gif_lzw
             end
             set expected_len to mg_cdf_expected
         end
-        set mg_cdf_value to collections.field(record, key)
-        if not is_record(mg_cdf_value) then
+        // Access the nested dictionary only through named fields. Never call
+        // keys() on attacker-controlled nested records: hostile key counts
+        // then cost O(1) rather than forcing a full key-list allocation.
+        set mg_cdf_found to yes
+        set mg_cdf_value to nothing
+        try
+            set mg_cdf_value to collections.field(record, mg_cdf_raw_key)
+        catch mg_cdf_problem
+            set mg_cdf_found to no
+        end
+        if mg_cdf_found is no or not is_record(mg_cdf_value) then
             give back _mg_fail("code_width record " + key + " must be a dictionary")
         end
-        if not ("entries" is in keys(mg_cdf_value)) then
+        set mg_cdf_entries_found to yes
+        set mg_cdf_entries to nothing
+        try
+            set mg_cdf_entries to collections.field(mg_cdf_value, "entries")
+        catch mg_cdf_entries_problem
+            set mg_cdf_entries_found to no
+        end
+        if mg_cdf_entries_found is no then
             give back _mg_fail("code_width record " + key + " must be a dictionary")
         end
-        set mg_cdf_entries to collections.field(mg_cdf_value, "entries")
         if not is_list(mg_cdf_entries) then
             give back _mg_fail("code_width record " + key + " entries must be a list")
+        end
+        // Cap nested dictionary key counts too; the entries field was fetched
+        // by name first so shape errors fail before scanning the key list.
+        set mg_cdf_keys to keys(mg_cdf_value)
+        if length(mg_cdf_keys) > MG_MAX_OPTION_KEYS then
+            give back _mg_fail("code_width record " + key + " has too many keys: at most " + to_text(MG_MAX_OPTION_KEYS) + " allowed")
+        end
+        if length(mg_cdf_entries) > MG_MAX_CODE + 1 then
+            give back _mg_fail("code_width record " + key + " exceeds dictionary ceiling")
         end
         if expected_len is not nothing and length(mg_cdf_entries) is not expected_len then
             give back _mg_fail("code_width record " + key + " has inconsistent length")
@@ -746,6 +885,10 @@ module media_gif_lzw
                         end
                     end
                 end
+                // With no next_code/next/entries supplied, the record is an
+                // initial post-clear state whose dictionary collections must
+                // all be empty (expected length 0). Make that explicit instead
+                // of leaving the expected length implicit.
                 set mg_cw_dict_len to 0
                 if mg_cw_next_found is yes then
                     if mg_cw_clear is not nothing then
@@ -896,20 +1039,50 @@ module media_gif_lzw
         give back []
     end
     to _mg_table_entry(table, code, clear_code)
-        if code < 0 or code > MG_MAX_CODE then
+        if not is_list(table) then
+            give back _mg_fail("decoder table must be a list")
+        end
+        set mg_te_code to _mg_to_whole(code, "code")
+        set mg_te_clear to _mg_to_whole(clear_code, "clear_code")
+        if mg_te_clear is not 4 and mg_te_clear is not 8 and mg_te_clear is not 16 and mg_te_clear is not 32 and mg_te_clear is not 64 and mg_te_clear is not 128 and mg_te_clear is not 256 then
+            give back _mg_fail("clear_code must be a power of two from 4 to 256")
+        end
+        if mg_te_code < 0 or mg_te_code > MG_MAX_CODE then
             give back nothing
         end
-        if code < clear_code then
-            give back [code]
+        if mg_te_code < mg_te_clear then
+            give back [mg_te_code]
         end
-        set mg_te_index to code - (clear_code + 2)
+        set mg_te_index to mg_te_code - (mg_te_clear + 2)
         if mg_te_index < 0 or mg_te_index >= length(table) then
             give back nothing
         end
         give back table[mg_te_index]
     end
+    to _mg_option(options, key, fallback)
+        if options is not nothing and not is_record(options) then
+            give back _mg_fail("options must be a record or nothing")
+        end
+        set mg_o_raw_key to key
+        set key to _mg_check_label(key, "option key")
+        if is_record(options) then
+            set mg_o_value to fallback
+            set mg_o_found to yes
+            try
+                set mg_o_value to collections.field(options, mg_o_raw_key)
+            catch mg_o_problem
+                set mg_o_found to no
+            end
+            if mg_o_found is yes then
+                give back mg_o_value
+            end
+        end
+        give back fallback
+    end
     to _mg_limit(options, key, fallback)
-        set mg_lim_value to _mg_option(options, key, fallback)
+        set mg_lim_raw_key to key
+        set key to _mg_check_label(key, "option key")
+        set mg_lim_value to _mg_option(options, mg_lim_raw_key, fallback)
         // Explicit nothing is not a disable switch for untrusted options: it
         // falls through to whole-number validation and fails closed. The
         // upper bound keeps every derived cap (max_input * 8 and
@@ -952,16 +1125,17 @@ module media_gif_lzw
             if mg_rd_mode_arg is not nothing then
                 give back _mg_fail("minimum code size record cannot be combined with a mode argument")
             end
-            if "mode" is in keys(mg_rd_record) then
+            set mg_rd_record_keys to keys(mg_rd_record)
+            if "mode" is in mg_rd_record_keys then
                 set mg_rd_mode_arg to collections.field(mg_rd_record, "mode")
             end
             set mg_rd_min_found to no
             set mg_rd_min_value to nothing
-            if "min_code_size" is in keys(mg_rd_record) then
+            if "min_code_size" is in mg_rd_record_keys then
                 set mg_rd_min_value to _mg_require_min(collections.field(mg_rd_record, "min_code_size"), "minimum code size")
                 set mg_rd_min_found to yes
             end
-            if "min" is in keys(mg_rd_record) then
+            if "min" is in mg_rd_record_keys then
                 set mg_rd_min_alias to _mg_require_min(collections.field(mg_rd_record, "min"), "minimum code size")
                 if mg_rd_min_found is yes and mg_rd_min_alias is not mg_rd_min_value then
                     give back _mg_fail("min and min_code_size must match when both are given")
@@ -993,22 +1167,10 @@ module media_gif_lzw
         // diverge when a caller inspects or drives the state machine manually.
         give back {mode: mg_rd_mode, min_code_size: mg_rd_min, clear_code: mg_rd_clear, clear: mg_rd_clear, end_code: mg_rd_end, eoi_code: mg_rd_end, end_of_information: mg_rd_end, next_code: mg_rd_next, next: mg_rd_next, code_size: mg_rd_width, code_width: mg_rd_width, width: mg_rd_width, overflow: _mg_pow2(mg_rd_width), table: mg_rd_table, dictionary: mg_rd_table, reverse: mg_rd_reverse, transitions: mg_rd_reverse, literal_reverse: mg_rd_literal_reverse, reverse_literals: mg_rd_literal_reverse, entries: mg_rd_next}
     end
-    to _mg_option(options, key, fallback)
-        if options is not nothing and not is_record(options) then
-            give back _mg_fail("options must be a record or nothing")
-        end
-        if not is_text(key) then
-            give back _mg_fail("option key must be text")
-        end
-        if is_record(options) then
-            if key is in keys(options) then
-                give back collections.field(options, key)
-            end
-        end
-        give back fallback
-    end
     to _mg_option_bool(options, key, fallback)
-        set mg_ob_value to _mg_option(options, key, fallback)
+        set mg_ob_raw_key to key
+        set key to _mg_check_label(key, "option key")
+        set mg_ob_value to _mg_option(options, mg_ob_raw_key, fallback)
         if mg_ob_value is yes then
             give back yes
         end
@@ -1021,33 +1183,48 @@ module media_gif_lzw
         if options is not nothing and not is_record(options) then
             give back _mg_fail("options must be a record or nothing")
         end
-        if not is_text(key) then
-            give back _mg_fail("option key must be text")
-        end
+        set mg_oh_raw_key to key
+        set key to _mg_check_label(key, "option key")
         if is_record(options) then
-            give back key is in keys(options)
+            set mg_oh_found to no
+            try
+                collections.field(options, mg_oh_raw_key)
+                set mg_oh_found to yes
+            catch mg_oh_problem
+                set mg_oh_found to no
+            end
+            give back mg_oh_found
         end
         give back no
     end
     to _mg_option_alias_bool(options, first_key, second_key, fallback)
-        if not is_text(first_key) or not is_text(second_key) then
-            give back _mg_fail("option keys must be text")
-        end
-        set mg_oab_first to _mg_option_bool(options, first_key, fallback)
-        set mg_oab_second to _mg_option_bool(options, second_key, fallback)
-        if _mg_option_has(options, first_key) and _mg_option_has(options, second_key) then
+        set mg_oab_first_raw_key to first_key
+        set mg_oab_second_raw_key to second_key
+        set first_key to _mg_check_label(first_key, "option key")
+        set second_key to _mg_check_label(second_key, "option key")
+        set mg_oab_first to _mg_option_bool(options, mg_oab_first_raw_key, fallback)
+        set mg_oab_second to _mg_option_bool(options, mg_oab_second_raw_key, fallback)
+        if _mg_option_has(options, mg_oab_first_raw_key) and _mg_option_has(options, mg_oab_second_raw_key) then
             if mg_oab_first is not mg_oab_second then
                 give back _mg_fail(first_key + " and " + second_key + " options must match when both are given")
             end
         end
-        if _mg_option_has(options, first_key) then
+        if _mg_option_has(options, mg_oab_first_raw_key) then
             give back mg_oab_first
         end
         give back mg_oab_second
     end
     to _mg_text_bytes(data, max_input, label)
-        if not is_text(label) then
-            give back _mg_fail("text input label must be text")
+        set label to _mg_check_label(label, "text input label")
+        if not is_text(data) then
+            give back _mg_fail("text input must be text")
+        end
+        if max_input is not nothing then
+            set mg_tb_max to _mg_to_whole(max_input, "max_input")
+            if mg_tb_max < 0 then
+                give back _mg_fail("max_input must not be negative")
+            end
+            set max_input to mg_tb_max
         end
         set mg_tb_chars to length(data)
         set mg_tb_work to MG_MAX_WORK_INPUT_BYTES
@@ -1065,33 +1242,84 @@ module media_gif_lzw
         if mg_tb_chars is 0 then
             give back []
         end
-        // Bounded text is converted once in native code; character-length
-        // prechecks bound the maximum UTF-8 expansion before allocation.
-        set mg_tb_out to nothing
-        set mg_tb_ok to yes
-        try
-            set mg_tb_out to bytes.from_text(data)
-        catch mg_tb_problem
-            set mg_tb_ok to no
-        end
-        if mg_tb_ok is no then
-            give back _mg_fail(label + " must be valid Unicode text")
-        end
-        set mg_tb_total to length(mg_tb_out)
+        // Establish the active byte ceiling before any conversion. A UTF-8
+        // character expands to at most four bytes, so when even the worst
+        // case fits, a single native pass is safe; otherwise encode in
+        // budget-sized chunks so hostile multibyte text is rejected without
+        // allocating far beyond the active limit.
+        set mg_tb_limit to mg_tb_work
         if max_input is not nothing then
-            if mg_tb_total > max_input then
-                give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " " + label)
+            if max_input < mg_tb_limit then
+                set mg_tb_limit to max_input
             end
         end
-        if mg_tb_total > mg_tb_work then
-            give back _mg_fail("input exceeds work budget of " + to_text(mg_tb_work) + " " + label)
+        if mg_tb_chars * 4 <= mg_tb_limit then
+            set mg_tb_out to nothing
+            set mg_tb_ok to yes
+            try
+                set mg_tb_out to bytes.from_text(data)
+            catch mg_tb_problem
+                set mg_tb_ok to no
+            end
+            if mg_tb_ok is no then
+                give back _mg_fail(label + " must be valid Unicode text")
+            end
+            give back mg_tb_out
+        end
+        set mg_tb_out to []
+        set mg_tb_total to 0
+        set mg_tb_start to 0
+        while mg_tb_start < mg_tb_chars
+            set mg_tb_remaining to mg_tb_limit - mg_tb_total
+            if mg_tb_remaining <= 0 then
+                if max_input is not nothing then
+                    if mg_tb_total >= max_input then
+                        give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " " + label)
+                    end
+                end
+                give back _mg_fail("input exceeds work budget of " + to_text(mg_tb_work) + " " + label)
+            end
+            // Never request more characters than the remaining budget can
+            // hold at four bytes each; small budgets still convert one
+            // character at a time so rejection stays bounded to <= 4 bytes.
+            set mg_tb_take to math.floor(mg_tb_remaining / 4)
+            if mg_tb_take < 1 then
+                set mg_tb_take to 1
+            end
+            if mg_tb_take > 16384 then
+                set mg_tb_take to 16384
+            end
+            set mg_tb_left to mg_tb_chars - mg_tb_start
+            if mg_tb_left < mg_tb_take then
+                set mg_tb_take to mg_tb_left
+            end
+            set mg_tb_chunk to text.slice(data, mg_tb_start, mg_tb_take)
+            set mg_tb_chunk_bytes to nothing
+            set mg_tb_ok to yes
+            try
+                set mg_tb_chunk_bytes to bytes.from_text(mg_tb_chunk)
+            catch mg_tb_problem
+                set mg_tb_ok to no
+            end
+            if mg_tb_ok is no then
+                give back _mg_fail(label + " must be valid Unicode text")
+            end
+            set mg_tb_total to mg_tb_total + length(mg_tb_chunk_bytes)
+            if max_input is not nothing then
+                if mg_tb_total > max_input then
+                    give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " " + label)
+                end
+            end
+            if mg_tb_total > mg_tb_work then
+                give back _mg_fail("input exceeds work budget of " + to_text(mg_tb_work) + " " + label)
+            end
+            set mg_tb_out to chain(mg_tb_out, mg_tb_chunk_bytes)
+            set mg_tb_start to mg_tb_start + mg_tb_take
         end
         give back mg_tb_out
     end
     to _mg_bytes(data, label)
-        if not is_text(label) then
-            give back _mg_fail("byte input label must be text")
-        end
+        set label to _mg_check_label(label, "byte input label")
         if is_text(data) then
             // Route every text conversion through the bounded helper so direct
             // underscore-helper calls cannot bypass the work ceilings.
@@ -1144,24 +1372,38 @@ module media_gif_lzw
         give back mg_b_out
     end
     to _mg_indices(data, clear_code, max_input)
+        set mg_i_clear to _mg_to_whole(clear_code, "clear_code")
+        if mg_i_clear is not 4 and mg_i_clear is not 8 and mg_i_clear is not 16 and mg_i_clear is not 32 and mg_i_clear is not 64 and mg_i_clear is not 128 and mg_i_clear is not 256 then
+            give back _mg_fail("clear_code must be a power of two from 4 to 256")
+        end
+        if max_input is not nothing then
+            set mg_i_max to _mg_to_whole(max_input, "max_input")
+            if mg_i_max < 0 then
+                give back _mg_fail("max_input must not be negative")
+            end
+            set max_input to mg_i_max
+        end
         if is_text(data) then
             set mg_i_bytes to _mg_text_bytes(data, max_input, "symbols")
         else
-            if is_list(data) and max_input is not nothing then
+            if not is_list(data) then
+                give back _mg_fail("pixel indices must be text or a list of byte values")
+            end
+            if max_input is not nothing then
                 if length(data) > max_input then
                     give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " symbols")
                 end
             end
-            if is_list(data) and length(data) > MG_MAX_WORK_INPUT_SYMBOLS then
+            if length(data) > MG_MAX_WORK_INPUT_SYMBOLS then
                 give back _mg_fail("input exceeds work budget of " + to_text(MG_MAX_WORK_INPUT_SYMBOLS) + " symbols")
             end
             set mg_i_bytes to _mg_bytes(data, "pixel indices")
-    end
+        end
         set mg_i_bytes_len to length(mg_i_bytes)
         set mg_i_index to 0
         while mg_i_index < mg_i_bytes_len
-            if mg_i_bytes[mg_i_index] >= clear_code then
-                give back _mg_fail("pixel index " + to_text(mg_i_bytes[mg_i_index]) + " does not fit the " + to_text(clear_code) + "-symbol literal alphabet")
+            if mg_i_bytes[mg_i_index] >= mg_i_clear then
+                give back _mg_fail("pixel index " + to_text(mg_i_bytes[mg_i_index]) + " does not fit the " + to_text(mg_i_clear) + "-symbol literal alphabet")
             end
             set mg_i_index to mg_i_index + 1
         end
@@ -1172,6 +1414,13 @@ module media_gif_lzw
             give back _mg_fail("LZW codes must be a list of whole numbers")
         end
         set mg_c_data to data
+        if max_input is not nothing then
+            set mg_c_max to _mg_to_whole(max_input, "max_input")
+            if mg_c_max < 0 then
+                give back _mg_fail("max_input must not be negative")
+            end
+            set max_input to mg_c_max
+        end
         if max_input is not nothing then
             if length(mg_c_data) > max_input then
                 give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " codes")
@@ -1593,12 +1842,11 @@ module media_gif_lzw
                     set mg_ds_pos to mg_ds_pos + 1
                     set mg_ds_nbits to mg_ds_nbits + 8
                 end
+                // Packed code extraction masks to the current width, so a
+                // packed code can never be wider than mg_ds_width.
                 set mg_ds_code to mg_ds_buffer % mg_ds_width_power
                 set mg_ds_buffer to math.floor(mg_ds_buffer / mg_ds_width_power)
                 set mg_ds_nbits to mg_ds_nbits - mg_ds_width
-                if mg_ds_code >= mg_ds_width_power then
-                    give back _mg_fail("code " + to_text(mg_ds_code) + " is wider than the current " + to_text(mg_ds_width) + "-bit width")
-                end
             end
             if mg_ds_initial is no then
                 // GIF89a requires an initial clear code. Strict mode enforces
@@ -1758,13 +2006,14 @@ module media_gif_lzw
             end
             set mg_ld_record to data
             _mg_validate_keys(mg_ld_record, ["codes", "data", "bytes", "min", "min_code_size", "unpacked", "max_input", "max_output", "max_codes", "strict"], "decode record")
+            set mg_ld_record_keys to keys(mg_ld_record)
             set mg_ld_min_found to no
             set mg_ld_record_min to nothing
-            if "min_code_size" is in keys(mg_ld_record) then
+            if "min_code_size" is in mg_ld_record_keys then
                 set mg_ld_record_min to _mg_require_min(collections.field(mg_ld_record, "min_code_size"), "minimum code size")
                 set mg_ld_min_found to yes
             end
-            if "min" is in keys(mg_ld_record) then
+            if "min" is in mg_ld_record_keys then
                 set mg_ld_min_alias to _mg_require_min(collections.field(mg_ld_record, "min"), "minimum code size")
                 if mg_ld_min_found is yes and mg_ld_min_alias is not mg_ld_record_min then
                     give back _mg_fail("min and min_code_size must match when both are given")
@@ -1776,24 +2025,24 @@ module media_gif_lzw
                 set mg_ld_min_arg to mg_ld_record_min
             end
             set mg_ld_input_count to 0
-            if "codes" is in keys(mg_ld_record) then
+            if "codes" is in mg_ld_record_keys then
                 set mg_ld_input_count to mg_ld_input_count + 1
             end
-            if "data" is in keys(mg_ld_record) then
+            if "data" is in mg_ld_record_keys then
                 set mg_ld_input_count to mg_ld_input_count + 1
             end
-            if "bytes" is in keys(mg_ld_record) then
+            if "bytes" is in mg_ld_record_keys then
                 set mg_ld_input_count to mg_ld_input_count + 1
             end
             if mg_ld_input_count > 1 then
                 give back _mg_fail("decode record must contain only one of codes, data, or bytes")
             end
-            if "codes" is in keys(mg_ld_record) then
+            if "codes" is in mg_ld_record_keys then
                 set mg_ld_arg to collections.field(mg_ld_record, "codes")
                 set mg_ld_force_unpacked to yes
-            else if "data" is in keys(mg_ld_record) then
+            else if "data" is in mg_ld_record_keys then
                 set mg_ld_arg to collections.field(mg_ld_record, "data")
-            else if "bytes" is in keys(mg_ld_record) then
+            else if "bytes" is in mg_ld_record_keys then
                 set mg_ld_arg to collections.field(mg_ld_record, "bytes")
             end
             set mg_ld_unpacked to _mg_option_bool(mg_ld_record, "unpacked", no)
@@ -1808,7 +2057,6 @@ module media_gif_lzw
             // retyped through option aliases.
             set mg_ld_opt_names to []
             set mg_ld_opt_values to []
-            set mg_ld_record_keys to keys(mg_ld_record)
             set mg_ld_record_key_index to 0
             while mg_ld_record_key_index < length(mg_ld_record_keys)
                 set mg_ld_record_key to mg_ld_record_keys[mg_ld_record_key_index]

@@ -39,7 +39,8 @@ test "codes beyond the next available entry are rejected at every minimum size"
         set caught to no
         try
             L.lzw_decode_codes([clear, 0, clear + 3, end_code], min_size)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -54,7 +55,8 @@ test "an unterminated unpacked stream is rejected at every minimum size"
         set caught to no
         try
             L.lzw_decode_codes([clear, 0], min_size)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -101,7 +103,8 @@ test "validate_min_code_size rejects decimal and fractional forms"
     set caught to no
     try
         L.validate_min_code_size(decimal.from_number(9), yes)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -132,6 +135,7 @@ test "the twelve-bit ceiling requires a clear in strict mode and non-strict free
     try
         L.lzw_decode_codes(codes, 2)
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -152,7 +156,8 @@ test "a data code equal to the next dictionary slot is rejected when no prefix e
         set caught to no
         try
             L.lzw_decode_codes([clear, clear + 2, end_code], min_size)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes

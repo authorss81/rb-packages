@@ -16,7 +16,8 @@ test "validate_min_code_size treats explicit nothing strict as non-strict and re
     set caught to no
     try
         L.validate_min_code_size(-0.0, yes)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -42,7 +43,8 @@ test "code_width derives grown widths from next_code and rejects incompatible re
         set caught to no
         try
             L.code_width(record)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -52,7 +54,8 @@ test "code_width derives grown widths from next_code and rejects incompatible re
         set caught to no
         try
             L.code_width(pair[0], pair[1])
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -85,7 +88,8 @@ test "reset_dictionary isolates separate instances and normalizes record modes"
         set caught to no
         try
             L.reset_dictionary(item[0], item[1])
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -120,7 +124,8 @@ test "encoder rejects malformed indices and enforces exact ceilings"
         set caught to no
         try
             L.lzw_encode(bad, 2)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -130,7 +135,8 @@ test "encoder rejects malformed indices and enforces exact ceilings"
         set caught to no
         try
             L.lzw_encode([0, 1], 2, opts)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -153,7 +159,8 @@ test "decoder ignores trailing packed data non-strict and rejects it strict"
     set caught to no
     try
         L.lzw_decode(doubled, 2, {strict: yes})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -164,7 +171,8 @@ test "decoder ignores trailing packed data non-strict and rejects it strict"
     set caught to no
     try
         L.lzw_decode([68, 52, 5], 2, {max_codes: 5})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -178,7 +186,8 @@ test "lzw_decode_codes handles decimal codes, strict trailing codes, and exact m
     set caught to no
     try
         L.lzw_decode_codes(trailing, 2, {strict: yes})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -186,7 +195,8 @@ test "lzw_decode_codes handles decimal codes, strict trailing codes, and exact m
     set caught to no
     try
         L.lzw_decode_codes(trailing, 2)
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes
@@ -201,7 +211,8 @@ test "lzw_decode_codes handles decimal codes, strict trailing codes, and exact m
         set caught to no
         try
             L.lzw_decode_codes(codes, 2)
-        catch error of Runtime
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
             set caught to yes
         end
         expect caught to be yes
@@ -209,7 +220,8 @@ test "lzw_decode_codes handles decimal codes, strict trailing codes, and exact m
     set caught to no
     try
         L.lzw_decode_codes([4, 0, 1, 5], 2, {max_codes: 3})
-    catch error of Runtime
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
     end
     expect caught to be yes

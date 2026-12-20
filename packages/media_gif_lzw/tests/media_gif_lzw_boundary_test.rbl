@@ -16,6 +16,7 @@ test "packed stream at all three explicit boundaries decodes completely"
     try
         L.lzw_decode(packed, 7, {max_input: 5})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -26,6 +27,7 @@ test "packed stream at all three explicit boundaries decodes completely"
     try
         L.lzw_decode(packed, 7, {max_codes: 5})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -36,6 +38,7 @@ test "packed stream at all three explicit boundaries decodes completely"
     try
         L.lzw_decode(packed, 7, {max_output: 3})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -51,6 +54,7 @@ test "unpacked stream at all three explicit boundaries decodes completely"
     try
         L.lzw_decode_codes(codes, 7, {max_input: 5})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -61,6 +65,7 @@ test "unpacked stream at all three explicit boundaries decodes completely"
     try
         L.lzw_decode_codes(codes, 7, {max_codes: 5})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -71,6 +76,7 @@ test "unpacked stream at all three explicit boundaries decodes completely"
     try
         L.lzw_decode_codes(codes, 7, {max_output: 3})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -136,6 +142,7 @@ test "packed output exactly at the explicit max_output boundary decodes"
     try
         L.lzw_decode(packed, 8, {max_input: length(packed), max_codes: 14, max_output: 21})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -165,6 +172,7 @@ test "unpacked output exactly at the explicit max_output boundary decodes"
     try
         L.lzw_decode_codes(codes, 8, {max_input: 14, max_codes: 14, max_output: 21})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -175,6 +183,7 @@ test "unpacked output exactly at the explicit max_output boundary decodes"
     try
         L.lzw_decode_codes(codes, 8, {max_input: 14, max_codes: 13, max_output: 22})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
@@ -185,6 +194,7 @@ test "unpacked output exactly at the explicit max_output boundary decodes"
     try
         L.lzw_decode_codes(codes, 8, {max_input: 13, max_codes: 14, max_output: 22})
     catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
         set caught to yes
         set failure_message to failure.message
     end
