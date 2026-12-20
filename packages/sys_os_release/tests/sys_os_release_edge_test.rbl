@@ -95,7 +95,7 @@ test "os-release parse_file rejects NUL paths and reports malformed file lines"
     end
     to osr_trusted_error(path)
         try
-            O.parse_file_trusted(path, "/tmp")
+            O.parse_file_trusted(path, "tests/fixtures")
         catch error of Runtime failure
             give back failure.message
         end
@@ -105,7 +105,7 @@ test "os-release parse_file rejects NUL paths and reports malformed file lines"
     set osr_nul_error to osr_file_error(osr_nul_path)
     expect contains(osr_nul_error, "sys_os_release:") to be yes
     expect contains(osr_nul_error, "NUL") to be yes
-    set osr_path to "/tmp/sys_os_release_parse_file_bad_249_" + to_text(random_number()) + ".txt"
+    set osr_path to "tests/fixtures/sys_os_release_parse_file_bad_249_" + to_text(random_number()) + ".txt"
     try
         files_write(osr_path, "ID=ok\nVERSION=\"broken\n")
         set osr_malformed_error to osr_trusted_error(osr_path)

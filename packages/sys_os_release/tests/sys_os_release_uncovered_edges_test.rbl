@@ -92,7 +92,7 @@ test "uncovered: parse_file rejects non-text, empty, separator paths and NUL con
     end
     to osr_trusted_error(path)
         try
-            O.parse_file_trusted(path, "/tmp")
+            O.parse_file_trusted(path, "tests/fixtures")
         catch error of Runtime failure
             give back failure.message
         end
@@ -108,7 +108,7 @@ test "uncovered: parse_file rejects non-text, empty, separator paths and NUL con
     set osr_sep_msg to osr_file_error("/tmp/sys_os_release_ue" + osr_line_sep + "path")
     expect contains(osr_sep_msg, "sys_os_release:") to be yes
     expect contains(osr_sep_msg, "Unicode line separators") to be yes
-    set osr_path to "/tmp/sys_os_release_249_ue_" + to_text(random_number()) + ".txt"
+    set osr_path to "tests/fixtures/sys_os_release_249_ue_" + to_text(random_number()) + ".txt"
     try
         files_write(osr_path, "ID=ok\nNAME=bad" + bytes.text([0]) + "tail\n")
         set osr_nul_msg to osr_trusted_error(osr_path)

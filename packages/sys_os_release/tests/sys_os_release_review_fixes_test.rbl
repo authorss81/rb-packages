@@ -65,7 +65,7 @@ test "review: parse_file enforces path policy and sanitized errors"
         end
         give back ""
     end
-    set osr_dir_error to osr_trusted_error("/tmp", "/tmp")
+    set osr_dir_error to osr_trusted_error("tests/fixtures", "tests/fixtures")
     expect contains(osr_dir_error, "sys_os_release:") to be yes
     expect contains(osr_dir_error, "cannot read file") to be yes
     expect contains(osr_dir_error, "directory") to be yes
@@ -83,8 +83,8 @@ test "review: parse_file enforces path policy and sanitized errors"
     set osr_long_path to "/tmp/" + osr_repeat("p", 4100)
     set osr_long_error to osr_file_error(osr_long_path)
     expect contains(osr_long_error, "at most 4096") to be yes
-    set osr_missing_path to "/tmp/review_missing_marker_249_" + to_text(random_number())
-    set osr_missing_error to osr_trusted_error(osr_missing_path, "/tmp")
+    set osr_missing_path to "tests/fixtures/review_missing_marker_249_" + to_text(random_number())
+    set osr_missing_error to osr_trusted_error(osr_missing_path, "tests/fixtures")
     expect contains(osr_missing_error, "cannot read file") to be yes
     expect contains(osr_missing_error, "review_missing_marker_249") to be no
 end
@@ -261,7 +261,7 @@ test "review: BOM offset math with multibyte content and malformed BOM fragments
     end
     expect contains(osr_interior_error, "sys_os_release:") to be yes
     expect contains(osr_interior_error, "line 2") to be yes
-    expect contains(osr_interior_error, "invalid variable name") to be yes
+    expect contains(osr_interior_error, "UTF-8 BOM") to be yes
 end
 
 test "review: reserved runtime names rejected and surrounding ASCII whitespace trimmed"
@@ -557,7 +557,7 @@ test "review: parse_file rejects special files and bounds size before reading"
         end
         give back ""
     end
-    set osr_dir_error to osr_trusted_error("/tmp", "/tmp")
+    set osr_dir_error to osr_trusted_error("tests/fixtures", "tests/fixtures")
     expect contains(osr_dir_error, "directory") to be yes
     set osr_dev_error to osr_file_error("/dev/null")
     expect contains(osr_dev_error, "not an allowed regular file location") to be yes

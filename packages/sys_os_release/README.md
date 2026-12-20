@@ -111,7 +111,8 @@ requires identical content, followed by final identity/type/size checks.
 The runtime exposes no fd-pinned open/fstat/read primitive, so a concurrent
 path-swap race cannot be completely eliminated at the language level; the
 public API limits exposure to root-owned standard os-release locations and
-callers must not place attacker-writable symlinks there. Missing paths,
+`parse_file_trusted` rejects known world-writable/pseudo-filesystem roots.
+Callers must still not place attacker-writable symlinks inside a trusted root. Missing paths,
 non-regular files and read failures return sanitized errors that do not echo
 the supplied path.
 
@@ -123,11 +124,17 @@ set release to osr.parse_file("/etc/os-release")
 
 Opt-in variant for private fixtures and test files. `trusted_root` is an
 explicit caller-supplied directory (resolved with `path.realpath`, must not be
-empty, the filesystem root, or contain `..` segments). Both the resolved and
-canonical file paths must stay under `trusted_root`, so symlinks escaping the
-root are rejected. The same bounded regular-file read checks as `parse_file`
-apply. Callers are responsible for choosing a root that untrusted users
-cannot write to.
+empty, the filesystem root, contain `..` segments, or be a known shared-
+writable or pseudo-filesystem location such as `/tmp`, `/var/tmp`, `/dev`,
+`/proc`, `/sys`, `/run/lock` or `/run/user`). Both the resolved and canonical
+file paths must stay under `trusted_root`, so symlinks escaping the root are
+rejected. The same bounded regular-file read checks as `parse_file` apply.
+The Redblue runtime exposes no stat ownership/mode or fd-pinned read fields,
+so callers remain responsible for choosing a private root that untrusted users
+cannot write to. Denied roots such as `/var/tmp`, `/run/lock` and `/run/user`
+are rejected for the trusted root and for both the resolved and canonical
+target paths, and the canonical trusted root must stay inside the caller's
+working tree (which blocks unrelated absolute roots such as `/var` or `/home`).
 
 ```redblue
 set release to osr.parse_file_trusted("tests/fixtures/release", ".")

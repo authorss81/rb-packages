@@ -20,20 +20,40 @@ test "security: public parse_file rejects /tmp and cwd-relative paths"
         expect contains(osr_tmp_error, "sys_os_release:") to be yes
         expect contains(osr_tmp_error, "not an allowed regular file location") to be yes
         expect contains(osr_tmp_error, "sys_os_release_249_sec") to be no
-        // Explicit opt-in root accepts the same file.
-        set osr_parsed to O.parse_file_trusted(osr_path, "/tmp")
+        // Explicit opt-in with the same world-writable /tmp root is now
+        // rejected: shared-writable roots cannot be trusted for a swap-safe
+        // read even when the caller opts in.
+        set osr_tmp_root_msg to ""
+        try
+            O.parse_file_trusted(osr_path, "/tmp")
+        catch error of Runtime failure
+            set osr_tmp_root_msg to failure.message
+        end
+        expect contains(osr_tmp_root_msg, "sys_os_release:") to be yes
+        expect contains(osr_tmp_root_msg, "world-writable") to be yes
+        expect contains(osr_tmp_root_msg, "sys_os_release_249_sec") to be no
+    finally
+        if files_exists(osr_path) then
+            files_delete(osr_path)
+        end
+    end
+    // A private package-owned root accepts its own temporary fixture.
+    set osr_private to "tests/fixtures/sys_os_release_249_private_" + to_text(random_number()) + ".txt"
+    try
+        files_write(osr_private, "ID=ok\n")
+        set osr_parsed to O.parse_file_trusted(osr_private, "tests/fixtures")
         expect O.get_value(osr_parsed, "ID") to be "ok"
         // A different explicit root still rejects it.
         set osr_wrong_root to ""
         try
-            O.parse_file_trusted(osr_path, "/etc")
+            O.parse_file_trusted(osr_private, "src")
         catch error of Runtime failure
             set osr_wrong_root to failure.message
         end
         expect contains(osr_wrong_root, "not an allowed regular file location") to be yes
     finally
-        if files_exists(osr_path) then
-            files_delete(osr_path)
+        if files_exists(osr_private) then
+            files_delete(osr_private)
         end
     end
     // Relative cwd fixtures are no longer implicitly trusted publicly.
@@ -57,7 +77,7 @@ test "security: parse_file_trusted validates explicit root and blocks escapes"
         end
         give back ""
     end
-    set osr_path to "/tmp/sys_os_release_249_root_" + to_text(random_number()) + ".txt"
+    set osr_path to "tests/fixtures/sys_os_release_249_root_" + to_text(random_number()) + ".txt"
     try
         files_write(osr_path, "ID=ok\n")
         set osr_empty_msg to osr_trusted_error(osr_path, "")
@@ -70,7 +90,14 @@ test "security: parse_file_trusted validates explicit root and blocks escapes"
         expect contains(osr_type_msg, "trusted_root must be text") to be yes
         set osr_notdir_msg to osr_trusted_error(osr_path, osr_path)
         expect contains(osr_notdir_msg, "trusted_root must be a directory") to be yes
-        set osr_outside_msg to osr_trusted_error("/etc/hostname", "/tmp")
+        // World-writable and pseudo-filesystem roots are rejected even when
+        // the caller explicitly supplies them.
+        for each osr_denied_root in ["/tmp", "/var/tmp", "/dev", "/dev/shm", "/proc", "/sys", "/run/lock", "/tmp/nested"]
+            set osr_denied_msg to osr_trusted_error(osr_path, osr_denied_root)
+            expect contains(osr_denied_msg, "sys_os_release:") to be yes
+            expect contains(osr_denied_msg, "world-writable") to be yes
+        end
+        set osr_outside_msg to osr_trusted_error("/etc/hostname", "tests/fixtures")
         expect contains(osr_outside_msg, "not an allowed regular file location") to be yes
     finally
         if files_exists(osr_path) then

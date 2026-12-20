@@ -82,6 +82,17 @@ module sys_os_release
     // parse_file now accepts only exact ALLOWED_OS_RELEASE_PATHS, so this list
     // is kept as defense-in-depth for any future implicit-root helper.
     constant DENIED_IMPLICIT_ROOTS to ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/root", "/var", "/run"]
+    // parse_file_trusted roots must not be known shared-writable or kernel
+    // pseudo-filesystem locations. The Redblue runtime exposes no stat uid/mode
+    // fields (path.lstat returns kind/size/is_symlink only), so this deny-list
+    // rejects the conventional world-writable roots and their subtrees before
+    // any path under them can be trusted. Both the trusted_root itself and the
+    // resolved/canonical target paths are checked against this list so a broad
+    // root such as /var cannot expose /var/tmp. Callers remain responsible for
+    // choosing a private non-world-writable root; parse_file_trusted also
+    // anchors the canonical root to the caller's working tree because the
+    // runtime exposes no ownership/mode fields.
+    constant DENIED_TRUSTED_ROOTS to ["/tmp", "/var/tmp", "/dev", "/proc", "/sys", "/run/lock", "/var/lock", "/run/user"]
 
     to _osr_fail(reason)
         assert(no, "sys_os_release: " + reason)
@@ -113,16 +124,17 @@ module sys_os_release
             _osr_fail("line_number must be a positive integer")
             give back nothing
         end
+        // Reject non-finite values before range/modulo checks: NaN fails its
+        // own equality and infinities are outside the bounded range.
+        if line_number is not line_number then
+            _osr_fail("line_number must be a positive integer")
+            give back nothing
+        end
         if line_number < 1 or line_number > MAX_LINE_NUMBER then
             _osr_fail("line_number must be a positive integer")
             give back nothing
         end
         if line_number % 1 is not 0 then
-            _osr_fail("line_number must be a positive integer")
-            give back nothing
-        end
-        // Reject non-finite values defensively (NaN fails its own equality).
-        if line_number is not line_number then
             _osr_fail("line_number must be a positive integer")
             give back nothing
         end
@@ -256,9 +268,16 @@ module sys_os_release
         if not is_text(value) then
             give back "<non-text>"
         end
+        // Only the first 80 characters can contribute to the 80-byte token.
+        // Slice before UTF-8 conversion so an oversized rejected key never
+        // materializes its full byte representation.
+        set osr_et_source to value
+        if length(osr_et_source) > 80 then
+            set osr_et_source to text.slice(osr_et_source, 0, 80)
+        end
         set osr_et_bytes to nothing
         try
-            set osr_et_bytes to bytes.from_text(value)
+            set osr_et_bytes to bytes.from_text(osr_et_source)
         catch problem
             give back "<invalid>"
         end
@@ -615,6 +634,12 @@ module sys_os_release
             give back nothing
         end
         // BOM stripping belongs to parse_os_release at file offset 0 only.
+        // Any BOM still present here (including in comments or keys) is an
+        // interior marker and is rejected consistently before classification.
+        if text.index_of(osr_pl_line, OS_RELEASE_BOM) is not nothing then
+            _osr_fail_line("line must not contain a UTF-8 BOM", line_number)
+            give back nothing
+        end
         if text.index_of(osr_pl_line, "\n") is not nothing then
             _osr_fail_line("line must be a single line (embedded newline)", line_number)
             give back nothing
@@ -1127,6 +1152,18 @@ module sys_os_release
         give back no
     end
 
+    to _osr_is_denied_trusted_root(root)
+        for each osr_idt_denied in DENIED_TRUSTED_ROOTS
+            if root is osr_idt_denied then
+                give back yes
+            end
+            if text.starts_with(root, osr_idt_denied + "/") then
+                give back yes
+            end
+        end
+        give back no
+    end
+
     to _osr_validate_path_text(path_value, label)
         set osr_vpt_text to _osr_require_text(path_value, label)
         if not is_text(osr_vpt_text) then
@@ -1217,6 +1254,44 @@ module sys_os_release
             end
         end
         give back no
+    end
+
+    to _osr_allowed_public_pair(resolved_path, canonical_path)
+        if not _osr_is_allowed_os_release_path(resolved_path) then
+            give back no
+        end
+        if not _osr_is_allowed_os_release_path(canonical_path) then
+            give back no
+        end
+        give back yes
+    end
+
+    // Defense in depth for trusted-root targets: a broad allowed root such as
+    // /var or /run must never expose denied subtrees like /var/tmp or
+    // /run/lock. Both the lexically resolved and symlink-canonical spellings
+    // are checked after path_resolve/realpath collapse duplicate slashes and
+    // any traversal (validation also rejects '..' before this point).
+    to _osr_reject_denied_trusted_target(path_value)
+        if _osr_is_denied_trusted_root(path_value) then
+            _osr_fail("path is not an allowed regular file location: target must not be under a world-writable or pseudo-filesystem root")
+            give back no
+        end
+        give back yes
+    end
+
+    to _osr_private_working_root()
+        set osr_pwr_root to nothing
+        try
+            set osr_pwr_root to to_text(path.realpath("."))
+        catch problem
+            _osr_fail("trusted_root could not be anchored to the caller working directory")
+            give back nothing
+        end
+        if not is_text(osr_pwr_root) or osr_pwr_root is "" or osr_pwr_root is "/" then
+            _osr_fail("trusted_root could not be anchored to the caller working directory")
+            give back nothing
+        end
+        give back osr_pwr_root
     end
 
     to _osr_resolve_file_path(path)
@@ -1425,7 +1500,7 @@ module sys_os_release
         if not is_text(osr_pf_canonical) then
             give back nothing
         end
-        if not _osr_is_allowed_os_release_path(osr_pf_canonical) then
+        if not _osr_allowed_public_pair(osr_pf_resolved, osr_pf_canonical) then
             _osr_fail("path is not an allowed regular file location")
             give back nothing
         end
@@ -1454,12 +1529,20 @@ module sys_os_release
             _osr_fail("trusted_root must not be the filesystem root")
             give back nothing
         end
+        if _osr_is_denied_trusted_root(osr_pft_root_in) then
+            _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location")
+            give back nothing
+        end
         set osr_pft_root to _osr_realpath_file_path(osr_pft_root_in)
         if not is_text(osr_pft_root) then
             give back nothing
         end
         if osr_pft_root is "/" or osr_pft_root is "" then
             _osr_fail("trusted_root must not be the filesystem root")
+            give back nothing
+        end
+        if _osr_is_denied_trusted_root(osr_pft_root_in) or _osr_is_denied_trusted_root(osr_pft_root) then
+            _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location")
             give back nothing
         end
         set osr_pft_root_stat to _osr_lstat_file_path(osr_pft_root)
@@ -1475,12 +1558,31 @@ module sys_os_release
         if not is_text(osr_pft_resolved) then
             give back nothing
         end
-        if not _osr_path_under(osr_pft_resolved, osr_pft_root) then
-            _osr_fail("path is not an allowed regular file location")
+        if not _osr_reject_denied_trusted_target(osr_pft_resolved) then
             give back nothing
         end
         set osr_pft_canonical to _osr_realpath_file_path(osr_pft_resolved)
         if not is_text(osr_pft_canonical) then
+            give back nothing
+        end
+        if not _osr_reject_denied_trusted_target(osr_pft_canonical) then
+            give back nothing
+        end
+        // The runtime exposes no ownership/mode fields, so additionally
+        // anchor the trusted root to the caller's own working tree. Absolute
+        // roots such as /home, /srv/share or /var outside cwd are rejected,
+        // symlinked roots are canonicalized before this check, and cwd itself
+        // is usable (as in parse_file_trusted(fixture, ".")).
+        set osr_pft_cwd to _osr_private_working_root()
+        if not is_text(osr_pft_cwd) then
+            give back nothing
+        end
+        if not _osr_path_under(osr_pft_root, osr_pft_cwd) then
+            _osr_fail("trusted_root must be a private directory under the caller working directory")
+            give back nothing
+        end
+        if not _osr_path_under(osr_pft_resolved, osr_pft_root) then
+            _osr_fail("path is not an allowed regular file location")
             give back nothing
         end
         if not _osr_path_under(osr_pft_canonical, osr_pft_root) then

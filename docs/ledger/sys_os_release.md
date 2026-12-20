@@ -164,3 +164,21 @@ provided everything needed for the pure implementation.
   detection to one content-level scan, and skipped the redundant reserved-name
   rescan when `parse_os_release` builds a record from already-validated keys.
   Direct `_osr_build_record` callers still get the defense-in-depth check.
+
+## Review round 5 hardening (pkg-sys-249)
+
+- `parse_file_trusted` now rejects denied shared-writable/pseudo-filesystem
+  subtrees on both resolved and canonical target paths (including normalized
+  duplicate-slash forms and explicit `..` traversal), and anchors the canonical
+  trusted root to the caller's working tree so unrelated absolute roots such as
+  `/var` or `/home` are rejected.
+- Public allowlist validation now goes through a testable resolved/canonical
+  pair helper; tests unconditionally verify `/etc/os-release` ->
+  `/usr/lib/os-release` symlink acceptance and reject disallowed pairs.
+- Added C1 control coverage across lines, values, documents, comments, blank
+  lines and keys, special line-number checks, bounded
+  invalid-key token diagnostics, and atomic rename-swap read coverage.
+- Residual runtime limit: the Redblue runtime exposes no fd-pinned
+  open/fstat/read primitive, so path-swap TOCTOU and blocking-device races
+  cannot be eliminated completely at language level; type/size/identity checks
+  before, between and after reads narrow the window and fail closed.

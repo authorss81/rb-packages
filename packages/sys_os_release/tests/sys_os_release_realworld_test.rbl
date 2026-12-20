@@ -108,13 +108,13 @@ test "os-release parse_file reports unreadable paths without crashing"
     import sys_os_release as O
     to osr_error_text(path)
         try
-            O.parse_file_trusted(path, "/tmp")
+            O.parse_file_trusted(path, "tests/fixtures")
         catch error of Runtime failure
             give back failure.message
         end
         give back ""
     end
-    set osr_missing to osr_error_text("/tmp/sys_os_release_missing_249_does_not_exist")
+    set osr_missing to osr_error_text("tests/fixtures/sys_os_release_missing_249_does_not_exist")
     expect contains(osr_missing, "sys_os_release:") to be yes
     expect contains(osr_missing, "cannot read file") to be yes
 end
