@@ -63,54 +63,55 @@ test "damerau guards enforce the retained matrix and union cache caps"
         expect text.contains(adv_guard_message, needle) to be yes
     end
 
-    // 999x999 passes the comparison-cell guard (998001 <= 1000000) but the
-    // retained row matrix is 1001*1001 = 1002001 cells, over the matrix cap.
-    set adv_disjoint_a to adv_cache_unique(256, 999)
-    set adv_disjoint_b to adv_cache_unique(1255, 999)
-    expect length(adv_disjoint_a) to be 999
-    expect length(adv_disjoint_b) to be 999
-    expect length(adv_disjoint_a) * length(adv_disjoint_b) to be 998001
+    // 315x315 passes the comparison-cell guard (99225 <= 100000) but the
+    // retained row matrix is 317*317 = 100489 cells, over the matrix cap.
+    set adv_disjoint_a to adv_cache_unique(256, 315)
+    set adv_disjoint_b to adv_cache_unique(1255, 315)
+    expect length(adv_disjoint_a) to be 315
+    expect length(adv_disjoint_b) to be 315
+    expect length(adv_disjoint_a) * length(adv_disjoint_b) to be 99225
 
     adv_expect_runtime_error(to ()
         D.damerau_levenshtein(adv_disjoint_a, adv_disjoint_b)
-    end, "needs more than 1000000 retained matrix cells")
+    end, "needs more than 100000 retained matrix cells")
     adv_expect_runtime_error(to ()
         D.damerau_levenshtein(adv_disjoint_b, adv_disjoint_a)
-    end, "needs more than 1000000 retained matrix cells")
+    end, "needs more than 100000 retained matrix cells")
 
     // A small shared alphabet cannot bypass the retained matrix cap either:
-    // 999x999 still needs 1001*1001 cells, while 998x998 retains exactly
-    // 1000*1000 = 1000000 cells and succeeds.
-    set adv_shared_over_a to adv_cache_rep("a", 999)
-    set adv_shared_over_b to text.slice(adv_cache_rep("a", 1000), 0, 998) + "b"
-    expect length(adv_shared_over_a) to be 999
-    expect length(adv_shared_over_b) to be 999
+    // 315x315 still needs 317*317 cells, while 314x314 retains
+    // 316*316 = 99856 cells and succeeds.
+    set adv_shared_over_a to adv_cache_rep("a", 315)
+    set adv_shared_over_b to text.slice(adv_cache_rep("a", 316), 0, 314) + "b"
+    expect length(adv_shared_over_a) to be 315
+    expect length(adv_shared_over_b) to be 315
     adv_expect_runtime_error(to ()
         D.damerau_levenshtein(adv_shared_over_a, adv_shared_over_b)
-    end, "needs more than 1000000 retained matrix cells")
+    end, "needs more than 100000 retained matrix cells")
 
-    set adv_shared_a to adv_cache_rep("a", 998)
-    set adv_shared_b to text.slice(adv_cache_rep("a", 999), 0, 997) + "b"
-    expect length(adv_shared_a) to be 998
-    expect length(adv_shared_b) to be 998
+    set adv_shared_a to adv_cache_rep("a", 314)
+    set adv_shared_b to text.slice(adv_cache_rep("a", 315), 0, 313) + "b"
+    expect length(adv_shared_a) to be 314
+    expect length(adv_shared_b) to be 314
     expect D.damerau_levenshtein(adv_shared_a, adv_shared_b) to be 1
 
-    // 997x999 disjoint keeps the row matrix at 999*1001 = 999999 cells under
-    // the matrix cap, but the union-alphabet cache estimate
-    // 1996 * 1001 = 1997996 exceeds the cache cap.
-    set adv_997_a to adv_cache_unique(256, 997)
-    set adv_997_b to adv_cache_unique(1255, 999)
-    expect length(adv_997_a) to be 997
-    expect length(adv_997_b) to be 999
-    expect length(adv_997_a) * length(adv_997_b) to be 996003
-    expect (length(adv_997_a) + 2) * (length(adv_997_b) + 2) to be 999999
+    // 223x223 disjoint keeps the product (49729) and row matrix
+    // (225*225 = 50625) under cap, but the union-alphabet cache estimate
+    // 446 * 225 = 100350 exceeds the cache cap.
+    set adv_997_a to adv_cache_unique(256, 223)
+    set adv_997_b to adv_cache_unique(1255, 223)
+    expect length(adv_997_a) to be 223
+    expect length(adv_997_b) to be 223
+    expect length(adv_997_a) * length(adv_997_b) to be 49729
+    expect (length(adv_997_a) + 2) * (length(adv_997_b) + 2) to be 50625
+    expect (length(adv_997_a) + length(adv_997_b)) * (length(adv_997_b) + 2) to be 100350
 
     adv_expect_runtime_error(to ()
         D.damerau_levenshtein(adv_997_a, adv_997_b)
-    end, "needs more than 1000000 cached comparison cells")
+    end, "needs more than 100000 cached comparison cells")
     adv_expect_runtime_error(to ()
         D.damerau_levenshtein(adv_997_b, adv_997_a)
-    end, "needs more than 1000000 cached comparison cells")
+    end, "needs more than 100000 cached comparison cells")
 
     // Asymmetric lengths measure cache work by the shorter processed-row
     // dimension: 1 code point vs 4096 distinct code points is only
@@ -121,39 +122,39 @@ test "damerau guards enforce the retained matrix and union cache caps"
     expect D.damerau_levenshtein(adv_asym_short, adv_asym_long) to be 4096
     expect D.damerau_levenshtein(adv_asym_long, adv_asym_short) to be 4096
 
-    // A true asymmetric cache overflow: 498x1996 passes the product guard
-    // (994008) and retained matrix guard (500*1998 = 999000), but the union
-    // cache estimate 2494 * (498 + 2) = 1247000 exceeds the cap.
-    set adv_asym_over_short to adv_cache_unique(256, 498)
-    set adv_asym_over_long to adv_cache_unique(2048, 1996)
-    expect length(adv_asym_over_short) to be 498
-    expect length(adv_asym_over_long) to be 1996
-    expect length(adv_asym_over_short) * length(adv_asym_over_long) to be 994008
-    expect (length(adv_asym_over_short) + 2) * (length(adv_asym_over_long) + 2) to be 999000
-    expect (length(adv_asym_over_short) + length(adv_asym_over_long)) * (length(adv_asym_over_short) + 2) to be 1247000
+    // A true asymmetric cache overflow: 100x978 passes the product guard
+    // (97800) and retained matrix guard (102*980 = 99960), but the union
+    // cache estimate 1078 * (100 + 2) = 109956 exceeds the cap.
+    set adv_asym_over_short to adv_cache_unique(256, 100)
+    set adv_asym_over_long to adv_cache_unique(2000, 978)
+    expect length(adv_asym_over_short) to be 100
+    expect length(adv_asym_over_long) to be 978
+    expect length(adv_asym_over_short) * length(adv_asym_over_long) to be 97800
+    expect (length(adv_asym_over_short) + 2) * (length(adv_asym_over_long) + 2) to be 99960
+    expect (length(adv_asym_over_short) + length(adv_asym_over_long)) * (length(adv_asym_over_short) + 2) to be 109956
     adv_expect_runtime_error(to ()
         D.damerau_levenshtein(adv_asym_over_short, adv_asym_over_long)
-    end, "needs more than 1000000 cached comparison cells")
+    end, "needs more than 100000 cached comparison cells")
     adv_expect_runtime_error(to ()
         D.damerau_levenshtein(adv_asym_over_long, adv_asym_over_short)
-    end, "needs more than 1000000 cached comparison cells")
+    end, "needs more than 100000 cached comparison cells")
 
-    // Just inside the asymmetric cache boundary: 400 + 1996 union times
-    // (400 + 2) is 963192 cells, and disjoint inputs short-circuit to 1996.
-    set adv_asym_edge_short to adv_cache_unique(256, 400)
-    set adv_asym_edge_long to adv_cache_unique(2048, 1996)
-    expect (length(adv_asym_edge_short) + length(adv_asym_edge_long)) * (length(adv_asym_edge_short) + 2) to be 963192
-    expect D.damerau_levenshtein(adv_asym_edge_short, adv_asym_edge_long) to be 1996
-    expect D.damerau_levenshtein(adv_asym_edge_long, adv_asym_edge_short) to be 1996
+    // Just inside the asymmetric cache boundary: 100 + 880 union times
+    // (100 + 2) is 99960 cells, and disjoint inputs short-circuit to 880.
+    set adv_asym_edge_short to adv_cache_unique(256, 100)
+    set adv_asym_edge_long to adv_cache_unique(2000, 880)
+    expect (length(adv_asym_edge_short) + length(adv_asym_edge_long)) * (length(adv_asym_edge_short) + 2) to be 99960
+    expect D.damerau_levenshtein(adv_asym_edge_short, adv_asym_edge_long) to be 880
+    expect D.damerau_levenshtein(adv_asym_edge_long, adv_asym_edge_short) to be 880
 
-    // 4096x244 passes the comparison guard (999424) but retains
-    // 246 * 4098 = 1008108 matrix cells.
+    // 4096x23 passes the comparison guard (94208) but retains
+    // 25 * 4098 = 102450 matrix cells.
     set adv_wide_long to adv_cache_rep("a", 4096)
-    set adv_wide_short to adv_cache_rep("b", 244)
-    expect length(adv_wide_long) * length(adv_wide_short) to be 999424
+    set adv_wide_short to adv_cache_rep("b", 23)
+    expect length(adv_wide_long) * length(adv_wide_short) to be 94208
     adv_expect_runtime_error(to ()
         D.damerau_levenshtein(adv_wide_long, adv_wide_short)
-    end, "needs more than 1000000 retained matrix cells")
+    end, "needs more than 100000 retained matrix cells")
 end
 
 test "damerau union-cache guard accepts the just-inside disjoint pair"
@@ -171,10 +172,10 @@ test "damerau union-cache guard accepts the just-inside disjoint pair"
         give back bytes.text(adv_eu_bytes)
     end
 
-    set adv_cache_edge_a to adv_edge_unique(256, 706)
-    set adv_cache_edge_b to adv_edge_unique(1255, 706)
-    expect (length(adv_cache_edge_a) + length(adv_cache_edge_b)) * (length(adv_cache_edge_b) + 2) to be 999696
-    expect D.damerau_levenshtein(adv_cache_edge_a, adv_cache_edge_b) to be 706
+    set adv_cache_edge_a to adv_edge_unique(256, 222)
+    set adv_cache_edge_b to adv_edge_unique(1255, 222)
+    expect (length(adv_cache_edge_a) + length(adv_cache_edge_b)) * (length(adv_cache_edge_b) + 2) to be 99456
+    expect D.damerau_levenshtein(adv_cache_edge_a, adv_cache_edge_b) to be 222
 end
 
 test "malformed UTF-8 and direct decoder boundaries"
@@ -435,6 +436,21 @@ test "low-level helpers validate inputs and enforce internal caps"
         D._dl_decode_bytes(advh_huge_bytes)
     end, "UTF-8 input must be at most 16384 bytes")
 
+    // A 4096-codepoint ASCII payload is at the decoded-code-point cap; one
+    // more code point must fail even though its byte count is far below 16384.
+    set advh_ascii_bytes to []
+    set advh_ascii_index to 0
+    while advh_ascii_index < 4096
+        append("advh_ascii_bytes", 65)
+        set advh_ascii_index to advh_ascii_index + 1
+    end
+    expect length(D._dl_decode_bytes(advh_ascii_bytes)) to be 4096
+    append("advh_ascii_bytes", 65)
+    expect length(advh_ascii_bytes) to be 4097
+    advh_expect_error(to ()
+        D._dl_decode_bytes(advh_ascii_bytes)
+    end, "UTF-8 input must decode to at most 4096 codepoints")
+
     set advh_long_text to advh_rep("a", 4097)
     advh_expect_error(to ()
         D._dl_codepoints(advh_long_text)
@@ -475,7 +491,7 @@ test "low-level helpers validate inputs and enforce internal caps"
     end, "requires more than 1000000 comparison cells")
     advh_expect_error(to ()
         D._dl_dense_codes(advh_thousand_a, advh_thousand_b)
-    end, "damerau_levenshtein input requires more than 1000000 comparison cells")
+    end, "damerau_levenshtein input requires more than 100000 comparison cells")
     advh_expect_error(to ()
         D._dl_dense_codes([55296], [97])
     end, "contains a surrogate code point")
@@ -564,11 +580,37 @@ test "all exported functions enforce length caps before fast paths"
     end, "levenshtein_within input must be at most 4096 codepoints")
 end
 
-test "exported APIs reject malformed Unicode inputs and accept valid U+FFFD"
+test "exported APIs reject non-text malformed values and host text cannot be malformed"
     import data_levenshtein to D
 
-    // Every exported entry point validates text before any fast path, so a
-    // malformed byte buffer cannot slip through as text.
+    // Host invariant: a Redblue text value is always valid Unicode scalar
+    // text. There is no public constructor for malformed UTF-8 or a lone
+    // surrogate: bytes.text validates eagerly and rejects every such byte
+    // sequence, so malformed bytes cannot become a text argument that reaches
+    // the package's UTF-8 decoder through a public API.
+    set advm_unconstructible_bytes to [
+        [237, 160, 128],
+        [237, 191, 191],
+        [195],
+        [226, 130],
+        [244, 144, 128, 128],
+        [128],
+        [255]
+    ]
+    set advm_unconstructible_count to 0
+    set advm_unconstructible_index to 0
+    while advm_unconstructible_index < length(advm_unconstructible_bytes)
+        try
+            set advm_unconstructible_text to bytes.text(advm_unconstructible_bytes[advm_unconstructible_index])
+        catch error of Runtime
+            set advm_unconstructible_count to advm_unconstructible_count + 1
+        end
+        set advm_unconstructible_index to advm_unconstructible_index + 1
+    end
+    expect advm_unconstructible_count to be length(advm_unconstructible_bytes)
+
+    // Every exported entry point validates text before any fast path, so those
+    // malformed byte lists and byte arrays are rejected as non-text values.
     set advm_malformed_values to [[237, 160, 128], [195], [244, 144, 128, 128], bytes.from_text("ok")]
     set advm_value_index to 0
     while advm_value_index < length(advm_malformed_values)

@@ -97,8 +97,17 @@ test "identical inputs above the length cap are rejected by the absolute hard ca
     set dlh_ident_edge to dlh_ident_rep("a", 4096)
     expect D.hamming(dlh_ident_edge, dlh_ident_edge) to be 0
     expect D.levenshtein_within(dlh_ident_edge, dlh_ident_edge, 0) to be yes
+    // Identical inputs inside the absolute length cap take the identity fast
+    // path before comparison-cell, retained-matrix, or cache work guards.
+    expect D.levenshtein(dlh_ident_edge, dlh_ident_edge) to be 0
+    expect D.damerau_levenshtein(dlh_ident_edge, dlh_ident_edge) to be 0
+    expect D.levenshtein_normalized(dlh_ident_edge, dlh_ident_edge) to be 0
+    set dlh_ident_999 to dlh_ident_rep("a", 999)
+    expect length(dlh_ident_999) to be 999
+    expect D.damerau_levenshtein(dlh_ident_999, dlh_ident_999) to be 0
+    expect D.levenshtein(dlh_ident_999, dlh_ident_999) to be 0
+    expect D.levenshtein_normalized(dlh_ident_999, dlh_ident_999) to be 0
 
-    // Identical inputs inside the length cap still obey the work caps too.
     set dlh_ident_mid to dlh_ident_rep("a", 800)
     expect D.levenshtein(dlh_ident_mid, dlh_ident_mid) to be 0
     expect D.damerau_levenshtein(dlh_ident_mid, dlh_ident_mid) to be 0
@@ -176,12 +185,14 @@ test "levenshtein and damerau reject pairs above the comparison-cell cap"
     end, "requires more than 1000000 comparison cells")
     dlh_cell_expect_error(to ()
         D.damerau_levenshtein(dlh_cell_a, dlh_cell_b)
-    end, "requires more than 1000000 comparison cells")
+    end, "requires more than 100000 comparison cells")
     dlh_cell_expect_error(to ()
         D.levenshtein_normalized(dlh_cell_a, dlh_cell_b)
     end, "requires more than 1000000 comparison cells")
 
-    // 1000 * 999 comparison cells stay just inside the cap.
+    // 1000 * 999 comparison cells stay just inside the Levenshtein cap.
+    // (The shared prefix trims to a one-cell edit; the stress suite covers
+    // non-trimmable full-matrix work near the cap.)
     set dlh_cell_edge_a to dlh_cell_rep("a", 1000)
     set dlh_cell_edge_b to text.slice(dlh_cell_edge_a, 0, 998) + "b"
     expect length(dlh_cell_edge_a) * length(dlh_cell_edge_b) to be 999000
@@ -226,34 +237,37 @@ test "damerau rejects over-cap retained matrices and union caches catchably"
         expect text.contains(dlh_matrix_message, needle) to be yes
     end
 
-    // 999x999 passes the comparison-cell guard (998001) but retains
-    // 1001 * 1001 = 1002001 matrix cells, above the 1000000-cell cap.
-    set dlh_matrix_a to dlh_matrix_rep("a", 999)
-    set dlh_matrix_b to text.slice(dlh_matrix_a, 0, 998) + "b"
-    expect length(dlh_matrix_a) * length(dlh_matrix_b) to be 998001
+    // 315x315 passes the comparison-cell guard (99225 <= 100000) but retains
+    // 317 * 317 = 100489 matrix cells, above the 100000-cell cap.
+    set dlh_matrix_a to dlh_matrix_rep("a", 315)
+    set dlh_matrix_b to text.slice(dlh_matrix_rep("a", 316), 0, 314) + "b"
+    expect length(dlh_matrix_a) to be 315
+    expect length(dlh_matrix_b) to be 315
+    expect length(dlh_matrix_a) * length(dlh_matrix_b) to be 99225
     dlh_matrix_expect_error(to ()
         D.damerau_levenshtein(dlh_matrix_a, dlh_matrix_b)
-    end, "needs more than 1000000 retained matrix cells")
+    end, "needs more than 100000 retained matrix cells")
     dlh_matrix_expect_error(to ()
         D.damerau_levenshtein(dlh_matrix_b, dlh_matrix_a)
-    end, "needs more than 1000000 retained matrix cells")
+    end, "needs more than 100000 retained matrix cells")
 
-    // 4096x244 also passes the comparison-cell guard (999424) but retains
-    // 246 * 4098 = 1008108 matrix cells.
+    // 4096x23 also passes the comparison-cell guard (94208 <= 100000) but
+    // retains 25 * 4098 = 102450 matrix cells.
     set dlh_matrix_long to dlh_matrix_rep("a", 4096)
-    set dlh_matrix_short to dlh_matrix_rep("b", 244)
-    expect length(dlh_matrix_long) * length(dlh_matrix_short) to be 999424
+    set dlh_matrix_short to dlh_matrix_rep("b", 23)
+    expect length(dlh_matrix_long) * length(dlh_matrix_short) to be 94208
     dlh_matrix_expect_error(to ()
         D.damerau_levenshtein(dlh_matrix_long, dlh_matrix_short)
-    end, "needs more than 1000000 retained matrix cells")
+    end, "needs more than 100000 retained matrix cells")
     dlh_matrix_expect_error(to ()
         D.damerau_levenshtein(dlh_matrix_short, dlh_matrix_long)
-    end, "needs more than 1000000 retained matrix cells")
+    end, "needs more than 100000 retained matrix cells")
 
-    // 998x998 retains exactly 1000 * 1000 = 1000000 cells, so it succeeds.
-    set dlh_matrix_edge_a to dlh_matrix_rep("a", 998)
-    set dlh_matrix_edge_b to text.slice(dlh_matrix_edge_a, 0, 997) + "b"
-    expect (length(dlh_matrix_edge_a) + 2) * (length(dlh_matrix_edge_b) + 2) to be 1000000
+    // 314x314 retains 316 * 316 = 99856 cells, so it succeeds. The shared
+    // prefix trims to one cell; the stress suite covers non-trimmable work.
+    set dlh_matrix_edge_a to dlh_matrix_rep("a", 314)
+    set dlh_matrix_edge_b to text.slice(dlh_matrix_rep("a", 315), 0, 313) + "b"
+    expect (length(dlh_matrix_edge_a) + 2) * (length(dlh_matrix_edge_b) + 2) to be 99856
     expect D.damerau_levenshtein(dlh_matrix_edge_a, dlh_matrix_edge_b) to be 1
 end
 
@@ -288,20 +302,20 @@ test "damerau rejects over-cap union caches with just-inside success"
 
     // A large union alphabet is rejected by the rolling-cache guard even when
     // the retained matrix stays under its own cap.
-    set dlh_cache_a to dlh_cache_unique(256, 707)
-    set dlh_cache_b to dlh_cache_unique(1255, 707)
-    expect length(dlh_cache_a) to be 707
-    expect length(dlh_cache_b) to be 707
-    expect (length(dlh_cache_a) + length(dlh_cache_b)) * (length(dlh_cache_b) + 2) to be 1002526
+    set dlh_cache_a to dlh_cache_unique(256, 223)
+    set dlh_cache_b to dlh_cache_unique(1255, 223)
+    expect length(dlh_cache_a) to be 223
+    expect length(dlh_cache_b) to be 223
+    expect (length(dlh_cache_a) + length(dlh_cache_b)) * (length(dlh_cache_b) + 2) to be 100350
     dlh_cache_expect_error(to ()
         D.damerau_levenshtein(dlh_cache_a, dlh_cache_b)
-    end, "needs more than 1000000 cached comparison cells")
+    end, "needs more than 100000 cached comparison cells")
 
-    // 706 disjoint code points per side stay just inside the cache cap.
-    set dlh_cache_edge_a to dlh_cache_unique(256, 706)
-    set dlh_cache_edge_b to dlh_cache_unique(1255, 706)
-    expect (length(dlh_cache_edge_a) + length(dlh_cache_edge_b)) * (length(dlh_cache_edge_b) + 2) to be 999696
-    expect D.damerau_levenshtein(dlh_cache_edge_a, dlh_cache_edge_b) to be 706
+    // 222 disjoint code points per side stay just inside the cache cap.
+    set dlh_cache_edge_a to dlh_cache_unique(256, 222)
+    set dlh_cache_edge_b to dlh_cache_unique(1255, 222)
+    expect (length(dlh_cache_edge_a) + length(dlh_cache_edge_b)) * (length(dlh_cache_edge_b) + 2) to be 99456
+    expect D.damerau_levenshtein(dlh_cache_edge_a, dlh_cache_edge_b) to be 222
 end
 
 test "levenshtein_within rejects over-length and over-wide bands catchably"

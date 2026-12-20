@@ -1,8 +1,11 @@
 module data_levenshtein
     constant DL_MAX_TEXT_LENGTH to 4096
     constant DL_MAX_LEVENSHTEIN_CELLS to 1000000
-    constant DL_MAX_DAMERAU_CELLS to 1000000
-    constant DL_MAX_DAMERAU_CACHE_CELLS to 1000000
+    // Damerau retains the full DP matrix and a per-row union cache, so its
+    // true worst-case work is much heavier per cell than two-row Levenshtein.
+    // These caps stay comfortably inside the interpreter's fixed step budget.
+    constant DL_MAX_DAMERAU_CELLS to 100000
+    constant DL_MAX_DAMERAU_CACHE_CELLS to 100000
     constant DL_MAX_WITHIN_CELLS to 1000000
 
     to _dl_fail(reason)
@@ -110,6 +113,9 @@ module data_levenshtein
             else
                 _dl_fail("input contains an invalid UTF-8 leading byte")
             end
+        end
+        if length(dl_cp_result) > DL_MAX_TEXT_LENGTH then
+            _dl_fail("UTF-8 input must decode to at most " + to_text(DL_MAX_TEXT_LENGTH) + " codepoints")
         end
         give back dl_cp_result
     end
@@ -411,8 +417,9 @@ module data_levenshtein
     to levenshtein(first, second)
         set lev_a to _dl_text(first, "first")
         set lev_b to _dl_text(second, "second")
-        // Enforce the length and comparison-cell caps before decoding UTF-8.
-        _dl_guard_levenshtein_work(lev_a, lev_b, "levenshtein")
+        // Enforce the absolute length cap before decoding UTF-8, then decode
+        // before the identity fast path so malformed text is never accepted.
+        _dl_guard_length(lev_a, lev_b, "levenshtein")
         set lev_cp_a to _dl_codepoints(lev_a)
         set lev_cp_b to _dl_codepoints(lev_b)
         if lev_a is lev_b then
@@ -424,10 +431,23 @@ module data_levenshtein
     to damerau_levenshtein(first, second)
         set dam_a to _dl_text(first, "first")
         set dam_b to _dl_text(second, "second")
-        // Enforce the length and comparison-cell caps before decoding UTF-8.
-        _dl_guard_damerau_work(dam_a, dam_b, "damerau_levenshtein")
-        set dam_la to length(dam_a)
-        set dam_lb to length(dam_b)
+        // Enforce the absolute length cap before decoding UTF-8, then decode
+        // before the identity fast path so malformed text is never accepted.
+        _dl_guard_length(dam_a, dam_b, "damerau_levenshtein")
+        set dam_cp_a to _dl_codepoints(dam_a)
+        set dam_cp_b to _dl_codepoints(dam_b)
+        if dam_a is dam_b then
+            give back 0
+        end
+        _dl_guard_damerau_work(dam_cp_a, dam_cp_b, "damerau_levenshtein")
+        set dam_la to length(dam_cp_a)
+        set dam_lb to length(dam_cp_b)
+        if dam_la is 0 then
+            give back dam_lb
+        end
+        if dam_lb is 0 then
+            give back dam_la
+        end
         set dam_short_len to dam_la
         set dam_long_len to dam_lb
         if dam_short_len > dam_long_len then
@@ -438,17 +458,6 @@ module data_levenshtein
         // including the two seeded rows, so guard the actual matrix cells.
         if (dam_short_len + 2) * (dam_long_len + 2) > DL_MAX_DAMERAU_CELLS then
             _dl_fail("damerau_levenshtein input needs more than " + to_text(DL_MAX_DAMERAU_CELLS) + " retained matrix cells")
-        end
-        set dam_cp_a to _dl_codepoints(dam_a)
-        set dam_cp_b to _dl_codepoints(dam_b)
-        if dam_a is dam_b then
-            give back 0
-        end
-        if dam_la is 0 then
-            give back dam_lb
-        end
-        if dam_lb is 0 then
-            give back dam_la
         end
         if dam_la > dam_lb then
             set dam_swap to dam_cp_a
@@ -604,8 +613,9 @@ module data_levenshtein
     to levenshtein_normalized(first, second)
         set nrm_a to _dl_text(first, "first")
         set nrm_b to _dl_text(second, "second")
-        // Enforce the length and comparison-cell caps before decoding UTF-8.
-        _dl_guard_levenshtein_work(nrm_a, nrm_b, "levenshtein_normalized")
+        // Enforce the absolute length cap before decoding UTF-8, then decode
+        // before the identity fast path so malformed text is never accepted.
+        _dl_guard_length(nrm_a, nrm_b, "levenshtein_normalized")
         set nrm_cp_a to _dl_codepoints(nrm_a)
         set nrm_cp_b to _dl_codepoints(nrm_b)
         if nrm_a is nrm_b then

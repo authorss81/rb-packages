@@ -99,31 +99,45 @@ The following conditions raise a catchable Redblue runtime error:
 
 - a non-text argument to any public function
 - malformed UTF-8 inside an input text, rejected by the code-point decoder
-  before any identity, empty-side, negative-limit, or length fast path
-- `hamming` with unequal lengths, or with non-identical text longer than 4096
-  code points
+  after the absolute 4096-code-point length cap and before any identity,
+  empty-side, negative-limit, or work-cap fast path (the host text type cannot
+  represent malformed UTF-8 or lone surrogates; `bytes.text` validates eagerly,
+  and internal decoder entry points enforce the same checks directly)
+- `hamming` with unequal lengths, or with either input longer than 4096 code
+  points
 - a non-numeric or non-finite `limit` (such as `NaN` or either infinity) passed
   to `levenshtein_within`; finite fractional limits are floored
-- a non-identical input longer than 4096 code points passed to
-  `levenshtein`, `damerau_levenshtein`, `levenshtein_normalized`, or
-  `levenshtein_within` (including when the `levenshtein_within` limit is
+- an input longer than 4096 code points passed to `levenshtein`,
+  `damerau_levenshtein`, `levenshtein_normalized`, or `levenshtein_within`
+  (including identical inputs, and when the `levenshtein_within` limit is
   negative)
 - a `levenshtein` or `levenshtein_normalized` pair whose code-point product
   exceeds 1000000 comparison cells
-- a `damerau_levenshtein` pair whose code-point product exceeds 1000000
+- a `damerau_levenshtein` pair whose code-point product exceeds 100000
   comparison cells, whose retained row matrix
-  `(shorter + 2) * (longer + 2)` exceeds 1000000 cells, or whose union
+  `(shorter + 2) * (longer + 2)` exceeds 100000 cells, or whose union
   alphabet cache estimate `distinct(first ∪ second) * (shorter + 2)` exceeds
-  1000000 cells
+  100000 cells. These lower Damerau caps keep the retained matrix and
+  per-row union cache inside the interpreter's fixed step and memory budget.
 - a `levenshtein_within` band whose estimated comparison-cell count exceeds
   1000000
 
-All length and comparison-cell caps are enforced before UTF-8 decoding, with
-no identity exemption: identical inputs above 4096 code points are rejected by
-every function, including `levenshtein_within` regardless of the limit.
-`levenshtein_within` still returns `no` for a negative limit on inputs within
+All absolute length caps are enforced before UTF-8 decoding. Inputs are then
+decoded before any identity, empty-side, negative-limit, or work-cap fast path,
+so malformed UTF-8 is always rejected first. Identical inputs within the 4096
+code-point cap still take the identity fast path before comparison-cell,
+retained-matrix, or cache work guards; identical inputs above the cap are
+rejected by every function, including `levenshtein_within` regardless of the
+limit. `levenshtein_within` returns `no` for a negative limit on inputs within
 the cap, and its length-difference and `limit >= max(length)` shortcuts are
 evaluated only after the 4096-code-point guard.
+
+Redblue `text` values are always valid Unicode scalar text. Malformed UTF-8
+byte sequences and lone surrogates cannot be constructed as text because
+`bytes.text` validates eagerly, and the public API rejects raw byte lists as
+non-text values. The package decoder still validates every sequence directly
+so malformed bytes passed to internal helpers or a future host boundary are
+rejected rather than silently replaced.
 
 ```redblue
 set caught to no

@@ -369,12 +369,12 @@ test "repeat character worst cases remain correct within the limits"
     import data_levenshtein to D
     set worst_a to ""
     set worst_i to 0
-    while worst_i < 400
+    while worst_i < 314
         set worst_a to worst_a + "a"
         set worst_i to worst_i + 1
     end
-    set worst_b to text.slice(worst_a, 0, 399) + "b"
-    expect length(worst_a) to be 400
+    set worst_b to text.slice(worst_a, 0, 313) + "b"
+    expect length(worst_a) to be 314
     expect D.levenshtein(worst_a, worst_b) to be 1
     expect D.damerau_levenshtein(worst_a, worst_b) to be 1
     expect D.levenshtein(worst_a, worst_a) to be 0
@@ -387,12 +387,12 @@ test "damerau_levenshtein handles long repeated input with rolling rows"
     import data_levenshtein to D
     set dam_long_a to ""
     set dam_long_i to 0
-    while dam_long_i < 998
+    while dam_long_i < 314
         set dam_long_a to dam_long_a + "a"
         set dam_long_i to dam_long_i + 1
     end
-    set dam_long_b to text.slice(dam_long_a, 0, 997) + "b"
-    expect length(dam_long_a) to be 998
+    set dam_long_b to text.slice(dam_long_a, 0, 313) + "b"
+    expect length(dam_long_a) to be 314
     expect D.damerau_levenshtein(dam_long_a, dam_long_b) to be 1
     expect D.damerau_levenshtein(dam_long_a, dam_long_a) to be 0
 end
