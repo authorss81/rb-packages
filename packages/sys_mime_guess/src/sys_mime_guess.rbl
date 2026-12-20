@@ -9,9 +9,17 @@
 // filesystem paths fail closed on "?", "#", edge ASCII spaces, "://" and
 // drive-relative segments, while mime_by_url accepts only absolute http/https
 // URLs, strips query/fragment text and percent-decodes URL paths before
-// canonicalization. Filesystem paths are never percent-decoded. Paths are
-// canonicalized ("." dropped, ".." pops the previous segment, escape fails
-// closed), Unicode slash lookalikes are rejected, and all inputs are bounded.
+// canonicalization. Filesystem paths fail closed on "?", "#", ";", "%",
+// "://", protocol-relative/UNC prefixes, Windows reserved device names
+// (CON, NUL, COM1...), 8.3 short-name aliases ("PROGRA~1") and drive-relative
+// segments. Absolute paths with a single leading separator are accepted and
+// canonicalized without root confinement; use mime_by_relative_path for
+// root-confined lookups that reject absolute, UNC and drive-rooted paths.
+// Filesystem paths are never percent-decoded. Paths are canonicalized ("."
+// dropped, ".." pops the previous segment, escape fails closed), Unicode dot,
+// slash and colon lookalikes plus fullwidth delimiters are rejected, ASCII
+// punctuation/space parser differentials cannot hide active components, and
+// all inputs are bounded.
 //
 // Precedence rules:
 //   1. For paths, the longest registered compound suffix wins, so
@@ -573,7 +581,7 @@ module sys_mime_guess
     set _SMG_DERIVED to nothing
 
     export guess_mime, guess_mime_info, guess_mime_url, guess_mime_url_info, from_extension, from_extension_info
-    export mime_by_path, mime_by_path_info, mime_by_url, mime_by_url_info, extension_of, is_known_extension
+    export mime_by_path, mime_by_path_info, mime_by_relative_path, mime_by_relative_path_info, mime_by_url, mime_by_url_info, extension_of, is_known_extension
     export registry_size, registry_snapshot, registry_buckets_snapshot, version
     export mime_classification, is_active_mime, is_active_extension, extension_classification
     export unknown_mime, mime_unknown, max_extension_length, max_extension_input, max_basename_length, max_path_input, max_url_input
@@ -624,9 +632,41 @@ module sys_mime_guess
             give back yes
         end
         // Unicode dot lookalikes that a normalizer or path parser may fold
-        // to ASCII ".": U+2024 ONE DOT LEADER, U+2026 HORIZONTAL ELLIPSIS,
+        // to ASCII ".": U+2024 ONE DOT LEADER, U+2025 TWO DOT LEADER,
+        // U+2026 HORIZONTAL ELLIPSIS, U+22EF MIDLINE HORIZONTAL ELLIPSIS,
+        // U+FE19 VERTICAL ELLIPSIS, U+FE30 VERTICAL TWO DOT LEADER,
         // U+FE52 SMALL FULL STOP and U+FF0E FULLWIDTH FULL STOP.
-        if cp is 8228 or cp is 8230 or cp is 65106 or cp is 65294 then
+        if cp is 8228 or cp is 8229 or cp is 8230 or cp is 8943 or cp is 65049 or cp is 65072 or cp is 65106 or cp is 65294 then
+            give back yes
+        end
+        // Unicode colon lookalikes that NFKC or a parser may fold to ASCII
+        // ":": U+2236 RATIO, U+A789 MODIFIER LETTER COLON,
+        // U+FF1A FULLWIDTH COLON, U+FE13 VERTICAL COLON, U+FE55 SMALL COLON
+        // and U+2A74 DOUBLE COLON EQUAL.
+        if cp is 8758 or cp is 42889 or cp is 65306 or cp is 65043 or cp is 65109 or cp is 10868 then
+            give back yes
+        end
+        // Fullwidth/small ASCII delimiter confusables that NFKC folds to
+        // path/parser delimiters "?", "#", ";", "%" and "!".
+        // Includes U+037E GREEK QUESTION MARK, vertical presentation forms
+        // U+FE13-U+FE16, small forms U+FE54-U+FE57/U+FE5F/U+FE6A and
+        // fullwidth forms U+FF01/U+FF03/U+FF05/U+FF1B/U+FF1F.
+        if cp is 894 or cp is 65283 or cp is 65285 or cp is 65281 then
+            give back yes
+        end
+        if cp is 8252 or cp is 8263 or cp is 8264 or cp is 8265 then
+            give back yes
+        end
+        if cp is 65307 or cp is 65311 or cp is 65323 or cp is 65105 then
+            give back yes
+        end
+        if cp is 65044 or cp is 65045 or cp is 65046 then
+            give back yes
+        end
+        if cp is 65108 or cp is 65110 or cp is 65111 then
+            give back yes
+        end
+        if cp is 65119 or cp is 65130 then
             give back yes
         end
         // U+0600-U+0605 Arabic number signs, U+06DD, U+070F, U+0890-U+0891,
@@ -852,6 +892,176 @@ module sys_mime_guess
     // This prevents non-ASCII code points whose lowercase form happens to be
     // an ASCII letter (for example U+212A KELVIN SIGN -> "k") from being
     // treated as an extension token.
+    // Reports whether any UTF-8 byte is non-ASCII. Used by the active
+    // component guard to fail closed on Unicode dot components whose
+    // case-fold or NFKC mapping could alias a registered active extension.
+    to _smg_has_non_ascii(value)
+        set smg_na_bytes to nothing
+        try
+            set smg_na_bytes to bytes.from_text(value)
+        catch smg_na_problem
+            give back yes
+        end
+        for each smg_na_byte in smg_na_bytes
+            if smg_na_byte >= 128 then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    // Returns yes when a code point has an NFKC compatibility mapping (or
+    // full case fold) to ASCII. These are the only non-ASCII characters that
+    // can alias an ASCII token or delimiter, so they fail closed in the
+    // active-component guard while ordinary printable non-ASCII letters
+    // such as "café" remain passive filename stems.
+    to _smg_is_ascii_fold_codepoint(cp)
+        // Latin ligatures, long s, Kelvin sign, sharp s, superscript digits
+        // and compatibility letters.
+        if cp is 170 or cp is 178 or cp is 179 or cp is 185 or cp is 186 then
+            give back yes
+        end
+        if cp is 223 or cp is 306 or cp is 307 or cp is 329 or cp is 383 or cp is 7838 then
+            give back yes
+        end
+        if cp >= 455 and cp <= 460 then
+            give back yes
+        end
+        if cp >= 497 and cp <= 499 then
+            give back yes
+        end
+        if cp is 894 then
+            give back yes
+        end
+        // Spacing modifier letters and phonetic extensions.
+        if cp >= 688 and cp <= 740 then
+            give back yes
+        end
+        if cp >= 7468 and cp <= 7611 then
+            give back yes
+        end
+        // General punctuation and letterlike NFKC confusables.
+        if cp is 8175 or (cp >= 8192 and cp <= 8202) then
+            give back yes
+        end
+        if cp >= 8228 and cp <= 8230 then
+            give back yes
+        end
+        if cp is 8239 or cp is 8252 or (cp >= 8263 and cp <= 8265) or cp is 8287 then
+            give back yes
+        end
+        if cp is 8360 then
+            give back yes
+        end
+        // Superscripts, subscripts, letterlike symbols and Roman numerals.
+        if cp >= 8304 and cp <= 8351 then
+            give back yes
+        end
+        if cp >= 8448 and cp <= 8527 then
+            give back yes
+        end
+        if cp >= 8544 and cp <= 8584 then
+            give back yes
+        end
+        // Enclosed alphanumerics, squared units and CJK compatibility.
+        if cp >= 9312 and cp <= 9471 then
+            give back yes
+        end
+        if cp >= 10868 and cp <= 10870 then
+            give back yes
+        end
+        if cp >= 11388 and cp <= 11389 then
+            give back yes
+        end
+        if cp >= 12880 and cp <= 13311 then
+            give back yes
+        end
+        if cp >= 42994 and cp <= 42996 then
+            give back yes
+        end
+        // Latin ligatures and presentation forms of ASCII punctuation.
+        if cp >= 64256 and cp <= 64262 then
+            give back yes
+        end
+        if cp is 64297 then
+            give back yes
+        end
+        if cp >= 65040 and cp <= 65131 then
+            give back yes
+        end
+        // Fullwidth ASCII forms.
+        if cp >= 65281 and cp <= 65374 then
+            give back yes
+        end
+        if cp is 67493 then
+            give back yes
+        end
+        // Outlined/mathematical alphanumerics and enclosed letter blocks.
+        if cp >= 117974 and cp <= 118009 then
+            give back yes
+        end
+        if cp >= 119808 and cp <= 120831 then
+            give back yes
+        end
+        if cp >= 127232 and cp <= 127487 then
+            give back yes
+        end
+        if cp >= 130032 and cp <= 130041 then
+            give back yes
+        end
+        give back no
+    end
+
+    // Reports whether a component contains any non-ASCII code point that
+    // NFKC or full case folding can rewrite into ASCII.
+    to _smg_has_ascii_fold_confusable(value)
+        if not _smg_has_non_ascii(value) then
+            give back no
+        end
+        set smg_fc_bytes to nothing
+        try
+            set smg_fc_bytes to bytes.from_text(value)
+        catch smg_fc_problem
+            give back yes
+        end
+        set smg_fc_size to length(smg_fc_bytes)
+        set smg_fc_i to 0
+        while smg_fc_i < smg_fc_size
+            set smg_fc_b0 to smg_fc_bytes[smg_fc_i]
+            if smg_fc_b0 < 128 then
+                set smg_fc_i to smg_fc_i + 1
+            else if smg_fc_b0 >= 194 and smg_fc_b0 <= 223 then
+                if smg_fc_i + 1 >= smg_fc_size then
+                    give back yes
+                end
+                set smg_fc_cp to (smg_fc_b0 - 192) * 64 + (smg_fc_bytes[smg_fc_i + 1] - 128)
+                if _smg_is_ascii_fold_codepoint(smg_fc_cp) then
+                    give back yes
+                end
+                set smg_fc_i to smg_fc_i + 2
+            else if smg_fc_b0 >= 224 and smg_fc_b0 <= 239 then
+                if smg_fc_i + 2 >= smg_fc_size then
+                    give back yes
+                end
+                set smg_fc_cp to (smg_fc_b0 - 224) * 4096 + (smg_fc_bytes[smg_fc_i + 1] - 128) * 64 + (smg_fc_bytes[smg_fc_i + 2] - 128)
+                if _smg_is_ascii_fold_codepoint(smg_fc_cp) then
+                    give back yes
+                end
+                set smg_fc_i to smg_fc_i + 3
+            else
+                if smg_fc_i + 3 >= smg_fc_size then
+                    give back yes
+                end
+                set smg_fc_cp to (smg_fc_b0 - 240) * 262144 + (smg_fc_bytes[smg_fc_i + 1] - 128) * 4096 + (smg_fc_bytes[smg_fc_i + 2] - 128) * 64 + (smg_fc_bytes[smg_fc_i + 3] - 128)
+                if _smg_is_ascii_fold_codepoint(smg_fc_cp) then
+                    give back yes
+                end
+                set smg_fc_i to smg_fc_i + 4
+            end
+        end
+        give back no
+    end
+
     to _smg_is_ascii_dotted_token(value)
         if value is "" then
             give back no
@@ -934,6 +1144,66 @@ module sys_mime_guess
         give back no
     end
 
+    // Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
+    // alias devices regardless of extension or trailing dot/space, so any
+    // segment whose stem (text before the first dot) matches one fails closed.
+    to _smg_is_reserved_device_segment(seg)
+        if seg is "" then
+            give back no
+        end
+        set smg_rd_dot to text.index_of(seg, ".")
+        set smg_rd_stem to seg
+        if smg_rd_dot is not nothing then
+            set smg_rd_stem to text.slice(seg, 0, smg_rd_dot)
+        end
+        set smg_rd_low to lowercase(smg_rd_stem)
+        if smg_rd_low is "con" or smg_rd_low is "prn" or smg_rd_low is "aux" or smg_rd_low is "nul" or smg_rd_low is "clock$" then
+            give back yes
+        end
+        if smg_rd_low is "conin$" or smg_rd_low is "conout$" then
+            give back yes
+        end
+        if starts_with(smg_rd_low, "com") or starts_with(smg_rd_low, "lpt") then
+            set smg_rd_last to text.slice(smg_rd_low, 3, length(smg_rd_low) - 3)
+            set smg_rd_bytes to nothing
+            try
+                set smg_rd_bytes to bytes.from_text(smg_rd_last)
+            catch smg_rd_problem
+                give back no
+            end
+            if length(smg_rd_bytes) is 1 and smg_rd_bytes[0] >= 49 and smg_rd_bytes[0] <= 57 then
+                give back yes
+            end
+            // Windows also reserves COM/LPT device aliases with superscript
+            // digits U+00B9 (1), U+00B2 (2) and U+00B3 (3).
+            if length(smg_rd_bytes) is 2 and smg_rd_bytes[0] is 194 then
+                if smg_rd_bytes[1] is 185 or smg_rd_bytes[1] is 178 or smg_rd_bytes[1] is 179 then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
+    // Rejects 8.3 short-name aliases such as "PROGRA~1" by failing closed on
+    // any "~" immediately followed by an ASCII digit.
+    to _smg_is_shortname_alias_segment(seg)
+        set smg_sn_bytes to nothing
+        try
+            set smg_sn_bytes to bytes.from_text(seg)
+        catch smg_sn_problem
+            give back yes
+        end
+        set smg_sn_i to 0
+        while smg_sn_i < length(smg_sn_bytes) - 1
+            if smg_sn_bytes[smg_sn_i] is 126 and smg_sn_bytes[smg_sn_i + 1] >= 48 and smg_sn_bytes[smg_sn_i + 1] <= 57 then
+                give back yes
+            end
+            set smg_sn_i to smg_sn_i + 1
+        end
+        give back no
+    end
+
     // Canonicalizes a filesystem path by splitting on both "/" and "\\",
     // dropping harmless "." and empty segments and resolving ".." by popping
     // the previous normal segment. A ".." that would escape above the path
@@ -1003,6 +1273,12 @@ module sys_mime_guess
                         set smg_cp_stack to smg_cp_stack.prev
                     else
                         if _smg_is_drive_relative_segment(smg_cp_seg) then
+                            give back nothing
+                        end
+                        if _smg_is_reserved_device_segment(smg_cp_seg) then
+                            give back nothing
+                        end
+                        if _smg_is_shortname_alias_segment(smg_cp_seg) then
                             give back nothing
                         end
                         // A drive root is only valid as the first segment;
@@ -1162,6 +1438,94 @@ module sys_mime_guess
         give back nothing
     end
 
+    to _smg_is_active_token(token)
+        if token is "" then
+            give back no
+        end
+        if not _smg_is_ascii_token(token) then
+            give back no
+        end
+        set smg_iat_hit to _smg_lookup_lower(lowercase(token))
+        if smg_iat_hit is nothing then
+            give back no
+        end
+        set smg_iat_mime to lowercase(smg_iat_hit.mime)
+        set smg_iat_idx to _smg_derived_index()
+        if collections.get(smg_iat_idx.active_mimes, smg_iat_mime).value is yes then
+            give back yes
+        end
+        if ends_with(smg_iat_mime, "+xml") then
+            give back yes
+        end
+        give back no
+    end
+
+    // Returns yes when an ASCII/punctuation-bearing dot component hides an
+    // active extension through token or compact views (for example "php ",
+    // "php,", "ph p"). Clean alphanumeric components are not flagged here.
+    to _smg_part_hides_active(part)
+        if part is "" then
+            give back no
+        end
+        if _smg_is_ascii_token(part) then
+            give back no
+        end
+        // Non-ASCII stems are ordinary filename text; only ASCII
+        // punctuation/space separators drive this parser-differential check.
+        if _smg_has_non_ascii(part) then
+            give back no
+        end
+        set smg_pha_token to ""
+        set smg_pha_compact to ""
+        set smg_pha_had_sep to no
+        set smg_pha_i to 0
+        while smg_pha_i < length(part)
+            set smg_pha_ch to text.slice(part, smg_pha_i, 1)
+            if _smg_is_ascii_token(smg_pha_ch) then
+                set smg_pha_token to smg_pha_token + smg_pha_ch
+                set smg_pha_compact to smg_pha_compact + smg_pha_ch
+            else
+                set smg_pha_had_sep to yes
+                if smg_pha_token is not "" then
+                    if _smg_is_active_token(smg_pha_token) then
+                        give back yes
+                    end
+                    set smg_pha_token to ""
+                end
+            end
+            set smg_pha_i to smg_pha_i + 1
+        end
+        if smg_pha_token is not "" then
+            if _smg_is_active_token(smg_pha_token) then
+                give back yes
+            end
+        end
+        if smg_pha_had_sep and smg_pha_compact is not "" then
+            if _smg_is_active_token(smg_pha_compact) then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    // Rejects names whose non-final dot components hide an active extension
+    // behind ASCII punctuation or space, so "shell.php .jpg" and
+    // "shell.ph p.jpg" fail closed in path and extension lookups.
+    to _smg_has_differential_active(name)
+        set smg_hda_parts to text.split(name, ".")
+        if length(smg_hda_parts) < 2 then
+            give back no
+        end
+        set smg_hda_i to 0
+        while smg_hda_i < length(smg_hda_parts) - 1
+            if _smg_part_hides_active(smg_hda_parts[smg_hda_i]) then
+                give back yes
+            end
+            set smg_hda_i to smg_hda_i + 1
+        end
+        give back no
+    end
+
     // Tests only the dot positions that can start a suffix of at most
     // MAX_EXTENSION_LENGTH UTF-8 bytes, in ascending order so the longest
     // eligible suffix is tried first. Candidates are validated as ASCII
@@ -1211,7 +1575,13 @@ module sys_mime_guess
         if text.index_of(smg_pr_name, ":") is not nothing then
             give back nothing
         end
+        if _smg_is_reserved_device_segment(smg_pr_name) or _smg_is_shortname_alias_segment(smg_pr_name) then
+            give back nothing
+        end
         if text.index_of(smg_pr_name, "..") is not nothing then
+            give back nothing
+        end
+        if _smg_has_differential_active(smg_pr_name) then
             give back nothing
         end
         // Any leading dot is a hidden name. Compound dotfile forms such as
@@ -1263,6 +1633,12 @@ module sys_mime_guess
         if text.index_of(value, ";") is not nothing then
             give back nothing
         end
+        // Percent escapes are never decoded by extension lookup; fail closed
+        // on any "%" so parser differentials (for example "file%00.jpg")
+        // cannot resolve past a hidden or active component.
+        if text.index_of(value, "%") is not nothing then
+            give back nothing
+        end
         // A colon anywhere in a bare extension token is a drive designator or
         // an NTFS ADS separator; neither is a valid extension name.
         if text.index_of(value, ":") is not nothing then
@@ -1287,6 +1663,18 @@ module sys_mime_guess
             give back nothing
         end
         if text.index_of(smg_ec_v, "..") is not nothing then
+            give back nothing
+        end
+        // Percent escapes are never decoded by extension lookup; fail closed
+        // on any "%" so parser differentials (for example "file%00.jpg")
+        // cannot resolve past a hidden or active component.
+        if text.index_of(smg_ec_v, "%") is not nothing then
+            give back nothing
+        end
+        if _smg_is_reserved_device_segment(smg_ec_v) or _smg_is_shortname_alias_segment(smg_ec_v) then
+            give back nothing
+        end
+        if _smg_has_differential_active(smg_ec_v) then
             give back nothing
         end
         if _smg_is_ascii_dotted_token(smg_ec_v) then
@@ -1355,6 +1743,52 @@ module sys_mime_guess
         // Semicolon path parameters are a parser-differential delimiter
         // ("file.php;.jpg" vs "file.jpg;.php"), so paths fail closed on them.
         if text.index_of(value, ";") is not nothing then
+            give back nothing
+        end
+        // Protocol-relative and UNC/authority forms ("//host/file.html",
+        // "\\\\host\\share\\file.html") are URL/network paths, not local
+        // filesystem paths, and fail closed.
+        if starts_with(value, "//") or starts_with(value, "\\\\") then
+            give back nothing
+        end
+        // Any "%" in a filesystem path fails closed: paths are never
+        // percent-decoded, and a downstream URL decoder would otherwise turn
+        // "file.html%00.jpg" into a different filename ("file.html").
+        if text.index_of(value, "%") is not nothing then
+            give back nothing
+        end
+        give back _smg_canonical_path(value)
+    end
+
+    // Same preprocessing for an already percent-decoded URL path. A literal
+    // "%" produced by valid "%25" is allowed as ordinary filename text; any
+    // residual "%HH" escape was already rejected by _smg_percent_decode.
+    to _smg_prepare_url_decoded_path(value)
+        if type_of(value) is not "text" then
+            give back nothing
+        end
+        if _smg_over_byte_limit(value, MAX_PATH_INPUT) then
+            give back nothing
+        end
+        if not _smg_is_safe_text(value) then
+            give back nothing
+        end
+        if value is "" then
+            give back nothing
+        end
+        if starts_with(value, " ") or ends_with(value, " ") then
+            give back nothing
+        end
+        if text.index_of(value, "?") is not nothing or text.index_of(value, "#") is not nothing then
+            give back nothing
+        end
+        if text.index_of(value, "://") is not nothing then
+            give back nothing
+        end
+        if text.index_of(value, ";") is not nothing then
+            give back nothing
+        end
+        if starts_with(value, "//") or starts_with(value, "\\\\") then
             give back nothing
         end
         give back _smg_canonical_path(value)
@@ -1899,7 +2333,7 @@ module sys_mime_guess
         if text.index_of(smg_up_decoded, " ") is not nothing or text.index_of(smg_up_decoded, "\\") is not nothing or text.index_of(smg_up_decoded, "?") is not nothing or text.index_of(smg_up_decoded, "#") is not nothing then
             give back nothing
         end
-        give back _smg_prepare_path(smg_up_decoded)
+        give back _smg_prepare_url_decoded_path(smg_up_decoded)
     end
 
     to _smg_mime_for_path(value)
@@ -1908,6 +2342,33 @@ module sys_mime_guess
             give back nothing
         end
         give back _smg_path_row_clean(smg_mp_v)
+    end
+
+    // Opt-in root-confined path lookup: absolute paths (leading "/" or "\"),
+    // protocol-relative/UNC paths and Windows drive roots ("C:/...") fail
+    // closed. Only relative paths within the caller's chosen root resolve.
+    to _smg_mime_for_relative_path(value)
+        if type_of(value) is not "text" then
+            give back nothing
+        end
+        if _smg_over_byte_limit(value, MAX_PATH_INPUT) then
+            give back nothing
+        end
+        if starts_with(value, "/") or starts_with(value, "\\") then
+            give back nothing
+        end
+        set smg_mrp_canon to _smg_prepare_path(value)
+        if smg_mrp_canon is nothing then
+            give back nothing
+        end
+        set smg_mrp_parts to text.split(smg_mrp_canon, "/")
+        if length(smg_mrp_parts) < 1 then
+            give back nothing
+        end
+        if _smg_is_drive_root_segment(smg_mrp_parts[0]) then
+            give back nothing
+        end
+        give back _smg_path_row_clean(smg_mrp_canon)
     end
 
     to _smg_mime_for_url(value)
@@ -1931,6 +2392,11 @@ module sys_mime_guess
         // path mode with path/basename bounds.
         set smg_gm_has_sep to no
         if type_of(value) is "text" then
+            // Enforce the widest input bound before any separator scan so
+            // multi-megabyte attacker input is rejected without full scans.
+            if _smg_over_byte_limit(value, MAX_PATH_INPUT) then
+                give back nothing
+            end
             set smg_gm_has_sep to text.index_of(value, "/") is not nothing or text.index_of(value, "\\") is not nothing
         end
         set smg_gm_text to _smg_prepare_path(value)
@@ -2020,6 +2486,22 @@ module sys_mime_guess
         give back _smg_info_from_row(smg_mbi_hit)
     end
 
+    to mime_by_relative_path(value)
+        set smg_mrp_hit to _smg_mime_for_relative_path(value)
+        if smg_mrp_hit is nothing then
+            give back UNKNOWN_MIME
+        end
+        give back smg_mrp_hit.mime
+    end
+
+    to mime_by_relative_path_info(value)
+        set smg_mrpi_hit to _smg_mime_for_relative_path(value)
+        if smg_mrpi_hit is nothing then
+            give back _smg_info_unknown()
+        end
+        give back _smg_info_from_row(smg_mrpi_hit)
+    end
+
     to mime_by_url(value)
         set smg_mbu_hit to _smg_mime_for_url(value)
         if smg_mbu_hit is nothing then
@@ -2064,6 +2546,15 @@ module sys_mime_guess
             give back ""
         end
         if starts_with(smg_eo_name, ".") then
+            give back ""
+        end
+        // Defense in depth: enforce the same active-component, device-name
+        // and shortname-alias guards as _smg_path_row_clean before the
+        // fallback suffix split, so "shell.php .jpg" cannot report "jpg".
+        if _smg_is_reserved_device_segment(smg_eo_name) or _smg_is_shortname_alias_segment(smg_eo_name) then
+            give back ""
+        end
+        if _smg_has_differential_active(smg_eo_name) then
             give back ""
         end
         set smg_eo_dot to text.last_index_of(smg_eo_name, ".")
@@ -2193,7 +2684,10 @@ module sys_mime_guess
     // of every path segment, so multi-extension names such as
     // "shell.php.jpg", "payload.html.png" or "macro.docm.txt" and active
     // path-info segments such as "dir/file.php/x.png" are never reported
-    // passive.
+    // passive. Components containing ASCII punctuation or spaces are also
+    // split into alphanumeric tokens and compacted alphanumeric forms so a
+    // trim/strip parser differential ("shell.php .jpg", "ph p.jpg") cannot
+    // hide an active component; non-ASCII components fail closed.
     to _smg_has_active_component(value)
         set smg_hac_path to _smg_prepare_path(value)
         if smg_hac_path is nothing then
@@ -2220,9 +2714,45 @@ module sys_mime_guess
             for each smg_hac_part in smg_hac_parts
                 if smg_hac_part is not "" then
                     if _smg_is_ascii_token(smg_hac_part) then
-                        set smg_hac_hit to _smg_lookup_lower(lowercase(smg_hac_part))
-                        if smg_hac_hit is not nothing then
-                            if mime_classification(smg_hac_hit.mime) is "active" then
+                        if _smg_is_active_token(smg_hac_part) then
+                            give back yes
+                        end
+                    else
+                        if _smg_has_ascii_fold_confusable(smg_hac_part) then
+                            // Non-ASCII components whose NFKC or case-fold
+                            // form is ASCII fail closed: U+017F LONG S folds
+                            // to "s", U+212A KELVIN SIGN to "k", and
+                            // fullwidth/ligature forms fold to ASCII, so they
+                            // must never hide an active lookalike. Ordinary
+                            // printable non-ASCII stems such as "café" stay
+                            // passive.
+                            give back yes
+                        end
+                        set smg_hac_token to ""
+                        set smg_hac_compact to ""
+                        set smg_hac_ci to 0
+                        while smg_hac_ci < length(smg_hac_part)
+                            set smg_hac_ch to text.slice(smg_hac_part, smg_hac_ci, 1)
+                            if _smg_is_ascii_token(smg_hac_ch) then
+                                set smg_hac_token to smg_hac_token + smg_hac_ch
+                                set smg_hac_compact to smg_hac_compact + smg_hac_ch
+                            else
+                                if smg_hac_token is not "" then
+                                    if _smg_is_active_token(smg_hac_token) then
+                                        give back yes
+                                    end
+                                    set smg_hac_token to ""
+                                end
+                            end
+                            set smg_hac_ci to smg_hac_ci + 1
+                        end
+                        if smg_hac_token is not "" then
+                            if _smg_is_active_token(smg_hac_token) then
+                                give back yes
+                            end
+                        end
+                        if smg_hac_compact is not "" then
+                            if _smg_is_active_token(smg_hac_compact) then
                                 give back yes
                             end
                         end
@@ -2254,12 +2784,12 @@ module sys_mime_guess
         // Bare names use the direct-extension bound; path-shaped inputs use
         // the path bound, matching _smg_guess_row so oversized inputs cannot
         // bypass the bounds through the embedded-active fallback.
+        // Reject anything above the widest bound before any separator scan.
+        if _smg_over_byte_limit(value, MAX_PATH_INPUT) then
+            give back no
+        end
         set smg_cpi_has_sep to text.index_of(value, "/") is not nothing or text.index_of(value, "\\") is not nothing
-        if smg_cpi_has_sep then
-            if _smg_over_byte_limit(value, MAX_PATH_INPUT) then
-                give back no
-            end
-        else
+        if not smg_cpi_has_sep then
             if _smg_over_byte_limit(value, MAX_EXTENSION_INPUT) then
                 give back no
             end

@@ -73,6 +73,28 @@ Basenames longer than `MAX_BASENAME_LENGTH` (1024 UTF-8 bytes) are rejected
 without scanning candidate suffixes, and a total path longer than
 `MAX_PATH_INPUT` (4096 UTF-8 bytes) is rejected before any byte scan. Names
 containing an empty dot label (`file..html`) are malformed and unknown.
+Windows reserved device names (`CON.html`, `NUL.png`, `COM1.txt`, `LPT9.jpg`)
+and 8.3 short-name aliases (`PROGRA~1/file.html`) fail closed, as do
+protocol-relative/UNC paths (`//example.com/file.html`), any `%` in a
+filesystem path (`file.html%00.jpg`), Unicode dot/colon lookalikes (U+2025,
+U+FE19, U+2236, U+A789, U+FF1A, U+FE13, U+FE55) and fullwidth delimiter
+confusables. Absolute paths with a single leading `/` or `\` (for example
+`/etc/passwd.html`) are accepted and canonicalized without root confinement;
+use `mime_by_relative_path` / `mime_by_relative_path_info` for root-confined
+lookups that reject absolute, UNC and drive-rooted paths.
+
+### `mime_by_relative_path(value)` and `mime_by_relative_path_info(value)`
+
+Root-confined opt-in variants of `mime_by_path`: relative paths resolve as
+usual, while absolute paths (leading `/` or `\`), protocol-relative/UNC forms
+and Windows drive-rooted paths (`C:/docs/notes.MD`) fail closed. They follow
+the same validation and bounds as `mime_by_path`.
+
+```redblue
+expect M.mime_by_relative_path("assets/app.html") to be "text/html"
+expect M.mime_by_relative_path("/etc/passwd.html") to be M.UNKNOWN_MIME
+expect M.mime_by_relative_path("../secret.html") to be M.UNKNOWN_MIME
+```
 
 ### `mime_by_url(value)` and URL helpers
 

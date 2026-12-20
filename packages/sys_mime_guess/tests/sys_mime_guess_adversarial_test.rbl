@@ -94,11 +94,13 @@ test "adversarial: canonicalized path intent and Unicode component folding"
     expect M.guess_mime("/" + smg_adv_long + ".html") to be "text/html"
     expect M.mime_by_path("/" + smg_adv_long + ".html") to be "text/html"
     expect M.guess_mime("/" + smg_adv_long + ".html?x=1") to be M.unknown_mime()
-    // Non-ASCII component lookalikes must not fold to ASCII extension names
-    // during active-component detection.
+    // Non-ASCII dot components fail closed: U+017F LONG S folds to ASCII "s"
+    // (a registered active extension), so they must never report passive.
     expect M.guess_mime("file.\u017f.png") to be "image/png"
-    expect M.extension_classification("file.\u017f.png") to be "passive"
-    expect M.is_active_extension("file.\u017f.png") to be no
+    expect M.extension_classification("file.\u017f.png") to be "active"
+    expect M.is_active_extension("file.\u017f.png") to be yes
+    expect M.extension_classification("file.\u017fvg.png") to be "active"
+    expect M.is_active_extension("file.\u017fvg.png") to be yes
 end
 
 test "adversarial: extension_of returns compound registry suffixes and round-trips"

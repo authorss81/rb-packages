@@ -107,12 +107,15 @@ test "printable non-ASCII filename stems are accepted while unsafe code points f
     expect M.guess_mime("caf\u00e9\u205f.html") to be M.unknown_mime()
     expect M.from_extension("html\u205f") to be M.unknown_mime()
     expect M.extension_of("caf\u00e9\u205f.html") to be ""
-    // Non-ASCII path components whose lowercase form is ASCII must not fold
-    // into a registered active extension during the component scan.
+    // Non-ASCII path components whose fold/NFKC form is ASCII fail closed in
+    // the active-component scan rather than folding into or hiding active
+    // extensions.
     expect M.mime_by_path("file.\u017f.png") to be "image/png"
     expect M.guess_mime("file.\u017f.png") to be "image/png"
-    expect M.extension_classification("file.\u017f.png") to be "passive"
-    expect M.is_active_extension("file.\u017f.png") to be no
+    expect M.extension_classification("file.\u017f.png") to be "active"
+    expect M.is_active_extension("file.\u017f.png") to be yes
+    expect M.extension_classification("file.\u017fvg.png") to be "active"
+    expect M.is_active_extension("file.\u017fvg.png") to be yes
     expect M.extension_classification("file.s.png") to be "active"
     expect M.is_active_extension("file.s.png") to be yes
     // The extension token policy remains explicitly ASCII alphanumeric.
@@ -426,17 +429,17 @@ test "drive-relative parent segments and literal percent-encoded traversal"
     expect M.extension_of("C:.json") to be ""
     expect M.mime_by_path("C:secret.html") to be M.unknown_mime()
     expect M.mime_by_path("C:/docs/notes.MD") to be "text/markdown"
-    // Percent escapes are never decoded, so "%2e%2e" is an ordinary
-    // filename segment; literal ".." segments are canonicalized and an
-    // escaping traversal still fails closed even when mixed with encoded text.
-    expect M.mime_by_path("%2e%2e/secret.html") to be "text/html"
-    expect M.guess_mime("%2e%2e/secret.html") to be "text/html"
+    // Percent escapes are never decoded by filesystem-path helpers and any
+    // "%" fails closed so a downstream URL decoder cannot reinterpret the
+    // path as a different filename or traversal.
+    expect M.mime_by_path("%2e%2e/secret.html") to be M.unknown_mime()
+    expect M.guess_mime("%2e%2e/secret.html") to be M.unknown_mime()
     expect M.mime_by_path("file%2Ehtml") to be M.unknown_mime()
-    expect M.mime_by_path("%2e%2e/../secret.html") to be "text/html"
-    expect M.guess_mime("dir/%2e%2e/../secret.html") to be "text/html"
-    expect M.extension_of("%2e%2e/../secret.html") to be "html"
+    expect M.mime_by_path("%2e%2e/../secret.html") to be M.unknown_mime()
+    expect M.guess_mime("dir/%2e%2e/../secret.html") to be M.unknown_mime()
+    expect M.extension_of("%2e%2e/../secret.html") to be ""
     expect M.mime_by_path("%2e%2e/../../secret.html") to be M.unknown_mime()
-    expect M.guess_mime("dir/%2e%2e/../../secret.html") to be "text/html"
+    expect M.guess_mime("dir/%2e%2e/../../secret.html") to be M.unknown_mime()
     expect M.guess_mime("dir/%2e%2e/../../../secret.html") to be M.unknown_mime()
     expect M.extension_of("%2e%2e/../../secret.html") to be ""
 end

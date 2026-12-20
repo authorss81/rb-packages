@@ -116,7 +116,7 @@ test "guess_mime accepts bare extensions, names and paths without sniffing"
     expect M.guess_mime("unknown") to be M.unknown_mime()
 end
 
-test "path separators are rejected by extension-only lookup"
+test "extension lookup rejects separators while the path-aware known check accepts paths"
     import sys_mime_guess as M
     expect M.from_extension("/tmp/report.PDF") to be M.unknown_mime()
     expect M.from_extension("dir\\report.PDF") to be M.unknown_mime()

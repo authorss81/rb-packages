@@ -71,11 +71,13 @@ test "mime: case folding is ASCII-only so Unicode lookalikes stay unknown"
     expect M.mime_classification("text/html; charset=caf\u00e9") to be "active"
     expect M.mime_classification("IMAGE/PNG") to be "passive"
     // Extension-component folding has the same ASCII-only guard: U+017F
-    // LONG S lowercases to ASCII "s" but must never trigger active ".s".
+    // LONG S folds to ASCII "s" (active text/x-asm) and must fail closed.
     expect M.guess_mime("file.\u017f.png") to be "image/png"
     expect M.mime_by_path("file.\u017f.png") to be "image/png"
-    expect M.extension_classification("file.\u017f.png") to be "passive"
-    expect M.is_active_extension("file.\u017f.png") to be no
+    expect M.extension_classification("file.\u017f.png") to be "active"
+    expect M.is_active_extension("file.\u017f.png") to be yes
+    expect M.extension_classification("file.\u017fvg.png") to be "active"
+    expect M.is_active_extension("file.\u017fvg.png") to be yes
     expect M.extension_classification("file.s.png") to be "active"
     expect M.is_active_extension("file.s.png") to be yes
 end

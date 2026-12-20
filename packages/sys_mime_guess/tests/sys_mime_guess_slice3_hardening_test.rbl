@@ -88,6 +88,105 @@ test "slice3: path-intent fallback is byte-bounded for oversized inputs"
     expect M.is_active_extension(smg_s3_e118 + ".php.bogus") to be yes
 end
 
+test "slice3: Unicode fold and NFKC active-component lookalikes fail closed"
+    import sys_mime_guess as M
+    // U+017F LONG S folds to ASCII "s" (active text/x-asm); U+212A KELVIN
+    // SIGN folds to "k"; fullwidth ASCII NFKC-folds to ASCII. None may hide
+    // an active component or downgrade the classification to passive.
+    set smg_s3_lookalikes to [
+        "file.\u017f.png", "file.\u017fvg.png", "file.\u017f.html",
+        "file.\u212a.png", "file.\ufb01le.png",
+        "file.\uff50\uff48\uff50.png", "file.\uff4a\uff53.png",
+        "dir/file.\u017f/sub/x.png", "file.php.\u017f.png"
+    ]
+    for each smg_s3_look in smg_s3_lookalikes
+        expect M.extension_classification(smg_s3_look) to be "active"
+        expect M.is_active_extension(smg_s3_look) to be yes
+    end
+    // Terminal extension resolution for printable non-ASCII stems remains
+    // intact; only the fail-closed active guard treats lookalikes as active.
+    expect M.guess_mime("file.\u017f.png") to be "image/png"
+    expect M.mime_by_path("file.\u017f.png") to be "image/png"
+    expect M.guess_mime("file.\u017fvg.png") to be "image/png"
+    expect M.mime_by_path("caf\u00e9.html") to be "text/html"
+end
+
+test "slice3: exact multibyte bounds at 256, 1024 and 4096 bytes"
+    import sys_mime_guess as M
+    set smg_s3_mb to "\u00e9"
+    // 256-byte direct extension bound: 126 x 2 + 4 = 256 accepted.
+    set smg_s3_b256 to ""
+    set smg_s3_i to 0
+    while smg_s3_i < 126
+        set smg_s3_b256 to smg_s3_b256 + smg_s3_mb
+        set smg_s3_i to smg_s3_i + 1
+    end
+    expect length(bytes.from_text(smg_s3_b256 + ".htm")) to be 256
+    expect M.from_extension(smg_s3_b256 + ".htm") to be "text/html"
+    expect M.guess_mime(smg_s3_b256 + ".htm") to be "text/html"
+    expect length(bytes.from_text(smg_s3_b256 + smg_s3_mb + ".htm")) to be 258
+    expect M.from_extension(smg_s3_b256 + smg_s3_mb + ".htm") to be M.unknown_mime()
+    expect M.guess_mime(smg_s3_b256 + smg_s3_mb + ".htm") to be M.unknown_mime()
+    // 1024-byte basename bound: 510 x 2 + 4 = 1024 accepted for path mode.
+    set smg_s3_b1024 to ""
+    set smg_s3_j to 0
+    while smg_s3_j < 510
+        set smg_s3_b1024 to smg_s3_b1024 + smg_s3_mb
+        set smg_s3_j to smg_s3_j + 1
+    end
+    expect length(bytes.from_text("dir/" + smg_s3_b1024 + ".htm")) to be 1028
+    expect length(bytes.from_text(smg_s3_b1024 + ".htm")) to be 1024
+    expect M.mime_by_path("dir/" + smg_s3_b1024 + ".htm") to be "text/html"
+    expect M.extension_of("dir/" + smg_s3_b1024 + ".htm") to be "htm"
+    expect length(bytes.from_text(smg_s3_b1024 + smg_s3_mb + ".htm")) to be 1026
+    expect M.mime_by_path("dir/" + smg_s3_b1024 + smg_s3_mb + ".htm") to be M.unknown_mime()
+    // 4096-byte path bound: 2043 x 2 + 10 = 4096 accepted.
+    set smg_s3_b4096 to ""
+    set smg_s3_k to 0
+    while smg_s3_k < 2043
+        set smg_s3_b4096 to smg_s3_b4096 + smg_s3_mb
+        set smg_s3_k to smg_s3_k + 1
+    end
+    expect length(bytes.from_text(smg_s3_b4096 + "/file.html")) to be 4096
+    expect M.mime_by_path(smg_s3_b4096 + "/file.html") to be "text/html"
+    expect M.guess_mime(smg_s3_b4096 + "/file.html") to be "text/html"
+    expect M.extension_of(smg_s3_b4096 + "/file.html") to be "html"
+    expect length(bytes.from_text(smg_s3_b4096 + smg_s3_mb + "/file.html")) to be 4098
+    expect M.mime_by_path(smg_s3_b4096 + smg_s3_mb + "/file.html") to be M.unknown_mime()
+    expect M.guess_mime(smg_s3_b4096 + smg_s3_mb + "/file.html") to be M.unknown_mime()
+    expect M.extension_of(smg_s3_b4096 + smg_s3_mb + "/file.html") to be ""
+end
+
+test "slice3: multi-megabyte inputs fail closed before any separator scan"
+    import sys_mime_guess as M
+    // Build a 2 MiB string by doubling: far above MAX_PATH_INPUT (4096) so
+    // the cheap pre-scan byte bound must reject it immediately.
+    set smg_s3_huge to "a"
+    set smg_s3_d to 0
+    while smg_s3_d < 21
+        set smg_s3_huge to smg_s3_huge + smg_s3_huge
+        set smg_s3_d to smg_s3_d + 1
+    end
+    expect length(smg_s3_huge) to be 2097152
+    set smg_s3_huge_path to smg_s3_huge + "/file.php"
+    set smg_s3_huge_bare to smg_s3_huge + ".php"
+    for each smg_s3_hv in [smg_s3_huge_path, smg_s3_huge_bare]
+        expect M.guess_mime(smg_s3_hv) to be M.unknown_mime()
+        expect M.guess_mime_info(smg_s3_hv) to be {known: no, mime: M.unknown_mime(), extension: ""}
+        expect M.mime_by_path(smg_s3_hv) to be M.unknown_mime()
+        expect M.from_extension(smg_s3_hv) to be M.unknown_mime()
+        expect M.extension_classification(smg_s3_hv) to be "unknown"
+        expect M.is_active_extension(smg_s3_hv) to be yes
+        expect M.is_known_extension(smg_s3_hv) to be no
+        expect M.mime_by_url(smg_s3_hv) to be M.unknown_mime()
+    end
+    // Bare huge input with no separator also hits the extension bound.
+    expect M.from_extension(smg_s3_huge) to be M.unknown_mime()
+    expect M.guess_mime(smg_s3_huge) to be M.unknown_mime()
+    expect M.extension_classification(smg_s3_huge) to be "unknown"
+    expect M.is_active_extension(smg_s3_huge) to be yes
+end
+
 test "slice3: hex and octal IPv4 host literals fail closed"
     import sys_mime_guess as M
     set smg_s3_badhosts to [
