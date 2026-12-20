@@ -1,10 +1,14 @@
-// Side-channel remediation and edge-case vectors.
+// Functional regression and edge-case vectors for hardened-by-construction
+// arithmetic paths.
 //
-// Fixed reference vectors were generated at development time with Python
-// cryptography (Apache-2.0/BSD-3-Clause). They cover the table-free fixed-
-// iteration XOR path, Poly1305 worst-case carry/reduction boundaries across
-// 16-byte block edges and the full 4096-byte work budget, and AEAD boundary
-// lengths with all-0xff key/nonce material.
+// These are NOT side-channel measurements: pure interpreted Redblue cannot
+// prove constant-time execution, and no timing/cache observer tests are
+// claimed here. Fixed reference vectors were generated at development time
+// with Python cryptography (Apache-2.0/BSD-3-Clause). They cover the
+// table-free fixed-iteration XOR path, Poly1305 worst-case carry/reduction
+// boundaries across 16-byte block edges and the full 4096-byte work budget,
+// and AEAD boundary lengths with all-0xff key/nonce material. Genuine
+// security-boundary assertions live in the review4 fix test.
 
 test "table-free XOR matches a 256-byte reference and is involutive"
     import crypto_chacha20_poly1305 to C

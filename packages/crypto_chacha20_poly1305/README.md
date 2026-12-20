@@ -211,6 +211,31 @@ Callers must use a fresh, unpredictable nonce for every encryption under the
 same key. Reusing a nonce with ChaCha20-Poly1305 is catastrophic for both
 confidentiality and authenticity.
 
+### Nonce management and production gate
+
+- `chacha20_poly1305_generate_nonce()` returns a fresh 12-byte nonce derived
+  from operating-system CSPRNG UUIDv4 values hashed with SHA-256.
+- `chacha20_poly1305_encrypt_unique(key, plaintext, aad)` and
+  `chacha20_poly1305_seal_unique(key, plaintext, aad)` mint a fresh nonce,
+  encrypt, and return `{nonce, ciphertext, tag}` or `{nonce, sealed}`. Callers
+  must persist the returned nonce with the ciphertext/tag.
+- `chacha20_poly1305_nonce_tracker()` creates caller-threaded immutable
+  nonce-reuse state. `chacha20_poly1305_tracked_encrypt` /
+  `_tracked_seal` / `_tracked_encrypt_result` / `_tracked_seal_result` reject
+  a reused key+nonce pair with `error_code: "nonce_reuse"` before any crypto
+  work; `_tracked_seal_unique` mints, records, and returns a fresh nonce. Each
+  call returns the updated tracker, and the input tracker value is never
+  mutated. Trackers are capped at 1024 entries (`tracker_limit`), after which
+  callers should rotate keys and start a new tracker.
+- `chacha20_poly1305_require_production_safe()` always fails closed with
+  `non_production`, reinforcing that this package must deploy behind a
+  platform-hardened constant-time backend with documented memory wiping for
+  production secrets.
+- `chacha20_poly1305_security_profile()` now also reports
+  `nonce_reuse_guard_available: yes`, the nonce generator/tracker exports, and
+  a `nonce_policy` record. `nonce_reuse_safe` remains `no` for the raw API,
+  which still accepts arbitrary caller nonces.
+
 ## Error-state handling and reentrancy
 
 Failures are propagated explicitly through typed internal result records rather
