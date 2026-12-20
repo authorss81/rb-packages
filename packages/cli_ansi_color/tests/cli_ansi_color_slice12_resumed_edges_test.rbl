@@ -200,7 +200,7 @@ test "slice12 supports_color prefers exact env keys and keeps first list match"
     expect A.supports_color({env: ["TERM=", "TERM=xterm"], is_tty: no}) to be no
     expect A.supports_color({env: ["TERM=xterm", "TERM="], is_tty: yes}) to be yes
     expect A.supports_color({env: ["TERM=xterm=256"], is_tty: yes}) to be yes
-    expect A.supports_color({env: {TERM: 123}}) to be yes
+    expect A.supports_color({env: {TERM: 123}, is_tty: yes}) to be yes
 end
 
 test "slice12 supports_color rejects unsafe env_file paths and malformed containers"
@@ -211,9 +211,9 @@ test "slice12 supports_color rejects unsafe env_file paths and malformed contain
         set long_path to long_path + "a"
         set i to i + 1
     end
-    expect A.supports_color({env_file: long_path, is_tty: yes}) to be yes
+    expect A.supports_color({env_file: long_path, is_tty: yes}) to be no
     expect A.supports_color({env_file: long_path, is_tty: no}) to be no
-    expect A.supports_color({env_file: long_path + "\u0000", is_tty: yes}) to be yes
+    expect A.supports_color({env_file: long_path + "\u0000", is_tty: yes}) to be no
     set caught to no
     try
         A.supports_color({env_file: ["x"]})
@@ -223,7 +223,7 @@ test "slice12 supports_color rejects unsafe env_file paths and malformed contain
     expect caught to be yes
     set caught to no
     try
-        A.supports_color({env: nothing})
+        A.supports_color({env: nothing, is_tty: yes})
     catch problem
         set caught to yes
     end

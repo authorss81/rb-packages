@@ -107,7 +107,7 @@ test "slice3 gaps supports_color treats odd tty hints as disabled"
     expect A.supports_color({env: {TERM: "xterm"}, is_tty: "TRUE"}) to be yes
     expect A.supports_color({env: {TERM: "xterm"}, is_tty: " false "}) to be no
     expect A.supports_color({env: {TERM: "dumb\n"}}) to be no
-    expect A.supports_color({env: {CLICOLOR_FORCE: "2"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: "2"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {}, is_tty: no}) to be no
 end
 

@@ -86,7 +86,7 @@ test "slice3 remainder supports_color ignores whitespace hints together"
     expect A.supports_color({env: [], is_tty: yes}) to be yes
     set caught to no
     try
-        A.supports_color({env: nothing})
+        A.supports_color({env: nothing, is_tty: yes})
     catch problem
         set caught to yes
     end

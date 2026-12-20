@@ -36,12 +36,12 @@ test "slice3 final CLICOLOR and CLICOLOR_FORCE numeric coercion"
     import cli_ansi_color as A
     expect A.supports_color({env: {CLICOLOR: 0, TERM: "xterm"}}) to be no
     expect A.supports_color({env: {CLICOLOR: 0.0, TERM: "xterm"}}) to be no
-    expect A.supports_color({env: {CLICOLOR: 1, TERM: "xterm"}}) to be yes
-    expect A.supports_color({env: {CLICOLOR_FORCE: 1}}) to be yes
-    expect A.supports_color({env: {CLICOLOR_FORCE: 1.0}}) to be yes
+    expect A.supports_color({env: {CLICOLOR: 1, TERM: "xterm"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: 1}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: 1.0}, is_tty: yes}) to be yes
     expect A.supports_color({env: {CLICOLOR_FORCE: 0}}) to be no
-    expect A.supports_color({env: {CLICOLOR_FORCE: 0, TERM: "xterm"}}) to be yes
-    expect A.supports_color({env: {CLICOLOR_FORCE: "on", TERM: "dumb"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: 0, TERM: "xterm"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: "on", TERM: "dumb"}, is_tty: yes}) to be yes
 end
 
 test "slice3 final DEL and non-C1 high bytes survive stripping"

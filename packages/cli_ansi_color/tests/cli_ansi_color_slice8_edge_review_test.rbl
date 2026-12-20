@@ -218,7 +218,7 @@ test "slice8 supports_color skips unnamed and valueless env_file entries"
     import cli_ansi_color as A
     import files as F
     set base to ""
-    for each candidate in ["/tmp/opencode", "/tmp", "."]
+    for each candidate in ["tests/fixtures", "."]
         if base is "" then
             set probe to candidate + "/cli_ansi_color_slice8_probe_" + to_text(random_number()) + "_" + to_text(random_number())
             try
@@ -230,6 +230,7 @@ test "slice8 supports_color skips unnamed and valueless env_file entries"
             end
         end
     end
+    expect base is not "" to be yes
     if base is not "" then
         set path to base + "/cli_ansi_color_slice8_env_snapshot_" + to_text(random_number()) + "_" + to_text(random_number())
         try

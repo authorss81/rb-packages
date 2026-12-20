@@ -200,10 +200,10 @@ end
 
 test "slice6 resumed supports_color handles a directory env_file and malformed list names"
     import cli_ansi_color as A
-    expect A.supports_color({env_file: "/tmp/opencode", is_tty: yes}) to be yes
+    expect A.supports_color({env_file: "/tmp/opencode", is_tty: yes}) to be no
     expect A.supports_color({env_file: "/tmp/opencode", is_tty: no}) to be no
     expect A.supports_color({env: [{value: "1"}, {name: 123, value: "1"}, {name: "force_color", value: "0"}], is_tty: yes}) to be no
-    expect A.supports_color({env: [{name: "NO_COLOR", value: ""}, {name: "TERM", value: " xterm "}]}) to be yes
+    expect A.supports_color({env: [{name: "NO_COLOR", value: ""}, {name: "TERM", value: " xterm "}], is_tty: yes}) to be yes
     set caught to no
     try
         A.supports_color({env_file: {}})

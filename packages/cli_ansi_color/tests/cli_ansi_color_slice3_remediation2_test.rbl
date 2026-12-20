@@ -104,17 +104,17 @@ test "slice3 remediation2 colour-support numeric and boolean switches"
     import cli_ansi_color as A
     set on_values to [1, 2, 1.0, -1, yes, "2", "TRUE", "On"]
     for each value in on_values
-        expect A.supports_color({env: {FORCE_COLOR: value}}) to be yes
-        expect A.supports_color({env: {CLICOLOR_FORCE: value}}) to be yes
+        expect A.supports_color({env: {FORCE_COLOR: value}, is_tty: yes}) to be yes
+        expect A.supports_color({env: {CLICOLOR_FORCE: value}, is_tty: yes}) to be yes
     end
     set off_values to [0, 0.0, no, "0", "false", "off", "no"]
     for each value in off_values
         expect A.supports_color({env: {FORCE_COLOR: value}, is_tty: yes}) to be no
         expect A.supports_color({env: {CLICOLOR: value, TERM: "xterm"}, is_tty: yes}) to be no
     end
-    expect A.supports_color({env: {CLICOLOR: 1, TERM: "xterm"}}) to be yes
-    expect A.supports_color({env: {CLICOLOR_FORCE: "0", TERM: "xterm"}}) to be yes
-    expect A.supports_color({env: {CLICOLOR_FORCE: 0, TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR: 1, TERM: "xterm"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: "0", TERM: "xterm"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: 0, TERM: "xterm"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {FORCE_COLOR: 0, TERM: "xterm", COLORTERM: "truecolor"}, is_tty: yes}) to be no
 end
 

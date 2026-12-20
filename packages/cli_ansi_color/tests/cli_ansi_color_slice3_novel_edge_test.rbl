@@ -67,7 +67,7 @@ test "slice3 novel style_bold preserves a terminal ESC and expires it on strip"
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "x" + esc
-    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
+    expect A.style_bold(payload) to be esc + "[1m" + payload + esc + "\\" + reset
     expect A.strip_ansi(A.style_bold(payload)) to be "x"
     expect A.visible_len(A.style_bold(payload)) to be 1
     set caught to no
@@ -81,9 +81,9 @@ end
 
 test "slice3 novel supports_color ignores null hints and malformed list atoms"
     import cli_ansi_color as A
-    expect A.supports_color({env: {NO_COLOR: nothing, TERM: "xterm"}}) to be yes
-    expect A.supports_color({env: {CLICOLOR_FORCE: nothing, TERM: "xterm"}}) to be yes
-    expect A.supports_color({env: [1, yes, ["TERM=xterm"], {name: "TERM", value: "xterm"}]}) to be yes
+    expect A.supports_color({env: {NO_COLOR: nothing, TERM: "xterm"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: nothing, TERM: "xterm"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: [1, yes, ["TERM=xterm"], {name: "TERM", value: "xterm"}], is_tty: yes}) to be yes
     expect A.supports_color({env: {TERM: "xterm"}, is_tty: "2"}) to be no
     expect A.supports_color({env: {TERM: "xterm"}, is_tty: {}}) to be no
     set caught to no

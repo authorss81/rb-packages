@@ -140,16 +140,25 @@ expect A.codepoint_len(A.style_bold("世界")) to be 2
 Reports whether colour output is expected to be supported. It follows the
 common `FORCE_COLOR` / `NO_COLOR` / `CLICOLOR` / `CLICOLOR_FORCE` conventions,
 recognises `TERM=dumb`, and treats `TERM`, `COLORTERM` and `TERM_PROGRAM` as
-positive hints. `FORCE_COLOR` takes precedence over `NO_COLOR`. Following the
-NO_COLOR standard, `NO_COLOR` only disables colour when it is present with a
-non-empty value; `NO_COLOR=""` is ignored and other positive hints still apply.
+positive hints. Precedence is pinned as
+`FORCE_COLOR > NO_COLOR > CLICOLOR_FORCE > CLICOLOR > TERM=dumb > is_tty`:
+`FORCE_COLOR` takes precedence over `NO_COLOR`; `FORCE_COLOR=0` is an explicit
+hard disable (no fall-through), while `CLICOLOR_FORCE=0` is ignored so lower
+hints still apply; `NO_COLOR` wins over `CLICOLOR_FORCE`; and `NO_COLOR=""` is
+ignored so other positive hints still apply. Following the NO_COLOR standard,
+`NO_COLOR` only disables colour when it is present with a non-empty value.
+Environment hints are fail-closed for non-scalar values: non-empty collections
+in `FORCE_COLOR`/`CLICOLOR_FORCE`/`CLICOLOR` are ignored (never coerced into an
+enabling string), non-text `TERM`/`COLORTERM`/`TERM_PROGRAM` values are treated
+as absent, and any non-empty `NO_COLOR` collection still disables colour.
 
 The optional record can carry an explicit environment and terminal state:
 
 ```redblue
 expect A.supports_color({env: {FORCE_COLOR: "1"}}) to be yes
 expect A.supports_color({env: {NO_COLOR: "1"}}) to be no
-expect A.supports_color({env: {TERM: "xterm-256color"}}) to be yes
+expect A.supports_color({env: {TERM: "xterm-256color"}}) to be no
+expect A.supports_color({env: {TERM: "xterm-256color"}, is_tty: yes}) to be yes
 expect A.supports_color({env: {}, is_tty: no}) to be no
 ```
 
@@ -158,18 +167,42 @@ or `"NAME=value"` texts. Environment variable names and hint values are compared
 case-insensitively and hints are ignored when they contain only whitespace;
 malformed list entries without a name or `=` are skipped. Boolean and numeric
 `yes`/`1` and `no`/`0` switches are accepted for `is_tty` and force/disable
-variables. When `env` is omitted the package tries the NUL-separated process environment
+variables. Colour is gated on an interactive terminal by default: when `is_tty`
+is omitted it defaults to `no`, so `TERM`, `COLORTERM` and `TERM_PROGRAM` hints
+only enable colour with an explicit `is_tty: yes` (or `1`/truthy text).
+`FORCE_COLOR` and `CLICOLOR_FORCE` remain explicit non-TTY overrides.
+
+When `env` is omitted the package tries the NUL-separated process environment
 files `/proc/self/environ` and `/proc/thread-self/environ` in order. Hosts
 without `/proc` use an explicit empty-environment fallback, so pass `env` (or
 `env_file`, a path to a NUL-separated environment snapshot) for portable
-detection outside Linux. When `is_tty` is omitted, detection relies on the
-environment hints and defaults to `no` if no hint is present.
+detection outside Linux. `env_file` is validated fail-closed: a missing,
+unreadable, non-regular, symlinked, oversized or disallowed snapshot makes
+`supports_color` return `no` instead of falling back to colour. Snapshot
+basenames must be printable ASCII and environment-shaped (for example `.env`,
+`env`, `environ`, `prod.env` or `*_env_*`). Paths must resolve under the
+working directory; snapshots under `/tmp` or `/var/tmp` additionally require
+`allow_tmp_env_file: yes`.
+
+When styled text passed to `colorize`, `style_bold`, `bold`, `dim` or `fg_rgb`
+ends in the middle of an escape sequence, the module appends ST (`ESC \\`)
+before the trailing SGR reset so the reset cannot be swallowed and remains
+effective. An OSC 8 hyperlink left open by the caller's text (via `ESC ]8;`,
+C1 OSC `U+009D`, ST/BEL-terminated, unterminated, ESC-aborted or malformed) is
+closed with `ESC ]8;;ESC \\` before the trailing reset so the hyperlink cannot
+absorb the reset or leak into following output. `visible_len` measures newlines,
+carriage returns, tabs and other C0/C1 controls as zero columns; its ASCII fast
+path is anchored with `\A...\z` so a trailing newline is never counted as a
+column.
 
 ## Error behaviour
 
 Non-text values passed to styling, stripping or measuring functions raise a
-Redblue runtime error. Unknown colour names, empty colour names, fractional or
-out-of-range palette indexes, malformed hexadecimal colours, RGB lists without
+catchable Redblue `Runtime` error prefixed with `cli_ansi_color:` (including a
+defensive unconditional trap for hosts that compile assertions out). Unknown
+colour names, empty colour names, fractional or out-of-range palette indexes,
+malformed hexadecimal colours (which accept only ASCII hex digits, never
+Unicode case-fold homoglyphs such as U+212A KELVIN SIGN), RGB lists without
 exactly three channels, incomplete RGB records, RGB channels outside `0` to
 `255`, invalid `hex_to_ansi` switches, and malformed `supports_color`
 containers also raise a runtime error. Tests exercise these paths with

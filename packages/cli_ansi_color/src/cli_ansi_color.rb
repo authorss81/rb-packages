@@ -62,7 +62,7 @@ module cli_ansi_color
     // CAN/SUB cancellation bytes, and any fast-path result that still contains
     // an ESC or C1 byte, fall back to the reference byte scanner below.
     constant C1_CHAR_PATTERN to "[\u0080-\u009f]"
-    constant ANSI_FAST_PATTERN to "(?s)(?:\u001b].*?(?:\u0007|\u001b\\\\|\u009c|$)|\u009d.*?(?:\u0007|\u001b\\\\|\u009c|$)|\u001b[PX^_].*?(?:\u001b\\\\|\u009c|$)|\u0090.*?(?:\u001b\\\\|\u009c|$)|\u0098.*?(?:\u001b\\\\|\u009c|$)|\u009e.*?(?:\u001b\\\\|\u009c|$)|\u009f.*?(?:\u001b\\\\|\u009c|$)|\u001b\\[\\[?[ -?]*[@-~]?|\u009b\\[?[ -?]*[@-~]?|\u001bO[0-~]?|\u008f[0-~]?|\u001b[ -/]*[0-~]?|\u009b|\u0090|\u0098|\u009e|\u009f|\u009d|\u008f|[\u0080-\u009f])"
+    constant ANSI_FAST_PATTERN to "(?s)(?:\u001b].*?(?:\u0007|\u001b\\\\|\u009c|\\z)|\u009d.*?(?:\u0007|\u001b\\\\|\u009c|\\z)|\u001b[PX^_].*?(?:\u001b\\\\|\u009c|\\z)|\u0090.*?(?:\u001b\\\\|\u009c|\\z)|\u0098.*?(?:\u001b\\\\|\u009c|\\z)|\u009e.*?(?:\u001b\\\\|\u009c|\\z)|\u009f.*?(?:\u001b\\\\|\u009c|\\z)|\u001b\\[\\[?[ -?]*[@-~]?|\u009b\\[?[ -?]*[@-~]?|\u001bO[0-~]?|\u008f[0-~]?|\u001b[ -/]*[0-~]?|\u009b|\u0090|\u0098|\u009e|\u009f|\u009d|\u008f|[\u0080-\u009f])"
     // East Asian Wide/Fullwidth scalars plus emoji presentation ranges. These
     // follow Unicode East Asian Width and the terminal wcwidth conventions.
     constant AC_WIDE_RANGES to [
@@ -105,6 +105,31 @@ module cli_ansi_color
     ]
     constant AC_EMOJI_RANGES to [[169, 169], [174, 174], [8252, 8252], [8265, 8265], [8482, 8482], [8505, 8505], [8596, 8601], [8617, 8618], [8986, 8987], [9000, 9000], [9167, 9167], [9193, 9203], [9208, 9210], [9410, 9410], [9642, 9643], [9654, 9654], [9664, 9664], [9723, 9726], [9728, 9732], [9742, 9742], [9745, 9745], [9748, 9749], [9752, 9752], [9757, 9757], [9760, 9760], [9762, 9763], [9766, 9766], [9770, 9770], [9774, 9775], [9784, 9786], [9792, 9792], [9794, 9794], [9800, 9811], [9823, 9824], [9827, 9827], [9829, 9830], [9832, 9832], [9851, 9851], [9854, 9855], [9874, 9879], [9881, 9881], [9883, 9884], [9888, 9889], [9895, 9895], [9898, 9899], [9904, 9905], [9917, 9918], [9924, 9925], [9928, 9928], [9934, 9935], [9937, 9937], [9939, 9940], [9961, 9962], [9968, 9973], [9975, 9978], [9981, 9981], [9986, 9986], [9989, 9989], [9992, 9997], [9999, 9999], [10002, 10002], [10004, 10004], [10006, 10006], [10013, 10013], [10017, 10017], [10024, 10024], [10035, 10036], [10052, 10052], [10055, 10055], [10060, 10060], [10062, 10062], [10067, 10069], [10071, 10071], [10083, 10084], [10133, 10135], [10145, 10145], [10160, 10160], [10175, 10175], [10548, 10549], [11013, 11015], [11035, 11036], [11088, 11088], [11093, 11093], [12336, 12336], [12349, 12349], [12951, 12951], [12953, 12953], [126980, 126980], [127183, 127183], [127344, 127345], [127358, 127359], [127374, 127374], [127377, 127386], [127462, 127487], [127489, 127490], [127514, 127514], [127535, 127535], [127538, 127546], [127568, 127569], [127744, 127777], [127780, 127891], [127894, 127895], [127897, 127899], [127902, 127984], [127987, 127989], [127991, 127994], [128000, 128253], [128255, 128317], [128329, 128334], [128336, 128359], [128367, 128368], [128371, 128378], [128391, 128391], [128394, 128397], [128400, 128400], [128405, 128406], [128420, 128421], [128424, 128424], [128433, 128434], [128444, 128444], [128450, 128452], [128465, 128467], [128476, 128478], [128481, 128481], [128483, 128483], [128488, 128488], [128495, 128495], [128499, 128499], [128506, 128591], [128640, 128709], [128715, 128722], [128725, 128727], [128732, 128741], [128745, 128745], [128747, 128748], [128752, 128752], [128755, 128764], [128992, 129003], [129008, 129008], [129292, 129338], [129340, 129349], [129351, 129535], [129648, 129660], [129664, 129673], [129679, 129734], [129742, 129756], [129759, 129769], [129776, 129784]]
     constant AC_ZERO_RANGES to [[173, 173], [768, 879], [1155, 1161], [1425, 1469], [1471, 1471], [1473, 1474], [1476, 1477], [1479, 1479], [1536, 1541], [1552, 1562], [1564, 1564], [1611, 1631], [1648, 1648], [1750, 1757], [1759, 1764], [1767, 1768], [1770, 1773], [1807, 1807], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035], [2045, 2045], [2070, 2073], [2075, 2083], [2085, 2087], [2089, 2093], [2137, 2139], [2192, 2193], [2199, 2207], [2250, 2306], [2362, 2362], [2364, 2364], [2369, 2376], [2381, 2381], [2385, 2391], [2402, 2403], [2433, 2433], [2492, 2492], [2497, 2500], [2509, 2509], [2530, 2531], [2558, 2558], [2561, 2562], [2620, 2620], [2625, 2626], [2631, 2632], [2635, 2637], [2641, 2641], [2672, 2673], [2677, 2677], [2689, 2690], [2748, 2748], [2753, 2757], [2759, 2760], [2765, 2765], [2786, 2787], [2810, 2815], [2817, 2817], [2876, 2876], [2879, 2879], [2881, 2884], [2893, 2893], [2901, 2902], [2914, 2915], [2946, 2946], [3008, 3008], [3021, 3021], [3072, 3072], [3076, 3076], [3132, 3132], [3134, 3136], [3142, 3144], [3146, 3149], [3157, 3158], [3170, 3171], [3201, 3201], [3260, 3260], [3263, 3263], [3270, 3270], [3276, 3277], [3298, 3299], [3328, 3329], [3387, 3388], [3393, 3396], [3405, 3405], [3426, 3427], [3457, 3457], [3530, 3530], [3538, 3540], [3542, 3542], [3633, 3633], [3636, 3642], [3655, 3662], [3761, 3761], [3764, 3772], [3784, 3790], [3864, 3865], [3893, 3893], [3895, 3895], [3897, 3897], [3953, 3966], [3968, 3972], [3974, 3975], [3981, 3991], [3993, 4028], [4038, 4038], [4141, 4144], [4146, 4151], [4153, 4154], [4157, 4158], [4184, 4185], [4190, 4192], [4209, 4212], [4226, 4226], [4229, 4230], [4237, 4237], [4253, 4253], [4448, 4607], [4957, 4959], [5906, 5908], [5938, 5939], [5970, 5971], [6002, 6003], [6068, 6069], [6071, 6077], [6086, 6086], [6089, 6099], [6109, 6109], [6155, 6159], [6277, 6278], [6313, 6313], [6432, 6434], [6439, 6440], [6450, 6450], [6457, 6459], [6679, 6680], [6683, 6683], [6742, 6742], [6744, 6750], [6752, 6752], [6754, 6754], [6757, 6764], [6771, 6780], [6783, 6783], [6832, 6862], [6912, 6915], [6964, 6964], [6966, 6970], [6972, 6972], [6978, 6978], [7019, 7027], [7040, 7041], [7074, 7077], [7080, 7081], [7083, 7085], [7142, 7142], [7144, 7145], [7149, 7149], [7151, 7153], [7212, 7219], [7222, 7223], [7376, 7378], [7380, 7392], [7394, 7400], [7405, 7405], [7412, 7412], [7416, 7417], [7616, 7679], [8203, 8207], [8234, 8238], [8288, 8292], [8294, 8303], [8400, 8432], [11503, 11505], [11647, 11647], [11744, 11775], [12330, 12333], [12441, 12442], [42607, 42610], [42612, 42621], [42654, 42655], [42736, 42737], [43010, 43010], [43014, 43014], [43019, 43019], [43045, 43046], [43052, 43052], [43204, 43205], [43232, 43249], [43263, 43263], [43302, 43309], [43335, 43345], [43392, 43394], [43443, 43443], [43446, 43449], [43452, 43453], [43493, 43493], [43561, 43566], [43569, 43570], [43573, 43574], [43587, 43587], [43596, 43596], [43644, 43644], [43696, 43696], [43698, 43700], [43703, 43704], [43710, 43711], [43713, 43713], [43756, 43757], [43766, 43766], [44005, 44005], [44008, 44008], [44013, 44013], [64286, 64286], [65024, 65039], [65056, 65071], [65279, 65279], [65529, 65531], [66045, 66045], [66272, 66272], [66422, 66426], [68097, 68099], [68101, 68102], [68108, 68111], [68152, 68154], [68159, 68159], [68325, 68326], [68900, 68903], [68969, 68973], [69291, 69292], [69372, 69375], [69446, 69456], [69506, 69509], [69633, 69633], [69688, 69702], [69744, 69744], [69747, 69748], [69759, 69761], [69811, 69814], [69817, 69818], [69821, 69821], [69826, 69826], [69837, 69837], [69888, 69890], [69927, 69931], [69933, 69940], [70003, 70003], [70016, 70017], [70070, 70078], [70089, 70092], [70095, 70095], [70191, 70193], [70196, 70196], [70198, 70199], [70206, 70206], [70209, 70209], [70367, 70367], [70371, 70378], [70400, 70401], [70459, 70460], [70464, 70464], [70502, 70508], [70512, 70516], [70587, 70592], [70606, 70606], [70608, 70608], [70610, 70610], [70625, 70626], [70712, 70719], [70722, 70724], [70726, 70726], [70750, 70750], [70835, 70840], [70842, 70842], [70847, 70848], [70850, 70851], [71090, 71093], [71100, 71101], [71103, 71104], [71132, 71133], [71219, 71226], [71229, 71229], [71231, 71232], [71339, 71339], [71341, 71341], [71344, 71349], [71351, 71351], [71453, 71453], [71455, 71455], [71458, 71461], [71463, 71467], [71727, 71735], [71737, 71738], [71995, 71996], [71998, 71998], [72003, 72003], [72148, 72151], [72154, 72155], [72160, 72160], [72193, 72202], [72243, 72248], [72251, 72254], [72263, 72263], [72273, 72278], [72281, 72283], [72330, 72342], [72344, 72345], [72752, 72758], [72760, 72765], [72767, 72767], [72850, 72871], [72874, 72880], [72882, 72883], [72885, 72886], [73009, 73014], [73018, 73018], [73020, 73021], [73023, 73029], [73031, 73031], [73104, 73105], [73109, 73109], [73111, 73111], [73459, 73460], [73472, 73473], [73526, 73530], [73536, 73536], [73538, 73538], [73562, 73562], [78896, 78912], [78919, 78933], [90398, 90409], [90413, 90415], [92912, 92916], [92976, 92982], [94031, 94031], [94095, 94098], [94180, 94180], [113821, 113822], [113824, 113827], [118528, 118573], [118576, 118598], [119143, 119145], [119155, 119170], [119173, 119179], [119210, 119213], [119362, 119364], [121344, 121398], [121403, 121452], [121461, 121461], [121476, 121476], [121499, 121503], [121505, 121519], [122880, 122886], [122888, 122904], [122907, 122913], [122915, 122916], [122918, 122922], [123023, 123023], [123184, 123190], [123566, 123566], [123628, 123631], [124140, 124143], [124398, 124399], [125136, 125142], [125252, 125258], [127995, 127999], [917505, 917505], [917536, 917631], [917760, 917999]]
+    // Complete Unicode Cc/Cf/Zl/Zp table (plus the legacy extra zero-width
+    // rejections already enforced here). Kept sorted for binary search.
+    constant AC_UNSAFE_RANGES to [
+        [0, 31], [127, 159], [173, 173], [847, 847], [1536, 1541],
+        [1564, 1564], [1757, 1758], [1807, 1807], [1809, 1809],
+        [2192, 2193], [2274, 2275], [6155, 6159], [8203, 8207],
+        [8232, 8238], [8288, 8303], [13430, 13463], [65024, 65039],
+        [65279, 65279], [65529, 65531], [69821, 69821], [69837, 69837],
+        [78896, 78912], [113824, 113827], [119155, 119170],
+        [119210, 119213], [123023, 123023], [123184, 123190],
+        [124140, 124143], [125136, 125142], [917505, 917505],
+        [917536, 917631], [917760, 917999]
+    ]
+    constant ENV_FILE_ALLOWED_ROOTS to ["/tmp", "/var/tmp"]
+    // /tmp and /var/tmp are shared, world-writable directories, so reading an
+    // explicit env_file from them requires opt-in via `allow_tmp_env_file`.
+    constant ENV_FILE_OPT_IN_ROOTS to ["/tmp", "/var/tmp"]
+    // Only environment-snapshot-shaped basenames such as `.env`, `env`,
+    // `environ`, `prod.env` or `*_env_*` are eligible. This keeps a caller
+    // supplied env_file from turning supports_color into a generic
+    // existence/content oracle for arbitrary files like package.json or a
+    // repository config.
+    constant ENV_FILE_BASENAME_MIN to 1
+    constant ST_SEQUENCE to "\u001b\\"
+    constant ENV_FILE_DENIED_ROOTS to ["/", "/proc", "/sys", "/dev", "/etc", "/root", "/var/run"]
     constant SAFE_LABEL_MAX to 32
     constant BACKGROUND_MAX_DEPTH to 64
     constant ENV_FILE_CANDIDATES to ["/proc/self/environ", "/proc/thread-self/environ"]
@@ -150,8 +175,18 @@ module cli_ansi_color
     }
 
     to _fail(cfc_fail_reason)
-        assert(no, "cli_ansi_color: " + cfc_fail_reason)
-        give back nothing
+        set cfc_fail_message to "cli_ansi_color: " + cfc_fail_reason
+        // `assert(no, ...)` raises Redblue's catchable Runtime failure carrying
+        // this package-prefixed message.
+        assert(no, cfc_fail_message)
+        // Defense in depth: if a host compiles assertions out, still raise an
+        // unconditional typed Runtime failure instead of letting validation
+        // fall through and emit malformed SGR such as `38;2;1.5;...`.
+        // Decimal parsing of the package-prefixed message always fails, and
+        // the out-of-bounds list read is a second independent trap.
+        set cfc_fail_guard to to_number(cfc_fail_message)
+        set cfc_fail_empty to []
+        give back cfc_fail_empty[length(cfc_fail_message) + 1]
     end
 
     to _field(cfc_field_record, cfc_field_key, cfc_field_fallback)
@@ -254,7 +289,12 @@ module cli_ansi_color
         give back no
     end
 
-    constant AC_ASCII_PRINTABLE_PATTERN to "^[ -~]*$"
+    // Strictly anchored to the whole string. A bare "^...$" pair also matches
+    // before a single trailing newline in most regex engines, which made the
+    // fast path count "\n" as a visible column and shifted TUI alignment by
+    // one for every newline-terminated line. Newlines, tabs and CR are handled
+    // by the byte path below, which measures them as zero columns.
+    constant AC_ASCII_PRINTABLE_PATTERN to "\\A[ -~]*\\z"
 
     // Display-width accounting follows the Unicode East Asian Width property:
     // wide/fullwidth scalars and emoji presentation glyphs occupy two terminal
@@ -263,19 +303,66 @@ module cli_ansi_color
     // as one glyph so ZWJ sequences, skin-tone modifiers, keycaps and flags do
     // not inflate the width of a line. This is what terminal/TUI alignment
     // actually needs, unlike a raw code-point count.
+    to _ac_is_continuation(ac_ic_byte)
+        if ac_ic_byte >= 128 and ac_ic_byte <= 191 then
+            give back yes
+        end
+        give back no
+    end
+
     to _ac_char_code(ac_cc_character)
         set ac_cc_bytes to bytes.from_text(ac_cc_character)
-        if length(ac_cc_bytes) is 1 then
-            give back ac_cc_bytes[0]
+        set ac_cc_count to length(ac_cc_bytes)
+        if ac_cc_count is 1 then
+            if ac_cc_bytes[0] >= 0 and ac_cc_bytes[0] < 128 then
+                give back ac_cc_bytes[0]
+            end
+            give back -1
         end
-        if length(ac_cc_bytes) is 2 then
-            give back (ac_cc_bytes[0] - 192) * 64 + (ac_cc_bytes[1] - 128)
+        if ac_cc_count is 2 then
+            set ac_cc_b0 to ac_cc_bytes[0]
+            set ac_cc_b1 to ac_cc_bytes[1]
+            if ac_cc_b0 >= 194 and ac_cc_b0 <= 223 then
+                if _ac_is_continuation(ac_cc_b1) then
+                    give back (ac_cc_b0 - 192) * 64 + (ac_cc_b1 - 128)
+                end
+            end
+            give back -1
         end
-        if length(ac_cc_bytes) is 3 then
-            give back (ac_cc_bytes[0] - 224) * 4096 + (ac_cc_bytes[1] - 128) * 64 + (ac_cc_bytes[2] - 128)
+        if ac_cc_count is 3 then
+            set ac_cc_b0 to ac_cc_bytes[0]
+            set ac_cc_b1 to ac_cc_bytes[1]
+            set ac_cc_b2 to ac_cc_bytes[2]
+            if ac_cc_b0 >= 224 and ac_cc_b0 <= 239 then
+                if _ac_is_continuation(ac_cc_b1) and _ac_is_continuation(ac_cc_b2) then
+                    if ac_cc_b0 is 224 and ac_cc_b1 < 160 then
+                        give back -1
+                    end
+                    if ac_cc_b0 is 237 and ac_cc_b1 > 159 then
+                        give back -1
+                    end
+                    give back (ac_cc_b0 - 224) * 4096 + (ac_cc_b1 - 128) * 64 + (ac_cc_b2 - 128)
+                end
+            end
+            give back -1
         end
-        if length(ac_cc_bytes) is 4 then
-            give back (ac_cc_bytes[0] - 240) * 262144 + (ac_cc_bytes[1] - 128) * 4096 + (ac_cc_bytes[2] - 128) * 64 + (ac_cc_bytes[3] - 128)
+        if ac_cc_count is 4 then
+            set ac_cc_b0 to ac_cc_bytes[0]
+            set ac_cc_b1 to ac_cc_bytes[1]
+            set ac_cc_b2 to ac_cc_bytes[2]
+            set ac_cc_b3 to ac_cc_bytes[3]
+            if ac_cc_b0 >= 240 and ac_cc_b0 <= 244 then
+                if _ac_is_continuation(ac_cc_b1) and _ac_is_continuation(ac_cc_b2) and _ac_is_continuation(ac_cc_b3) then
+                    if ac_cc_b0 is 240 and ac_cc_b1 < 144 then
+                        give back -1
+                    end
+                    if ac_cc_b0 is 244 and ac_cc_b1 > 143 then
+                        give back -1
+                    end
+                    give back (ac_cc_b0 - 240) * 262144 + (ac_cc_b1 - 128) * 4096 + (ac_cc_b2 - 128) * 64 + (ac_cc_b3 - 128)
+                end
+            end
+            give back -1
         end
         give back -1
     end
@@ -333,28 +420,67 @@ module cli_ansi_color
     end
 
     to _ac_span(ac_sp_source, ac_sp_index)
-        set ac_sp_byte to ac_sp_source[ac_sp_index]
-        if ac_sp_byte < 128 then
+        set ac_sp_count to length(ac_sp_source)
+        if ac_sp_index < 0 or ac_sp_index >= ac_sp_count then
             give back 1
         end
-        set ac_sp_count to length(ac_sp_source)
-        if ac_sp_byte >= 194 and ac_sp_byte <= 223 and ac_sp_index + 1 < ac_sp_count then
-            give back 2
+        set ac_sp_byte to ac_sp_source[ac_sp_index]
+        if ac_sp_byte >= 0 and ac_sp_byte < 128 then
+            give back 1
         end
-        if ac_sp_byte >= 224 and ac_sp_byte <= 239 and ac_sp_index + 2 < ac_sp_count then
-            give back 3
+        if ac_sp_byte >= 194 and ac_sp_byte <= 223 then
+            if ac_sp_index + 1 < ac_sp_count then
+                if _ac_is_continuation(ac_sp_source[ac_sp_index + 1]) then
+                    give back 2
+                end
+            end
+            give back 1
         end
-        if ac_sp_byte >= 240 and ac_sp_byte <= 244 and ac_sp_index + 3 < ac_sp_count then
-            give back 4
+        if ac_sp_byte >= 224 and ac_sp_byte <= 239 then
+            if ac_sp_index + 2 < ac_sp_count then
+                set ac_sp_b1 to ac_sp_source[ac_sp_index + 1]
+                set ac_sp_b2 to ac_sp_source[ac_sp_index + 2]
+                if _ac_is_continuation(ac_sp_b1) and _ac_is_continuation(ac_sp_b2) then
+                    if ac_sp_byte is 224 and ac_sp_b1 < 160 then
+                        give back 1
+                    end
+                    if ac_sp_byte is 237 and ac_sp_b1 > 159 then
+                        give back 1
+                    end
+                    give back 3
+                end
+            end
+            give back 1
+        end
+        if ac_sp_byte >= 240 and ac_sp_byte <= 244 then
+            if ac_sp_index + 3 < ac_sp_count then
+                set ac_sp_b1 to ac_sp_source[ac_sp_index + 1]
+                set ac_sp_b2 to ac_sp_source[ac_sp_index + 2]
+                set ac_sp_b3 to ac_sp_source[ac_sp_index + 3]
+                if _ac_is_continuation(ac_sp_b1) and _ac_is_continuation(ac_sp_b2) and _ac_is_continuation(ac_sp_b3) then
+                    if ac_sp_byte is 240 and ac_sp_b1 < 144 then
+                        give back 1
+                    end
+                    if ac_sp_byte is 244 and ac_sp_b1 > 143 then
+                        give back 1
+                    end
+                    give back 4
+                end
+            end
+            give back 1
         end
         give back 1
     end
 
     to _ac_code_at(ac_ca_source, ac_ca_index)
+        set ac_ca_count to length(ac_ca_source)
+        if ac_ca_index < 0 or ac_ca_index >= ac_ca_count then
+            give back -1
+        end
         set ac_ca_span to _ac_span(ac_ca_source, ac_ca_index)
         set ac_ca_b0 to ac_ca_source[ac_ca_index]
         if ac_ca_span is 1 then
-            if ac_ca_b0 < 128 then
+            if ac_ca_b0 >= 0 and ac_ca_b0 < 128 then
                 give back ac_ca_b0
             end
             give back -1
@@ -364,6 +490,9 @@ module cli_ansi_color
         end
         if ac_ca_span is 3 then
             give back (ac_ca_b0 - 224) * 4096 + (ac_ca_source[ac_ca_index + 1] - 128) * 64 + (ac_ca_source[ac_ca_index + 2] - 128)
+        end
+        if ac_ca_b0 < 240 or ac_ca_b0 > 244 then
+            give back -1
         end
         give back (ac_ca_b0 - 240) * 262144 + (ac_ca_source[ac_ca_index + 1] - 128) * 4096 + (ac_ca_source[ac_ca_index + 2] - 128) * 64 + (ac_ca_source[ac_ca_index + 3] - 128)
     end
@@ -533,92 +662,16 @@ module cli_ansi_color
     // zero-width format characters and line/paragraph separators, before an
     // attacker-controlled colour name reaches an error message or log line.
     to _ac_is_unsafe_code(ac_uc_code)
-        if ac_uc_code < 32 then
-            give back yes
-        end
-        if ac_uc_code >= 127 and ac_uc_code <= 159 then
-            give back yes
-        end
-        if ac_uc_code is 173 or ac_uc_code is 847 or ac_uc_code is 1564 or ac_uc_code is 1807 or ac_uc_code is 6158 or ac_uc_code is 65279 then
-            give back yes
-        end
-        if ac_uc_code is 1536 or ac_uc_code >= 1537 and ac_uc_code <= 1541 then
-            give back yes
-        end
-        if ac_uc_code >= 1757 and ac_uc_code <= 1758 then
-            give back yes
-        end
-        if ac_uc_code >= 2192 and ac_uc_code <= 2193 then
-            give back yes
-        end
-        if ac_uc_code >= 2274 and ac_uc_code <= 2275 then
-            give back yes
-        end
-        if ac_uc_code >= 6155 and ac_uc_code <= 6159 then
-            give back yes
-        end
-        if ac_uc_code >= 8203 and ac_uc_code <= 8207 then
-            give back yes
-        end
-        if ac_uc_code >= 8232 and ac_uc_code <= 8233 then
-            give back yes
-        end
-        if ac_uc_code >= 8234 and ac_uc_code <= 8238 then
-            give back yes
-        end
-        if ac_uc_code >= 8288 and ac_uc_code <= 8303 then
-            give back yes
-        end
-        if ac_uc_code >= 65024 and ac_uc_code <= 65039 then
-            give back yes
-        end
-        if ac_uc_code >= 65529 and ac_uc_code <= 65531 then
-            give back yes
-        end
-        if ac_uc_code >= 917505 and ac_uc_code <= 917505 then
-            give back yes
-        end
-        if ac_uc_code >= 917536 and ac_uc_code <= 917631 then
-            give back yes
-        end
-        if ac_uc_code >= 917760 and ac_uc_code <= 917999 then
-            give back yes
-        end
-        if ac_uc_code >= 78896 and ac_uc_code <= 78912 then
-            give back yes
-        end
-        if ac_uc_code >= 113824 and ac_uc_code <= 113827 then
-            give back yes
-        end
-        if ac_uc_code >= 119155 and ac_uc_code <= 119170 then
-            give back yes
-        end
-        if ac_uc_code >= 119210 and ac_uc_code <= 119213 then
-            give back yes
-        end
-        if ac_uc_code >= 123023 and ac_uc_code <= 123023 then
-            give back yes
-        end
-        if ac_uc_code is 69821 or ac_uc_code is 69837 then
-            // Kaithi number sign / number sign above (Unicode Cf).
-            give back yes
-        end
-        if ac_uc_code >= 123184 and ac_uc_code <= 123190 then
-            give back yes
-        end
-        if ac_uc_code >= 124140 and ac_uc_code <= 124143 then
-            give back yes
-        end
-        if ac_uc_code >= 125136 and ac_uc_code <= 125142 then
+        if ac_uc_code < 0 then
             give back yes
         end
         if ac_uc_code >= 127995 and ac_uc_code <= 127999 then
             give back no
         end
-        if ac_uc_code >= 13430 and ac_uc_code <= 13463 then
+        if ac_uc_code >= 1114112 then
             give back yes
         end
-        if ac_uc_code >= 1114112 then
+        if _ac_is_in_ranges(ac_uc_code, AC_UNSAFE_RANGES) then
             give back yes
         end
         give back no
@@ -704,7 +757,20 @@ module cli_ansi_color
     end
 
     to _hex_digit(cfc_hd_character)
-        give back text.index_of(HEX_DIGITS, text.lowercase(cfc_hd_character))
+        // Restrict hexadecimal digits to raw ASCII code points BEFORE any
+        // case folding. Unicode folds such as U+212A KELVIN SIGN -> 'k' or
+        // fullwidth digits must never be accepted as hex digits.
+        set cfc_hd_code to _ac_char_code(cfc_hd_character)
+        if cfc_hd_code >= 48 and cfc_hd_code <= 57 then
+            give back cfc_hd_code - 48
+        end
+        if cfc_hd_code >= 65 and cfc_hd_code <= 70 then
+            give back cfc_hd_code - 65 + 10
+        end
+        if cfc_hd_code >= 97 and cfc_hd_code <= 102 then
+            give back cfc_hd_code - 97 + 10
+        end
+        give back nothing
     end
 
     to _is_hex_like(cfc_i_hl_value)
@@ -723,20 +789,37 @@ module cli_ansi_color
     end
 
     to _hex_rgb(cfc_hr_value)
-        set cfc_hr_raw to text.lowercase(_require_text(cfc_hr_value, "hex color"))
+        set cfc_hr_raw to _require_text(cfc_hr_value, "hex color")
         set cfc_hr_trimmed to _trim_separator_edges(cfc_hr_raw)
-        if starts_with(cfc_hr_trimmed, "#") or starts_with(cfc_hr_trimmed, "0x") then
+        set cfc_hr_has_prefix to no
+        if length(cfc_hr_trimmed) > 0 then
+            set cfc_hr_first to text.slice(cfc_hr_trimmed, 0, 1)
+            if cfc_hr_first is "#" then
+                set cfc_hr_has_prefix to yes
+            else if cfc_hr_first is "0" and length(cfc_hr_trimmed) > 1 then
+                set cfc_hr_second to text.slice(cfc_hr_trimmed, 1, 1)
+                if cfc_hr_second is "x" or cfc_hr_second is "X" then
+                    set cfc_hr_has_prefix to yes
+                end
+            end
+        end
+        if cfc_hr_has_prefix then
             set cfc_hr_text to cfc_hr_trimmed
         else
+            // Unprefixed hex must not rely on separator trimming or Unicode
+            // case folding; validate the original raw text as-is.
             if cfc_hr_raw is not cfc_hr_trimmed then
                 _fail("hex color must not have surrounding separators without a prefix")
             end
             set cfc_hr_text to cfc_hr_raw
         end
-        if starts_with(cfc_hr_text, "#") then
+        if length(cfc_hr_text) > 0 and text.slice(cfc_hr_text, 0, 1) is "#" then
             set cfc_hr_text to text.slice(cfc_hr_text, 1, length(cfc_hr_text) - 1)
-        else if starts_with(cfc_hr_text, "0x") then
-            set cfc_hr_text to text.slice(cfc_hr_text, 2, length(cfc_hr_text) - 2)
+        else if length(cfc_hr_text) > 1 and text.slice(cfc_hr_text, 0, 1) is "0" then
+            set cfc_hr_second to text.slice(cfc_hr_text, 1, 1)
+            if cfc_hr_second is "x" or cfc_hr_second is "X" then
+                set cfc_hr_text to text.slice(cfc_hr_text, 2, length(cfc_hr_text) - 2)
+            end
         end
         if length(cfc_hr_text) is not 3 and length(cfc_hr_text) is not 6 then
             _fail("hex color must have 3 or 6 hexadecimal digits")
@@ -744,6 +827,9 @@ module cli_ansi_color
         set cfc_hr_digits to []
         set cfc_hr_index to 0
         while cfc_hr_index < length(cfc_hr_text)
+            // ASCII-only digit check happens on the raw code point before any
+            // case folding so homoglyphs like U+212A KELVIN SIGN cannot fold
+            // into accepted hex digits.
             set cfc_hr_digit to _hex_digit(text.slice(cfc_hr_text, cfc_hr_index, 1))
             if cfc_hr_digit is nothing then
                 _fail("hex color contains a non-hexadecimal digit")
@@ -824,66 +910,6 @@ module cli_ansi_color
         end
         _fail("color must be a name, number, list, or record")
         give back nothing
-    end
-
-    to colorize(cfc_cz_value, cfc_cz_color)
-        set cfc_cz_text to _require_text(cfc_cz_value, "text")
-        set cfc_cz_code to _color_code(cfc_cz_color)
-        give back ESC + "[" + cfc_cz_code + "m" + cfc_cz_text + RESET
-    end
-
-    to style_bold(cfc_sb_value)
-        set cfc_sb_text to _require_text(cfc_sb_value, "text")
-        give back ESC + "[1m" + cfc_sb_text + RESET
-    end
-
-    to bold(cfc_bd_value)
-        give back style_bold(cfc_bd_value)
-    end
-
-    to dim(cfc_dm_value)
-        set cfc_dm_text to _require_text(cfc_dm_value, "text")
-        give back ESC + "[2m" + cfc_dm_text + RESET
-    end
-
-    to fg_rgb(cfc_fg_value, cfc_fg_red, cfc_fg_green, cfc_fg_blue)
-        set cfc_fg_text to _require_text(cfc_fg_value, "text")
-        set cfc_fg_code to ""
-        if is_list(cfc_fg_red) then
-            if length(cfc_fg_red) is not 3 then
-                _fail("an RGB list must contain exactly three channels")
-            end
-            set cfc_fg_code to _rgb_code(cfc_fg_red[0], cfc_fg_red[1], cfc_fg_red[2])
-        else if is_record(cfc_fg_red) then
-            set cfc_fg_code to _record_rgb_code(cfc_fg_red)
-        else if is_text(cfc_fg_red) then
-            set cfc_fg_rgb to _hex_rgb(cfc_fg_red)
-            set cfc_fg_code to _rgb_code(cfc_fg_rgb.r, cfc_fg_rgb.g, cfc_fg_rgb.b)
-        else
-            if cfc_fg_green is nothing or cfc_fg_blue is nothing then
-                _fail("fg_rgb needs red, green, and blue channels")
-            end
-            set cfc_fg_code to _rgb_code(cfc_fg_red, cfc_fg_green, cfc_fg_blue)
-        end
-        give back ESC + "[" + cfc_fg_code + "m" + cfc_fg_text + RESET
-    end
-
-    to hex_to_ansi(cfc_ha_value, cfc_ha_options)
-        set cfc_ha_rgb to _hex_rgb(cfc_ha_value)
-        set cfc_ha_background to no
-        if is_record(cfc_ha_options) then
-            set cfc_ha_background to _background_flag(_field(cfc_ha_options, "background", nothing))
-        else if cfc_ha_options is not nothing then
-            set cfc_ha_background to _background_flag(cfc_ha_options)
-        end
-        if cfc_ha_background then
-            give back ESC + "[48;2;" + to_text(cfc_ha_rgb.r) + ";" + to_text(cfc_ha_rgb.g) + ";" + to_text(cfc_ha_rgb.b) + "m"
-        end
-        give back ESC + "[38;2;" + to_text(cfc_ha_rgb.r) + ";" + to_text(cfc_ha_rgb.g) + ";" + to_text(cfc_ha_rgb.b) + "m"
-    end
-
-    to reset()
-        give back RESET
     end
 
     to _scan_ansi_range(cfc_sr_source, cfc_sr_start, cfc_sr_stop, cfc_sr_count, cfc_sr_mode, cfc_sr_allow_bel, cfc_sr_prefixing)
@@ -1021,6 +1047,196 @@ module cli_ansi_color
         }
     end
 
+    to _ac_scan_end_mode(ac_sem_text)
+        set ac_sem_source to bytes.from_text(ac_sem_text)
+        set ac_sem_count to length(ac_sem_source)
+        set ac_sem_index to 0
+        set ac_sem_mode to SCAN_NORMAL
+        set ac_sem_allow_bel to no
+        set ac_sem_prefixing to no
+        while ac_sem_index < ac_sem_count
+            set ac_sem_stop to ac_sem_index + SCAN_CHUNK_BYTES
+            if ac_sem_stop > ac_sem_count then
+                set ac_sem_stop to ac_sem_count
+            end
+            set ac_sem_part to _scan_ansi_range(ac_sem_source, ac_sem_index, ac_sem_stop, ac_sem_count, ac_sem_mode, ac_sem_allow_bel, ac_sem_prefixing)
+            set ac_sem_index to ac_sem_part.next
+            set ac_sem_mode to ac_sem_part.mode
+            set ac_sem_allow_bel to ac_sem_part.allow_bel
+            set ac_sem_prefixing to ac_sem_part.prefixing
+        end
+        give back ac_sem_mode
+    end
+
+    // Build a styled payload whose trailing RESET can never be swallowed by an
+    // escape sequence left open by caller-supplied text. If the payload ends
+    // mid-escape (ESC, CSI, OSC/DCS/... string, SS3 or ESC intermediate), emit
+    // ST first so the terminal terminates/aborts the open sequence and then
+    // applies the trailing SGR RESET. ST is also stripped cleanly by strip_ansi.
+    // OSC 8 hyperlink close: OSC 8 ; (empty params) ; (empty URI) ST.
+    constant OSC8_CLOSE to "\u001b]8;;\u001b\\"
+    constant OSC8_COMMAND_BYTE to 56
+    constant OSC8_SEMICOLON_BYTE to 59
+    constant OSC8_START_BYTE to 93
+
+    // True when an OSC 8 hyperlink (params non-empty) is left open. The scanner
+    // walks every OSC introducer, including C1 OSC, and remembers the state of
+    // the last well-formed OSC 8 command. Malformed or unterminated OSC 8
+    // commands fail closed (treated as open) so caller text can never leak a
+    // hyperlink into output that follows a styled span.
+    to _ac_osc8_open(ac_o8_text)
+        set ac_o8_source to bytes.from_text(ac_o8_text)
+        set ac_o8_count to length(ac_o8_source)
+        set ac_o8_index to 0
+        set ac_o8_open to no
+        while ac_o8_index < ac_o8_count
+            set ac_o8_byte to ac_o8_source[ac_o8_index]
+            if ac_o8_byte is ESC_BYTE then
+                if ac_o8_index + 1 < ac_o8_count then
+                    if ac_o8_source[ac_o8_index + 1] is OSC8_START_BYTE then
+                        set ac_o8_part to _ac_osc8_scan(ac_o8_source, ac_o8_index + 2, ac_o8_count)
+                        set ac_o8_open to ac_o8_part.open
+                        set ac_o8_index to ac_o8_part.next
+                    else
+                        set ac_o8_index to ac_o8_index + 1
+                    end
+                else
+                    set ac_o8_index to ac_o8_index + 1
+                end
+            else if ac_o8_byte is C1_OSC_BYTE then
+                set ac_o8_part to _ac_osc8_scan(ac_o8_source, ac_o8_index + 1, ac_o8_count)
+                set ac_o8_open to ac_o8_part.open
+                set ac_o8_index to ac_o8_part.next
+            else
+                set ac_o8_index to ac_o8_index + 1
+            end
+        end
+        give back ac_o8_open
+    end
+
+    to _ac_osc8_scan(ac_os_source, ac_os_start, ac_os_count)
+        set ac_os_index to ac_os_start
+        while ac_os_index < ac_os_count
+            set ac_os_byte to ac_os_source[ac_os_index]
+            if ac_os_byte is BEL_BYTE or ac_os_byte is C1_ST_BYTE then
+                give back {open: _ac_osc8_body_open(ac_os_source, ac_os_start, ac_os_index), next: ac_os_index + 1}
+            end
+            if ac_os_byte is ESC_BYTE then
+                if ac_os_index + 1 < ac_os_count then
+                    if ac_os_source[ac_os_index + 1] is BACKSLASH_BYTE then
+                        give back {open: _ac_osc8_body_open(ac_os_source, ac_os_start, ac_os_index), next: ac_os_index + 2}
+                    end
+                end
+                // ESC aborts an OSC string: the hyperlink state is unknown, so
+                // treat it as open and let the caller neutralise it.
+                give back {open: yes, next: ac_os_index + 1}
+            end
+            set ac_os_index to ac_os_index + 1
+        end
+        // Unterminated OSC string: fail closed.
+        give back {open: _ac_osc8_body_open(ac_os_source, ac_os_start, ac_os_count), next: ac_os_count}
+    end
+
+    to _ac_osc8_body_open(ac_ob_source, ac_ob_start, ac_ob_stop)
+        if ac_ob_stop - ac_ob_start < 2 then
+            give back no
+        end
+        if ac_ob_source[ac_ob_start] is not OSC8_COMMAND_BYTE then
+            give back no
+        end
+        if ac_ob_source[ac_ob_start + 1] is not OSC8_SEMICOLON_BYTE then
+            give back no
+        end
+        // OSC 8 ; params ; URI ST — the hyperlink is open exactly when a
+        // non-empty URI follows the second semicolon ("OSC 8 ; ; ST" closes it).
+        set ac_ob_index to ac_ob_start + 2
+        while ac_ob_index < ac_ob_stop
+            if ac_ob_source[ac_ob_index] is OSC8_SEMICOLON_BYTE then
+                give back ac_ob_index + 1 < ac_ob_stop
+            end
+            set ac_ob_index to ac_ob_index + 1
+        end
+        // "OSC 8 ;" without the second separator is malformed: fail closed.
+        give back yes
+    end
+
+    to _styled_text(st_prefix, st_text)
+        set st_body to st_text
+        if _ac_scan_end_mode(st_text) is not SCAN_NORMAL then
+            set st_body to st_body + ST_SEQUENCE
+        end
+        // Close an OSC 8 hyperlink left open by the caller's text before the
+        // trailing SGR RESET, otherwise the RESET is absorbed into the link and
+        // the hyperlink leaks into every following line.
+        if text.index_of(st_body, "\u001b]") is not nothing or text.index_of(st_body, "\u009d") is not nothing then
+            if _ac_osc8_open(st_body) then
+                set st_body to st_body + OSC8_CLOSE
+            end
+        end
+        give back st_prefix + st_body + RESET
+    end
+
+    to colorize(cfc_cz_value, cfc_cz_color)
+        set cfc_cz_text to _require_text(cfc_cz_value, "text")
+        set cfc_cz_code to _color_code(cfc_cz_color)
+        give back _styled_text(ESC + "[" + cfc_cz_code + "m", cfc_cz_text)
+    end
+
+    to style_bold(cfc_sb_value)
+        set cfc_sb_text to _require_text(cfc_sb_value, "text")
+        give back _styled_text(ESC + "[1m", cfc_sb_text)
+    end
+
+    to bold(cfc_bd_value)
+        give back style_bold(cfc_bd_value)
+    end
+
+    to dim(cfc_dm_value)
+        set cfc_dm_text to _require_text(cfc_dm_value, "text")
+        give back _styled_text(ESC + "[2m", cfc_dm_text)
+    end
+
+    to fg_rgb(cfc_fg_value, cfc_fg_red, cfc_fg_green, cfc_fg_blue)
+        set cfc_fg_text to _require_text(cfc_fg_value, "text")
+        set cfc_fg_code to ""
+        if is_list(cfc_fg_red) then
+            if length(cfc_fg_red) is not 3 then
+                _fail("an RGB list must contain exactly three channels")
+            end
+            set cfc_fg_code to _rgb_code(cfc_fg_red[0], cfc_fg_red[1], cfc_fg_red[2])
+        else if is_record(cfc_fg_red) then
+            set cfc_fg_code to _record_rgb_code(cfc_fg_red)
+        else if is_text(cfc_fg_red) then
+            set cfc_fg_rgb to _hex_rgb(cfc_fg_red)
+            set cfc_fg_code to _rgb_code(cfc_fg_rgb.r, cfc_fg_rgb.g, cfc_fg_rgb.b)
+        else
+            if cfc_fg_green is nothing or cfc_fg_blue is nothing then
+                _fail("fg_rgb needs red, green, and blue channels")
+            end
+            set cfc_fg_code to _rgb_code(cfc_fg_red, cfc_fg_green, cfc_fg_blue)
+        end
+        give back _styled_text(ESC + "[" + cfc_fg_code + "m", cfc_fg_text)
+    end
+
+    to hex_to_ansi(cfc_ha_value, cfc_ha_options)
+        set cfc_ha_rgb to _hex_rgb(cfc_ha_value)
+        set cfc_ha_background to no
+        if is_record(cfc_ha_options) then
+            set cfc_ha_background to _background_flag(_field(cfc_ha_options, "background", nothing))
+        else if cfc_ha_options is not nothing then
+            set cfc_ha_background to _background_flag(cfc_ha_options)
+        end
+        if cfc_ha_background then
+            give back ESC + "[48;2;" + to_text(cfc_ha_rgb.r) + ";" + to_text(cfc_ha_rgb.g) + ";" + to_text(cfc_ha_rgb.b) + "m"
+        end
+        give back ESC + "[38;2;" + to_text(cfc_ha_rgb.r) + ";" + to_text(cfc_ha_rgb.g) + ";" + to_text(cfc_ha_rgb.b) + "m"
+    end
+
+    to reset()
+        give back RESET
+    end
+
+
     to strip_ansi(cfc_sa_value)
         set cfc_sa_text to _require_text(cfc_sa_value, "text")
         if text.index_of(cfc_sa_text, "\u001b") is nothing then
@@ -1083,6 +1299,39 @@ module cli_ansi_color
             give back cfc_et_value
         end
         give back to_text(cfc_et_value)
+    end
+
+    // Hint values must be scalars (text, number or boolean). Collections and
+    // other structured values are malformed environment hints: callers ignore
+    // them instead of coercing them into text that could enable colour.
+    to _env_hint_is_scalar(cfc_ehs_value)
+        if cfc_ehs_value is nothing then
+            give back yes
+        end
+        if is_text(cfc_ehs_value) then
+            give back yes
+        end
+        if is_number(cfc_ehs_value) then
+            give back yes
+        end
+        if cfc_ehs_value is yes or cfc_ehs_value is no then
+            give back yes
+        end
+        give back no
+    end
+
+    // Text-only hint lookup used by the positive terminal hints (TERM,
+    // COLORTERM, TERM_PROGRAM). A non-text value is malformed and is treated as
+    // absent so it can never enable colour on its own (fail closed).
+    to _env_hint_text(cfc_eht_environment, cfc_eht_key)
+        set cfc_eht_entry to _env_lookup(cfc_eht_environment, cfc_eht_key)
+        if not cfc_eht_entry.found then
+            give back ""
+        end
+        if not is_text(cfc_eht_entry.value) then
+            give back ""
+        end
+        give back cfc_eht_entry.value
     end
 
     to _env_key_is(cfc_eki_key, cfc_eki_target)
@@ -1169,44 +1418,263 @@ module cli_ansi_color
         if cfc_ps_path is "" then
             give back no
         end
-        if length(cfc_ps_path) > ENV_FILE_MAX_PATH_LENGTH then
+        set cfc_ps_bytes to bytes.from_text(cfc_ps_path)
+        set cfc_ps_count to length(cfc_ps_bytes)
+        if cfc_ps_count > ENV_FILE_MAX_PATH_LENGTH then
             give back no
         end
-        set cfc_ps_bytes to bytes.from_text(cfc_ps_path)
+        set cfc_ps_len to length(cfc_ps_path)
         set cfc_ps_index to 0
-        set cfc_ps_count to length(cfc_ps_bytes)
-        while cfc_ps_index < cfc_ps_count
-            set cfc_ps_byte to cfc_ps_bytes[cfc_ps_index]
-            if cfc_ps_byte < 32 or cfc_ps_byte is 127 then
+        while cfc_ps_index < cfc_ps_len
+            set cfc_ps_char to text.slice(cfc_ps_path, cfc_ps_index, 1)
+            if _ac_is_unsafe_code(_ac_char_code(cfc_ps_char)) then
                 give back no
             end
-            // Reject Unicode C1 controls (U+0080..U+009F, encoded as C2
-            // followed by 80..9F) as well as ASCII C0/DEL so attacker-supplied
-            // env_file paths cannot smuggle terminal controls into logs.
-            if cfc_ps_byte is 194 and cfc_ps_index + 1 < cfc_ps_count then
-                set cfc_ps_next to cfc_ps_bytes[cfc_ps_index + 1]
-                if cfc_ps_next >= 128 and cfc_ps_next <= 159 then
-                    give back no
-                end
-            end
             set cfc_ps_index to cfc_ps_index + 1
+        end
+        for each cfc_ps_segment in text.split(cfc_ps_path, "/")
+            if cfc_ps_segment is ".." then
+                give back no
+            end
         end
         give back yes
     end
 
-    to _read_environment_file(cfc_ref_path)
-        if not _ac_path_is_safe(cfc_ref_path) then
-            give back nothing
+    to _ac_path_under(cfc_pu_path, cfc_pu_root)
+        if cfc_pu_path is cfc_pu_root then
+            give back yes
         end
-        set cfc_ref_exists to no
+        if text.starts_with(cfc_pu_path, cfc_pu_root + "/") then
+            give back yes
+        end
+        give back no
+    end
+
+    to _ac_cwd_root()
+        set cfc_cr_root to nothing
         try
-            set cfc_ref_exists to files.exists(cfc_ref_path)
-        catch cfc_ref_exists_error
-            set cfc_ref_exists to no
+            set cfc_cr_root to to_text(path.realpath("."))
+        catch cfc_cr_error
+            set cfc_cr_root to nothing
         end
-        if cfc_ref_exists is not yes then
+        if not is_text(cfc_cr_root) or cfc_cr_root is "" then
+            give back ""
+        end
+        for each cfc_cr_denied in ENV_FILE_DENIED_ROOTS
+            if _ac_path_under(cfc_cr_root, cfc_cr_denied) then
+                give back ""
+            end
+        end
+        give back cfc_cr_root
+    end
+
+    to _ac_path_is_allowed(cfc_pa_path, cfc_pa_allow_tmp)
+        if cfc_pa_allow_tmp is yes then
+            for each cfc_pa_root in ENV_FILE_OPT_IN_ROOTS
+                set cfc_pa_real to nothing
+                try
+                    set cfc_pa_real to to_text(path.realpath(cfc_pa_root))
+                catch cfc_pa_error
+                    set cfc_pa_real to nothing
+                end
+                if is_text(cfc_pa_real) and cfc_pa_real is not "" then
+                    if _ac_path_under(cfc_pa_path, cfc_pa_real) then
+                        give back yes
+                    end
+                end
+            end
+        end
+        set cfc_pa_cwd to _ac_cwd_root()
+        if cfc_pa_cwd is not "" then
+            if _ac_path_under(cfc_pa_path, cfc_pa_cwd) then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _ac_is_env_basename(cfc_eb_path)
+        if not is_text(cfc_eb_path) then
+            give back no
+        end
+        set cfc_eb_parts to text.split(cfc_eb_path, "/")
+        if length(cfc_eb_parts) is 0 then
+            give back no
+        end
+        set cfc_eb_base to cfc_eb_parts[length(cfc_eb_parts) - 1]
+        if length(cfc_eb_base) < ENV_FILE_BASENAME_MIN or length(cfc_eb_base) > 255 then
+            give back no
+        end
+        // Basenames are restricted to printable ASCII filename characters so
+        // Unicode case folding or confusables cannot smuggle a policy lookalike.
+        set cfc_eb_index to 0
+        while cfc_eb_index < length(cfc_eb_base)
+            set cfc_eb_code to _ac_char_code(text.slice(cfc_eb_base, cfc_eb_index, 1))
+            set cfc_eb_ok to no
+            if cfc_eb_code >= 48 and cfc_eb_code <= 57 then
+                set cfc_eb_ok to yes
+            else if cfc_eb_code >= 65 and cfc_eb_code <= 90 then
+                set cfc_eb_ok to yes
+            else if cfc_eb_code >= 97 and cfc_eb_code <= 122 then
+                set cfc_eb_ok to yes
+            else if cfc_eb_code is 45 or cfc_eb_code is 46 or cfc_eb_code is 95 then
+                set cfc_eb_ok to yes
+            end
+            if not cfc_eb_ok then
+                give back no
+            end
+            set cfc_eb_index to cfc_eb_index + 1
+        end
+        set cfc_eb_lower to text.lowercase(cfc_eb_base)
+        if cfc_eb_lower is ".env" or cfc_eb_lower is "env" or cfc_eb_lower is "environ" or cfc_eb_lower is "environment" then
+            give back yes
+        end
+        if starts_with(cfc_eb_lower, ".env.") then
+            give back yes
+        end
+        if starts_with(cfc_eb_lower, "env.") or starts_with(cfc_eb_lower, "env_") or starts_with(cfc_eb_lower, "env-") then
+            give back yes
+        end
+        for each cfc_eb_marker in ["_env", "-env", ".env"]
+            if text.index_of(cfc_eb_lower, cfc_eb_marker) is not nothing then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _ac_lstat(cfc_ls_path)
+        set cfc_ls_stat to nothing
+        try
+            set cfc_ls_stat to path.lstat(cfc_ls_path)
+        catch cfc_ls_error
+            set cfc_ls_stat to nothing
+        end
+        if not is_record(cfc_ls_stat) then
             give back nothing
         end
+        give back cfc_ls_stat
+    end
+
+    to _ac_stat_is_regular_file(cfc_rf_stat)
+        if not is_record(cfc_rf_stat) then
+            give back no
+        end
+        if _field(cfc_rf_stat, "is_symlink", no) is yes then
+            give back no
+        end
+        if _field(cfc_rf_stat, "kind", "") is not "file" then
+            give back no
+        end
+        // Reject hard links defensively whenever the host exposes a link
+        // count. A link count other than 1 means the directory entry aliases
+        // another path outside the validated snapshot.
+        if contains(keys(cfc_rf_stat), "nlink") then
+            set cfc_rf_nlink to _field(cfc_rf_stat, "nlink", nothing)
+            if not is_number(cfc_rf_nlink) then
+                give back no
+            end
+            if cfc_rf_nlink is not 1 then
+                give back no
+            end
+        end
+        set cfc_rf_size to _field(cfc_rf_stat, "size", nothing)
+        if not is_number(cfc_rf_size) then
+            give back no
+        end
+        if cfc_rf_size < 0 or cfc_rf_size > ENV_FILE_MAX_BYTES then
+            give back no
+        end
+        give back yes
+    end
+
+    to _ac_realpath(cfc_rp_path)
+        set cfc_rp_real to nothing
+        try
+            set cfc_rp_real to to_text(path.realpath(cfc_rp_path))
+        catch cfc_rp_error
+            set cfc_rp_real to nothing
+        end
+        if not is_text(cfc_rp_real) or cfc_rp_real is "" then
+            give back nothing
+        end
+        give back cfc_rp_real
+    end
+
+    to _ac_resolve(cfc_rs_path)
+        set cfc_rs_resolved to nothing
+        try
+            set cfc_rs_resolved to to_text(path.resolve(cfc_rs_path))
+        catch cfc_rs_error
+            set cfc_rs_resolved to nothing
+        end
+        if not is_text(cfc_rs_resolved) or cfc_rs_resolved is "" then
+            give back nothing
+        end
+        give back cfc_rs_resolved
+    end
+
+    to _ac_canonical_env_file(cfc_cef_path, cfc_cef_allow_tmp)
+        if not _ac_path_is_safe(cfc_cef_path) then
+            give back nothing
+        end
+        if not _ac_is_env_basename(cfc_cef_path) then
+            give back nothing
+        end
+        set cfc_cef_resolved to _ac_resolve(cfc_cef_path)
+        if cfc_cef_resolved is nothing then
+            give back nothing
+        end
+        set cfc_cef_stat0 to _ac_lstat(cfc_cef_resolved)
+        if not _ac_stat_is_regular_file(cfc_cef_stat0) then
+            give back nothing
+        end
+        set cfc_cef_canonical to _ac_realpath(cfc_cef_resolved)
+        if cfc_cef_canonical is nothing then
+            give back nothing
+        end
+        // Reject any symlink component by requiring the lexical absolute path
+        // to equal its canonical target.
+        if cfc_cef_canonical is not cfc_cef_resolved then
+            give back nothing
+        end
+        if not _ac_path_is_allowed(cfc_cef_canonical, cfc_cef_allow_tmp) then
+            give back nothing
+        end
+        give back cfc_cef_canonical
+    end
+
+    to _read_environment_file_core(cfc_ref_path, cfc_ref_trusted, cfc_ref_allow_tmp)
+        if cfc_ref_trusted is not yes then
+            if not is_text(cfc_ref_path) then
+                give back nothing
+            end
+            if not _ac_path_is_safe(cfc_ref_path) then
+                give back nothing
+            end
+            set cfc_ref_path to _ac_canonical_env_file(cfc_ref_path, cfc_ref_allow_tmp)
+            if cfc_ref_path is nothing then
+                give back nothing
+            end
+        else
+            set cfc_ref_known to no
+            for each cfc_ref_candidate in ENV_FILE_CANDIDATES
+                if cfc_ref_path is cfc_ref_candidate then
+                    set cfc_ref_known to yes
+                end
+            end
+            if not cfc_ref_known then
+                give back nothing
+            end
+        end
+        // Pre-open lstat rejects symlinks, FIFOs, devices, directories,
+        // hard-linked entries (when nlink is exposed) and oversized files
+        // before any read is attempted.
+        set cfc_ref_stat to _ac_lstat(cfc_ref_path)
+        if not _ac_stat_is_regular_file(cfc_ref_stat) then
+            give back nothing
+        end
+        set cfc_ref_size to _field(cfc_ref_stat, "size", 0)
         set cfc_ref_raw to nothing
         try
             set cfc_ref_raw to files.read(cfc_ref_path)
@@ -1216,15 +1684,42 @@ module cli_ansi_color
         if not is_text(cfc_ref_raw) then
             give back nothing
         end
-        if length(cfc_ref_raw) > ENV_FILE_MAX_BYTES then
+        set cfc_ref_bytes to bytes.from_text(cfc_ref_raw)
+        if length(cfc_ref_bytes) > ENV_FILE_MAX_BYTES then
             give back nothing
+        end
+        // Post-read validation rejects TOCTOU swaps: the path must still
+        // resolve to the same canonical regular file of the same size.
+        if cfc_ref_trusted is not yes then
+            if length(cfc_ref_bytes) is not cfc_ref_size then
+                give back nothing
+            end
+            set cfc_ref_real_after to _ac_realpath(cfc_ref_path)
+            if cfc_ref_real_after is nothing or cfc_ref_real_after is not cfc_ref_path then
+                give back nothing
+            end
+            set cfc_ref_stat_after to _ac_lstat(cfc_ref_path)
+            if not _ac_stat_is_regular_file(cfc_ref_stat_after) then
+                give back nothing
+            end
+            if _field(cfc_ref_stat_after, "size", -1) is not cfc_ref_size then
+                give back nothing
+            end
         end
         give back _parse_environment_text(cfc_ref_raw)
     end
 
+    to _read_environment_file(cfc_ref_path)
+        give back _read_environment_file_core(cfc_ref_path, no, no)
+    end
+
+    to _read_environment_file_opt(cfc_ref_path, cfc_ref_allow_tmp)
+        give back _read_environment_file_core(cfc_ref_path, no, cfc_ref_allow_tmp)
+    end
+
     to _process_environment()
         for each cfc_pe_path in ENV_FILE_CANDIDATES
-            set cfc_pe_entries to _read_environment_file(cfc_pe_path)
+            set cfc_pe_entries to _read_environment_file_core(cfc_pe_path, yes, no)
             if cfc_pe_entries is not nothing then
                 give back cfc_pe_entries
             end
@@ -1301,23 +1796,32 @@ module cli_ansi_color
             if not is_text(cfc_sp_env_file) then
                 _fail("env_file must be text")
             end
-            set cfc_sp_entries to _read_environment_file(cfc_sp_env_file)
-            if cfc_sp_entries is nothing then
-                set cfc_sp_environment to []
-            else
-                set cfc_sp_environment to cfc_sp_entries
+            set cfc_sp_allow_tmp to no
+            if _has_field(cfc_sp_config, "allow_tmp_env_file") then
+                set cfc_sp_allow_tmp to _is_yes(_field(cfc_sp_config, "allow_tmp_env_file", no))
             end
+            set cfc_sp_entries to _read_environment_file_opt(cfc_sp_env_file, cfc_sp_allow_tmp)
+            if cfc_sp_entries is nothing then
+                // Fail closed: an unreadable, missing, unsafe or disallowed
+                // environment snapshot must never silently re-enable colour.
+                give back no
+            end
+            set cfc_sp_environment to cfc_sp_entries
         else
             set cfc_sp_environment to _process_environment()
         end
 
-        set cfc_sp_tty to nothing
+        // Colour is gated on an interactive terminal by default. Non-TTY
+        // output (pipes, redirected files, log pipelines) receives no ANSI
+        // codes unless the caller explicitly sets is_tty or forces colour
+        // with FORCE_COLOR / CLICOLOR_FORCE.
+        set cfc_sp_tty to no
         if _has_field(cfc_sp_config, "is_tty") then
             set cfc_sp_tty to _is_yes(_field(cfc_sp_config, "is_tty", no))
         end
 
         set cfc_sp_force to _env_lookup(cfc_sp_environment, "FORCE_COLOR")
-        if cfc_sp_force.found and not _env_is_whitespace_only(cfc_sp_force.value) then
+        if cfc_sp_force.found and _env_hint_is_scalar(cfc_sp_force.value) and not _env_is_whitespace_only(cfc_sp_force.value) then
             if _is_off_switch(cfc_sp_force.value) then
                 give back no
             end
@@ -1330,21 +1834,21 @@ module cli_ansi_color
         end
 
         set cfc_sp_clicolor_force to _env_lookup(cfc_sp_environment, "CLICOLOR_FORCE")
-        if cfc_sp_clicolor_force.found and not _env_is_whitespace_only(cfc_sp_clicolor_force.value) then
+        if cfc_sp_clicolor_force.found and _env_hint_is_scalar(cfc_sp_clicolor_force.value) and not _env_is_whitespace_only(cfc_sp_clicolor_force.value) then
             if not _is_off_switch(cfc_sp_clicolor_force.value) then
                 give back yes
             end
         end
 
         set cfc_sp_clicolor to _env_lookup(cfc_sp_environment, "CLICOLOR")
-        if cfc_sp_clicolor.found then
+        if cfc_sp_clicolor.found and _env_hint_is_scalar(cfc_sp_clicolor.value) then
             set cfc_sp_clicolor_word to text.lowercase(text.trim(_env_text(cfc_sp_clicolor.value)))
             if cfc_sp_clicolor_word is "0" or cfc_sp_clicolor_word is "false" or cfc_sp_clicolor_word is "off" or cfc_sp_clicolor_word is "no" then
                 give back no
             end
         end
 
-        set cfc_sp_term to text.lowercase(text.trim(_env_value(cfc_sp_environment, "TERM")))
+        set cfc_sp_term to text.lowercase(text.trim(_env_hint_text(cfc_sp_environment, "TERM")))
         if cfc_sp_term is "dumb" then
             give back no
         end
@@ -1353,10 +1857,10 @@ module cli_ansi_color
             give back no
         end
 
-        if text.trim(_env_value(cfc_sp_environment, "COLORTERM")) is not "" then
+        if text.trim(_env_hint_text(cfc_sp_environment, "COLORTERM")) is not "" then
             give back yes
         end
-        if text.trim(_env_value(cfc_sp_environment, "TERM_PROGRAM")) is not "" then
+        if text.trim(_env_hint_text(cfc_sp_environment, "TERM_PROGRAM")) is not "" then
             give back yes
         end
         if cfc_sp_term is not "" then

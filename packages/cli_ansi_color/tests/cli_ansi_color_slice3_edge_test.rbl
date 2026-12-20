@@ -212,9 +212,9 @@ test "slice3 supports_color accepts fractional and textual tty switches"
     expect A.supports_color({env: {}, is_tty: 0.0}) to be no
     expect A.supports_color({env: {}, is_tty: "TRUE"}) to be yes
     expect A.supports_color({env: {}, is_tty: " Off "}) to be no
-    expect A.supports_color({env: {FORCE_COLOR: "Yes"}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: "Yes"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {FORCE_COLOR: "No"}}) to be no
-    expect A.supports_color({env: {FORCE_COLOR: ""}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: ""}, is_tty: yes}) to be yes
     expect A.supports_color({env: {NO_COLOR: ""}, is_tty: yes}) to be yes
     expect A.supports_color({env: {CLICOLOR_FORCE: "0"}, is_tty: no}) to be no
     expect A.supports_color({env: {CLICOLOR_FORCE: "false"}, is_tty: no}) to be no
@@ -222,14 +222,14 @@ end
 
 test "slice3 supports_color skips malformed list names and normalises values"
     import cli_ansi_color as A
-    expect A.supports_color({env: [{name: no, value: "1"}, {name: "TERM", value: "xterm"}]}) to be yes
-    expect A.supports_color({env: [{name: ["x"], value: "1"}, "TERM=xterm"]}) to be yes
-    expect A.supports_color({env: [{name: {a: 1}, value: "1"}, "TERM=xterm"]}) to be yes
-    expect A.supports_color({env: [{name: "FORCE_COLOR", value: yes}]}) to be yes
+    expect A.supports_color({env: [{name: no, value: "1"}, {name: "TERM", value: "xterm"}], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{name: ["x"], value: "1"}, "TERM=xterm"], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{name: {a: 1}, value: "1"}, "TERM=xterm"], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{name: "FORCE_COLOR", value: yes}], is_tty: yes}) to be yes
     expect A.supports_color({env: [{name: "NO_COLOR", value: yes}, "TERM=xterm"]}) to be no
     expect A.supports_color({env: ["TERM=xterm=extra"], is_tty: no}) to be no
     expect A.supports_color({env: ["TERM=xterm=extra"], is_tty: yes}) to be yes
-    expect A.supports_color({env: {term: 42}}) to be yes
+    expect A.supports_color({env: {term: 42}, is_tty: yes}) to be yes
     expect A.supports_color({env: {TERM: " DUMB "}}) to be no
     expect A.supports_color({env: [{name: "TERM", value: "dumb"}, "COLORTERM=truecolor"]}) to be no
 end

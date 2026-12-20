@@ -174,9 +174,9 @@ test "slice14 supports_color rejects C1 env_file paths and handles malformed lis
     expect A.supports_color({env: ["=TERM=x", {value: "1"}], is_tty: yes}) to be yes
     expect A.supports_color({env: {FORCE_COLOR: " ", NO_COLOR: "1"}, is_tty: yes}) to be no
     expect A.supports_color({env_file: "/dev/null", is_tty: no}) to be no
-    expect A.supports_color({env_file: "/dev/null", is_tty: yes}) to be yes
+    expect A.supports_color({env_file: "/dev/null", is_tty: yes}) to be no
     set base to ""
-    for each candidate in ["/tmp/opencode", "/tmp", "."]
+    for each candidate in ["tests/fixtures", "."]
         if base is "" then
             set probe to candidate + "/cli_ansi_color_slice14_probe_" + to_text(random_number()) + "_" + to_text(random_number())
             try
@@ -188,12 +188,13 @@ test "slice14 supports_color rejects C1 env_file paths and handles malformed lis
             end
         end
     end
+    expect base is not "" to be yes
     if base is not "" then
         set path to base + "/cli_ansi_color_c1_\u0085_" + to_text(random_number()) + "_" + to_text(random_number())
         try
             F.write(path, "FORCE_COLOR=1\u0000")
             expect A.supports_color({env_file: path, is_tty: no}) to be no
-            expect A.supports_color({env_file: path, is_tty: yes}) to be yes
+            expect A.supports_color({env_file: path, is_tty: yes}) to be no
         finally
             if F.exists(path) then
                 F.delete(path)

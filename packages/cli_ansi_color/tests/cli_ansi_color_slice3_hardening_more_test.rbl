@@ -102,7 +102,7 @@ test "slice3 supports_color rejects bad option and env shapes"
 
     set caught to no
     try
-        A.supports_color({env: "TERM=xterm"})
+        A.supports_color({env: "TERM=xterm", is_tty: yes})
     catch problem
         set caught to yes
     end
@@ -110,7 +110,7 @@ test "slice3 supports_color rejects bad option and env shapes"
 
     set caught to no
     try
-        A.supports_color({env: 1})
+        A.supports_color({env: 1, is_tty: yes})
     catch problem
         set caught to yes
     end
@@ -189,13 +189,13 @@ end
 
 test "slice3 supports_color handles list env forms and case-insensitive keys"
     import cli_ansi_color as A
-    expect A.supports_color({env: ["FORCE_COLOR=1"]}) to be yes
+    expect A.supports_color({env: ["FORCE_COLOR=1"], is_tty: yes}) to be yes
     expect A.supports_color({env: ["NO_COLOR=1"]}) to be no
-    expect A.supports_color({env: ["term=xterm-256color"]}) to be yes
+    expect A.supports_color({env: ["term=xterm-256color"], is_tty: yes}) to be yes
     expect A.supports_color({env: ["TERM=dumb"]}) to be no
-    expect A.supports_color({env: [{name: "FORCE_COLOR", value: "1"}]}) to be yes
+    expect A.supports_color({env: [{name: "FORCE_COLOR", value: "1"}], is_tty: yes}) to be yes
     expect A.supports_color({env: [{name: "no_color", value: "yes"}]}) to be no
-    expect A.supports_color({env: [{name: "colorterm", value: "truecolor"}]}) to be yes
+    expect A.supports_color({env: [{name: "colorterm", value: "truecolor"}], is_tty: yes}) to be yes
     expect A.supports_color({env: {force_color: "0", no_color: "1"}}) to be no
-    expect A.supports_color({env: {NO_COLOR: "1", FORCE_COLOR: "1"}}) to be yes
+    expect A.supports_color({env: {NO_COLOR: "1", FORCE_COLOR: "1"}, is_tty: yes}) to be yes
 end

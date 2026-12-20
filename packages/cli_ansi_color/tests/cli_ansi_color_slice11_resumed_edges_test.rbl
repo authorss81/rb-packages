@@ -108,7 +108,7 @@ test "slice11 supports_color handles relative env_file snapshots and malformed e
     expect A.supports_color({env: {FORCE_COLOR: "0"}, is_tty: yes}) to be no
     expect A.supports_color({env: {FORCE_COLOR: "true"}, is_tty: no}) to be yes
     set base to ""
-    for each candidate in ["/tmp/opencode", "/tmp", "."]
+    for each candidate in ["tests/fixtures", "."]
         if base is "" then
             set probe to candidate + "/cli_ansi_color_slice11_probe_" + to_text(random_number()) + "_" + to_text(random_number())
             try
@@ -120,6 +120,7 @@ test "slice11 supports_color handles relative env_file snapshots and malformed e
             end
         end
     end
+    expect base is not "" to be yes
     if base is not "" then
         set path to base + "/cli_ansi_color_slice11_env_" + to_text(random_number()) + ".snapshot"
         try
@@ -137,7 +138,7 @@ test "slice11 supports_color handles relative env_file snapshots and malformed e
     end
     set caught to no
     try
-        A.supports_color({env: 42})
+        A.supports_color({env: 42, is_tty: yes})
     catch problem
         set caught to yes
     end

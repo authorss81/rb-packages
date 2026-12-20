@@ -249,9 +249,9 @@ test "slice3 supports_color handles edge env shapes and tty values"
     expect A.supports_color({env: {TERM: "dumb"}, is_tty: yes}) to be no
     expect A.supports_color({env: {TERM: "dumb", COLORTERM: "truecolor"}, is_tty: yes}) to be no
     // color hints
-    expect A.supports_color({env: {COLORTERM: "truecolor"}}) to be yes
-    expect A.supports_color({env: {TERM_PROGRAM: "Apple_Terminal"}}) to be yes
-    expect A.supports_color({env: {TERM: "xterm-256color"}}) to be yes
+    expect A.supports_color({env: {COLORTERM: "truecolor"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {TERM_PROGRAM: "Apple_Terminal"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {TERM: "xterm-256color"}, is_tty: yes}) to be yes
     // CLICOLOR=0 disables
     expect A.supports_color({env: {CLICOLOR: "0", TERM: "xterm"}, is_tty: yes}) to be no
 end
@@ -268,7 +268,7 @@ test "slice3 supports_color rejects bad option shapes"
 
     set caught to no
     try
-        A.supports_color({env: "TERM=xterm"})
+        A.supports_color({env: "TERM=xterm", is_tty: yes})
     catch problem
         set caught to yes
     end

@@ -72,14 +72,14 @@ end
 
 test "slice3 final pass supports_color handles numeric forces and equals-less list entries"
     import cli_ansi_color as A
-    expect A.supports_color({env: {FORCE_COLOR: 2}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: 2}, is_tty: yes}) to be yes
     expect A.supports_color({env: {FORCE_COLOR: 0.0}}) to be no
     expect A.supports_color({env: {NO_COLOR: 1}}) to be no
-    expect A.supports_color({env: {force_color: "2"}}) to be yes
+    expect A.supports_color({env: {force_color: "2"}, is_tty: yes}) to be yes
     expect A.supports_color({env: ["FORCE_COLOR"]}) to be no
     expect A.supports_color({env: ["FORCE_COLOR", "NO_COLOR=1"]}) to be no
     expect A.supports_color({env: ["FORCE_COLOR", "TERM=xterm"], is_tty: no}) to be no
-    expect A.supports_color({env: {CLICOLOR: "", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR: "", TERM: "xterm"}, is_tty: yes}) to be yes
 end
 
 test "slice3 final pass bold matches style_bold for empty and reset-only payloads"

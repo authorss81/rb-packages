@@ -31,7 +31,7 @@ test "slice7 style_bold preserves truncated C1 CSI across the added reset and re
     set esc to "\u001b"
     set reset to esc + "[0m"
     set wrapped to A.style_bold("x\u009b31")
-    expect wrapped to be esc + "[1mx\u009b31" + reset
+    expect wrapped to be esc + "[1mx\u009b31" + esc + "\\" + reset
     expect A.strip_ansi(wrapped) to be "x"
     expect A.visible_len(wrapped) to be 1
     set caught to no

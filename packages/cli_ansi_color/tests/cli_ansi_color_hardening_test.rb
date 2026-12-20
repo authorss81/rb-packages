@@ -550,43 +550,43 @@ end
 
 test "supports_color applies force and disable precedence exhaustively"
     import cli_ansi_color as A
-    expect A.supports_color({env: {FORCE_COLOR: "2"}}) to be yes
-    expect A.supports_color({env: {FORCE_COLOR: "3"}}) to be yes
-    expect A.supports_color({env: {FORCE_COLOR: "true"}}) to be yes
-    expect A.supports_color({env: {FORCE_COLOR: "on"}}) to be yes
-    expect A.supports_color({env: {FORCE_COLOR: "yes"}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: "2"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: "3"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: "true"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: "on"}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: "yes"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {FORCE_COLOR: "off"}}) to be no
     expect A.supports_color({env: {FORCE_COLOR: "no"}}) to be no
     expect A.supports_color({env: {FORCE_COLOR: "FALSE"}}) to be no
     expect A.supports_color({env: {FORCE_COLOR: 0}}) to be no
-    expect A.supports_color({env: {FORCE_COLOR: 2}}) to be yes
-    expect A.supports_color({env: {CLICOLOR_FORCE: "1", TERM: "dumb"}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: 2}, is_tty: yes}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: "1", TERM: "dumb"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {CLICOLOR: "0", TERM: "xterm"}}) to be no
     expect A.supports_color({env: {CLICOLOR: "false"}, is_tty: yes}) to be no
     expect A.supports_color({env: {NO_COLOR: "1", CLICOLOR_FORCE: "1"}}) to be no
-    expect A.supports_color({env: {NO_COLOR: "", CLICOLOR_FORCE: "1"}}) to be yes
+    expect A.supports_color({env: {NO_COLOR: "", CLICOLOR_FORCE: "1"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {COLORTERM: "truecolor"}, is_tty: no}) to be no
     expect A.supports_color({env: {TERM_PROGRAM: "iTerm.app"}, is_tty: no}) to be no
     expect A.supports_color({env: {TERM: "dumb"}, is_tty: yes}) to be no
     expect A.supports_color({env: {TERM: "DUMB"}}) to be no
-    expect A.supports_color({env: {CLICOLOR: "1", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR: "1", TERM: "xterm"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {CLICOLOR: "1"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {NO_COLOR: "\t"}, is_tty: yes}) to be no
-    expect A.supports_color({env: {FORCE_COLOR: "\t", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: "\t", TERM: "xterm"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {FORCE_COLOR: "\n", NO_COLOR: "1"}}) to be no
-    expect A.supports_color({env: {TERM: " xterm "}}) to be yes
+    expect A.supports_color({env: {TERM: " xterm "}, is_tty: yes}) to be yes
     expect A.supports_color({env: {COLORTERM: " "}, is_tty: no}) to be no
 end
 
 test "supports_color handles numeric and non-text switches"
     import cli_ansi_color as A
-    expect A.supports_color({env: {FORCE_COLOR: yes}}) to be yes
+    expect A.supports_color({env: {FORCE_COLOR: yes}, is_tty: yes}) to be yes
     expect A.supports_color({env: {NO_COLOR: yes}}) to be no
     expect A.supports_color({env: {NO_COLOR: no}}) to be no
     expect A.supports_color({env: {NO_COLOR: 0}}) to be no
-    expect A.supports_color({env: {TERM: 42}}) to be yes
+    expect A.supports_color({env: {TERM: 42}, is_tty: yes}) to be yes
     expect A.supports_color({env: {CLICOLOR: 0}}) to be no
-    expect A.supports_color({env: {CLICOLOR: 1, TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR: 1, TERM: "xterm"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {}, is_tty: "yes"}) to be yes
     expect A.supports_color({env: {}, is_tty: "on"}) to be yes
     expect A.supports_color({env: {}, is_tty: "0"}) to be no
@@ -596,15 +596,15 @@ end
 
 test "supports_color skips malformed environment list entries"
     import cli_ansi_color as A
-    expect A.supports_color({env: ["NO_COLOR", "TERM=xterm"]}) to be yes
-    expect A.supports_color({env: ["=1", "TERM=xterm"]}) to be yes
-    expect A.supports_color({env: [{value: "1"}, "TERM=xterm"]}) to be yes
-    expect A.supports_color({env: [{name: 42, value: "1"}, "TERM=xterm"]}) to be yes
-    expect A.supports_color({env: [{name: "NO_COLOR", value: "1"}, "FORCE_COLOR=1"]}) to be yes
-    expect A.supports_color({env: [{name: "NO_COLOR"}, "TERM=xterm"]}) to be yes
-    expect A.supports_color({env: [{name: "FORCE_COLOR"}, "NO_COLOR=1"]}) to be yes
+    expect A.supports_color({env: ["NO_COLOR", "TERM=xterm"], is_tty: yes}) to be yes
+    expect A.supports_color({env: ["=1", "TERM=xterm"], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{value: "1"}, "TERM=xterm"], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{name: 42, value: "1"}, "TERM=xterm"], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{name: "NO_COLOR", value: "1"}, "FORCE_COLOR=1"], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{name: "NO_COLOR"}, "TERM=xterm"], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{name: "FORCE_COLOR"}, "NO_COLOR=1"], is_tty: yes}) to be yes
     expect A.supports_color({env: [{name: "TERM", value: "dumb"}, "COLORTERM=truecolor"]}) to be no
-    expect A.supports_color({env: ["TERM=dumb", "FORCE_COLOR=1"]}) to be yes
+    expect A.supports_color({env: ["TERM=dumb", "FORCE_COLOR=1"], is_tty: yes}) to be yes
     expect A.supports_color({env: ["FORCE_COLOR=0", "NO_COLOR=1"]}) to be no
     expect A.supports_color({env: ["TERM=xterm=extra"], is_tty: no}) to be no
     expect A.supports_color({env: ["TERM=xterm=extra"], is_tty: yes}) to be yes
@@ -630,7 +630,7 @@ test "supports_color rejects invalid option containers"
 
     set caught to no
     try
-        A.supports_color({env: "TERM=xterm"})
+        A.supports_color({env: "TERM=xterm", is_tty: yes})
     catch problem
         set caught to yes
     end
@@ -638,7 +638,7 @@ test "supports_color rejects invalid option containers"
 
     set caught to no
     try
-        A.supports_color({env: no})
+        A.supports_color({env: no, is_tty: yes})
     catch problem
         set caught to yes
     end

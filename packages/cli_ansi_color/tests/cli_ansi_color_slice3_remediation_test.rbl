@@ -57,11 +57,11 @@ test "slice3 remediation colour-support precedence fall-through"
     expect A.supports_color({env: {FORCE_COLOR: "   ", NO_COLOR: "1"}}) to be no
     // Empty NO_COLOR is ignored, so positive hints still apply; any
     // non-empty value including whitespace disables colour per no-color.org.
-    expect A.supports_color({env: {NO_COLOR: "", COLORTERM: "truecolor"}}) to be yes
+    expect A.supports_color({env: {NO_COLOR: "", COLORTERM: "truecolor"}, is_tty: yes}) to be yes
     expect A.supports_color({env: {NO_COLOR: "   ", TERM: "xterm"}}) to be no
     // A disabled CLICOLOR_FORCE falls through to other hints.
     expect A.supports_color({env: {CLICOLOR_FORCE: "0"}}) to be no
-    expect A.supports_color({env: {CLICOLOR_FORCE: "0", TERM: "xterm"}}) to be yes
+    expect A.supports_color({env: {CLICOLOR_FORCE: "0", TERM: "xterm"}, is_tty: yes}) to be yes
     // A disabled CLICOLOR always disables even with a tty.
     expect A.supports_color({env: {CLICOLOR: "false", TERM: "xterm"}, is_tty: yes}) to be no
     // FORCE_COLOR off beats every positive hint.
@@ -75,9 +75,9 @@ test "slice3 remediation malformed environment list entries are skipped"
     expect A.supports_color({env: ["TERM", "=xterm", "NOPE"]}) to be no
     expect A.supports_color({env: [{value: "xterm"}]}) to be no
     expect A.supports_color({env: [{name: "TERM"}]}) to be no
-    expect A.supports_color({env: ["NOPE", "=xterm", {name: "TERM", value: "xterm"}]}) to be yes
-    expect A.supports_color({env: [{name: "term", value: "xterm-256color"}]}) to be yes
-    expect A.supports_color({env: ["force_color=1", "NO_COLOR=1"]}) to be yes
+    expect A.supports_color({env: ["NOPE", "=xterm", {name: "TERM", value: "xterm"}], is_tty: yes}) to be yes
+    expect A.supports_color({env: [{name: "term", value: "xterm-256color"}], is_tty: yes}) to be yes
+    expect A.supports_color({env: ["force_color=1", "NO_COLOR=1"], is_tty: yes}) to be yes
 end
 
 test "slice3 remediation truncated string and C1 controls are dropped"

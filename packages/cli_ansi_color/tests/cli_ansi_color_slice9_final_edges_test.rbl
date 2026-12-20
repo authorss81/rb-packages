@@ -133,7 +133,7 @@ test "slice9 supports_color handles empty list environment and non-text env_file
     import cli_ansi_color as A
     expect A.supports_color({env: [], is_tty: no}) to be no
     expect A.supports_color({env: [], is_tty: yes}) to be yes
-    expect A.supports_color({env: ["NO_COLOR=", "TERM=xterm"]}) to be yes
+    expect A.supports_color({env: ["NO_COLOR=", "TERM=xterm"], is_tty: yes}) to be yes
     expect A.supports_color({env: ["NO_COLOR=", "TERM=xterm"], is_tty: no}) to be no
     set caught to no
     try
@@ -194,7 +194,7 @@ end
 
 test "slice9 env_file rejects unsafe paths and falls back cleanly"
     import cli_ansi_color as A
-    expect A.supports_color({env_file: "", is_tty: yes}) to be yes
-    expect A.supports_color({env_file: "/tmp/bad\u0000path", is_tty: yes}) to be yes
+    expect A.supports_color({env_file: "", is_tty: yes}) to be no
+    expect A.supports_color({env_file: "/tmp/bad\u0000path", is_tty: yes}) to be no
     expect A.supports_color({env_file: "/tmp/bad\npath", is_tty: no}) to be no
 end
