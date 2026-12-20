@@ -269,6 +269,12 @@ Slice 3 hardening adds:
 - A canonical `src/data_csv_table.rbl` mirror registered through the package
   and repository module paths, while the existing `.rb` source stays valid.
 
+- Final edge coverage for `allow_space_after_quote` (spaces and tabs accepted,
+  other trailing characters rejected), tab delimiters, custom quote
+  characters, explicit-header raw-row emission, exact `max_output_chars` and
+  multibyte character budgets, empty column projections, `max_groups`
+  boundaries, and scalar fill normalization.
+
 Adversarial security coverage adds opt-in CSV formula-injection
 neutralization (including custom prefixes and quoted/raw-row output),
 configurable parser/constructor/mutation/serializer resource caps at exact
