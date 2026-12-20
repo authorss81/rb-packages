@@ -571,29 +571,25 @@ test "hardening: native order queries follow deterministic kernel evidence"
     end
 end
 
-test "hardening: process-map evidence ignores foreign rootfs markers and fails closed on chroot/QEMU conflicts"
+test "hardening: process-map pathnames never prove, conflict, or block detection"
     import sys_byteorder to B
-    // Chroot/container sharing a foreign rootfs: only the actual mappings of
-    // the running process decide, never rootfs loader/marker existence.
+    // Rootfs map pathnames (including /lib and /usr/lib) are mutable and
+    // therefore never architecture proof for the non-authoritative diagnostic.
     set sb_x86_map to "7f0000-7f1000 r-xp 00000000 08:01 1 /lib64/ld-linux-x86-64.so.2\n7f2000-7f3000 r-xp 00000000 08:01 2 /usr/lib/x86_64-linux-gnu/libc.so.6"
     set sb_s390_map to "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux-s390x.so.1\n7f2000-7f3000 r-xp 00000000 08:01 2 /usr/lib/s390x-linux-gnu/libc.so.6"
-    expect B.native_order_from_process_maps(sb_x86_map) to be "little"
-    expect B.native_order_from_process_maps(sb_s390_map) to be "big"
-    // Installing cross-architecture libraries or contradictory mapped loaders
-    // produces ambiguity that fails closed instead of guessing.
-    expect B.native_order_from_process_maps(sb_x86_map + "\n" + sb_s390_map) to be "conflict"
-    // Spoofed path extensions must be fully anchored.
+    expect B.native_order_from_process_maps(sb_x86_map) to be "unknown"
+    expect B.native_order_from_process_maps(sb_s390_map) to be "unknown"
+    expect B.native_order_from_process_maps(sb_x86_map + "\n" + sb_s390_map) to be "unknown"
+    // Spoofed rootfs paths and qemu-looking paths are all inert.
     expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /tmp/s390xspoof/libc.so") to be "unknown"
     expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /tmp/notx86_64/libc.so") to be "unknown"
-    // Static foreign binary under QEMU-user: emulator evidence alone resolves
-    // when unambiguous, while contradictory host/guest mappings fail closed.
-    expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /usr/bin/qemu-s390x-static") to be "big"
-    expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /usr/bin/qemu-s390x\n7f1000 r-xp 0 08:01 2 /lib/x86_64-linux-gnu/libc.so.6") to be "conflict"
-    expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /usr/bin/qemu-aarch64\n7f1000 r-xp 0 08:01 2 /lib/aarch64-linux-gnu/libc.so.6") to be "little"
+    expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /usr/bin/qemu-s390x-static") to be "unknown"
+    expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /usr/bin/qemu-s390x\n7f1000 r-xp 0 08:01 2 /lib/x86_64-linux-gnu/libc.so.6") to be "unknown"
+    expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /usr/bin/qemu-aarch64\n7f1000 r-xp 0 08:01 2 /lib/aarch64-linux-gnu/libc.so.6") to be "unknown"
     expect B.native_order_from_process_maps(nothing) to be "unknown"
     expect B.native_order_from_process_maps("") to be "unknown"
     expect B.native_order_from_process_maps(42) to be "conflict"
-    // Oversized synthetic proc maps fail closed without trusting a prefix.
+    // Oversized synthetic proc maps still fail closed structurally.
     set sb_huge_maps to "/lib64/ld-linux-x86-64.so.2\n"
     while length(sb_huge_maps) < 1100000
         set sb_huge_maps to sb_huge_maps + sb_huge_maps
@@ -601,14 +597,12 @@ test "hardening: process-map evidence ignores foreign rootfs markers and fails c
     expect B.native_order_from_process_maps(sb_huge_maps) to be "conflict"
 end
 
-test "hardening: simulated emulated process evidence matches guest architecture or fails closed"
+test "hardening: simulated emulated process maps fail closed without path trust"
     import sys_byteorder to B
-    // Simulated foreign-architecture static process: host rootfs markers are
-    // contradictory, but only the mapped process evidence is classified.
     set sb_emulated_s390_maps to "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/bin/qemu-s390x\n7f2000-7f3000 r-xp 00000000 08:01 2 /lib/ld-linux-s390x.so.1"
-    expect B.native_order_from_process_maps(sb_emulated_s390_maps) to be "big"
+    expect B.native_order_from_process_maps(sb_emulated_s390_maps) to be "unknown"
     set sb_emulated_be_maps to "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/bin/qemu-aarch64_be\n7f2000-7f3000 r-xp 00000000 08:01 2 /lib/aarch64_be-linux-gnu/libc.so.6"
-    expect B.native_order_from_process_maps(sb_emulated_be_maps) to be "big"
-    // A mapping path containing a spoofed but non-anchored token is inert.
+    expect B.native_order_from_process_maps(sb_emulated_be_maps) to be "unknown"
+    // A mapping path containing a spoofed or non-anchored token is inert.
     expect B.native_order_from_process_maps("7f0000 r-xp 0 08:01 1 /tmp/x86_64junk/libc.so") to be "unknown"
 end

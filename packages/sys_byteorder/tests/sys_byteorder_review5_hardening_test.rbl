@@ -49,10 +49,10 @@ test "review5: emulator and untrusted static paths never prove host order"
         "/tmp/box64_2",
         "/tmp/wine64-preloader"
     ]
-        expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 " + sb_emu_path) to be "conflict"
+        expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 " + sb_emu_path) to be "unknown"
     end
-    // Full pathname preservation keeps architecture evidence after a space.
-    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/x86_64-linux-gnu/lib c.so.6") to be "little"
+    // Mutable rootfs pathnames (including embedded spaces) never prove order.
+    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/x86_64-linux-gnu/lib c.so.6") to be "unknown"
     // Token-less static executables never establish architecture proof, even
     // under system-managed directories that a renamed emulator could occupy.
     expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/bin/static-app") to be "unknown"
@@ -62,9 +62,10 @@ test "review5: emulator and untrusted static paths never prove host order"
     set sb_renamed_emulator_maps to "7f0000-7f1000 r-xp 00000000 08:01 1 /opt/runner\n7f2000-7f3000 r-xp 00000000 08:01 2 /usr/bin/app"
     expect B.native_order_from_process_probe(sb_x86_version, "", sb_renamed_emulator_maps) to be "unknown"
     expect B.native_order_from_process_probe(sb_s390_version, "", sb_renamed_emulator_maps) to be "unknown"
-    // A matching tokenized system mapping still proves the order.
-    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/x86_64-linux-gnu/libc.so.6") to be "little"
-    expect B.native_order_from_process_probe(sb_s390_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux-s390x.so.1") to be "big"
+    // No rootfs mapping preference (matching or contradicting) can prove or
+    // block detection; valid maps fail closed as unknown.
+    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/x86_64-linux-gnu/libc.so.6") to be "unknown"
+    expect B.native_order_from_process_probe(sb_s390_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux-s390x.so.1") to be "unknown"
 end
 
 test "review5: oversized decimal objects reject at write and offset paths without canonical text"

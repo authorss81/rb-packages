@@ -444,6 +444,16 @@ test "review: no-target write padding has a bounded cap"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: ambiguous write arguments: target must be a byte slice or text") to be yes
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.write_u16_le(1, 1000000)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
     expect contains(sb_message, "sys_byteorder: offset is too large: write padding is limited to 65536 bytes") to be yes
     set sb_padded to B.write_u8(7, 65536)
     expect length(sb_padded) to be 65537
@@ -899,21 +909,32 @@ test "review: public API exports are callable and all internals remain private"
     // Behavioral private surface: every internal constant/helper lookup is
     // rejected at runtime by the module export filter.
     for each sb_private in [
-        "_sbo_zero", "_sbo_one", "_sbo_255", "_sbo_256", "_sbo_safe_max",
-        "_sbo_safe_dec", "_sbo_neg_safe_dec", "_sbo_pow256", "_sbo_modulus",
-        "_sbo_signbit", "_sbo_max_finite", "_sbo_neg_max_finite",
-        "_sbo_max_pad_offset", "_sbo_u64_max_dec", "_sbo_i64_min_dec",
-        "_sbo_max_decimal_chars", "_sbo_max_decimal_scale",
+        "_sbo_zero", "_sbo_one", "_sbo_ten", "_sbo_255", "_sbo_256",
+        "_sbo_safe_max", "_sbo_safe_dec", "_sbo_neg_safe_dec", "_sbo_pow256",
+        "_sbo_modulus", "_sbo_signbit", "_sbo_max_finite",
+        "_sbo_neg_max_finite", "_sbo_max_pad_offset", "_sbo_text_precheck_chars",
+        "_sbo_u64_max_dec", "_sbo_i64_min_dec", "_sbo_max_decimal_chars",
+        "_sbo_max_decimal_scale", "_sbo_dec_bound", "_sbo_dec_scale",
+        "_sbo_max_version_chars", "_sbo_max_cpuinfo_chars",
+        "_sbo_max_probe_tokens", "_sbo_max_probe_pieces",
+        "_sbo_max_cpuinfo_lines", "_sbo_max_probe_line_chars",
+        "_sbo_max_maps_chars", "_sbo_max_maps_lines",
         "_sbo_native_probe_done", "_sbo_native_probe_little", "_sbo_fail",
         "_sbo_is_finite", "_sbo_decimal_is_whole", "_sbo_text_bytes",
+        "_sbo_text_byte_slice", "_sbo_text_total_bytes",
         "_sbo_required_bytes", "_sbo_write_bounds", "_sbo_byte", "_sbo_bytes",
         "_sbo_offset", "_sbo_need", "_sbo_read", "_sbo_value_decimal",
         "_sbo_unsigned_value", "_sbo_signed_value", "_sbo_encode", "_sbo_write",
-        "_sbo_write_args", "_sbo_order_from_version_text",
-        "_sbo_order_from_cpuinfo_text",
-        "_sbo_order_from_process_maps_text", "_sbo_maps_line_has_token",
-        "_sbo_maps_boundary", "_sbo_text_is_alnum", "_sbo_text_is_digits",
-        "_sbo_riscv_suffix_valid", "_sbo_native_from_platform",
+        "_sbo_write_args", "_sbo_clean_token", "_sbo_arch_suffix_valid",
+        "_sbo_text_has_arch", "_sbo_value_has_token", "_sbo_strip_chars",
+        "_sbo_text_is_alnum", "_sbo_text_is_digits", "_sbo_riscv_suffix_valid",
+        "_sbo_mips_suffix_valid", "_sbo_arm_model_endian", "_sbo_mips_endian",
+        "_sbo_mode_suffix_allowed", "_sbo_value_has_prefix_token",
+        "_sbo_order_from_version_text", "_sbo_order_from_cpuinfo_text",
+        "_sbo_validate_maps_text", "_sbo_order_from_process_maps_text",
+        "_sbo_maps_field_list", "_sbo_maps_line_has_token", "_sbo_maps_boundary",
+        "_sbo_maps_line_path_trusted", "_sbo_maps_path_has_emulator",
+        "_sbo_process_maps_proves_order", "_sbo_native_from_platform",
         "_sbo_detect_native_little", "_sbo_native_little"
     ]
         set sb_caught to no

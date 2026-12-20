@@ -1,0 +1,105 @@
+// Review6 hardening: mutable-rootfs map pathnames can never prove, block, or
+// conflict native order, and renamed dynamic emulators fail closed regardless
+// of host loader/library mappings.
+
+test "review6: fake rootfs /lib and /usr/lib mappings neither prove nor block"
+    import sys_byteorder to B
+    set sb_x86_version to "Linux version 6.8 (x86_64-linux-gnu-gcc) #1"
+    set sb_s390_version to "Linux version 6.8 (s390x-linux-gnu-gcc) #1"
+    // A forged little-looking/rootfs mapping cannot corroborate chosen evidence.
+    for each sb_fake_little in [
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/x86_64-linux-gnu/libc.so.6",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /lib64/ld-linux-x86-64.so.2",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/lib/x86_64-linux-gnu/libc.so.6",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/lib64/ld-linux-x86-64.so.2",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/local/lib/x86_64-linux-gnu/libc.so.6"
+    ]
+        expect B.native_order_from_process_probe(sb_x86_version, "", sb_fake_little) to be "unknown"
+        expect B.native_order_from_process_maps(sb_fake_little) to be "unknown"
+    end
+    // A forged big-looking rootfs mapping cannot conflict with / block valid
+    // little-endian kernel evidence (nor vice versa).
+    for each sb_fake_big in [
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/s390x-linux-gnu/libc.so.6",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux-s390x.so.1",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/lib/s390x-linux-gnu/libc.so.6",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/lib64/s390x-linux-gnu/libc.so.6"
+    ]
+        expect B.native_order_from_process_probe(sb_x86_version, "", sb_fake_big) to be "unknown"
+        expect B.native_order_from_process_probe(sb_s390_version, "", sb_fake_big) to be "unknown"
+        expect B.native_order_from_process_maps(sb_fake_big) to be "unknown"
+    end
+    // Path prefix confusion with embedded spaces or .. segments remains inert.
+    for each sb_confused in [
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/../tmp/s390x/libc.so.6",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/lib/../lib/x86_64/libc.so.6",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/x86_64-linux-gnu/lib c.so.6",
+        "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/s390x libc.so.6"
+    ]
+        expect B.native_order_from_process_probe(sb_x86_version, "", sb_confused) to be "unknown"
+        expect B.native_order_from_process_maps(sb_confused) to be "unknown"
+    end
+    // Mixed fake mappings must not produce a denial-of-service conflict.
+    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/x86_64-linux-gnu/libc.so.6\n7f2000-7f3000 r-xp 00000000 08:01 2 /lib/s390x-linux-gnu/libc.so.6") to be "unknown"
+    expect B.native_order_from_process_maps("7f0000-7f1000 r-xp 00000000 08:01 1 /lib/x86_64-linux-gnu/libc.so.6\n7f2000-7f3000 r-xp 00000000 08:01 2 /lib/s390x-linux-gnu/libc.so.6") to be "unknown"
+end
+
+test "review6: renamed dynamically-linked emulator with host loader mappings fails closed"
+    import sys_byteorder to B
+    set sb_x86_version to "Linux version 6.8 (x86_64-linux-gnu-gcc) #1"
+    // Renamed dynamic qemu-user binary plus host little-endian loader/libs.
+    set sb_renamed_dynamic_emulator to "563ab000-563ac000 r-xp 00000000 08:01 10 /opt/app\n7fcacc200000-7fcacc228000 r-xp 00000000 08:01 11 /lib64/ld-linux-x86-64.so.2\n7fcacc228000-7fcacc3c5000 r-xp 00028000 08:01 12 /usr/lib/x86_64-linux-gnu/libc.so.6"
+    expect B.native_order_from_process_probe(sb_x86_version, "", sb_renamed_dynamic_emulator) to be "unknown"
+    expect B.native_order_from_process_maps(sb_renamed_dynamic_emulator) to be "unknown"
+    // Token-less legitimate dynamic-loader/static environments fail closed too,
+    // and structural bounds still reject malformed or oversized maps.
+    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux.so.2") to be "unknown"
+    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/bin/app") to be "unknown"
+    expect B.native_order_from_process_probe(sb_x86_version, "", 42) to be "conflict"
+    set sb_long_line to "x"
+    while length(sb_long_line) < 17000
+        set sb_long_line to sb_long_line + sb_long_line
+    end
+    expect B.native_order_from_process_probe(sb_x86_version, "", sb_long_line) to be "conflict"
+    // Kernel-evidence conflicts still propagate through the probe.
+    expect B.native_order_from_process_probe("Linux version 6.8 (x86_64-linux-gnu-gcc) #1", "machine : s390x", sb_renamed_dynamic_emulator) to be "conflict"
+end
+
+test "review6: complete private export surface is rejected"
+    import sys_byteorder to B
+    for each sb_private in [
+        "_sbo_255", "_sbo_256", "_sbo_arch_suffix_valid", "_sbo_arm_model_endian",
+        "_sbo_byte", "_sbo_bytes", "_sbo_check_at_offset", "_sbo_check_into_args",
+        "_sbo_clean_token", "_sbo_dec_bound", "_sbo_dec_scale", "_sbo_decimal_canonical_ok",
+        "_sbo_decimal_is_whole", "_sbo_detect_native_little", "_sbo_encode", "_sbo_fail",
+        "_sbo_i64_min_dec", "_sbo_is_finite", "_sbo_max_cpuinfo_chars", "_sbo_max_cpuinfo_lines",
+        "_sbo_max_decimal_chars", "_sbo_max_decimal_scale", "_sbo_max_finite", "_sbo_max_maps_chars",
+        "_sbo_max_maps_line_chars", "_sbo_max_maps_lines", "_sbo_max_pad_offset", "_sbo_max_probe_line_chars",
+        "_sbo_max_probe_pieces", "_sbo_max_probe_tokens", "_sbo_max_proc_meta_chars", "_sbo_max_runtime_marker_chars",
+        "_sbo_max_runtime_marker_tokens", "_sbo_max_version_chars", "_sbo_mips_endian", "_sbo_mips_suffix_valid",
+        "_sbo_mode_suffix_allowed", "_sbo_modulus", "_sbo_native_from_platform", "_sbo_native_little",
+        "_sbo_native_probe_done", "_sbo_native_probe_little", "_sbo_need", "_sbo_neg_max_finite",
+        "_sbo_neg_safe_dec", "_sbo_normalize_zero", "_sbo_offset", "_sbo_one",
+        "_sbo_order_from_cpuinfo_text", "_sbo_order_from_process_maps_text", "_sbo_order_from_version_text", "_sbo_pow256",
+        "_sbo_process_maps_proves_order", "_sbo_read", "_sbo_read_bounded_proc", "_sbo_required_bytes",
+        "_sbo_riscv_suffix_valid", "_sbo_runtime_text_has_emulator", "_sbo_safe_dec", "_sbo_safe_max",
+        "_sbo_signbit", "_sbo_signed_value", "_sbo_split_tokens", "_sbo_strip_chars",
+        "_sbo_ten", "_sbo_text_byte_slice", "_sbo_text_bytes", "_sbo_text_has_arch",
+        "_sbo_text_is_alnum", "_sbo_text_is_digits", "_sbo_text_precheck_chars", "_sbo_text_total_bytes",
+        "_sbo_token_has_prefix", "_sbo_token_matches", "_sbo_tokens_has_prefix", "_sbo_tokens_has_token",
+        "_sbo_u64_max_dec", "_sbo_unsigned_value", "_sbo_validate_maps_text", "_sbo_value_decimal",
+        "_sbo_value_has_prefix_token", "_sbo_value_has_token", "_sbo_write", "_sbo_write_args",
+        "_sbo_write_bounds", "_sbo_zero"
+    ]
+        set sb_caught to no
+        set sb_message to ""
+        try
+            set sb_leak to B[sb_private]
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "Cannot") to be yes
+    end
+end

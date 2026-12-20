@@ -309,9 +309,9 @@ end
 test "review4: sh4 markers, suffix spoofs, map trust, and bounded line caps"
     import sys_byteorder to B
     // sh4 little loader and sh4eb big loader must not self-conflict.
-    expect B.native_order_from_process_maps("7f0000-7f1000 r-xp 00000000 08:01 1 /lib/sh4-linux-gnu/libc.so.6") to be "little"
-    expect B.native_order_from_process_maps("7f0000-7f1000 r-xp 00000000 08:01 1 /lib/sh4eb-linux-gnu/libc.so.6") to be "big"
-    expect B.native_order_from_process_maps("7f0000-7f1000 r-xp 00000000 08:01 1 /lib/sh4-linux-gnu/libc.so.6\n7f2000-7f3000 r-xp 00000000 08:01 2 /lib/sh4eb-linux-gnu/libc.so.6") to be "conflict"
+    expect B.native_order_from_process_maps("7f0000-7f1000 r-xp 00000000 08:01 1 /lib/sh4-linux-gnu/libc.so.6") to be "unknown"
+    expect B.native_order_from_process_maps("7f0000-7f1000 r-xp 00000000 08:01 1 /lib/sh4eb-linux-gnu/libc.so.6") to be "unknown"
+    expect B.native_order_from_process_maps("7f0000-7f1000 r-xp 00000000 08:01 1 /lib/sh4-linux-gnu/libc.so.6\n7f2000-7f3000 r-xp 00000000 08:01 2 /lib/sh4eb-linux-gnu/libc.so.6") to be "unknown"
     expect B.native_order_from_evidence("Linux version 6.8 (sh4-linux-gnu-gcc) #1", "", nothing) to be "little"
     expect B.native_order_from_evidence("Linux version 6.8 (sh4eb-linux-gnu-gcc) #1", "", nothing) to be "big"
     // Arbitrary mapping paths are untrusted, including static-binary spoofs.
@@ -334,6 +334,8 @@ test "review4: sh4 markers, suffix spoofs, map trust, and bounded line caps"
     expect length(sb_line_flood) < 1048576 to be yes
     expect B.native_order_from_process_maps(sb_line_flood) to be "conflict"
     expect B.native_order_from_process_maps(sb_line_flood + "7f0000-7f1000 r-xp 0 08:01 1 /lib/x86_64-linux-gnu/libc.so.6") to be "conflict"
+    // Valid map paths never establish positive proof.
+    expect B.native_order_from_process_maps("7f0000-7f1000 r-xp 0 08:01 1 /lib/x86_64-linux-gnu/libc.so.6") to be "unknown"
     // Decimal validation stays arithmetic and bounded without canonical text.
     set sb_huge_dec to decimal.from_text("99999999999999999999999999999999999999")
     expect B.write_u8(decimal.from_text("1.000000000000000000")) to be [1]

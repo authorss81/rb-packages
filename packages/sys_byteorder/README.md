@@ -14,8 +14,11 @@ Pure Redblue endian read/write primitives for signed and unsigned integers.
   upper bound before any chunk scanning; text targets do the same before
   materializing output.
 - Unaligned offsets and text inputs (read as UTF-8 bytes) are supported.
-- Writes return byte lists and can replace bytes inside a target slice at a
-  checked offset, returning a new slice.
+- Writes always return byte lists (never text), and can replace bytes inside a
+  target slice at a checked offset, returning a new list slice. A text target
+  is converted to its UTF-8 bytes for splicing; the result is still a byte
+  list, so a multibyte target keeps its full byte length (for example
+  `write_u16_le(1, "€", 0)` returns `[1, 0, 172]`, length 3).
 - Exact decimal arithmetic for the full 64-bit range. Values above the safe
   host integer range should be passed as decimals.
 - No FFI, native extensions, external processes, placeholders, or TODOs.
@@ -50,10 +53,11 @@ Each write takes the value first, followed by an optional target slice and
 optional offset. For convenience, a target-first call such as
 `B.write_u16_le(buffer, offset, value)` is also accepted; buffer-first calls
 require all three positions explicitly (target, offset, value) so an explicit
-`nothing` value is rejected instead of being reinterpreted. Target writes with
-a missing or `nothing` offset are rejected rather than silently writing at
-offset 0. Unambiguous explicit forms are also exported for every width and
-order: `B.write_u16_le_into(value, target, offset)` writes into a buffer, and
+`nothing` value is rejected instead of being reinterpreted; an explicit
+`nothing` target with a third argument is likewise rejected instead of being
+reinterpreted as padding. Target writes with a missing or `nothing` offset are
+rejected rather than silently writing at offset 0. Unambiguous explicit forms
+are also exported for every width and order: `B.write_u16_le_into(value, target, offset)` writes into a buffer, and
 `B.write_u16_le_at(value, offset)` returns a zero-padded slice at an offset;
 both reject `nothing` targets/offsets. No-target writes that pad with leading
 zero bytes are capped at 65,536 bytes of padding to keep huge offsets bounded.
@@ -61,23 +65,25 @@ zero bytes are capped at 65,536 bytes of padding to keep huge offsets bounded.
 ## Native order
 
 `*_native` functions detect the process byte order at runtime from
-kernel-generated architecture evidence and never from mutable rootfs
-loader/marker paths or process mapping pathnames. The Windows
-path-separator runtime contract selects little-endian. On Linux the running
-kernel's `/proc/version` machine token and `/proc/cpuinfo` machine fields are
-parsed with anchored, validated architecture-triplet matching and cross-checked
-against each other. Attacker-created mmap paths cannot spoof or block detection,
-but runtime native detection requires positive architecture-token corroboration
-from a trusted loader/library mapping: token-less executable paths (including
-renamed emulators or static guests in `/usr/bin` or `/opt`) fail closed instead
-of establishing proof, so use the explicit `_le`/`_be` APIs when no tokenized
-mapping is available.
+kernel-generated architecture evidence, never from mutable rootfs loader/marker
+paths as positive proof and never from caller-supplied order tokens. The
+Windows path-separator runtime contract selects little-endian. On Linux the
+running kernel's `/proc/version` machine token and `/proc/cpuinfo` machine
+fields are parsed with anchored, validated architecture-triplet matching and
+cross-checked against each other. Proc reads are preflighted with `path.lstat`
+and bounded by hard character caps, and oversized evidence fails closed.
+Runtime detection also inspects `/proc/self/exe`, `/proc/self/comm`, and actual
+`/proc/self/maps` pathnames for anchored emulator tokens (qemu-user, Rosetta,
+box64/box86, FEX, wine); finding one fails closed as unknown so host kernel
+evidence can never stand in for an emulated guest. Map pathnames remain
+negative-only evidence and never prove an order, so attacker-created or forged
+`/lib` mappings cannot spoof detection.
 Real-world ELF triplet forms (for example `x86_64-pc-linux-gnu`,
 `aarch64-unknown-linux-gnu`, `arm-linux-gnueabihf`, `mips64-linux-gnuabi64`,
-and `gcc-13.2.0`) are anchored and validated. Emulated/translated platform
-scenarios and user-mode emulator mappings fail closed instead of guessing from
-host kernel text. Input size, line count, token count, and line length are
-bounded before parsing (line caps are enforced before splitting). Missing,
+and `gcc-13.2.0`) are anchored and validated. The pure process-map/probe
+diagnostics fail closed on valid maps, so forged rootfs `/lib` mappings cannot
+spoof or block detection. Input size, line count, token count, and line length
+are bounded before parsing (line caps are enforced before splitting). Missing,
 oversized, ambiguous, or conflicting evidence fails closed
 with a catchable `sys_byteorder:` error rather than guessing; a successful
 probe result is cached per process so repeated native calls cannot re-read or
@@ -95,10 +101,11 @@ error `sys_byteorder: native byte order cannot be determined on this runtime`
 instead of guessing from rootfs, maps, environment, or caller text. The same
 fail-closed result applies to MIPS/MIPS64 and other architectures when neither
 kernel file carries a recognized anchored machine field. There is deliberately
-no environment-variable, uname, or map-path fallback because those signals are
-spoofable or describe a different execution domain (for example user-mode
-emulation). Callers that need a static-binary guarantee in a no-`/proc` sandbox
-must use the explicit `_le`/`_be` APIs.
+no environment-variable or uname fallback because those signals are spoofable
+or describe a different execution domain (for example user-mode emulation).
+Emulator tokens in runtime execution/maps evidence force fail-closed unknown.
+Callers that need a static-binary guarantee in a no-`/proc` sandbox must use
+the explicit `_le`/`_be` APIs.
 
 `native_is_little_endian()` reports the detected order as `yes` or `no`, and
 `endian_name()` reports `"little"` or `"big"`. Neither query accepts a
@@ -107,32 +114,47 @@ order. `native_order_from_evidence(version_text, cpuinfo_text, maps_text)` is a
 pure I/O-free diagnostic that applies the anchored kernel-field parser to
 supplied evidence and returns `"little"`, `"big"`, `"conflict"`, or `"unknown"`;
 any source-level conflict, ambiguity, or overflow propagates as `"conflict"`
-and cannot be masked by other evidence. ARM64 `CPU architecture : 8` is not
+and cannot be masked by other evidence. Its inputs are **trusted kernel
+evidence** (such as `/proc/version` and `/proc/cpuinfo` contents), not
+untrusted user data. The parser is bounded and anchored (for example it accepts
+validated numeric triplet groups such as `x86_64-1-2-3-4-5`), but callers must
+not expose it as an untrusted-input security boundary; runtime native detection
+only feeds it kernel procfs files and fails closed on emulator markers. ARM64 `CPU architecture : 8` is not
 authoritative because big-endian `aarch64_be` shares it. The third argument is
 ignored so callers and tests can verify map-path spoof resistance.
 `native_order_from_platform(platform, version_text, cpuinfo_text, maps_text)`
 classifies emulated cross-platform scenarios: Windows is little-endian, Linux
 and Darwin/BSD use the evidence classifier with conflict propagation and no
 OS-only fallback, and unknown platforms return `"unknown"`.
+`native_order_from_runtime_evidence(platform, version_text, cpuinfo_text,
+execution_markers_text, maps_text)` is the pure runtime classifier: it rejects
+boundary-matched emulator tokens in execution/maps evidence (including
+hyphen-, dot-, and underscore-renamed forms such as `renamed-qemu-s390x`, and
+oversized or non-text markers) as `"unknown"` before applying the platform
+classifier.
 `native_order_from_process_maps(maps_text)` is a pure, non-authoritative
-diagnostic that is never consulted by runtime detection; it applies anchored
-markers only inside standard system loader/library/emulator paths and rejects
-line floods before splitting.
+diagnostic that is never consulted by runtime detection. Rootfs pathnames
+(including `/lib`, `/lib64`, and `/usr/lib`) are mutable and attacker-controlled,
+so valid maps return `"unknown"` instead of trusting path prefixes or emulator
+tokens; only structural bounds (type, size, line count, and line length) can
+return `"conflict"`.
 `native_order_from_process_probe(version_text, cpuinfo_text, maps_text)` is a
-pure end-to-end proof classifier: kernel evidence must resolve an order and
-process maps must positively corroborate it with a matching trusted
-loader/library architecture token. Missing maps, token-less/static executable
-mappings, renamed or tokenized emulator mappings at any path, conflicting mapped
-tokens, and ambiguous kernel evidence fail closed as `"unknown"` or
+pure fail-closed probe classifier: kernel evidence must resolve an order and
+maps must pass structural bounds. Because map pathnames cannot authenticate an
+executable, valid maps return `"unknown"`, including renamed dynamically-linked
+emulators whose host loader looks little-endian, tokenized/rootfs-spoofed
+mappings, and token-less dynamic-loader or static environments. Ambiguous or
+conflicting kernel evidence and malformed/oversized maps fail closed as
 `"conflict"`.
 
 ## Validation hardening
 
-- Decimal inputs are validated with bounded arithmetic without materializing
-  arbitrary canonical text first (exponent forms are rejected); the supported
-  64-bit range, canonical character cap, and 18-digit fractional scale are
-  enforced before floor/multiplication work. Trailing-zero and high-scale valid
-  decimals still round-trip correctly.
+- Decimal inputs are validated with bounded canonical-form guards first:
+  canonical length (at most 64 characters), fractional scale (at most 18
+  places), digit/sign/dot structure, and exponent/non-finite spellings are
+  rejected before any floor/subtraction/multiplication/modulo work. The
+  supported 64-bit range is then checked before encode/decode arithmetic.
+  Trailing-zero and high-scale valid decimals still round-trip correctly.
 - All text-to-byte conversions are wrapped so any UTF-8 conversion failure is
   reported as a `sys_byteorder:` package error. Bounds errors for short text
   (up to 4096 characters) report the exact remaining UTF-8 byte count; for
@@ -152,11 +174,18 @@ tokens, and ambiguous kernel evidence fail closed as `"unknown"` or
 
 Reads: `read_u8`, `read_i8`, and `read_{u,i}{16,32,64}_{le,be,native}`.
 
-Writes: `write_u8`, `write_i8`, and `write_{u,i}{16,32,64}_{le,be,native}`.
+Writes: `write_u8`, `write_i8`, `write_{u,i}{16,32,64}_{le,be,native}`, plus
+explicit `write_u8_into`/`write_u8_at`, `write_i8_into`/`write_i8_at`, and
+`write_{u,i}{16,32,64}_{le,be,native}_into`/`_at` forms for every width and
+order (all return byte lists and share the same target/offset validation).
 
-Only the public read, write, and native-order functions (including the pure
-`native_order_from_evidence` and `native_order_from_process_maps` diagnostics)
-are exported; internal helpers and lookup tables remain private module state.
+Native order: `native_is_little_endian`, `endian_name`, and the pure
+diagnostics `native_order_from_evidence`, `native_order_from_platform`,
+`native_order_from_runtime_evidence`, `native_order_from_process_maps`, and
+`native_order_from_process_probe`.
+
+Only these public read, write, and native-order functions are exported;
+internal helpers and lookup tables remain private module state.
 
 ## Attribution
 

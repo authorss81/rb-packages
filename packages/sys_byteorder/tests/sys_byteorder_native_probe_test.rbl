@@ -153,7 +153,88 @@ end
 
 test "native order contract: kernel evidence on the live host is deterministic and consistent"
     import sys_byteorder to B
+    // Test-local independent oracle: reads kernel text directly with
+    // files.read and tokenizes it with its own architecture table; it never
+    // imports or calls any sys_byteorder function. This replaces the previous
+    // tautological check that compared two package accessors to each other.
+    to sb_probe_token_match(hay, needle)
+        set sb_ptm_n to length(needle)
+        if sb_ptm_n is 0 then
+            give back no
+        end
+        set sb_ptm_i to 0
+        while sb_ptm_i + sb_ptm_n <= length(hay)
+            if text.slice(hay, sb_ptm_i, sb_ptm_n) is needle then
+                set sb_ptm_before to yes
+                if sb_ptm_i > 0 then
+                    if text.contains("abcdefghijklmnopqrstuvwxyz0123456789_", text.slice(hay, sb_ptm_i - 1, 1)) then
+                        set sb_ptm_before to no
+                    end
+                end
+                set sb_ptm_after to yes
+                if sb_ptm_i + sb_ptm_n < length(hay) then
+                    if text.contains("abcdefghijklmnopqrstuvwxyz0123456789_", text.slice(hay, sb_ptm_i + sb_ptm_n, 1)) then
+                        set sb_ptm_after to no
+                    end
+                end
+                if sb_ptm_before is yes and sb_ptm_after is yes then
+                    give back yes
+                end
+            end
+            set sb_ptm_i to sb_ptm_i + 1
+        end
+        give back no
+    end
+    set sb_probe to ""
+    try
+        set sb_probe to lowercase(files.read("/proc/version") + "\n" + files.read("/proc/cpuinfo"))
+    catch sb_probe_problem
+        set sb_probe to ""
+    end
+    set sb_oracle to "unknown"
+    if length(sb_probe) > 0 then
+        set sb_little_seen to no
+        set sb_big_seen to no
+        for each sb_arch in ["x86_64", "x86-64", "amd64", "i386", "aarch64", "arm64", "armv6l", "armv7l", "armv8l", "armv9l", "riscv32", "riscv64", "ppc64le", "powerpc64le", "mipsel", "mips64el", "loongarch32", "loongarch64", "alpha", "ia64", "sh4"]
+            if sb_probe_token_match(sb_probe, sb_arch) then
+                set sb_little_seen to yes
+            end
+        end
+        for each sb_arch in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "mips", "mips64", "ppc64", "powerpc", "powerpc64", "aarch64_be", "armeb", "sh4eb"]
+            if sb_probe_token_match(sb_probe, sb_arch) then
+                set sb_big_seen to yes
+            end
+        end
+        if sb_little_seen is yes and sb_big_seen is no then
+            set sb_oracle to "little"
+        end
+        if sb_big_seen is yes and sb_little_seen is no then
+            set sb_oracle to "big"
+        end
+    else
+        try
+            if to_text(path_join("a", "b")) is "a\\b" then
+                set sb_oracle to "little"
+            end
+        catch sb_win_problem
+            set sb_oracle to "unknown"
+        end
+    end
     set sb_little to B.native_is_little_endian()
+    expect (sb_little is yes) or (sb_little is no) to be yes
+    if sb_oracle is not "unknown" then
+        expect B.endian_name() to be sb_oracle
+        expect (sb_little is yes) to be (sb_oracle is "little")
+        if sb_oracle is "little" then
+            expect B.write_u16_native(4660) to be [52, 18]
+            expect B.read_u16_native([52, 18]) to be 4660
+            expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
+        else
+            expect B.write_u16_native(4660) to be [18, 52]
+            expect B.read_u16_native([18, 52]) to be 4660
+            expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
+        end
+    end
     // Native write/read round-trips through the selected order, and the
     // detected order agrees with the explicit little/big encodings.
     expect B.read_u16_native(B.write_u16_native(4660)) to be 4660

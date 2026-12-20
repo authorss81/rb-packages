@@ -8,8 +8,29 @@ test "review4: explicit write_into and write_at forms reject ambiguous nothing a
     expect B.write_u16_be_into(4660, "é", 0) to be [18, 52]
     expect B.write_i16_le_into(-1, [9, 0, 9], 1) to be [9, 255, 255]
     expect B.write_u32_le_at(305419896, 2) to be [0, 0, 120, 86, 52, 18]
-    expect B.write_u16_le_at(4660, 0) to be [52, 18]
-    expect B.write_u16_le(1, nothing, 3) to be [0, 0, 0, 1, 0]
+    expect B.write_u8_at(7, 0) to be [7]
+    // Explicit nothing targets are never reinterpreted as padding, even when
+    // a third argument (value or offset) is supplied.
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.write_u16_le(1, nothing, 3)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: ambiguous write arguments: target must be a byte slice or text") to be yes
+    set sb_caught to no
+    set sb_message to ""
+    try
+        B.write_u8(7, nothing, 2)
+    catch error of Runtime failure
+        set sb_caught to yes
+        set sb_message to failure.message
+    end
+    expect sb_caught to be yes
+    expect contains(sb_message, "sys_byteorder: ambiguous write arguments: target must be a byte slice or text") to be yes
     expect B.write_u8(7, [9, 9], 1) to be [9, 7]
     expect B.write_u8(7, 1) to be [0, 7]
     // Native explicit forms agree with the detected order.
@@ -90,9 +111,10 @@ test "review4: proof classifier requires positive architecture tokens and fails 
     // renamed emulators or static guests cannot inherit host kernel evidence.
     expect B.native_order_from_process_probe(sb_x86_version, "", sb_static_x86_maps) to be "unknown"
     expect B.native_order_from_process_probe(sb_s390_version, "", sb_static_s390_maps) to be "unknown"
-    // Trusted loader/library tokens also corroborate kernel evidence.
-    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib64/ld-linux-x86-64.so.2") to be "little"
-    expect B.native_order_from_process_probe(sb_s390_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux-s390x.so.1") to be "big"
+    // Rootfs loader/library pathnames are mutable and never corroborate or
+    // prove host order, even under standard prefixes.
+    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib64/ld-linux-x86-64.so.2") to be "unknown"
+    expect B.native_order_from_process_probe(sb_s390_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux-s390x.so.1") to be "unknown"
     // Missing, empty, non-executable-only, or unrecognized evidence fails closed.
     expect B.native_order_from_process_probe(sb_x86_version, "", nothing) to be "unknown"
     expect B.native_order_from_process_probe(sb_x86_version, "", "") to be "unknown"
@@ -104,9 +126,10 @@ test "review4: proof classifier requires positive architecture tokens and fails 
     expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/bin/x86_64") to be "unknown"
     // Renamed emulator plus static guest with no tokens fails closed.
     expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /opt/runner\n7f2000-7f3000 r-xp 00000000 08:01 2 /usr/bin/app") to be "unknown"
-    // Emulator mappings conflict even when the kernel triplet resolves.
-    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/bin/qemu-s390x-static") to be "conflict"
-    expect B.native_order_from_process_probe(sb_s390_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux-x86-64.so.2") to be "conflict"
+    // Path-only emulator tokens are no longer trusted (renaming bypasses
+    // them); valid maps fail closed as unknown while kernel conflicts remain.
+    expect B.native_order_from_process_probe(sb_x86_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /usr/bin/qemu-s390x-static") to be "unknown"
+    expect B.native_order_from_process_probe(sb_s390_version, "", "7f0000-7f1000 r-xp 00000000 08:01 1 /lib/ld-linux-x86-64.so.2") to be "unknown"
     // Ambiguous kernel evidence propagates through the proof classifier.
     expect B.native_order_from_process_probe("Linux version 6.8 (armv7l-linux-gnu-gcc) (armv9b-linux-gnu-gcc) #1", "", sb_static_x86_maps) to be "conflict"
     expect B.native_order_from_process_probe("Linux version 6.8 (x86_64-linux-gnu-gcc) #1", "machine : s390x", sb_static_x86_maps) to be "conflict"
