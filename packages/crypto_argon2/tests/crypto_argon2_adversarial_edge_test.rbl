@@ -161,10 +161,28 @@ test "verification enforces minimum tag floor and combined work accounting"
         set raised to raised + 1
     end
     expect raised to be 1
-    // Verify rejects oversized H0 input work at the combined budget before
-    // hashing, using the largest parallelism that still fits with zero input.
-    set verify_budget_encoded to A.argon2_encode("argon2id", 65536, 1, 3072, "saltsalt", max_tag)
-    expect A.argon2_verify(big_secret, verify_budget_encoded, nothing, nothing, nothing, nothing, 8, 1) to be no
+    // The p=3072 attacker-selected downgrade/work-saturation configuration is
+    // rejected before any lane allocation on encode, decode, validation, and
+    // verification.
+    set p3072_encoded to "$argon2id$v=19$m=32768,t=2,p=3072$c2FsdHNhbHQ$AQIDBAUGBwgJCgsMDQ4PEA"
+    expect A.argon2_verify("password", p3072_encoded) to be no
+    expect A.argon2_params_validate(32768, 2, 3072, "saltsalt", 16).error_code to be "work_limit"
+    set raised to 0
+    try
+        set ignored to A.argon2_encode("argon2id", 32768, 2, 3072, "saltsalt", max_tag)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
+        set raised to raised + 1
+    end
+    expect raised to be 1
+    set raised to 0
+    try
+        set ignored to A.argon2_decode(p3072_encoded)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
+        set raised to raised + 1
+    end
+    expect raised to be 1
     expect A.argon2_params_validate(65536, 2, 1, "saltsalt", 16).ok to be yes
 
     // A parallel configuration within the accepted budget validates and
@@ -218,4 +236,90 @@ test "public inputs reject invalid nested values and inconsistent PHC fields"
         expect raised to be 1
         set index to index + 1
     end
+end
+
+test "work-budget accounting is consistent across validate, encode, decode, hash, and verify"
+    import crypto_argon2 to A
+    // The maximum admitted parallelism is 64. With m=65536,t=1,p=64 the
+    // combined transcript/lane/block accounting fits the total budget.
+    set max_lanes to A.argon2_params_validate(65536, 1, 64, "saltsalt", 16)
+    expect max_lanes.ok to be yes
+    expect max_lanes.parallelism to be 64
+    set tag to []
+    set index to 0
+    while index < 16
+        set tag to push(tag, index + 1)
+        set index to index + 1
+    end
+    set encoded to A.argon2_encode("argon2id", 65536, 1, 64, "saltsalt", tag)
+    expect starts_with(encoded, "$argon2id$v=19$m=65536,t=1,p=64$") to be yes
+    set decoded to A.argon2_decode(encoded)
+    expect decoded.m_cost to be 65536
+    expect decoded.t_cost to be 1
+    expect decoded.parallelism to be 64
+    // One lane over the hard ceiling is rejected uniformly before allocation.
+    set over_lanes to A.argon2_params_validate(65536, 1, 65, "saltsalt", 16)
+    expect over_lanes.ok to be no
+    expect over_lanes.error_code to be "work_limit"
+    set raised to 0
+    try
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 65536, 1, 65, 16)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
+        set raised to raised + 1
+    end
+    expect raised to be 1
+    // A modest multi-lane configuration within the budget remains admitted.
+    set small_lanes to A.argon2_params_validate(64, 1, 4, "saltsalt", 16)
+    expect small_lanes.ok to be yes
+    expect small_lanes.parallelism to be 4
+end
+
+test "oversized type and mode selectors are rejected before normalization"
+    import crypto_argon2 to A
+    set oversized to "a"
+    set rep to 0
+    while rep < 12
+        set oversized to oversized + oversized
+        set rep to rep + 1
+    end
+    expect length(oversized) to be 4096
+    set tag to [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    set raised to 0
+    try
+        set ignored to A.argon2_hash("password", "saltsalt", oversized, 8, 1, 1, 16)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: bad_type: type must be argon2d, argon2i, or argon2id") to be yes
+        set raised to raised + 1
+    end
+    try
+        set ignored to A.argon2_encode(oversized, 8, 1, 1, "saltsalt", tag)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: bad_type: type must be argon2d, argon2i, or argon2id") to be yes
+        set raised to raised + 1
+    end
+    try
+        set ignored to A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 16, nothing, nothing, oversized)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: bad_parameter: mode must be one of") to be yes
+        set raised to raised + 1
+    end
+    expect raised to be 3
+    // Short selectors with surrounding whitespace still normalize normally;
+    // use a short salt so the call fails later at salt validation without
+    // performing expensive block filling.
+    set raised to 0
+    try
+        set ignored to A.argon2_hash("password", "short", "  argon2id  ", 8, 1, 1, 16)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: salt_too_short:") to be yes
+        set raised to raised + 1
+    end
+    try
+        set ignored to A.argon2_hash("password", "short", "argon2id", 8, 1, 1, 16, nothing, nothing, "  RAW  ")
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: salt_too_short:") to be yes
+        set raised to raised + 1
+    end
+    expect raised to be 2
 end

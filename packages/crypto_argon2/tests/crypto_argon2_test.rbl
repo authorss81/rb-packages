@@ -73,7 +73,7 @@ test "parameter validation rejects undersized memory, zero iterations, bad lanes
     expect beyond_uint.error_code to be "bad_parameter"
     set max_lanes to A.argon2_params_validate(4096, 1, 16777215, "saltsalt", 32)
     expect max_lanes.ok to be no
-    expect max_lanes.error_code to be "memory_too_little"
+    expect max_lanes.error_code to be "work_limit"
     set too_many_lanes to A.argon2_params_validate(4096, 1, 16777216, "saltsalt", 32)
     expect too_many_lanes.ok to be no
     expect too_many_lanes.error_code to be "bad_parameter"

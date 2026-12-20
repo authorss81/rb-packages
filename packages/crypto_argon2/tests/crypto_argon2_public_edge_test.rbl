@@ -12,19 +12,19 @@ test "parameter validation covers defaults, budget-limited parallelism, and bad 
     set modern_ceiling to A.argon2_params_validate(65536, 1, 1, "saltsalt", 32)
     expect modern_ceiling.ok to be yes
     expect modern_ceiling.memory_blocks to be 65536
-    // 512 lanes fit 4096 KiB at 8 KiB per lane.
-    set max_parallel to A.argon2_params_validate(4096, 1, 512, "saltsalt", 32)
+    // The implementation caps lanes at 64 regardless of memory.
+    set max_parallel to A.argon2_params_validate(512, 1, 64, "saltsalt", 32)
     expect max_parallel.ok to be yes
-    expect max_parallel.parallelism to be 512
+    expect max_parallel.parallelism to be 64
     expect max_parallel.lane_length to be 8
     expect max_parallel.segment_length to be 2
-    // Setup work budget rejects extreme parallelism even when memory/lane fits.
+    // Parallelism above the ceiling is rejected before allocation.
     set over_budget_parallel to A.argon2_params_validate(32768, 1, 4096, "saltsalt", 32)
     expect over_budget_parallel.ok to be no
     expect over_budget_parallel.error_code to be "work_limit"
-    set too_many to A.argon2_params_validate(4096, 1, 513, "saltsalt", 32)
+    set too_many to A.argon2_params_validate(8192, 1, 65, "saltsalt", 32)
     expect too_many.ok to be no
-    expect too_many.error_code to be "memory_too_little"
+    expect too_many.error_code to be "work_limit"
     set bad_secret to A.argon2_params_validate(32, 1, 1, "saltsalt", 32, [1, 2, 999])
     expect bad_secret.ok to be no
     expect bad_secret.error_code to be "bad_type"
@@ -132,8 +132,9 @@ end
 test "argon2i_hash hashes, verifies, and rejects per-lane memory shortfalls"
     import crypto_argon2 to A
     set encoded to A.argon2i_hash("password", "saltsalt", 8, 2, 1, 16)
-    expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 8, 1) to be yes
-    expect A.argon2_verify("passwore", encoded, nothing, nothing, nothing, nothing, 8, 1) to be no
+    expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 8, 1) to be no
+    expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 8, 1, 16, "argon2i") to be yes
+    expect A.argon2_verify("passwore", encoded, nothing, nothing, nothing, nothing, 8, 1, 16, "argon2i") to be no
     set decoded to A.argon2_decode(encoded)
     expect decoded.type to be 1
     expect decoded.t_cost to be 2
@@ -150,8 +151,9 @@ end
 test "argon2d_hash binds optional secrets and rejects short salts"
     import crypto_argon2 to A
     set encoded to A.argon2d_hash("password", "saltsalt", 8, 1, 1, 16, "pepper")
-    expect A.argon2_verify("password", encoded, "pepper", nothing, nothing, nothing, 8, 1) to be yes
-    expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 8, 1) to be no
+    expect A.argon2_verify("password", encoded, "pepper", nothing, nothing, nothing, 8, 1) to be no
+    expect A.argon2_verify("password", encoded, "pepper", nothing, nothing, nothing, 8, 1, 16, "argon2d") to be yes
+    expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 8, 1, 16, "argon2d") to be no
     set decoded to A.argon2_decode(encoded)
     expect decoded.type to be 0
     set raised to 0

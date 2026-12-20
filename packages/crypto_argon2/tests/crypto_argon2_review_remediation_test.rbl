@@ -102,6 +102,8 @@ test "verification policy defaults to modern floors and allows explicit legacy o
     expect policy.min_time_cost to be 2
     expect policy.min_tag_length to be 16
     expect policy.max_memory_kib to be 65536
+    expect policy.max_parallelism to be 64
+    expect policy.default_type to be "argon2id"
     expect policy.max_work_units to be 131072
     expect policy.max_total_work_units to be 262144
     expect policy.default_memory_kib to be 19456

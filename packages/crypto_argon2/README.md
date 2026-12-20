@@ -54,12 +54,15 @@ set encoded to A.argon2id_hash("password", "saltsalt", 19456, 2, 1, 32)
 
 Return the raw tag as a list of bytes from `0` to `255`.
 
-### `argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length)`
+### `argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length, expected_type)`
 
 Recomputes the tag from a PHC-encoded hash and compares it with the encoded tag
 in constant time. Returns `yes` when the password matches and `no` for a wrong
 password or any malformed, weak, or invalid encoded hash. It never raises on
-malformed input.
+malformed input. An optional `expected_type` pins the accepted PHC variant
+(`"argon2id"`, `"argon2i"`, `"argon2d"`, or their numeric equivalents) so a
+stored hash cannot be downgraded to a different variant; invalid pin values
+return `no`.
 
 By default, verification enforces modern OWASP/RFC minimums of 19456 KiB
 memory, 2 iterations, and a 16-byte tag, and rejects stored hashes downgraded
@@ -125,18 +128,25 @@ whose runtime messages contain `crypto_argon2: <error_code>: <detail>`.
   associated data are each limited to 65536 UTF-8 bytes, and encoded PHC
   inputs are limited to 16384 characters. Historical PHC strings with 4-15
   byte tags can still be decoded for inspection, but hashing and encoding
-  reject them and verification refuses them by default unless a caller
-  explicitly opts into a lower `min_tag_length`.
+  reject them and verification refuses them, including when a caller passes a
+  `min_tag_length` below 16 (which is rejected with `no`).
 - Hashing, decoding, and validation enforce a combined memory-time work budget
   of `m_cost * t_cost <= 131072` in addition to the individual ceilings, so
   values such as `m=65536,t=5` are rejected with `work_limit` before any
   allocation. A second total work budget limits per-lane H'1024 setup and H0
   input work: `m_cost * t_cost + 64 * parallelism + floor(H0_input_bytes / 128)
   <= 262144`, where `H0_input_bytes` is the password, salt, secret, and
-  associated-data byte lengths plus fixed framing. Extreme parallelism such as
-  `m=32768,t=1,p=4096`, maximum-size optional inputs, or oversized H0 inputs
-  are rejected before allocation rather than exceeding the pure-Redblue step
-  budget.
+  associated-data byte lengths plus fixed framing. Every API charges the
+  actual supplied input bytes it has (validation/encoding without a password
+  charge zero password bytes, while hashing and verification charge the real
+  password provided), so cross-API work accounting stays consistent and an
+  `ok: yes` preflight holds for the exact inputs being operated on.
+  Extreme parallelism such as `m=32768,t=1,p=4096`, maximum-size optional
+  inputs, or oversized H0 inputs are rejected before allocation rather than
+  exceeding the pure-Redblue step budget. During block filling, lanes within
+  one slice are gathered and the outer lane list is replaced once per slice
+  rather than once per segment, keeping multi-lane bookkeeping linear in the
+  lane count.
 - Caller-supplied verification ceilings are applied exactly; values above the
   package ceilings are rejected (returning `no` from `argon2_verify`) rather
   than silently clamped. Verification enforces caller-configurable minimum
