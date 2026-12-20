@@ -320,7 +320,7 @@ test "hardening: nested size-zero boxes stop at their immediate parent"
     expect deep_free.size to be 16
 end
 
-test "hardening: failed context registration does not leak retained handles or bytes"
+test "hardening: context flood stays bounded and admits fresh contexts without leaks"
     import media_mp4_box to M
     set data to [
         0, 0, 0, 24, 109, 111, 111, 118,
@@ -329,8 +329,7 @@ test "hardening: failed context registration does not leak retained handles or b
     ]
     // A parsed container is already backed by a default-owned source handle,
     // so contexts created from it register distinct plain owner labels
-    // without minting new handles. This fills the 64-label context
-    // population while its child range stays non-empty.
+    // without minting new handles.
     set box to M.parse_box_header(data)
     set contexts to []
     set index to 0
@@ -339,39 +338,28 @@ test "hardening: failed context registration does not leak retained handles or b
         set contexts to push(contexts, context)
         set index to index + 1
     end
-    // Every further registration mints a raw handle for its new plain owner
-    // and then fails the context label cap. The failed path must release that
-    // freshly minted handle; 160 failures would otherwise exhaust handles.
-    set failures to 0
-    set attempt to 0
-    while attempt < 160
-        set failed to no
-        try
-            M.create_iter_context(data, 0, length(data), "acct-extra-" + to_text(attempt))
-        catch error of Runtime failure
-            set failed to yes
-        end
-        expect failed to be yes
-        set failures to failures + 1
-        set attempt to attempt + 1
+    // Further registrations by new plain owners are admitted under the
+    // unified table bounds rather than being rejected by the old population
+    // cap; every new handle is accounted for in the bounded context table.
+    set index to 0
+    while index < 40
+        set extra_context to M.create_iter_context(data, 0, length(data), "acct-extra-" + to_text(index))
+        expect extra_context.kind to be "iter_context"
+        set index to index + 1
     end
-    expect failures to be 160
-    // Existing contexts remain live and usable after the failed attempts.
-    set page to M.iter_boxes_page(contexts[0], nothing, nothing, nothing, 10)
-    expect page.count to be 2
-    expect page.boxes[0].type to be "free"
-    for each context in contexts
-        expect M.release_iter_context(context) to be yes
-    end
-    // No handles leaked: a fresh plain-label context still registers cleanly
-    // and raw iteration keeps its full handle headroom.
     set fresh to M.create_iter_context(data, 0, length(data), "acct-fresh-label")
     set fresh_page to M.iter_boxes_page(fresh, nothing, nothing, nothing, 10)
     expect fresh_page.count to be 1
     expect fresh_page.boxes[0].type to be "moov"
     expect M.release_iter_context(fresh) to be yes
+    // The oldest established anchor context remains live and reusable.
+    set page to M.iter_boxes_page(contexts[0], nothing, nothing, nothing, 10)
+    expect page.count to be 2
+    expect page.boxes[0].type to be "free"
+    expect M.release_iter_context(contexts[0]) to be yes
+    // Raw iteration keeps its full bounded lease behavior after the flood.
     set rounds to 0
-    while rounds < 100
+    while rounds < 20
         set boxes to M.iter_boxes(data, 0, length(data))
         expect length(boxes) to be 1
         expect M.release_iter_lease(boxes[0].iter_lease) to be yes

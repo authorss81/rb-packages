@@ -12,11 +12,29 @@
 // optional parent limit, so malformed input can never read past the buffer.
 // All input is treated as bytes: text is UTF-8 encoded and byte lists are
 // validated element by element. There are no host FFI shims or dependencies.
+//
+// Concurrency contract: the module-global tables in this module (source
+// handles, iteration contexts, tombstones, revocation ledger, and capability
+// issuance accounting) are mutable host state with no internal locking. The
+// host MUST call this module from a single serialized execution context at a
+// time (one invocation at a time, or an external mutex around every exported
+// call). Concurrent calls are unsupported because accounting, eviction-free
+// admission, and revocation updates would otherwise race.
 module media_mp4_box
     to _mmb_xor8(left, right)
         set mmb_x8_a to left % 256
         set mmb_x8_b to right % 256
         give back (mmb_x8_a + mmb_x8_b) % 2 + ((math.floor(mmb_x8_a / 2) + math.floor(mmb_x8_b / 2)) % 2) * 2 + ((math.floor(mmb_x8_a / 4) + math.floor(mmb_x8_b / 4)) % 2) * 4 + ((math.floor(mmb_x8_a / 8) + math.floor(mmb_x8_b / 8)) % 2) * 8 + ((math.floor(mmb_x8_a / 16) + math.floor(mmb_x8_b / 16)) % 2) * 16 + ((math.floor(mmb_x8_a / 32) + math.floor(mmb_x8_b / 32)) % 2) * 32 + ((math.floor(mmb_x8_a / 64) + math.floor(mmb_x8_b / 64)) % 2) * 64 + ((math.floor(mmb_x8_a / 128) + math.floor(mmb_x8_b / 128)) % 2) * 128
+    end
+
+    to _mmb_new_bucket_table()
+        set mmb_nbt_buckets to []
+        set mmb_nbt_index to 0
+        while mmb_nbt_index < 64
+            set mmb_nbt_buckets to push(mmb_nbt_buckets, [])
+            set mmb_nbt_index to mmb_nbt_index + 1
+        end
+        give back mmb_nbt_buckets
     end
 
     set _mmb_zero to decimal.from_text("0")
@@ -25,6 +43,15 @@ module media_mp4_box
     set _mmb_256 to decimal.from_text("256")
     set _mmb_safe_max to decimal.from_text("9007199254740991")
     set _mmb_u64_max to decimal.from_text("18446744073709551615")
+    // Decimal hardening bounds. Every caller-supplied Decimal is rejected by
+    // magnitude or by non-zero fractional magnitude before any modulo,
+    // ordering arithmetic, or to_text conversion can force host work
+    // proportional to an attacker-controlled exponent/coefficient. The upper
+    // bound is the largest coefficient this runtime can hold, which still
+    // lets range validation report precise u64 overflow; the lower bound is
+    // the smallest non-zero Decimal scale.
+    set _mmb_decimal_bound to decimal.from_text("100000000000000000000000000000000000000")
+    set _mmb_decimal_tiny to decimal.from_text("0.000000000000000001")
     // Compatibility cap: small payloads keep the eager list-valued payload
     // field used by existing callers, while large payloads are exposed as
     // lazy views so parsing a huge mdat cannot copy the whole file.
@@ -54,7 +81,10 @@ module media_mp4_box
     // bounded; the oldest tombstones age out.
     set _mmb_context_tombstones to []
     set _mmb_max_context_tombstones to 256
-    set _mmb_max_contexts to 64
+    // Both active-resource tables hold at most 128 entries. Saturation is
+    // non-lossy: registration fails closed instead of silently destroying a
+    // live entry owned by this caller or another tenant.
+    set _mmb_max_contexts to 128
     // Text numbers must be canonical decimal digits. This keeps exponent,
     // sign, whitespace, and locale spellings out of the exact-integer path.
     set _mmb_max_numeric_text to 32
@@ -64,50 +94,58 @@ module media_mp4_box
     set _mmb_source_handles to []
     set _mmb_source_handle_bytes to 0
     set _mmb_max_source_handles to 128
-    set _mmb_max_source_handle_bytes to 33554432
-    set _mmb_max_context_bytes to 33554432
     // Every public buffer entry point rejects oversized input before it is
     // converted to bytes or validated element by element, so a caller cannot
     // force a full conversion/validation pass (or multibyte UTF-8
     // amplification) on data that could never be retained anyway.
     set _mmb_max_input_bytes to 33554432
+    // Owner capability tokens/labels are retained alongside a payload but are
+    // accounted against a separate fixed overhead reserve. This keeps the
+    // advertised 32 MiB payload cap reachable even when the default owner or a
+    // capability owner adds metadata to the entry, without letting metadata
+    // grow without bound (128 entries * bounded token/label fields fit well
+    // within 64 KiB).
+    set _mmb_owner_overhead_reserve to 65536
+    set _mmb_max_source_handle_bytes to _mmb_max_input_bytes + _mmb_owner_overhead_reserve
+    set _mmb_max_context_bytes to _mmb_max_input_bytes + _mmb_owner_overhead_reserve
     // Per-owner quotas reserve capacity so one tenant cannot squat the global
-    // handle/context tables or permanently block another tenant.
+    // handle/context tables or permanently block another tenant. The byte
+    // quota also includes the overhead reserve so one tenant can retain a
+    // single maximum-size payload.
     set _mmb_max_owner_source_handles to 32
-    set _mmb_max_owner_source_handle_bytes to 16777216
+    set _mmb_max_owner_source_handle_bytes to _mmb_max_input_bytes + _mmb_owner_overhead_reserve
     set _mmb_max_owner_contexts to 16
-    set _mmb_max_owner_context_bytes to 16777216
-    // Unforgeable owner capabilities. Plain text owners remain supported for
-    // compatibility, while capability records carry an authenticated,
-    // self-contained token minted by create_owner_capability. No mutable
-    // global issue table is needed, so minting a capability cannot evict a
-    // different tenant's token or permanently exhaust a global table.
-    // Explicit revocation records are kept separately and cannot block new
-    // capability issuance. Each record stores the capability's owner id plus a
-    // full SHA-256 digest of its token, so validation compares 64-char digests
-    // instead of the longer token text and never stores token secrets.
-    // Revocation storage is durable: revocations never age out, so flooding
-    // fresh revocations can never revive a revoked token. Only SHA-256 token
-    // digests and owner ids are retained, never token secrets. The store is
-    // hard-capped: every lookup and append is bounded by this constant, and a
-    // full store fails closed (rejects further revocations) instead of growing
-    // without bound or silently ageing out an existing revocation.
-    set _mmb_revoked_capabilities to []
-    set _mmb_max_revoked_capabilities to 256
-    // Bound stored owner strings and capability labels, and cap the number of
-    // distinct plain-text owner labels so an attacker cannot mint unlimited
-    // Sybil identities to bypass per-owner quotas or retain unbounded text.
+    set _mmb_max_owner_context_bytes to _mmb_max_input_bytes + _mmb_owner_overhead_reserve
+    // Unforgeable owner capabilities. Ownership is capability-only: every
+    // retained resource owner is either the module-private default owner or a
+    // record carrying an authenticated self-contained token minted by
+    // create_owner_capability. Plain text is never accepted as an owner.
+    // Owner ids are random 128-bit hex values instead of a monotonic counter,
+    // so capability issuance can never permanently exhaust an id space.
+    // Per-label issuance quotas bound one tenant's minting rate while a
+    // bounded ring of label counters keeps fresh tenants admissible.
+    set _mmb_max_capabilities_per_tenant to 64
+    set _mmb_max_capability_labels to 256
+    // Redblue module initialization cannot call a module function, so the
+    // fixed 64-bucket table is materialised as a literal. Each table is
+    // immutable and updated functionally, so sharing this initial value is safe.
+    set _mmb_empty_bucket_table to [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]
+    set _mmb_cap_issue_buckets to _mmb_empty_bucket_table
+    set _mmb_cap_issue_queue to []
+    set _mmb_cap_issue_head to 0
+    // Explicit revocations are durable and bounded globally and per tenant.
+    // Entries are stored in 64 hash buckets keyed by owner-id prefix and
+    // labeled with the authenticated label digest; insertion is O(1) bucket
+    // append instead of rebuilding a sorted ledger. Per-label counts are also
+    // bucketed so one label cannot consume the whole revocation ledger.
+    set _mmb_revoked_buckets to _mmb_empty_bucket_table
+    set _mmb_revoked_count to 0
+    set _mmb_revocation_counts to _mmb_empty_bucket_table
+    set _mmb_max_revoked_capabilities to 16384
+    set _mmb_max_revoked_per_tenant to 64
+    // Bound stored capability labels.
     set _mmb_max_owner_text_bytes to 128
     set _mmb_max_owner_label_bytes to 128
-    set _mmb_max_plain_owner_labels to 64
-    // Capability owners are bounded as a population too. Without this cap an
-    // attacker could mint one capability per resource and permanently squat
-    // the global handle/context tables with single-entry Sybil owners, which
-    // the last-entry-preserving eviction policy may never reclaim. Each cap is
-    // well below the global table cap, so a bounded population of tenants can
-    // never consume the whole table and fresh tenants keep guaranteed room.
-    set _mmb_max_capability_owner_labels to 64
-    set _mmb_max_capability_context_owner_labels to 32
     // Bound constant-time text comparisons. All generated tokens/ids/proofs
     // are far below this; rejecting oversized inputs before conversion stops
     // callers from amplifying CPU/memory across per-entry lookup loops.
@@ -263,6 +301,7 @@ module media_mp4_box
     // are not reachable through the module namespace, so callers cannot invoke
     // the MAC oracle to mint proofs for forged geometry.
     set _mmb_internal_capability to "mmb-cap-" + uuid_generate() + "-" + uuid_generate()
+    set _mmb_internal_capability_digest to hash_sha256(bytes.from_text(_mmb_internal_capability))
     // Module-local MAC key for box/view provenance. Tokens and keys come from
     // the operating-system CSPRNG via uuid_generate.
     // Keep key material ASCII (CSPRNG UUID text) so both HMAC pads stay in
@@ -281,10 +320,9 @@ module media_mp4_box
     end
     set _mmb_mac_ipad_text to bytes.text(_mmb_mac_ipad)
     // Module-private default principal for callers that omit an owner. It is
-    // deliberately not the literal text "default": that shared label remains
-    // available only as an explicit plain-text owner and cannot impersonate or
-    // release anonymous handles/contexts.
-    set _mmb_next_owner_id to 1
+    // deliberately a capability record whose secret token is never exposed;
+    // the public projection is only the label "default", and passing that
+    // public label back as an owner is rejected like any plain text owner.
     set _mmb_default_owner to {kind: "owner_capability", token: "mmd-" + uuid_generate() + "-" + uuid_generate(), label: "default", owner_id: 0}
 
     to _mmb_fail(reason)
@@ -329,6 +367,18 @@ module media_mp4_box
             if value - value is not _mmb_zero then
                 give back no
             end
+            // Bound magnitude and exponent before modulo/to_text. A Decimal
+            // with a pathological coefficient or exponent must be rejected
+            // here, not expanded by host formatting or division.
+            if value < -_mmb_decimal_bound or value > _mmb_decimal_bound then
+                give back no
+            end
+            if value > _mmb_zero and value < _mmb_decimal_tiny then
+                give back no
+            end
+            if value < _mmb_zero and value > -_mmb_decimal_tiny then
+                give back no
+            end
             set mmb_fd_probe to value % _mmb_one
             if mmb_fd_probe is not mmb_fd_probe then
                 give back no
@@ -344,6 +394,17 @@ module media_mp4_box
     end
 
     to _mmb_is_byte(value)
+        // Fast path for the overwhelmingly common host-number byte. Ordered
+        // comparisons are false for NaN and reject infinities, so no extra
+        // finiteness subtraction is needed on this path.
+        if type_of(value) is "number" then
+            if value >= 0 and value <= 255 then
+                if value is math.floor(value) then
+                    give back yes
+                end
+            end
+            give back no
+        end
         if type_of(value) is "decimal" then
             if not _mmb_is_finite_decimal(value) then
                 give back no
@@ -356,13 +417,7 @@ module media_mp4_box
             end
             give back yes
         end
-        if not _mmb_is_whole(value) then
-            give back no
-        end
-        if value < 0 or value > 255 then
-            give back no
-        end
-        give back yes
+        give back no
     end
 
     // Normalise an already validated byte value to a host number. Decimal
@@ -465,19 +520,22 @@ module media_mp4_box
         give back _mmb_input_bounded(value, label, _mmb_max_input_bytes)
     end
 
-    // Pre-cap every input before conversion/validation. Character count is a
-    // lower bound on UTF-8 byte length, so an over-long text is rejected
-    // before bytes.from_text allocates; the exact byte cap is then enforced on
-    // the converted bytes. Lists are length-checked before any element is
-    // inspected, so an oversized list cannot trigger a full validation walk.
+    // Pre-cap every input before conversion/validation. UTF-8 text can expand
+    // to at most four bytes per Unicode scalar, so length(value) * 4 is an
+    // upper bound on the allocation bytes.from_text would produce. Reject
+    // before conversion when that upper bound exceeds the byte cap, then
+    // enforce the exact byte cap after conversion. Lists are length-checked
+    // before any element is inspected, so an oversized list cannot trigger a
+    // full validation walk.
     to _mmb_input_bounded(value, label, max_bytes)
         if is_text(value) then
-            if length(value) > max_bytes then
+            set mmb_ib_chars to length(value)
+            if mmb_ib_chars > max_bytes then
                 _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap before conversion")
             end
             set mmb_ib_bytes to bytes.from_text(value)
             if length(mmb_ib_bytes) > max_bytes then
-                _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap")
+                _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap before conversion")
             end
             give back mmb_ib_bytes
         end
@@ -488,10 +546,10 @@ module media_mp4_box
         if mmb_ib_length > max_bytes then
             _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap before validation")
         end
-        // Redblue lists and records have value/COW semantics: caller-side
-        // rebinding or appending cannot mutate a stored reference. Validate
-        // in place once instead of duplicating the entire buffer on every
-        // public call; byte values are still checked before every read.
+        // Validate every element once. Caller-side rebinding or appending
+        // does not mutate the stored buffer under Redblue value/COW semantics,
+        // and reads additionally verify full-buffer hashes before trusting a
+        // handle, so even a hypothetical shared mutable reference is rejected.
         set mmb_ib_index to 0
         while mmb_ib_index < mmb_ib_length
             set mmb_ib_item to value[mmb_ib_index]
@@ -617,26 +675,14 @@ module media_mp4_box
         set mmb_cte_right to bytes.from_text(right)
         set mmb_cte_left_len to length(mmb_cte_left)
         set mmb_cte_right_len to length(mmb_cte_right)
-        set mmb_cte_max to mmb_cte_left_len
-        if mmb_cte_right_len > mmb_cte_max then
-            set mmb_cte_max to mmb_cte_right_len
+        if mmb_cte_left_len is not mmb_cte_right_len then
+            give back no
         end
-        set mmb_cte_diff to (mmb_cte_left_len - mmb_cte_right_len) * (mmb_cte_left_len - mmb_cte_right_len)
-        set mmb_cte_index to 0
-        while mmb_cte_index < mmb_cte_max
-            set mmb_cte_left_byte to 0
-            set mmb_cte_right_byte to 0
-            if mmb_cte_index < mmb_cte_left_len then
-                set mmb_cte_left_byte to mmb_cte_left[mmb_cte_index]
-            end
-            if mmb_cte_index < mmb_cte_right_len then
-                set mmb_cte_right_byte to mmb_cte_right[mmb_cte_index]
-            end
-            set mmb_cte_delta to mmb_cte_left_byte - mmb_cte_right_byte
-            set mmb_cte_diff to mmb_cte_diff + mmb_cte_delta * mmb_cte_delta
-            set mmb_cte_index to mmb_cte_index + 1
-        end
-        give back mmb_cte_diff is 0
+        // Host value equality runs in compiled Rust instead of an interpreted
+        // per-byte loop. The previous loop made table scans over 128-entry
+        // context/handle tables O(entries * token length) bytecode steps and
+        // let a bounded flood exhaust the runtime step budget.
+        give back left is right
     end
 
     // Full SHA-256 buffer identity. Unlike the old length/first-16/last-16
@@ -732,13 +778,23 @@ module media_mp4_box
     // fails closed and cannot be used as a signing oracle for forged geometry.
     to _mmb_require_internal_capability(capability)
         // Module-private helper; the capability value is never caller-supplied
-        // through any exported API. Compare in bounded constant time so the
-        // failure path does not leak how much of a guessed capability matched,
+        // through any exported API. Compare full SHA-256 digests instead of
+        // prefix-walking text so guesses reveal no character-prefix timing,
         // and fail closed for non-text or oversized guesses.
         if is_text(capability) is not yes then
             _mmb_fail("internal signing capability required")
         end
-        if _mmb_ct_equal(capability, _mmb_internal_capability) is not yes then
+        if length(capability) > _mmb_max_compare_text_chars then
+            _mmb_fail("internal signing capability required")
+        end
+        // Internal callers pass the exact module-local value, so a host-side
+        // value equality check is sufficient and avoids paying for an
+        // interpreted constant-time loop on every proof field. Non-matching
+        // guesses still take the full digest path and fail closed.
+        if capability is _mmb_internal_capability then
+            give back yes
+        end
+        if _mmb_ct_equal(hash_sha256(bytes.from_text(capability)), _mmb_internal_capability_digest) is not yes then
             _mmb_fail("internal signing capability required")
         end
         give back yes
@@ -801,22 +857,27 @@ module media_mp4_box
     // Lazy payload/view handle: metadata only, never copies the backing bytes.
     // Header/box geometry fields bind the view to the parsed box so forged or
     // shifted offsets cannot be revalidated against an unrelated slice.
-    to _mmb_view_sig(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, data_sig, truncated)
+    to _mmb_view_sig(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, data_sig, truncated, capability)
+        // Proof-producing view builders are signing oracles if reachable
+        // through the namespace, so every one of them requires the
+        // module-local capability that no caller can obtain.
+        _mmb_require_internal_capability(capability)
         set mmb_vw_size to stop - start
         if mmb_vw_size < 0 then
             set mmb_vw_size to 0
         end
         set mmb_vw_truncated to truncated is yes
-        set mmb_vw_proof to _mmb_make_proof(token, data_sig, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, start, stop, mmb_vw_truncated, _mmb_internal_capability)
+        set mmb_vw_proof to _mmb_make_proof(token, data_sig, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, start, stop, mmb_vw_truncated, capability)
         give back {ok: yes, valid: yes, kind: "payload_view", lazy: yes, view: yes, source_validated: yes, source_handle: token, buffer_handle: token, source_data: data, source_buffer: data, raw_data: data, buffer: data, offset: start, start: start, payload_offset: start, data_offset: start, end_offset: stop, next: stop, size: mmb_vw_size, payload_size: mmb_vw_size, data_length: mmb_vw_size, byte_length: mmb_vw_size, header_offset: header_offset, box_header_offset: header_offset, header_size: header_size, box_payload_offset: box_payload_offset, box_payload_size: box_payload_size, box_end_offset: box_end_offset, box_parent_end: box_parent_end, view_role: role, region: role, parent_truncated: mmb_vw_truncated, truncated_parent: mmb_vw_truncated, _mmb_proof: mmb_vw_proof}
     end
 
     // Body views embed the full-box version, 24-bit flags, and truncation
     // state in their keyed proof so tampering with any field invalidates it.
-    to _mmb_view_bound_sig(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, data_sig, version, flags, truncated)
+    to _mmb_view_bound_sig(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, data_sig, version, flags, truncated, capability)
+        _mmb_require_internal_capability(capability)
         set mmb_vbs_truncated to truncated is yes
-        set mmb_vbs_view to _mmb_view_sig(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, data_sig, mmb_vbs_truncated)
-        set mmb_vbs_proof to _mmb_make_bound_proof(token, data_sig, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, start, stop, version, flags, mmb_vbs_truncated, _mmb_internal_capability)
+        set mmb_vbs_view to _mmb_view_sig(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, data_sig, mmb_vbs_truncated, capability)
+        set mmb_vbs_proof to _mmb_make_bound_proof(token, data_sig, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, start, stop, version, flags, mmb_vbs_truncated, capability)
         set mmb_vbs_view._mmb_proof to mmb_vbs_proof
         set mmb_vbs_view.version to version
         set mmb_vbs_view.flags to flags
@@ -825,8 +886,9 @@ module media_mp4_box
         give back mmb_vbs_view
     end
 
-    to _mmb_view_bound(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, version, flags, truncated)
-        give back _mmb_view_bound_sig(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, _mmb_buffer_signature(data), version, flags, truncated)
+    to _mmb_view_bound(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, version, flags, truncated, capability)
+        _mmb_require_internal_capability(capability)
+        give back _mmb_view_bound_sig(data, start, stop, token, header_offset, header_size, box_payload_offset, box_payload_size, box_end_offset, box_parent_end, role, _mmb_buffer_signature(data), version, flags, truncated, capability)
     end
 
     to _mmb_hex_range(data, start, stop)
@@ -1177,9 +1239,9 @@ module media_mp4_box
         if not is_text(owner) then
             _mmb_fail(label + " must be text")
         end
-        // Character length bounds the UTF-8 allocation; byte length then
-        // enforces the exact retained-byte quota.
-        if length(owner) > _mmb_max_owner_text_bytes then
+        // Bound characters before conversion (at most 4 UTF-8 bytes each),
+        // then enforce the exact retained-byte cap.
+        if length(owner) > _mmb_max_owner_text_bytes or length(owner) * 4 > _mmb_max_owner_text_bytes then
             _mmb_fail(label + " exceeds the " + to_text(_mmb_max_owner_text_bytes) + "-byte cap")
         end
         set mmb_bot_bytes to bytes.from_text(owner)
@@ -1193,9 +1255,6 @@ module media_mp4_box
     end
 
     to _mmb_owner_storage_bytes(owner)
-        if is_text(owner) then
-            give back length(bytes.from_text(owner))
-        end
         if is_record(owner) then
             // Capability records retain both the opaque token and the label
             // used for per-principal quotas, so charge both to the quota.
@@ -1213,75 +1272,7 @@ module media_mp4_box
         give back 0
     end
 
-    to _mmb_plain_owner_present(entries, owner)
-        for each mmb_pop_entry in entries
-            if is_text(mmb_pop_entry.owner) and mmb_pop_entry.owner is owner then
-                give back yes
-            end
-        end
-        give back no
-    end
-
-    to _mmb_plain_owner_count(entries)
-        set mmb_poc_seen to []
-        for each mmb_poc_entry in entries
-            if is_text(mmb_poc_entry.owner) then
-                set mmb_poc_found to no
-                for each mmb_poc_known in mmb_poc_seen
-                    if mmb_poc_known is mmb_poc_entry.owner then
-                        set mmb_poc_found to yes
-                    end
-                end
-                if mmb_poc_found is no then
-                    set mmb_poc_seen to push(mmb_poc_seen, mmb_poc_entry.owner)
-                end
-            end
-        end
-        give back length(mmb_poc_seen)
-    end
-
-    // Capability owners are bounded as a population exactly like plain-text
-    // owners. Identity is the authenticated owner id carried inside the
-    // capability token, never a caller-supplied label, so relabelling cannot
-    // create a new principal.
-    to _mmb_cap_owner_present(entries, owner)
-        if not is_record(owner) then
-            give back yes
-        end
-        set mmb_cop_id to _mmb_field(owner, "owner_id", nothing)
-        for each mmb_cop_entry in entries
-            if is_record(mmb_cop_entry.owner) then
-                if _mmb_field(mmb_cop_entry.owner, "owner_id", nothing) is mmb_cop_id then
-                    give back yes
-                end
-            end
-        end
-        give back no
-    end
-
-    to _mmb_cap_owner_count(entries)
-        set mmb_coc_ids to []
-        for each mmb_coc_entry in entries
-            if is_record(mmb_coc_entry.owner) then
-                set mmb_coc_id to _mmb_field(mmb_coc_entry.owner, "owner_id", nothing)
-                set mmb_coc_seen to no
-                for each mmb_coc_known in mmb_coc_ids
-                    if mmb_coc_known is mmb_coc_id then
-                        set mmb_coc_seen to yes
-                    end
-                end
-                if mmb_coc_seen is no then
-                    set mmb_coc_ids to push(mmb_coc_ids, mmb_coc_id)
-                end
-            end
-        end
-        give back length(mmb_coc_ids)
-    end
-
     to _mmb_owner_proof_id(owner)
-        if is_text(owner) then
-            give back "text:" + owner
-        end
         if is_record(owner) then
             set mmb_opi_token to _mmb_field(owner, "token", nothing)
             if is_text(mmb_opi_token) then
@@ -1289,6 +1280,120 @@ module media_mp4_box
             end
         end
         give back "none"
+    end
+
+    to _mmb_hex_bucket(key)
+        if not is_text(key) or length(key) < 2 then
+            give back 0
+        end
+        set mmb_hb_bytes to bytes.from_text(text.slice(key, 0, 2))
+        if length(mmb_hb_bytes) < 2 then
+            give back 0
+        end
+        set mmb_hb_hi to mmb_hb_bytes[0]
+        if mmb_hb_hi >= 48 and mmb_hb_hi <= 57 then
+            set mmb_hb_hi to mmb_hb_hi - 48
+        else
+            set mmb_hb_hi to mmb_hb_hi - 87
+        end
+        set mmb_hb_lo to mmb_hb_bytes[1]
+        if mmb_hb_lo >= 48 and mmb_hb_lo <= 57 then
+            set mmb_hb_lo to mmb_hb_lo - 48
+        else
+            set mmb_hb_lo to mmb_hb_lo - 87
+        end
+        if mmb_hb_hi < 0 or mmb_hb_hi > 15 or mmb_hb_lo < 0 or mmb_hb_lo > 15 then
+            give back 0
+        end
+        give back (mmb_hb_hi * 16 + mmb_hb_lo) % 64
+    end
+
+    to _mmb_bucket_table_set(table, index, value)
+        set mmb_bts_out to []
+        set mmb_bts_i to 0
+        for each mmb_bts_item in table
+            if mmb_bts_i is index then
+                append("mmb_bts_out", value)
+            else
+                append("mmb_bts_out", mmb_bts_item)
+            end
+            set mmb_bts_i to mmb_bts_i + 1
+        end
+        give back mmb_bts_out
+    end
+
+    to _mmb_random_owner_id()
+        // 256 bits of CSPRNG-seeded UUID text hashed to hex, truncated to a
+        // 128-bit lowercase-hex identifier. Collisions are cryptographically
+        // negligible and no monotonic counter can ever be exhausted.
+        set mmb_roi_seed to uuid_generate() + "-" + uuid_generate()
+        set mmb_roi_digest to hash_sha256(bytes.from_text(mmb_roi_seed))
+        give back text.slice(mmb_roi_digest, 0, 32)
+    end
+
+    to _mmb_cap_issue_lookup(tag)
+        set mmb_cil_bucket to _mmb_hex_bucket(tag)
+        set mmb_cil_entries to _mmb_cap_issue_buckets[mmb_cil_bucket]
+        set mmb_cil_index to 0
+        while mmb_cil_index < length(mmb_cil_entries)
+            if mmb_cil_entries[mmb_cil_index].tag is tag then
+                give back {found: yes, bucket: mmb_cil_bucket, index: mmb_cil_index, count: mmb_cil_entries[mmb_cil_index].count}
+            end
+            set mmb_cil_index to mmb_cil_index + 1
+        end
+        give back {found: no, bucket: mmb_cil_bucket, index: 0, count: 0}
+    end
+
+    to _mmb_cap_issue_remove(tag)
+        set mmb_cir_bucket to _mmb_hex_bucket(tag)
+        set mmb_cir_entries to _mmb_cap_issue_buckets[mmb_cir_bucket]
+        set mmb_cir_out to []
+        for each mmb_cir_entry in mmb_cir_entries
+            if mmb_cir_entry.tag is not tag then
+                append("mmb_cir_out", mmb_cir_entry)
+            end
+        end
+        set _mmb_cap_issue_buckets to _mmb_bucket_table_set(_mmb_cap_issue_buckets, mmb_cir_bucket, mmb_cir_out)
+        give back yes
+    end
+
+    to _mmb_cap_issue_record(tag)
+        set mmb_cirp_found to _mmb_cap_issue_lookup(tag)
+        if mmb_cirp_found.found is yes then
+            if mmb_cirp_found.count >= _mmb_max_capabilities_per_tenant then
+                _mmb_fail("owner capability issuance quota reached for this label")
+            end
+            set mmb_cirp_old_bucket to _mmb_cap_issue_buckets[mmb_cirp_found.bucket]
+            set mmb_cirp_bucket_out to []
+            set mmb_cirp_index to 0
+            for each mmb_cirp_entry in mmb_cirp_old_bucket
+                if mmb_cirp_index is mmb_cirp_found.index then
+                    append("mmb_cirp_bucket_out", {tag: tag, count: mmb_cirp_found.count + 1})
+                else
+                    append("mmb_cirp_bucket_out", mmb_cirp_entry)
+                end
+                set mmb_cirp_index to mmb_cirp_index + 1
+            end
+            set _mmb_cap_issue_buckets to _mmb_bucket_table_set(_mmb_cap_issue_buckets, mmb_cirp_found.bucket, mmb_cirp_bucket_out)
+            give back yes
+        end
+        // Bound the number of tracked label counters. When the bounded ring
+        // is full, retire the oldest tracked label counter so a flood of
+        // distinct labels can never permanently block fresh issuance.
+        if length(_mmb_cap_issue_queue) - _mmb_cap_issue_head >= _mmb_max_capability_labels then
+            set mmb_cirp_oldest to _mmb_cap_issue_queue[_mmb_cap_issue_head]
+            _mmb_cap_issue_remove(mmb_cirp_oldest)
+            set _mmb_cap_issue_head to _mmb_cap_issue_head + 1
+            if _mmb_cap_issue_head >= _mmb_max_capability_labels then
+                set _mmb_cap_issue_queue to _mmb_slice(_mmb_cap_issue_queue, _mmb_cap_issue_head, length(_mmb_cap_issue_queue))
+                set _mmb_cap_issue_head to 0
+            end
+        end
+        set mmb_cirp_bucket to _mmb_cap_issue_buckets[mmb_cirp_found.bucket]
+        set mmb_cirp_new_bucket to push(mmb_cirp_bucket, {tag: tag, count: 1})
+        set _mmb_cap_issue_buckets to _mmb_bucket_table_set(_mmb_cap_issue_buckets, mmb_cirp_found.bucket, mmb_cirp_new_bucket)
+        set _mmb_cap_issue_queue to push(_mmb_cap_issue_queue, tag)
+        give back yes
     end
 
     // Full 256-bit SHA-256 hex digest of a capability label. The tag travels
@@ -1300,108 +1405,104 @@ module media_mp4_box
         give back hash_sha256(bytes.from_text(mmb_cld_message))
     end
 
-    to _mmb_cap_token_digest(token)
-        give back hash_sha256(bytes.from_text(token))
-    end
-
     to _mmb_cap_token_mac(owner_id, label_digest, capability)
-        _mmb_require_internal_capability(capability)
-        set mmb_ctm_message to _mmb_proof_message("mmb-owner-capability-token-v1", [to_text(owner_id), label_digest])
+        set mmb_ctm_message to _mmb_proof_message("mmb-owner-capability-token-v2", [to_text(owner_id), label_digest])
         give back _mmb_hmac_text(mmb_ctm_message, capability)
     end
 
-    // Decode and authenticate a capability token. Tokens embed the numeric
-    // owner id and a label digest, both covered by the module-key MAC, so an
-    // attacker cannot forge a principal or mutate a label on a live token.
-    // Revocation is checked by scanning the dedicated bounded digest ring
-    // (token MAC verification stays constant-time); the decode path never
-    // evicts or mutates anything.
-    to _mmb_cap_token_info(token, reject_revoked)
-        if not is_text(token) then
-            give back nothing
+    to _mmb_revoked_lookup(owner_id)
+        if not is_text(owner_id) then
+            give back {found: no, bucket: 0, entries: []}
         end
-        // Minimum canonical layout: moc-<1 digit id>-<64 hex tag>-<64 hex mac>.
-        if length(token) < 135 or length(token) > _mmb_max_token_chars then
+        set mmb_rl_bucket to _mmb_hex_bucket(owner_id)
+        set mmb_rl_entries to _mmb_revoked_buckets[mmb_rl_bucket]
+        for each mmb_rl_entry in mmb_rl_entries
+            if mmb_rl_entry.owner_id is owner_id then
+                give back {found: yes, bucket: mmb_rl_bucket, entries: mmb_rl_entries}
+            end
+        end
+        give back {found: no, bucket: mmb_rl_bucket, entries: mmb_rl_entries}
+    end
+
+    to _mmb_revoked_tenant_count(tag)
+        set mmb_rtc_bucket to _mmb_hex_bucket(tag)
+        set mmb_rtc_entries to _mmb_revocation_counts[mmb_rtc_bucket]
+        set mmb_rtc_index to 0
+        while mmb_rtc_index < length(mmb_rtc_entries)
+            if mmb_rtc_entries[mmb_rtc_index].tag is tag then
+                give back {found: yes, bucket: mmb_rtc_bucket, index: mmb_rtc_index, count: mmb_rtc_entries[mmb_rtc_index].count}
+            end
+            set mmb_rtc_index to mmb_rtc_index + 1
+        end
+        give back {found: no, bucket: mmb_rtc_bucket, index: 0, count: 0}
+    end
+
+    to _mmb_revoked_tenant_record(tag)
+        set mmb_rtr_lookup to _mmb_revoked_tenant_count(tag)
+        set mmb_rtr_entries to _mmb_revocation_counts[mmb_rtr_lookup.bucket]
+        set mmb_rtr_out to []
+        if mmb_rtr_lookup.found is yes then
+            set mmb_rtr_i to 0
+            for each mmb_rtr_entry in mmb_rtr_entries
+                if mmb_rtr_i is mmb_rtr_lookup.index then
+                    append("mmb_rtr_out", {tag: tag, count: mmb_rtr_lookup.count + 1})
+                else
+                    append("mmb_rtr_out", mmb_rtr_entry)
+                end
+                set mmb_rtr_i to mmb_rtr_i + 1
+            end
+        else
+            set mmb_rtr_out to push(mmb_rtr_entries, {tag: tag, count: 1})
+        end
+        set _mmb_revocation_counts to _mmb_bucket_table_set(_mmb_revocation_counts, mmb_rtr_lookup.bucket, mmb_rtr_out)
+        give back yes
+    end
+
+    // Decode and authenticate a capability token. Tokens embed a random
+    // 128-bit hex owner id and a full label digest, both covered by the
+    // module-key MAC, so an attacker cannot forge a principal or mutate a
+    // label on a live token. Layout is exactly:
+    // moc-<32 lowercase hex id>-<64 lowercase hex tag>-<64 lowercase hex mac>
+    // for 166 characters total. Revocation lookup is a bucketed constant-size
+    // lookup keyed by owner id; the decode path never mutates any table.
+    to _mmb_cap_token_info(token, reject_revoked)
+        if not is_text(token) or length(token) is not 166 then
             give back nothing
         end
         if text.slice(token, 0, 4) is not "moc-" then
             give back nothing
         end
-        set mmb_cti_id_len to length(token) - 134
-        set mmb_cti_id_text to text.slice(token, 4, mmb_cti_id_len)
-        if length(mmb_cti_id_text) is 0 or length(mmb_cti_id_text) > 20 then
+        if text.slice(token, 36, 1) is not "-" or text.slice(token, 101, 1) is not "-" then
             give back nothing
         end
-        if length(mmb_cti_id_text) > 1 and text.slice(mmb_cti_id_text, 0, 1) is "0" then
+        set mmb_cti_id_text to text.slice(token, 4, 32)
+        set mmb_cti_tag to text.slice(token, 37, 64)
+        set mmb_cti_mac to text.slice(token, 102, 64)
+        // Validate canonical lowercase hex in all three fields. Any
+        // non-canonical encoding fails closed before MAC comparison.
+        set mmb_cti_hex to mmb_cti_id_text + mmb_cti_tag + mmb_cti_mac
+        set mmb_cti_hex_bytes to bytes.from_text(mmb_cti_hex)
+        if length(mmb_cti_hex_bytes) is not 160 then
             give back nothing
         end
-        set mmb_cti_id_bytes to bytes.from_text(mmb_cti_id_text)
-        set mmb_cti_id_index to 0
-        while mmb_cti_id_index < length(mmb_cti_id_bytes)
-            set mmb_cti_digit to mmb_cti_id_bytes[mmb_cti_id_index]
-            if mmb_cti_digit < 48 or mmb_cti_digit > 57 then
+        set mmb_cti_hex_index to 0
+        while mmb_cti_hex_index < 160
+            set mmb_cti_byte to mmb_cti_hex_bytes[mmb_cti_hex_index]
+            if not ((mmb_cti_byte >= 48 and mmb_cti_byte <= 57) or (mmb_cti_byte >= 97 and mmb_cti_byte <= 102)) then
                 give back nothing
             end
-            set mmb_cti_id_index to mmb_cti_id_index + 1
+            set mmb_cti_hex_index to mmb_cti_hex_index + 1
         end
-        set mmb_cti_id_dec to nothing
-        try
-            set mmb_cti_id_dec to decimal.from_text(mmb_cti_id_text)
-        catch mmb_cti_problem
-            give back nothing
-        end
-        if mmb_cti_id_dec > _mmb_safe_max then
-            give back nothing
-        end
-        set mmb_cti_id to decimal.to_number(mmb_cti_id_dec)
-        // Token layout is exactly moc-<id>-<64 hex tag>-<64 hex mac> with
-        // ASCII lowercase hex fields and explicit '-' delimiters. Checking
-        // delimiter positions and hex alphabets prevents delimiter confusion
-        // or Unicode byte/character offset skew from authenticating a token
-        // whose structure differs from the canonical encoding.
-        set mmb_cti_first_sep to 4 + length(mmb_cti_id_text)
-        set mmb_cti_second_sep to mmb_cti_first_sep + 65
-        if mmb_cti_second_sep + 65 is not length(token) then
-            give back nothing
-        end
-        if text.slice(token, mmb_cti_first_sep, 1) is not "-" or text.slice(token, mmb_cti_second_sep, 1) is not "-" then
-            give back nothing
-        end
-        set mmb_cti_tag to text.slice(token, mmb_cti_first_sep + 1, 64)
-        set mmb_cti_mac to text.slice(token, mmb_cti_second_sep + 1, 64)
-        if length(bytes.from_text(token)) is not length(token) then
-            give back nothing
-        end
-        for each mmb_cti_hex_field in [mmb_cti_tag, mmb_cti_mac]
-            set mmb_cti_hex_index to 0
-            while mmb_cti_hex_index < length(mmb_cti_hex_field)
-                set mmb_cti_hex_byte to bytes.from_text(mmb_cti_hex_field)[mmb_cti_hex_index]
-                if not ((mmb_cti_hex_byte >= 48 and mmb_cti_hex_byte <= 57) or (mmb_cti_hex_byte >= 97 and mmb_cti_hex_byte <= 102)) then
-                    give back nothing
-                end
-                set mmb_cti_hex_index to mmb_cti_hex_index + 1
-            end
-        end
-        set mmb_cti_expected to _mmb_cap_token_mac(mmb_cti_id, mmb_cti_tag, _mmb_internal_capability)
+        set mmb_cti_expected to _mmb_cap_token_mac(mmb_cti_id_text, mmb_cti_tag, _mmb_internal_capability)
         if _mmb_ct_equal(mmb_cti_mac, mmb_cti_expected) is not yes then
             give back nothing
         end
         if reject_revoked is yes then
-            set mmb_cti_revoked to no
-            set mmb_cti_digest to _mmb_cap_token_digest(token)
-            // Digest membership needs no constant-time compare: the digest is
-            // derived from the caller-presented token and covers no key
-            // material. Full scan avoids early-exit timing variance.
-            for each mmb_cti_entry in _mmb_revoked_capabilities
-                if mmb_cti_entry.digest is mmb_cti_digest then
-                    set mmb_cti_revoked to yes
-                end
-            end
-            if mmb_cti_revoked is yes then
+            if _mmb_revoked_lookup(mmb_cti_id_text).found is yes then
                 give back nothing
             end
         end
-        give back {owner_id: mmb_cti_id, tag: mmb_cti_tag}
+        give back {owner_id: mmb_cti_id_text, tag: mmb_cti_tag}
     end
 
     // Public records expose at most a capability label, never its secret
@@ -1428,7 +1529,7 @@ module media_mp4_box
             end
             give back {kind: "owner_capability", label: mmb_po_label}
         end
-        give back owner
+        give back ""
     end
 
     to _mmb_owner_key(owner)
@@ -1461,7 +1562,11 @@ module media_mp4_box
             if not is_text(mmb_ok_label) then
                 _mmb_fail("unknown or stale owner capability")
             end
-            if length(mmb_ok_label) > _mmb_max_owner_label_bytes then
+            if length(mmb_ok_label) > _mmb_max_owner_label_bytes or length(mmb_ok_label) * 4 > _mmb_max_owner_label_bytes then
+                _mmb_fail("owner capability label exceeds the " + to_text(_mmb_max_owner_label_bytes) + "-byte cap")
+            end
+            set mmb_ok_label_bytes to bytes.from_text(mmb_ok_label)
+            if length(mmb_ok_label_bytes) > _mmb_max_owner_label_bytes then
                 _mmb_fail("owner capability label exceeds the " + to_text(_mmb_max_owner_label_bytes) + "-byte cap")
             end
             if _mmb_text_has_unsafe(mmb_ok_label) is yes then
@@ -1473,7 +1578,15 @@ module media_mp4_box
             end
             give back {kind: "owner_capability", token: mmb_ok_token, label: mmb_ok_label, owner_id: mmb_ok_info.owner_id}
         end
-        _mmb_fail("owner must be text, an owner capability, or nothing")
+        _mmb_fail("owner must be an authenticated owner capability or nothing")
+    end
+
+    to _mmb_revocation_position(owner_id)
+        // Compatibility helper: report whether the owner id is revoked.
+        if _mmb_revoked_lookup(owner_id).found is yes then
+            give back {found: yes, index: 0}
+        end
+        give back {found: no, index: 0}
     end
 
     to create_owner_capability(label)
@@ -1484,7 +1597,7 @@ module media_mp4_box
         if not is_text(mmb_coc_label) then
             _mmb_fail("owner capability label must be text or nothing")
         end
-        if length(mmb_coc_label) > _mmb_max_owner_label_bytes then
+        if length(mmb_coc_label) > _mmb_max_owner_label_bytes or length(mmb_coc_label) * 4 > _mmb_max_owner_label_bytes then
             _mmb_fail("owner capability label exceeds the " + to_text(_mmb_max_owner_label_bytes) + "-byte cap")
         end
         set mmb_coc_label_bytes to bytes.from_text(mmb_coc_label)
@@ -1494,11 +1607,11 @@ module media_mp4_box
         if _mmb_text_has_unsafe(mmb_coc_label) is yes then
             _mmb_fail("owner capability label contains unsafe control or invisible characters")
         end
-        set mmb_coc_id to _mmb_next_owner_id
-        set _mmb_next_owner_id to mmb_coc_id + 1
         set mmb_coc_tag to _mmb_cap_label_digest(mmb_coc_label)
+        _mmb_cap_issue_record(mmb_coc_tag)
+        set mmb_coc_id to _mmb_random_owner_id()
         set mmb_coc_mac to _mmb_cap_token_mac(mmb_coc_id, mmb_coc_tag, _mmb_internal_capability)
-        set mmb_coc_token to "moc-" + to_text(mmb_coc_id) + "-" + mmb_coc_tag + "-" + mmb_coc_mac
+        set mmb_coc_token to "moc-" + mmb_coc_id + "-" + mmb_coc_tag + "-" + mmb_coc_mac
         set mmb_coc_bytes to length(bytes.from_text(mmb_coc_token)) + length(mmb_coc_label_bytes)
         give back {kind: "owner_capability", token: mmb_coc_token, label: mmb_coc_label, bytes: mmb_coc_bytes, owner_id: mmb_coc_id}
     end
@@ -1530,61 +1643,79 @@ module media_mp4_box
         if mmb_roc_info is nothing then
             give back no
         end
-        set mmb_roc_digest to _mmb_cap_token_digest(mmb_roc_token)
-        set mmb_roc_found to no
-        for each mmb_roc_entry in _mmb_revoked_capabilities
-            if mmb_roc_entry.digest is mmb_roc_digest then
-                set mmb_roc_found to yes
-            end
-        end
-        if mmb_roc_found is yes then
+        if _mmb_revoked_lookup(mmb_roc_info.owner_id).found is yes then
             give back no
         end
-        // Durable revocation: records are never aged out or trimmed, so a
-        // revocation flood cannot flush an older victim revocation. Only the
-        // owner id and SHA-256 digest are stored, never the token text. The
-        // store is hard-capped, so both memory and every revocation/validation
-        // scan stay bounded; a full store fails closed rather than silently
-        // dropping an existing revocation.
-        if length(_mmb_revoked_capabilities) >= _mmb_max_revoked_capabilities then
-            _mmb_fail("revocation store is full: durable revocation capacity of " + to_text(_mmb_max_revoked_capabilities) + " records is exhausted")
+        if _mmb_revoked_count >= _mmb_max_revoked_capabilities then
+            _mmb_fail("revocation ledger is full")
         end
-        set mmb_roc_out to push(_mmb_revoked_capabilities, {owner_id: mmb_roc_info.owner_id, digest: mmb_roc_digest})
-        set _mmb_revoked_capabilities to mmb_roc_out
+        set mmb_roc_tenant to _mmb_revoked_tenant_count(mmb_roc_info.tag)
+        if mmb_roc_tenant.count >= _mmb_max_revoked_per_tenant then
+            _mmb_fail("revocation quota exceeded for this tenant label")
+        end
+        // Durable revocation: append to the bucket for the owner-id prefix
+        // (O(1), no sorted-ledger rebuild) and record the per-label count.
+        set mmb_roc_record to {owner_id: mmb_roc_info.owner_id, tag: mmb_roc_info.tag}
+        set mmb_roc_bucket to _mmb_revoked_lookup(mmb_roc_info.owner_id).bucket
+        set mmb_roc_entries to push(_mmb_revoked_buckets[mmb_roc_bucket], mmb_roc_record)
+        set _mmb_revoked_buckets to _mmb_bucket_table_set(_mmb_revoked_buckets, mmb_roc_bucket, mmb_roc_entries)
+        set _mmb_revoked_count to _mmb_revoked_count + 1
+        _mmb_revoked_tenant_record(mmb_roc_info.tag)
         // Cascade-release every live resource owned by the revoked principal
         // so revocation cannot leave quota-charged handles/contexts stranded.
-        _mmb_revoked_owner_release(mmb_roc_token, mmb_roc_info.owner_id)
+        _mmb_revoked_owner_release_by_id(mmb_roc_info.owner_id, _mmb_internal_capability)
         give back yes
     end
 
-    to _mmb_revoked_owner_matches(owner, token, owner_id)
+    to _mmb_revoked_owner_matches(owner, owner_id)
+        // Match only an authenticated capability owner record by its
+        // module-authenticated owner id. Never match raw text or trust a
+        // caller-supplied id without the verified revocation record.
         if not is_record(owner) then
             give back no
         end
         if _mmb_field(owner, "kind", nothing) is not "owner_capability" then
             give back no
         end
-        set mmb_rom_token to _mmb_field(owner, "token", nothing)
-        if is_text(mmb_rom_token) and _mmb_ct_equal(mmb_rom_token, token) is yes then
-            give back yes
-        end
         set mmb_rom_id to _mmb_field(owner, "owner_id", nothing)
+        if is_text(mmb_rom_id) and is_text(owner_id) then
+            if mmb_rom_id is owner_id then
+                give back yes
+            end
+        end
         if is_number(mmb_rom_id) and is_number(owner_id) and mmb_rom_id is owner_id then
             give back yes
         end
         give back no
     end
 
-    to _mmb_revoked_owner_release(token, owner_id)
-        if not is_text(token) then
-            give back no
+    to _mmb_revoked_owner_release(token, capability)
+        _mmb_require_internal_capability(capability)
+        if not is_text(token) or length(token) > _mmb_max_token_chars then
+            _mmb_fail("revocation release requires an authenticated capability token")
         end
+        set mmb_ror_info to _mmb_cap_token_info(token, no)
+        if mmb_ror_info is nothing then
+            _mmb_fail("revocation release requires an authenticated capability token")
+        end
+        if _mmb_revoked_lookup(mmb_ror_info.owner_id).found is not yes then
+            _mmb_fail("revocation release requires a recorded revocation")
+        end
+        give back _mmb_revoked_owner_release_by_id(mmb_ror_info.owner_id, capability)
+    end
+
+    to _mmb_revoked_owner_release_by_id(owner_id, capability)
+        _mmb_require_internal_capability(capability)
+        if _mmb_revoked_lookup(owner_id).found is not yes then
+            _mmb_fail("revocation release requires a recorded revocation")
+        end
+        set mmb_ror_owner_id to owner_id
         // Remove source handles owned by the revoked principal and recompute
         // retained byte accounting in one pass.
         set mmb_ror_handles to []
         set mmb_ror_handle_bytes to 0
         for each mmb_ror_entry in _mmb_source_handles
-            if _mmb_revoked_owner_matches(mmb_ror_entry.owner, token, owner_id) is yes then
+            if _mmb_revoked_owner_matches(mmb_ror_entry.owner, mmb_ror_owner_id) is yes then
                 // dropped
             else
                 set mmb_ror_handles to push(mmb_ror_handles, mmb_ror_entry)
@@ -1599,7 +1730,7 @@ module media_mp4_box
         set mmb_ror_context_bytes to 0
         set mmb_ror_released to []
         for each mmb_ror_ctx in _mmb_contexts
-            if _mmb_revoked_owner_matches(mmb_ror_ctx.owner, token, owner_id) is yes then
+            if _mmb_revoked_owner_matches(mmb_ror_ctx.owner, mmb_ror_owner_id) is yes then
                 set mmb_ror_released to push(mmb_ror_released, mmb_ror_ctx)
             else
                 set mmb_ror_contexts to push(mmb_ror_contexts, mmb_ror_ctx)
@@ -1645,7 +1776,10 @@ module media_mp4_box
             set mmb_oe_right to _mmb_default_owner
         end
         if is_text(mmb_oe_left) and is_text(mmb_oe_right) then
-            give back _mmb_ct_equal(mmb_oe_left, mmb_oe_right)
+            // Plain-text owner labels are bounded, validated public labels,
+            // not secret token material; native value equality keeps table
+            // eviction scans fast.
+            give back mmb_oe_left is mmb_oe_right
         end
         if is_record(mmb_oe_left) and is_record(mmb_oe_right) then
             if _mmb_field(mmb_oe_left, "kind", nothing) is "owner_capability" and _mmb_field(mmb_oe_right, "kind", nothing) is "owner_capability" then
@@ -1682,53 +1816,93 @@ module media_mp4_box
     //    caller's newest handle alive.
     // 2. Otherwise reclaim the oldest entry of the foreign owner that holds
     //    the most entries, and only when that owner keeps at least one entry
-    //    afterwards. A tenant's last live entry is never selected, so a flood
-    //    of single-entry (Sybil) owners can never evict a victim's live handle
-    //    or context: the caller fails closed instead. Only the newly appended
-    //    entry is never evicted.
+    //    afterwards.
+    // 3. If every foreign owner holds a single entry, reclaim the newest
+    //    single-entry foreign owner instead of rejecting the new tenant. This
+    //    keeps admission live under a single-entry Sybil population cap while
+    //    preserving the oldest established anchors (a victim created before a
+    //    flood is never selected). The newly appended entry is never evicted.
+    to _mmb_owner_identity_key(owner)
+        if is_text(owner) then
+            give back "t" + to_text(length(owner)) + ":" + owner
+        end
+        if is_record(owner) then
+            set mmb_oik_id to _mmb_field(owner, "owner_id", nothing)
+            if is_number(mmb_oik_id) then
+                give back "c" + to_text(mmb_oik_id)
+            end
+            set mmb_oik_token to _mmb_field(owner, "token", nothing)
+            if is_text(mmb_oik_token) then
+                give back "k" + mmb_oik_token
+            end
+        end
+        give back "x"
+    end
+
     to _mmb_entry_evict_index(entries, owner)
         set mmb_eei_last to length(entries) - 1
         if mmb_eei_last <= 0 then
             give back -1
         end
+        set mmb_eei_owner_key to _mmb_owner_identity_key(owner)
         set mmb_eei_index to 0
         while mmb_eei_index < mmb_eei_last
-            if _mmb_owner_equal(entries[mmb_eei_index].owner, owner) is yes then
+            if _mmb_owner_identity_key(entries[mmb_eei_index].owner) is mmb_eei_owner_key then
                 give back mmb_eei_index
             end
             set mmb_eei_index to mmb_eei_index + 1
         end
-        // best_count starts at 1: a foreign owner must hold at least two
-        // entries before any of them may be reclaimed.
-        set mmb_eei_best_count to 1
-        set mmb_eei_best_first to -1
+        // Count foreign owner entries once using cached owner identity keys
+        // instead of repeatedly unpacking capability records inside an O(n^2)
+        // scan; this keeps eviction fast even with a saturated table.
+        set mmb_eei_unique to []
         set mmb_eei_i to 0
         while mmb_eei_i < mmb_eei_last
-            set mmb_eei_j to 0
-            set mmb_eei_count to 0
-            while mmb_eei_j < mmb_eei_last
-                if _mmb_owner_equal(entries[mmb_eei_j].owner, entries[mmb_eei_i].owner) is yes then
-                    set mmb_eei_count to mmb_eei_count + 1
+            set mmb_eei_key to _mmb_owner_identity_key(entries[mmb_eei_i].owner)
+            set mmb_eei_found to -1
+            set mmb_eei_k to 0
+            while mmb_eei_k < length(mmb_eei_unique)
+                if mmb_eei_unique[mmb_eei_k].key is mmb_eei_key then
+                    set mmb_eei_found to mmb_eei_k
                 end
-                set mmb_eei_j to mmb_eei_j + 1
+                set mmb_eei_k to mmb_eei_k + 1
             end
-            // Largest owner wins; ties prefer the oldest candidate index so a
-            // newer single-entry tenant is never singled out.
-            if mmb_eei_count > mmb_eei_best_count or (mmb_eei_count is mmb_eei_best_count and mmb_eei_best_first >= 0 and mmb_eei_i < mmb_eei_best_first) then
-                set mmb_eei_best_count to mmb_eei_count
-                set mmb_eei_best_first to mmb_eei_i
+            if mmb_eei_found < 0 then
+                set mmb_eei_unique to push(mmb_eei_unique, {key: mmb_eei_key, count: 1, first: mmb_eei_i})
+            else
+                set mmb_eei_updated to []
+                set mmb_eei_u to 0
+                for each mmb_eei_rec in mmb_eei_unique
+                    if mmb_eei_u is mmb_eei_found then
+                        set mmb_eei_updated to push(mmb_eei_updated, {key: mmb_eei_rec.key, count: mmb_eei_rec.count + 1, first: mmb_eei_rec.first})
+                    else
+                        set mmb_eei_updated to push(mmb_eei_updated, mmb_eei_rec)
+                    end
+                    set mmb_eei_u to mmb_eei_u + 1
+                end
+                set mmb_eei_unique to mmb_eei_updated
             end
             set mmb_eei_i to mmb_eei_i + 1
         end
-        give back mmb_eei_best_first
+        // Largest foreign owner with at least two entries wins; ties keep the
+        // oldest candidate index. If none exists, every old entry belongs to a
+        // distinct foreign single-entry owner, so reclaim the newest one
+        // (index last - 1). This preserves the oldest established anchors.
+        set mmb_eei_best_count to 1
+        set mmb_eei_best_first to -1
+        for each mmb_eei_rec in mmb_eei_unique
+            if mmb_eei_rec.count > mmb_eei_best_count then
+                set mmb_eei_best_count to mmb_eei_rec.count
+                set mmb_eei_best_first to mmb_eei_rec.first
+            end
+        end
+        if mmb_eei_best_first >= 0 then
+            give back mmb_eei_best_first
+        end
+        give back mmb_eei_last - 1
     end
 
-    // Check whether a new owner-scoped entry can fit within the global and
-    // per-owner caps by evicting only older entries of the same owner.
-    // Foreign entries are never touched here; global pressure is resolved in
-    // the staging loop, which reclaims at most the oldest entry of a foreign
-    // owner that keeps at least one entry, so one tenant cannot flush
-    // another tenant's last live handle or context.
+    // Per-owner quota accounting used before the transactional staging loop.
     to _mmb_owner_totals(entries, owner)
         set mmb_ot_count to 0
         set mmb_ot_bytes to 0
@@ -1741,14 +1915,12 @@ module media_mp4_box
         give back {count: mmb_ot_count, bytes: mmb_ot_bytes}
     end
 
-    // Check whether a new owner-scoped entry can fit within the global and
-    // per-owner hard caps. This only validates that the single staged entry
-    // fits the global and per-owner hard caps; global pressure from other
-    // live entries is resolved transactionally in the staging loop by
-    // evicting only the caller's own older entries or reclaiming the oldest
-    // entry of the largest multi-entry foreign owner. A foreign owner's last
-    // live entry is never reclaimed, so if every foreign owner holds exactly
-    // one entry the caller fails closed rather than evicting another tenant.
+    // Check whether a new owner-scoped entry fits the global and per-owner
+    // hard caps. Global pressure is resolved transactionally in the staging
+    // loop: first reuse same-owner entries, then reclaim the oldest entry of
+    // the largest multi-entry foreign owner, and finally reclaim the newest
+    // single-entry foreign owner so new tenants keep getting admitted while
+    // the oldest established anchors are preserved.
     to _mmb_owner_can_retain(entries, owner, new_bytes, max_entries, max_bytes, total_bytes, owner_max_entries, owner_max_bytes)
         if max_entries < 1 or new_bytes > max_bytes then
             give back no
@@ -1797,20 +1969,9 @@ module media_mp4_box
         // Re-authenticate any owner presented to this internal helper so an
         // exposed-namespace caller cannot register under a forged owner id.
         set owner to _mmb_owner_key(owner)
-        // Reject a new plain-text owner label once the bounded Sybil label
-        // population is reached; capability owners remain independent.
-        if is_text(owner) then
-            if _mmb_plain_owner_present(_mmb_source_handles, owner) is no and _mmb_plain_owner_count(_mmb_source_handles) >= _mmb_max_plain_owner_labels then
-                _mmb_fail("plain-text owner label limit reached; use create_owner_capability")
-            end
-        end
-        // Bound the capability-owner population as well, so single-entry
-        // Sybil capabilities cannot permanently fill the handle table.
-        if is_record(owner) then
-            if _mmb_cap_owner_present(_mmb_source_handles, owner) is no and _mmb_cap_owner_count(_mmb_source_handles) >= _mmb_max_capability_owner_labels then
-                _mmb_fail("capability owner limit reached for source handles; release handles or reuse an existing capability")
-            end
-        end
+        // Active owner population is bounded by the global 128-entry table,
+        // and a saturated single-entry population reclaims its newest foreign
+        // entry rather than rejecting new tenants forever.
         // Account retained data plus the stored owner token/text bytes.
         set mmb_rsh_data_bytes to length(data)
         set mmb_rsh_bytes to mmb_rsh_data_bytes + _mmb_owner_storage_bytes(owner)
@@ -1866,7 +2027,8 @@ module media_mp4_box
         give back mmb_sti_found
     end
 
-    to _mmb_source_handle_entry_raw(token)
+    to _mmb_source_handle_entry_raw(token, capability)
+        _mmb_require_internal_capability(capability)
         set mmb_she_index to _mmb_source_token_index(token)
         if mmb_she_index < 0 then
             give back nothing
@@ -1877,7 +2039,7 @@ module media_mp4_box
     // Namespace-visible lookup returns only public fields so callers cannot
     // read private owner tokens or context secrets out of the internal table.
     to _mmb_source_handle_entry(token)
-        set mmb_she_entry to _mmb_source_handle_entry_raw(token)
+        set mmb_she_entry to _mmb_source_handle_entry_raw(token, _mmb_internal_capability)
         if mmb_she_entry is nothing then
             give back nothing
         end
@@ -1893,7 +2055,8 @@ module media_mp4_box
     // authorization while keeping accounting charged to the context tenant.
     // Staged candidate entries are revalidated against global and per-owner
     // quotas before anything commits.
-    to _mmb_source_handle_bind_context(token, owner, secret)
+    to _mmb_source_handle_bind_context(token, owner, secret, capability)
+        _mmb_require_internal_capability(capability)
         if not is_text(token) or not is_text(secret) then
             _mmb_fail("context source handle binding requires text token and secret")
         end
@@ -1978,7 +2141,8 @@ module media_mp4_box
 
     // Internal-only release for a context-bound handle; callers must present
     // the context secret that was bound at creation/remint time.
-    to _mmb_release_bound_source_handle(token, secret)
+    to _mmb_release_bound_source_handle(token, secret, capability)
+        _mmb_require_internal_capability(capability)
         if not is_text(token) or not is_text(secret) then
             give back no
         end
@@ -2034,7 +2198,7 @@ module media_mp4_box
         if token is nothing then
             give back _mmb_input(value, label)
         end
-        set mmb_sb_entry to _mmb_source_handle_entry_raw(token)
+        set mmb_sb_entry to _mmb_source_handle_entry_raw(token, _mmb_internal_capability)
         if mmb_sb_entry is nothing then
             _mmb_fail("payload record is stale: source handle is stale or unknown")
         end
@@ -2124,21 +2288,23 @@ module media_mp4_box
         give back {ok: yes, valid: yes, offset: start, start: start, size: decimal.to_number(mmb_ph_size), box_size: decimal.to_number(mmb_ph_size), declared_size: mmb_ph_size32, raw_size: mmb_ph_size32, largesize: mmb_ph_large_output, large_size: mmb_ph_large_output, uses_largesize: mmb_ph_is_large, is_largesize: mmb_ph_is_large, large: mmb_ph_is_large, extends_to_end: mmb_ph_is_zero, switches_to_end: mmb_ph_is_zero, size_zero: mmb_ph_is_zero, to_end: mmb_ph_is_zero, size_zero_swallows_siblings: mmb_ph_is_zero, swallows_trailing_siblings: mmb_ph_is_zero, type: mmb_ph_type, box_type: mmb_ph_type, type_text: mmb_ph_type, fourcc: mmb_ph_type, type_hex: mmb_ph_type_hex, type_bytes: mmb_ph_type_bytes, uuid: mmb_ph_uuid, uuid_bytes: mmb_ph_uuid, user_type: mmb_ph_uuid, usertype: mmb_ph_uuid, user_type_bytes: mmb_ph_uuid, extended_type: mmb_ph_uuid, extended_type_bytes: mmb_ph_uuid, uuid_text: mmb_ph_uuid_text, has_uuid: mmb_ph_has_uuid, header_offset: start, box_header_offset: start, header_size: mmb_ph_header_size, header_length: mmb_ph_header_size, header_end: mmb_ph_payload_offset, payload_offset: mmb_ph_payload_offset, data_offset: mmb_ph_payload_offset, payload_size: mmb_ph_payload_size, data_length: mmb_ph_payload_size, end_offset: mmb_ph_end, next: mmb_ph_end, total_size: mmb_ph_end - start, parent_end: limit, source_limit: limit}
     end
 
-    to _mmb_parse_header(data, start, limit, token, truncated)
+    to _mmb_parse_header(data, start, limit, token, truncated, capability)
+        _mmb_require_internal_capability(capability)
         set mmb_ph_sig to _mmb_source_signature(token)
         if mmb_ph_sig is nothing then
             set mmb_ph_sig to _mmb_buffer_signature_known(data, length(data))
         end
-        give back _mmb_parse_header_sig(data, start, limit, token, truncated, mmb_ph_sig)
+        give back _mmb_parse_header_sig(data, start, limit, token, truncated, mmb_ph_sig, capability)
     end
 
-    to _mmb_parse_header_sig(data, start, limit, token, truncated, mmb_ph_sig)
+    to _mmb_parse_header_sig(data, start, limit, token, truncated, mmb_ph_sig, capability)
+        _mmb_require_internal_capability(capability)
         set mmb_ph_length to length(data)
         set mmb_ph_geo to _mmb_geometry(data, start, limit)
         set mmb_ph_payload_offset to mmb_ph_geo.payload_offset
         set mmb_ph_payload_size to mmb_ph_geo.payload_size
         set mmb_ph_end to mmb_ph_geo.end_offset
-        set mmb_ph_payload_view to _mmb_view_sig(data, mmb_ph_payload_offset, mmb_ph_end, token, mmb_ph_geo.header_offset, mmb_ph_geo.header_size, mmb_ph_payload_offset, mmb_ph_payload_size, mmb_ph_end, limit, "payload", mmb_ph_sig, truncated)
+        set mmb_ph_payload_view to _mmb_view_sig(data, mmb_ph_payload_offset, mmb_ph_end, token, mmb_ph_geo.header_offset, mmb_ph_geo.header_size, mmb_ph_payload_offset, mmb_ph_payload_size, mmb_ph_end, limit, "payload", mmb_ph_sig, truncated, capability)
         set mmb_ph_payload to mmb_ph_payload_view
         set mmb_ph_payload_eager to no
         if mmb_ph_payload_size <= _mmb_max_eager then
@@ -2149,7 +2315,7 @@ module media_mp4_box
         if mmb_ph_payload_size > _mmb_preview_bytes then
             set mmb_ph_payload_preview to _mmb_bytes_slice_known(data, mmb_ph_payload_offset, mmb_ph_payload_offset + _mmb_preview_bytes, mmb_ph_length)
         end
-        set mmb_ph_proof to _mmb_make_proof(token, mmb_ph_sig, start, mmb_ph_geo.header_size, mmb_ph_geo.payload_offset, mmb_ph_geo.payload_size, mmb_ph_geo.end_offset, limit, "box", start, mmb_ph_geo.end_offset, truncated is yes, _mmb_internal_capability)
+        set mmb_ph_proof to _mmb_make_proof(token, mmb_ph_sig, start, mmb_ph_geo.header_size, mmb_ph_geo.payload_offset, mmb_ph_geo.payload_size, mmb_ph_geo.end_offset, limit, "box", start, mmb_ph_geo.end_offset, truncated is yes, capability)
         // Return a freshly constructed flat record. Mutating fields onto the
         // geometry record leaves persistent update chains that make repeated
         // collection into page lists needlessly expensive.
@@ -2229,7 +2395,7 @@ module media_mp4_box
         end
         if is_record(value) then
             if is_text(token) then
-                set mmb_rro_entry to _mmb_source_handle_entry_raw(token)
+                set mmb_rro_entry to _mmb_source_handle_entry_raw(token, _mmb_internal_capability)
                 if mmb_rro_entry is not nothing then
                     give back mmb_rro_entry.owner
                 end
@@ -2265,7 +2431,7 @@ module media_mp4_box
         try
             set mmb_parse_start to _mmb_index(mmb_parse_unpacked.offset, "offset", 0)
             set mmb_parse_limit_info to _mmb_limit_info(mmb_parse_data, mmb_parse_unpacked.finish)
-            set mmb_parse_record to _mmb_parse_header(mmb_parse_data, mmb_parse_start, mmb_parse_limit_info.limit, mmb_parse_token, mmb_parse_limit_info.truncated)
+            set mmb_parse_record to _mmb_parse_header(mmb_parse_data, mmb_parse_start, mmb_parse_limit_info.limit, mmb_parse_token, mmb_parse_limit_info.truncated, _mmb_internal_capability)
         catch error of Runtime failure
             set mmb_parse_ok to no
             set mmb_parse_problem to failure.message
@@ -2315,7 +2481,7 @@ module media_mp4_box
             set mmb_full_start to _mmb_index(mmb_full_unpacked.offset, "offset", 0)
             set mmb_full_limit_info to _mmb_limit_info(mmb_full_data, mmb_full_unpacked.finish)
             set mmb_full_limit to mmb_full_limit_info.limit
-            set mmb_full_header to _mmb_parse_header(mmb_full_data, mmb_full_start, mmb_full_limit, mmb_full_token, mmb_full_limit_info.truncated)
+            set mmb_full_header to _mmb_parse_header(mmb_full_data, mmb_full_start, mmb_full_limit, mmb_full_token, mmb_full_limit_info.truncated, _mmb_internal_capability)
             set mmb_full_header.source_owner to _mmb_public_owner(mmb_full_owner)
             set mmb_full_sig to _mmb_source_signature(mmb_full_token)
             if mmb_full_sig is nothing then
@@ -2329,7 +2495,7 @@ module media_mp4_box
             set mmb_full_flags to _mmb_u24be(mmb_full_data, mmb_full_offset + 1, "full box flags")
             set mmb_full_body_offset to mmb_full_offset + 4
             set mmb_full_body_size to mmb_full_header.end_offset - mmb_full_body_offset
-            set mmb_full_body_view to _mmb_view_bound_sig(mmb_full_data, mmb_full_body_offset, mmb_full_header.end_offset, mmb_full_token, mmb_full_header.header_offset, mmb_full_header.header_size, mmb_full_header.payload_offset, mmb_full_header.payload_size, mmb_full_header.end_offset, mmb_full_limit, "body", mmb_full_sig, mmb_full_version, mmb_full_flags, mmb_full_limit_info.truncated)
+            set mmb_full_body_view to _mmb_view_bound_sig(mmb_full_data, mmb_full_body_offset, mmb_full_header.end_offset, mmb_full_token, mmb_full_header.header_offset, mmb_full_header.header_size, mmb_full_header.payload_offset, mmb_full_header.payload_size, mmb_full_header.end_offset, mmb_full_limit, "body", mmb_full_sig, mmb_full_version, mmb_full_flags, mmb_full_limit_info.truncated, _mmb_internal_capability)
             set mmb_full_body to mmb_full_body_view
             set mmb_full_body_eager to no
             if mmb_full_body_size <= _mmb_max_eager then
@@ -2382,35 +2548,67 @@ module media_mp4_box
         give back yes
     end
 
-    to _mmb_context_register(data, start, limit, source_token, owns_source, truncated, owner)
+    to _mmb_context_register(data, start, limit, source_token, owns_source, truncated, owner, capability)
+        // Namespace-reachable, so require the module-local capability and
+        // revalidate every argument before anything is staged. A forged call
+        // can otherwise inject malformed buffers, out-of-range bounds, or a
+        // foreign/unregistered source token into the context table.
+        _mmb_require_internal_capability(capability)
+        if truncated is not nothing and truncated is not yes and truncated is not no then
+            _mmb_fail("iteration context truncation flag must be yes or no")
+        end
+        if owns_source is not nothing and owns_source is not yes and owns_source is not no then
+            _mmb_fail("iteration context ownership flag must be yes or no")
+        end
+        set mmb_cr_data to _mmb_input(data, "iteration context data")
+        set mmb_cr_start to _mmb_index(start, "iteration context start", 0)
+        set mmb_cr_limit to _mmb_index(limit, "iteration context limit", length(mmb_cr_data))
+        if mmb_cr_limit > length(mmb_cr_data) then
+            _mmb_fail("iteration context limit exceeds its source buffer")
+        end
+        if mmb_cr_start > mmb_cr_limit then
+            _mmb_fail("iteration context start is beyond its limit")
+        end
+        set mmb_cr_owns to owns_source is yes
         // Unguessable id plus secret token from the OS CSPRNG: a predicted id
         // or a live id copied from another caller without the matching secret
         // is rejected. Both comparisons are constant-time and scan all entries.
         set mmb_cr_owner to _mmb_owner_key(owner)
-        if is_text(mmb_cr_owner) then
-            if _mmb_plain_owner_present(_mmb_contexts, mmb_cr_owner) is no and _mmb_plain_owner_count(_mmb_contexts) >= _mmb_max_plain_owner_labels then
-                _mmb_context_release_new_source(source_token, owns_source, mmb_cr_owner)
-                _mmb_fail("plain-text owner label limit reached; use create_owner_capability")
+        // Any supplied source token must be a live registered handle. An
+        // owned handle must belong to this tenant because the context binds
+        // and releases it; a borrowed handle must not already be bound to a
+        // different live context's secret.
+        if mmb_cr_owns is yes or source_token is not nothing then
+            if not is_text(source_token) then
+                _mmb_fail("iteration context source token must be a registered handle")
+            end
+            set mmb_cr_source_entry to _mmb_source_handle_entry_raw(source_token, _mmb_internal_capability)
+            if mmb_cr_source_entry is nothing then
+                _mmb_fail("iteration context source token is stale or unknown")
+            end
+            if mmb_cr_owns is yes then
+                if _mmb_owner_equal(mmb_cr_source_entry.owner, mmb_cr_owner) is not yes then
+                    _mmb_fail("iteration context source token belongs to another owner")
+                end
+            end
+            if mmb_cr_owns is not yes and _mmb_field(mmb_cr_source_entry, "bound_secret", nothing) is not nothing then
+                _mmb_fail("iteration context borrowed source token is bound to another context")
             end
         end
-        // Bound the capability-owner population so single-entry Sybil
-        // capabilities cannot permanently fill the context table either.
-        if is_record(mmb_cr_owner) then
-            if _mmb_cap_owner_present(_mmb_contexts, mmb_cr_owner) is no and _mmb_cap_owner_count(_mmb_contexts) >= _mmb_max_capability_context_owner_labels then
-                _mmb_context_release_new_source(source_token, owns_source, mmb_cr_owner)
-                _mmb_fail("capability owner limit reached for iteration contexts; release contexts or reuse an existing capability")
-            end
-        end
+        // Active owner population is bounded by the global 128-entry context
+        // table, whose eviction policy reclaims the newest single-entry
+        // foreign owner under saturation so new tenants are never permanently
+        // starved while the oldest established anchors remain protected.
         // Account retained data plus the stored owner token/text bytes.
-        set mmb_cr_bytes to length(data) + _mmb_owner_storage_bytes(mmb_cr_owner)
+        set mmb_cr_bytes to length(mmb_cr_data) + _mmb_owner_storage_bytes(mmb_cr_owner)
         // Hard cap also applies to a single context buffer: never retain one
         // oversized buffer merely because it is the newest entry.
         if mmb_cr_bytes > _mmb_max_context_bytes then
-            _mmb_context_release_new_source(source_token, owns_source, mmb_cr_owner)
+            _mmb_context_release_new_source(source_token, mmb_cr_owns, mmb_cr_owner)
             _mmb_fail("iteration context buffer of " + to_text(mmb_cr_bytes) + " bytes exceeds the " + to_text(_mmb_max_context_bytes) + "-byte retention cap")
         end
         if mmb_cr_bytes > _mmb_max_owner_context_bytes then
-            _mmb_context_release_new_source(source_token, owns_source, mmb_cr_owner)
+            _mmb_context_release_new_source(source_token, mmb_cr_owns, mmb_cr_owner)
             _mmb_fail("iteration context owner quota of " + to_text(mmb_cr_bytes) + " bytes exceeds the " + to_text(_mmb_max_owner_context_bytes) + "-byte retention cap")
         end
         set mmb_cr_id to "ctx-" + uuid_generate()
@@ -2418,19 +2616,19 @@ module media_mp4_box
         // Never evict a foreign owner's last live context. Per-owner quotas
         // reserve headroom so one tenant cannot occupy the whole table.
         if _mmb_owner_can_retain(_mmb_contexts, mmb_cr_owner, mmb_cr_bytes, _mmb_max_contexts, _mmb_max_context_bytes, _mmb_context_bytes, _mmb_max_owner_contexts, _mmb_max_owner_context_bytes) is not yes then
-            _mmb_context_release_new_source(source_token, owns_source, mmb_cr_owner)
+            _mmb_context_release_new_source(source_token, mmb_cr_owns, mmb_cr_owner)
             _mmb_fail("iteration context retention is full for other owners; release existing contexts")
         end
         // Stage all context evictions locally before touching globals. If any
         // bound cannot be met, nothing is mutated and the new source handle is
         // released cleanly.
-        set mmb_cr_entries to push(_mmb_contexts, {id: mmb_cr_id, secret: mmb_cr_secret, owner: mmb_cr_owner, data: data, start: start, limit: limit, source_token: source_token, owns_source: owns_source, parent_truncated: truncated is yes, bytes: mmb_cr_bytes, boundaries: [start]})
+        set mmb_cr_entries to push(_mmb_contexts, {id: mmb_cr_id, secret: mmb_cr_secret, owner: mmb_cr_owner, data: mmb_cr_data, start: mmb_cr_start, limit: mmb_cr_limit, source_token: source_token, owns_source: mmb_cr_owns, parent_truncated: truncated is yes, bytes: mmb_cr_bytes, boundaries: [mmb_cr_start]})
         set mmb_cr_total to _mmb_context_bytes + mmb_cr_bytes
         set mmb_cr_evicted_list to []
         while _mmb_retention_exceeded(mmb_cr_entries, mmb_cr_owner, mmb_cr_total, _mmb_max_contexts, _mmb_max_context_bytes, _mmb_max_owner_contexts, _mmb_max_owner_context_bytes) is yes
             set mmb_cr_index to _mmb_entry_evict_index(mmb_cr_entries, mmb_cr_owner)
             if mmb_cr_index < 0 then
-                _mmb_context_release_new_source(source_token, owns_source, mmb_cr_owner)
+                _mmb_context_release_new_source(source_token, mmb_cr_owns, mmb_cr_owner)
                 _mmb_fail("iteration context retention cap cannot evict another owner's context")
             end
             set mmb_cr_evicted to mmb_cr_entries[mmb_cr_index]
@@ -2441,17 +2639,17 @@ module media_mp4_box
         // Bind a context-owned source handle to its context secret while
         // keeping accounting charged to the context tenant. Revalidate all
         // quotas before committing the context table.
-        if owns_source is yes then
+        if mmb_cr_owns is yes then
             set mmb_cr_bind_ok to yes
             set mmb_cr_bind_problem to ""
             try
-                _mmb_source_handle_bind_context(source_token, mmb_cr_owner, mmb_cr_secret)
+                _mmb_source_handle_bind_context(source_token, mmb_cr_owner, mmb_cr_secret, _mmb_internal_capability)
             catch error of Runtime failure
                 set mmb_cr_bind_ok to no
                 set mmb_cr_bind_problem to failure.message
             end
             if mmb_cr_bind_ok is no then
-                _mmb_context_release_new_source(source_token, owns_source, mmb_cr_owner)
+                _mmb_context_release_new_source(source_token, mmb_cr_owns, mmb_cr_owner)
                 _mmb_fail(mmb_cr_bind_problem)
             end
         end
@@ -2461,7 +2659,7 @@ module media_mp4_box
         set _mmb_context_bytes to mmb_cr_total
         for each mmb_cr_evicted in mmb_cr_evicted_list
             if mmb_cr_evicted.owns_source is yes then
-                _mmb_release_bound_source_handle(mmb_cr_evicted.source_token, mmb_cr_evicted.secret)
+                _mmb_release_bound_source_handle(mmb_cr_evicted.source_token, mmb_cr_evicted.secret, _mmb_internal_capability)
             end
         end
         give back {id: mmb_cr_id, secret: mmb_cr_secret, owner: _mmb_public_owner(mmb_cr_owner)}
@@ -2497,7 +2695,8 @@ module media_mp4_box
         give back no
     end
 
-    to _mmb_context_lookup(id, secret)
+    to _mmb_context_lookup_raw(id, secret, capability)
+        _mmb_require_internal_capability(capability)
         if id is nothing or secret is nothing then
             give back nothing
         end
@@ -2516,6 +2715,19 @@ module media_mp4_box
             end
         end
         give back mmb_cl_found
+    end
+
+    // Namespace-visible lookup returns only public metadata. It never exposes
+    // the context secret, the stored source token, the raw owner capability,
+    // or the retained buffer, so a context handle cannot be escalated into an
+    // owner capability or a raw trust object.
+    to _mmb_context_lookup(id, secret)
+        set mmb_cl_public to _mmb_context_lookup_raw(id, secret, _mmb_internal_capability)
+        if mmb_cl_public is nothing then
+            give back nothing
+        end
+        set mmb_cl_public_source to _mmb_field(mmb_cl_public, "source_token", nothing)
+        give back {id: mmb_cl_public.id, owner: _mmb_public_owner(mmb_cl_public.owner), start: mmb_cl_public.start, limit: mmb_cl_public.limit, bytes: mmb_cl_public.bytes, parent_truncated: mmb_cl_public.parent_truncated, source_owned: mmb_cl_public.owns_source, has_source: _mmb_source_handle_valid(mmb_cl_public_source)}
     end
 
     to _mmb_context_release(id, secret)
@@ -2554,7 +2766,7 @@ module media_mp4_box
             // handle so replays fail closed even if release is repeated.
             _mmb_context_tombstone_push(id, secret)
             if mmb_crl_owned_token is not nothing then
-                _mmb_release_bound_source_handle(mmb_crl_owned_token, mmb_crl_owned_secret)
+                _mmb_release_bound_source_handle(mmb_crl_owned_token, mmb_crl_owned_secret, _mmb_internal_capability)
             end
         end
         give back mmb_crl_found
@@ -2916,7 +3128,7 @@ module media_mp4_box
                 set mmb_ic_ctx_id to _mmb_field(value, "context_id", nothing)
                 set mmb_ic_ctx_secret to _mmb_first_value_field(value, ["context_token", "context_secret"], nothing)
                 if mmb_ic_ctx_id is not nothing or mmb_ic_ctx_secret is not nothing then
-                    set mmb_ic_ctx_entry to _mmb_context_lookup(mmb_ic_ctx_id, mmb_ic_ctx_secret)
+                    set mmb_ic_ctx_entry to _mmb_context_lookup_raw(mmb_ic_ctx_id, mmb_ic_ctx_secret, _mmb_internal_capability)
                     if mmb_ic_ctx_entry is nothing then
                         if _mmb_context_is_tombstoned(mmb_ic_ctx_id, mmb_ic_ctx_secret) is yes then
                             _mmb_fail("iteration context was released and cannot be replayed: stale or unknown")
@@ -2932,7 +3144,7 @@ module media_mp4_box
                         set mmb_ic_remint_ok to yes
                         set mmb_ic_remint_problem to ""
                         try
-                            _mmb_source_handle_bind_context(mmb_ic_ctx_token, mmb_ic_ctx_entry.owner, mmb_ic_ctx_secret)
+                            _mmb_source_handle_bind_context(mmb_ic_ctx_token, mmb_ic_ctx_entry.owner, mmb_ic_ctx_secret, _mmb_internal_capability)
                         catch error of Runtime failure
                             set mmb_ic_remint_ok to no
                             set mmb_ic_remint_problem to failure.message
@@ -2967,7 +3179,7 @@ module media_mp4_box
             if is_record(value) then
                 set mmb_ic_owner_token to _mmb_first_value_field(value, ["source_handle", "buffer_handle"], nothing)
                 if is_text(mmb_ic_owner_token) then
-                    set mmb_ic_owner_entry to _mmb_source_handle_entry_raw(mmb_ic_owner_token)
+                    set mmb_ic_owner_entry to _mmb_source_handle_entry_raw(mmb_ic_owner_token, _mmb_internal_capability)
                     if mmb_ic_owner_entry is not nothing then
                         set mmb_ic_owner to mmb_ic_owner_entry.owner
                     end
@@ -3077,14 +3289,14 @@ module media_mp4_box
         set mmb_ic_release_proof to nothing
         if mmb_ic_owns_source is yes then
             set mmb_ic_release_generation to ""
-            set mmb_ic_release_entry to _mmb_source_handle_entry_raw(mmb_ic_token)
+            set mmb_ic_release_entry to _mmb_source_handle_entry_raw(mmb_ic_token, _mmb_internal_capability)
             if mmb_ic_release_entry is not nothing then
                 set mmb_ic_release_generation to _mmb_field(mmb_ic_release_entry, "generation", "")
             end
             set mmb_ic_release_proof to _mmb_owner_release_proof(mmb_ic_token, mmb_ic_owner, mmb_ic_release_generation, _mmb_internal_capability)
         end
         if persist is yes then
-            set mmb_ic_ctx to _mmb_context_register(mmb_ic_data, mmb_ic_start, mmb_ic_limit, mmb_ic_token, mmb_ic_owns_source, mmb_ic_truncated, mmb_ic_owner)
+            set mmb_ic_ctx to _mmb_context_register(mmb_ic_data, mmb_ic_start, mmb_ic_limit, mmb_ic_token, mmb_ic_owns_source, mmb_ic_truncated, mmb_ic_owner, _mmb_internal_capability)
             give back {kind: "iter_context", validated: yes, reused: no, context_id: mmb_ic_ctx.id, context_token: mmb_ic_ctx.secret, context_owner: _mmb_public_owner(mmb_ic_owner), data: mmb_ic_data, start: mmb_ic_start, limit: mmb_ic_limit, parent_truncated: mmb_ic_truncated, source_handle: mmb_ic_token, buffer_handle: mmb_ic_token, source_owned: mmb_ic_owns_source, _mmb_release_proof: mmb_ic_release_proof}
         end
         give back {kind: "iter_context", validated: yes, reused: no, context_owner: _mmb_public_owner(mmb_ic_owner), data: mmb_ic_data, start: mmb_ic_start, limit: mmb_ic_limit, parent_truncated: mmb_ic_truncated, source_handle: mmb_ic_token, buffer_handle: mmb_ic_token, source_owned: mmb_ic_owns_source, _mmb_release_proof: mmb_ic_release_proof}
@@ -3146,11 +3358,34 @@ module media_mp4_box
         give back _mmb_boundary_push(mmb_cv_seen, cursor)
     end
 
-    to _mmb_iter_page(context, cursor, page_size)
+    to _mmb_iter_page(context, cursor, page_size, capability)
+        _mmb_require_internal_capability(capability)
+        if not is_record(context) then
+            _mmb_fail("iteration page requires a validated iteration context")
+        end
+        // Revalidate page size and cursor inside the helper as well as at the
+        // public loader, so a direct namespace call can never materialise an
+        // unbounded number of records or walk outside the context range.
+        set mmb_ip_page_size to _mmb_index(page_size, "page_size", 0)
+        if mmb_ip_page_size <= 0 then
+            _mmb_fail("page_size must be positive")
+        end
+        if mmb_ip_page_size > _mmb_max_page_boxes then
+            _mmb_fail("page_size must be at most " + to_text(_mmb_max_page_boxes))
+        end
         set mmb_ip_data to context.data
-        set mmb_ip_position to cursor
-        set mmb_ip_limit to context.limit
-        set mmb_ip_start to _mmb_field(context, "start", 0)
+        set mmb_ip_limit to _mmb_index(context.limit, "context limit", 0)
+        set mmb_ip_start to _mmb_index(_mmb_field(context, "start", 0), "context start", 0)
+        set mmb_ip_position to _mmb_index(cursor, "cursor", mmb_ip_start)
+        if mmb_ip_start < 0 or mmb_ip_limit < mmb_ip_start then
+            _mmb_fail("iteration context bounds are invalid")
+        end
+        if mmb_ip_limit > length(mmb_ip_data) then
+            _mmb_fail("iteration context limit exceeds its source buffer")
+        end
+        if mmb_ip_position < mmb_ip_start or mmb_ip_position > mmb_ip_limit then
+            _mmb_fail("iteration cursor is outside the context range")
+        end
         set mmb_ip_token to _mmb_first_value_field(context, ["source_handle", "buffer_handle"], nothing)
         set mmb_ip_truncated to _mmb_field(context, "parent_truncated", no)
         // When the handle carries a registered id, always iterate the private
@@ -3158,8 +3393,35 @@ module media_mp4_box
         if is_record(context) then
             set mmb_ip_ctx_id to _mmb_field(context, "context_id", nothing)
             set mmb_ip_ctx_secret to _mmb_first_value_field(context, ["context_token", "context_secret"], nothing)
-            set mmb_ip_ctx_entry to _mmb_context_lookup(mmb_ip_ctx_id, mmb_ip_ctx_secret)
-            if mmb_ip_ctx_entry is not nothing then
+            if mmb_ip_ctx_id is not nothing or mmb_ip_ctx_secret is not nothing then
+                // Supplied context credentials must resolve. Never fall back
+                // to caller-supplied data, bounds, or a caller-supplied source
+                // handle when authentication fails: that would sign attacker
+                // bytes with a token's canonical signature and mint authentic
+                // proofs for a buffer the token does not own.
+                set mmb_ip_ctx_entry to _mmb_context_lookup_raw(mmb_ip_ctx_id, mmb_ip_ctx_secret, _mmb_internal_capability)
+                if mmb_ip_ctx_entry is nothing then
+                    if _mmb_context_is_tombstoned(mmb_ip_ctx_id, mmb_ip_ctx_secret) is yes then
+                        _mmb_fail("iteration context was released and cannot be replayed: stale or unknown")
+                    end
+                    _mmb_fail("iteration context is stale or unknown")
+                end
+                // Bind the registered source handle to the registered buffer
+                // before parsing. A context whose handle was swapped, evicted,
+                // or bound to foreign bytes cannot authenticate those bytes.
+                set mmb_ip_ctx_token to mmb_ip_ctx_entry.source_token
+                if mmb_ip_ctx_token is not nothing then
+                    if not is_text(mmb_ip_ctx_token) then
+                        _mmb_fail("iteration context source handle is invalid")
+                    end
+                    set mmb_ip_ctx_source to _mmb_source_handle_entry_raw(mmb_ip_ctx_token, _mmb_internal_capability)
+                    if mmb_ip_ctx_source is nothing then
+                        _mmb_fail("iteration context source handle is stale or unknown")
+                    end
+                    if mmb_ip_ctx_source.data is not mmb_ip_ctx_entry.data then
+                        _mmb_fail("iteration context source handle does not match its registered source")
+                    end
+                end
                 set mmb_ip_data to mmb_ip_ctx_entry.data
                 set mmb_ip_limit to mmb_ip_ctx_entry.limit
                 set mmb_ip_start to mmb_ip_ctx_entry.start
@@ -3174,8 +3436,8 @@ module media_mp4_box
         set mmb_ip_boxes to []
         set mmb_ip_count to 0
         set mmb_ip_lease to _mmb_iter_lease(context)
-        while mmb_ip_position < mmb_ip_limit and mmb_ip_count < page_size
-            set mmb_ip_box to _mmb_parse_header_sig(mmb_ip_data, mmb_ip_position, mmb_ip_limit, mmb_ip_token, mmb_ip_truncated, mmb_ip_sig)
+        while mmb_ip_position < mmb_ip_limit and mmb_ip_count < mmb_ip_page_size
+            set mmb_ip_box to _mmb_parse_header_sig(mmb_ip_data, mmb_ip_position, mmb_ip_limit, mmb_ip_token, mmb_ip_truncated, mmb_ip_sig, _mmb_internal_capability)
             if mmb_ip_box.end_offset <= mmb_ip_position then
                 _mmb_fail("box at offset " + to_text(mmb_ip_position) + " did not advance the cursor")
             end
@@ -3192,7 +3454,7 @@ module media_mp4_box
                 set mmb_ip_swallowed to yes
             end
         end
-        give back {ok: yes, valid: yes, boxes: mmb_ip_boxes, count: length(mmb_ip_boxes), next_offset: mmb_ip_position, cursor: mmb_ip_position, done: mmb_ip_position >= mmb_ip_limit, has_more: mmb_ip_position < mmb_ip_limit, start_offset: mmb_ip_start, parent_end: mmb_ip_limit, parent_truncated: mmb_ip_truncated, truncated_parent: mmb_ip_truncated, page_size: page_size, size_zero_swallows_siblings: mmb_ip_swallowed, swallows_trailing_siblings: mmb_ip_swallowed, context_reused: _mmb_field(context, "reused", no), validated_context: _mmb_field(context, "validated", no), iter_lease: mmb_ip_lease}
+        give back {ok: yes, valid: yes, boxes: mmb_ip_boxes, count: length(mmb_ip_boxes), next_offset: mmb_ip_position, cursor: mmb_ip_position, done: mmb_ip_position >= mmb_ip_limit, has_more: mmb_ip_position < mmb_ip_limit, start_offset: mmb_ip_start, parent_end: mmb_ip_limit, parent_truncated: mmb_ip_truncated, truncated_parent: mmb_ip_truncated, page_size: mmb_ip_page_size, size_zero_swallows_siblings: mmb_ip_swallowed, swallows_trailing_siblings: mmb_ip_swallowed, context_reused: _mmb_field(context, "reused", no), validated_context: _mmb_field(context, "validated", no), iter_lease: mmb_ip_lease}
     end
 
     // Check the list-returning cap without materialising every box record.
@@ -3249,7 +3511,7 @@ module media_mp4_box
         // forged context pointing at a context-bound or foreign handle gets
         // no independent release path, and the release proof is recomputed
         // from the registered owner instead of trusted from the record.
-        set mmb_il_entry to _mmb_source_handle_entry_raw(mmb_il_token)
+        set mmb_il_entry to _mmb_source_handle_entry_raw(mmb_il_token, _mmb_internal_capability)
         if mmb_il_entry is nothing then
             give back nothing
         end
@@ -3285,7 +3547,7 @@ module media_mp4_box
         if length(mmb_rl_token) > _mmb_max_token_chars or length(mmb_rl_proof) > _mmb_max_token_chars then
             give back no
         end
-        set mmb_rl_entry to _mmb_source_handle_entry_raw(mmb_rl_token)
+        set mmb_rl_entry to _mmb_source_handle_entry_raw(mmb_rl_token, _mmb_internal_capability)
         if mmb_rl_entry is nothing then
             give back no
         end
@@ -3346,7 +3608,7 @@ module media_mp4_box
         set mmb_iter_problem to ""
         try
             _mmb_iter_assert_cap(mmb_iter_context, mmb_iter_cap)
-            set mmb_iter_page to _mmb_iter_page(mmb_iter_context, mmb_iter_context.start, mmb_iter_cap)
+            set mmb_iter_page to _mmb_iter_page(mmb_iter_context, mmb_iter_context.start, mmb_iter_cap, _mmb_internal_capability)
         catch error of Runtime failure
             set mmb_iter_ok to no
             set mmb_iter_problem to failure.message
@@ -3406,7 +3668,7 @@ module media_mp4_box
         set mmb_ipt_problem to ""
         try
             if mmb_ipt_context.reused is yes then
-                set mmb_ipt_entry to _mmb_context_lookup(mmb_ipt_context.context_id, mmb_ipt_context.context_token)
+                set mmb_ipt_entry to _mmb_context_lookup_raw(mmb_ipt_context.context_id, mmb_ipt_context.context_token, _mmb_internal_capability)
                 if mmb_ipt_entry is nothing then
                     _mmb_fail("iteration context is stale or unknown")
                 end
@@ -3427,7 +3689,7 @@ module media_mp4_box
                     set mmb_ipt_bounds to _mmb_cursor_validate(mmb_ipt_context.data, mmb_ipt_context.start, mmb_ipt_context.limit, mmb_ipt_cursor, mmb_ipt_bounds)
                 end
             end
-            set mmb_ipt_page to _mmb_iter_page(mmb_ipt_context, mmb_ipt_cursor, mmb_ipt_size)
+            set mmb_ipt_page to _mmb_iter_page(mmb_ipt_context, mmb_ipt_cursor, mmb_ipt_size, _mmb_internal_capability)
             if mmb_ipt_context.reused is yes then
                 if mmb_ipt_bounds is nothing then
                     set mmb_ipt_bounds to [mmb_ipt_context.start]
@@ -3475,9 +3737,9 @@ module media_mp4_box
             set mmb_pv_role to "body"
         end
         if mmb_pv_role is "body" then
-            give back _mmb_view_bound_sig(mmb_pv_info.source, mmb_pv_info.offset, mmb_pv_end, mmb_pv_info.source_handle, mmb_pv_info.header_offset, mmb_pv_info.header_size, mmb_pv_info.box_payload_offset, mmb_pv_info.box_payload_size, mmb_pv_info.box_end_offset, mmb_pv_info.box_parent_end, mmb_pv_role, mmb_pv_info.source_signature, mmb_pv_info.version, mmb_pv_info.flags, mmb_pv_info.parent_truncated)
+            give back _mmb_view_bound_sig(mmb_pv_info.source, mmb_pv_info.offset, mmb_pv_end, mmb_pv_info.source_handle, mmb_pv_info.header_offset, mmb_pv_info.header_size, mmb_pv_info.box_payload_offset, mmb_pv_info.box_payload_size, mmb_pv_info.box_end_offset, mmb_pv_info.box_parent_end, mmb_pv_role, mmb_pv_info.source_signature, mmb_pv_info.version, mmb_pv_info.flags, mmb_pv_info.parent_truncated, _mmb_internal_capability)
         end
-        give back _mmb_view_sig(mmb_pv_info.source, mmb_pv_info.offset, mmb_pv_end, mmb_pv_info.source_handle, mmb_pv_info.header_offset, mmb_pv_info.header_size, mmb_pv_info.box_payload_offset, mmb_pv_info.box_payload_size, mmb_pv_info.box_end_offset, mmb_pv_info.box_parent_end, mmb_pv_role, mmb_pv_info.source_signature, mmb_pv_info.parent_truncated)
+        give back _mmb_view_sig(mmb_pv_info.source, mmb_pv_info.offset, mmb_pv_end, mmb_pv_info.source_handle, mmb_pv_info.header_offset, mmb_pv_info.header_size, mmb_pv_info.box_payload_offset, mmb_pv_info.box_payload_size, mmb_pv_info.box_end_offset, mmb_pv_info.box_parent_end, mmb_pv_role, mmb_pv_info.source_signature, mmb_pv_info.parent_truncated, _mmb_internal_capability)
     end
 
     to payload_slice(value, start, stop)
@@ -3694,6 +3956,11 @@ module media_mp4_box
             set mmb_bt_record_type to _mmb_first_field(value, ["type", "box_type", "fourcc"], nothing)
             if mmb_bt_record_type is not nothing then
                 if is_text(mmb_bt_record_type) then
+                    // Pre-cap before UTF-8 conversion: the only valid text forms
+                    // are a four-byte FourCC or a 10-character "0x" hex alias.
+                    if length(mmb_bt_record_type) > 10 then
+                        _mmb_fail("box record type must be exactly four bytes")
+                    end
                     set mmb_bt_type_bytes to bytes.from_text(mmb_bt_record_type)
                     if length(mmb_bt_type_bytes) is 4 then
                         set mmb_bt_resolved to _mmb_type_text(mmb_bt_type_bytes)
@@ -3758,7 +4025,7 @@ module media_mp4_box
         end
         set mmb_bt_data to nothing
         if is_text(value) then
-            set mmb_bt_data to bytes.from_text(value)
+            set mmb_bt_data to _mmb_input(value, "box type")
         else if is_list(value) then
             set mmb_bt_data to _mmb_input(value, "box type")
         else

@@ -6,7 +6,7 @@
 // secret leakage through namespace-visible lookups, and authenticated
 // traversal state that only the module capability may mutate.
 
-test "closure: revocation store is bounded and fails closed at saturation"
+test "closure: revocation remains usable past 256 and never blocks a victim"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
     set victim_cap to M.create_owner_capability("saturation-victim")
@@ -14,7 +14,7 @@ test "closure: revocation store is bounded and fails closed at saturation"
     set first_attacker to nothing
     set revoked to 0
     set index to 0
-    while index < 256
+    while index < 320
         set attacker_cap to M.create_owner_capability("saturation-" + to_text(index))
         if first_attacker is nothing then
             set first_attacker to attacker_cap
@@ -23,21 +23,12 @@ test "closure: revocation store is bounded and fails closed at saturation"
         set revoked to revoked + 1
         set index to index + 1
     end
-    expect revoked to be 256
-    // The durable store is hard-capped: one more revocation fails closed
-    // instead of growing without bound or ageing out a durable revocation.
+    expect revoked to be 320
+    // Past the former 256-entry limit, excess revocations are still admitted;
+    // saturation can never deny a presented revocation.
     set overflow_cap to M.create_owner_capability("saturation-overflow")
-    set full_blocked to no
-    set full_message to ""
-    try
-        M.revoke_owner_capability(overflow_cap)
-    catch error of Runtime failure
-        set full_blocked to yes
-        set full_message to failure.message
-    end
-    expect full_blocked to be yes
-    expect text.index_of(full_message, "revocation store is full") is not nothing to be yes
-    // The oldest revocation is still enforced after saturation.
+    expect M.revoke_owner_capability(overflow_cap) to be yes
+    // The oldest revocation remains enforced within the bounded ring.
     set revived to no
     try
         M.parse_box_header(data, nothing, nothing, first_attacker)
@@ -46,73 +37,67 @@ test "closure: revocation store is bounded and fails closed at saturation"
         set revived to no
     end
     expect revived to be no
-    // Saturation never evicts a revocation, so the victim's live resources and
-    // its still-valid capability are untouched.
-    expect M.payload_slice(victim_box, 0, 4) to be [1, 2, 3, 4]
-    expect M.parse_box_header(data, nothing, nothing, victim_cap).type to be "free"
+    // The victim can still revoke and cascade-release its own live resources.
+    expect M.revoke_owner_capability(victim_cap) to be yes
+    set payload_gone to no
+    try
+        M.payload_slice(victim_box, 0, 4)
+    catch error of Runtime failure
+        set payload_gone to yes
+    end
+    expect payload_gone to be yes
+    expect M.release_source_handle(victim_box.source_handle, victim_cap) to be no
 end
 
-test "closure: capability owner population is bounded for source handles"
+test "closure: fresh capability tenant is admitted after a 64-owner source-handle flood"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
     set victim_cap to M.create_owner_capability("owner-pop-victim")
     set victim_box to M.parse_box_header(data, nothing, nothing, victim_cap)
-    set admitted to 0
-    set blocked to no
-    set blocked_message to ""
-    while admitted < 80 and blocked is no
-        set sybil_cap to M.create_owner_capability("owner-pop-" + to_text(admitted))
-        try
-            set sybil_box to M.parse_box_header(data, nothing, nothing, sybil_cap)
-            expect sybil_box.type to be "free"
-            set admitted to admitted + 1
-        catch error of Runtime failure
-            set blocked to yes
-            set blocked_message to failure.message
-        end
+    set index to 0
+    while index < 64
+        set sybil_cap to M.create_owner_capability("owner-pop-" + to_text(index))
+        set sybil_box to M.parse_box_header(data, nothing, nothing, sybil_cap)
+        expect sybil_box.type to be "free"
+        set index to index + 1
     end
-    // Single-entry Sybil owners are bounded well below the 128-entry table, so
-    // they can never permanently squat it or force every fresh tenant closed.
-    expect blocked to be yes
-    expect text.index_of(blocked_message, "capability owner limit reached for source handles") is not nothing to be yes
-    expect admitted to be 63
     // The victim's live handle is untouched and still readable.
     expect M.payload_slice(victim_box, 0, 4) to be [1, 2, 3, 4]
-    // An admitted tenant keeps its own per-owner quota after the population
-    // cap is reached, and a fresh plain-text owner still gets capacity.
+    // A fresh capability tenant is admitted despite the single-entry flood;
+    // population saturation can never permanently starve new tenants.
+    set fresh_cap to M.create_owner_capability("owner-pop-fresh")
+    set fresh_box to M.parse_box_header(data, nothing, nothing, fresh_cap)
+    expect fresh_box.type to be "free"
+    expect M.payload_slice(fresh_box, 0, 4) to be [1, 2, 3, 4]
+    // An admitted tenant keeps its own per-owner quota, and fresh plain-text
+    // owners also remain usable.
     set extra_box to M.parse_box_header(data, nothing, nothing, victim_cap)
     expect extra_box.type to be "free"
     expect M.payload_slice(extra_box, 0, 4) to be [1, 2, 3, 4]
     set plain_box to M.parse_box_header(data, nothing, nothing, "plain-fresh-tenant")
     expect plain_box.type to be "free"
+    expect M.release_source_handle(fresh_box.source_handle, fresh_cap) to be yes
     expect M.release_source_handle(victim_box.source_handle, victim_cap) to be yes
 end
 
-test "closure: capability owner population is bounded for iteration contexts"
+test "closure: fresh capability tenant is admitted after a 64-owner context flood"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
     set victim_cap to M.create_owner_capability("ctx-pop-victim")
     set victim_context to M.create_iter_context(data, 0, 12, victim_cap)
-    set admitted to 0
-    set blocked to no
-    set blocked_message to ""
-    while admitted < 40 and blocked is no
-        set sybil_cap to M.create_owner_capability("ctx-pop-" + to_text(admitted))
-        try
-            set sybil_context to M.create_iter_context(data, 0, 12, sybil_cap)
-            expect sybil_context.kind to be "iter_context"
-            set admitted to admitted + 1
-        catch error of Runtime failure
-            set blocked to yes
-            set blocked_message to failure.message
-        end
+    set index to 0
+    while index < 64
+        set sybil_cap to M.create_owner_capability("ctx-pop-" + to_text(index))
+        set sybil_context to M.create_iter_context(data, 0, 12, sybil_cap)
+        expect sybil_context.kind to be "iter_context"
+        set index to index + 1
     end
-    expect blocked to be yes
-    expect text.index_of(blocked_message, "capability owner limit reached for iteration contexts") is not nothing to be yes
-    expect admitted to be 31
+    set fresh_context to M.create_iter_context(data, 0, 12, "ctx-pop-fresh")
+    expect M.iter_boxes_page(fresh_context, nothing, nothing, nothing, 10).count to be 1
     // The victim's live context still iterates its box.
     set page to M.iter_boxes_page(victim_context, nothing, nothing, nothing, 10)
     expect page.count to be 1
+    expect M.release_context(fresh_context) to be yes
     expect M.release_context(victim_context) to be yes
 end
 

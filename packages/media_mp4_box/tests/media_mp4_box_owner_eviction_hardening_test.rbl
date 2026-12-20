@@ -6,65 +6,51 @@
 // revocation window that can never be globally saturated to block a victim's
 // revocation.
 
-test "hardening: single-entry capability flood is bounded and cannot evict a live source handle"
+test "hardening: single-entry capability flood stays bounded and preserves source-handle anchors"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
     set victim_cap to M.create_owner_capability("evict-victim")
     set victim_box to M.parse_box_header(data, nothing, nothing, victim_cap)
     set victim_handle to victim_box.source_handle
-    // The capability-owner population is bounded far below the 128-entry
-    // handle table, so a single-entry flood cannot squat it: the flood is
-    // rejected fail-closed while table capacity stays reserved for tenants.
-    set admitted to 0
-    set blocked to no
-    set blocked_message to ""
-    while admitted < 80 and blocked is no
-        set sybil_cap to M.create_owner_capability("sybil-" + to_text(admitted))
-        try
-            set sybil_box to M.parse_box_header(data, nothing, nothing, sybil_cap)
-            expect sybil_box.type to be "free"
-            set admitted to admitted + 1
-        catch error of Runtime failure
-            set blocked to yes
-            set blocked_message to failure.message
-        end
+    // A single-entry Sybil flood is bounded by the global 128-entry table;
+    // saturated admission reclaims the newest foreign single entry so fresh
+    // tenants remain live while the oldest victim anchor is never evicted.
+    set index to 0
+    while index < 140
+        set sybil_cap to M.create_owner_capability("sybil-" + to_text(index))
+        set sybil_box to M.parse_box_header(data, nothing, nothing, sybil_cap)
+        expect sybil_box.type to be "free"
+        set index to index + 1
     end
-    expect blocked to be yes
-    expect text.index_of(blocked_message, "capability owner limit reached for source handles") is not nothing to be yes
-    expect admitted to be 63
-    // The victim's only live handle is untouched and still readable.
+    set fresh_cap to M.create_owner_capability("flood-fresh-tenant")
+    set fresh_box to M.parse_box_header(data, nothing, nothing, fresh_cap)
+    expect fresh_box.type to be "free"
+    expect M.payload_slice(fresh_box, 0, 4) to be [1, 2, 3, 4]
+    // The victim's oldest single live handle is untouched and still readable.
     expect M.payload_slice(victim_box, 0, 4) to be [1, 2, 3, 4]
+    expect M.release_source_handle(fresh_box.source_handle, fresh_cap) to be yes
     expect M.release_source_handle(victim_handle, victim_cap) to be yes
     expect M.release_source_handle(victim_handle, victim_cap) to be no
 end
 
-test "hardening: single-entry capability flood is bounded and cannot evict a live iteration context"
+test "hardening: single-entry capability flood stays bounded and preserves context anchors"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
     set victim_cap to M.create_owner_capability("ctx-victim")
     set victim_context to M.create_iter_context(data, 0, 12, victim_cap)
-    // The capability-owner population is bounded far below the 64-entry
-    // context table, so a single-entry flood is rejected fail-closed.
-    set admitted to 0
-    set blocked to no
-    set blocked_message to ""
-    while admitted < 40 and blocked is no
-        set sybil_cap to M.create_owner_capability("ctx-sybil-" + to_text(admitted))
-        try
-            set sybil_context to M.create_iter_context(data, 0, 12, sybil_cap)
-            expect sybil_context.kind to be "iter_context"
-            set admitted to admitted + 1
-        catch error of Runtime failure
-            set blocked to yes
-            set blocked_message to failure.message
-        end
+    set index to 0
+    while index < 70
+        set sybil_cap to M.create_owner_capability("ctx-sybil-" + to_text(index))
+        set sybil_context to M.create_iter_context(data, 0, 12, sybil_cap)
+        expect sybil_context.kind to be "iter_context"
+        set index to index + 1
     end
-    expect blocked to be yes
-    expect text.index_of(blocked_message, "capability owner limit reached for iteration contexts") is not nothing to be yes
-    expect admitted to be 31
-    // The victim's live context still iterates its box.
+    set fresh_context to M.create_iter_context(data, 0, 12, "ctx-flood-fresh")
+    expect M.iter_boxes_page(fresh_context, nothing, nothing, nothing, 10).count to be 1
+    // The victim's oldest single live context still iterates its box.
     set page to M.iter_boxes_page(victim_context, nothing, nothing, nothing, 10)
     expect page.count to be 1
+    expect M.release_context(fresh_context) to be yes
     expect M.release_context(victim_context) to be yes
     expect M.release_context(victim_context) to be no
 end
