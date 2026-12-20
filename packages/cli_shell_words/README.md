@@ -196,9 +196,14 @@ quoted-empty-word split cap.
 
 Strict tokenization (`split_command_strict`) and `unquote_word` reject unquoted
 command separators, comments, shell expansion metacharacters (`$`, backtick,
-brace forms), and glob characters; double-quoted `$` and backtick expansions
-are rejected in strict mode as well, while single-quoted or backslash-escaped
-literals remain accepted. `unquote_word` requires one produced word, so a
+brace forms), and glob characters; double-quoted `$`, backtick, and `!`
+(history expansion) are rejected in strict mode as well, while single-quoted or
+backslash-escaped literals remain accepted. Words that begin with an unquoted
+`=` followed by any other character (zsh `=command` filename expansion) are
+also rejected; a bare `=` and quoted or backslash-escaped `=` prefixes remain
+accepted. The strict dialect covers POSIX sh/bash tokenization with history
+expansion treated as enabled, plus the zsh `=cmd` expansion; it is not a
+general zsh or bash parser. `unquote_word` requires one produced word, so a
 continuation-only input such as `"\
 "` raises the same error as an empty
 string. Large safe inputs are classified without repeated full-string scans,

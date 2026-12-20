@@ -234,24 +234,6 @@ module cli_shell_words
         end
         give back no
     end
-    to _csw_count_quote_bytes(source)
-        set csw_cq_total to length(source)
-        set csw_cq_index to 0
-        set csw_cq_count to 0
-        while csw_cq_index < csw_cq_total
-            set csw_cq_stop to csw_cq_index + SCAN_CHUNK_BYTES
-            if csw_cq_stop > csw_cq_total then
-                set csw_cq_stop to csw_cq_total
-            end
-            while csw_cq_index < csw_cq_stop
-                if source[csw_cq_index] is QUOTE_BYTE then
-                    set csw_cq_count to csw_cq_count + 1
-                end
-                set csw_cq_index to csw_cq_index + 1
-            end
-        end
-        give back csw_cq_count
-    end
     to _csw_quoted_output_length(argument, needs_quoting)
         if not needs_quoting then
             give back length(argument)
@@ -317,6 +299,13 @@ module cli_shell_words
                     end
                 end
                 set csw_pw_index to csw_pw_index + 1
+            end
+        end
+        if strict then
+            for each csw_pw_word in csw_pw_words
+                if text.starts_with(csw_pw_word, "=") and length(csw_pw_word) > 1 then
+                    _csw_fail("unquoted leading '=' word is not allowed in strict command line")
+                end
             end
         end
         give back csw_pw_words
@@ -414,6 +403,7 @@ module cli_shell_words
         set csw_sc_parts to []
         set csw_sc_buf to []
         set csw_sc_started to no
+        set csw_sc_leading_eq to no
         set csw_sc_state to "plain"
         while csw_sc_index < csw_sc_total
             set csw_sc_stop to csw_sc_index + SCAN_CHUNK_BYTES
@@ -468,7 +458,7 @@ module cli_shell_words
                         end
                     else
                         if csw_sc_strict then
-                            if csw_sc_byte is 36 or csw_sc_byte is 96 then
+                            if csw_sc_byte is 36 or csw_sc_byte is 96 or csw_sc_byte is 33 then
                                 _csw_fail("shell expansion is not allowed in strict command line")
                             end
                         end
@@ -490,10 +480,15 @@ module cli_shell_words
                             if length(csw_sc_buf) > 0 then
                                 append("csw_sc_parts", bytes.text(csw_sc_buf))
                             end
-                            append("csw_sc_words", _csw_parts_text(csw_sc_parts))
+                            set csw_sc_word to _csw_parts_text(csw_sc_parts)
+                            if csw_sc_strict and csw_sc_leading_eq and length(csw_sc_word) > 1 then
+                                _csw_fail("unquoted leading '=' word is not allowed in strict command line")
+                            end
+                            append("csw_sc_words", csw_sc_word)
                             set csw_sc_parts to []
                             set csw_sc_buf to []
                             set csw_sc_started to no
+                            set csw_sc_leading_eq to no
                         end
                         set csw_sc_index to csw_sc_index + 1
                     else if csw_sc_byte is QUOTE_BYTE then
@@ -533,6 +528,9 @@ module cli_shell_words
                                 _csw_fail("unquoted shell expansion or glob metacharacter is not allowed in strict command line")
                             end
                         end
+                        if csw_sc_byte is 61 and not csw_sc_started then
+                            set csw_sc_leading_eq to yes
+                        end
                         append("csw_sc_buf", csw_sc_byte)
                         set csw_sc_started to yes
                         set csw_sc_index to csw_sc_index + 1
@@ -563,7 +561,11 @@ module cli_shell_words
             if length(csw_sc_buf) > 0 then
                 append("csw_sc_parts", bytes.text(csw_sc_buf))
             end
-            append("csw_sc_words", _csw_parts_text(csw_sc_parts))
+            set csw_sc_word to _csw_parts_text(csw_sc_parts)
+            if csw_sc_strict and csw_sc_leading_eq and length(csw_sc_word) > 1 then
+                _csw_fail("unquoted leading '=' word is not allowed in strict command line")
+            end
+            append("csw_sc_words", csw_sc_word)
         end
         give back csw_sc_words
     end
@@ -744,6 +746,7 @@ module cli_shell_words
         set csw_uw_buf to []
         set csw_uw_state to "plain"
         set csw_uw_started to no
+        set csw_uw_leading_eq to no
         while csw_uw_index < csw_uw_total
             set csw_uw_stop to csw_uw_index + SCAN_CHUNK_BYTES
             if csw_uw_stop > csw_uw_total then
@@ -793,7 +796,7 @@ module cli_shell_words
                             set csw_uw_index to csw_uw_index + 2
                         end
                     else
-                        if csw_uw_byte is 36 or csw_uw_byte is 96 then
+                        if csw_uw_byte is 36 or csw_uw_byte is 96 or csw_uw_byte is 33 then
                             _csw_fail("shell expansion is not allowed in a single shell word")
                         end
                         append("csw_uw_buf", csw_uw_byte)
@@ -835,6 +838,9 @@ module cli_shell_words
                             set csw_uw_index to csw_uw_index + 2
                         end
                     else
+                        if csw_uw_byte is 61 and not csw_uw_started then
+                            set csw_uw_leading_eq to yes
+                        end
                         append("csw_uw_buf", csw_uw_byte)
                         set csw_uw_started to yes
                         set csw_uw_index to csw_uw_index + 1
@@ -864,7 +870,11 @@ module cli_shell_words
         if length(csw_uw_buf) > 0 then
             append("csw_uw_parts", bytes.text(csw_uw_buf))
         end
-        give back _csw_parts_text(csw_uw_parts)
+        set csw_uw_result to _csw_parts_text(csw_uw_parts)
+        if csw_uw_leading_eq and length(csw_uw_result) > 1 then
+            _csw_fail("unquoted leading '=' word is not allowed in a single shell word")
+        end
+        give back csw_uw_result
     end
     to version()
         give back VERSION

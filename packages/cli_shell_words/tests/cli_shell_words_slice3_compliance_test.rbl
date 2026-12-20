@@ -21,12 +21,10 @@ test "slice3 compliance control and DEL bytes round trip in both quote styles"
                 expect W.unquote_arg(csw3cc_double) to be csw3cc_ch
                 expect W.split_command(csw3cc_double) to be [csw3cc_ch]
 
-                if csw3cc_code is not 92 and csw3cc_code is not 36 and csw3cc_code is not 96 then
-                    set csw3cc_quoted to W.quote_arg(csw3cc_ch)
-                    expect csw3cc_quoted to be csw3cc_single
-                    expect W.unquote_arg(csw3cc_quoted) to be csw3cc_ch
-                    expect W.join_command([csw3cc_ch]) to be csw3cc_single
-                end
+                set csw3cc_quoted to W.quote_arg(csw3cc_ch)
+                expect csw3cc_quoted to be csw3cc_single
+                expect W.unquote_arg(csw3cc_quoted) to be csw3cc_ch
+                expect W.join_command([csw3cc_ch]) to be csw3cc_single
             end
             set csw3cc_code to csw3cc_code + 1
         end

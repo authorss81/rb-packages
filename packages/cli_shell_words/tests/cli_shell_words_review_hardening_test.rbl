@@ -22,6 +22,17 @@ test "review strict mode rejects unquoted expansions and globs"
     expect contains(csw_rh_strict_error("echo !x"), "cli_shell_words: unquoted shell expansion or glob metacharacter is not allowed in strict command line") to be yes
     expect contains(csw_rh_strict_error("echo \"" + bytes.text([36]) + "HOME\""), "cli_shell_words: shell expansion is not allowed in strict command line") to be yes
     expect contains(csw_rh_strict_error("echo \"`id`\""), "cli_shell_words: shell expansion is not allowed in strict command line") to be yes
+    expect contains(csw_rh_strict_error("echo \"!cmd\""), "cli_shell_words: shell expansion is not allowed in strict command line") to be yes
+    expect contains(csw_rh_strict_error("echo \"a!b\""), "cli_shell_words: shell expansion is not allowed in strict command line") to be yes
+    expect contains(csw_rh_strict_error("echo \"!!\""), "cli_shell_words: shell expansion is not allowed in strict command line") to be yes
+    expect contains(csw_rh_strict_error("echo =ls"), "cli_shell_words: unquoted leading '=' word is not allowed in strict command line") to be yes
+    expect contains(csw_rh_strict_error("=ls"), "cli_shell_words: unquoted leading '=' word is not allowed in strict command line") to be yes
+    expect contains(csw_rh_strict_error("echo ="), "cli_shell_words: unquoted leading '=' word is not allowed in strict command line") to be no
+    expect W.split_command_strict("echo =") to be ["echo", "="]
+    expect W.split_command_strict("echo '=ls' \"=cmd\" \\=z") to be ["echo", "=ls", "=cmd", "=z"]
+    expect W.split_command_strict("echo \"\\!cmd\"") to be ["echo", "\\!cmd"]
+    expect W.split_command_strict("echo '!cmd'") to be ["echo", "!cmd"]
+    expect W.split_command_strict("echo \\!cmd") to be ["echo", "!cmd"]
     expect W.split_command_strict("echo \\" + bytes.text([36]) + "HOME \\`id\\` \\*.rb") to be ["echo", bytes.text([36]) + "HOME", "`id`", "*.rb"]
     expect W.split_command_strict("echo '" + bytes.text([36]) + "HOME' '`id`' '*.rb' \"\\" + bytes.text([36]) + "HOME\"") to be ["echo", bytes.text([36]) + "HOME", "`id`", "*.rb", bytes.text([36]) + "HOME"]
 end
@@ -46,6 +57,17 @@ test "review unquote_word rejects expansion metacharacters"
     expect W.unquote_word("\\" + bytes.text([36]) + "HOME") to be bytes.text([36]) + "HOME"
     expect W.unquote_word("'" + bytes.text([36]) + "HOME'") to be bytes.text([36]) + "HOME"
     expect W.unquote_word("'*.rb'") to be "*.rb"
+    expect contains(csw_rh_word_error("\"!cmd\""), "cli_shell_words: shell expansion is not allowed in a single shell word") to be yes
+    expect contains(csw_rh_word_error("\"a!b\""), "cli_shell_words: shell expansion is not allowed in a single shell word") to be yes
+    expect contains(csw_rh_word_error("=ls"), "cli_shell_words: unquoted leading '=' word is not allowed in a single shell word") to be yes
+    expect contains(csw_rh_word_error("='x'"), "cli_shell_words: unquoted leading '=' word is not allowed in a single shell word") to be yes
+    expect W.unquote_word("=") to be "="
+    expect W.unquote_word("'=ls'") to be "=ls"
+    expect W.unquote_word("\"=cmd\"") to be "=cmd"
+    expect W.unquote_word("\\=z") to be "=z"
+    expect W.unquote_word("\"\\!cmd\"") to be "\\!cmd"
+    expect W.unquote_word("'!cmd'") to be "!cmd"
+    expect W.unquote_word("\\!cmd") to be "!cmd"
     expect contains(csw_rh_word_error(""), "cli_shell_words: expected exactly one shell word") to be yes
     expect contains(csw_rh_word_error("\\\n"), "cli_shell_words: expected exactly one shell word") to be yes
     expect contains(csw_rh_word_error("\\\n\\\n"), "cli_shell_words: expected exactly one shell word") to be yes
