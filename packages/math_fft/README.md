@@ -21,15 +21,15 @@ A complex value may be written as a number, a two-element list
 lists of `{real, imag}` records. Transforming an empty list returns an empty
 list.
 
-Power-of-two lengths use an iterative Cooley-Tukey radix-2 transform. Other
-lengths use a direct DFT. Every input length from `0` through `4096` is
-accepted when its path is within budget, and the output length always equals
-the input length. The direct DFT is charged its real work cost `n*n*8` against
-a tightened `2_097_152` budget, so non-power-of-two lengths through `512` are
-accepted and larger non-power-of-two lengths (for example `513`, `997`, and
-`4095`) fail with `work budget` before quadratic work begins. Twiddles are
-precomputed once per transform and the inner loop accumulates scalars, keeping
-accepted direct transforms bounded in both work and allocation count.
+Power-of-two lengths from `0` through `4096` use an iterative Cooley-Tukey
+radix-2 transform; other lengths use a direct DFT. The output length always
+equals the input length. The direct DFT is charged its real work cost `n*n*8`
+against a tightened `2_097_152` budget, so non-power-of-two lengths up to `511`
+are accepted, while larger non-power-of-two lengths (for example `513`, `997`,
+and `4095`) fail with `work budget` before quadratic work begins. Length `512`
+is itself a power of two and takes the radix-2 path. Twiddles are precomputed
+once per transform and the inner loop accumulates scalars, keeping accepted
+direct transforms bounded in both work and allocation count.
 
 ## API
 
@@ -83,13 +83,14 @@ expect math.abs(magnitudes[0] - 1) < 0.000000001 to be yes
   lists with its input.
 - Empty inputs return empty lists, and single-sample inputs are transformed
   without special cases around the length.
-- Supported lengths are `0` through `4096`. Power-of-two lengths use the
-  radix-2 path and other lengths use the direct DFT path subject to the
-  real-work budget described above. Output length always matches input length.
+- Power-of-two lengths from `0` through `4096` use the radix-2 path; other
+  lengths use the direct DFT path subject to the real-work budget described
+  above. Output length always matches input length.
 - The zero-frequency bin equals the sum of the samples. For real signals the
   spectrum is conjugate-symmetric and the Parseval energy identity holds.
-  Direct-path twiddle angles are reduced modulo the signal length before
-  trigonometric evaluation to avoid large-argument precision loss.
+  Direct-path twiddle phase indices are reduced modulo the signal length before
+  indexing the precomputed twiddle tables, so only small bounded angles feed
+  the trigonometric functions.
 - Output zeros are normalized to canonical `0` (signed zero is folded) so
   equality checks are deterministic.
 - `fft_shift` rolls the list by `floor(length / 2)`. Rolling twice restores an
@@ -113,9 +114,9 @@ records missing a numeric `real` or `imag` field, complex lists that do not
 contain exactly two numeric parts, over-limit lengths, and direct transforms
 over the work budget raise a catchable Redblue `Runtime failure` whose message
 contains the `math_fft:` package prefix and a specific reason. Messages name
-the offending sample position, for example `signal[2]`. Validation uses an
-explicit runtime failure path rather than `assert`, and callers recover with
-`try` / `catch error of Runtime failure`. Arithmetic overflow during a
+the offending sample position, for example `signal[2]`. Validation fails through a
+dedicated failure helper that raises a catchable runtime failure, and callers
+recover with `try` / `catch error of Runtime failure`. Arithmetic overflow during a
 transform is reported as a non-finite result instead of being misclassified by
 substring matching.
 
@@ -148,6 +149,10 @@ rb test tests/math_fft_slice3_review_edge_test.rbl
 rb test tests/math_fft_review_fixes_test.rbl
 rb test tests/math_fft_slice3_final_invariants_test.rbl
 rb test tests/math_fft_slice3_edge_final_fixes_test.rbl
+rb test tests/math_fft_slice3_resumed_completion_test.rbl
+rb test tests/math_fft_review_round4_hardening_test.rbl
+rb test tests/math_fft_review_round5_hardening_test.rbl
+rb test tests/math_fft_review_round6_hardening_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -215,7 +220,7 @@ The post-resume Slice 3 suite adds boolean and nested pair rejection for
 at four bins, modular `fft_shift` permutations for odd lengths 31 and 33, and
 mixed scalar/pair/record magnitude checks.
 
-The resume-final Slice 3 suite covers the modulo-reduced twiddle angle in the
+The resume-final Slice 3 suite covers the modulo-reduced twiddle phase index in the
 direct DFT path at a prime length, wrapped complex-record pair rejection for
 every public entry point, non-conjugate inverse spectra, singleton invalid
 `fft_shift` elements, opposite-scale magnitude parts, and normalized helper
@@ -232,3 +237,16 @@ The final-invariants suite adds the even-length frequency-shift theorem through
 `fft` and `ifft`, deep-copied aliased records with unusual field names and
 signed-zero normalization in `fft_shift`, minimum-subnormal magnitude handling,
 and package-error rejection of deque samples for every transform entry point.
+
+The final resumed-completion suite adds boolean/nothing/empty-record field
+rejection with package-prefixed position errors and input preservation for
+`fft` and `ifft`, boolean and `nothing` leaves preserved through `fft_shift`
+plus empty-key record rejection, near-maximum finite `magnitude_spectrum`
+inputs with boolean field rejection, and bounded `_fft_is_power_of_two`
+rejection for over-limit values.
+
+The round 6 review hardening suite checks that `fft` and `fft_shift` agree on
+valid and over-wide record acceptance, covers non-identifier record keys and
+boolean/`nothing`/text/numeric leaves through `fft_shift`, exercises the direct
+helper key-budget scope, and verifies that `ifft` overflow retries do not
+double-charge the key budget.
