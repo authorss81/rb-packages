@@ -34,7 +34,42 @@ test "slice7: internals are not exported while the public API remains available"
     catch problem
         set caught to caught + 1
     end
-    expect caught to be 6
+    try
+        B._bm25_test_verified_frequency_record(["a"], [1], nothing)
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_test_record_integrity_ok([], ["a"], [1])
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_test_sort_values_budgeted(["a", "b"], "probe", 1)
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_test_is_stopword({}, "a")
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_test_prepare({})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_sort_values_budgeted(["a", "b"], "probe", 1)
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_prepare({})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 13
     expect B.tokenize("The CAT") to be ["the", "cat"]
     expect B.tokenise("The CAT") to be ["the", "cat"]
     expect keys(B.term_freq("cat cat dog")) to be ["cat", "dog"]
@@ -181,11 +216,13 @@ end
 test "slice7: term_freq namedtuple field names survive prototype and numeric keys"
     import ai_bm25_rank to B
     set counts to B.term_freq(["__proto__", "__proto__", "constructor", "constructor", "123", "123", "hasOwnProperty"])
-    expect keys(counts) to be ["__proto__", "constructor", "123", "hasownproperty"]
-    expect collections.field(counts, "__proto__") to be 2
-    expect collections.field(counts, "constructor") to be 2
-    expect collections.field(counts, "123") to be 2
-    expect collections.field(counts, "hasownproperty") to be 1
+    // Prototype-like names are escaped injectively; ordinary numeric names
+    // remain direct fields when the record runtime accepts them.
+    expect keys(counts) to be ["x5f5f70726f746f5f5f", "x636f6e7374727563746f72", "x313233", "x6861736f776e70726f7065727479"]
+    expect collections.field(counts, "x5f5f70726f746f5f5f") to be 2
+    expect collections.field(counts, "x636f6e7374727563746f72") to be 2
+    expect collections.field(counts, "x313233") to be 2
+    expect collections.field(counts, "x6861736f776e70726f7065727479") to be 1
     set numeric to B.term_freq("1 1 2 2 2 01")
     expect keys(numeric) to be ["1", "2", "01"]
     expect collections.field(numeric, "1") to be 2

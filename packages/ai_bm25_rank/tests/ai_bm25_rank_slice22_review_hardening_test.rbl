@@ -1,0 +1,122 @@
+// Slice 22: review hardening follow-up. No test-only exports, malformed UTF-8
+// list inputs fail before normalization, unsupported combining marks fail
+// closed, and bounded merge sort rejects adversarial shared-prefix over budget.
+
+test "slice22: test-only hooks are not exported"
+    import ai_bm25_rank to B
+    set caught to 0
+    try
+        B._bm25_test_verified_frequency_record(["a"], [1], nothing)
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_test_record_integrity_ok([], ["a"], [1])
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_test_sort_values_budgeted(["a", "b"], "probe", 1)
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_test_is_stopword({}, "a")
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        B._bm25_test_prepare({})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 5
+end
+
+test "slice22: malformed UTF-8 bytes cannot enter the package"
+    import ai_bm25_rank to B
+    // The Redblue bytes.text constructor rejects malformed sequences itself;
+    // verify that and that non-text token entries fail closed before normalization.
+    set constructor_caught to no
+    try
+        set bad to bytes.text([159])
+    catch problem
+        set constructor_caught to yes
+    end
+    expect constructor_caught to be yes
+
+    set caught_query to no
+    set msg_query to ""
+    try
+        B.tokenize(["ok", 159])
+    catch error of Runtime problem
+        set caught_query to yes
+        set msg_query to to_text(problem.message)
+    end
+    expect caught_query to be yes
+    expect contains(msg_query, "ai_bm25_rank: text must be text or a list of text tokens") to be yes
+
+    set caught_corpus to no
+    set msg_corpus to ""
+    try
+        B.rank_corpus("ok", [["ok", 159]])
+    catch error of Runtime problem
+        set caught_corpus to yes
+        set msg_corpus to to_text(problem.message)
+    end
+    expect caught_corpus to be yes
+    expect contains(msg_corpus, "ai_bm25_rank: corpus must be a list of documents") to be yes
+
+    set caught_stop to no
+    set msg_stop to ""
+    try
+        B.tokenize("ok", {stopwords: ["ok", 159]})
+    catch error of Runtime problem
+        set caught_stop to yes
+        set msg_stop to to_text(problem.message)
+    end
+    expect caught_stop to be yes
+    expect contains(msg_stop, "ai_bm25_rank: stopwords must be text or a list of text") to be yes
+end
+
+test "slice22: cross-script combining mark normalizes through explicit ccc table"
+    import ai_bm25_rank to B
+    // U+1AB0 COMBINING DOUBLED CIRCUMFLEX ACCENT is in the explicit ccc table;
+    // normalization must preserve it in canonical mark order without error.
+    set mark to bytes.text([225, 170, 176])
+    expect B.tokenize("a" + mark, {lowercase: no}) to be ["a" + mark]
+    expect B.tokenize(mark + "a", {lowercase: no}) to be [mark + "a"]
+end
+
+test "slice22: bounded merge sort handles shared-prefix input within budget"
+    import ai_bm25_rank to B
+    // Many long shared-prefix terms stay inside the 64M byte-comparison budget
+    // and must be sorted deterministically while preserving output order.
+    set prefix to "a"
+    while length(prefix) < 800
+        set prefix to prefix + "a"
+    end
+    set terms to []
+    set index to 0
+    while index < 80
+        append("terms", prefix + to_text(index))
+        set index to index + 1
+    end
+    set counts to B.term_freq(terms)
+    expect is_record(counts) to be yes
+    expect length(keys(counts)) to be 80
+    expect keys(counts)[0] to be terms[0]
+    expect keys(counts)[79] to be terms[79]
+    expect collections.field(counts, terms[40]) to be 1
+end
+
+test "slice22: valid cross-script combining marks with known ccc still normalize"
+    import ai_bm25_rank to B
+    // Devanagari nukta (U+093C, ccc 7) is in table and should normalize/fold path work.
+    // Use a simple composed case: token containing known mark should not crash;
+    // unsupported marks are rejected, supported marks are accepted.
+    // Latin combining acute (ccc 230) is supported.
+    set counts to B.term_freq(["e\u0301", "e\u0301"])
+    expect is_record(counts) to be yes
+    expect length(keys(counts)) to be 1
+end

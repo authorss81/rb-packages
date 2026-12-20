@@ -33,9 +33,16 @@ test "contract edge: keyword-like terms are usable frequency record fields"
         end
     end
     set counts to B.term_freq(text)
-    expect keys(counts) to be words
-    for each word in words
-        expect collections.field(counts, word) to be 1
+    set actual_keys to keys(counts)
+    expect length(actual_keys) to be length(words)
+    // Keyword-like terms take the injective ASCII escaped path rather than
+    // becoming direct record identities; each remains addressable exactly.
+    set word_index to 0
+    while word_index < length(words)
+        expect actual_keys[word_index] is not words[word_index] to be yes
+        expect text.slice(actual_keys[word_index], 0, 1) to be "x"
+        expect collections.field(counts, actual_keys[word_index]) to be 1
+        set word_index to word_index + 1
     end
 end
 test "contract edge: Unicode whitespace classes separate tokens"

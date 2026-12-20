@@ -70,7 +70,7 @@ log(1 + (N - df + 0.5) / (df + 0.5))
 
 `N` is the number of documents and `df` is the number of documents containing
 the term. An empty corpus or an empty term returns `0`. Direct count inputs are
-limited to `9007199254740992` (`2^53`) so the result remains finite.
+limited to `4503599627370495` (`2^52 - 1`) so the result remains finite.
 
 ```redblue
 set corpus to ["the cat sat", "the dog sat", "the bird flew"]
@@ -129,7 +129,12 @@ expect length(top) to be 1
 `score_doc` and `rank_corpus` accept the same `k1`, `b`, `use_idf`, and
 tokenization options. Explicit `nothing` values for any option (including
 `stopwords`, `limit`, and their aliases) are rejected instead of silently
-falling back to defaults. For convenience, `tokenise`,
+falling back to defaults. Option aliases are checked in canonical-first order
+(`lowercase` before `lower`, `stopwords` before `stop_words` before `stop`,
+`limit` before `top_k` before `topk`, `min_length` before `min_len`,
+`keep_numbers` before `keep_numeric`, and so on); when conflicting aliases are
+present, the first listed name in each list wins after every supplied alias has
+been validated as non-`nothing`. For convenience, `tokenise`,
 `term_frequencies`, `inverse_document_frequency`, `score_document`,
 `bm25_score`, `rank_documents`, and `rank` are aliases.
 
@@ -146,7 +151,7 @@ The following conditions raise a catchable Redblue runtime error:
 - a negative or fractional `min_length` or `limit`
 - a boolean or `nothing` value for any option, or a malformed stopword list
 - `document_frequency` greater than `document_count`, or negative counts
-- `document_frequency` or `document_count` above `9007199254740992`
+- `document_frequency` or `document_count` above `4503599627370495`
 - input that exceeds the resource limits below
 
 Use `try`/`catch` when input is untrusted.
@@ -166,8 +171,10 @@ expect caught to be yes
 The implementation is hardened against malformed input, numeric overflow, and
 resource exhaustion:
 
-- Term frequencies are counted with a deterministic sort-and-group pass, so a
-  document with many repeated or distinct terms stays near `O(n log n)`.
+- Term frequencies are counted with a keyed deterministic pass and only the
+  distinct terms are byte-order sorted under an exact per-comparison budget, so
+  a document with many repeated or distinct terms stays near `O(n log n)` and
+  benign long tokens do not fail a worst-case-per-element bound.
 - All character limits and `min_length` are measured in Unicode characters
   (code points), not UTF-8 bytes, so multibyte scripts and emoji count the same
   as ASCII characters. Raw token length is guarded before trimming and
@@ -176,8 +183,33 @@ resource exhaustion:
 - Unicode combining marks (`\pM`) are part of tokens rather than separators, so
   decomposed accents such as `cafe` plus a combining acute stay intact and
   Devanagari syllables are not split at vowel signs. Orphan mark-only runs are
-  dropped. Input is not NFC/NFD normalized, so composed and decomposed spellings
-  remain distinct terms.
+  dropped. Token content is checked per character against letters and numbers;
+  format characters such as U+200E cannot be misreported as content by a host
+  regex engine that rewrites the search subject. The deterministic
+  normalization policy composes the documented Latin base+mark subset and
+  stably orders marks by combining class, so equivalent decomposed spellings
+  with different mark orders collapse to the same token.
+- `term_freq` validates the deduplicated token field names before building its
+  record and unconditionally verifies every record (key order, exact values,
+  stable re-enumeration, post-API re-lookup, and an empty-record prototype-key
+  probe); if a runtime rejects or normalizes attacker-controlled names (for
+  example numeric, punctuation, reserved exports/builtins/Array-prototype
+  names, or NUL-containing tokens), the whole record falls back to a strictly
+  injective ASCII `x`-hex field-name representation. The fallback is
+  input-dependent by design: any unsafe field switches every field in that
+  record to escaped names so the returned schema is never a mix of direct and
+  escaped spellings.
+- Query token caps are enforced before text-query tokenization, stopword
+  scanning, and deduplication. Both the document-frequency and term-frequency
+  scans are charged against the work-cell and character budgets using
+  normalized token lengths, and pre-normalization stopword budgets use the
+  conservative expansion bound for ligatures and case folding.
+- Normalization work is charged incrementally at 4 host operations per raw
+  character with an 8,000,000 operation budget, matching the documented
+  2,000,000-character corpus ceiling while rejecting adversarial mark clusters
+  and compatibility-folding expansions early. Stopword sorting/deduplication
+  and term-frequency sorting charge each actual comparison against the byte
+  comparison budget.
 - Stopwords are parsed, trimmed, lowercased, validated, and deduplicated once
   per public call. Membership uses a keyed map instead of
   untrusted record field names, resecanned tokens, or per-document re-parsing.
@@ -188,8 +220,10 @@ resource exhaustion:
   query and corpus token volume rather than the size of the corpus vocabulary.
 - The BM25 term-frequency component uses an algebraically equivalent stable
   form that stays finite for very large `k1` values up to the documented cap.
-- IDF counts are capped at `9007199254740992` (`2^53`) and evaluated as a
-  difference of logarithms, so large whole counts cannot overflow to infinity.
+- IDF counts are capped at `4503599627370495` (`2^52 - 1`) and evaluated with
+  `log(1 + ratio)` using a short alternating series when `ratio` is tiny, so
+  values near the exact-count ceiling stay positive and precise without
+  catastrophic cancellation.
 - Deterministic output order is preserved: `term_freq` keeps first-appearance
   order and `rank_corpus` orders results by an explicit `(score, index)` key so
   tied scores always keep corpus order. Scores are verified finite and ranking
@@ -210,9 +244,9 @@ a catchable package error before expensive work starts:
 | characters in a corpus (before regex splitting) | 2000000 |
 | tokens in a corpus (after filtering) | 200000 |
 | stopword entries | 10000 |
-| unique query terms multiplied by corpus tokens | 4000000 |
+| unique query terms multiplied by corpus tokens (DF plus TF scan passes) | 4000000 |
 | compared characters for query/corpus scans and stopword lookups | 64000000 |
-| `document_frequency` or `document_count` | 9007199254740992 |
+| `document_frequency` or `document_count` | 4503599627370495 |
 
 ```redblue
 set caught to no
@@ -259,6 +293,19 @@ rb test tests/ai_bm25_rank_slice6_failclosed_test.rbl
 rb test tests/ai_bm25_rank_slice7_review_fixes_test.rbl
 rb test tests/ai_bm25_rank_slice3_deep_edge_test.rbl
 rb test tests/ai_bm25_rank_slice8_resume_edge_test.rbl
+rb test tests/ai_bm25_rank_slice9_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice10_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice11_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice12_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice13_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice14_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice15_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice16_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice17_spec_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice18_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice19_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice20_final_edge_test.rbl
+rb test tests/ai_bm25_rank_slice21_review_hardening_test.rbl
 ```
 
 ## Attribution
@@ -273,8 +320,12 @@ Lucene `BM25Similarity` (Apache-2.0, https://lucene.apache.org).
 
 Tokenization applies a deterministic normalization pass to queries, documents,
 list tokens, and stopwords: surrounding whitespace is trimmed; fullwidth ASCII
-forms, U+3000 ideographic space, and the Latin ligatures U+FB00-U+FB06 are
-compatibility-folded; Unicode lowercase is applied when `lowercase` is enabled;
-and base-letter + combining-mark sequences are canonically composed for Latin
-letters (for example `cafe\u0301` becomes `café`). Standalone combining marks
-remain filtered as mark-only tokens, and non-Latin scripts are preserved.
+forms, U+3000 ideographic space, the Latin ligatures U+FB00-U+FB06, KELVIN SIGN
+(U+212A), ANGSTROM SIGN (U+212B), OHM SIGN (U+2126), and MICRO SIGN (U+00B5)
+are compatibility-folded; Unicode lowercase is applied when `lowercase` is
+enabled (with Greek final sigma folded to `σ`, while multi-character expansions
+such as `ß` are intentionally left as-is to match lowercase semantics); and
+base-letter + combining-mark clusters are stably ordered by combining class and
+canonically composed for Latin letters (for example `cafe\u0301` becomes `café`
+and `o\u0302\u0301` becomes `ố`). Standalone combining marks remain filtered as
+mark-only tokens, and non-Latin scripts are preserved.

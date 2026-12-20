@@ -82,9 +82,12 @@ test "slice5: prototype-style stopwords and terms are handled safely"
     expect B.tokenize(["constructor", "__proto__", "Cat"], {stopwords: ["__proto__", "constructor"]}) to be ["cat"]
     expect B.tokenize(["__proto__", "cat"], {stopwords: stops, stop_words: ["constructor"]}) to be ["cat"]
     set counts to B.term_freq(["__proto__", "constructor", "__proto__", "tostring", "__proto__"])
-    expect keys(counts) to be ["__proto__", "constructor", "tostring"]
-    expect collections.field(counts, "__proto__") to be 3
-    expect collections.field(counts, "constructor") to be 1
+    // Reserved/prototype-like names take the injective ASCII escaped path so
+    // they can never shadow record APIs or host prototype plumbing.
+    expect keys(counts) to be ["x5f5f70726f746f5f5f", "x636f6e7374727563746f72", "x746f737472696e67"]
+    expect collections.field(counts, "x5f5f70726f746f5f5f") to be 3
+    expect collections.field(counts, "x636f6e7374727563746f72") to be 1
+    expect collections.field(counts, "x746f737472696e67") to be 1
     expect B.idf(["__proto__"], [["__proto__", "cat"], ["cat"], ["constructor"]]) > 0 to be yes
 end
 test "slice5: pre-tokenized list entries stay atomic"
