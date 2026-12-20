@@ -285,3 +285,100 @@ test "duplicate vocabulary ids and tokens are rejected across entry shapes"
     end
     expect record_decode_rejected to be yes
 end
+
+test "bounded quantifiers with failing suffix are guarded on short and empty inputs"
+    import ai_tiktoken to T
+    set failing to "\\s{" + "1," + "4096}X"
+    expect T.split_pattern("", failing, {mode: "auto"}) to be []
+    expect T.split_pattern("abc", failing, {mode: "auto"}) to be []
+    expect T.split_pattern("abc", failing) to be []
+    expect T.split_pattern("  Xabc", failing, {mode: "auto"}) to be ["  X"]
+    expect T.encode_bpe("", nothing, [], {pattern: failing}) to be []
+    expect T.encode_bpe("abc", nothing, [], {pattern: failing}) to be []
+    expect T.count_tokens("abc", nothing, [], {pattern: failing}) to be 0
+    expect T.count_tokens("  Xabc", nothing, [], {pattern: failing}) to be 3
+    // The proven-linear large whitespace quantifier still auto-detects.
+    set gap to ""
+    set chunk to " "
+    set n to 4096
+    while n > 0
+        if n % 2 is 1 then
+            set gap to gap + chunk
+        end
+        set n to floor(n / 2)
+        if n > 0 then
+            set chunk to chunk + chunk
+        end
+    end
+    expect T.split_pattern("a" + gap + "b", "\\s{" + "4096,}") to be ["a", "b"]
+end
+
+test "oversized and control-character option keys are rejected without reflection"
+    import ai_tiktoken to T
+    set huge_key to "SECRET"
+    while length(huge_key) < 65
+        set huge_key to huge_key + "S"
+    end
+    set huge_options to collections.namedtuple([huge_key], [yes])
+    set huge_split_message to ""
+    try
+        T.split_pattern("abc", "b", huge_options)
+    catch error of Runtime failure
+        set huge_split_message to failure.message
+    end
+    expect contains(huge_split_message, "option keys exceed the maximum length of 64") to be yes
+    expect contains(huge_split_message, "SECRET") to be no
+    set huge_encode_message to ""
+    try
+        T.encode_bpe("abc", nothing, [], huge_options)
+    catch error of Runtime failure
+        set huge_encode_message to failure.message
+    end
+    expect contains(huge_encode_message, "option keys exceed the maximum length of 64") to be yes
+    expect contains(huge_encode_message, "SECRET") to be no
+    set huge_decode_message to ""
+    try
+        T.decode_bpe([97], nothing, huge_options)
+    catch error of Runtime failure
+        set huge_decode_message to failure.message
+    end
+    expect contains(huge_decode_message, "option keys exceed the maximum length of 64") to be yes
+    expect contains(huge_decode_message, "SECRET") to be no
+    set huge_count_message to ""
+    try
+        T.count_tokens([97], nothing, [], huge_options)
+    catch error of Runtime failure
+        set huge_count_message to failure.message
+    end
+    expect contains(huge_count_message, "option keys exceed the maximum length of 64") to be yes
+    expect contains(huge_count_message, "SECRET") to be no
+    for each control_key in ["bogus\nFORGED", "bogus\rFORGED", "bogus\u0000FORGED", "bogus\tFORGED"]
+        set control_options to collections.namedtuple([control_key], [yes])
+        set control_messages to []
+        try
+            T.split_pattern("abc", "b", control_options)
+        catch error of Runtime failure
+            append("control_messages", failure.message)
+        end
+        try
+            T.encode_bpe("abc", nothing, [], control_options)
+        catch error of Runtime failure
+            append("control_messages", failure.message)
+        end
+        try
+            T.decode_bpe([97], nothing, control_options)
+        catch error of Runtime failure
+            append("control_messages", failure.message)
+        end
+        try
+            T.count_tokens([97], nothing, [], control_options)
+        catch error of Runtime failure
+            append("control_messages", failure.message)
+        end
+        expect length(control_messages) to be 4
+        for each control_message in control_messages
+            expect contains(control_message, "option keys must not contain control characters") to be yes
+            expect contains(control_message, "FORGED") to be no
+        end
+    end
+end

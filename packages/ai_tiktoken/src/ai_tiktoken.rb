@@ -30,7 +30,12 @@ module ai_tiktoken
     // before host numeric conversion.
     constant MAX_ID_DIGITS to 16
     constant MAX_DECODE_OUTPUT_CHARS to 4000000
-    constant MAX_RISKY_PATTERN_INPUT to 4096
+    constant MAX_RISKY_PATTERN_INPUT to 256
+    constant MAX_MODE_LENGTH to 32
+    constant MAX_OPTION_KEY_LENGTH to 64
+    constant MAX_OPTION_TEXT_LENGTH to 1024
+    constant MAX_OPTION_LIST_ENTRIES to 4096
+    constant MAX_OPTION_RECORD_KEYS to 64
     constant MAX_REGEX_MATCH_CHARS to 100000
     constant MAX_MERGE_HEAP_NODES to 500000
     constant MAX_MERGE_STEPS to 1000000
@@ -233,12 +238,34 @@ module ai_tiktoken
         give back no
     end
 
+    to _tk_has_control_char(value)
+        set tk_hcc_data to bytes.from_text(value)
+        set tk_hcc_i to 0
+        while tk_hcc_i < length(tk_hcc_data)
+            set tk_hcc_b to tk_hcc_data[tk_hcc_i]
+            if tk_hcc_b < 32 or tk_hcc_b is 127 then
+                give back yes
+            end
+            if tk_hcc_b is 194 and tk_hcc_i + 1 < length(tk_hcc_data) then
+                set tk_hcc_next to tk_hcc_data[tk_hcc_i + 1]
+                if tk_hcc_next >= 128 and tk_hcc_next <= 159 then
+                    give back yes
+                end
+            end
+            set tk_hcc_i to tk_hcc_i + 1
+        end
+        give back no
+    end
+
     to _tk_options_check(options, label, allowed, allow_text)
         if options is nothing then
             give back nothing
         end
         if is_text(options) then
             if allow_text then
+                if length(options) > MAX_OPTION_TEXT_LENGTH then
+                    _tk_fail(label + " exceeds the maximum length of " + to_text(MAX_OPTION_TEXT_LENGTH))
+                end
                 give back options
             end
             _tk_fail(label + " must be a record of options or nothing")
@@ -250,8 +277,28 @@ module ai_tiktoken
             if not is_text(tk_oc_key) then
                 _tk_fail(label + " keys must be text")
             end
+            if length(tk_oc_key) > MAX_OPTION_KEY_LENGTH then
+                _tk_fail(label + " option keys exceed the maximum length of " + to_text(MAX_OPTION_KEY_LENGTH))
+            end
+            if _tk_has_control_char(tk_oc_key) then
+                _tk_fail(label + " option keys must not contain control characters")
+            end
             if not _tk_contains_value(allowed, tk_oc_key) then
                 _tk_fail(label + " does not support option: " + tk_oc_key)
+            end
+            set tk_oc_value to collections.field(options, tk_oc_key)
+            if is_text(tk_oc_value) then
+                if length(tk_oc_value) > MAX_OPTION_TEXT_LENGTH then
+                    _tk_fail(label + " option " + tk_oc_key + " exceeds the maximum length of " + to_text(MAX_OPTION_TEXT_LENGTH))
+                end
+            else if is_list(tk_oc_value) then
+                if length(tk_oc_value) > MAX_OPTION_LIST_ENTRIES then
+                    _tk_fail(label + " option " + tk_oc_key + " exceeds the maximum of " + to_text(MAX_OPTION_LIST_ENTRIES) + " entries")
+                end
+            else if is_record(tk_oc_value) then
+                if length(keys(tk_oc_value)) > MAX_OPTION_RECORD_KEYS then
+                    _tk_fail(label + " option " + tk_oc_key + " exceeds the maximum of " + to_text(MAX_OPTION_RECORD_KEYS) + " keys")
+                end
             end
         end
         give back options
@@ -953,10 +1000,16 @@ module ai_tiktoken
     end
 
     to _tk_is_whitespace_pattern(pattern)
+        set tk_wp_limit to _tk_probe_run_length(pattern)
+        // Large bounded quantifiers that have not been proven linear (for
+        // example \s{1,4096}X) must not force multi-kilobyte probe samples
+        // during auto-mode detection on empty or tiny inputs.
+        if tk_wp_limit > 128 and _tk_pattern_proven_linear(pattern) is no then
+            give back no
+        end
         set tk_wp_hit to no
         set tk_wp_samples to [" \t", "\t ", " \t ", "\r\n", "\r\n\r\n", "\r\n\t", "\t\r\n"]
         set tk_wp_units to [" ", "\t", "\n", "\r", "\u000b", "\u000c", "\u001c", "\u001d", "\u001e", "\u001f", "\u0085", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"]
-        set tk_wp_limit to _tk_probe_run_length(pattern)
         set tk_wp_lengths to [1, 2, 3, 4, 8, 16, 32, 64, 128]
         if tk_wp_limit > 128 then
             append("tk_wp_lengths", tk_wp_limit)
@@ -1047,9 +1100,17 @@ module ai_tiktoken
         set tk_md to "auto"
         if is_record(options) then
             if "mode" is in keys(options) then
-                set tk_md to lowercase(_tk_text(collections.field(options, "mode"), "mode"))
+                set tk_md_raw to _tk_text(collections.field(options, "mode"), "mode")
+                if length(tk_md_raw) > MAX_MODE_LENGTH then
+                    _tk_fail("unknown split mode")
+                end
+                set tk_md to lowercase(tk_md_raw)
             else if "by" is in keys(options) then
-                set tk_md to lowercase(_tk_text(collections.field(options, "by"), "by"))
+                set tk_md_raw to _tk_text(collections.field(options, "by"), "by")
+                if length(tk_md_raw) > MAX_MODE_LENGTH then
+                    _tk_fail("unknown split mode")
+                end
+                set tk_md to lowercase(tk_md_raw)
             end
         end
         if tk_md is "split" or tk_md is "delimiter" or tk_md is "separator" or tk_md is "delimit" then
@@ -1140,6 +1201,11 @@ module ai_tiktoken
     // input, streaming the marked text in bounded chunks takes linear work
     // without repeatedly slicing the remaining input. Only odd segments are
     // matches; even segments are gaps and are ignored.
+    // Explicit zero-width semantics for match/encode/count modes: only
+    // non-empty matches are emitted as tokens; zero-width matches are consumed
+    // by the scan and counted against the zero-width budget but never emitted.
+    // Split mode keeps regex.split semantics where zero-width matches act as
+    // separators, and the split pre-scan counts them as separator boundaries.
     to _tk_marked_chunk_parts(chunk, sentinel)
         set tk_mcp_parts to text.split(chunk, sentinel)
         if length(chunk) is 0 then
@@ -1266,6 +1332,9 @@ module ai_tiktoken
     // Count matches in a marked scan without materializing gaps or match text.
     // Each match length is still checked against the per-match budget, and
     // the scan stops as soon as the split result would exceed the token cap.
+    // Used by split mode, so zero-width matches are counted as separator
+    // boundaries just like regex.split treats them; match mode never calls
+    // this scanner and drops zero-width matches during _tk_parse_find_marked.
     to _tk_scan_marked_capped(marked, sentinel, cap)
         set tk_smc_count to 0
         set tk_smc_in_match to no
@@ -1736,33 +1805,23 @@ module ai_tiktoken
                 end
                 set tk_pn_last_quant to yes
             else if tk_pn_ch is "{" then
-                set tk_pn_j to tk_pn_i + 1
-                set tk_pn_valid to no
-                set tk_pn_qdigits to ""
-                while tk_pn_j < tk_pn_len
-                    set tk_pn_cj to text.slice(pattern, tk_pn_j, 1)
-                    if tk_pn_cj is "}" then
-                        set tk_pn_valid to yes
-                        break
+                set tk_pn_q to _tk_brace_quantifier(pattern, tk_pn_i)
+                if tk_pn_q.valid is yes then
+                    if length(tk_pn_q.min) > 0 then
+                        if _tk_parse_bounded_digits(tk_pn_q.min, MAX_QUANTIFIER) > MAX_QUANTIFIER then
+                            give back yes
+                        end
                     end
-                    if text.index_of("0123456789", tk_pn_cj) is not nothing then
-                        set tk_pn_qdigits to tk_pn_qdigits + tk_pn_cj
-                    else if tk_pn_cj is not "," then
-                        break
-                    end
-                    set tk_pn_j to tk_pn_j + 1
-                end
-                if tk_pn_valid is yes then
-                    if length(tk_pn_qdigits) > 0 then
-                        if _tk_parse_bounded_digits(tk_pn_qdigits, MAX_QUANTIFIER) > MAX_QUANTIFIER then
+                    if length(tk_pn_q.max) > 0 then
+                        if _tk_parse_bounded_digits(tk_pn_q.max, MAX_QUANTIFIER) > MAX_QUANTIFIER then
                             give back yes
                         end
                     end
                     if tk_pn_last_quant is yes then
                         give back yes
                     end
-                    if tk_pn_j + 1 < tk_pn_len then
-                        set tk_pn_after to text.slice(pattern, tk_pn_j + 1, 1)
+                    if tk_pn_q.close + 1 < tk_pn_len then
+                        set tk_pn_after to text.slice(pattern, tk_pn_q.close + 1, 1)
                         if tk_pn_after is "+" or tk_pn_after is "*" or tk_pn_after is "?" then
                             give back yes
                         end
@@ -1771,7 +1830,7 @@ module ai_tiktoken
                         set tk_pn_stack to {value: yes, next: tk_pn_stack.next}
                     end
                     set tk_pn_last_quant to yes
-                    set tk_pn_i to tk_pn_j
+                    set tk_pn_i to tk_pn_q.close
                 else
                     set tk_pn_last_quant to no
                 end
@@ -1805,6 +1864,61 @@ module ai_tiktoken
         give back no
     end
 
+    // Parse one brace quantifier strictly: digits* ["," digits*] with at
+    // least one digit total, optional lazy/possessive suffix. Accepts the
+    // valid comma-first {,n} form as min=0 while rejecting malformed shapes
+    // such as {1,2,3} or {,} so callers cannot disagree about what counts as
+    // a quantifier.
+    to _tk_brace_quantifier(pattern, index)
+        set tk_bq_n to length(pattern)
+        if index >= tk_bq_n then
+            give back {valid: no, stop: index, close: index, min: "", max: "", comma: no}
+        end
+        if text.slice(pattern, index, 1) is not "{" then
+            give back {valid: no, stop: index, close: index, min: "", max: "", comma: no}
+        end
+        set tk_bq_j to index + 1
+        set tk_bq_min to ""
+        set tk_bq_max to ""
+        set tk_bq_comma to no
+        set tk_bq_closed to no
+        while tk_bq_j < tk_bq_n
+            set tk_bq_ch to text.slice(pattern, tk_bq_j, 1)
+            if tk_bq_ch is "}" then
+                set tk_bq_closed to yes
+                break
+            else if tk_bq_ch is "," then
+                if tk_bq_comma is yes then
+                    give back {valid: no, stop: index, close: index, min: "", max: "", comma: no}
+                end
+                set tk_bq_comma to yes
+            else if text.index_of("0123456789", tk_bq_ch) is not nothing then
+                if tk_bq_comma is yes then
+                    set tk_bq_max to tk_bq_max + tk_bq_ch
+                else
+                    set tk_bq_min to tk_bq_min + tk_bq_ch
+                end
+            else
+                give back {valid: no, stop: index, close: index, min: "", max: "", comma: no}
+            end
+            set tk_bq_j to tk_bq_j + 1
+        end
+        if tk_bq_closed is no then
+            give back {valid: no, stop: index, close: index, min: "", max: "", comma: no}
+        end
+        if length(tk_bq_min) is 0 and length(tk_bq_max) is 0 then
+            give back {valid: no, stop: index, close: index, min: "", max: "", comma: no}
+        end
+        set tk_bq_stop to tk_bq_j + 1
+        if tk_bq_stop < tk_bq_n then
+            set tk_bq_nxt to text.slice(pattern, tk_bq_stop, 1)
+            if tk_bq_nxt is "?" or tk_bq_nxt is "+" then
+                set tk_bq_stop to tk_bq_stop + 1
+            end
+        end
+        give back {valid: yes, stop: tk_bq_stop, close: tk_bq_j, min: tk_bq_min, max: tk_bq_max, comma: tk_bq_comma}
+    end
+
     to _tk_quantifier_after(pattern, index)
         set tk_qa_n to length(pattern)
         if index >= tk_qa_n then
@@ -1822,30 +1936,9 @@ module ai_tiktoken
             give back {stop: tk_qa_end, found: yes}
         end
         if tk_qa_ch is "{" then
-            set tk_qa_j to index + 1
-            set tk_qa_digits to no
-            while tk_qa_j < tk_qa_n
-                set tk_qa_cj to text.slice(pattern, tk_qa_j, 1)
-                if text.index_of("0123456789", tk_qa_cj) is not nothing then
-                    set tk_qa_digits to yes
-                    set tk_qa_j to tk_qa_j + 1
-                else if tk_qa_cj is "," then
-                    set tk_qa_j to tk_qa_j + 1
-                else
-                    break
-                end
-            end
-            if tk_qa_digits is yes and tk_qa_j < tk_qa_n then
-                if text.slice(pattern, tk_qa_j, 1) is "}" then
-                    set tk_qa_end to tk_qa_j + 1
-                    if tk_qa_end < tk_qa_n then
-                        set tk_qa_nxt to text.slice(pattern, tk_qa_end, 1)
-                        if tk_qa_nxt is "?" or tk_qa_nxt is "+" then
-                            set tk_qa_end to tk_qa_end + 1
-                        end
-                    end
-                    give back {stop: tk_qa_end, found: yes}
-                end
+            set tk_qa_q to _tk_brace_quantifier(pattern, index)
+            if tk_qa_q.valid is yes then
+                give back {stop: tk_qa_q.stop, found: yes}
             end
             give back {stop: index, found: no}
         end
@@ -2505,6 +2598,9 @@ module ai_tiktoken
         if _tk_pattern_alternation_risk(pattern) is yes then
             _tk_fail("split pattern contains ambiguous alternation")
         end
+        if _tk_pattern_group_alt_quant_risk(pattern) is yes then
+            _tk_fail("split pattern contains ambiguous alternation")
+        end
         try
             regex.match("", pattern)
         catch problem
@@ -2514,26 +2610,223 @@ module ai_tiktoken
     end
 
     to _tk_quantifier_followed_by_atom(pattern, next_index)
-        set tk_qfa_j to next_index
-        set tk_qfa_n to length(pattern)
-        while tk_qfa_j < tk_qfa_n
-            set tk_qfa_ch to text.slice(pattern, tk_qfa_j, 1)
-            if tk_qfa_ch is "?" or tk_qfa_ch is "+" then
-                set tk_qfa_j to tk_qfa_j + 1
+        // Treat every suffix context as risky: an alternation separator, a
+        // closing group boundary, and end-of-pattern can all hide a consuming
+        // suffix in an enclosing branch. Long inputs are only admitted when
+        // the pattern has been proven linear below.
+        give back yes
+    end
+
+    // Detect a group containing both alternation and a quantifier. Shapes like
+    // (a+|b)c and (a{1,1000}|b)c are not proven linear even on short inputs,
+    // and the alternation hides the quantified branch from suffix analysis.
+    to _tk_pattern_group_alt_quant_risk(pattern)
+        set tk_gaq_stack to nothing
+        set tk_gaq_i to 0
+        set tk_gaq_n to length(pattern)
+        set tk_gaq_in_class to no
+        set tk_gaq_escaped to no
+        while tk_gaq_i < tk_gaq_n
+            set tk_gaq_ch to text.slice(pattern, tk_gaq_i, 1)
+            if tk_gaq_escaped is yes then
+                set tk_gaq_escaped to no
+            else if tk_gaq_in_class is yes then
+                if tk_gaq_ch is "\\" then
+                    set tk_gaq_escaped to yes
+                else if tk_gaq_ch is "]" then
+                    set tk_gaq_in_class to no
+                end
+            else if tk_gaq_ch is "\\" then
+                set tk_gaq_escaped to yes
+            else if tk_gaq_ch is "[" then
+                set tk_gaq_in_class to yes
+            else if tk_gaq_ch is "(" then
+                set tk_gaq_next to tk_gaq_i + 1
+                if tk_gaq_i + 2 < tk_gaq_n then
+                    if text.slice(pattern, tk_gaq_i + 1, 1) is "?" and text.slice(pattern, tk_gaq_i + 2, 1) is ":" then
+                        set tk_gaq_next to tk_gaq_i + 3
+                    end
+                end
+                set tk_gaq_stack to {has_alt: no, has_quant: no, next: tk_gaq_stack}
+                set tk_gaq_i to tk_gaq_next - 1
+            else if tk_gaq_ch is "|" then
+                if tk_gaq_stack is not nothing then
+                    set tk_gaq_stack.has_alt to yes
+                end
+            else if tk_gaq_ch is "*" or tk_gaq_ch is "+" or tk_gaq_ch is "{" or tk_gaq_ch is "?" then
+                if tk_gaq_stack is not nothing then
+                    set tk_gaq_stack.has_quant to yes
+                end
+            else if tk_gaq_ch is ")" then
+                if tk_gaq_stack is not nothing then
+                    set tk_gaq_closed to tk_gaq_stack
+                    if tk_gaq_closed.has_alt is yes and tk_gaq_closed.has_quant is yes then
+                        give back yes
+                    end
+                    set tk_gaq_stack to tk_gaq_closed.next
+                    if tk_gaq_stack is not nothing then
+                        if tk_gaq_closed.has_alt is yes then
+                            set tk_gaq_stack.has_alt to yes
+                        end
+                        if tk_gaq_closed.has_quant is yes then
+                            set tk_gaq_stack.has_quant to yes
+                        end
+                    end
+                end
+            end
+            set tk_gaq_i to tk_gaq_i + 1
+        end
+        give back no
+    end
+
+    to _tk_pattern_top_level_branches(pattern)
+        set tk_ptb_branches to []
+        set tk_ptb_start to 0
+        set tk_ptb_depth to 0
+        set tk_ptb_in_class to no
+        set tk_ptb_escaped to no
+        set tk_ptb_i to 0
+        set tk_ptb_n to length(pattern)
+        while tk_ptb_i < tk_ptb_n
+            set tk_ptb_ch to text.slice(pattern, tk_ptb_i, 1)
+            if tk_ptb_escaped is yes then
+                set tk_ptb_escaped to no
+            else if tk_ptb_in_class is yes then
+                if tk_ptb_ch is "\\" then
+                    set tk_ptb_escaped to yes
+                else if tk_ptb_ch is "]" then
+                    set tk_ptb_in_class to no
+                end
+            else if tk_ptb_ch is "\\" then
+                set tk_ptb_escaped to yes
+            else if tk_ptb_ch is "[" then
+                set tk_ptb_in_class to yes
+            else if tk_ptb_ch is "(" then
+                set tk_ptb_depth to tk_ptb_depth + 1
+            else if tk_ptb_ch is ")" then
+                if tk_ptb_depth > 0 then
+                    set tk_ptb_depth to tk_ptb_depth - 1
+                end
+            else if tk_ptb_ch is "|" and tk_ptb_depth is 0 then
+                append("tk_ptb_branches", text.slice(pattern, tk_ptb_start, tk_ptb_i - tk_ptb_start))
+                set tk_ptb_start to tk_ptb_i + 1
+            end
+            set tk_ptb_i to tk_ptb_i + 1
+        end
+        append("tk_ptb_branches", text.slice(pattern, tk_ptb_start, tk_ptb_n - tk_ptb_start))
+        give back tk_ptb_branches
+    end
+
+    // Prove a single top-level branch is linear on long inputs: every
+    // quantifier must be unbounded (+ or *, or {m,}) and must be terminal after
+    // its atom/group up to closing group boundaries. Suffixes such as a+b,
+    // bounded repeats, and repeated groups with internal quantifiers fail.
+    to _tk_branch_proven_linear(branch)
+        set tk_bpl_i to 0
+        set tk_bpl_n to length(branch)
+        while tk_bpl_i < tk_bpl_n
+            set tk_bpl_ch to text.slice(branch, tk_bpl_i, 1)
+            if tk_bpl_ch is "\\" then
+                if tk_bpl_i + 1 < tk_bpl_n then
+                    set tk_bpl_code to text.slice(branch, tk_bpl_i + 1, 1)
+                    set tk_bpl_escape_group to no
+                    if tk_bpl_code is "p" or tk_bpl_code is "P" then
+                        if tk_bpl_i + 2 < tk_bpl_n then
+                            if text.slice(branch, tk_bpl_i + 2, 1) is "{" then
+                                set tk_bpl_escape_group to yes
+                            end
+                        end
+                    end
+                    if tk_bpl_escape_group is yes then
+                        set tk_bpl_j to tk_bpl_i + 3
+                        while tk_bpl_j < tk_bpl_n
+                            if text.slice(branch, tk_bpl_j, 1) is "}" then
+                                break
+                            end
+                            set tk_bpl_j to tk_bpl_j + 1
+                        end
+                        set tk_bpl_i to tk_bpl_j + 1
+                    else
+                        set tk_bpl_i to tk_bpl_i + 2
+                    end
+                else
+                    set tk_bpl_i to tk_bpl_i + 1
+                end
+            else if tk_bpl_ch is "[" then
+                set tk_bpl_i to tk_bpl_i + 1
+                while tk_bpl_i < tk_bpl_n
+                    set tk_bpl_cc to text.slice(branch, tk_bpl_i, 1)
+                    if tk_bpl_cc is "\\" then
+                        set tk_bpl_i to tk_bpl_i + 2
+                    else if tk_bpl_cc is "]" then
+                        set tk_bpl_i to tk_bpl_i + 1
+                        break
+                    else
+                        set tk_bpl_i to tk_bpl_i + 1
+                    end
+                end
+            else if tk_bpl_ch is "(" then
+                set tk_bpl_group_skip to no
+                if tk_bpl_i + 2 < tk_bpl_n then
+                    if text.slice(branch, tk_bpl_i + 1, 1) is "?" and text.slice(branch, tk_bpl_i + 2, 1) is ":" then
+                        set tk_bpl_i to tk_bpl_i + 2
+                        set tk_bpl_group_skip to yes
+                    end
+                end
+                if tk_bpl_group_skip is no then
+                    set tk_bpl_i to tk_bpl_i + 1
+                end
+            else if tk_bpl_ch is "+" or tk_bpl_ch is "*" then
+                set tk_bpl_j to tk_bpl_i + 1
+                if tk_bpl_j < tk_bpl_n then
+                    if text.slice(branch, tk_bpl_j, 1) is "?" then
+                        set tk_bpl_j to tk_bpl_j + 1
+                    end
+                end
+                set tk_bpl_k to tk_bpl_j
+                while tk_bpl_k < tk_bpl_n
+                    if text.slice(branch, tk_bpl_k, 1) is not ")" then
+                        give back no
+                    end
+                    set tk_bpl_k to tk_bpl_k + 1
+                end
+                set tk_bpl_i to tk_bpl_j
+            else if tk_bpl_ch is "{" then
+                set tk_bpl_q to _tk_brace_quantifier(branch, tk_bpl_i)
+                if tk_bpl_q.valid is no or length(tk_bpl_q.min) is 0 or tk_bpl_q.comma is no or length(tk_bpl_q.max) > 0 then
+                    give back no
+                end
+                set tk_bpl_k to tk_bpl_q.close + 1
+                if tk_bpl_k < tk_bpl_n then
+                    if text.slice(branch, tk_bpl_k, 1) is "?" then
+                        set tk_bpl_k to tk_bpl_k + 1
+                    end
+                end
+                while tk_bpl_k < tk_bpl_n
+                    if text.slice(branch, tk_bpl_k, 1) is not ")" then
+                        give back no
+                    end
+                    set tk_bpl_k to tk_bpl_k + 1
+                end
+                set tk_bpl_i to tk_bpl_q.close + 1
+            else if tk_bpl_ch is "?" then
+                // Optional atoms are not unbounded; only lazy markers after a
+                // quantifier are already skipped above.
+                give back no
             else
-                break
+                set tk_bpl_i to tk_bpl_i + 1
             end
         end
-        if tk_qfa_j >= tk_qfa_n then
-            give back no
+        give back yes
+    end
+
+    to _tk_pattern_proven_linear(pattern)
+        set tk_ppl_branches to _tk_pattern_top_level_branches(pattern)
+        for each tk_ppl_branch in tk_ppl_branches
+            if _tk_branch_proven_linear(tk_ppl_branch) is no then
+                give back no
+            end
         end
-        set tk_qfa_ch to text.slice(pattern, tk_qfa_j, 1)
-        if tk_qfa_ch is "|" then
-            give back no
-        end
-        // A closing group is not safe by itself: the group may be followed by
-        // a consuming suffix such as (?:a+)[^a]. Treat it as a suffix atom so
-        // the long-input guard fails closed.
         give back yes
     end
 
@@ -2562,47 +2855,29 @@ module ai_tiktoken
                     give back yes
                 end
             else if tk_prs_ch is "{" then
-                set tk_prs_j to tk_prs_i + 1
-                set tk_prs_saw_comma to no
-                set tk_prs_min_digits to ""
-                set tk_prs_max_digits to ""
-                set tk_prs_valid to no
-                while tk_prs_j < tk_prs_n
-                    set tk_prs_cj to text.slice(pattern, tk_prs_j, 1)
-                    if tk_prs_cj is "}" then
-                        set tk_prs_valid to yes
-                        break
-                    end
-                    if text.index_of("0123456789", tk_prs_cj) is not nothing then
-                        if tk_prs_saw_comma is yes then
-                            set tk_prs_max_digits to tk_prs_max_digits + tk_prs_cj
-                        else
-                            set tk_prs_min_digits to tk_prs_min_digits + tk_prs_cj
-                        end
-                    else if tk_prs_cj is "," and tk_prs_saw_comma is no then
-                        set tk_prs_saw_comma to yes
-                    else
-                        set tk_prs_valid to no
-                        break
-                    end
-                    set tk_prs_j to tk_prs_j + 1
-                end
-                if tk_prs_valid is yes and length(tk_prs_min_digits) > 0 then
+                set tk_prs_q to _tk_brace_quantifier(pattern, tk_prs_i)
+                if tk_prs_q.valid is yes then
                     // Bounded quantifiers are just as dangerous as unbounded
                     // ones when a large exact/upper bound is followed by a
                     // consuming suffix (a{10000}[^a]) or applied to long input.
-                    if tk_prs_saw_comma is no or length(tk_prs_max_digits) > 0 then
-                        set tk_prs_bound to _tk_parse_bounded_digits(tk_prs_min_digits, MAX_QUANTIFIER)
-                        if length(tk_prs_max_digits) > 0 then
-                            set tk_prs_bound to _tk_parse_bounded_digits(tk_prs_max_digits, MAX_QUANTIFIER)
+                    // Empty-minimum forms like {,4096} have min=0 and must be
+                    // inspected through their explicit upper bound too.
+                    if tk_prs_q.comma is no or length(tk_prs_q.max) > 0 then
+                        set tk_prs_bound to 0
+                        if length(tk_prs_q.min) > 0 then
+                            set tk_prs_bound to _tk_parse_bounded_digits(tk_prs_q.min, MAX_QUANTIFIER)
+                        end
+                        if length(tk_prs_q.max) > 0 then
+                            set tk_prs_bound to _tk_parse_bounded_digits(tk_prs_q.max, MAX_QUANTIFIER)
                         end
                         if tk_prs_bound > MAX_RISKY_PATTERN_INPUT then
                             give back yes
                         end
                     end
-                    if _tk_quantifier_followed_by_atom(pattern, tk_prs_j + 1) then
+                    if _tk_quantifier_followed_by_atom(pattern, tk_prs_q.stop) then
                         give back yes
                     end
+                    set tk_prs_i to tk_prs_q.close
                 end
             end
             set tk_prs_i to tk_prs_i + 1
@@ -2612,7 +2887,9 @@ module ai_tiktoken
 
     to _tk_guard_pattern_input(value, pattern)
         if length(value) > MAX_RISKY_PATTERN_INPUT and _tk_pattern_risky(pattern) then
-            _tk_fail("split pattern with unbounded quantifiers exceeds the safe input length of " + to_text(MAX_RISKY_PATTERN_INPUT))
+            if _tk_pattern_proven_linear(pattern) is no then
+                _tk_fail("split pattern with unbounded quantifiers exceeds the safe input length of " + to_text(MAX_RISKY_PATTERN_INPUT))
+            end
         end
         give back nothing
     end

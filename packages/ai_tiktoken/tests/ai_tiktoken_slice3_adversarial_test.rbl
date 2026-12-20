@@ -352,3 +352,163 @@ test "chunk-boundary sentinels and long matches preserve output"
     expect T.split_pattern(long_match, "a+", {mode: "match"}) to be [long_match]
     expect T.split_pattern(long_match + "b", "a+", {mode: "match"}) to be [long_match]
 end
+
+test "alternation-hidden unbounded and bounded quantifiers fail closed"
+    import ai_tiktoken to T
+    to tk_repeat_alt_review(ch, count)
+        set out to ""
+        set chunk to ch
+        set n to count
+        while n > 0
+            if n % 2 is 1 then
+                set out to out + chunk
+            end
+            set n to floor(n / 2)
+            if n > 0 then
+                set chunk to chunk + chunk
+            end
+        end
+        give back out
+    end
+    for each bad in ["(a+|b)c", "(?:a+|b)c", "(a{1,1000}|b)c", "(?:a{1,1000}|b)c", "(a+?|b)c", "(\\w+|\\d+)x", "((a+|b))c"]
+        set split_rejected to no
+        try
+            T.split_pattern("ab", bad, {mode: "match"})
+        catch problem
+            set split_rejected to yes
+        end
+        expect split_rejected to be yes
+        set encode_rejected to no
+        try
+            T.encode_bpe("ab", nothing, [], {pattern: bad})
+        catch problem
+            set encode_rejected to yes
+        end
+        expect encode_rejected to be yes
+        set count_rejected to no
+        try
+            T.count_tokens("ab", nothing, [], {pattern: bad})
+        catch problem
+            set count_rejected to yes
+        end
+        expect count_rejected to be yes
+    end
+    set hostile to tk_repeat_alt_review("a", 100000) + "d"
+    expect length(hostile) to be 100001
+    set long_rejected to no
+    try
+        T.split_pattern(hostile, "(a+|b)c", {mode: "match"})
+    catch problem
+        set long_rejected to yes
+    end
+    expect long_rejected to be yes
+    // Simple proven-linear patterns still work on long inputs.
+    set plain to tk_repeat_alt_review("a", 40000)
+    expect T.split_pattern(plain, "a+", {mode: "match"}) to be [plain]
+    expect T.split_pattern(plain + "b", "a+", {mode: "match"}) to be [plain]
+    // Risky suffixed quantifiers are stopped at the reduced input threshold.
+    set suffix_hostile to tk_repeat_alt_review("a", 300) + "c"
+    set suffix_rejected to no
+    try
+        T.split_pattern(suffix_hostile, "a+b", {mode: "match"})
+    catch problem
+        set suffix_rejected to yes
+    end
+    expect suffix_rejected to be yes
+end
+
+test "mode and option values are length-capped before normalization"
+    import ai_tiktoken to T
+    to tk_repeat_opt(ch, count)
+        set out to ""
+        set chunk to ch
+        set n to count
+        while n > 0
+            if n % 2 is 1 then
+                set out to out + chunk
+            end
+            set n to floor(n / 2)
+            if n > 0 then
+                set chunk to chunk + chunk
+            end
+        end
+        give back out
+    end
+    set huge_mode to tk_repeat_opt("M", 1000000)
+    expect length(huge_mode) to be 1000000
+    set split_rejected to no
+    try
+        T.split_pattern("abc", "b", {mode: huge_mode})
+    catch problem
+        set split_rejected to yes
+    end
+    expect split_rejected to be yes
+    set by_rejected to no
+    try
+        T.split_pattern("abc", "b", {by: huge_mode})
+    catch problem
+        set by_rejected to yes
+    end
+    expect by_rejected to be yes
+    set over_limit to no
+    try
+        T.split_pattern("abc", "b", {mode: tk_repeat_opt("m", 33)})
+    catch problem
+        set over_limit to yes
+    end
+    expect over_limit to be yes
+    set huge_pattern_option to no
+    try
+        T.split_pattern("abc", nothing, {pattern: tk_repeat_opt("a", 1025)})
+    catch problem
+        set huge_pattern_option to yes
+    end
+    expect huge_pattern_option to be yes
+    set huge_list_option to no
+    set huge_list to []
+    set i to 0
+    while i < 5000
+        append("huge_list", "a")
+        set i to i + 1
+    end
+    try
+        T.split_pattern("abc", nothing, {pattern: huge_list})
+    catch problem
+        set huge_list_option to yes
+    end
+    expect huge_list_option to be yes
+end
+
+test "matches spanning 32768 and 65536 chunk boundaries stay whole"
+    import ai_tiktoken to T
+    to tk_repeat_boundary(ch, count)
+        set out to ""
+        set chunk to ch
+        set n to count
+        while n > 0
+            if n % 2 is 1 then
+                set out to out + chunk
+            end
+            set n to floor(n / 2)
+            if n > 0 then
+                set chunk to chunk + chunk
+            end
+        end
+        give back out
+    end
+    for each size in [32767, 32768, 32769, 65535, 65536, 65537]
+        set body to tk_repeat_boundary("a", size)
+        expect T.split_pattern(body, "a+", {mode: "match"}) to be [body]
+        expect T.split_pattern(body + "b", "a+", {mode: "match"}) to be [body]
+        expect T.split_pattern("x" + body + "y", "a+", {mode: "split"}) to be ["x", "y"]
+    end
+    // The capped match counter counts one long match exactly once.
+    set lead to tk_repeat_boundary("x", 1000)
+    set middle to tk_repeat_boundary("a", 70000)
+    set tail to tk_repeat_boundary("x", 1000)
+    set combined to lead + "y" + middle + "y" + tail
+    set split_parts to T.split_pattern(combined, "x|a+", {mode: "split"})
+    expect split_parts to be ["y", "y"]
+    expect T.split_pattern(middle, "a+", {mode: "split"}) to be []
+    expect T.split_pattern("a" + middle + "b", "a+", {mode: "split"}) to be ["b"]
+end

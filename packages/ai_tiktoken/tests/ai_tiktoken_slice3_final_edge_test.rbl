@@ -77,3 +77,49 @@ test "count_tokens validates vocab and merges on empty list input and empty text
     expect T.count_tokens([], nothing, []) to be 0
     expect T.count_tokens("", nothing, [], {pattern: "[0-9]+"}) to be 0
 end
+
+test "zero-width patterns use explicit non-empty match and split-boundary semantics"
+    import ai_tiktoken to T
+    expect T.split_pattern("bbb", "a*", {mode: "match"}) to be []
+    expect T.split_pattern("bbb", "a*", {mode: "split"}) to be ["b", "b", "b"]
+    expect T.split_pattern("bbb", "x?", {mode: "match"}) to be []
+    expect T.split_pattern("bbb", "x?", {mode: "split"}) to be ["b", "b", "b"]
+    expect T.split_pattern("", "a*", {mode: "match"}) to be []
+    expect T.split_pattern("", "a*", {mode: "split"}) to be []
+    expect T.encode_bpe("bbb", nothing, [], {pattern: "a*"}) to be []
+    expect T.count_tokens("bbb", nothing, [], {pattern: "a*"}) to be 0
+    expect T.encode_bpe("aaa", nothing, [], {pattern: "a*"}) to be [97, 97, 97]
+    expect T.count_tokens("aaa", nothing, [], {pattern: "a*"}) to be 3
+end
+
+test "option keys are bounded and control-character free across split pattern entries"
+    import ai_tiktoken to T
+    set bad_key to "safe\nFORGED"
+    set bad_options to collections.namedtuple([bad_key], [yes])
+    set messages to []
+    try
+        T.split_pattern("abc", bad_options)
+    catch error of Runtime failure
+        append("messages", failure.message)
+    end
+    try
+        T.encode_bpe("abc", nothing, [], bad_options)
+    catch error of Runtime failure
+        append("messages", failure.message)
+    end
+    try
+        T.decode_bpe([97], nothing, bad_options)
+    catch error of Runtime failure
+        append("messages", failure.message)
+    end
+    try
+        T.count_tokens("abc", nothing, [], bad_options)
+    catch error of Runtime failure
+        append("messages", failure.message)
+    end
+    expect length(messages) to be 4
+    for each message in messages
+        expect contains(message, "option keys must not contain control characters") to be yes
+        expect contains(message, "FORGED") to be no
+    end
+end
