@@ -16,7 +16,8 @@ points.
 | `inertia(points, centroids, assignments)` | Sum of squared distances from each point to its assigned centroid. Assignments may be omitted (or passed as `nothing` when centroids are second) to auto-assign. |
 | `kmeans_fit(points, k, options)` | Fit `k` clusters and return `{k, centroids, cluster_centers, assignments, labels, inertia, iterations, converged}`. |
 | `predict(point, model)` | Assign a point using a fitted model record or a centroid list. |
-| `silhouette_nearest(point, centroids)` | Distance to the nearest centroid other than the point's own nearest centroid. Requires at least two centroids. |
+| `silhouette_nearest(point, centroids)` | Distance to the nearest centroid other than the point's own nearest centroid. Requires at least two centroids. Kept for compatibility; the clearer alias `silhouette_nearest_distance` is identical. |
+| `silhouette_nearest_distance(point, centroids)` | Explicit alias for `silhouette_nearest` returning that nearest-other-centroid distance (not a silhouette coefficient). |
 
 `kmeans_fit` accepts an options record with `max_iterations` (aliases
 `max_iter`/`iterations`, default `100`), `tolerance` (alias `tol`, default
@@ -62,16 +63,27 @@ stays a safe integer.
 Inputs are validated before allocation. Data sets are capped at 10,000 points,
 centroid lists and `k` at 1,024 vectors, vector length at 1,048,576 numbers,
 and `max_iterations` at 1,000,000. Points and centroids also share a cell
-budget (`count * dimension <= 500,000`) and fitting enforces a joint
-`points * k * dimension * iterations <= 1,000,000,000` work budget, so
-individually valid bounds cannot combine into an unbounded allocation or run.
-Initialization is budgeted as part of the same cumulative `kmeans_fit`
-budget: farthest-first and k-means++ seeding charge
-`points * k * k * dimension`, while random seeding bounds its probe loop and
-rejects collisions beyond its deterministic budget. Initialization may only
-use the work remaining after the fit/iteration budget is reserved. `inertia`
-charges its assignment/computation path together with validation and distance
-work under one cumulative budget.
+budget (`count * dimension <= 500,000`) and fitting enforces one cumulative
+`1,000,000,000`-unit work budget over its actual validated operations:
+`points_validation = n * (2 * dimension + 6) + 4`,
+`centroids_validation = k * (2 * dimension + 6) + 4`,
+`distance = 6 * dimension + 12`,
+`assign = points_validation + centroids_validation + n * k * distance`,
+`compute = points_validation + (6 * n + 4) + centroids_validation + n * (7 * dimension + 3 * k + 24) + k * (4 * dimension + 16)`,
+and `shift = k * distance`. One fit iteration charges
+`assign + compute + shift`; the budget reserves
+`setup + iterations * (assign + compute + shift) + assign + inertia`
+where `setup = points_validation + 640` and `inertia = n * (distance + 4)`.
+Initialization shares the remaining work of that same cumulative budget
+without recharging points validation already paid by `kmeans_fit`:
+validated first/sample seeding charges `k * (2 * dimension + 6) + 8`,
+validated farthest-first/k-means++ seeding charges
+`k * (dimension + 6) + (n * k * (k - 1) / 2) * distance + n * k * 8`, and
+validated random seeding charges `n + n * k + k * (n + dimension + 16)`
+while the standalone exported init helpers also charge `points_validation`.
+Initialization may only use the work remaining after the fit/iteration budget
+is reserved. `inertia` charges its assignment/computation path together with
+validation and distance work under one cumulative budget.
 Text length and slicing in Redblue count Unicode code points, not bytes or
 grapheme clusters. Init mode text longer than 256 characters is rejected
 before normalization or error formatting, option keys longer than 64
@@ -104,10 +116,11 @@ value.
 
 Centroid computation uses an overflow-safe incremental mean when a running
 coordinate sum approaches the finite double limit, so huge but representable
-input coordinates still produce finite means. If a weighted update would
-overflow the finite double range, the prior mean is retained for that
-coordinate as a documented finite approximation rather than emitting a
-non-finite centroid. Farthest-first seeding compares
+input coordinates still produce finite means. Same-sign updates use bounded
+interpolation and opposite-sign updates combine shrunken weighted parts, so
+finite inputs never silently drop a coordinate contribution; a non-finite
+weighted update fails catchably instead of emitting a non-finite centroid.
+Farthest-first seeding compares
 distances directly, and k-means++ scales squared distances before sampling in
 both the overflow and underflow directions, so huge distances do not square
 into an overflow and subnormal distances do not collapse all sampling weights

@@ -42,13 +42,13 @@ test "fit work budget accounts for compute, final assignment, and inertia at the
         set points to push(points, [index])
         set index to index + 1
     end
-    set within to K.kmeans_fit(points, 2, {init: "first", max_iterations: 205001, tolerance: 1000000})
+    set within to K.kmeans_fit(points, 2, {init: "first", max_iterations: 164527, tolerance: 1000000})
     expect length(within.centroids) to be 2
     expect within.iterations to be 1
     set caught to no
     set message to ""
     try
-        K.kmeans_fit(points, 2, {init: "first", max_iterations: 205002, tolerance: 1000000})
+        K.kmeans_fit(points, 2, {init: "first", max_iterations: 164528, tolerance: 1000000})
     catch error of Runtime failure
         set caught to yes
         set message to failure.message
