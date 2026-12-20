@@ -40,3 +40,1105 @@ test "internal raw helpers remain defensively bounded when reached directly"
     end
     expect caught_cmp to be yes
 end
+
+test "internal raw helpers reject malformed shapes before any loop or indexing"
+    import crypto_ed25519 to E
+    set z to E._ce_zeroes(11)
+    set z13 to E._ce_zeroes(13)
+    set z25 to E._ce_zeroes(25)
+    set z30 to E._ce_zeroes(30)
+    set one_point to E._ce_point_identity()
+    set bad_bytes to []
+    set bi to 0
+    while bi < 129
+        append("bad_bytes", 0)
+        set bi to bi + 1
+    end
+
+    // Zero-argument raw helpers must stay bounded and return independent copies.
+    set id_point to E._ce_point_identity_raw()
+    expect length(id_point) to be 4
+    set base_point to E._ce_basepoint_raw()
+    expect length(base_point) to be 4
+    expect length(base_point[0]) to be 11
+    set base_copy to E._ce_basepoint_raw()
+    append("base_copy", [0])
+    expect length(base_copy) to be 5
+    set fresh_base to E._ce_basepoint_raw()
+    expect length(fresh_base) to be 4
+    expect length(fresh_base[0]) to be 11
+    expect fresh_base[0] to be base_point[0]
+    expect fresh_base[1] to be base_point[1]
+    expect E._ce_comb_table_entry(0, 0) to be E._ce_comb_table_entry(0, 0)
+
+    set caught to no
+    try
+        E._ce_limb_long_cmp_raw(z13, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_long_cmp_raw(z, z13)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_is_zero_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_add_fixed_raw(z, [1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_add_bit_fixed_raw(z, 2)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_zero_mask_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_ge_raw(z, [1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_sub_mask_raw(z, z, 2)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_cond_sub_raw(z, [1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_add_raw(z, [1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_add_small_raw(z, 16777216)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_add_small_raw(z25, 1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_sub_raw([1], z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_sub_long_raw(z25, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_mul_small_raw(z, -1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_mul_full_raw(z30, z30)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_mul_small_fixed11_raw(z, 1.5)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_mul_full_fixed24_raw(z, z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_shift_left_one_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_shift_left_one_fixed_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_bit_raw(z, 5000)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_fold_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_fold_fixed_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_canonical_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Raw field multiplication must reject over-long inputs instead of
+    // silently truncating them to 11 limbs.
+    set caught to no
+    try
+        E._ce_f_mul_raw(z25, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_add_raw(z25, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_sub_raw(z, z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_neg_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_sq_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // A huge repetition count must be rejected before any squaring loop runs.
+    set caught to no
+    try
+        E._ce_f_sq_n_raw(z, 1000000000)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_sq_n_raw(z25, 1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_pow_250m1_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_inv_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_pow_sqrt_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_field_to_bytes_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_field_from_bytes_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Point raw helpers must validate structure before indexing coordinates.
+    set caught to no
+    try
+        E._ce_point_copy_raw([z, z])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_add_raw(one_point, [z, z])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_double_raw([z, z, z, [1]])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_neg_raw([1, 2, 3, 4])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_is_identity_raw([1, 2, 3, 4])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_is_small_order_raw([1, 2, 3, 4])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_in_main_subgroup_raw([1, 2, 3, 4])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_equation_ok_raw([1, 2, 3, 4])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_encode_raw([1, 2, 3, 4])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_point_decode_raw([1, 2, 3])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_table_select_raw(0, [])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_table_select_raw(16, [one_point])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_table_select_raw(0, [z])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_scalarmult_base_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_scalarmult_raw(z, [1, 2, 3, 4])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_bytes_to_limbs_raw([256])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limbs_to_bytes_raw(z25, 32)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Raw scalar reduction must reject oversized byte/limb lists instead of
+    // iterating 8*length(data) or 24*length(values) times.
+    set caught to no
+    try
+        E._ce_mod_l_bytes_raw(bad_bytes)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_mod_l_limbs_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_clamp_bytes_raw([1, 2, 3])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_clamp_bytes_raw(bad_bytes)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "internal raw helpers reject non-list slice, short canonical limbs, and bad points"
+    import crypto_ed25519 to E
+    set z to E._ce_zeroes(11)
+    set one to E._ce_list_copy(z)
+    set one to E._ce_list_replace(one, 0, 1)
+    set short to [1, 2, 3]
+
+    set caught to no
+    try
+        E._ce_list_slice("abc", 0, 1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_list_slice([1, 2, 3], 0, 99)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_canonical_raw([])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_canonical_raw(short)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_sq_n_raw(short, 0)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_sq_n_fast(short, 0)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // malformed raw point shapes/coords must be rejected
+    set bad_point to [z, z, z]
+    set caught to no
+    try
+        E._ce_point_encode_raw(bad_point)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // zero-Z raw point must be rejected (not encoded/accepted)
+    set bad_point2 to [z, one, z, z]
+    set caught to no
+    try
+        E._ce_point_encode_raw(bad_point2)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set bad_point3 to [z, z, one, z]
+    set bad_point3 to E._ce_list_replace(bad_point3, 0, "x")
+    set caught to no
+    try
+        E._ce_point_add_raw(bad_point3, E._ce_point_identity_raw())
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "internal raw helpers bound material_bytes and sha512 direct calls"
+    import crypto_ed25519 to E
+    // Build an oversized list by doubling (avoids 1M-iteration loop limit).
+    set over to [0]
+    while length(over) <= 1048576
+        set over to chain(over, over)
+    end
+    expect length(over) > 1048576 to be yes
+
+    set caught to no
+    try
+        E._ce_sha512_bytes(over)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_material_bytes(over, "msg", 16)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Multibyte UTF-8 text is measured by bytes for materialization bounds.
+    set caught to no
+    try
+        E._ce_material_bytes("é", "msg", 1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set ok_bytes to E._ce_material_bytes("é", "msg", 2)
+    expect length(ok_bytes) to be 2
+end
+
+test "internal raw helpers reject unbounded/oversized direct calls"
+    import crypto_ed25519 to E
+    set z to E._ce_zeroes(11)
+    set z12 to E._ce_zeroes(12)
+    set z13 to E._ce_zeroes(13)
+    set z25 to E._ce_zeroes(25)
+    set bad_bytes to []
+    set bi to 0
+    while bi < 129
+        append("bad_bytes", 0)
+        set bi to bi + 1
+    end
+
+    // _ce_f_sq_n_raw must reject huge count before looping
+    set caught to no
+    try
+        E._ce_f_sq_n_raw(z, 1000000000)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_mod_l_bytes_raw must reject oversized input
+    set caught to no
+    try
+        E._ce_mod_l_bytes_raw(bad_bytes)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_mod_l_limbs_raw must reject oversized input
+    set caught to no
+    try
+        E._ce_mod_l_limbs_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_mul_full_raw must reject malformed/oversized limbs
+    set caught to no
+    try
+        E._ce_limb_mul_full_raw(z25, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_mul_full_raw(z, z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_sub_long_raw must reject oversized inputs
+    set caught to no
+    try
+        E._ce_limb_sub_long_raw(z13, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_sub_long_raw(z, z13)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_long_cmp_raw must reject oversized inputs
+    set caught to no
+    try
+        E._ce_limb_long_cmp_raw(z13, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_long_cmp_raw(z, z13)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_f_fold_raw must reject oversized/malformed input
+    set caught to no
+    try
+        E._ce_f_fold_raw(z25)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_fold_raw("bad")
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_f_fold_fixed_raw must reject malformed input
+    set caught to no
+    try
+        E._ce_f_fold_fixed_raw(z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_shift_left_one_raw / fixed must reject malformed
+    set caught to no
+    try
+        E._ce_limb_shift_left_one_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_shift_left_one_fixed_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_bit_raw must reject out-of-range index
+    set caught to no
+    try
+        E._ce_limb_bit_raw(z, 5000)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_add_small_raw must reject oversized list and bad amount
+    set caught to no
+    try
+        E._ce_limb_add_small_raw(z25, 1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limb_add_small_raw(z, 16777216)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_f_mul_raw must reject malformed shapes (no silent truncation)
+    set caught to no
+    try
+        E._ce_f_mul_raw(z25, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_f_sq_n_raw must reject bad count type and malformed value
+    set caught to no
+    try
+        E._ce_f_sq_n_raw(z, -1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_f_sq_n_raw([1], 1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_mul_full_fixed24_raw must reject malformed
+    set caught to no
+    try
+        E._ce_limb_mul_full_fixed24_raw(z25, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_mul_small_raw must reject malformed
+    set caught to no
+    try
+        E._ce_limb_mul_small_raw([1], 1)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_bytes_to_limbs_raw rejects bad bytes
+    set caught to no
+    try
+        E._ce_bytes_to_limbs_raw([256])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limbs_to_bytes_raw rejects bad size/value
+    set caught to no
+    try
+        E._ce_limbs_to_bytes_raw(z25, 32)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set caught to no
+    try
+        E._ce_limbs_to_bytes_raw(z, 999)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_field_to_bytes_raw rejects malformed
+    set caught to no
+    try
+        E._ce_field_to_bytes_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_point_decode_raw rejects malformed
+    set caught to no
+    try
+        E._ce_point_decode_raw([1, 2, 3])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_scalarmult_raw rejects malformed scalar/point
+    set caught to no
+    try
+        E._ce_scalarmult_raw([1], E._ce_point_identity_raw())
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_scalarmult_base_raw rejects malformed scalar
+    set caught to no
+    try
+        E._ce_scalarmult_base_raw([1])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_mul_full_raw rejects non-limb element values
+    set bad_limb to []
+    set bli to 0
+    while bli < 11
+        append("bad_limb", 0)
+        set bli to bli + 1
+    end
+    set bad_limb to E._ce_list_replace(bad_limb, 0, 16777216)
+    set caught to no
+    try
+        E._ce_limb_mul_full_raw(bad_limb, z)
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_mod_l_bytes_raw rejects bad byte values
+    set caught to no
+    try
+        E._ce_mod_l_bytes_raw([256])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_mod_l_limbs_raw rejects bad limb values
+    set caught to no
+    try
+        E._ce_mod_l_limbs_raw([16777216])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // _ce_limb_sub_long_raw rejects bad element values
+    set caught to no
+    try
+        E._ce_limb_sub_long_raw([16777216], [0])
+    catch e
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "hardening raw field/point helpers reject short limbs, malformed points and zero Z"
+    import crypto_ed25519 to E
+    set z to E._ce_zeroes(11)
+
+    // _ce_f_canonical_raw requires exactly 11 valid limbs, never truncating
+    // or zero-padding shorter lists.
+    set short_values to [[], [1], E._ce_zeroes(10)]
+    set si to 0
+    while si < length(short_values)
+        set caught to no
+        try
+            E._ce_f_canonical_raw(short_values[si])
+        catch short_error
+            set caught to yes
+        end
+        expect caught to be yes
+        set si to si + 1
+    end
+    expect E._ce_f_canonical_raw(z) to be z
+
+    // Raw point helpers reject malformed coordinate shapes and values.
+    set short_point to [z, z, z, [1]]
+    set caught to no
+    try
+        E._ce_point_encode_raw(short_point)
+    catch shape_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set bad_coord to E._ce_zeroes(11)
+    set bad_coord to E._ce_list_replace(bad_coord, 0, 16777216)
+    set caught to no
+    try
+        E._ce_point_add_raw([bad_coord, z, z, z], E._ce_point_identity_raw())
+    catch value_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Zero-Z and off-curve points are rejected by raw encoding.
+    set identity_point to E._ce_point_identity_raw()
+    set zero_z_point to []
+    append("zero_z_point", E._ce_list_copy(identity_point[0]))
+    append("zero_z_point", E._ce_list_copy(identity_point[1]))
+    append("zero_z_point", E._ce_zeroes(11))
+    append("zero_z_point", E._ce_list_copy(identity_point[3]))
+    set caught to no
+    try
+        E._ce_point_encode_raw(zero_z_point)
+    catch zero_z_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set bad_y to E._ce_zeroes(11)
+    set bad_y to E._ce_list_replace(bad_y, 0, 2)
+    set off_curve_point to []
+    append("off_curve_point", E._ce_list_copy(identity_point[0]))
+    append("off_curve_point", bad_y)
+    append("off_curve_point", E._ce_list_copy(identity_point[2]))
+    append("off_curve_point", E._ce_list_copy(identity_point[3]))
+    set caught to no
+    try
+        E._ce_point_encode_raw(off_curve_point)
+    catch curve_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Point decoding returns ok:no, not a malformed point or crash, for a
+    // non-canonical y encoding and still decodes canonical identity/zero bytes.
+    set y_ge_p to []
+    set bi to 0
+    while bi < 32
+        append("y_ge_p", 255)
+        set bi to bi + 1
+    end
+    set decoded_bad to E._ce_point_decode_raw(y_ge_p)
+    expect decoded_bad.ok to be no
+    set decoded_zero to E._ce_point_decode_raw(E._ce_zeroes(32))
+    expect decoded_zero.ok to be yes
+    expect decoded_zero.point[2] to be [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+end
+
+test "hardening list slice, material bytes and sha512 helpers bound direct calls"
+    import crypto_ed25519 to E
+
+    // _ce_list_slice rejects non-list inputs and oversized source lists.
+    set caught to no
+    try
+        E._ce_list_slice("abc", 0, 1)
+    catch non_list_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set big_list to []
+    while length(big_list) < 4097
+        append("big_list", 0)
+    end
+    expect length(big_list) to be 4097
+    set caught to no
+    try
+        E._ce_list_slice(big_list, 0, 1)
+    catch slice_cap_error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        E._ce_list_take(big_list, 1)
+    catch take_cap_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Multibyte text whose UTF-8 byte length exceeds the byte cap must reject
+    // even when its character count is within max_length.
+    set emoji_nine to "😀😀😀😀😀😀😀😀😀"
+    set emoji_eight to "😀😀😀😀😀😀😀😀"
+    expect length(bytes.from_text(emoji_nine)) to be 36
+    expect length(bytes.from_text(emoji_eight)) to be 32
+    set caught to no
+    try
+        E._ce_material_bytes(emoji_nine, "message", 32)
+    catch multibyte_error
+        set caught to yes
+    end
+    expect caught to be yes
+    expect length(E._ce_material_bytes(emoji_eight, "message", 32)) to be 32
+
+    // _ce_sha512_bytes rejects invalid types and oversized direct inputs
+    // before invoking the runtime hash implementation.
+    set caught to no
+    try
+        E._ce_sha512_bytes(12345)
+    catch sha_type_error
+        set caught to yes
+    end
+    expect caught to be yes
+    set bad_hash_bytes to []
+    set bi to 0
+    while bi < 33
+        append("bad_hash_bytes", 0)
+        set bi to bi + 1
+    end
+    set bad_hash_bytes to E._ce_list_replace(bad_hash_bytes, 32, 256)
+    set caught to no
+    try
+        E._ce_sha512_bytes(bad_hash_bytes)
+    catch sha_byte_error
+        set caught to yes
+    end
+    expect caught to be yes
+
+    set huge_hash_input to [0]
+    while length(huge_hash_input) < 1048576
+        set huge_hash_input to chain(huge_hash_input, huge_hash_input)
+    end
+    set bi to 0
+    while bi < 129
+        append("huge_hash_input", 0)
+        set bi to bi + 1
+    end
+    expect length(huge_hash_input) to be 1048705
+    set caught to no
+    try
+        E._ce_sha512_bytes(huge_hash_input)
+    catch sha_cap_error
+        set caught to yes
+    end
+    expect caught to be yes
+end

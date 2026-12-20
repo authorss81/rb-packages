@@ -266,6 +266,31 @@ module crypto_ed25519
         end
     end
 
+    to _ce_require_raw_limbs_max(value, max_count, label)
+        if not is_list(value) then
+            _ce_fail(label + " must be a list of at most " + to_text(max_count) + " base-2^24 limbs")
+        end
+        if length(value) > max_count then
+            _ce_fail(label + " must be a list of at most " + to_text(max_count) + " base-2^24 limbs")
+        end
+    end
+
+    to _ce_require_raw_point(value, label)
+        if not is_list(value) then
+            _ce_fail(label + " must be a 4-coordinate extended point")
+        end
+        if length(value) is not 4 then
+            _ce_fail(label + " must be a 4-coordinate extended point")
+        end
+        set ce_rrp_i to 0
+        while ce_rrp_i < 4
+            if not _ce_limb_is_valid(value[ce_rrp_i]) then
+                _ce_fail(label + " coordinate " + to_text(ce_rrp_i) + " must be exactly 11 base-2^24 limbs")
+            end
+            set ce_rrp_i to ce_rrp_i + 1
+        end
+    end
+
     to _ce_require_point(value, label)
         if not is_list(value) then
             _ce_fail(label + " must be a 4-coordinate extended point")
@@ -282,6 +307,24 @@ module crypto_ed25519
         end
     end
 
+    to _ce_limb_cmp_raw(left, right)
+        // Directly reachable internal helper: validate both inputs rather than
+        // indexing assuming caller-validated 11-limb values.
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
+        set ce_lc_i to 10
+        while ce_lc_i >= 0
+            if left[ce_lc_i] > right[ce_lc_i] then
+                give back 1
+            end
+            if left[ce_lc_i] < right[ce_lc_i] then
+                give back -1
+            end
+            set ce_lc_i to ce_lc_i - 1
+        end
+        give back 0
+    end
+
     to _ce_require_canonical_field(value, label)
         _ce_require_limbs(value, label)
         if _ce_limb_cmp_raw(value, _ce_p) >= 0 then
@@ -289,7 +332,743 @@ module crypto_ed25519
         end
     end
 
+    to _ce_lists_equal(left, right)
+        if not is_list(left) then
+            _ce_fail("left list value must be a list")
+        end
+        if not is_list(right) then
+            _ce_fail("right list value must be a list")
+        end
+        if length(left) > _ce_max_helper_list or length(right) > _ce_max_helper_list then
+            _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
+        end
+        if length(left) is not length(right) then
+            give back no
+        end
+        set ce_le_diff to 0
+        set ce_le_i to 0
+        while ce_le_i < length(left)
+            if not _ce_is_finite_number(left[ce_le_i]) or not _ce_is_finite_number(right[ce_le_i]) then
+                _ce_fail("list equality inputs must contain finite numbers")
+            end
+            set ce_le_delta to left[ce_le_i] - right[ce_le_i]
+            set ce_le_diff to ce_le_diff + ce_le_delta * ce_le_delta
+            set ce_le_i to ce_le_i + 1
+        end
+        if ce_le_diff is 0 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _ce_limb_ge_fast(left, right)
+        set ce_lgef_ge to 1
+        set ce_lgef_eq to 1
+        set ce_lgef_i to 10
+        while ce_lgef_i >= 0
+            set ce_lgef_diff to left[ce_lgef_i] - right[ce_lgef_i]
+            set ce_lgef_abs to math.abs(ce_lgef_diff)
+            set ce_lgef_lt to math.ceil((ce_lgef_abs - ce_lgef_diff) / (2 * ce_lgef_abs + 1))
+            set ce_lgef_here_eq to math.floor(1 / (ce_lgef_abs + 1))
+            set ce_lgef_here_ge to 1 - ce_lgef_lt
+            set ce_lgef_ge to ce_lgef_ge * (1 - ce_lgef_eq) + ce_lgef_eq * ce_lgef_here_ge
+            set ce_lgef_eq to ce_lgef_eq * ce_lgef_here_eq
+            set ce_lgef_i to ce_lgef_i - 1
+        end
+        give back ce_lgef_ge
+    end
+
+    to _ce_limb_sub_mask_fast(left, right, mask)
+        set ce_lsmf_out to []
+        set ce_lsmf_borrow to 0
+        set ce_lsmf_i to 0
+        while ce_lsmf_i < 11
+            set ce_lsmf_v to left[ce_lsmf_i] - right[ce_lsmf_i] * mask - ce_lsmf_borrow
+            set ce_lsmf_abs to math.abs(ce_lsmf_v)
+            set ce_lsmf_neg to math.ceil((ce_lsmf_abs - ce_lsmf_v) / (2 * ce_lsmf_abs + 1))
+            append("ce_lsmf_out", ce_lsmf_v + ce_lsmf_neg * _ce_base)
+            set ce_lsmf_borrow to ce_lsmf_neg
+            set ce_lsmf_i to ce_lsmf_i + 1
+        end
+        give back ce_lsmf_out
+    end
+
+    to _ce_limb_cond_sub_fast(value, modulus)
+        // Fixed-iteration mask subtraction: no secret-dependent branch and
+        // always returns an independent list.
+        set ce_lcsf_mask to _ce_limb_ge_fast(value, modulus)
+        give back _ce_limb_sub_mask_fast(value, modulus, ce_lcsf_mask)
+    end
+
+    to _ce_limb_sub_fast(left, right)
+        set ce_lsf_out to []
+        set ce_lsf_borrow to 0
+        set ce_lsf_i to 0
+        while ce_lsf_i < 11
+            set ce_lsf_v to left[ce_lsf_i] - right[ce_lsf_i] - ce_lsf_borrow
+            set ce_lsf_abs to math.abs(ce_lsf_v)
+            set ce_lsf_neg to math.ceil((ce_lsf_abs - ce_lsf_v) / (2 * ce_lsf_abs + 1))
+            append("ce_lsf_out", ce_lsf_v + ce_lsf_neg * _ce_base)
+            set ce_lsf_borrow to ce_lsf_neg
+            set ce_lsf_i to ce_lsf_i + 1
+        end
+        give back ce_lsf_out
+    end
+
+    to _ce_limb_mul_small_fixed11_fast(value, factor)
+        set ce_lmsff_out to []
+        set ce_lmsff_carry to 0
+        set ce_lmsff_i to 0
+        while ce_lmsff_i < 11
+            set ce_lmsff_v to value[ce_lmsff_i] * factor + ce_lmsff_carry
+            append("ce_lmsff_out", ce_lmsff_v % _ce_base)
+            set ce_lmsff_carry to math.floor(ce_lmsff_v / _ce_base)
+            set ce_lmsff_i to ce_lmsff_i + 1
+        end
+        give back ce_lmsff_out
+    end
+
+        to _ce_f_mul_u_fast(left, right)
+        set ce_um_a0 to left[0]
+        set ce_um_a1 to left[1]
+        set ce_um_a2 to left[2]
+        set ce_um_a3 to left[3]
+        set ce_um_a4 to left[4]
+        set ce_um_a5 to left[5]
+        set ce_um_a6 to left[6]
+        set ce_um_a7 to left[7]
+        set ce_um_a8 to left[8]
+        set ce_um_a9 to left[9]
+        set ce_um_a10 to left[10]
+        set ce_um_b0 to right[0]
+        set ce_um_b1 to right[1]
+        set ce_um_b2 to right[2]
+        set ce_um_b3 to right[3]
+        set ce_um_b4 to right[4]
+        set ce_um_b5 to right[5]
+        set ce_um_b6 to right[6]
+        set ce_um_b7 to right[7]
+        set ce_um_b8 to right[8]
+        set ce_um_b9 to right[9]
+        set ce_um_b10 to right[10]
+        set ce_um_c0 to ce_um_a0 * ce_um_b0
+        set ce_um_c1 to ce_um_a0 * ce_um_b1 + ce_um_a1 * ce_um_b0
+        set ce_um_c2 to ce_um_a0 * ce_um_b2 + ce_um_a1 * ce_um_b1 + ce_um_a2 * ce_um_b0
+        set ce_um_c3 to ce_um_a0 * ce_um_b3 + ce_um_a1 * ce_um_b2 + ce_um_a2 * ce_um_b1 + ce_um_a3 * ce_um_b0
+        set ce_um_c4 to ce_um_a0 * ce_um_b4 + ce_um_a1 * ce_um_b3 + ce_um_a2 * ce_um_b2 + ce_um_a3 * ce_um_b1 + ce_um_a4 * ce_um_b0
+        set ce_um_c5 to ce_um_a0 * ce_um_b5 + ce_um_a1 * ce_um_b4 + ce_um_a2 * ce_um_b3 + ce_um_a3 * ce_um_b2 + ce_um_a4 * ce_um_b1 + ce_um_a5 * ce_um_b0
+        set ce_um_c6 to ce_um_a0 * ce_um_b6 + ce_um_a1 * ce_um_b5 + ce_um_a2 * ce_um_b4 + ce_um_a3 * ce_um_b3 + ce_um_a4 * ce_um_b2 + ce_um_a5 * ce_um_b1 + ce_um_a6 * ce_um_b0
+        set ce_um_c7 to ce_um_a0 * ce_um_b7 + ce_um_a1 * ce_um_b6 + ce_um_a2 * ce_um_b5 + ce_um_a3 * ce_um_b4 + ce_um_a4 * ce_um_b3 + ce_um_a5 * ce_um_b2 + ce_um_a6 * ce_um_b1 + ce_um_a7 * ce_um_b0
+        set ce_um_c8 to ce_um_a0 * ce_um_b8 + ce_um_a1 * ce_um_b7 + ce_um_a2 * ce_um_b6 + ce_um_a3 * ce_um_b5 + ce_um_a4 * ce_um_b4 + ce_um_a5 * ce_um_b3 + ce_um_a6 * ce_um_b2 + ce_um_a7 * ce_um_b1 + ce_um_a8 * ce_um_b0
+        set ce_um_c9 to ce_um_a0 * ce_um_b9 + ce_um_a1 * ce_um_b8 + ce_um_a2 * ce_um_b7 + ce_um_a3 * ce_um_b6 + ce_um_a4 * ce_um_b5 + ce_um_a5 * ce_um_b4 + ce_um_a6 * ce_um_b3 + ce_um_a7 * ce_um_b2 + ce_um_a8 * ce_um_b1 + ce_um_a9 * ce_um_b0
+        set ce_um_c10 to ce_um_a0 * ce_um_b10 + ce_um_a1 * ce_um_b9 + ce_um_a2 * ce_um_b8 + ce_um_a3 * ce_um_b7 + ce_um_a4 * ce_um_b6 + ce_um_a5 * ce_um_b5 + ce_um_a6 * ce_um_b4 + ce_um_a7 * ce_um_b3 + ce_um_a8 * ce_um_b2 + ce_um_a9 * ce_um_b1 + ce_um_a10 * ce_um_b0
+        set ce_um_c11 to ce_um_a1 * ce_um_b10 + ce_um_a2 * ce_um_b9 + ce_um_a3 * ce_um_b8 + ce_um_a4 * ce_um_b7 + ce_um_a5 * ce_um_b6 + ce_um_a6 * ce_um_b5 + ce_um_a7 * ce_um_b4 + ce_um_a8 * ce_um_b3 + ce_um_a9 * ce_um_b2 + ce_um_a10 * ce_um_b1
+        set ce_um_c12 to ce_um_a2 * ce_um_b10 + ce_um_a3 * ce_um_b9 + ce_um_a4 * ce_um_b8 + ce_um_a5 * ce_um_b7 + ce_um_a6 * ce_um_b6 + ce_um_a7 * ce_um_b5 + ce_um_a8 * ce_um_b4 + ce_um_a9 * ce_um_b3 + ce_um_a10 * ce_um_b2
+        set ce_um_c13 to ce_um_a3 * ce_um_b10 + ce_um_a4 * ce_um_b9 + ce_um_a5 * ce_um_b8 + ce_um_a6 * ce_um_b7 + ce_um_a7 * ce_um_b6 + ce_um_a8 * ce_um_b5 + ce_um_a9 * ce_um_b4 + ce_um_a10 * ce_um_b3
+        set ce_um_c14 to ce_um_a4 * ce_um_b10 + ce_um_a5 * ce_um_b9 + ce_um_a6 * ce_um_b8 + ce_um_a7 * ce_um_b7 + ce_um_a8 * ce_um_b6 + ce_um_a9 * ce_um_b5 + ce_um_a10 * ce_um_b4
+        set ce_um_c15 to ce_um_a5 * ce_um_b10 + ce_um_a6 * ce_um_b9 + ce_um_a7 * ce_um_b8 + ce_um_a8 * ce_um_b7 + ce_um_a9 * ce_um_b6 + ce_um_a10 * ce_um_b5
+        set ce_um_c16 to ce_um_a6 * ce_um_b10 + ce_um_a7 * ce_um_b9 + ce_um_a8 * ce_um_b8 + ce_um_a9 * ce_um_b7 + ce_um_a10 * ce_um_b6
+        set ce_um_c17 to ce_um_a7 * ce_um_b10 + ce_um_a8 * ce_um_b9 + ce_um_a9 * ce_um_b8 + ce_um_a10 * ce_um_b7
+        set ce_um_c18 to ce_um_a8 * ce_um_b10 + ce_um_a9 * ce_um_b9 + ce_um_a10 * ce_um_b8
+        set ce_um_c19 to ce_um_a9 * ce_um_b10 + ce_um_a10 * ce_um_b9
+        set ce_um_c20 to ce_um_a10 * ce_um_b10
+        set ce_um_carry to 0
+        set ce_um_v to ce_um_c0 + ce_um_carry
+        set ce_um_t0 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c1 + ce_um_carry
+        set ce_um_t1 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c2 + ce_um_carry
+        set ce_um_t2 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c3 + ce_um_carry
+        set ce_um_t3 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c4 + ce_um_carry
+        set ce_um_t4 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c5 + ce_um_carry
+        set ce_um_t5 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c6 + ce_um_carry
+        set ce_um_t6 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c7 + ce_um_carry
+        set ce_um_t7 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c8 + ce_um_carry
+        set ce_um_t8 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c9 + ce_um_carry
+        set ce_um_t9 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c10 + ce_um_carry
+        set ce_um_t10 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c11 + ce_um_carry
+        set ce_um_t11 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c12 + ce_um_carry
+        set ce_um_t12 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c13 + ce_um_carry
+        set ce_um_t13 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c14 + ce_um_carry
+        set ce_um_t14 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c15 + ce_um_carry
+        set ce_um_t15 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c16 + ce_um_carry
+        set ce_um_t16 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c17 + ce_um_carry
+        set ce_um_t17 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c18 + ce_um_carry
+        set ce_um_t18 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c19 + ce_um_carry
+        set ce_um_t19 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_c20 + ce_um_carry
+        set ce_um_t20 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_t21 to ce_um_carry % 16777216
+        set ce_um_carry to math.floor(ce_um_carry / 16777216)
+        set ce_um_t22 to ce_um_carry % 16777216
+        set ce_um_carry to math.floor(ce_um_carry / 16777216)
+        set ce_um_t23 to ce_um_carry % 16777216
+        set ce_um_carry to math.floor(ce_um_carry / 16777216)
+        set ce_um_carry to 0
+        set ce_um_v to ce_um_t11 * 9728 + ce_um_carry
+        set ce_um_s0 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t12 * 9728 + ce_um_carry
+        set ce_um_s1 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t13 * 9728 + ce_um_carry
+        set ce_um_s2 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t14 * 9728 + ce_um_carry
+        set ce_um_s3 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t15 * 9728 + ce_um_carry
+        set ce_um_s4 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t16 * 9728 + ce_um_carry
+        set ce_um_s5 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t17 * 9728 + ce_um_carry
+        set ce_um_s6 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t18 * 9728 + ce_um_carry
+        set ce_um_s7 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t19 * 9728 + ce_um_carry
+        set ce_um_s8 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t20 * 9728 + ce_um_carry
+        set ce_um_s9 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t21 * 9728 + ce_um_carry
+        set ce_um_s10 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t22 * 9728 + ce_um_carry
+        set ce_um_s11 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t23 * 9728 + ce_um_carry
+        set ce_um_s12 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_s13 to ce_um_carry % 16777216
+        set ce_um_carry to 0
+        set ce_um_v to ce_um_t0 + ce_um_s0 + ce_um_carry
+        set ce_um_r1_0 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t1 + ce_um_s1 + ce_um_carry
+        set ce_um_r1_1 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t2 + ce_um_s2 + ce_um_carry
+        set ce_um_r1_2 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t3 + ce_um_s3 + ce_um_carry
+        set ce_um_r1_3 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t4 + ce_um_s4 + ce_um_carry
+        set ce_um_r1_4 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t5 + ce_um_s5 + ce_um_carry
+        set ce_um_r1_5 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t6 + ce_um_s6 + ce_um_carry
+        set ce_um_r1_6 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t7 + ce_um_s7 + ce_um_carry
+        set ce_um_r1_7 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t8 + ce_um_s8 + ce_um_carry
+        set ce_um_r1_8 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t9 + ce_um_s9 + ce_um_carry
+        set ce_um_r1_9 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_t10 + ce_um_s10 + ce_um_carry
+        set ce_um_r1_10 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to 0 + ce_um_s11 + ce_um_carry
+        set ce_um_r1_11 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to 0 + ce_um_s12 + ce_um_carry
+        set ce_um_r1_12 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to 0 + ce_um_s13 + ce_um_carry
+        set ce_um_r1_13 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_carry to 0
+        set ce_um_v to ce_um_r1_11 * 9728 + ce_um_carry
+        set ce_um_u0 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_12 * 9728 + ce_um_carry
+        set ce_um_u1 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_13 * 9728 + ce_um_carry
+        set ce_um_u2 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_u3 to ce_um_carry % 16777216
+        set ce_um_u4 to 0
+        set ce_um_u5 to 0
+        set ce_um_u6 to 0
+        set ce_um_u7 to 0
+        set ce_um_u8 to 0
+        set ce_um_u9 to 0
+        set ce_um_u10 to 0
+        set ce_um_carry to 0
+        set ce_um_v to ce_um_r1_0 + ce_um_u0 + ce_um_carry
+        set ce_um_r2_0 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_1 + ce_um_u1 + ce_um_carry
+        set ce_um_r2_1 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_2 + ce_um_u2 + ce_um_carry
+        set ce_um_r2_2 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_3 + ce_um_u3 + ce_um_carry
+        set ce_um_r2_3 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_4 + ce_um_u4 + ce_um_carry
+        set ce_um_r2_4 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_5 + ce_um_u5 + ce_um_carry
+        set ce_um_r2_5 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_6 + ce_um_u6 + ce_um_carry
+        set ce_um_r2_6 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_7 + ce_um_u7 + ce_um_carry
+        set ce_um_r2_7 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_8 + ce_um_u8 + ce_um_carry
+        set ce_um_r2_8 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_9 + ce_um_u9 + ce_um_carry
+        set ce_um_r2_9 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r1_10 + ce_um_u10 + ce_um_carry
+        set ce_um_r2_10 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_scaled3 to ce_um_carry * 9728
+        set ce_um_s3low to ce_um_scaled3 % 16777216
+        set ce_um_carry to math.floor(ce_um_scaled3 / 16777216)
+        set ce_um_v to ce_um_r2_0 + ce_um_carry + ce_um_s3low
+        set ce_um_r3_0 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_1 + ce_um_carry
+        set ce_um_r3_1 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_2 + ce_um_carry
+        set ce_um_r3_2 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_3 + ce_um_carry
+        set ce_um_r3_3 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_4 + ce_um_carry
+        set ce_um_r3_4 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_5 + ce_um_carry
+        set ce_um_r3_5 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_6 + ce_um_carry
+        set ce_um_r3_6 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_7 + ce_um_carry
+        set ce_um_r3_7 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_8 + ce_um_carry
+        set ce_um_r3_8 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_9 + ce_um_carry
+        set ce_um_r3_9 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_v to ce_um_r2_10 + ce_um_carry
+        set ce_um_r3_10 to ce_um_v % 16777216
+        set ce_um_carry to math.floor(ce_um_v / 16777216)
+        set ce_um_q to math.floor((ce_um_r3_10 * 16777216 + ce_um_r3_9) / (32768 * 16777216))
+        set ce_um_product to _ce_limb_mul_small_fixed11_fast(_ce_p, ce_um_q)
+        set ce_um_reduced to _ce_limb_sub_fast([ce_um_r3_0, ce_um_r3_1, ce_um_r3_2, ce_um_r3_3, ce_um_r3_4, ce_um_r3_5, ce_um_r3_6, ce_um_r3_7, ce_um_r3_8, ce_um_r3_9, ce_um_r3_10], ce_um_product)
+        give back _ce_limb_cond_sub_fast(ce_um_reduced, _ce_p)
+    end
+
+    to _ce_f_mul_fast(left, right)
+        give back _ce_f_mul_u_fast(left, right)
+    end
+
+    to _ce_f_mul_raw(left, right)
+        _ce_require_limbs(left, "left field value")
+        _ce_require_limbs(right, "right field value")
+        give back _ce_f_mul_fast(left, right)
+    end
+
+    to _ce_limb_add_fixed_fast(left, right)
+        set ce_laff_out to []
+        set ce_laff_carry to 0
+        set ce_laff_i to 0
+        while ce_laff_i < 11
+            set ce_laff_v to left[ce_laff_i] + right[ce_laff_i] + ce_laff_carry
+            append("ce_laff_out", ce_laff_v % _ce_base)
+            set ce_laff_carry to math.floor(ce_laff_v / _ce_base)
+            set ce_laff_i to ce_laff_i + 1
+        end
+        give back ce_laff_out
+    end
+
+    to _ce_f_add_fast(left, right)
+        give back _ce_limb_cond_sub_fast(_ce_limb_add_fixed_fast(left, right), _ce_p)
+    end
+
+    to _ce_f_add_raw(left, right)
+        _ce_require_limbs(left, "left field value")
+        _ce_require_limbs(right, "right field value")
+        give back _ce_f_add_fast(left, right)
+    end
+
+    to _ce_limb_zero_mask_fast(value)
+        set ce_lzmf_mask to 1
+        set ce_lzmf_i to 0
+        while ce_lzmf_i < 11
+            set ce_lzmf_abs to math.abs(value[ce_lzmf_i])
+            set ce_lzmf_mask to ce_lzmf_mask * math.floor(1 / (ce_lzmf_abs + 1))
+            set ce_lzmf_i to ce_lzmf_i + 1
+        end
+        give back ce_lzmf_mask
+    end
+
+    to _ce_f_neg_fast(value)
+        // Branchless negation: for zero input, subtract zero then reduce p
+        // back to zero; for non-zero input, subtract from p as usual.
+        set ce_fnf_zero_mask to _ce_limb_zero_mask_fast(value)
+        set ce_fnf_sub to _ce_limb_sub_mask_fast(_ce_p, value, 1 - ce_fnf_zero_mask)
+        give back _ce_limb_cond_sub_fast(ce_fnf_sub, _ce_p)
+    end
+
+    to _ce_f_neg_raw(value)
+        _ce_require_limbs(value, "field value")
+        give back _ce_f_neg_fast(value)
+    end
+
+        to _ce_f_sq_u_fast(left)
+        set ce_us_a0 to left[0]
+        set ce_us_a1 to left[1]
+        set ce_us_a2 to left[2]
+        set ce_us_a3 to left[3]
+        set ce_us_a4 to left[4]
+        set ce_us_a5 to left[5]
+        set ce_us_a6 to left[6]
+        set ce_us_a7 to left[7]
+        set ce_us_a8 to left[8]
+        set ce_us_a9 to left[9]
+        set ce_us_a10 to left[10]
+        set ce_us_c0 to ce_us_a0 * ce_us_a0
+        set ce_us_c1 to 2 * ce_us_a0 * ce_us_a1
+        set ce_us_c2 to 2 * ce_us_a0 * ce_us_a2 + ce_us_a1 * ce_us_a1
+        set ce_us_c3 to 2 * ce_us_a0 * ce_us_a3 + 2 * ce_us_a1 * ce_us_a2
+        set ce_us_c4 to 2 * ce_us_a0 * ce_us_a4 + 2 * ce_us_a1 * ce_us_a3 + ce_us_a2 * ce_us_a2
+        set ce_us_c5 to 2 * ce_us_a0 * ce_us_a5 + 2 * ce_us_a1 * ce_us_a4 + 2 * ce_us_a2 * ce_us_a3
+        set ce_us_c6 to 2 * ce_us_a0 * ce_us_a6 + 2 * ce_us_a1 * ce_us_a5 + 2 * ce_us_a2 * ce_us_a4 + ce_us_a3 * ce_us_a3
+        set ce_us_c7 to 2 * ce_us_a0 * ce_us_a7 + 2 * ce_us_a1 * ce_us_a6 + 2 * ce_us_a2 * ce_us_a5 + 2 * ce_us_a3 * ce_us_a4
+        set ce_us_c8 to 2 * ce_us_a0 * ce_us_a8 + 2 * ce_us_a1 * ce_us_a7 + 2 * ce_us_a2 * ce_us_a6 + 2 * ce_us_a3 * ce_us_a5 + ce_us_a4 * ce_us_a4
+        set ce_us_c9 to 2 * ce_us_a0 * ce_us_a9 + 2 * ce_us_a1 * ce_us_a8 + 2 * ce_us_a2 * ce_us_a7 + 2 * ce_us_a3 * ce_us_a6 + 2 * ce_us_a4 * ce_us_a5
+        set ce_us_c10 to 2 * ce_us_a0 * ce_us_a10 + 2 * ce_us_a1 * ce_us_a9 + 2 * ce_us_a2 * ce_us_a8 + 2 * ce_us_a3 * ce_us_a7 + 2 * ce_us_a4 * ce_us_a6 + ce_us_a5 * ce_us_a5
+        set ce_us_c11 to 2 * ce_us_a1 * ce_us_a10 + 2 * ce_us_a2 * ce_us_a9 + 2 * ce_us_a3 * ce_us_a8 + 2 * ce_us_a4 * ce_us_a7 + 2 * ce_us_a5 * ce_us_a6
+        set ce_us_c12 to 2 * ce_us_a2 * ce_us_a10 + 2 * ce_us_a3 * ce_us_a9 + 2 * ce_us_a4 * ce_us_a8 + 2 * ce_us_a5 * ce_us_a7 + ce_us_a6 * ce_us_a6
+        set ce_us_c13 to 2 * ce_us_a3 * ce_us_a10 + 2 * ce_us_a4 * ce_us_a9 + 2 * ce_us_a5 * ce_us_a8 + 2 * ce_us_a6 * ce_us_a7
+        set ce_us_c14 to 2 * ce_us_a4 * ce_us_a10 + 2 * ce_us_a5 * ce_us_a9 + 2 * ce_us_a6 * ce_us_a8 + ce_us_a7 * ce_us_a7
+        set ce_us_c15 to 2 * ce_us_a5 * ce_us_a10 + 2 * ce_us_a6 * ce_us_a9 + 2 * ce_us_a7 * ce_us_a8
+        set ce_us_c16 to 2 * ce_us_a6 * ce_us_a10 + 2 * ce_us_a7 * ce_us_a9 + ce_us_a8 * ce_us_a8
+        set ce_us_c17 to 2 * ce_us_a7 * ce_us_a10 + 2 * ce_us_a8 * ce_us_a9
+        set ce_us_c18 to 2 * ce_us_a8 * ce_us_a10 + ce_us_a9 * ce_us_a9
+        set ce_us_c19 to 2 * ce_us_a9 * ce_us_a10
+        set ce_us_c20 to ce_us_a10 * ce_us_a10
+        set ce_us_carry to 0
+        set ce_us_v to ce_us_c0 + ce_us_carry
+        set ce_us_t0 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c1 + ce_us_carry
+        set ce_us_t1 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c2 + ce_us_carry
+        set ce_us_t2 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c3 + ce_us_carry
+        set ce_us_t3 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c4 + ce_us_carry
+        set ce_us_t4 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c5 + ce_us_carry
+        set ce_us_t5 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c6 + ce_us_carry
+        set ce_us_t6 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c7 + ce_us_carry
+        set ce_us_t7 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c8 + ce_us_carry
+        set ce_us_t8 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c9 + ce_us_carry
+        set ce_us_t9 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c10 + ce_us_carry
+        set ce_us_t10 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c11 + ce_us_carry
+        set ce_us_t11 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c12 + ce_us_carry
+        set ce_us_t12 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c13 + ce_us_carry
+        set ce_us_t13 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c14 + ce_us_carry
+        set ce_us_t14 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c15 + ce_us_carry
+        set ce_us_t15 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c16 + ce_us_carry
+        set ce_us_t16 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c17 + ce_us_carry
+        set ce_us_t17 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c18 + ce_us_carry
+        set ce_us_t18 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c19 + ce_us_carry
+        set ce_us_t19 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_c20 + ce_us_carry
+        set ce_us_t20 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_t21 to ce_us_carry % 16777216
+        set ce_us_carry to math.floor(ce_us_carry / 16777216)
+        set ce_us_t22 to ce_us_carry % 16777216
+        set ce_us_carry to math.floor(ce_us_carry / 16777216)
+        set ce_us_t23 to ce_us_carry % 16777216
+        set ce_us_carry to math.floor(ce_us_carry / 16777216)
+        set ce_us_carry to 0
+        set ce_us_v to ce_us_t11 * 9728 + ce_us_carry
+        set ce_us_s0 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t12 * 9728 + ce_us_carry
+        set ce_us_s1 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t13 * 9728 + ce_us_carry
+        set ce_us_s2 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t14 * 9728 + ce_us_carry
+        set ce_us_s3 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t15 * 9728 + ce_us_carry
+        set ce_us_s4 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t16 * 9728 + ce_us_carry
+        set ce_us_s5 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t17 * 9728 + ce_us_carry
+        set ce_us_s6 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t18 * 9728 + ce_us_carry
+        set ce_us_s7 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t19 * 9728 + ce_us_carry
+        set ce_us_s8 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t20 * 9728 + ce_us_carry
+        set ce_us_s9 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t21 * 9728 + ce_us_carry
+        set ce_us_s10 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t22 * 9728 + ce_us_carry
+        set ce_us_s11 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t23 * 9728 + ce_us_carry
+        set ce_us_s12 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_s13 to ce_us_carry % 16777216
+        set ce_us_carry to 0
+        set ce_us_v to ce_us_t0 + ce_us_s0 + ce_us_carry
+        set ce_us_r1_0 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t1 + ce_us_s1 + ce_us_carry
+        set ce_us_r1_1 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t2 + ce_us_s2 + ce_us_carry
+        set ce_us_r1_2 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t3 + ce_us_s3 + ce_us_carry
+        set ce_us_r1_3 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t4 + ce_us_s4 + ce_us_carry
+        set ce_us_r1_4 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t5 + ce_us_s5 + ce_us_carry
+        set ce_us_r1_5 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t6 + ce_us_s6 + ce_us_carry
+        set ce_us_r1_6 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t7 + ce_us_s7 + ce_us_carry
+        set ce_us_r1_7 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t8 + ce_us_s8 + ce_us_carry
+        set ce_us_r1_8 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t9 + ce_us_s9 + ce_us_carry
+        set ce_us_r1_9 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_t10 + ce_us_s10 + ce_us_carry
+        set ce_us_r1_10 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to 0 + ce_us_s11 + ce_us_carry
+        set ce_us_r1_11 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to 0 + ce_us_s12 + ce_us_carry
+        set ce_us_r1_12 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to 0 + ce_us_s13 + ce_us_carry
+        set ce_us_r1_13 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_carry to 0
+        set ce_us_v to ce_us_r1_11 * 9728 + ce_us_carry
+        set ce_us_u0 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_12 * 9728 + ce_us_carry
+        set ce_us_u1 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_13 * 9728 + ce_us_carry
+        set ce_us_u2 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_u3 to ce_us_carry % 16777216
+        set ce_us_u4 to 0
+        set ce_us_u5 to 0
+        set ce_us_u6 to 0
+        set ce_us_u7 to 0
+        set ce_us_u8 to 0
+        set ce_us_u9 to 0
+        set ce_us_u10 to 0
+        set ce_us_carry to 0
+        set ce_us_v to ce_us_r1_0 + ce_us_u0 + ce_us_carry
+        set ce_us_r2_0 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_1 + ce_us_u1 + ce_us_carry
+        set ce_us_r2_1 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_2 + ce_us_u2 + ce_us_carry
+        set ce_us_r2_2 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_3 + ce_us_u3 + ce_us_carry
+        set ce_us_r2_3 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_4 + ce_us_u4 + ce_us_carry
+        set ce_us_r2_4 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_5 + ce_us_u5 + ce_us_carry
+        set ce_us_r2_5 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_6 + ce_us_u6 + ce_us_carry
+        set ce_us_r2_6 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_7 + ce_us_u7 + ce_us_carry
+        set ce_us_r2_7 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_8 + ce_us_u8 + ce_us_carry
+        set ce_us_r2_8 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_9 + ce_us_u9 + ce_us_carry
+        set ce_us_r2_9 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r1_10 + ce_us_u10 + ce_us_carry
+        set ce_us_r2_10 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_scaled3 to ce_us_carry * 9728
+        set ce_us_s3low to ce_us_scaled3 % 16777216
+        set ce_us_carry to math.floor(ce_us_scaled3 / 16777216)
+        set ce_us_v to ce_us_r2_0 + ce_us_carry + ce_us_s3low
+        set ce_us_r3_0 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_1 + ce_us_carry
+        set ce_us_r3_1 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_2 + ce_us_carry
+        set ce_us_r3_2 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_3 + ce_us_carry
+        set ce_us_r3_3 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_4 + ce_us_carry
+        set ce_us_r3_4 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_5 + ce_us_carry
+        set ce_us_r3_5 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_6 + ce_us_carry
+        set ce_us_r3_6 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_7 + ce_us_carry
+        set ce_us_r3_7 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_8 + ce_us_carry
+        set ce_us_r3_8 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_9 + ce_us_carry
+        set ce_us_r3_9 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_v to ce_us_r2_10 + ce_us_carry
+        set ce_us_r3_10 to ce_us_v % 16777216
+        set ce_us_carry to math.floor(ce_us_v / 16777216)
+        set ce_us_q to math.floor((ce_us_r3_10 * 16777216 + ce_us_r3_9) / (32768 * 16777216))
+        set ce_us_product to _ce_limb_mul_small_fixed11_fast(_ce_p, ce_us_q)
+        set ce_us_reduced to _ce_limb_sub_fast([ce_us_r3_0, ce_us_r3_1, ce_us_r3_2, ce_us_r3_3, ce_us_r3_4, ce_us_r3_5, ce_us_r3_6, ce_us_r3_7, ce_us_r3_8, ce_us_r3_9, ce_us_r3_10], ce_us_product)
+        give back _ce_limb_cond_sub_fast(ce_us_reduced, _ce_p)
+    end
+
+    to _ce_f_sq_fast(value)
+        give back _ce_f_sq_u_fast(value)
+    end
+
+    to _ce_f_sq_raw(value)
+        _ce_require_limbs(value, "field value")
+        give back _ce_f_sq_fast(value)
+    end
+
     to _ce_point_equation_ok_raw(value)
+        _ce_require_raw_point(value, "point")
         set ce_peo_x2 to _ce_f_sq_raw(value[0])
         set ce_peo_y2 to _ce_f_sq_raw(value[1])
         set ce_peo_z2 to _ce_f_sq_raw(value[2])
@@ -304,6 +1083,20 @@ module crypto_ed25519
         set ce_peo_tz to _ce_f_mul_raw(value[3], value[2])
         set ce_peo_xy to _ce_f_mul_raw(value[0], value[1])
         give back _ce_lists_equal(ce_peo_tz, ce_peo_xy)
+    end
+
+    to _ce_limb_is_zero_raw(value)
+        if not _ce_limb_list_valid(value, 24) then
+            _ce_fail("limb value must be a list of at most 24 base-2^24 limbs")
+        end
+        set ce_lz_i to 0
+        while ce_lz_i < length(value)
+            if value[ce_lz_i] is not 0 then
+                give back no
+            end
+            set ce_lz_i to ce_lz_i + 1
+        end
+        give back yes
     end
 
     to _ce_require_canonical_point(value, label)
@@ -321,6 +1114,19 @@ module crypto_ed25519
         if not _ce_point_equation_ok_raw(value) then
             _ce_fail(label + " must be a valid point on the extended Edwards curve")
         end
+    end
+
+    to _ce_limb_bit_raw(value, index)
+        _ce_require_limbs(value, "limb value")
+        if not _ce_is_whole_in_range(index, 0, 4096) then
+            _ce_fail("bit index must be a whole number between 0 and 4096")
+        end
+        set ce_lb_limb to math.floor(index / 24)
+        if ce_lb_limb >= length(value) then
+            give back 0
+        end
+        set ce_lb_shift to index % 24
+        give back math.floor(value[ce_lb_limb] / _ce_pow2[ce_lb_shift]) % 2
     end
 
     to _ce_require_canonical_scalar(value, label)
@@ -413,19 +1219,26 @@ module crypto_ed25519
 
     to _ce_list_slice(items, start, count)
         // Bound allocation growth for direct calls to this internal helper.
+        if not is_list(items) then
+            _ce_fail("slice input must be a list")
+        end
+        if length(items) > _ce_max_helper_list then
+            _ce_fail("slice input must be at most " + to_text(_ce_max_helper_list) + " items")
+        end
         if not _ce_is_whole_in_range(start, 0, 1048576) then
             _ce_fail("slice start must be a whole number between 0 and 1048576")
         end
         if not _ce_is_whole_in_range(count, 0, 1048576) then
             _ce_fail("slice count must be a whole number between 0 and 1048576")
         end
+        if start + count > length(items) then
+            _ce_fail("slice range is out of bounds")
+        end
         set ce_ls_out to []
         set ce_ls_i to 0
         while ce_ls_i < count
             set ce_ls_pos to start + ce_ls_i
-            if ce_ls_pos >= 0 and ce_ls_pos < length(items) then
-                append("ce_ls_out", items[ce_ls_pos])
-            end
+            append("ce_ls_out", items[ce_ls_pos])
             set ce_ls_i to ce_ls_i + 1
         end
         give back ce_ls_out
@@ -441,8 +1254,8 @@ module crypto_ed25519
         // Bound direct calls so an internal helper cannot copy an unbounded
         // list. The limit matches message processing capacity because
         // _ce_list_replace is also used on multi-byte message lists.
-        if length(items) > _ce_max_concat_items then
-            _ce_fail("list value must be at most " + to_text(_ce_max_concat_items) + " items")
+        if length(items) > _ce_max_message_bytes then
+            _ce_fail("list value must be at most " + to_text(_ce_max_message_bytes) + " items")
         end
         set ce_lr_out to []
         set ce_lr_i to 0
@@ -477,6 +1290,9 @@ module crypto_ed25519
         if not is_list(items) then
             _ce_fail("list value must be a list")
         end
+        if length(items) > _ce_max_helper_list then
+            _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
+        end
         if not _ce_is_whole_in_range(count, 0, 1048576) then
             _ce_fail("take count must be a whole number between 0 and 1048576")
         end
@@ -487,35 +1303,6 @@ module crypto_ed25519
             set ce_lt_i to ce_lt_i + 1
         end
         give back ce_lt_out
-    end
-
-    to _ce_lists_equal(left, right)
-        if not is_list(left) then
-            _ce_fail("left list value must be a list")
-        end
-        if not is_list(right) then
-            _ce_fail("right list value must be a list")
-        end
-        if length(left) > _ce_max_helper_list or length(right) > _ce_max_helper_list then
-            _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
-        end
-        if length(left) is not length(right) then
-            give back no
-        end
-        set ce_le_diff to 0
-        set ce_le_i to 0
-        while ce_le_i < length(left)
-            if not _ce_is_finite_number(left[ce_le_i]) or not _ce_is_finite_number(right[ce_le_i]) then
-                _ce_fail("list equality inputs must contain finite numbers")
-            end
-            set ce_le_delta to left[ce_le_i] - right[ce_le_i]
-            set ce_le_diff to ce_le_diff + ce_le_delta * ce_le_delta
-            set ce_le_i to ce_le_i + 1
-        end
-        if ce_le_diff is 0 then
-            give back yes
-        end
-        give back no
     end
 
     to _ce_limbs_equal(left, right)
@@ -566,6 +1353,9 @@ module crypto_ed25519
     end
 
     to _ce_material_bytes(value, label, max_length)
+        if not _ce_is_whole_in_range(max_length, 0, _ce_max_concat_items) then
+            _ce_fail(label + " max length must be a whole number between 0 and " + to_text(_ce_max_concat_items))
+        end
         if is_list(value) then
             // Structural length bound first: oversized lists reject in O(1)
             // before any per-element scanning or allocation.
@@ -577,12 +1367,20 @@ module crypto_ed25519
             // then reject once if any mask bit is clear.
             set ce_mb_out to []
             set ce_mb_mask to 1
-            set ce_mb_i to 0
-            while ce_mb_i < length(value)
-                set ce_mb_b to value[ce_mb_i]
-                set ce_mb_mask to ce_mb_mask * _ce_byte_valid_mask(ce_mb_b)
-                append("ce_mb_out", ce_mb_b)
-                set ce_mb_i to ce_mb_i + 1
+            set ce_mb_start to 0
+            while ce_mb_start < length(value)
+                set ce_mb_end to ce_mb_start + 100000
+                if ce_mb_end > length(value) then
+                    set ce_mb_end to length(value)
+                end
+                set ce_mb_i to ce_mb_start
+                while ce_mb_i < ce_mb_end
+                    set ce_mb_b to value[ce_mb_i]
+                    set ce_mb_mask to ce_mb_mask * _ce_byte_valid_mask(ce_mb_b)
+                    append("ce_mb_out", ce_mb_b)
+                    set ce_mb_i to ce_mb_i + 1
+                end
+                set ce_mb_start to ce_mb_end
             end
             if ce_mb_mask is not 1 then
                 _ce_fail(label + " bytes must be whole numbers between 0 and 255")
@@ -593,7 +1391,11 @@ module crypto_ed25519
             if length(value) > max_length then
                 _ce_fail(label + " must be at most " + to_text(max_length) + " bytes")
             end
-            give back bytes.from_text(value)
+            set ce_mb_text_bytes to bytes.from_text(value)
+            if length(ce_mb_text_bytes) > max_length then
+                _ce_fail(label + " must be at most " + to_text(max_length) + " bytes")
+            end
+            give back ce_mb_text_bytes
         end
         _ce_fail(label + " must be text or a list of byte values")
         give back []
@@ -694,14 +1496,22 @@ module crypto_ed25519
                 _ce_fail("message must be at most " + to_text(_ce_max_message_bytes) + " bytes")
             end
             set ce_vms_out to []
-            set ce_vms_i to 0
-            while ce_vms_i < length(value)
-                set ce_vms_b to value[ce_vms_i]
-                if not _ce_is_byte(ce_vms_b) then
-                    _ce_fail("message byte at index " + to_text(ce_vms_i) + " must be a whole number between 0 and 255")
+            set ce_vms_start to 0
+            while ce_vms_start < length(value)
+                set ce_vms_end to ce_vms_start + 100000
+                if ce_vms_end > length(value) then
+                    set ce_vms_end to length(value)
                 end
-                append("ce_vms_out", ce_vms_b)
-                set ce_vms_i to ce_vms_i + 1
+                set ce_vms_i to ce_vms_start
+                while ce_vms_i < ce_vms_end
+                    set ce_vms_b to value[ce_vms_i]
+                    if not _ce_is_byte(ce_vms_b) then
+                        _ce_fail("message byte at index " + to_text(ce_vms_i) + " must be a whole number between 0 and 255")
+                    end
+                    append("ce_vms_out", ce_vms_b)
+                    set ce_vms_i to ce_vms_i + 1
+                end
+                set ce_vms_start to ce_vms_end
             end
             give back ce_vms_out
         end
@@ -719,6 +1529,269 @@ module crypto_ed25519
 
     to _ce_secret_field_bytes(record_value, expected, label)
         give back _ce_key_bytes(record_value, expected, label)
+    end
+
+    to _ce_sha512_hex_to_bytes(digest_text)
+        // Defensive fixed-iteration validation of the runtime hash API's
+        // hex-text output before decoding. Non-text, wrong length, or
+        // non-hex characters are rejected with the documented error shape.
+        if not is_text(digest_text) then
+            _ce_fail("hash.sha512 did not return a 128-digit hex digest")
+        end
+        if length(digest_text) is not 128 then
+            _ce_fail("hash.sha512 did not return a 128-digit hex digest")
+        end
+        if not _ce_is_hex_text(digest_text) then
+            _ce_fail("hash.sha512 did not return a 128-digit hex digest")
+        end
+        give back hex.decode(digest_text)
+    end
+
+    to _ce_sha512_bytes_raw(data)
+        // Internal trusted-input variant used for already validated message
+        // byte lists (up to the message/concat cap). It still bounds the
+        // structural input type and length in O(1) before calling the runtime
+        // hash, but avoids a Python-level per-byte scan on multi-megabyte
+        // message lists.
+        if is_list(data) then
+            if length(data) > _ce_max_concat_items then
+                _ce_fail("hash input must be at most " + to_text(_ce_max_concat_items) + " bytes")
+            end
+        else if is_text(data) then
+            if length(data) > _ce_max_concat_items then
+                _ce_fail("hash input must be at most " + to_text(_ce_max_concat_items) + " bytes")
+            end
+        else
+            _ce_fail("hash input must be text or a list of byte values")
+        end
+        // Explicitly import the hash dependency locally instead of relying on
+        // ambient name lookup, so a caller-scope variable named `hash` cannot
+        // shadow or hijack keygen/sign/verify. Decode exactly once here and
+        // keep the runtime hex-text dependency isolated to this helper.
+        import hash to ce_hash_lib
+        set ce_sh_out to ce_hash_lib.sha512(data)
+        give back _ce_sha512_hex_to_bytes(ce_sh_out)
+    end
+
+    to _ce_sha512_bytes(data)
+        // Directly reachable internal helper: enforce the same structural
+        // byte-list/text contract and size cap as the other byte helpers
+        // before handing anything to the runtime hash implementation.
+        set ce_sh_data to _ce_material_bytes(data, "hash input", _ce_max_concat_items)
+        give back _ce_sha512_bytes_raw(ce_sh_data)
+    end
+
+    to _ce_limb_bit_fast(value, index)
+        set ce_lbf_limb to math.floor(index / 24)
+        if ce_lbf_limb >= 11 then
+            give back 0
+        end
+        set ce_lbf_shift to index % 24
+        give back math.floor(value[ce_lbf_limb] / _ce_pow2[ce_lbf_shift]) % 2
+    end
+
+    to _ce_table_select_fast(index, entries)
+        // Fixed-iteration masked selection over all entries so the secret
+        // scalar window never drives an indexed lookup or branch.
+        set ce_tsff_masks to []
+        set ce_tsff_m to 0
+        while ce_tsff_m < length(entries)
+            append("ce_tsff_masks", math.floor(1 / (math.abs(index - ce_tsff_m) + 1)))
+            set ce_tsff_m to ce_tsff_m + 1
+        end
+        set ce_tsff_out to []
+        set ce_tsff_c to 0
+        while ce_tsff_c < 4
+            set ce_tsff_coords to []
+            set ce_tsff_i to 0
+            while ce_tsff_i < 11
+                set ce_tsff_v to 0
+                set ce_tsff_k to 0
+                while ce_tsff_k < length(entries)
+                    set ce_tsff_v to ce_tsff_v + entries[ce_tsff_k][ce_tsff_c][ce_tsff_i] * ce_tsff_masks[ce_tsff_k]
+                    set ce_tsff_k to ce_tsff_k + 1
+                end
+                append("ce_tsff_coords", ce_tsff_v)
+                set ce_tsff_i to ce_tsff_i + 1
+            end
+            append("ce_tsff_out", ce_tsff_coords)
+            set ce_tsff_c to ce_tsff_c + 1
+        end
+        give back ce_tsff_out
+    end
+
+    to _ce_point_identity_fast()
+        set ce_pif_zero to _ce_zeroes(11)
+        set ce_pif_one to _ce_list_copy(_ce_one)
+        give back [_ce_list_copy(ce_pif_zero), _ce_list_copy(ce_pif_one), _ce_list_copy(ce_pif_one), _ce_list_copy(ce_pif_zero)]
+    end
+
+    to _ce_f_sub_fast(left, right)
+        set ce_fsf_sum to _ce_limb_add_fixed_fast(left, _ce_p)
+        give back _ce_limb_cond_sub_fast(_ce_limb_sub_fast(ce_fsf_sum, right), _ce_p)
+    end
+
+    to _ce_point_add_fast(left, right)
+        set ce_paf_x1 to left[0]
+        set ce_paf_y1 to left[1]
+        set ce_paf_z1 to left[2]
+        set ce_paf_t1 to left[3]
+        set ce_paf_x2 to right[0]
+        set ce_paf_y2 to right[1]
+        set ce_paf_z2 to right[2]
+        set ce_paf_t2 to right[3]
+        set ce_paf_a to _ce_f_mul_fast(_ce_f_sub_fast(ce_paf_y1, ce_paf_x1), _ce_f_sub_fast(ce_paf_y2, ce_paf_x2))
+        set ce_paf_b to _ce_f_mul_fast(_ce_f_add_fast(ce_paf_y1, ce_paf_x1), _ce_f_add_fast(ce_paf_y2, ce_paf_x2))
+        set ce_paf_c to _ce_f_mul_fast(_ce_f_mul_fast(ce_paf_t1, ce_paf_t2), _ce_d2)
+        set ce_paf_d to _ce_f_mul_fast(_ce_f_add_fast(ce_paf_z1, ce_paf_z1), ce_paf_z2)
+        set ce_paf_e to _ce_f_sub_fast(ce_paf_b, ce_paf_a)
+        set ce_paf_f to _ce_f_sub_fast(ce_paf_d, ce_paf_c)
+        set ce_paf_g to _ce_f_add_fast(ce_paf_d, ce_paf_c)
+        set ce_paf_h to _ce_f_add_fast(ce_paf_b, ce_paf_a)
+        give back [_ce_f_mul_fast(ce_paf_e, ce_paf_f), _ce_f_mul_fast(ce_paf_g, ce_paf_h), _ce_f_mul_fast(ce_paf_f, ce_paf_g), _ce_f_mul_fast(ce_paf_e, ce_paf_h)]
+    end
+
+    to _ce_scalarmult_base_raw(scalar)
+        _ce_require_limbs(scalar, "scalar")
+        set ce_smb_result to _ce_point_identity_fast()
+        set ce_smb_w to 0
+        while ce_smb_w < 128
+            set ce_smb_bit0 to _ce_limb_bit_fast(scalar, ce_smb_w * 2)
+            set ce_smb_bit1 to _ce_limb_bit_fast(scalar, ce_smb_w * 2 + 1)
+            set ce_smb_index to ce_smb_bit0 + ce_smb_bit1 * 2
+            set ce_smb_entry to _ce_table_select_fast(ce_smb_index, _ce_base_pairs[ce_smb_w])
+            set ce_smb_result to _ce_point_add_fast(ce_smb_result, ce_smb_entry)
+            set ce_smb_w to ce_smb_w + 1
+        end
+        give back ce_smb_result
+    end
+
+    to _ce_f_sq_n_fast(value, count)
+        _ce_require_limbs(value, "field value")
+        if length(value) is not _ce_limbs then
+            _ce_fail("field value must be a list of exactly 11 base-2^24 limbs")
+        end
+        if not _ce_is_whole_in_range(count, 0, 1024) then
+            _ce_fail("square count must be a whole number between 0 and 1024")
+        end
+        if count is 0 then
+            give back _ce_list_copy(value)
+        end
+        set ce_fsnf_result to _ce_list_copy(value)
+        set ce_fsnf_i to 0
+        while ce_fsnf_i < count
+            set ce_fsnf_result to _ce_f_sq_fast(ce_fsnf_result)
+            set ce_fsnf_i to ce_fsnf_i + 1
+        end
+        give back ce_fsnf_result
+    end
+
+    to _ce_f_pow_250m1_fast(value)
+        set ce_fp2f_t0 to _ce_f_sq_fast(value)
+        set ce_fp2f_t1 to _ce_f_sq_fast(ce_fp2f_t0)
+        set ce_fp2f_t1 to _ce_f_sq_fast(ce_fp2f_t1)
+        set ce_fp2f_t1 to _ce_f_mul_fast(value, ce_fp2f_t1)
+        set ce_fp2f_t0 to _ce_f_mul_fast(ce_fp2f_t0, ce_fp2f_t1)
+        set ce_fp2f_t2 to _ce_f_sq_fast(ce_fp2f_t0)
+        set ce_fp2f_t1 to _ce_f_mul_fast(ce_fp2f_t1, ce_fp2f_t2)
+        set ce_fp2f_t2 to _ce_f_sq_n_fast(ce_fp2f_t1, 5)
+        set ce_fp2f_t1 to _ce_f_mul_fast(ce_fp2f_t2, ce_fp2f_t1)
+        set ce_fp2f_t2 to _ce_f_sq_n_fast(ce_fp2f_t1, 10)
+        set ce_fp2f_t2 to _ce_f_mul_fast(ce_fp2f_t2, ce_fp2f_t1)
+        set ce_fp2f_t3 to _ce_f_sq_n_fast(ce_fp2f_t2, 20)
+        set ce_fp2f_t2 to _ce_f_mul_fast(ce_fp2f_t3, ce_fp2f_t2)
+        set ce_fp2f_t2 to _ce_f_sq_n_fast(ce_fp2f_t2, 10)
+        set ce_fp2f_t1 to _ce_f_mul_fast(ce_fp2f_t2, ce_fp2f_t1)
+        set ce_fp2f_t2 to _ce_f_sq_n_fast(ce_fp2f_t1, 50)
+        set ce_fp2f_t2 to _ce_f_mul_fast(ce_fp2f_t2, ce_fp2f_t1)
+        set ce_fp2f_t3 to _ce_f_sq_n_fast(ce_fp2f_t2, 100)
+        set ce_fp2f_t2 to _ce_f_mul_fast(ce_fp2f_t3, ce_fp2f_t2)
+        set ce_fp2f_t2 to _ce_f_sq_n_fast(ce_fp2f_t2, 50)
+        give back _ce_f_mul_fast(ce_fp2f_t2, ce_fp2f_t1)
+    end
+
+    to _ce_f_inv_fast(value)
+        set ce_fif_t1 to _ce_f_pow_250m1_fast(value)
+        set ce_fif_z2 to _ce_f_sq_fast(value)
+        set ce_fif_z4 to _ce_f_sq_fast(ce_fif_z2)
+        set ce_fif_z8 to _ce_f_sq_fast(ce_fif_z4)
+        set ce_fif_z9 to _ce_f_mul_fast(ce_fif_z8, value)
+        set ce_fif_z11 to _ce_f_mul_fast(ce_fif_z9, ce_fif_z2)
+        give back _ce_f_mul_fast(_ce_f_sq_n_fast(ce_fif_t1, 5), ce_fif_z11)
+    end
+
+    to _ce_field_to_bytes_raw(value)
+        _ce_require_limbs(value, "field value")
+        set ce_fb_out to []
+        set ce_fb_i to 0
+        while ce_fb_i < 11
+            set ce_fb_v to value[ce_fb_i]
+            append("ce_fb_out", ce_fb_v % 256)
+            append("ce_fb_out", math.floor(ce_fb_v / 256) % 256)
+            append("ce_fb_out", math.floor(ce_fb_v / 65536) % 256)
+            set ce_fb_i to ce_fb_i + 1
+        end
+        give back _ce_list_take(ce_fb_out, 32)
+    end
+
+    to _ce_point_encode_raw(value)
+        _ce_require_canonical_point(value, "point")
+        set ce_pe_zi to _ce_f_inv_fast(value[2])
+        set ce_pe_x to _ce_f_mul_fast(value[0], ce_pe_zi)
+        set ce_pe_y to _ce_f_mul_fast(value[1], ce_pe_zi)
+        set ce_pe_out to _ce_field_to_bytes_raw(ce_pe_y)
+        set ce_pe_parity to ce_pe_x[0] % 2
+        set ce_pe_out to _ce_list_replace(ce_pe_out, 31, ce_pe_out[31] + 128 * ce_pe_parity)
+        give back ce_pe_out
+    end
+
+    to _ce_bytes_to_limbs_raw(data)
+        if not _ce_byte_list_valid(data, 33) then
+            _ce_fail("byte value must be a list of at most 33 whole numbers between 0 and 255")
+        end
+        set ce_btl_out to _ce_zeroes(11)
+        set ce_btl_i to 0
+        while ce_btl_i < length(data) and ce_btl_i < 33
+            set ce_btl_limb to math.floor(ce_btl_i / 3)
+            set ce_btl_pos to ce_btl_i % 3
+            if ce_btl_limb < 11 then
+                set ce_btl_added to data[ce_btl_i] * _ce_pow256[ce_btl_pos]
+                set ce_btl_out to _ce_list_replace(ce_btl_out, ce_btl_limb, ce_btl_out[ce_btl_limb] + ce_btl_added)
+            end
+            set ce_btl_i to ce_btl_i + 1
+        end
+        give back ce_btl_out
+    end
+
+    to _ce_clamp_bytes_raw(hash_bytes)
+        if not is_list(hash_bytes) then
+            _ce_fail("clamp input must be a list of 32 to 64 bytes")
+        end
+        if length(hash_bytes) < 32 or length(hash_bytes) > 64 then
+            _ce_fail("clamp input must be a list of 32 to 64 bytes")
+        end
+        if not _ce_byte_list_valid(hash_bytes, 64) then
+            _ce_fail("clamp input must contain whole byte values between 0 and 255")
+        end
+        set ce_cb_out to []
+        set ce_cb_i to 0
+        while ce_cb_i < 32
+            set ce_cb_v to hash_bytes[ce_cb_i]
+            set ce_cb_first to math.floor(1 / (ce_cb_i + 1))
+            set ce_cb_last to math.floor(1 / (math.abs(ce_cb_i - 31) + 1))
+            set ce_cb_v to ce_cb_v - ce_cb_first * (ce_cb_v % 8)
+            set ce_cb_v to ce_cb_v + ce_cb_last * ((ce_cb_v % 64) + 64 - ce_cb_v)
+            append("ce_cb_out", ce_cb_v)
+            set ce_cb_i to ce_cb_i + 1
+        end
+        give back ce_cb_out
+    end
+
+    to _ce_derive_public(seed_bytes)
+        set ce_dp_hash to _ce_sha512_bytes(seed_bytes)
+        set ce_dp_scalar_bytes to _ce_clamp_bytes_raw(ce_dp_hash)
+        set ce_dp_scalar to _ce_bytes_to_limbs_raw(ce_dp_scalar_bytes)
+        give back _ce_point_encode_raw(_ce_scalarmult_base_raw(ce_dp_scalar))
     end
 
     to _ce_validate_secret_record(secret)
@@ -841,51 +1914,13 @@ module crypto_ed25519
         give back {seed: [], public: nothing}
     end
 
-    to _ce_sha512_hex_to_bytes(digest_text)
-        // Defensive fixed-iteration validation of the runtime hash API's
-        // hex-text output before decoding. Non-text, wrong length, or
-        // non-hex characters are rejected with the documented error shape.
-        if not is_text(digest_text) then
-            _ce_fail("hash.sha512 did not return a 128-digit hex digest")
-        end
-        if length(digest_text) is not 128 then
-            _ce_fail("hash.sha512 did not return a 128-digit hex digest")
-        end
-        if not _ce_is_hex_text(digest_text) then
-            _ce_fail("hash.sha512 did not return a 128-digit hex digest")
-        end
-        give back hex.decode(digest_text)
-    end
-
-    to _ce_sha512_bytes(data)
-        // Explicitly import the hash dependency locally instead of relying on
-        // ambient name lookup, so a caller-scope variable named `hash` cannot
-        // shadow or hijack keygen/sign/verify. Decode exactly once here and
-        // keep the runtime hex-text dependency isolated to this helper.
-        import hash to ce_hash_lib
-        set ce_sh_out to ce_hash_lib.sha512(data)
-        give back _ce_sha512_hex_to_bytes(ce_sh_out)
-    end
-
-    to _ce_limb_cmp_raw(left, right)
-        // Directly reachable internal helper: validate both inputs rather than
-        // indexing assuming caller-validated 11-limb values.
-        _ce_require_limbs(left, "left limb value")
-        _ce_require_limbs(right, "right limb value")
-        set ce_lc_i to 10
-        while ce_lc_i >= 0
-            if left[ce_lc_i] > right[ce_lc_i] then
-                give back 1
-            end
-            if left[ce_lc_i] < right[ce_lc_i] then
-                give back -1
-            end
-            set ce_lc_i to ce_lc_i - 1
-        end
-        give back 0
-    end
-
     to _ce_limb_long_cmp_raw(left, right)
+        if not _ce_limb_list_valid(left, 12) then
+            _ce_fail("left long limb value must be a list of at most 12 base-2^24 limbs")
+        end
+        if not _ce_limb_list_valid(right, 12) then
+            _ce_fail("right long limb value must be a list of at most 12 base-2^24 limbs")
+        end
         // Compare variable-length base-2^24 limb lists (at most 12 limbs for
         // long subtraction) after zero-padding the shorter operand.
         set ce_llc_n to length(left)
@@ -913,18 +1948,9 @@ module crypto_ed25519
         give back 0
     end
 
-    to _ce_limb_is_zero_raw(value)
-        set ce_lz_i to 0
-        while ce_lz_i < length(value)
-            if value[ce_lz_i] is not 0 then
-                give back no
-            end
-            set ce_lz_i to ce_lz_i + 1
-        end
-        give back yes
-    end
-
     to _ce_limb_add_fixed_raw(left, right)
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
         set ce_laf_out to []
         set ce_laf_carry to 0
         set ce_laf_i to 0
@@ -938,6 +1964,10 @@ module crypto_ed25519
     end
 
     to _ce_limb_add_bit_fixed_raw(value, bit)
+        _ce_require_limbs(value, "limb value")
+        if not _ce_is_whole_in_range(bit, 0, 1) then
+            _ce_fail("bit must be a whole number between 0 and 1")
+        end
         set ce_labf_out to []
         set ce_labf_carry to bit
         set ce_labf_i to 0
@@ -951,6 +1981,7 @@ module crypto_ed25519
     end
 
     to _ce_limb_zero_mask_raw(value)
+        _ce_require_limbs(value, "limb value")
         set ce_lzm_mask to 1
         set ce_lzm_i to 0
         while ce_lzm_i < 11
@@ -962,6 +1993,8 @@ module crypto_ed25519
     end
 
     to _ce_limb_ge_raw(left, right)
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
         // Fixed-iteration, branchless limb-wise comparison. Returns 1 when
         // left >= right and 0 otherwise, without early returns or value branches.
         set ce_lge_ge to 1
@@ -981,6 +2014,11 @@ module crypto_ed25519
     end
 
     to _ce_limb_sub_mask_raw(left, right, mask)
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
+        if not _ce_is_whole_in_range(mask, 0, 1) then
+            _ce_fail("mask must be a whole number between 0 and 1")
+        end
         set ce_lsm_out to []
         set ce_lsm_borrow to 0
         set ce_lsm_i to 0
@@ -996,11 +2034,15 @@ module crypto_ed25519
     end
 
     to _ce_limb_cond_sub_raw(value, modulus)
+        _ce_require_limbs(value, "limb value")
+        _ce_require_limbs(modulus, "modulus limb value")
         set ce_lcs_mask to _ce_limb_ge_raw(value, modulus)
         give back _ce_limb_sub_mask_raw(value, modulus, ce_lcs_mask)
     end
 
     to _ce_limb_add_raw(left, right)
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
         set ce_la_out to []
         set ce_la_carry to 0
         set ce_la_i to 0
@@ -1018,6 +2060,12 @@ module crypto_ed25519
     end
 
     to _ce_limb_add_small_raw(value, amount)
+        if not _ce_limb_list_valid(value, 11) then
+            _ce_fail("limb value must be a list of at most 11 base-2^24 limbs")
+        end
+        if not _ce_is_whole_in_range(amount, 0, _ce_base - 1) then
+            _ce_fail("limb add amount must be a whole number between 0 and 16777215")
+        end
         set ce_las_out to _ce_list_copy(value)
         set ce_las_carry to amount
         set ce_las_i to 0
@@ -1035,6 +2083,8 @@ module crypto_ed25519
     end
 
     to _ce_limb_sub_raw(left, right)
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
         set ce_ls_out to []
         set ce_ls_borrow to 0
         set ce_ls_i to 0
@@ -1050,6 +2100,12 @@ module crypto_ed25519
     end
 
     to _ce_limb_sub_long_raw(left, right)
+        if not _ce_limb_list_valid(left, 12) then
+            _ce_fail("left long limb value must be a list of at most 12 base-2^24 limbs")
+        end
+        if not _ce_limb_list_valid(right, 12) then
+            _ce_fail("right long limb value must be a list of at most 12 base-2^24 limbs")
+        end
         set ce_lsl_out to []
         set ce_lsl_borrow to 0
         set ce_lsl_i to 0
@@ -1091,6 +2147,10 @@ module crypto_ed25519
     end
 
     to _ce_limb_mul_small_raw(value, factor)
+        _ce_require_limbs(value, "limb value")
+        if not _ce_is_whole_in_range(factor, 0, _ce_base - 1) then
+            _ce_fail("limb factor must be a whole number between 0 and 16777215")
+        end
         set ce_lms_out to []
         set ce_lms_carry to 0
         set ce_lms_i to 0
@@ -1108,8 +2168,10 @@ module crypto_ed25519
     end
 
     to _ce_limb_mul_full_raw(left, right)
-        set ce_lmf_n to length(left)
-        set ce_lmf_m to length(right)
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
+        set ce_lmf_n to 11
+        set ce_lmf_m to 11
         set ce_lmf_raw to []
         set ce_lmf_k to 0
         while ce_lmf_k < ce_lmf_n + ce_lmf_m - 1
@@ -1147,6 +2209,10 @@ module crypto_ed25519
     end
 
     to _ce_limb_mul_small_fixed11_raw(value, factor)
+        _ce_require_limbs(value, "limb value")
+        if not _ce_is_whole_in_range(factor, 0, _ce_base - 1) then
+            _ce_fail("limb factor must be a whole number between 0 and 16777215")
+        end
         // Fixed-shape 11-limb small multiplication with no carry branch or
         // value-dependent loop count. Used for canonical reduction where the
         // quotient is bounded by 511 so no 12th limb can ever be produced.
@@ -1163,6 +2229,8 @@ module crypto_ed25519
     end
 
     to _ce_limb_mul_full_fixed24_raw(left, right)
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
         // Fixed-shape 11x11 product normalized into exactly 24 limbs. Loop
         // bounds depend only on public convolution indices, never on values.
         set ce_lmff_raw to []
@@ -1202,78 +2270,85 @@ module crypto_ed25519
         give back ce_lmff_out
     end
 
+    to _ce_f_fold_fixed_fast(high_part)
+        set ce_ffff_scaled to []
+        set ce_ffff_carry to 0
+        set ce_ffff_i to 0
+        while ce_ffff_i < 13
+            set ce_ffff_v to high_part[11 + ce_ffff_i] * 9728 + ce_ffff_carry
+            append("ce_ffff_scaled", ce_ffff_v % _ce_base)
+            set ce_ffff_carry to math.floor(ce_ffff_v / _ce_base)
+            set ce_ffff_i to ce_ffff_i + 1
+        end
+        append("ce_ffff_scaled", ce_ffff_carry % _ce_base)
+        set ce_ffff_r1 to []
+        set ce_ffff_carry to 0
+        set ce_ffff_i to 0
+        while ce_ffff_i < 14
+            set ce_ffff_lv to 0
+            if ce_ffff_i < 11 then
+                set ce_ffff_lv to high_part[ce_ffff_i]
+            end
+            set ce_ffff_v to ce_ffff_lv + ce_ffff_scaled[ce_ffff_i] + ce_ffff_carry
+            append("ce_ffff_r1", ce_ffff_v % _ce_base)
+            set ce_ffff_carry to math.floor(ce_ffff_v / _ce_base)
+            set ce_ffff_i to ce_ffff_i + 1
+        end
+        set ce_ffff_scaled2 to []
+        set ce_ffff_carry to 0
+        set ce_ffff_i to 0
+        while ce_ffff_i < 3
+            set ce_ffff_v to ce_ffff_r1[11 + ce_ffff_i] * 9728 + ce_ffff_carry
+            append("ce_ffff_scaled2", ce_ffff_v % _ce_base)
+            set ce_ffff_carry to math.floor(ce_ffff_v / _ce_base)
+            set ce_ffff_i to ce_ffff_i + 1
+        end
+        append("ce_ffff_scaled2", ce_ffff_carry % _ce_base)
+        set ce_ffff_i to 0
+        while ce_ffff_i < 7
+            append("ce_ffff_scaled2", 0)
+            set ce_ffff_i to ce_ffff_i + 1
+        end
+        set ce_ffff_r2 to []
+        set ce_ffff_carry to 0
+        set ce_ffff_i to 0
+        while ce_ffff_i < 11
+            set ce_ffff_v to ce_ffff_r1[ce_ffff_i] + ce_ffff_scaled2[ce_ffff_i] + ce_ffff_carry
+            append("ce_ffff_r2", ce_ffff_v % _ce_base)
+            set ce_ffff_carry to math.floor(ce_ffff_v / _ce_base)
+            set ce_ffff_i to ce_ffff_i + 1
+        end
+        set ce_ffff_scaled3 to ce_ffff_carry * 9728
+        set ce_ffff_s3low to ce_ffff_scaled3 % _ce_base
+        set ce_ffff_carry to math.floor(ce_ffff_scaled3 / _ce_base)
+        set ce_ffff_r3 to []
+        set ce_ffff_i to 0
+        while ce_ffff_i < 11
+            set ce_ffff_v to ce_ffff_r2[ce_ffff_i] + ce_ffff_carry
+            if ce_ffff_i is 0 then
+                set ce_ffff_v to ce_ffff_v + ce_ffff_s3low
+            end
+            append("ce_ffff_r3", ce_ffff_v % _ce_base)
+            set ce_ffff_carry to math.floor(ce_ffff_v / _ce_base)
+            set ce_ffff_i to ce_ffff_i + 1
+        end
+        give back ce_ffff_r3
+    end
+
     to _ce_f_fold_fixed_raw(high_part)
-        // Specialized fixed-shape fold of a 24-limb 11x11 product:
-        //   pass 1 folds limbs 11..23 -> 14 limbs,
-        //   pass 2 folds the 3 residual high limbs -> <= 12 limbs,
-        //   pass 3 folds the single possible carry limb -> 11 limbs < base^11.
-        // Every loop count is fixed; no branch depends on secret limbs.
-        set ce_fff_scaled to []
-        set ce_fff_carry to 0
-        set ce_fff_i to 0
-        while ce_fff_i < 13
-            set ce_fff_v to high_part[11 + ce_fff_i] * 9728 + ce_fff_carry
-            append("ce_fff_scaled", ce_fff_v % _ce_base)
-            set ce_fff_carry to math.floor(ce_fff_v / _ce_base)
-            set ce_fff_i to ce_fff_i + 1
+        if not _ce_limb_list_valid(high_part, 24) then
+            _ce_fail("fold input must be a list of 24 base-2^24 limbs")
         end
-        append("ce_fff_scaled", ce_fff_carry % _ce_base)
-        set ce_fff_r1 to []
-        set ce_fff_carry to 0
-        set ce_fff_i to 0
-        while ce_fff_i < 14
-            set ce_fff_lv to 0
-            if ce_fff_i < 11 then
-                set ce_fff_lv to high_part[ce_fff_i]
-            end
-            set ce_fff_v to ce_fff_lv + ce_fff_scaled[ce_fff_i] + ce_fff_carry
-            append("ce_fff_r1", ce_fff_v % _ce_base)
-            set ce_fff_carry to math.floor(ce_fff_v / _ce_base)
-            set ce_fff_i to ce_fff_i + 1
+        if length(high_part) is not 24 then
+            _ce_fail("fold input must be a list of 24 base-2^24 limbs")
         end
-        set ce_fff_scaled2 to []
-        set ce_fff_carry to 0
-        set ce_fff_i to 0
-        while ce_fff_i < 3
-            set ce_fff_v to ce_fff_r1[11 + ce_fff_i] * 9728 + ce_fff_carry
-            append("ce_fff_scaled2", ce_fff_v % _ce_base)
-            set ce_fff_carry to math.floor(ce_fff_v / _ce_base)
-            set ce_fff_i to ce_fff_i + 1
-        end
-        append("ce_fff_scaled2", ce_fff_carry % _ce_base)
-        set ce_fff_i to 0
-        while ce_fff_i < 7
-            append("ce_fff_scaled2", 0)
-            set ce_fff_i to ce_fff_i + 1
-        end
-        set ce_fff_r2 to []
-        set ce_fff_carry to 0
-        set ce_fff_i to 0
-        while ce_fff_i < 11
-            set ce_fff_v to ce_fff_r1[ce_fff_i] + ce_fff_scaled2[ce_fff_i] + ce_fff_carry
-            append("ce_fff_r2", ce_fff_v % _ce_base)
-            set ce_fff_carry to math.floor(ce_fff_v / _ce_base)
-            set ce_fff_i to ce_fff_i + 1
-        end
-        // The carry out of limb 10 is the only possible limb >= 11.
-        set ce_fff_scaled3 to ce_fff_carry * 9728
-        set ce_fff_s3low to ce_fff_scaled3 % _ce_base
-        set ce_fff_carry to math.floor(ce_fff_scaled3 / _ce_base)
-        set ce_fff_r3 to []
-        set ce_fff_i to 0
-        while ce_fff_i < 11
-            set ce_fff_v to ce_fff_r2[ce_fff_i] + ce_fff_carry
-            if ce_fff_i is 0 then
-                set ce_fff_v to ce_fff_v + ce_fff_s3low
-            end
-            append("ce_fff_r3", ce_fff_v % _ce_base)
-            set ce_fff_carry to math.floor(ce_fff_v / _ce_base)
-            set ce_fff_i to ce_fff_i + 1
-        end
-        give back ce_fff_r3
+        give back _ce_f_fold_fixed_fast(high_part)
     end
 
     to _ce_f_fold_raw(high_part)
+        if not _ce_limb_list_valid(high_part, 24) then
+            _ce_fail("fold input must be a list of at most 24 base-2^24 limbs")
+        end
         // Copy the input so a caller's list is never returned or mutated as
         // the fold result, even when it already has at most 11 limbs.
         set ce_ff_cur to _ce_list_copy(high_part)
@@ -1330,59 +2405,48 @@ module crypto_ed25519
         give back ce_ff_cur
     end
 
-    to _ce_f_canonical_raw(value)
-        // Branchless fixed-shape reduction of a value already below base^11.
-        // The quotient estimate is exact/non-overestimating and bounded by
-        // 511, so q*p <= value; after subtracting q*p the remainder is < 2p,
-        // and two fixed conditional subtractions finish reduction with no
-        // secret-dependent branch or loop count.
-        set ce_fc_out to []
-        set ce_fc_i to 0
-        while ce_fc_i < 11
-            if ce_fc_i < length(value) then
-                append("ce_fc_out", value[ce_fc_i])
+    to _ce_f_canonical_fast(value)
+        set ce_fcf_out to []
+        set ce_fcf_i to 0
+        while ce_fcf_i < 11
+            if ce_fcf_i < length(value) then
+                append("ce_fcf_out", value[ce_fcf_i])
             else
-                append("ce_fc_out", 0)
+                append("ce_fcf_out", 0)
             end
-            set ce_fc_i to ce_fc_i + 1
+            set ce_fcf_i to ce_fcf_i + 1
         end
-        set ce_fc_q to math.floor((ce_fc_out[10] * _ce_base + ce_fc_out[9]) / (32768 * _ce_base))
-        set ce_fc_out to _ce_limb_sub_raw(ce_fc_out, _ce_limb_mul_small_fixed11_raw(_ce_p, ce_fc_q))
-        // Remainder is strictly less than 2p, so one fixed conditional
-        // subtraction (plus the non-overestimating q step above) finishes
-        // canonical reduction branchlessly.
-        set ce_fc_out to _ce_limb_cond_sub_raw(ce_fc_out, _ce_p)
-        give back ce_fc_out
+        set ce_fcf_q to math.floor((ce_fcf_out[10] * _ce_base + ce_fcf_out[9]) / (32768 * _ce_base))
+        set ce_fcf_out to _ce_limb_sub_fast(ce_fcf_out, _ce_limb_mul_small_fixed11_fast(_ce_p, ce_fcf_q))
+        give back _ce_limb_cond_sub_fast(ce_fcf_out, _ce_p)
     end
 
-    to _ce_f_mul_raw(left, right)
-        set ce_fm_t to _ce_limb_mul_full_fixed24_raw(_ce_list_take(left, 11), _ce_list_take(right, 11))
-        give back _ce_f_canonical_raw(_ce_f_fold_fixed_raw(ce_fm_t))
-    end
-
-    to _ce_f_add_raw(left, right)
-        set ce_fa_out to _ce_limb_add_fixed_raw(left, right)
-        give back _ce_limb_cond_sub_raw(ce_fa_out, _ce_p)
+    to _ce_f_canonical_raw(value)
+        _ce_require_limbs(value, "field value")
+        if length(value) is not _ce_limbs then
+            _ce_fail("field value must be a list of exactly 11 base-2^24 limbs")
+        end
+        give back _ce_f_canonical_fast(value)
     end
 
     to _ce_f_sub_raw(left, right)
-        set ce_fs_sum to _ce_limb_add_fixed_raw(left, _ce_p)
-        set ce_fs_out to _ce_limb_sub_raw(ce_fs_sum, right)
-        give back _ce_limb_cond_sub_raw(ce_fs_out, _ce_p)
-    end
-
-    to _ce_f_neg_raw(value)
-        set ce_fn_zero to _ce_limb_zero_mask_raw(value)
-        set ce_fn_diff to _ce_limb_sub_raw(_ce_p, value)
-        give back _ce_limb_sub_mask_raw(ce_fn_diff, _ce_p, ce_fn_zero)
-    end
-
-    to _ce_f_sq_raw(value)
-        give back _ce_f_mul_raw(value, value)
+        _ce_require_limbs(left, "left field value")
+        _ce_require_limbs(right, "right field value")
+        give back _ce_f_sub_fast(left, right)
     end
 
     to _ce_f_sq_n_raw(value, count)
-        set ce_fsn_result to value
+        _ce_require_limbs(value, "field value")
+        if length(value) is not _ce_limbs then
+            _ce_fail("field value must be a list of exactly 11 base-2^24 limbs")
+        end
+        if not _ce_is_whole_in_range(count, 0, 1024) then
+            _ce_fail("square count must be a whole number between 0 and 1024")
+        end
+        if count is 0 then
+            give back _ce_list_copy(value)
+        end
+        set ce_fsn_result to _ce_list_copy(value)
         set ce_fsn_i to 0
         while ce_fsn_i < count
             set ce_fsn_result to _ce_f_sq_raw(ce_fsn_result)
@@ -1392,45 +2456,101 @@ module crypto_ed25519
     end
 
     to _ce_f_pow_250m1_raw(value)
-        set ce_fp2_t0 to _ce_f_sq_raw(value)
-        set ce_fp2_t1 to _ce_f_sq_raw(ce_fp2_t0)
-        set ce_fp2_t1 to _ce_f_sq_raw(ce_fp2_t1)
-        set ce_fp2_t1 to _ce_f_mul_raw(value, ce_fp2_t1)
-        set ce_fp2_t0 to _ce_f_mul_raw(ce_fp2_t0, ce_fp2_t1)
-        set ce_fp2_t2 to _ce_f_sq_raw(ce_fp2_t0)
-        set ce_fp2_t1 to _ce_f_mul_raw(ce_fp2_t1, ce_fp2_t2)
-        set ce_fp2_t2 to _ce_f_sq_n_raw(ce_fp2_t1, 5)
-        set ce_fp2_t1 to _ce_f_mul_raw(ce_fp2_t2, ce_fp2_t1)
-        set ce_fp2_t2 to _ce_f_sq_n_raw(ce_fp2_t1, 10)
-        set ce_fp2_t2 to _ce_f_mul_raw(ce_fp2_t2, ce_fp2_t1)
-        set ce_fp2_t3 to _ce_f_sq_n_raw(ce_fp2_t2, 20)
-        set ce_fp2_t2 to _ce_f_mul_raw(ce_fp2_t3, ce_fp2_t2)
-        set ce_fp2_t2 to _ce_f_sq_n_raw(ce_fp2_t2, 10)
-        set ce_fp2_t1 to _ce_f_mul_raw(ce_fp2_t2, ce_fp2_t1)
-        set ce_fp2_t2 to _ce_f_sq_n_raw(ce_fp2_t1, 50)
-        set ce_fp2_t2 to _ce_f_mul_raw(ce_fp2_t2, ce_fp2_t1)
-        set ce_fp2_t3 to _ce_f_sq_n_raw(ce_fp2_t2, 100)
-        set ce_fp2_t2 to _ce_f_mul_raw(ce_fp2_t3, ce_fp2_t2)
-        set ce_fp2_t2 to _ce_f_sq_n_raw(ce_fp2_t2, 50)
-        give back _ce_f_mul_raw(ce_fp2_t2, ce_fp2_t1)
+        _ce_require_limbs(value, "field value")
+        give back _ce_f_pow_250m1_fast(value)
     end
 
     to _ce_f_inv_raw(value)
-        set ce_fi_t1 to _ce_f_pow_250m1_raw(value)
-        set ce_fi_z2 to _ce_f_sq_raw(value)
-        set ce_fi_z4 to _ce_f_sq_raw(ce_fi_z2)
-        set ce_fi_z8 to _ce_f_sq_raw(ce_fi_z4)
-        set ce_fi_z9 to _ce_f_mul_raw(ce_fi_z8, value)
-        set ce_fi_z11 to _ce_f_mul_raw(ce_fi_z9, ce_fi_z2)
-        give back _ce_f_mul_raw(_ce_f_sq_n_raw(ce_fi_t1, 5), ce_fi_z11)
+        _ce_require_limbs(value, "field value")
+        give back _ce_f_inv_fast(value)
+    end
+
+    to _ce_f_pow_sqrt_fast(value)
+        set ce_fpsf_t1 to _ce_f_pow_250m1_fast(value)
+        give back _ce_f_mul_fast(_ce_f_sq_n_fast(ce_fpsf_t1, 2), value)
     end
 
     to _ce_f_pow_sqrt_raw(value)
-        set ce_fps_t1 to _ce_f_pow_250m1_raw(value)
-        give back _ce_f_mul_raw(_ce_f_sq_n_raw(ce_fps_t1, 2), value)
+        _ce_require_limbs(value, "field value")
+        give back _ce_f_pow_sqrt_fast(value)
+    end
+
+    // Unchecked arithmetic kernels for internal hot paths. Raw entry-point
+    // wrappers validate their arguments before reaching these helpers.
+    to _ce_limb_is_zero_fast(value)
+        give back _ce_limb_zero_mask_fast(value) is 1
+    end
+
+    to _ce_limb_ge_simple_fast(left, right)
+        give back _ce_limb_ge_fast(left, right) is 1
+    end
+
+    to _ce_limb_mul_full_fixed24_fast(left, right)
+        set ce_lmfff_raw to []
+        set ce_lmfff_k to 0
+        while ce_lmfff_k < 21
+            set ce_lmfff_start to 0
+            if ce_lmfff_k >= 11 then
+                set ce_lmfff_start to ce_lmfff_k - 10
+            end
+            set ce_lmfff_end to ce_lmfff_k
+            if ce_lmfff_end >= 11 then
+                set ce_lmfff_end to 10
+            end
+            set ce_lmfff_sum to 0
+            set ce_lmfff_i to ce_lmfff_start
+            while ce_lmfff_i <= ce_lmfff_end
+                set ce_lmfff_sum to ce_lmfff_sum + left[ce_lmfff_i] * right[ce_lmfff_k - ce_lmfff_i]
+                set ce_lmfff_i to ce_lmfff_i + 1
+            end
+            append("ce_lmfff_raw", ce_lmfff_sum)
+            set ce_lmfff_k to ce_lmfff_k + 1
+        end
+        set ce_lmfff_out to []
+        set ce_lmfff_carry to 0
+        set ce_lmfff_k to 0
+        while ce_lmfff_k < 21
+            set ce_lmfff_v to ce_lmfff_raw[ce_lmfff_k] + ce_lmfff_carry
+            append("ce_lmfff_out", ce_lmfff_v % _ce_base)
+            set ce_lmfff_carry to math.floor(ce_lmfff_v / _ce_base)
+            set ce_lmfff_k to ce_lmfff_k + 1
+        end
+        while ce_lmfff_k < 24
+            append("ce_lmfff_out", ce_lmfff_carry % _ce_base)
+            set ce_lmfff_carry to math.floor(ce_lmfff_carry / _ce_base)
+            set ce_lmfff_k to ce_lmfff_k + 1
+        end
+        give back ce_lmfff_out
+    end
+
+    to _ce_limb_shift_left_one_fast(value)
+        set ce_lsff_out to []
+        set ce_lsff_carry to 0
+        set ce_lsff_i to 0
+        while ce_lsff_i < 11
+            set ce_lsff_v to value[ce_lsff_i] * 2 + ce_lsff_carry
+            append("ce_lsff_out", ce_lsff_v % _ce_base)
+            set ce_lsff_carry to math.floor(ce_lsff_v / _ce_base)
+            set ce_lsff_i to ce_lsff_i + 1
+        end
+        give back ce_lsff_out
+    end
+
+    to _ce_limb_add_bit_fast(value, bit)
+        set ce_labff_out to []
+        set ce_labff_carry to bit
+        set ce_labff_i to 0
+        while ce_labff_i < 11
+            set ce_labff_v to value[ce_labff_i] + ce_labff_carry
+            append("ce_labff_out", ce_labff_v % _ce_base)
+            set ce_labff_carry to math.floor(ce_labff_v / _ce_base)
+            set ce_labff_i to ce_labff_i + 1
+        end
+        give back ce_labff_out
     end
 
     to _ce_point_copy_raw(value)
+        _ce_require_raw_point(value, "point")
         give back [_ce_list_copy(value[0]), _ce_list_copy(value[1]), _ce_list_copy(value[2]), _ce_list_copy(value[3])]
     end
 
@@ -1448,46 +2568,46 @@ module crypto_ed25519
     end
 
     to _ce_point_add_raw(left, right)
-        set ce_pa_x1 to left[0]
-        set ce_pa_y1 to left[1]
-        set ce_pa_z1 to left[2]
-        set ce_pa_t1 to left[3]
-        set ce_pa_x2 to right[0]
-        set ce_pa_y2 to right[1]
-        set ce_pa_z2 to right[2]
-        set ce_pa_t2 to right[3]
-        set ce_pa_a to _ce_f_mul_raw(_ce_f_sub_raw(ce_pa_y1, ce_pa_x1), _ce_f_sub_raw(ce_pa_y2, ce_pa_x2))
-        set ce_pa_b to _ce_f_mul_raw(_ce_f_add_raw(ce_pa_y1, ce_pa_x1), _ce_f_add_raw(ce_pa_y2, ce_pa_x2))
-        set ce_pa_c to _ce_f_mul_raw(_ce_f_mul_raw(ce_pa_t1, ce_pa_t2), _ce_d2)
-        set ce_pa_d to _ce_f_mul_raw(_ce_f_add_raw(ce_pa_z1, ce_pa_z1), ce_pa_z2)
-        set ce_pa_e to _ce_f_sub_raw(ce_pa_b, ce_pa_a)
-        set ce_pa_f to _ce_f_sub_raw(ce_pa_d, ce_pa_c)
-        set ce_pa_g to _ce_f_add_raw(ce_pa_d, ce_pa_c)
-        set ce_pa_h to _ce_f_add_raw(ce_pa_b, ce_pa_a)
-        give back [_ce_f_mul_raw(ce_pa_e, ce_pa_f), _ce_f_mul_raw(ce_pa_g, ce_pa_h), _ce_f_mul_raw(ce_pa_f, ce_pa_g), _ce_f_mul_raw(ce_pa_e, ce_pa_h)]
+        _ce_require_raw_point(left, "left point")
+        _ce_require_raw_point(right, "right point")
+        give back _ce_point_add_fast(left, right)
+    end
+
+    to _ce_point_double_fast(value)
+        set ce_pdf_x to value[0]
+        set ce_pdf_y to value[1]
+        set ce_pdf_z to value[2]
+        set ce_pdf_a to _ce_f_sq_fast(ce_pdf_x)
+        set ce_pdf_b to _ce_f_sq_fast(ce_pdf_y)
+        set ce_pdf_zz to _ce_f_sq_fast(ce_pdf_z)
+        set ce_pdf_c to _ce_f_add_fast(ce_pdf_zz, ce_pdf_zz)
+        set ce_pdf_d to _ce_f_neg_fast(ce_pdf_a)
+        set ce_pdf_e to _ce_f_sub_fast(_ce_f_sub_fast(_ce_f_sq_fast(_ce_f_add_fast(ce_pdf_x, ce_pdf_y)), ce_pdf_a), ce_pdf_b)
+        set ce_pdf_g to _ce_f_add_fast(ce_pdf_d, ce_pdf_b)
+        set ce_pdf_f to _ce_f_sub_fast(ce_pdf_g, ce_pdf_c)
+        set ce_pdf_h to _ce_f_sub_fast(ce_pdf_d, ce_pdf_b)
+        give back [_ce_f_mul_fast(ce_pdf_e, ce_pdf_f), _ce_f_mul_fast(ce_pdf_g, ce_pdf_h), _ce_f_mul_fast(ce_pdf_f, ce_pdf_g), _ce_f_mul_fast(ce_pdf_e, ce_pdf_h)]
     end
 
     to _ce_point_double_raw(value)
-        set ce_pd_x to value[0]
-        set ce_pd_y to value[1]
-        set ce_pd_z to value[2]
-        set ce_pd_a to _ce_f_sq_raw(ce_pd_x)
-        set ce_pd_b to _ce_f_sq_raw(ce_pd_y)
-        set ce_pd_zz to _ce_f_sq_raw(ce_pd_z)
-        set ce_pd_c to _ce_f_add_raw(ce_pd_zz, ce_pd_zz)
-        set ce_pd_d to _ce_f_neg_raw(ce_pd_a)
-        set ce_pd_e to _ce_f_sub_raw(_ce_f_sub_raw(_ce_f_sq_raw(_ce_f_add_raw(ce_pd_x, ce_pd_y)), ce_pd_a), ce_pd_b)
-        set ce_pd_g to _ce_f_add_raw(ce_pd_d, ce_pd_b)
-        set ce_pd_f to _ce_f_sub_raw(ce_pd_g, ce_pd_c)
-        set ce_pd_h to _ce_f_sub_raw(ce_pd_d, ce_pd_b)
-        give back [_ce_f_mul_raw(ce_pd_e, ce_pd_f), _ce_f_mul_raw(ce_pd_g, ce_pd_h), _ce_f_mul_raw(ce_pd_f, ce_pd_g), _ce_f_mul_raw(ce_pd_e, ce_pd_h)]
+        _ce_require_raw_point(value, "point")
+        give back _ce_point_double_fast(value)
     end
 
     to _ce_point_neg_raw(value)
+        _ce_require_raw_point(value, "point")
         give back [_ce_f_neg_raw(value[0]), _ce_list_copy(value[1]), _ce_list_copy(value[2]), _ce_f_neg_raw(value[3])]
     end
 
+    to _ce_point_is_identity_fast(value)
+        if not _ce_limb_is_zero_fast(value[0]) then
+            give back no
+        end
+        give back _ce_limb_is_zero_fast(_ce_f_sub_fast(value[1], value[2]))
+    end
+
     to _ce_point_is_identity_raw(value)
+        _ce_require_raw_point(value, "point")
         if not _ce_limb_is_zero_raw(value[0]) then
             give back no
         end
@@ -1495,16 +2615,51 @@ module crypto_ed25519
     end
 
     to _ce_point_is_small_order_raw(value)
+        _ce_require_raw_point(value, "point")
         set ce_pso_q to value
         set ce_pso_i to 0
         while ce_pso_i < 3
-            set ce_pso_q to _ce_point_double_raw(ce_pso_q)
+            set ce_pso_q to _ce_point_double_fast(ce_pso_q)
             set ce_pso_i to ce_pso_i + 1
         end
-        give back _ce_point_is_identity_raw(ce_pso_q)
+        give back _ce_point_is_identity_fast(ce_pso_q)
+    end
+
+    to _ce_scalarmult_raw(scalar, point)
+        _ce_require_limbs(scalar, "scalar")
+        _ce_require_raw_point(point, "point")
+        set ce_sm_point to _ce_point_copy_raw(point)
+        set ce_sm_table to [_ce_point_identity_fast(), ce_sm_point]
+        set ce_sm_current to ce_sm_point
+        set ce_sm_k to 2
+        while ce_sm_k < 16
+            set ce_sm_current to _ce_point_add_fast(ce_sm_current, ce_sm_point)
+            append("ce_sm_table", ce_sm_current)
+            set ce_sm_k to ce_sm_k + 1
+        end
+        set ce_sm_result to _ce_point_identity_fast()
+        set ce_sm_w to 63
+        while ce_sm_w >= 0
+            set ce_sm_j to 0
+            while ce_sm_j < 4
+                set ce_sm_result to _ce_point_double_fast(ce_sm_result)
+                set ce_sm_j to ce_sm_j + 1
+            end
+            set ce_sm_index to 0
+            set ce_sm_b to 0
+            while ce_sm_b < 4
+                set ce_sm_index to ce_sm_index + _ce_limb_bit_fast(scalar, ce_sm_w * 4 + ce_sm_b) * _ce_pow2[ce_sm_b]
+                set ce_sm_b to ce_sm_b + 1
+            end
+            set ce_sm_entry to _ce_table_select_fast(ce_sm_index, ce_sm_table)
+            set ce_sm_result to _ce_point_add_fast(ce_sm_result, ce_sm_entry)
+            set ce_sm_w to ce_sm_w - 1
+        end
+        give back ce_sm_result
     end
 
     to _ce_point_in_main_subgroup_raw(value)
+        _ce_require_point(value, "point")
         give back _ce_point_is_identity_raw(_ce_scalarmult_raw(_ce_l, value))
     end
 
@@ -1521,16 +2676,24 @@ module crypto_ed25519
         give back _ce_point_copy_raw(_ce_base_pairs[window][index])
     end
 
-    to _ce_limb_bit_raw(value, index)
-        set ce_lb_limb to math.floor(index / 24)
-        if ce_lb_limb >= length(value) then
-            give back 0
-        end
-        set ce_lb_shift to index % 24
-        give back math.floor(value[ce_lb_limb] / _ce_pow2[ce_lb_shift]) % 2
-    end
-
     to _ce_table_select_raw(index, entries)
+        if not is_list(entries) then
+            _ce_fail("table entries must be a list of at most 16 points")
+        end
+        if length(entries) > 16 or length(entries) < 1 then
+            _ce_fail("table entries must be a list of 1 to 16 points")
+        end
+        if not _ce_is_whole_in_range(index, 0, 15) then
+            _ce_fail("table index must be a whole number between 0 and 15")
+        end
+        if index >= length(entries) then
+            _ce_fail("table index must be less than the number of entries")
+        end
+        set ce_tsv_i to 0
+        while ce_tsv_i < length(entries)
+            _ce_require_raw_point(entries[ce_tsv_i], "table entry")
+            set ce_tsv_i to ce_tsv_i + 1
+        end
         set ce_ts_masks to []
         set ce_ts_m to 0
         while ce_ts_m < length(entries)
@@ -1558,64 +2721,6 @@ module crypto_ed25519
         give back ce_ts_out
     end
 
-    to _ce_scalarmult_base_raw(scalar)
-        set ce_smb_result to _ce_point_identity_raw()
-        set ce_smb_w to 0
-        while ce_smb_w < 128
-            set ce_smb_bit0 to _ce_limb_bit_raw(scalar, ce_smb_w * 2)
-            set ce_smb_bit1 to _ce_limb_bit_raw(scalar, ce_smb_w * 2 + 1)
-            set ce_smb_index to ce_smb_bit0 + ce_smb_bit1 * 2
-            set ce_smb_entry to _ce_table_select_raw(ce_smb_index, _ce_base_pairs[ce_smb_w])
-            set ce_smb_result to _ce_point_add_raw(ce_smb_result, ce_smb_entry)
-            set ce_smb_w to ce_smb_w + 1
-        end
-        give back ce_smb_result
-    end
-
-    to _ce_scalarmult_raw(scalar, point)
-        set ce_sm_point to _ce_point_copy_raw(point)
-        set ce_sm_table to [_ce_point_identity_raw(), ce_sm_point]
-        set ce_sm_current to ce_sm_point
-        set ce_sm_k to 2
-        while ce_sm_k < 16
-            set ce_sm_current to _ce_point_add_raw(ce_sm_current, ce_sm_point)
-            append("ce_sm_table", ce_sm_current)
-            set ce_sm_k to ce_sm_k + 1
-        end
-        set ce_sm_result to _ce_point_identity_raw()
-        set ce_sm_w to 63
-        while ce_sm_w >= 0
-            set ce_sm_j to 0
-            while ce_sm_j < 4
-                set ce_sm_result to _ce_point_double_raw(ce_sm_result)
-                set ce_sm_j to ce_sm_j + 1
-            end
-            set ce_sm_index to 0
-            set ce_sm_b to 0
-            while ce_sm_b < 4
-                set ce_sm_index to ce_sm_index + _ce_limb_bit_raw(scalar, ce_sm_w * 4 + ce_sm_b) * _ce_pow2[ce_sm_b]
-                set ce_sm_b to ce_sm_b + 1
-            end
-            set ce_sm_entry to _ce_table_select_raw(ce_sm_index, ce_sm_table)
-            set ce_sm_result to _ce_point_add_raw(ce_sm_result, ce_sm_entry)
-            set ce_sm_w to ce_sm_w - 1
-        end
-        give back ce_sm_result
-    end
-
-    to _ce_field_to_bytes_raw(value)
-        set ce_fb_out to []
-        set ce_fb_i to 0
-        while ce_fb_i < 11
-            set ce_fb_v to value[ce_fb_i]
-            append("ce_fb_out", ce_fb_v % 256)
-            append("ce_fb_out", math.floor(ce_fb_v / 256) % 256)
-            append("ce_fb_out", math.floor(ce_fb_v / 65536) % 256)
-            set ce_fb_i to ce_fb_i + 1
-        end
-        give back _ce_list_take(ce_fb_out, 32)
-    end
-
     to _ce_field_from_bytes_raw(data)
         if not is_list(data) then
             _ce_fail("field bytes must be a list of 32 whole numbers between 0 and 255")
@@ -1639,16 +2744,6 @@ module crypto_ed25519
         give back ce_fbb_out
     end
 
-    to _ce_point_encode_raw(value)
-        set ce_pe_zi to _ce_f_inv_raw(value[2])
-        set ce_pe_x to _ce_f_mul_raw(value[0], ce_pe_zi)
-        set ce_pe_y to _ce_f_mul_raw(value[1], ce_pe_zi)
-        set ce_pe_out to _ce_field_to_bytes_raw(ce_pe_y)
-        set ce_pe_parity to ce_pe_x[0] % 2
-        set ce_pe_out to _ce_list_replace(ce_pe_out, 31, ce_pe_out[31] + 128 * ce_pe_parity)
-        give back ce_pe_out
-    end
-
     to _ce_point_decode_raw(data)
         if not is_list(data) then
             _ce_fail("point encoding must be a list of 32 bytes")
@@ -1664,24 +2759,24 @@ module crypto_ed25519
             give back {ok: no, point: nothing}
         end
         set ce_pd_sign to math.floor(data[31] / 128) % 2
-        set ce_pd_y2 to _ce_f_sq_raw(ce_pd_y)
-        set ce_pd_u to _ce_f_sub_raw(ce_pd_y2, _ce_one)
-        set ce_pd_v to _ce_f_add_raw(_ce_f_mul_raw(ce_pd_y2, _ce_d), _ce_one)
-        if _ce_limb_is_zero_raw(ce_pd_v) then
+        set ce_pd_y2 to _ce_f_sq_fast(ce_pd_y)
+        set ce_pd_u to _ce_f_sub_fast(ce_pd_y2, _ce_one)
+        set ce_pd_v to _ce_f_add_fast(_ce_f_mul_fast(ce_pd_y2, _ce_d), _ce_one)
+        if _ce_limb_is_zero_fast(ce_pd_v) then
             give back {ok: no, point: nothing}
         end
-        set ce_pd_v2 to _ce_f_sq_raw(ce_pd_v)
-        set ce_pd_v3 to _ce_f_mul_raw(ce_pd_v2, ce_pd_v)
-        set ce_pd_v7 to _ce_f_mul_raw(_ce_f_sq_raw(ce_pd_v3), ce_pd_v)
-        set ce_pd_x to _ce_f_mul_raw(_ce_f_mul_raw(ce_pd_u, ce_pd_v3), _ce_f_pow_sqrt_raw(_ce_f_mul_raw(ce_pd_u, ce_pd_v7)))
-        if not _ce_lists_equal(_ce_f_mul_raw(_ce_f_sq_raw(ce_pd_x), ce_pd_v), ce_pd_u) then
-            set ce_pd_x to _ce_f_mul_raw(ce_pd_x, _ce_sqrt_m1)
+        set ce_pd_v2 to _ce_f_sq_fast(ce_pd_v)
+        set ce_pd_v3 to _ce_f_mul_fast(ce_pd_v2, ce_pd_v)
+        set ce_pd_v7 to _ce_f_mul_fast(_ce_f_sq_fast(ce_pd_v3), ce_pd_v)
+        set ce_pd_x to _ce_f_mul_fast(_ce_f_mul_fast(ce_pd_u, ce_pd_v3), _ce_f_pow_sqrt_fast(_ce_f_mul_fast(ce_pd_u, ce_pd_v7)))
+        if not _ce_lists_equal(_ce_f_mul_fast(_ce_f_sq_fast(ce_pd_x), ce_pd_v), ce_pd_u) then
+            set ce_pd_x to _ce_f_mul_fast(ce_pd_x, _ce_sqrt_m1)
         end
-        if not _ce_lists_equal(_ce_f_mul_raw(_ce_f_sq_raw(ce_pd_x), ce_pd_v), ce_pd_u) then
+        if not _ce_lists_equal(_ce_f_mul_fast(_ce_f_sq_fast(ce_pd_x), ce_pd_v), ce_pd_u) then
             give back {ok: no, point: nothing}
         end
         if ce_pd_x[0] % 2 is not ce_pd_sign then
-            set ce_pd_x to _ce_f_neg_raw(ce_pd_x)
+            set ce_pd_x to _ce_f_neg_fast(ce_pd_x)
         end
         if ce_pd_x[0] % 2 is not ce_pd_sign then
             give back {ok: no, point: nothing}
@@ -1689,25 +2784,7 @@ module crypto_ed25519
         // Z must be an independent copy: returning the module constant _ce_one
         // would let a caller mutate point[2] in place and corrupt every later
         // keygen/sign/verify operation process-wide.
-        give back {ok: yes, point: [_ce_list_copy(ce_pd_x), _ce_list_copy(ce_pd_y), _ce_list_copy(_ce_one), _ce_f_mul_raw(ce_pd_x, ce_pd_y)]}
-    end
-
-    to _ce_bytes_to_limbs_raw(data)
-        if not _ce_byte_list_valid(data, 33) then
-            _ce_fail("byte value must be a list of at most 33 whole numbers between 0 and 255")
-        end
-        set ce_btl_out to _ce_zeroes(11)
-        set ce_btl_i to 0
-        while ce_btl_i < length(data) and ce_btl_i < 33
-            set ce_btl_limb to math.floor(ce_btl_i / 3)
-            set ce_btl_pos to ce_btl_i % 3
-            if ce_btl_limb < 11 then
-                set ce_btl_added to data[ce_btl_i] * _ce_pow256[ce_btl_pos]
-                set ce_btl_out to _ce_list_replace(ce_btl_out, ce_btl_limb, ce_btl_out[ce_btl_limb] + ce_btl_added)
-            end
-            set ce_btl_i to ce_btl_i + 1
-        end
-        give back ce_btl_out
+        give back {ok: yes, point: [_ce_list_copy(ce_pd_x), _ce_list_copy(ce_pd_y), _ce_list_copy(_ce_one), _ce_f_mul_fast(ce_pd_x, ce_pd_y)]}
     end
 
     to _ce_limbs_to_bytes_raw(value, size)
@@ -1732,6 +2809,7 @@ module crypto_ed25519
     end
 
     to _ce_limb_shift_left_one_raw(value)
+        _ce_require_limbs(value, "limb value")
         set ce_lsl_out to []
         set ce_lsl_carry to 0
         set ce_lsl_i to 0
@@ -1749,6 +2827,7 @@ module crypto_ed25519
     end
 
     to _ce_limb_shift_left_one_fixed_raw(value)
+        _ce_require_limbs(value, "limb value")
         set ce_lsf_out to []
         set ce_lsf_carry to 0
         set ce_lsf_i to 0
@@ -1762,6 +2841,12 @@ module crypto_ed25519
     end
 
     to _ce_mod_l_bytes_raw(data)
+        // Bounded above the 64-byte public wrapper cap so existing direct
+        // callers (e.g. 65-byte overflow checks) keep working while the
+        // 8-bit-per-byte reduction loop can never run for an unbounded list.
+        if not _ce_byte_list_valid(data, 128) then
+            _ce_fail("scalar bytes must be a list of at most 128 whole numbers between 0 and 255")
+        end
         set ce_mlb_rem to _ce_zeroes(11)
         set ce_mlb_i to length(data) - 1
         while ce_mlb_i >= 0
@@ -1769,9 +2854,9 @@ module crypto_ed25519
             set ce_mlb_bitpos to 7
             while ce_mlb_bitpos >= 0
                 set ce_mlb_bit to math.floor(ce_mlb_byte / _ce_pow2[ce_mlb_bitpos]) % 2
-                set ce_mlb_rem to _ce_limb_shift_left_one_fixed_raw(ce_mlb_rem)
-                set ce_mlb_rem to _ce_limb_add_bit_fixed_raw(ce_mlb_rem, ce_mlb_bit)
-                set ce_mlb_rem to _ce_limb_cond_sub_raw(ce_mlb_rem, _ce_l)
+                set ce_mlb_rem to _ce_limb_shift_left_one_fast(ce_mlb_rem)
+                set ce_mlb_rem to _ce_limb_add_bit_fast(ce_mlb_rem, ce_mlb_bit)
+                set ce_mlb_rem to _ce_limb_cond_sub_fast(ce_mlb_rem, _ce_l)
                 set ce_mlb_bitpos to ce_mlb_bitpos - 1
             end
             set ce_mlb_i to ce_mlb_i - 1
@@ -1780,6 +2865,9 @@ module crypto_ed25519
     end
 
     to _ce_mod_l_limbs_raw(values)
+        if not _ce_limb_list_valid(values, 24) then
+            _ce_fail("scalar limbs must be a list of at most 24 base-2^24 limbs")
+        end
         set ce_mll_rem to _ce_zeroes(11)
         set ce_mll_i to length(values) - 1
         while ce_mll_i >= 0
@@ -1787,36 +2875,14 @@ module crypto_ed25519
             set ce_mll_bitpos to 23
             while ce_mll_bitpos >= 0
                 set ce_mll_bit to math.floor(ce_mll_limb / _ce_pow2[ce_mll_bitpos]) % 2
-                set ce_mll_rem to _ce_limb_shift_left_one_fixed_raw(ce_mll_rem)
-                set ce_mll_rem to _ce_limb_add_bit_fixed_raw(ce_mll_rem, ce_mll_bit)
-                set ce_mll_rem to _ce_limb_cond_sub_raw(ce_mll_rem, _ce_l)
+                set ce_mll_rem to _ce_limb_shift_left_one_fast(ce_mll_rem)
+                set ce_mll_rem to _ce_limb_add_bit_fast(ce_mll_rem, ce_mll_bit)
+                set ce_mll_rem to _ce_limb_cond_sub_fast(ce_mll_rem, _ce_l)
                 set ce_mll_bitpos to ce_mll_bitpos - 1
             end
             set ce_mll_i to ce_mll_i - 1
         end
         give back ce_mll_rem
-    end
-
-    to _ce_clamp_bytes_raw(hash_bytes)
-        set ce_cb_out to []
-        set ce_cb_i to 0
-        while ce_cb_i < 32
-            set ce_cb_v to hash_bytes[ce_cb_i]
-            set ce_cb_first to math.floor(1 / (ce_cb_i + 1))
-            set ce_cb_last to math.floor(1 / (math.abs(ce_cb_i - 31) + 1))
-            set ce_cb_v to ce_cb_v - ce_cb_first * (ce_cb_v % 8)
-            set ce_cb_v to ce_cb_v + ce_cb_last * ((ce_cb_v % 64) + 64 - ce_cb_v)
-            append("ce_cb_out", ce_cb_v)
-            set ce_cb_i to ce_cb_i + 1
-        end
-        give back ce_cb_out
-    end
-
-    to _ce_derive_public(seed_bytes)
-        set ce_dp_hash to _ce_sha512_bytes(seed_bytes)
-        set ce_dp_scalar_bytes to _ce_clamp_bytes_raw(ce_dp_hash)
-        set ce_dp_scalar to _ce_bytes_to_limbs_raw(ce_dp_scalar_bytes)
-        give back _ce_point_encode_raw(_ce_scalarmult_base_raw(ce_dp_scalar))
     end
 
     to ed25519_keypair_from_seed(seed)
@@ -1851,10 +2917,10 @@ module crypto_ed25519
         else
             set ce_sg_public to ce_sg_material.public
         end
-        set ce_sg_nonce to _ce_mod_l_bytes_raw(_ce_sha512_bytes(_ce_list_concat(ce_sg_prefix, ce_sg_message)))
+        set ce_sg_nonce to _ce_mod_l_bytes_raw(_ce_sha512_bytes_raw(_ce_list_concat(ce_sg_prefix, ce_sg_message)))
         set ce_sg_r_point to _ce_scalarmult_base_raw(ce_sg_nonce)
         set ce_sg_r to _ce_point_encode_raw(ce_sg_r_point)
-        set ce_sg_challenge to _ce_mod_l_bytes_raw(_ce_sha512_bytes(_ce_list_concat(_ce_list_concat(ce_sg_r, ce_sg_public), ce_sg_message)))
+        set ce_sg_challenge to _ce_mod_l_bytes_raw(_ce_sha512_bytes_raw(_ce_list_concat(_ce_list_concat(ce_sg_r, ce_sg_public), ce_sg_message)))
         set ce_sg_scalar_mod to _ce_mod_l_bytes_raw(ce_sg_scalar_bytes)
         set ce_sg_product to _ce_limb_mul_full_fixed24_raw(ce_sg_challenge, ce_sg_scalar_mod)
         set ce_sg_product_mod to _ce_mod_l_limbs_raw(ce_sg_product)
@@ -1918,7 +2984,7 @@ module crypto_ed25519
         if not _ce_point_in_main_subgroup_raw(ce_vf_a_decoded.point) then
             give back no
         end
-        set ce_vf_challenge to _ce_mod_l_bytes_raw(_ce_sha512_bytes(_ce_list_concat(_ce_list_concat(ce_vf_r_bytes, ce_vf_public), ce_vf_message)))
+        set ce_vf_challenge to _ce_mod_l_bytes_raw(_ce_sha512_bytes_raw(_ce_list_concat(_ce_list_concat(ce_vf_r_bytes, ce_vf_public), ce_vf_message)))
         set ce_vf_left to _ce_point_add_raw(_ce_scalarmult_base_raw(ce_vf_s), _ce_scalarmult_raw(ce_vf_challenge, _ce_point_neg_raw(ce_vf_a_decoded.point)))
         give back _ce_lists_equal(_ce_point_encode_raw(ce_vf_left), ce_vf_r_bytes)
     end
@@ -1935,7 +3001,6 @@ module crypto_ed25519
     to ed25519_verify_strict(public_key, message, signature)
         give back _ce_verify(public_key, message, signature)
     end
-
 
     // Validated wrappers for arithmetic helpers. Internal cryptographic paths
     // call the *_raw routines directly, while these entry points reject
@@ -2016,29 +3081,29 @@ module crypto_ed25519
     to _ce_f_mul(left, right)
         _ce_require_canonical_field(left, "left field value")
         _ce_require_canonical_field(right, "right field value")
-        give back _ce_f_mul_raw(left, right)
+        give back _ce_f_mul_fast(left, right)
     end
 
     to _ce_f_add(left, right)
         _ce_require_canonical_field(left, "left field value")
         _ce_require_canonical_field(right, "right field value")
-        give back _ce_f_add_raw(left, right)
+        give back _ce_f_add_fast(left, right)
     end
 
     to _ce_f_sub(left, right)
         _ce_require_canonical_field(left, "left field value")
         _ce_require_canonical_field(right, "right field value")
-        give back _ce_f_sub_raw(left, right)
+        give back _ce_f_sub_fast(left, right)
     end
 
     to _ce_f_neg(value)
         _ce_require_canonical_field(value, "field value")
-        give back _ce_f_neg_raw(value)
+        give back _ce_f_neg_fast(value)
     end
 
     to _ce_f_sq(value)
         _ce_require_canonical_field(value, "field value")
-        give back _ce_f_sq_raw(value)
+        give back _ce_f_sq_fast(value)
     end
 
     to _ce_f_sq_n(value, count)
@@ -2098,12 +3163,12 @@ module crypto_ed25519
     to _ce_point_add(left, right)
         _ce_require_canonical_point(left, "left point")
         _ce_require_canonical_point(right, "right point")
-        give back _ce_point_add_raw(left, right)
+        give back _ce_point_add_fast(left, right)
     end
 
     to _ce_point_double(value)
         _ce_require_canonical_point(value, "point")
-        give back _ce_point_double_raw(value)
+        give back _ce_point_double_fast(value)
     end
 
     to _ce_point_neg(value)

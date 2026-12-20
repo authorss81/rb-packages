@@ -179,3 +179,48 @@ test "hardening decoded point coordinates never alias module constants"
     expect hex.encode(E.ed25519_public_key(seed)) to be "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
     expect hex.encode(E.ed25519_sign(seed, "")) to be "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
 end
+
+test "hardening zero-count squaring returns an independent list"
+    import crypto_ed25519 to E
+    set raw_input to E._ce_zeroes(11)
+    set raw_input to E._ce_list_replace(raw_input, 0, 3)
+    set raw_out to E._ce_f_sq_n_raw(raw_input, 0)
+    expect raw_out to be raw_input
+    append("raw_out", 99)
+    expect length(raw_out) to be 12
+    expect length(raw_input) to be 11
+
+    set fast_input to E._ce_zeroes(11)
+    set fast_input to E._ce_list_replace(fast_input, 0, 5)
+    set fast_out to E._ce_f_sq_n_fast(fast_input, 0)
+    expect fast_out to be fast_input
+    append("fast_out", 7)
+    expect length(fast_out) to be 12
+    expect length(fast_input) to be 11
+
+    // Positive counts still square correctly and remain independent of input.
+    set sq_input to E._ce_zeroes(11)
+    set sq_input to E._ce_list_replace(sq_input, 0, 2)
+    set sq_out to E._ce_f_sq_n_raw(sq_input, 1)
+    expect sq_out to be [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    append("sq_out", 1)
+    expect length(sq_input) to be 11
+    expect sq_input to be [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    // zero-count must return an independent copy when raw helper is called directly.
+    set over to E._ce_zeroes(11)
+    set over2 to E._ce_list_copy(over)
+    set over2 to E._ce_list_replace(over2, 0, 19)
+    set canon0 to E._ce_f_sq_n_raw(over2, 0)
+    expect canon0 to be over2
+    append("canon0", 1)
+    expect length(canon0) to be 12
+    expect length(over2) to be 11
+    set over3 to E._ce_zeroes(11)
+    set over3 to E._ce_list_replace(over3, 0, 7)
+    set canon0f to E._ce_f_sq_n_fast(over3, 0)
+    expect canon0f to be over3
+    append("canon0f", 2)
+    expect length(canon0f) to be 12
+    expect length(over3) to be 11
+end
