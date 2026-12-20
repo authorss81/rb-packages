@@ -16,9 +16,19 @@
 //   lzw_decode(data, min_code_size, options) packed bytes -> pixel indices
 //   lzw_decode_codes(codes, min_code_size, options) unpacked integer codes -> indices
 //
-// Non-strict decoding intentionally ignores trailing data after the
-// end-of-information code. Callers processing untrusted streams must enable
-// strict mode (`{strict: yes}`) to reject trailing bits, bytes, or codes.
+// Strict decoding is the default: a stream must start with a clear code, and
+// extra bytes or codes after the end-of-information code are rejected. Leftover
+// padding bits in the final EOI byte are ignored per GIF89a Appendix F, even in
+// strict mode. Callers that intentionally tolerate missing initial clears or
+// trailing data (for example a concatenated container) must opt out with an
+// explicit `{strict: no}`.
+//
+// reset_dictionary always returns an initial (post-clear) state. The
+// code_width record form additionally accepts grown live states: next_code /
+// next / entries may be any value from clear_code + 2 through 4096, and the
+// table / dictionary / reverse / transitions collections must then contain
+// exactly next_code - (clear_code + 2) entries. Positional code_width applies
+// the same next-code domain and minimum checks.
 //
 // The algorithm follows the public LZW description in the GIF specification
 // and the BSD-3-Clause Go compress/lzw package. The implementation is an
@@ -28,68 +38,249 @@ module media_gif_lzw
     constant MG_MAX_MIN_CODE_SIZE to 8
     constant MG_MAX_CODE_SIZE to 12
     constant MG_MAX_CODE to 4095
-    // The VM enforces a fixed 32,000,000-step budget per program. A single
-    // decode call walks its input once, emits at most one output symbol per
-    // stored dictionary symbol, and copies at most one previous entry per new
-    // dictionary code, so bounded calls stay well inside that budget when all
-    // three defaults share the same conservative envelope. Expansion bombs now
+    // The VM enforces a fixed 32,000,000-step budget per program. Bounded
+    // calls stay inside that budget at the default envelope; expansion bombs
     // hit these package limits instead of a raw step-budget RuntimeError.
-    // Callers with larger legitimate payloads can raise the limits explicitly
-    // (or pass nothing to disable one), but must then account for the VM budget.
+    // A full 512x512 8-bit frame is 262,144 input symbols and can expand to
+    // at most about 393,216 bytes of 12-bit codes plus clear-code headroom, so
+    // encode output and packed decode input use the wider 397,312-byte
+    // envelope (262,144 * 12 / 8 + 4,096). Unpacked code streams carry one item
+    // per code plus clear/EOI overhead, so their default input envelope is
+    // 266,240 codes (262,144 + 4,096).
+    // Encode input symbols and decoded output symbols (the pixel frame) stay
+    // at 262,144. Callers with larger legitimate payloads can raise the limits
+    // explicitly up to MG_MAX_LIMIT, but must then account for the VM budget.
+    // Explicit nothing is rejected for every security limit rather than
+    // silently disabling one bound while the derived code budget still applies.
+    constant MG_MAX_LIMIT to 1000000000
+    // Redblue enforces a hard 1,000,000-iteration ceiling per while loop. The
+    // decoder consumes one code per iteration, so cap the code budget one
+    // below that ceiling; the extra iteration lets the package max_codes guard
+    // raise a catchable media_gif_lzw: error before the raw VM loop failure.
+    constant MG_MAX_CODES to 999999
+    // Derived default code budgets are capped lower than the explicit ceiling:
+    // enough for the full 262,144-symbol default output plus dictionary/control
+    // headroom (4096 + 96), while guaranteeing the package max_codes guard fires
+    // with a catchable media_gif_lzw: error before the VM step budget is spent.
+    constant MG_DERIVED_MAX_CODES to 266240
+    // Hard per-call work ceilings couple explicit limits to the VM budgets.
+    // Requested limits may be larger (and are validated up to MG_MAX_LIMIT),
+    // but actual work above these ceilings fails with a catchable package
+    // error before a while-loop iteration or step-budget RuntimeError can fire.
+    // The decode code ceiling matches the derived default code budget so a
+    // full 512x512 frame (262,144 symbols plus dictionary/control codes) can
+    // always round-trip; it stays below the VM's 1,000,000-iteration ceiling.
+    constant MG_MAX_WORK_CODES to 266240
+    constant MG_MAX_WORK_OUTPUT to 262144
+    constant MG_MAX_WORK_INPUT_BYTES to 397312
+    constant MG_MAX_WORK_INPUT_CODES to 266240
+    constant MG_MAX_WORK_INPUT_SYMBOLS to 262144
     constant MG_DEFAULT_MAX_OUTPUT to 262144
     constant MG_DEFAULT_MAX_INPUT to 262144
-    constant MG_DEFAULT_MAX_CODES to 262144
+    constant MG_DEFAULT_ENCODE_MAX_OUTPUT to 397312
+    constant MG_DEFAULT_DECODE_MAX_INPUT to 397312
+    constant MG_DEFAULT_UNPACKED_MAX_INPUT to 266240
+    // max_codes bounds loop iterations, not just emitted symbols: a stream
+    // spends one code on the initial clear code and one on EOI, and a
+    // legitimate encoder may emit additional clear codes whenever the
+    // 4096-entry dictionary fills. The effective default is therefore derived
+    // per call from the larger of the effective max_output plus full
+    // dictionary/control-code headroom and the code capacity of the effective
+    // max_input (up to floor(max_input * 8 / (min_code_size + 1)) codes for
+    // packed bytes, or max_input for unpacked codes). Raising either bound
+    // raises the derived code budget up to MG_DERIVED_MAX_CODES. Explicit
+    // max_codes may be supplied up to MG_MAX_CODES; explicit nothing is
+    // rejected for every security limit, explicit max_codes above MG_MAX_CODES
+    // is rejected, and a caller-supplied max_codes takes precedence within that
+    // ceiling.
     to _mg_fail(reason)
-        assert(no, "media_gif_lzw: " + reason)
-        give back nothing
+        set mg_f_reason to "invalid input"
+        if is_text(reason) then
+            set mg_f_reason to reason
+        end
+        assert(no, "media_gif_lzw: " + mg_f_reason)
+        // Assertions supply the descriptive message, but they are not the
+        // fail-closed primitive. If a host strips or disables them, the
+        // structurally non-returning guard still raises a catchable runtime
+        // failure instead of letting a cap or validation return nothing.
+        _mg_fail_closed()
+    end
+    to _mg_fail_closed()
+        // Structurally non-returning: division by zero always raises a runtime
+        // failure in Redblue, independent of assertion support or input data.
+        // Hold the divisor in variables so constant folding cannot change it.
+        set mg_fc_divisor to 0
+        set mg_fc_result to 1 / mg_fc_divisor
+        give back mg_fc_result
+    end
+    to _mg_decimal_whole(value, label)
+        // decimal.to_number rounds to IEEE-754 and can make a fractional
+        // decimal such as 2.000000000000000001 look like an integer. Validate
+        // integrality on the exact canonical decimal text before converting.
+        set mg_dw_ok to yes
+        set mg_dw_text to ""
+        set mg_dw_number to nothing
+        try
+            set mg_dw_text to decimal.to_text(value)
+            set mg_dw_number to decimal.to_number(value)
+        catch mg_dw_problem
+            set mg_dw_ok to no
+        end
+        if mg_dw_ok is no then
+            give back _mg_fail(label + " must be a whole number")
+        end
+        if not is_text(mg_dw_text) then
+            give back _mg_fail(label + " must be a whole number")
+        end
+        if contains(mg_dw_text, ".") or contains(mg_dw_text, "e") or contains(mg_dw_text, "E") then
+            give back _mg_fail(label + " must be a whole number")
+        end
+        give back mg_dw_number
     end
     to _mg_to_whole(value, label)
         if type_of(value) is "decimal" then
-            set mg_tw_ok to yes
-            set mg_tw_number to 0
-            try
-                set mg_tw_number to decimal.to_number(value)
-            catch mg_tw_problem
-                set mg_tw_ok to no
-            end
-            if mg_tw_ok is no then
-                _mg_fail(label + " must be a whole number")
-            end
-            set value to mg_tw_number
+            set value to _mg_decimal_whole(value, label)
         end
         if not is_number(value) then
-            _mg_fail(label + " must be a number")
+            give back _mg_fail(label + " must be a number")
         end
         if value is not value then
-            _mg_fail(label + " must be a finite number")
+            give back _mg_fail(label + " must be a finite number")
         end
         if value - value is not 0 then
-            _mg_fail(label + " must be a finite number")
+            give back _mg_fail(label + " must be a finite number")
         end
         if value is not math.floor(value) then
-            _mg_fail(label + " must be a whole number")
+            give back _mg_fail(label + " must be a whole number")
+        end
+        give back value
+    end
+    to _mg_whole_at(value, noun, index)
+        // Fast path for validated whole numbers avoids building an error
+        // label string for every element of large byte/code lists.
+        if type_of(value) is "decimal" then
+            give back _mg_to_whole(value, noun + " at index " + to_text(index))
+        end
+        if not is_number(value) then
+            give back _mg_fail(noun + " at index " + to_text(index) + " must be a number")
+        end
+        if value - value is not 0 then
+            give back _mg_fail(noun + " at index " + to_text(index) + " must be a finite number")
+        end
+        if value % 1 is not 0 then
+            give back _mg_fail(noun + " at index " + to_text(index) + " must be a whole number")
         end
         give back value
     end
     to _mg_require_min(value, label)
         set mg_rm_min to _mg_to_whole(value, label)
         if mg_rm_min < MG_MIN_CODE_SIZE or mg_rm_min > MG_MAX_MIN_CODE_SIZE then
-            _mg_fail(label + " must be from 2 to 8")
+            give back _mg_fail(label + " must be from 2 to 8")
         end
         give back mg_rm_min
     end
     to _mg_require_width(value, label)
         set mg_rw_width to _mg_to_whole(value, label)
         if mg_rw_width < MG_MIN_CODE_SIZE + 1 or mg_rw_width > MG_MAX_CODE_SIZE then
-            _mg_fail(label + " must be from 3 to 12")
+            give back _mg_fail(label + " must be from 3 to 12")
         end
         give back mg_rw_width
+    end
+    to _mg_safe_key(value)
+        // Render attacker-controlled record keys as a short printable token so
+        // control characters, ANSI escapes, quotes, and huge keys cannot break
+        // error frames or inflate error allocations.
+        set mg_sk_text to ""
+        set mg_sk_ok to yes
+        if is_text(value) then
+            // Text keys need no conversion; scan only a bounded prefix.
+            set mg_sk_text to value
+        else if value is nothing or type_of(value) is "yes/no" or is_number(value) or type_of(value) is "decimal" then
+            // Scalar conversion output is inherently short. Arbitrary records,
+            // lists, dictionaries, and objects are not converted because
+            // to_text could allocate unbounded output before truncation.
+            try
+                set mg_sk_text to to_text(value)
+            catch mg_sk_problem
+                set mg_sk_ok to no
+            end
+        else
+            set mg_sk_ok to no
+        end
+        if mg_sk_ok is no or not is_text(mg_sk_text) then
+            give back "<unprintable>"
+        end
+        set mg_sk_len to length(mg_sk_text)
+        set mg_sk_limit to 64
+        set mg_sk_take to mg_sk_len
+        if mg_sk_take > mg_sk_limit then
+            set mg_sk_take to mg_sk_limit
+        end
+        set mg_sk_out to ""
+        set mg_sk_index to 0
+        while mg_sk_index < mg_sk_take
+            set mg_sk_char to text.slice(mg_sk_text, mg_sk_index, 1)
+            set mg_sk_byte to -1
+            try
+                set mg_sk_bytes to bytes.from_text(mg_sk_char)
+                if length(mg_sk_bytes) is 1 then
+                    set mg_sk_byte to mg_sk_bytes[0]
+                end
+            catch mg_sk_char_problem
+                set mg_sk_byte to -1
+            end
+            if mg_sk_byte is 45 or mg_sk_byte is 46 or mg_sk_byte is 95 or (mg_sk_byte >= 48 and mg_sk_byte <= 57) or (mg_sk_byte >= 65 and mg_sk_byte <= 90) or (mg_sk_byte >= 97 and mg_sk_byte <= 122) then
+                set mg_sk_out to mg_sk_out + mg_sk_char
+            else
+                set mg_sk_out to mg_sk_out + "?"
+            end
+            set mg_sk_index to mg_sk_index + 1
+        end
+        if mg_sk_len > mg_sk_limit then
+            set mg_sk_out to mg_sk_out + "..."
+        end
+        give back mg_sk_out
+    end
+    to _mg_validate_keys(record, allowed, label)
+        if record is nothing then
+            give back yes
+        end
+        if not is_record(record) then
+            give back _mg_fail("keys validation target must be a record or nothing")
+        end
+        if not is_list(allowed) then
+            give back _mg_fail("keys validation allowed keys must be a list")
+        end
+        if not is_text(label) then
+            give back _mg_fail("keys validation label must be text")
+        end
+        set mg_vk_allowed_index to 0
+        while mg_vk_allowed_index < length(allowed)
+            if not is_text(allowed[mg_vk_allowed_index]) then
+                give back _mg_fail("keys validation allowed keys must be text")
+            end
+            set mg_vk_allowed_index to mg_vk_allowed_index + 1
+        end
+        set mg_vk_keys to keys(record)
+        set mg_vk_index to 0
+        while mg_vk_index < length(mg_vk_keys)
+            set mg_vk_key to mg_vk_keys[mg_vk_index]
+            if not (mg_vk_key is in allowed) then
+                give back _mg_fail("unknown " + label + " key '" + _mg_safe_key(mg_vk_key) + "'")
+            end
+            set mg_vk_index to mg_vk_index + 1
+        end
+        give back yes
     end
     to _mg_min_or_default(value)
         give back _mg_require_min(value, "minimum code size")
     end
     to _mg_pow2(exponent)
-        give back math.pow(2, exponent)
+        set mg_p2_exp to _mg_to_whole(exponent, "exponent")
+        if mg_p2_exp < 0 or mg_p2_exp > 30 then
+            give back _mg_fail("exponent must be from 0 to 30")
+        end
+        give back math.pow(2, mg_p2_exp)
     end
     to validate_min_code_size(value, strict)
         set mg_vm_strict to no
@@ -98,50 +289,59 @@ module media_gif_lzw
         else if strict is no then
             set mg_vm_strict to no
         else if strict is not nothing then
-            _mg_fail("strict must be yes or no")
+            give back _mg_fail("strict must be yes or no")
         end
         set mg_vm_number to value
         if type_of(value) is "decimal" then
             set mg_vm_ok to yes
+            set mg_vm_text to ""
             try
+                set mg_vm_text to decimal.to_text(value)
                 set mg_vm_number to decimal.to_number(value)
             catch mg_vm_problem
                 set mg_vm_ok to no
             end
+            if mg_vm_ok is yes then
+                if not is_text(mg_vm_text) then
+                    set mg_vm_ok to no
+                else if contains(mg_vm_text, ".") or contains(mg_vm_text, "e") or contains(mg_vm_text, "E") then
+                    set mg_vm_ok to no
+                end
+            end
             if mg_vm_ok is no then
                 if mg_vm_strict is yes then
-                    _mg_fail("minimum code size must be a whole number from 2 to 8")
+                    give back _mg_fail("minimum code size must be a whole number from 2 to 8")
                 end
                 give back no
             end
         end
         if not is_number(mg_vm_number) then
             if mg_vm_strict is yes then
-                _mg_fail("minimum code size must be a whole number from 2 to 8")
+                give back _mg_fail("minimum code size must be a whole number from 2 to 8")
             end
             give back no
         end
         if mg_vm_number is not mg_vm_number then
             if mg_vm_strict is yes then
-                _mg_fail("minimum code size must be a finite whole number from 2 to 8")
+                give back _mg_fail("minimum code size must be a finite whole number from 2 to 8")
             end
             give back no
         end
         if mg_vm_number - mg_vm_number is not 0 then
             if mg_vm_strict is yes then
-                _mg_fail("minimum code size must be a finite whole number from 2 to 8")
+                give back _mg_fail("minimum code size must be a finite whole number from 2 to 8")
             end
             give back no
         end
         if mg_vm_number is not math.floor(mg_vm_number) then
             if mg_vm_strict is yes then
-                _mg_fail("minimum code size must be a whole number from 2 to 8")
+                give back _mg_fail("minimum code size must be a whole number from 2 to 8")
             end
             give back no
         end
         if mg_vm_number < MG_MIN_CODE_SIZE or mg_vm_number > MG_MAX_MIN_CODE_SIZE then
             if mg_vm_strict is yes then
-                _mg_fail("minimum code size must be from 2 to 8")
+                give back _mg_fail("minimum code size must be from 2 to 8")
             end
             give back no
         end
@@ -154,74 +354,546 @@ module media_gif_lzw
         end
         give back mg_wn_width
     end
+    to _mg_reset_mode(value)
+        if value is nothing then
+            give back "both"
+        end
+        if not is_text(value) then
+            give back _mg_fail("mode must be encode, decode, or both")
+        end
+        // Bound the text before trimming/lowercasing so attacker-controlled
+        // huge values cannot force native allocation amplification.
+        if length(value) > 16 then
+            give back _mg_fail("mode must be encode, decode, or both")
+        end
+        set mg_rmode_trimmed to text.trim(value)
+        if length(mg_rmode_trimmed) > 8 then
+            give back _mg_fail("mode must be encode, decode, or both")
+        end
+        set mg_rmode_text to lowercase(mg_rmode_trimmed)
+        if mg_rmode_text is not "encode" and mg_rmode_text is not "decode" and mg_rmode_text is not "both" then
+            give back _mg_fail("mode must be encode, decode, or both")
+        end
+        give back mg_rmode_text
+    end
+    to _mg_min_for_clear(clear_code)
+        set mg_mfc_clear to _mg_to_whole(clear_code, "clear_code")
+        if mg_mfc_clear is 4 then
+            give back 2
+        end
+        if mg_mfc_clear is 8 then
+            give back 3
+        end
+        if mg_mfc_clear is 16 then
+            give back 4
+        end
+        if mg_mfc_clear is 32 then
+            give back 5
+        end
+        if mg_mfc_clear is 64 then
+            give back 6
+        end
+        if mg_mfc_clear is 128 then
+            give back 7
+        end
+        if mg_mfc_clear is 256 then
+            give back 8
+        end
+        give back _mg_fail("clear_code must be a power of two from 4 to 256")
+        give back 2
+    end
+    to _mg_cw_list_field(record, key, expected_len)
+        if not is_record(record) then
+            give back _mg_fail("code_width record must be a record")
+        end
+        if not is_text(key) then
+            give back _mg_fail("code_width field key must be text")
+        end
+        if expected_len is not nothing then
+            set mg_clf_expected to _mg_to_whole(expected_len, "expected length")
+            if mg_clf_expected < 0 then
+                give back _mg_fail("expected length must not be negative")
+            end
+            set expected_len to mg_clf_expected
+        end
+        set mg_clf_value to collections.field(record, key)
+        if not is_list(mg_clf_value) then
+            give back _mg_fail("code_width record " + key + " must be a list")
+        end
+        if expected_len is not nothing and length(mg_clf_value) is not expected_len then
+            give back _mg_fail("code_width record " + key + " has inconsistent length")
+        end
+        give back yes
+    end
+    to _mg_cw_dict_field(record, key, expected_len)
+        if not is_record(record) then
+            give back _mg_fail("code_width record must be a record")
+        end
+        if not is_text(key) then
+            give back _mg_fail("code_width field key must be text")
+        end
+        if expected_len is not nothing then
+            set mg_cdf_expected to _mg_to_whole(expected_len, "expected length")
+            if mg_cdf_expected < 0 then
+                give back _mg_fail("expected length must not be negative")
+            end
+            set expected_len to mg_cdf_expected
+        end
+        set mg_cdf_value to collections.field(record, key)
+        if not is_record(mg_cdf_value) then
+            give back _mg_fail("code_width record " + key + " must be a dictionary")
+        end
+        if not ("entries" is in keys(mg_cdf_value)) then
+            give back _mg_fail("code_width record " + key + " must be a dictionary")
+        end
+        set mg_cdf_entries to collections.field(mg_cdf_value, "entries")
+        if not is_list(mg_cdf_entries) then
+            give back _mg_fail("code_width record " + key + " entries must be a list")
+        end
+        if expected_len is not nothing and length(mg_cdf_entries) is not expected_len then
+            give back _mg_fail("code_width record " + key + " has inconsistent length")
+        end
+        give back yes
+    end
     to code_width(value, min_code_size)
         if min_code_size is nothing then
             if is_record(value) then
+                _mg_validate_keys(value, ["code_width", "code_size", "min_code_size", "min", "mode", "clear_code", "clear", "end_code", "eoi_code", "end_of_information", "next_code", "next", "width", "overflow", "table", "dictionary", "reverse", "transitions", "literal_reverse", "reverse_literals", "entries"], "code_width record")
                 // Every recognized field in the record is validated, even when
                 // another field already supplies the answer. Conflicting aliases
-                // (code_width/code_size) or an impossible width for the stated
-                // minimum code size are rejected instead of silently ignored.
+                // (code_width/code_size/width, min/min_code_size, clear/clear_code,
+                // end code aliases, next aliases, overflow, mode, and collection
+                // shapes) or an impossible width for the stated minimum code size
+                // are rejected instead of silently ignored.
+                set mg_cw_keys to keys(value)
                 set mg_cw_found to no
                 set mg_cw_width to nothing
-                if "code_width" is in keys(value) then
+                if "code_width" is in mg_cw_keys then
                     set mg_cw_width to _mg_require_width(collections.field(value, "code_width"), "code width")
                     set mg_cw_found to yes
                 end
-                if "code_size" is in keys(value) then
+                if "code_size" is in mg_cw_keys then
                     set mg_cw_size to _mg_require_width(collections.field(value, "code_size"), "code size")
                     if mg_cw_found is yes and mg_cw_size is not mg_cw_width then
-                        _mg_fail("code_width and code_size must match when both are given")
+                        give back _mg_fail("code_width and code_size must match when both are given")
                     end
                     set mg_cw_width to mg_cw_size
                     set mg_cw_found to yes
                 end
-                if "min_code_size" is in keys(value) then
+                if "width" is in mg_cw_keys then
+                    set mg_cw_width_alias to _mg_require_width(collections.field(value, "width"), "width")
+                    if mg_cw_found is yes and mg_cw_width_alias is not mg_cw_width then
+                        give back _mg_fail("code_width, code_size, and width must match when given together")
+                    end
+                    set mg_cw_width to mg_cw_width_alias
+                    set mg_cw_found to yes
+                end
+                set mg_cw_min_found to no
+                set mg_cw_min_explicit to no
+                set mg_cw_min to nothing
+                if "min_code_size" is in mg_cw_keys then
                     set mg_cw_min to _mg_require_min(collections.field(value, "min_code_size"), "minimum code size")
+                    set mg_cw_min_found to yes
+                    set mg_cw_min_explicit to yes
+                end
+                if "min" is in mg_cw_keys then
+                    set mg_cw_min_alias to _mg_require_min(collections.field(value, "min"), "minimum code size")
+                    if mg_cw_min_found is yes and mg_cw_min_alias is not mg_cw_min then
+                        give back _mg_fail("min and min_code_size must match when both are given")
+                    end
+                    set mg_cw_min to mg_cw_min_alias
+                    set mg_cw_min_found to yes
+                    set mg_cw_min_explicit to yes
+                end
+                if "mode" is in mg_cw_keys then
+                    set mg_cw_mode to _mg_reset_mode(collections.field(value, "mode"))
+                end
+                set mg_cw_clear_found to no
+                set mg_cw_clear_value to nothing
+                if "clear_code" is in mg_cw_keys then
+                    set mg_cw_cc to _mg_to_whole(collections.field(value, "clear_code"), "clear_code")
+                    if mg_cw_cc < 4 or mg_cw_cc > 256 then
+                        give back _mg_fail("clear_code must be from 4 to 256")
+                    end
+                    if mg_cw_min_found is yes then
+                        if mg_cw_cc is not _mg_pow2(mg_cw_min) then
+                            give back _mg_fail("clear_code must match minimum code size")
+                        end
+                    end
+                    set mg_cw_clear_value to mg_cw_cc
+                    set mg_cw_clear_found to yes
+                end
+                if "clear" is in mg_cw_keys then
+                    set mg_cw_clear_alias to _mg_to_whole(collections.field(value, "clear"), "clear")
+                    if mg_cw_clear_alias < 4 or mg_cw_clear_alias > 256 then
+                        give back _mg_fail("clear must be from 4 to 256")
+                    end
+                    if mg_cw_clear_found is yes and mg_cw_clear_alias is not mg_cw_clear_value then
+                        give back _mg_fail("clear and clear_code must match when both are given")
+                    end
+                    if mg_cw_min_found is yes then
+                        if mg_cw_clear_alias is not _mg_pow2(mg_cw_min) then
+                            give back _mg_fail("clear must match minimum code size")
+                        end
+                    end
+                    set mg_cw_clear_value to mg_cw_clear_alias
+                    set mg_cw_clear_found to yes
+                end
+                if mg_cw_min_found is no and mg_cw_clear_found is yes then
+                    set mg_cw_min to _mg_min_for_clear(mg_cw_clear_value)
+                    set mg_cw_min_found to yes
+                end
+                set mg_cw_clear to nothing
+                if mg_cw_min_found is yes then
+                    set mg_cw_clear to _mg_pow2(mg_cw_min)
+                else if mg_cw_clear_found is yes then
+                    set mg_cw_clear to mg_cw_clear_value
+                end
+                set mg_cw_end_found to no
+                set mg_cw_end_value to nothing
+                if "end_code" is in mg_cw_keys then
+                    set mg_cw_ec to _mg_to_whole(collections.field(value, "end_code"), "end_code")
+                    if mg_cw_ec < 5 or mg_cw_ec > 257 then
+                        give back _mg_fail("end_code must be from 5 to 257")
+                    end
+                    if mg_cw_clear is not nothing then
+                        if mg_cw_ec is not mg_cw_clear + 1 then
+                            give back _mg_fail("end_code must equal clear_code + 1")
+                        end
+                    end
+                    set mg_cw_end_value to mg_cw_ec
+                    set mg_cw_end_found to yes
+                end
+                if "eoi_code" is in mg_cw_keys then
+                    set mg_cw_eoi to _mg_to_whole(collections.field(value, "eoi_code"), "eoi_code")
+                    if mg_cw_eoi < 5 or mg_cw_eoi > 257 then
+                        give back _mg_fail("eoi_code must be from 5 to 257")
+                    end
+                    if mg_cw_end_found is yes and mg_cw_eoi is not mg_cw_end_value then
+                        give back _mg_fail("eoi_code and end_code must match when both are given")
+                    end
+                    if mg_cw_clear is not nothing then
+                        if mg_cw_eoi is not mg_cw_clear + 1 then
+                            give back _mg_fail("eoi_code must equal clear_code + 1")
+                        end
+                    end
+                    set mg_cw_end_value to mg_cw_eoi
+                    set mg_cw_end_found to yes
+                end
+                if "end_of_information" is in mg_cw_keys then
+                    set mg_cw_eoi_name to _mg_to_whole(collections.field(value, "end_of_information"), "end_of_information")
+                    if mg_cw_eoi_name < 5 or mg_cw_eoi_name > 257 then
+                        give back _mg_fail("end_of_information must be from 5 to 257")
+                    end
+                    if mg_cw_end_found is yes and mg_cw_eoi_name is not mg_cw_end_value then
+                        give back _mg_fail("end_of_information and end_code must match when both are given")
+                    end
+                    if mg_cw_clear is not nothing then
+                        if mg_cw_eoi_name is not mg_cw_clear + 1 then
+                            give back _mg_fail("end_of_information must equal clear_code + 1")
+                        end
+                    end
+                    set mg_cw_end_value to mg_cw_eoi_name
+                    set mg_cw_end_found to yes
+                end
+                if mg_cw_end_found is yes and mg_cw_clear is nothing then
+                    // An end code on its own still determines the only clear
+                    // code that could be valid (clear = end - 1), so reject
+                    // non-power-of-two implied clear codes instead of
+                    // accepting a contradictory state record.
+                    set mg_cw_end_clear to mg_cw_end_value - 1
+                    if mg_cw_end_clear < 4 or mg_cw_end_clear > 256 then
+                        give back _mg_fail("end_code must equal clear_code + 1")
+                    end
+                    set mg_cw_end_min to _mg_min_for_clear(mg_cw_end_clear)
+                    set mg_cw_clear to mg_cw_end_clear
+                    set mg_cw_clear_value to mg_cw_end_clear
+                    set mg_cw_clear_found to yes
+                    set mg_cw_min to mg_cw_end_min
+                    set mg_cw_min_found to yes
+                end
+                set mg_cw_next_found to no
+                set mg_cw_next_value to nothing
+                if "next_code" is in mg_cw_keys then
+                    set mg_cw_nc to _mg_to_whole(collections.field(value, "next_code"), "next_code")
+                    if mg_cw_nc < 0 or mg_cw_nc > MG_MAX_CODE + 1 then
+                        give back _mg_fail("next_code must be from 0 to 4096")
+                    end
+                    if mg_cw_clear is not nothing then
+                        if mg_cw_nc < mg_cw_clear + 2 then
+                            give back _mg_fail("next_code must be at least clear_code + 2")
+                        end
+                    end
+                    set mg_cw_next_value to mg_cw_nc
+                    set mg_cw_next_found to yes
+                end
+                if "next" is in mg_cw_keys then
+                    set mg_cw_next_alias to _mg_to_whole(collections.field(value, "next"), "next")
+                    if mg_cw_next_alias < 0 or mg_cw_next_alias > MG_MAX_CODE + 1 then
+                        give back _mg_fail("next must be from 0 to 4096")
+                    end
+                    if mg_cw_next_found is yes and mg_cw_next_alias is not mg_cw_next_value then
+                        give back _mg_fail("next and next_code must match when both are given")
+                    end
+                    if mg_cw_clear is not nothing then
+                        if mg_cw_next_alias < mg_cw_clear + 2 then
+                            give back _mg_fail("next must be at least clear_code + 2")
+                        end
+                    end
+                    set mg_cw_next_value to mg_cw_next_alias
+                    set mg_cw_next_found to yes
+                end
+                if "entries" is in mg_cw_keys then
+                    set mg_cw_entries to _mg_to_whole(collections.field(value, "entries"), "entries")
+                    if mg_cw_entries < 0 or mg_cw_entries > MG_MAX_CODE + 1 then
+                        give back _mg_fail("entries must be from 0 to 4096")
+                    end
+                    if mg_cw_next_found is yes and mg_cw_entries is not mg_cw_next_value then
+                        give back _mg_fail("entries and next_code must match when both are given")
+                    end
+                    if mg_cw_clear is not nothing then
+                        if mg_cw_entries < mg_cw_clear + 2 then
+                            give back _mg_fail("entries must be at least clear_code + 2")
+                        end
+                    end
+                    set mg_cw_next_value to mg_cw_entries
+                    set mg_cw_next_found to yes
+                end
+                set mg_cw_overflow_found to no
+                set mg_cw_overflow_value to nothing
+                if "overflow" is in mg_cw_keys then
+                    set mg_cw_overflow to _mg_to_whole(collections.field(value, "overflow"), "overflow")
+                    if mg_cw_overflow < 8 or mg_cw_overflow > 4096 then
+                        give back _mg_fail("overflow must be from 8 to 4096")
+                    end
+                    set mg_cw_overflow_ok to no
+                    set mg_cw_probe_width to 3
+                    while mg_cw_probe_width <= MG_MAX_CODE_SIZE
+                        if mg_cw_overflow is _mg_pow2(mg_cw_probe_width) then
+                            set mg_cw_overflow_ok to yes
+                        end
+                        set mg_cw_probe_width to mg_cw_probe_width + 1
+                    end
+                    if mg_cw_overflow_ok is no then
+                        give back _mg_fail("overflow must be a power of two from 8 to 4096")
+                    end
+                    if mg_cw_found is yes then
+                        if mg_cw_overflow is not _mg_pow2(mg_cw_width) then
+                            give back _mg_fail("overflow must equal 2^code_width")
+                        end
+                    end
+                    set mg_cw_overflow_value to mg_cw_overflow
+                    set mg_cw_overflow_found to yes
+                end
+                // Shape-check every collection and remember its length so
+                // states whose clear code is only implied by next_code can
+                // still be validated against a single candidate minimum.
+                set mg_cw_table_len to nothing
+                if "table" is in mg_cw_keys then
+                    _mg_cw_list_field(value, "table", nothing)
+                    set mg_cw_table_len to length(collections.field(value, "table"))
+                end
+                set mg_cw_dictionary_len to nothing
+                if "dictionary" is in mg_cw_keys then
+                    _mg_cw_list_field(value, "dictionary", nothing)
+                    set mg_cw_dictionary_len to length(collections.field(value, "dictionary"))
+                end
+                set mg_cw_reverse_len to nothing
+                if "reverse" is in mg_cw_keys then
+                    _mg_cw_dict_field(value, "reverse", nothing)
+                    set mg_cw_reverse_len to length(collections.field(collections.field(value, "reverse"), "entries"))
+                end
+                set mg_cw_transitions_len to nothing
+                if "transitions" is in mg_cw_keys then
+                    _mg_cw_dict_field(value, "transitions", nothing)
+                    set mg_cw_transitions_len to length(collections.field(collections.field(value, "transitions"), "entries"))
+                end
+                set mg_cw_literal_observed to nothing
+                if "literal_reverse" is in mg_cw_keys then
+                    _mg_cw_dict_field(value, "literal_reverse", nothing)
+                    set mg_cw_literal_observed to length(collections.field(collections.field(value, "literal_reverse"), "entries"))
+                end
+                set mg_cw_reverse_literals_observed to nothing
+                if "reverse_literals" is in mg_cw_keys then
+                    _mg_cw_dict_field(value, "reverse_literals", nothing)
+                    set mg_cw_reverse_literals_observed to length(collections.field(collections.field(value, "reverse_literals"), "entries"))
+                end
+                if mg_cw_literal_observed is not nothing and mg_cw_reverse_literals_observed is not nothing then
+                    if mg_cw_literal_observed is not mg_cw_reverse_literals_observed then
+                        give back _mg_fail("code_width record literal_reverse and reverse_literals must match when both are given")
+                    end
+                end
+                set mg_cw_inferred_literal_len to mg_cw_literal_observed
+                if mg_cw_inferred_literal_len is nothing then
+                    set mg_cw_inferred_literal_len to mg_cw_reverse_literals_observed
+                end
+                if mg_cw_clear is nothing and mg_cw_inferred_literal_len is not nothing then
+                    // The inverse literal table has exactly clear_code
+                    // entries, so its length also implies the clear code
+                    // rather than skipping the length check entirely.
+                    if mg_cw_inferred_literal_len < 4 or mg_cw_inferred_literal_len > 256 then
+                        give back _mg_fail("code_width record literal_reverse has inconsistent length")
+                    end
+                    set mg_cw_literal_min to _mg_min_for_clear(mg_cw_inferred_literal_len)
+                    set mg_cw_clear to mg_cw_inferred_literal_len
+                    set mg_cw_clear_value to mg_cw_inferred_literal_len
+                    set mg_cw_clear_found to yes
+                    set mg_cw_min to mg_cw_literal_min
+                    set mg_cw_min_found to yes
+                    if mg_cw_next_found is yes then
+                        if mg_cw_next_value < mg_cw_clear + 2 then
+                            give back _mg_fail("next_code must be at least clear_code + 2")
+                        end
+                    end
+                end
+                set mg_cw_dict_len to 0
+                if mg_cw_next_found is yes then
+                    if mg_cw_clear is not nothing then
+                        set mg_cw_dict_len to mg_cw_next_value - (mg_cw_clear + 2)
+                    else
+                        // Deferred to the candidate-minimum loop below.
+                        set mg_cw_dict_len to nothing
+                    end
+                end
+                set mg_cw_literal_len to nothing
+                if mg_cw_clear is not nothing then
+                    set mg_cw_literal_len to mg_cw_clear
+                end
+                if mg_cw_dict_len is not nothing then
+                    if mg_cw_table_len is not nothing and mg_cw_table_len is not mg_cw_dict_len then
+                        give back _mg_fail("code_width record table has inconsistent length")
+                    end
+                    if mg_cw_dictionary_len is not nothing and mg_cw_dictionary_len is not mg_cw_dict_len then
+                        give back _mg_fail("code_width record dictionary has inconsistent length")
+                    end
+                    if mg_cw_reverse_len is not nothing and mg_cw_reverse_len is not mg_cw_dict_len then
+                        give back _mg_fail("code_width record reverse has inconsistent length")
+                    end
+                    if mg_cw_transitions_len is not nothing and mg_cw_transitions_len is not mg_cw_dict_len then
+                        give back _mg_fail("code_width record transitions has inconsistent length")
+                    end
+                end
+                if mg_cw_literal_len is not nothing then
+                    if mg_cw_literal_observed is not nothing and mg_cw_literal_observed is not mg_cw_literal_len then
+                        give back _mg_fail("code_width record literal_reverse has inconsistent length")
+                    end
+                    if mg_cw_reverse_literals_observed is not nothing and mg_cw_reverse_literals_observed is not mg_cw_literal_len then
+                        give back _mg_fail("code_width record reverse_literals has inconsistent length")
+                    end
+                end
+                if mg_cw_min_found is yes then
+                    if mg_cw_next_found is yes and mg_cw_clear is not nothing then
+                        if mg_cw_next_value < mg_cw_clear + 2 then
+                            give back _mg_fail("next_code must be at least clear_code + 2")
+                        end
+                    end
                     if mg_cw_found is yes then
                         if mg_cw_width < mg_cw_min + 1 then
-                            _mg_fail("code width " + to_text(mg_cw_width) + " is narrower than minimum code size " + to_text(mg_cw_min) + " allows")
+                            give back _mg_fail("code width " + to_text(mg_cw_width) + " is narrower than minimum code size " + to_text(mg_cw_min) + " allows")
+                        end
+                        if mg_cw_min_explicit is no and mg_cw_clear_found is yes and mg_cw_next_found is no and mg_cw_width is not mg_cw_min + 1 then
+                            give back _mg_fail("code width " + to_text(mg_cw_width) + " contradicts clear_code " + to_text(mg_cw_clear_value))
+                        end
+                        if mg_cw_next_found is yes then
+                            set mg_cw_expected_width to _mg_width_for_next(mg_cw_next_value, mg_cw_min)
+                            if mg_cw_width is not mg_cw_expected_width then
+                                give back _mg_fail("code width " + to_text(mg_cw_width) + " contradicts next_code " + to_text(mg_cw_next_value))
+                            end
                         end
                     else
-                        set mg_cw_width to mg_cw_min + 1
+                        if mg_cw_next_found is yes then
+                            set mg_cw_width to _mg_width_for_next(mg_cw_next_value, mg_cw_min)
+                        else
+                            set mg_cw_width to mg_cw_min + 1
+                        end
                         set mg_cw_found to yes
+                    end
+                else if mg_cw_found is yes and mg_cw_next_found is yes then
+                    // Without an explicit minimum or clear code, accept the
+                    // pair only when at least one minimum code size makes the
+                    // next-code value, width, and every supplied collection
+                    // length consistent together.
+                    set mg_cw_candidate_ok to no
+                    set mg_cw_candidate_min to MG_MIN_CODE_SIZE
+                    while mg_cw_candidate_min <= MG_MAX_MIN_CODE_SIZE
+                        set mg_cw_candidate_clear to _mg_pow2(mg_cw_candidate_min)
+                        if mg_cw_next_value >= mg_cw_candidate_clear + 2 and mg_cw_next_value <= MG_MAX_CODE + 1 then
+                            if mg_cw_width is _mg_width_for_next(mg_cw_next_value, mg_cw_candidate_min) then
+                                if mg_cw_width >= mg_cw_candidate_min + 1 then
+                                    set mg_cw_candidate_dict_len to mg_cw_next_value - (mg_cw_candidate_clear + 2)
+                                    set mg_cw_candidate_ok to yes
+                                    if mg_cw_table_len is not nothing and mg_cw_table_len is not mg_cw_candidate_dict_len then
+                                        set mg_cw_candidate_ok to no
+                                    end
+                                    if mg_cw_dictionary_len is not nothing and mg_cw_dictionary_len is not mg_cw_candidate_dict_len then
+                                        set mg_cw_candidate_ok to no
+                                    end
+                                    if mg_cw_reverse_len is not nothing and mg_cw_reverse_len is not mg_cw_candidate_dict_len then
+                                        set mg_cw_candidate_ok to no
+                                    end
+                                    if mg_cw_transitions_len is not nothing and mg_cw_transitions_len is not mg_cw_candidate_dict_len then
+                                        set mg_cw_candidate_ok to no
+                                    end
+                                    if mg_cw_literal_observed is not nothing and mg_cw_literal_observed is not mg_cw_candidate_clear then
+                                        set mg_cw_candidate_ok to no
+                                    end
+                                    if mg_cw_reverse_literals_observed is not nothing and mg_cw_reverse_literals_observed is not mg_cw_candidate_clear then
+                                        set mg_cw_candidate_ok to no
+                                    end
+                                end
+                            end
+                        end
+                        set mg_cw_candidate_min to mg_cw_candidate_min + 1
+                    end
+                    if mg_cw_candidate_ok is no then
+                        give back _mg_fail("code width " + to_text(mg_cw_width) + " contradicts next_code " + to_text(mg_cw_next_value))
+                    end
+                end
+                if mg_cw_found is yes and mg_cw_overflow_found is yes then
+                    if mg_cw_overflow_value is not _mg_pow2(mg_cw_width) then
+                        give back _mg_fail("overflow must equal 2^code_width")
                     end
                 end
                 if mg_cw_found is yes then
                     give back mg_cw_width
                 end
             end
-            give back _mg_require_min(value, "minimum code size") + 1
+            set mg_cw_single to _mg_require_min(value, "minimum code size")
+            if mg_cw_single >= 3 and mg_cw_single <= 7 then
+                give back _mg_fail("code_width argument " + to_text(mg_cw_single) + " is ambiguous: pass a record for a width or pass next code and minimum code size")
+            end
+            give back mg_cw_single + 1
         end
         set mg_cw_first to _mg_to_whole(value, "code width argument")
-        set mg_cw_second to _mg_to_whole(min_code_size, "minimum code size")
+        set mg_cw_second to _mg_require_min(min_code_size, "minimum code size")
         set mg_cw_next to mg_cw_first
         set mg_cw_min to mg_cw_second
         if mg_cw_first >= MG_MIN_CODE_SIZE and mg_cw_first <= MG_MAX_MIN_CODE_SIZE then
-            if mg_cw_second > MG_MAX_MIN_CODE_SIZE then
-                set mg_cw_min to mg_cw_first
-                set mg_cw_next to mg_cw_second
-            else if mg_cw_second >= MG_MIN_CODE_SIZE and mg_cw_second <= MG_MAX_MIN_CODE_SIZE then
-                if mg_cw_first < mg_cw_second then
-                    _mg_fail("code_width arguments are ambiguous: pass next code first and minimum code size second")
-                end
-                set mg_cw_next to mg_cw_first
-                set mg_cw_min to mg_cw_second
+            if mg_cw_first < mg_cw_second then
+                give back _mg_fail("code_width arguments are ambiguous: pass next code first and minimum code size second")
             end
         end
-        set mg_cw_min to _mg_require_min(mg_cw_min, "minimum code size")
+        set mg_cw_pos_clear to _mg_pow2(mg_cw_min)
         if mg_cw_next < 0 then
-            _mg_fail("next code must not be negative")
+            give back _mg_fail("next code must not be negative")
+        end
+        if mg_cw_next < mg_cw_pos_clear + 2 then
+            give back _mg_fail("next code must be at least clear_code + 2")
+        end
+        if mg_cw_next > MG_MAX_CODE + 1 then
+            give back _mg_fail("next code must be from 0 to 4096")
         end
         give back _mg_width_for_next(mg_cw_next, mg_cw_min)
     end
     to _mg_decode_table(clear_code)
-        set mg_dt_table to collections.defaultdict(nothing)
-        set mg_dt_index to 0
-        while mg_dt_index < clear_code
-            set mg_dt_table to collections.put(mg_dt_table, mg_dt_index, [mg_dt_index])
-            set mg_dt_index to mg_dt_index + 1
+        // The decoder table is a list indexed by code - (clear_code + 2).
+        // Literal codes are resolved directly, so a freshly reset dictionary
+        // has no appended entries yet.
+        set mg_dt_clear to _mg_to_whole(clear_code, "clear_code")
+        if mg_dt_clear is not 4 and mg_dt_clear is not 8 and mg_dt_clear is not 16 and mg_dt_clear is not 32 and mg_dt_clear is not 64 and mg_dt_clear is not 128 and mg_dt_clear is not 256 then
+            give back _mg_fail("clear_code must be a power of two from 4 to 256")
         end
-        give back mg_dt_table
+        give back []
     end
     to _mg_table_entry(table, code, clear_code)
         if code < 0 or code > MG_MAX_CODE then
@@ -238,12 +910,16 @@ module media_gif_lzw
     end
     to _mg_limit(options, key, fallback)
         set mg_lim_value to _mg_option(options, key, fallback)
-        if mg_lim_value is nothing then
-            give back nothing
-        end
+        // Explicit nothing is not a disable switch for untrusted options: it
+        // falls through to whole-number validation and fails closed. The
+        // upper bound keeps every derived cap (max_input * 8 and
+        // max_output + 4096) finite and exact for huge finite literals.
         set mg_lim_number to _mg_to_whole(mg_lim_value, key)
         if mg_lim_number < 0 then
-            _mg_fail(key + " must not be negative")
+            give back _mg_fail(key + " must not be negative")
+        end
+        if mg_lim_number > MG_MAX_LIMIT then
+            give back _mg_fail(key + " must be at most " + to_text(MG_MAX_LIMIT))
         end
         give back mg_lim_number
     end
@@ -252,9 +928,13 @@ module media_gif_lzw
         // keyed by its decimal literal text and maps to its code. Dictionary
         // transitions built while encoding use pair keys ("prefix_code,symbol")
         // and are deliberately kept in a separate table below.
+        set mg_rt_clear to _mg_to_whole(clear_code, "clear_code")
+        if mg_rt_clear is not 4 and mg_rt_clear is not 8 and mg_rt_clear is not 16 and mg_rt_clear is not 32 and mg_rt_clear is not 64 and mg_rt_clear is not 128 and mg_rt_clear is not 256 then
+            give back _mg_fail("clear_code must be a power of two from 4 to 256")
+        end
         set mg_rt_table to collections.defaultdict(nothing)
         set mg_rt_index to 0
-        while mg_rt_index < clear_code
+        while mg_rt_index < mg_rt_clear
             set mg_rt_table to collections.put(mg_rt_table, to_text(mg_rt_index), mg_rt_index)
             set mg_rt_index to mg_rt_index + 1
         end
@@ -263,36 +943,38 @@ module media_gif_lzw
     to _mg_empty_pair_table()
         give back collections.defaultdict(nothing)
     end
-    to _mg_reset_mode(value)
-        if value is nothing then
-            give back "both"
-        end
-        if not is_text(value) then
-            _mg_fail("mode must be encode, decode, or both")
-        end
-        set mg_rmode_text to lowercase(text.trim(value))
-        if mg_rmode_text is not "encode" and mg_rmode_text is not "decode" and mg_rmode_text is not "both" then
-            _mg_fail("mode must be encode, decode, or both")
-        end
-        give back mg_rmode_text
-    end
     to reset_dictionary(min_code_size, mode)
         set mg_rd_arg to min_code_size
         set mg_rd_mode_arg to mode
         if is_record(mg_rd_arg) then
             set mg_rd_record to mg_rd_arg
-            if "mode" is in keys(mg_rd_record) and mg_rd_mode_arg is nothing then
+            _mg_validate_keys(mg_rd_record, ["min_code_size", "min", "mode"], "reset_dictionary record")
+            if mg_rd_mode_arg is not nothing then
+                give back _mg_fail("minimum code size record cannot be combined with a mode argument")
+            end
+            if "mode" is in keys(mg_rd_record) then
                 set mg_rd_mode_arg to collections.field(mg_rd_record, "mode")
             end
+            set mg_rd_min_found to no
+            set mg_rd_min_value to nothing
             if "min_code_size" is in keys(mg_rd_record) then
-                set mg_rd_arg to collections.field(mg_rd_record, "min_code_size")
-            else if "min" is in keys(mg_rd_record) then
-                set mg_rd_arg to collections.field(mg_rd_record, "min")
-            else
-                _mg_fail("minimum code size record must contain min_code_size or min")
+                set mg_rd_min_value to _mg_require_min(collections.field(mg_rd_record, "min_code_size"), "minimum code size")
+                set mg_rd_min_found to yes
             end
+            if "min" is in keys(mg_rd_record) then
+                set mg_rd_min_alias to _mg_require_min(collections.field(mg_rd_record, "min"), "minimum code size")
+                if mg_rd_min_found is yes and mg_rd_min_alias is not mg_rd_min_value then
+                    give back _mg_fail("min and min_code_size must match when both are given")
+                end
+                set mg_rd_min_value to mg_rd_min_alias
+                set mg_rd_min_found to yes
+            end
+            if mg_rd_min_found is no then
+                give back _mg_fail("minimum code size record must contain min_code_size or min")
+            end
+            set mg_rd_arg to mg_rd_min_value
         else if is_record(mg_rd_mode_arg) then
-            _mg_fail("mode must be encode, decode, or both")
+            give back _mg_fail("mode must be encode, decode, or both")
         end
         set mg_rd_mode to _mg_reset_mode(mg_rd_mode_arg)
         set mg_rd_min to 8
@@ -306,11 +988,17 @@ module media_gif_lzw
         set mg_rd_table to _mg_decode_table(mg_rd_clear)
         set mg_rd_literal_reverse to _mg_literal_reverse_table(mg_rd_clear)
         set mg_rd_reverse to _mg_empty_pair_table()
+        // Aliases receive the same snapshot value so table/dictionary,
+        // literal_reverse/reverse_literals, and reverse/transitions never
+        // diverge when a caller inspects or drives the state machine manually.
         give back {mode: mg_rd_mode, min_code_size: mg_rd_min, clear_code: mg_rd_clear, clear: mg_rd_clear, end_code: mg_rd_end, eoi_code: mg_rd_end, end_of_information: mg_rd_end, next_code: mg_rd_next, next: mg_rd_next, code_size: mg_rd_width, code_width: mg_rd_width, width: mg_rd_width, overflow: _mg_pow2(mg_rd_width), table: mg_rd_table, dictionary: mg_rd_table, reverse: mg_rd_reverse, transitions: mg_rd_reverse, literal_reverse: mg_rd_literal_reverse, reverse_literals: mg_rd_literal_reverse, entries: mg_rd_next}
     end
     to _mg_option(options, key, fallback)
         if options is not nothing and not is_record(options) then
-            _mg_fail("options must be a record or nothing")
+            give back _mg_fail("options must be a record or nothing")
+        end
+        if not is_text(key) then
+            give back _mg_fail("option key must be text")
         end
         if is_record(options) then
             if key is in keys(options) then
@@ -327,100 +1015,192 @@ module media_gif_lzw
         if mg_ob_value is no then
             give back no
         end
-        _mg_fail(key + " must be yes or no")
+        give back _mg_fail(key + " must be yes or no")
     end
-    to _mg_text_within_limit(data, max_input, label)
-        if max_input is nothing then
-            give back yes
+    to _mg_option_has(options, key)
+        if options is not nothing and not is_record(options) then
+            give back _mg_fail("options must be a record or nothing")
         end
-        set mg_tl_chars to length(data)
-        if mg_tl_chars > max_input then
-            _mg_fail("input exceeds max_input of " + to_text(max_input) + " " + label)
+        if not is_text(key) then
+            give back _mg_fail("option key must be text")
         end
-        if mg_tl_chars is 0 then
-            give back yes
+        if is_record(options) then
+            give back key is in keys(options)
         end
-        // Convert in bounded slices whose worst-case UTF-8 expansion is no
-        // larger than max_input, so oversized multi-byte input fails before a
-        // full allocation or conversion.
-        set mg_tl_chunk to math.floor(max_input / 4)
-        if mg_tl_chunk < 1 then
-            set mg_tl_chunk to 1
+        give back no
+    end
+    to _mg_option_alias_bool(options, first_key, second_key, fallback)
+        if not is_text(first_key) or not is_text(second_key) then
+            give back _mg_fail("option keys must be text")
         end
-        set mg_tl_total to 0
-        set mg_tl_pos to 0
-        while mg_tl_pos < mg_tl_chars
-            set mg_tl_remain to mg_tl_chars - mg_tl_pos
-            set mg_tl_take to mg_tl_chunk
-            if mg_tl_take > mg_tl_remain then
-                set mg_tl_take to mg_tl_remain
+        set mg_oab_first to _mg_option_bool(options, first_key, fallback)
+        set mg_oab_second to _mg_option_bool(options, second_key, fallback)
+        if _mg_option_has(options, first_key) and _mg_option_has(options, second_key) then
+            if mg_oab_first is not mg_oab_second then
+                give back _mg_fail(first_key + " and " + second_key + " options must match when both are given")
             end
-            set mg_tl_piece to text.slice(data, mg_tl_pos, mg_tl_take)
-            set mg_tl_total to mg_tl_total + length(bytes.from_text(mg_tl_piece))
-            if mg_tl_total > max_input then
-                _mg_fail("input exceeds max_input of " + to_text(max_input) + " " + label)
-            end
-            set mg_tl_pos to mg_tl_pos + mg_tl_take
         end
-        give back yes
+        if _mg_option_has(options, first_key) then
+            give back mg_oab_first
+        end
+        give back mg_oab_second
+    end
+    to _mg_text_bytes(data, max_input, label)
+        if not is_text(label) then
+            give back _mg_fail("text input label must be text")
+        end
+        set mg_tb_chars to length(data)
+        set mg_tb_work to MG_MAX_WORK_INPUT_BYTES
+        if label is "symbols" or label is "pixel indices" then
+            set mg_tb_work to MG_MAX_WORK_INPUT_SYMBOLS
+        end
+        if max_input is not nothing then
+            if mg_tb_chars > max_input then
+                give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " " + label)
+            end
+        end
+        if mg_tb_chars > mg_tb_work then
+            give back _mg_fail("input exceeds work budget of " + to_text(mg_tb_work) + " " + label)
+        end
+        if mg_tb_chars is 0 then
+            give back []
+        end
+        // Bounded text is converted once in native code; character-length
+        // prechecks bound the maximum UTF-8 expansion before allocation.
+        set mg_tb_out to nothing
+        set mg_tb_ok to yes
+        try
+            set mg_tb_out to bytes.from_text(data)
+        catch mg_tb_problem
+            set mg_tb_ok to no
+        end
+        if mg_tb_ok is no then
+            give back _mg_fail(label + " must be valid Unicode text")
+        end
+        set mg_tb_total to length(mg_tb_out)
+        if max_input is not nothing then
+            if mg_tb_total > max_input then
+                give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " " + label)
+            end
+        end
+        if mg_tb_total > mg_tb_work then
+            give back _mg_fail("input exceeds work budget of " + to_text(mg_tb_work) + " " + label)
+        end
+        give back mg_tb_out
     end
     to _mg_bytes(data, label)
+        if not is_text(label) then
+            give back _mg_fail("byte input label must be text")
+        end
         if is_text(data) then
-            give back bytes.from_text(data)
+            // Route every text conversion through the bounded helper so direct
+            // underscore-helper calls cannot bypass the work ceilings.
+            give back _mg_text_bytes(data, nothing, label)
         end
         if not is_list(data) then
-            _mg_fail(label + " must be text or a list of byte values")
+            give back _mg_fail(label + " must be text or a list of byte values")
+        end
+        set mg_b_data_len to length(data)
+        set mg_b_work to MG_MAX_WORK_INPUT_BYTES
+        if label is "pixel indices" or label is "symbols" then
+            set mg_b_work to MG_MAX_WORK_INPUT_SYMBOLS
+        end
+        if mg_b_data_len > mg_b_work then
+            give back _mg_fail("input exceeds work budget of " + to_text(mg_b_work) + " " + label)
+        end
+        set mg_b_needs_copy to no
+        set mg_b_index to 0
+        while mg_b_index < mg_b_data_len
+            set mg_b_raw to data[mg_b_index]
+            if type_of(mg_b_raw) is "decimal" then
+                set mg_b_value to _mg_to_whole(mg_b_raw, "byte at index " + to_text(mg_b_index))
+                set mg_b_needs_copy to yes
+            else
+                if not is_number(mg_b_raw) then
+                    give back _mg_fail("byte at index " + to_text(mg_b_index) + " must be a number")
+                end
+                if mg_b_raw - mg_b_raw is not 0 then
+                    give back _mg_fail("byte at index " + to_text(mg_b_index) + " must be a finite number")
+                end
+                if mg_b_raw % 1 is not 0 then
+                    give back _mg_fail("byte at index " + to_text(mg_b_index) + " must be a whole number")
+                end
+                set mg_b_value to mg_b_raw
+            end
+            if mg_b_value < 0 or mg_b_value > 255 then
+                give back _mg_fail("byte at index " + to_text(mg_b_index) + " must be from 0 to 255")
+            end
+            set mg_b_index to mg_b_index + 1
+        end
+        if mg_b_needs_copy is no then
+            give back data
         end
         set mg_b_out to []
         set mg_b_index to 0
-        while mg_b_index < length(data)
-            set mg_b_value to _mg_to_whole(data[mg_b_index], "byte at index " + to_text(mg_b_index))
-            if mg_b_value < 0 or mg_b_value > 255 then
-                _mg_fail("byte at index " + to_text(mg_b_index) + " must be from 0 to 255")
-            end
-            append("mg_b_out", mg_b_value)
+        while mg_b_index < mg_b_data_len
+            append("mg_b_out", _mg_to_whole(data[mg_b_index], "byte at index " + to_text(mg_b_index)))
             set mg_b_index to mg_b_index + 1
         end
         give back mg_b_out
     end
     to _mg_indices(data, clear_code, max_input)
         if is_text(data) then
-            _mg_text_within_limit(data, max_input, "symbols")
-        end
-        set mg_i_bytes to _mg_bytes(data, "pixel indices")
-        if max_input is not nothing then
-            if length(mg_i_bytes) > max_input then
-                _mg_fail("input exceeds max_input of " + to_text(max_input) + " symbols")
+            set mg_i_bytes to _mg_text_bytes(data, max_input, "symbols")
+        else
+            if is_list(data) and max_input is not nothing then
+                if length(data) > max_input then
+                    give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " symbols")
+                end
             end
-        end
-        set mg_i_out to []
+            if is_list(data) and length(data) > MG_MAX_WORK_INPUT_SYMBOLS then
+                give back _mg_fail("input exceeds work budget of " + to_text(MG_MAX_WORK_INPUT_SYMBOLS) + " symbols")
+            end
+            set mg_i_bytes to _mg_bytes(data, "pixel indices")
+    end
+        set mg_i_bytes_len to length(mg_i_bytes)
         set mg_i_index to 0
-        while mg_i_index < length(mg_i_bytes)
-            set mg_i_value to mg_i_bytes[mg_i_index]
-            if mg_i_value >= clear_code then
-                _mg_fail("pixel index " + to_text(mg_i_value) + " does not fit the " + to_text(clear_code) + "-symbol literal alphabet")
+        while mg_i_index < mg_i_bytes_len
+            if mg_i_bytes[mg_i_index] >= clear_code then
+                give back _mg_fail("pixel index " + to_text(mg_i_bytes[mg_i_index]) + " does not fit the " + to_text(clear_code) + "-symbol literal alphabet")
             end
-            append("mg_i_out", mg_i_value)
             set mg_i_index to mg_i_index + 1
         end
-        give back mg_i_out
+        give back mg_i_bytes
     end
     to _mg_codes(data, max_input)
         if not is_list(data) then
-            _mg_fail("LZW codes must be a list of whole numbers")
+            give back _mg_fail("LZW codes must be a list of whole numbers")
         end
         set mg_c_data to data
         if max_input is not nothing then
             if length(mg_c_data) > max_input then
-                _mg_fail("input exceeds max_input of " + to_text(max_input) + " codes")
+                give back _mg_fail("input exceeds max_input of " + to_text(max_input) + " codes")
             end
         end
+        if length(mg_c_data) > MG_MAX_WORK_INPUT_CODES then
+            give back _mg_fail("input exceeds work budget of " + to_text(MG_MAX_WORK_INPUT_CODES) + " codes")
+        end
         set mg_c_out to []
+        set mg_c_data_len to length(mg_c_data)
         set mg_c_index to 0
-        while mg_c_index < length(mg_c_data)
-            set mg_c_value to _mg_to_whole(mg_c_data[mg_c_index], "code at index " + to_text(mg_c_index))
+        while mg_c_index < mg_c_data_len
+            set mg_c_raw to mg_c_data[mg_c_index]
+            if type_of(mg_c_raw) is "decimal" then
+                set mg_c_value to _mg_to_whole(mg_c_raw, "code at index " + to_text(mg_c_index))
+            else
+                if not is_number(mg_c_raw) then
+                    give back _mg_fail("code at index " + to_text(mg_c_index) + " must be a number")
+                end
+                if mg_c_raw - mg_c_raw is not 0 then
+                    give back _mg_fail("code at index " + to_text(mg_c_index) + " must be a finite number")
+                end
+                if mg_c_raw % 1 is not 0 then
+                    give back _mg_fail("code at index " + to_text(mg_c_index) + " must be a whole number")
+                end
+                set mg_c_value to mg_c_raw
+            end
             if mg_c_value < 0 or mg_c_value > MG_MAX_CODE then
-                _mg_fail("code at index " + to_text(mg_c_index) + " must be from 0 to 4095")
+                give back _mg_fail("code at index " + to_text(mg_c_index) + " must be from 0 to 4095")
             end
             append("mg_c_out", mg_c_value)
             set mg_c_index to mg_c_index + 1
@@ -428,88 +1208,86 @@ module media_gif_lzw
         give back mg_c_out
     end
     to _mg_write_code(out, buffer, nbits, code, width, max_output)
+        if not is_list(out) then
+            give back _mg_fail("code writer output must be a list")
+        end
+        set mg_wc_buffer to _mg_to_whole(buffer, "bit buffer")
+        if mg_wc_buffer < 0 then
+            give back _mg_fail("bit buffer must not be negative")
+        end
+        set mg_wc_nbits to _mg_to_whole(nbits, "bit count")
+        if mg_wc_nbits < 0 or mg_wc_nbits > 7 then
+            give back _mg_fail("bit count must be from 0 to 7")
+        end
+        set mg_wc_code to _mg_to_whole(code, "code")
+        if mg_wc_code < 0 or mg_wc_code > MG_MAX_CODE then
+            give back _mg_fail("code must be from 0 to 4095")
+        end
+        set mg_wc_width to _mg_require_width(width, "code width")
+        set mg_wc_max to nothing
+        if max_output is not nothing then
+            set mg_wc_max to _mg_to_whole(max_output, "max_output")
+            if mg_wc_max < 0 then
+                give back _mg_fail("max_output must not be negative")
+            end
+        end
         set mg_wc_out to out
-        set mg_wc_buffer to buffer + code * _mg_pow2(nbits)
-        set mg_wc_nbits to nbits + width
+        set mg_wc_pending to []
+        set mg_wc_buffer to mg_wc_buffer + mg_wc_code * _mg_pow2(mg_wc_nbits)
+        set mg_wc_nbits to mg_wc_nbits + mg_wc_width
         while mg_wc_nbits >= 8
-            append("mg_wc_out", mg_wc_buffer % 256)
-            if max_output is not nothing then
-                if length(mg_wc_out) > max_output then
-                    _mg_fail("encoded output exceeds max_output of " + to_text(max_output) + " bytes")
+            if mg_wc_max is not nothing then
+                if length(out) + length(mg_wc_pending) >= mg_wc_max then
+                    give back _mg_fail("encoded output exceeds max_output of " + to_text(mg_wc_max) + " bytes")
                 end
             end
+            append("mg_wc_pending", mg_wc_buffer % 256)
             set mg_wc_buffer to math.floor(mg_wc_buffer / 256)
             set mg_wc_nbits to mg_wc_nbits - 8
         end
+        set mg_wc_pending_index to 0
+        while mg_wc_pending_index < length(mg_wc_pending)
+            append("mg_wc_out", mg_wc_pending[mg_wc_pending_index])
+            set mg_wc_pending_index to mg_wc_pending_index + 1
+        end
         give back {out: mg_wc_out, buffer: mg_wc_buffer, nbits: mg_wc_nbits}
     end
-    to _mg_read_code(data, pos, buffer, nbits, width)
-        set mg_rc_pos to pos
-        set mg_rc_buffer to buffer
-        set mg_rc_nbits to nbits
-        while mg_rc_nbits < width
-            if mg_rc_pos >= length(data) then
-                _mg_fail("compressed data ends before the end-of-information code")
-            end
-            set mg_rc_buffer to mg_rc_buffer + data[mg_rc_pos] * _mg_pow2(mg_rc_nbits)
-            set mg_rc_pos to mg_rc_pos + 1
-            set mg_rc_nbits to mg_rc_nbits + 8
-        end
-        set mg_rc_power to _mg_pow2(width)
-        set mg_rc_code to mg_rc_buffer % mg_rc_power
-        set mg_rc_buffer to math.floor(mg_rc_buffer / mg_rc_power)
-        set mg_rc_nbits to mg_rc_nbits - width
-        give back {code: mg_rc_code, pos: mg_rc_pos, buffer: mg_rc_buffer, nbits: mg_rc_nbits}
-    end
     to _mg_encode(indices, min_code_size, options)
-        set mg_e_clear to _mg_pow2(min_code_size)
+        _mg_validate_keys(options, ["max_input", "max_output"], "encode option")
+        set mg_e_min to _mg_require_min(min_code_size, "minimum code size")
+        set mg_e_clear to _mg_pow2(mg_e_min)
         set mg_e_end to mg_e_clear + 1
         set mg_e_max_input to _mg_limit(options, "max_input", MG_DEFAULT_MAX_INPUT)
-        set mg_e_max_output to _mg_limit(options, "max_output", MG_DEFAULT_MAX_OUTPUT)
-        if mg_e_max_input is not nothing then
-            if is_list(indices) or is_text(indices) then
-                if length(indices) > mg_e_max_input then
-                    _mg_fail("input exceeds max_input of " + to_text(mg_e_max_input) + " symbols")
-                end
-            end
-        end
+        set mg_e_max_output to _mg_limit(options, "max_output", MG_DEFAULT_ENCODE_MAX_OUTPUT)
         set mg_e_data to _mg_indices(indices, mg_e_clear, mg_e_max_input)
-        if mg_e_max_input is not nothing then
-            if length(mg_e_data) > mg_e_max_input then
-                _mg_fail("input exceeds max_input of " + to_text(mg_e_max_input) + " symbols")
-            end
-        end
-        set mg_e_width to min_code_size + 1
+        set mg_e_data_len to length(mg_e_data)
+        set mg_e_width to mg_e_min + 1
         set mg_e_hi to mg_e_end
         set mg_e_overflow to _mg_pow2(mg_e_width)
         set mg_e_pairs to _mg_empty_pair_table()
-        set mg_e_out to []
-        set mg_e_buffer to 0
-        set mg_e_nbits to 0
-        set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width, mg_e_max_output)
-        set mg_e_out to mg_e_written.out
-        set mg_e_buffer to mg_e_written.buffer
-        set mg_e_nbits to mg_e_written.nbits
-        if length(mg_e_data) is 0 then
-            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_end, mg_e_width, mg_e_max_output)
-            set mg_e_out to mg_e_written.out
-            set mg_e_buffer to mg_e_written.buffer
-            set mg_e_nbits to mg_e_written.nbits
+        set mg_e_codes to []
+        set mg_e_widths to []
+        append("mg_e_codes", mg_e_clear)
+        append("mg_e_widths", mg_e_width)
+        if mg_e_data_len is 0 then
+            append("mg_e_codes", mg_e_end)
+            append("mg_e_widths", mg_e_width)
         else
             set mg_e_code to mg_e_data[0]
             set mg_e_pos to 1
-            while mg_e_pos < length(mg_e_data)
+            while mg_e_pos < mg_e_data_len
                 set mg_e_literal to mg_e_data[mg_e_pos]
-                set mg_e_key to to_text(mg_e_code) + "," + to_text(mg_e_literal)
+                // Numeric pair key is collision-free because literals are
+                // below the literal alphabet (<= 256) and remains internal;
+                // reset_dictionary exposes the documented text transition keys.
+                set mg_e_key to mg_e_code * 256 + mg_e_literal
                 set mg_e_found to collections.get(mg_e_pairs, mg_e_key)
                 if mg_e_found.value is not nothing then
                     set mg_e_code to mg_e_found.value
                     set mg_e_pos to mg_e_pos + 1
                 else
-                    set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_code, mg_e_width, mg_e_max_output)
-                    set mg_e_out to mg_e_written.out
-                    set mg_e_buffer to mg_e_written.buffer
-                    set mg_e_nbits to mg_e_written.nbits
+                    append("mg_e_codes", mg_e_code)
+                    append("mg_e_widths", mg_e_width)
                     set mg_e_code to mg_e_literal
                     set mg_e_hi to mg_e_hi + 1
                     if mg_e_hi >= mg_e_overflow and mg_e_width < MG_MAX_CODE_SIZE then
@@ -517,11 +1295,9 @@ module media_gif_lzw
                         set mg_e_overflow to _mg_pow2(mg_e_width)
                     end
                     if mg_e_hi > MG_MAX_CODE then
-                        set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width, mg_e_max_output)
-                        set mg_e_out to mg_e_written.out
-                        set mg_e_buffer to mg_e_written.buffer
-                        set mg_e_nbits to mg_e_written.nbits
-                        set mg_e_width to min_code_size + 1
+                        append("mg_e_codes", mg_e_clear)
+                        append("mg_e_widths", mg_e_width)
+                        set mg_e_width to mg_e_min + 1
                         set mg_e_hi to mg_e_end
                         set mg_e_overflow to _mg_pow2(mg_e_width)
                         set mg_e_pairs to _mg_empty_pair_table()
@@ -532,193 +1308,419 @@ module media_gif_lzw
                     end
                 end
             end
-            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_code, mg_e_width, mg_e_max_output)
-            set mg_e_out to mg_e_written.out
-            set mg_e_buffer to mg_e_written.buffer
-            set mg_e_nbits to mg_e_written.nbits
+            append("mg_e_codes", mg_e_code)
+            append("mg_e_widths", mg_e_width)
             set mg_e_hi to mg_e_hi + 1
             if mg_e_hi >= mg_e_overflow and mg_e_width < MG_MAX_CODE_SIZE then
                 set mg_e_width to mg_e_width + 1
                 set mg_e_overflow to _mg_pow2(mg_e_width)
             end
             if mg_e_hi > MG_MAX_CODE then
-                set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_clear, mg_e_width, mg_e_max_output)
-                set mg_e_out to mg_e_written.out
-                set mg_e_buffer to mg_e_written.buffer
-                set mg_e_nbits to mg_e_written.nbits
-                set mg_e_width to min_code_size + 1
+                append("mg_e_codes", mg_e_clear)
+                append("mg_e_widths", mg_e_width)
+                set mg_e_width to mg_e_min + 1
                 set mg_e_hi to mg_e_end
                 set mg_e_overflow to _mg_pow2(mg_e_width)
             end
-            set mg_e_written to _mg_write_code(mg_e_out, mg_e_buffer, mg_e_nbits, mg_e_end, mg_e_width, mg_e_max_output)
-            set mg_e_out to mg_e_written.out
-            set mg_e_buffer to mg_e_written.buffer
-            set mg_e_nbits to mg_e_written.nbits
+            append("mg_e_codes", mg_e_end)
+            append("mg_e_widths", mg_e_width)
+        end
+        // Pack collected codes in one inline pass so large frames do not pay
+        // per-code helper-call/global-copy overhead inside the VM budget.
+        set mg_e_out to []
+        set mg_e_out_len to 0
+        set mg_e_buffer to 0
+        set mg_e_nbits to 0
+        set mg_e_codes_len to length(mg_e_codes)
+        set mg_e_bit_pows to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288]
+        set mg_e_ci to 0
+        while mg_e_ci < mg_e_codes_len
+            set mg_e_cv to mg_e_codes[mg_e_ci]
+            set mg_e_cw to mg_e_widths[mg_e_ci]
+            set mg_e_buffer to mg_e_buffer + mg_e_cv * mg_e_bit_pows[mg_e_nbits]
+            set mg_e_nbits to mg_e_nbits + mg_e_cw
+            while mg_e_nbits >= 8
+                append("mg_e_out", mg_e_buffer % 256)
+                set mg_e_out_len to mg_e_out_len + 1
+                if mg_e_max_output is not nothing then
+                    if mg_e_out_len > mg_e_max_output then
+                        give back _mg_fail("encoded output exceeds max_output of " + to_text(mg_e_max_output) + " bytes")
+                    end
+                end
+                set mg_e_buffer to math.floor(mg_e_buffer / 256)
+                set mg_e_nbits to mg_e_nbits - 8
+            end
+            set mg_e_ci to mg_e_ci + 1
         end
         if mg_e_nbits > 0 then
             append("mg_e_out", mg_e_buffer % 256)
+            set mg_e_out_len to mg_e_out_len + 1
             if mg_e_max_output is not nothing then
-                if length(mg_e_out) > mg_e_max_output then
-                    _mg_fail("encoded output exceeds max_output of " + to_text(mg_e_max_output) + " bytes")
+                if mg_e_out_len > mg_e_max_output then
+                    give back _mg_fail("encoded output exceeds max_output of " + to_text(mg_e_max_output) + " bytes")
                 end
             end
         end
         give back mg_e_out
     end
     to lzw_encode(indices, min_code_size, options)
+        _mg_validate_keys(options, ["max_input", "max_output"], "encode option")
         set mg_le_min to _mg_min_or_default(min_code_size)
         set mg_le_out to _mg_encode(indices, mg_le_min, options)
-        set mg_le_max_output to _mg_limit(options, "max_output", MG_DEFAULT_MAX_OUTPUT)
+        set mg_le_max_output to _mg_limit(options, "max_output", MG_DEFAULT_ENCODE_MAX_OUTPUT)
         if mg_le_max_output is not nothing then
             if length(mg_le_out) > mg_le_max_output then
-                _mg_fail("encoded output exceeds max_output of " + to_text(mg_le_max_output) + " bytes")
+                give back _mg_fail("encoded output exceeds max_output of " + to_text(mg_le_max_output) + " bytes")
             end
         end
         give back mg_le_out
     end
     to _mg_decode_stream(data, min_code_size, unpacked, options)
+        if options is not nothing and not is_record(options) then
+            give back _mg_fail("options must be a record or nothing")
+        end
+        _mg_validate_keys(options, ["unpacked", "codes", "min", "min_code_size", "max_input", "max_output", "max_codes", "strict"], "decode option")
+        set mg_ds_min to _mg_require_min(min_code_size, "minimum code size")
+        if _mg_option_has(options, "min") then
+            set mg_ds_min_alias to _mg_require_min(collections.field(options, "min"), "minimum code size")
+            if mg_ds_min_alias is not mg_ds_min then
+                give back _mg_fail("min option must match minimum code size")
+            end
+        end
+        if _mg_option_has(options, "min_code_size") then
+            set mg_ds_min_alias2 to _mg_require_min(collections.field(options, "min_code_size"), "minimum code size")
+            if mg_ds_min_alias2 is not mg_ds_min then
+                give back _mg_fail("min_code_size option must match minimum code size")
+            end
+        end
+        if unpacked is not yes and unpacked is not no then
+            give back _mg_fail("unpacked must be yes or no")
+        end
+        if _mg_option_has(options, "unpacked") then
+            set mg_ds_unpacked_opt to _mg_option_bool(options, "unpacked", unpacked)
+            if mg_ds_unpacked_opt is not unpacked then
+                give back _mg_fail("unpacked option must match unpacked argument")
+            end
+        end
+        if _mg_option_has(options, "codes") then
+            set mg_ds_codes_opt to collections.field(options, "codes")
+            if mg_ds_codes_opt is not yes and mg_ds_codes_opt is not no then
+                give back _mg_fail("codes option must be yes or no")
+            end
+            if mg_ds_codes_opt is not unpacked then
+                give back _mg_fail("unpacked and codes options must match when given")
+            end
+        end
+        if is_text(data) then
+            if unpacked is yes then
+                give back _mg_fail("LZW codes must be a list of whole numbers")
+            end
+        end
+        // Parse and enforce every bound before touching individual elements:
+        // an oversized list must fail fast instead of paying an unbounded
+        // per-element validation scan first.
         set mg_ds_max_output to _mg_limit(options, "max_output", MG_DEFAULT_MAX_OUTPUT)
-        set mg_ds_max_input to _mg_limit(options, "max_input", MG_DEFAULT_MAX_INPUT)
-        set mg_ds_max_codes to _mg_limit(options, "max_codes", MG_DEFAULT_MAX_CODES)
-        set mg_ds_strict to _mg_option_bool(options, "strict", no)
+        if unpacked is yes then
+            set mg_ds_max_input to _mg_limit(options, "max_input", MG_DEFAULT_UNPACKED_MAX_INPUT)
+        else
+            set mg_ds_max_input to _mg_limit(options, "max_input", MG_DEFAULT_DECODE_MAX_INPUT)
+        end
+        if _mg_option_has(options, "max_codes") then
+            set mg_ds_max_codes to _mg_limit(options, "max_codes", nothing)
+            if mg_ds_max_codes > MG_MAX_CODES then
+                give back _mg_fail("max_codes must be at most " + to_text(MG_MAX_CODES))
+            end
+        else
+            // Derive a default code budget from both output and input
+            // capacity: packed streams at min_code_size 2 can carry nearly
+            // three codes per byte (3-bit codes), so raising max_input or
+            // sending a clear-heavy stream must not be rejected by a budget
+            // derived only from max_output. Control-code headroom remains on
+            // the output side because dictionary resets and EOI add codes
+            // without emitting symbols.
+            set mg_ds_input_codes to nothing
+            if mg_ds_max_input is not nothing then
+                if unpacked is yes then
+                    set mg_ds_input_codes to mg_ds_max_input
+                else
+                    set mg_ds_input_codes to math.floor(mg_ds_max_input * 8 / (mg_ds_min + 1))
+                end
+            end
+            set mg_ds_output_codes to nothing
+            if mg_ds_max_output is not nothing then
+                set mg_ds_output_codes to mg_ds_max_output + MG_MAX_CODE + 1
+            end
+            if mg_ds_input_codes is nothing and mg_ds_output_codes is nothing then
+                set mg_ds_max_codes to nothing
+            else if mg_ds_input_codes is nothing then
+                set mg_ds_max_codes to mg_ds_output_codes
+            else if mg_ds_output_codes is nothing then
+                set mg_ds_max_codes to mg_ds_input_codes
+            else if mg_ds_input_codes > mg_ds_output_codes then
+                set mg_ds_max_codes to mg_ds_input_codes
+            else
+                set mg_ds_max_codes to mg_ds_output_codes
+            end
+            if mg_ds_max_codes is not nothing and mg_ds_max_codes > MG_DERIVED_MAX_CODES then
+                set mg_ds_max_codes to MG_DERIVED_MAX_CODES
+            end
+        end
+        set mg_ds_strict to _mg_option_bool(options, "strict", yes)
         set mg_ds_input_label to "bytes"
         if unpacked is yes then
             set mg_ds_input_label to "codes"
         end
-        if mg_ds_max_input is not nothing then
-            if length(data) > mg_ds_max_input then
-                _mg_fail("input exceeds max_input of " + to_text(mg_ds_max_input) + " " + mg_ds_input_label)
+        // Convert/validate the input exactly once. Text conversion returns
+        // already-normalized bytes; lists are normalized here in a single
+        // pass with the max_input length check preceding element validation.
+        if is_text(data) then
+            set mg_ds_data to _mg_text_bytes(data, mg_ds_max_input, "bytes")
+        else
+            if not is_list(data) then
+                if unpacked is yes then
+                    give back _mg_fail("LZW codes must be a list of whole numbers")
+                end
+                give back _mg_fail("compressed data must be a list of byte values")
+            end
+            if mg_ds_max_input is not nothing then
+                if length(data) > mg_ds_max_input then
+                    give back _mg_fail("input exceeds max_input of " + to_text(mg_ds_max_input) + " " + mg_ds_input_label)
+                end
+            end
+            set mg_ds_work_input to MG_MAX_WORK_INPUT_BYTES
+            if unpacked is yes then
+                set mg_ds_work_input to MG_MAX_WORK_INPUT_CODES
+            end
+            if length(data) > mg_ds_work_input then
+                give back _mg_fail("input exceeds work budget of " + to_text(mg_ds_work_input) + " " + mg_ds_input_label)
+            end
+            set mg_ds_data_in_len to length(data)
+            set mg_ds_check_noun to "byte"
+            if unpacked is yes then
+                set mg_ds_check_noun to "code"
+            end
+            set mg_ds_check_needs_copy to no
+            set mg_ds_check_index to 0
+            while mg_ds_check_index < mg_ds_data_in_len
+                set mg_ds_check_raw to data[mg_ds_check_index]
+                if type_of(mg_ds_check_raw) is "decimal" then
+                    set mg_ds_check_value to _mg_to_whole(mg_ds_check_raw, mg_ds_check_noun + " at index " + to_text(mg_ds_check_index))
+                    set mg_ds_check_needs_copy to yes
+                else
+                    if not is_number(mg_ds_check_raw) then
+                        give back _mg_fail(mg_ds_check_noun + " at index " + to_text(mg_ds_check_index) + " must be a number")
+                    end
+                    if mg_ds_check_raw - mg_ds_check_raw is not 0 then
+                        give back _mg_fail(mg_ds_check_noun + " at index " + to_text(mg_ds_check_index) + " must be a finite number")
+                    end
+                    if mg_ds_check_raw % 1 is not 0 then
+                        give back _mg_fail(mg_ds_check_noun + " at index " + to_text(mg_ds_check_index) + " must be a whole number")
+                    end
+                    set mg_ds_check_value to mg_ds_check_raw
+                end
+                if unpacked is yes then
+                    if mg_ds_check_value < 0 or mg_ds_check_value > MG_MAX_CODE then
+                        give back _mg_fail("code at index " + to_text(mg_ds_check_index) + " must be from 0 to 4095")
+                    end
+                else
+                    if mg_ds_check_value < 0 or mg_ds_check_value > 255 then
+                        give back _mg_fail("byte at index " + to_text(mg_ds_check_index) + " must be from 0 to 255")
+                    end
+                end
+                set mg_ds_check_index to mg_ds_check_index + 1
+            end
+            if mg_ds_check_needs_copy is no then
+                set mg_ds_data to data
+            else
+                set mg_ds_data to []
+                set mg_ds_check_index to 0
+                while mg_ds_check_index < mg_ds_data_in_len
+                    append("mg_ds_data", _mg_to_whole(data[mg_ds_check_index], mg_ds_check_noun + " at index " + to_text(mg_ds_check_index)))
+                    set mg_ds_check_index to mg_ds_check_index + 1
+                end
             end
         end
-        set mg_ds_clear to _mg_pow2(min_code_size)
+        set mg_ds_data_len to length(mg_ds_data)
+        set mg_ds_clear to _mg_pow2(mg_ds_min)
         set mg_ds_end to mg_ds_clear + 1
-        set mg_ds_width to min_code_size + 1
+        set mg_ds_reset_width to mg_ds_min + 1
+        set mg_ds_reset_width_power to _mg_pow2(mg_ds_reset_width)
+        set mg_ds_width to mg_ds_reset_width
+        set mg_ds_width_power to mg_ds_reset_width_power
         set mg_ds_hi to mg_ds_end
-        set mg_ds_overflow to _mg_pow2(mg_ds_width)
+        set mg_ds_overflow to mg_ds_width_power
         set mg_ds_table to []
+        set mg_ds_table_len to 0
         set mg_ds_last to nothing
         set mg_ds_out to []
+        set mg_ds_out_len to 0
         set mg_ds_pos to 0
         set mg_ds_buffer to 0
         set mg_ds_nbits to 0
+        set mg_ds_bit_pows to [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288]
         set mg_ds_initial to no
         set mg_ds_codes_read to 0
         while yes
+            // Inclusive bound: exactly max_codes codes are allowed. Once
+            // codes_read equals max_codes, reading one more code fails before
+            // consuming it (so clear+EOI is valid at max_codes=2).
             if mg_ds_max_codes is not nothing then
                 if mg_ds_codes_read >= mg_ds_max_codes then
-                    _mg_fail("code count exceeds max_codes of " + to_text(mg_ds_max_codes))
+                    give back _mg_fail("code count exceeds max_codes of " + to_text(mg_ds_max_codes))
                 end
+            end
+            if mg_ds_codes_read >= MG_MAX_WORK_CODES then
+                give back _mg_fail("code count exceeds work budget of " + to_text(MG_MAX_WORK_CODES))
             end
             set mg_ds_codes_read to mg_ds_codes_read + 1
             if unpacked is yes then
-                if mg_ds_pos >= length(data) then
-                    _mg_fail("code stream ends before the end-of-information code")
+                if mg_ds_pos >= mg_ds_data_len then
+                    give back _mg_fail("code stream ends before the end-of-information code")
                 end
-                set mg_ds_code to data[mg_ds_pos]
+                set mg_ds_code to mg_ds_data[mg_ds_pos]
                 set mg_ds_pos to mg_ds_pos + 1
-                if mg_ds_code >= _mg_pow2(mg_ds_width) then
-                    _mg_fail("code " + to_text(mg_ds_code) + " is wider than the current " + to_text(mg_ds_width) + "-bit width")
+                if mg_ds_code >= mg_ds_width_power then
+                    give back _mg_fail("code " + to_text(mg_ds_code) + " is wider than the current " + to_text(mg_ds_width) + "-bit width")
                 end
             else
-                set mg_ds_read to _mg_read_code(data, mg_ds_pos, mg_ds_buffer, mg_ds_nbits, mg_ds_width)
-                set mg_ds_code to mg_ds_read.code
-                set mg_ds_pos to mg_ds_read.pos
-                set mg_ds_buffer to mg_ds_read.buffer
-                set mg_ds_nbits to mg_ds_read.nbits
-                if mg_ds_code >= _mg_pow2(mg_ds_width) then
-                    _mg_fail("code " + to_text(mg_ds_code) + " is wider than the current " + to_text(mg_ds_width) + "-bit width")
+                // Data elements were validated up front; keep the bit reader
+                // inline here so packed streams stay inside the VM step budget.
+                while mg_ds_nbits < mg_ds_width
+                    if mg_ds_pos >= mg_ds_data_len then
+                        give back _mg_fail("compressed data ends before the end-of-information code")
+                    end
+                    set mg_ds_buffer to mg_ds_buffer + mg_ds_data[mg_ds_pos] * mg_ds_bit_pows[mg_ds_nbits]
+                    set mg_ds_pos to mg_ds_pos + 1
+                    set mg_ds_nbits to mg_ds_nbits + 8
+                end
+                set mg_ds_code to mg_ds_buffer % mg_ds_width_power
+                set mg_ds_buffer to math.floor(mg_ds_buffer / mg_ds_width_power)
+                set mg_ds_nbits to mg_ds_nbits - mg_ds_width
+                if mg_ds_code >= mg_ds_width_power then
+                    give back _mg_fail("code " + to_text(mg_ds_code) + " is wider than the current " + to_text(mg_ds_width) + "-bit width")
                 end
             end
             if mg_ds_initial is no then
-                if mg_ds_code is not mg_ds_clear then
-                    _mg_fail("data appears before the initial clear code")
+                // GIF89a requires an initial clear code. Strict mode enforces
+                // that contract; non-strict mode tolerates decoders that start
+                // directly with a literal code as real-world GIF pipelines do.
+                if mg_ds_strict is yes and mg_ds_code - mg_ds_clear is not 0 then
+                    give back _mg_fail("data appears before the initial clear code")
                 end
                 set mg_ds_initial to yes
             end
-            if mg_ds_code is mg_ds_clear then
-                set mg_ds_width to min_code_size + 1
+            if mg_ds_code - mg_ds_clear is 0 then
+                // Reset to the precomputed initial width so clear-code floods
+                // avoid recomputing powers on every clear.
+                set mg_ds_width to mg_ds_reset_width
+                set mg_ds_width_power to mg_ds_reset_width_power
                 set mg_ds_hi to mg_ds_end
-                set mg_ds_overflow to _mg_pow2(mg_ds_width)
+                set mg_ds_overflow to mg_ds_reset_width_power
                 set mg_ds_table to []
+                set mg_ds_table_len to 0
                 set mg_ds_last to nothing
-            else if mg_ds_code is mg_ds_end then
+            else if mg_ds_code - mg_ds_end is 0 then
                 if mg_ds_strict is yes then
                     if unpacked is yes then
-                        if mg_ds_pos < length(data) then
-                            _mg_fail("trailing codes after the end-of-information code")
+                        if mg_ds_pos < mg_ds_data_len then
+                            give back _mg_fail("trailing codes after the end-of-information code")
                         end
                     else
-                        if mg_ds_buffer is not 0 then
-                            _mg_fail("non-zero trailing bits after the end-of-information code")
-                        end
-                        set mg_ds_tail to mg_ds_pos
-                        while mg_ds_tail < length(data)
-                            if data[mg_ds_tail] is not 0 then
-                                _mg_fail("non-zero trailing bytes after the end-of-information code")
-                            end
-                            set mg_ds_tail to mg_ds_tail + 1
+                        // GIF89a Appendix F ignores all remaining bits in the
+                        // final byte after EOI, so only extra bytes are invalid.
+                        if mg_ds_pos < mg_ds_data_len then
+                            give back _mg_fail("trailing bytes after the end-of-information code")
                         end
                     end
                 end
                 give back mg_ds_out
             else
+                // A compliant encoder emits a clear code as soon as the
+                // 4096-entry dictionary fills. Strict decoding enforces that
+                // contract so a stream without a reset cannot silently keep
+                // emitting data codes against a frozen dictionary.
+                if mg_ds_strict is yes and mg_ds_hi > MG_MAX_CODE then
+                    give back _mg_fail("dictionary is full and requires a clear code")
+                end
                 set mg_ds_entry to nothing
                 set mg_ds_new_entry to nothing
                 set mg_ds_suffix to 0
                 if mg_ds_code < mg_ds_clear then
                     set mg_ds_suffix to mg_ds_code
-                    set mg_ds_entry to [mg_ds_code]
+                    set mg_ds_entry to nothing
+                    set mg_ds_entry_size to 1
                 else
                     if mg_ds_code > mg_ds_hi then
-                        _mg_fail("code " + to_text(mg_ds_code) + " exceeds the next available code " + to_text(mg_ds_hi))
+                        give back _mg_fail("code " + to_text(mg_ds_code) + " exceeds the next available code " + to_text(mg_ds_hi))
                     end
-                    if mg_ds_code is mg_ds_hi then
+                    if mg_ds_code - mg_ds_hi is 0 then
                         if mg_ds_last is nothing then
-                            _mg_fail("code " + to_text(mg_ds_code) + " cannot extend an empty prefix")
+                            give back _mg_fail("code " + to_text(mg_ds_code) + " cannot extend an empty prefix")
                         end
-                        set mg_ds_prev to _mg_table_entry(mg_ds_table, mg_ds_last, mg_ds_clear)
-                        if mg_ds_prev is nothing then
-                            _mg_fail("code " + to_text(mg_ds_last) + " is not in the dictionary")
+                        if mg_ds_last < mg_ds_clear then
+                            set mg_ds_prev to [mg_ds_last]
+                        else
+                            set mg_ds_prev_index to mg_ds_last - (mg_ds_clear + 2)
+                            if mg_ds_prev_index < 0 or mg_ds_prev_index >= mg_ds_table_len then
+                                give back _mg_fail("code " + to_text(mg_ds_last) + " is not in the dictionary")
+                            end
+                            set mg_ds_prev to mg_ds_table[mg_ds_prev_index]
                         end
                         set mg_ds_entry to push(mg_ds_prev, mg_ds_prev[0])
                         set mg_ds_new_entry to mg_ds_entry
                     else
-                        set mg_ds_entry to _mg_table_entry(mg_ds_table, mg_ds_code, mg_ds_clear)
-                        if mg_ds_entry is nothing then
-                            _mg_fail("code " + to_text(mg_ds_code) + " is not in the dictionary")
+                        set mg_ds_lookup_index to mg_ds_code - (mg_ds_clear + 2)
+                        if mg_ds_lookup_index < 0 or mg_ds_lookup_index >= mg_ds_table_len then
+                            give back _mg_fail("code " + to_text(mg_ds_code) + " is not in the dictionary")
                         end
+                        set mg_ds_entry to mg_ds_table[mg_ds_lookup_index]
                     end
                     set mg_ds_suffix to mg_ds_entry[0]
+                    set mg_ds_entry_size to length(mg_ds_entry)
                 end
-                set mg_ds_entry_size to length(mg_ds_entry)
                 if mg_ds_max_output is not nothing then
-                    if length(mg_ds_out) + mg_ds_entry_size > mg_ds_max_output then
-                        _mg_fail("decoded output exceeds max_output of " + to_text(mg_ds_max_output) + " symbols")
+                    if mg_ds_out_len + mg_ds_entry_size > mg_ds_max_output then
+                        give back _mg_fail("decoded output exceeds max_output of " + to_text(mg_ds_max_output) + " symbols")
                     end
                 end
+                if mg_ds_out_len + mg_ds_entry_size > MG_MAX_WORK_OUTPUT then
+                    give back _mg_fail("decoded output exceeds work budget of " + to_text(MG_MAX_WORK_OUTPUT) + " symbols")
+                end
                 if mg_ds_last is not nothing and mg_ds_hi <= MG_MAX_CODE then
-                    set mg_ds_prev to _mg_table_entry(mg_ds_table, mg_ds_last, mg_ds_clear)
-                    if mg_ds_prev is nothing then
-                        _mg_fail("code " + to_text(mg_ds_last) + " is not in the dictionary")
+                    if mg_ds_last < mg_ds_clear then
+                        set mg_ds_prev to [mg_ds_last]
+                    else
+                        set mg_ds_prev_index to mg_ds_last - (mg_ds_clear + 2)
+                        if mg_ds_prev_index < 0 or mg_ds_prev_index >= mg_ds_table_len then
+                            give back _mg_fail("code " + to_text(mg_ds_last) + " is not in the dictionary")
+                        end
+                        set mg_ds_prev to mg_ds_table[mg_ds_prev_index]
                     end
                     if mg_ds_new_entry is nothing then
                         set mg_ds_new_entry to push(mg_ds_prev, mg_ds_suffix)
                     end
-                    if length(mg_ds_table) is not mg_ds_hi - (mg_ds_clear + 2) then
-                        _mg_fail("dictionary state is inconsistent")
+                    if mg_ds_table_len is not mg_ds_hi - (mg_ds_clear + 2) then
+                        give back _mg_fail("dictionary state is inconsistent")
                     end
                     append("mg_ds_table", mg_ds_new_entry)
+                    set mg_ds_table_len to mg_ds_table_len + 1
                 end
-                set mg_ds_entry_index to 0
-                while mg_ds_entry_index < mg_ds_entry_size
-                    append("mg_ds_out", mg_ds_entry[mg_ds_entry_index])
-                    set mg_ds_entry_index to mg_ds_entry_index + 1
+                if mg_ds_entry_size is 1 then
+                    append("mg_ds_out", mg_ds_suffix)
+                else
+                    set mg_ds_entry_index to 0
+                    while mg_ds_entry_index < mg_ds_entry_size
+                        append("mg_ds_out", mg_ds_entry[mg_ds_entry_index])
+                        set mg_ds_entry_index to mg_ds_entry_index + 1
+                    end
                 end
+                set mg_ds_out_len to mg_ds_out_len + mg_ds_entry_size
                 set mg_ds_last to mg_ds_code
                 set mg_ds_hi to mg_ds_hi + 1
                 if mg_ds_hi >= mg_ds_overflow and mg_ds_width < MG_MAX_CODE_SIZE then
                     set mg_ds_width to mg_ds_width + 1
-                    set mg_ds_overflow to _mg_pow2(mg_ds_width)
+                    set mg_ds_width_power to mg_ds_width_power * 2
+                    set mg_ds_overflow to mg_ds_width_power
                 end
                 if mg_ds_hi > MG_MAX_CODE + 1 then
                     set mg_ds_hi to MG_MAX_CODE + 1
@@ -728,30 +1730,63 @@ module media_gif_lzw
         give back mg_ds_out
     end
     to lzw_decode_codes(codes, min_code_size, options)
+        if options is not nothing and not is_record(options) then
+            give back _mg_fail("options must be a record or nothing")
+        end
+        _mg_validate_keys(options, ["unpacked", "codes", "max_input", "max_output", "max_codes", "strict"], "decode_codes option")
+        set mg_ldc_alias_flag to _mg_option_alias_bool(options, "unpacked", "codes", yes)
+        if mg_ldc_alias_flag is no then
+            give back _mg_fail("unpacked and codes options must be yes when given to lzw_decode_codes")
+        end
         set mg_ldc_min to _mg_min_or_default(min_code_size)
-        set mg_ldc_max_input to _mg_limit(options, "max_input", MG_DEFAULT_MAX_INPUT)
-        set mg_ldc_codes to _mg_codes(codes, mg_ldc_max_input)
-        give back _mg_decode_stream(mg_ldc_codes, mg_ldc_min, yes, options)
+        give back _mg_decode_stream(codes, mg_ldc_min, yes, options)
     end
     to lzw_decode(data, min_code_size, options)
         if options is not nothing and not is_record(options) then
-            _mg_fail("options must be a record or nothing")
+            give back _mg_fail("options must be a record or nothing")
         end
         set mg_ld_arg to data
         set mg_ld_min_arg to min_code_size
         set mg_ld_opts to options
         set mg_ld_force_unpacked to no
         if is_record(data) then
-            set mg_ld_record to data
-            if "min_code_size" is in keys(mg_ld_record) then
-                set mg_ld_min_arg to collections.field(mg_ld_record, "min_code_size")
-            else if "min" is in keys(mg_ld_record) then
-                set mg_ld_min_arg to collections.field(mg_ld_record, "min")
+            if options is not nothing then
+                give back _mg_fail("decode record cannot be combined with an options argument")
             end
-            if is_record(options) then
-                set mg_ld_opts to options
-            else
-                set mg_ld_opts to mg_ld_record
+            if min_code_size is not nothing then
+                give back _mg_fail("decode record cannot be combined with a minimum code size argument")
+            end
+            set mg_ld_record to data
+            _mg_validate_keys(mg_ld_record, ["codes", "data", "bytes", "min", "min_code_size", "unpacked", "max_input", "max_output", "max_codes", "strict"], "decode record")
+            set mg_ld_min_found to no
+            set mg_ld_record_min to nothing
+            if "min_code_size" is in keys(mg_ld_record) then
+                set mg_ld_record_min to _mg_require_min(collections.field(mg_ld_record, "min_code_size"), "minimum code size")
+                set mg_ld_min_found to yes
+            end
+            if "min" is in keys(mg_ld_record) then
+                set mg_ld_min_alias to _mg_require_min(collections.field(mg_ld_record, "min"), "minimum code size")
+                if mg_ld_min_found is yes and mg_ld_min_alias is not mg_ld_record_min then
+                    give back _mg_fail("min and min_code_size must match when both are given")
+                end
+                set mg_ld_record_min to mg_ld_min_alias
+                set mg_ld_min_found to yes
+            end
+            if mg_ld_min_found is yes then
+                set mg_ld_min_arg to mg_ld_record_min
+            end
+            set mg_ld_input_count to 0
+            if "codes" is in keys(mg_ld_record) then
+                set mg_ld_input_count to mg_ld_input_count + 1
+            end
+            if "data" is in keys(mg_ld_record) then
+                set mg_ld_input_count to mg_ld_input_count + 1
+            end
+            if "bytes" is in keys(mg_ld_record) then
+                set mg_ld_input_count to mg_ld_input_count + 1
+            end
+            if mg_ld_input_count > 1 then
+                give back _mg_fail("decode record must contain only one of codes, data, or bytes")
             end
             if "codes" is in keys(mg_ld_record) then
                 set mg_ld_arg to collections.field(mg_ld_record, "codes")
@@ -761,43 +1796,46 @@ module media_gif_lzw
             else if "bytes" is in keys(mg_ld_record) then
                 set mg_ld_arg to collections.field(mg_ld_record, "bytes")
             end
+            set mg_ld_unpacked to _mg_option_bool(mg_ld_record, "unpacked", no)
+            if mg_ld_force_unpacked is yes and _mg_option_has(mg_ld_record, "unpacked") and mg_ld_unpacked is no then
+                give back _mg_fail("codes input cannot be combined with unpacked: no")
+            end
+            if mg_ld_force_unpacked is no and mg_ld_unpacked is yes then
+                give back _mg_fail("data or bytes input cannot be combined with unpacked: yes")
+            end
+            // Strip input source keys before passing options into the internal
+            // stream decoder so record inputs cannot be silently overridden or
+            // retyped through option aliases.
+            set mg_ld_opt_names to []
+            set mg_ld_opt_values to []
+            set mg_ld_record_keys to keys(mg_ld_record)
+            set mg_ld_record_key_index to 0
+            while mg_ld_record_key_index < length(mg_ld_record_keys)
+                set mg_ld_record_key to mg_ld_record_keys[mg_ld_record_key_index]
+                if mg_ld_record_key is not "codes" and mg_ld_record_key is not "data" and mg_ld_record_key is not "bytes" then
+                    append("mg_ld_opt_names", mg_ld_record_key)
+                    append("mg_ld_opt_values", collections.field(mg_ld_record, mg_ld_record_key))
+                end
+                set mg_ld_record_key_index to mg_ld_record_key_index + 1
+            end
+            set mg_ld_opts to collections.namedtuple(mg_ld_opt_names, mg_ld_opt_values)
+        else
+            set mg_ld_opts to options
+            _mg_validate_keys(mg_ld_opts, ["unpacked", "codes", "max_input", "max_output", "max_codes", "strict"], "decode option")
+            set mg_ld_unpacked to _mg_option_alias_bool(options, "unpacked", "codes", no)
         end
         set mg_ld_min to _mg_min_or_default(mg_ld_min_arg)
-        set mg_ld_unpacked to _mg_option_bool(mg_ld_opts, "unpacked", no)
         if mg_ld_force_unpacked is yes then
             set mg_ld_unpacked to yes
-            if is_record(options) then
-                set mg_ld_codes_flag to _mg_option_bool(options, "codes", no)
-                if mg_ld_codes_flag is yes then
-                    set mg_ld_unpacked to yes
-                end
-            end
-        else
-            set mg_ld_codes_flag to _mg_option_bool(mg_ld_opts, "codes", no)
-            if mg_ld_codes_flag is yes then
-                set mg_ld_unpacked to yes
-            end
         end
         if mg_ld_unpacked is yes then
-            give back lzw_decode_codes(mg_ld_arg, mg_ld_min, mg_ld_opts)
+            give back _mg_decode_stream(mg_ld_arg, mg_ld_min, yes, mg_ld_opts)
         end
-        set mg_ld_max_input to _mg_limit(mg_ld_opts, "max_input", MG_DEFAULT_MAX_INPUT)
-        if mg_ld_max_input is not nothing then
-            if is_list(mg_ld_arg) then
-                if length(mg_ld_arg) > mg_ld_max_input then
-                    _mg_fail("input exceeds max_input of " + to_text(mg_ld_max_input) + " bytes")
-                end
-            else if is_text(mg_ld_arg) then
-                _mg_text_within_limit(mg_ld_arg, mg_ld_max_input, "bytes")
-            end
-        end
-        set mg_ld_bytes to _mg_bytes(mg_ld_arg, "compressed data")
-        if mg_ld_max_input is not nothing then
-            if length(mg_ld_bytes) > mg_ld_max_input then
-                _mg_fail("input exceeds max_input of " + to_text(mg_ld_max_input) + " bytes")
-            end
-        end
-        give back _mg_decode_stream(mg_ld_bytes, mg_ld_min, no, mg_ld_opts)
+        give back _mg_decode_stream(mg_ld_arg, mg_ld_min, no, mg_ld_opts)
     end
-    export all
+    // The six documented public functions are the supported API. The
+    // underscore-prefixed helpers are internal implementation details (used
+    // by direct hardening tests); _mg_decode_stream validates every argument
+    // and every element itself.
+    export validate_min_code_size, code_width, reset_dictionary, lzw_encode, lzw_decode, lzw_decode_codes
 end

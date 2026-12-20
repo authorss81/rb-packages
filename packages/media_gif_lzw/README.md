@@ -5,10 +5,11 @@ data. The bit stream is packed least-significant-bit first, starts with a clear
 code, ends with an end-of-information code, grows codes up to twelve bits, and
 resets the dictionary whenever the table fills.
 
-The canonical source is `src/media_gif_lzw.rbl`; `src/media_gif_lzw.rb` is
-kept byte-for-byte synchronized as a `.rb` mirror for compatibility, and both
-are exposed through the `modules/` trees. The canonical `.rbl` test suites are
-the only test copies, so the legacy `.rb` duplicates cannot drift.
+The canonical source is `src/media_gif_lzw.rbl`. `src/media_gif_lzw.rb` is a
+symlink to the canonical `.rbl` file for `.rb` compatibility, and the
+`modules/` trees expose the same files through symlinks, so there is only one
+codec implementation and no duplicate copy can drift. The canonical `.rbl`
+test suites are the only test copies.
 
 ## Installation
 
@@ -27,12 +28,17 @@ error for invalid values instead of returning `no`.
 ### `code_width(value, min_code_size)`
 
 With only a minimum code size, returns the initial code width (`min + 1`).
+The single-argument form accepts 2 and 8; values 3 through 7 are rejected as
+ambiguous between a width and a minimum code size, so `code_width(4)` raises
+instead of silently returning 5.
 A record argument may supply `code_width`, `code_size`, or `min_code_size`;
 width fields are validated as whole numbers from 3 through 12.
-With a next-code value first and a minimum code size second, returns the width
-needed for that next dictionary code, clamped to twelve bits. Passing two values
-that are both in the `2..8` minimum-size range with the next code below the
-minimum size is ambiguous and raises an explicit error.
+With a next-code value first and a minimum code size second, validates the same
+domain as the record form and returns the width needed for that next dictionary
+code: the next code must be from `clear_code + 2` through 4096, and the derived
+width is clamped to twelve bits. Values 4097 and above are rejected. Passing two
+values that are both in the `2..8` minimum-size range with the first below the
+second is ambiguous and raises an explicit error.
 
 ```text
 L.code_width(2)        // 3
@@ -72,45 +78,78 @@ an end-of-information code is flushed at the end. Every index must fit the
 
 The optional `options` record supports `max_input` (maximum number of pixel
 indices, default 262,144) and `max_output` (maximum number of packed bytes,
-default 262,144). Both limits raise an explicit `media_gif_lzw:` error when
-exceeded, including for the encoder's final partial byte; pass `nothing` to
-disable a limit. Text input limits are checked against UTF-8 bytes in bounded
-slices before a full conversion.
+default 397,312). The wider output envelope is `262,144 * 12 / 8 + 4,096`,
+enough for a worst-case incompressible 512x512 8-bit frame with clear/EOI
+headroom. Both limits must be finite whole numbers from 0 through 1,000,000,000
+and raise an explicit `media_gif_lzw:` error when exceeded or malformed,
+including for the encoder's final partial byte. Explicit `nothing` is rejected
+for every security limit rather than disabling it. Text input limits are
+checked against UTF-8 bytes in bounded slices with a single conversion pass.
 
 ### `lzw_decode(data, min_code_size, options)`
 
 Decodes packed GIF LZW bytes back to a list of pixel indices. The input must
-begin with a clear code, end with an end-of-information code, and stay within
-the current code width and dictionary ceiling. Invalid minimum sizes, truncated
-streams, over-wide codes, and data before the initial clear code raise explicit
-`media_gif_lzw:` errors.
+end with an end-of-information code and stay within the current code width and
+dictionary ceiling; strict mode also requires the stream to begin with a clear
+code. Invalid minimum sizes, truncated streams, over-wide codes, and data
+before the initial clear code (in strict mode) raise explicit `media_gif_lzw:`
+errors. The implementation fails closed even if assertion support is stripped:
+the error helper's fallback is an unconditional runtime error.
 
 The optional `options` record also accepts `unpacked`/`codes`, `max_input`,
 `max_codes`, `max_output`, and `strict`. Decoding defaults to a `max_output` of
-262,144 symbols, a `max_input` of 262,144 items, and a `max_codes` of 262,144
-codes. These conservative defaults keep the worst allowed call inside the fixed
-32,000,000-step VM budget, so a crafted expansion bomb fails with a catchable
-`media_gif_lzw:` limit error instead of a raw step-budget `RuntimeError`. They
-cover a 512x512 GIF frame (262,144 pixels) exactly while larger payloads can raise the limits
-explicitly (or pass `nothing` to disable one), at which point the caller must
-account for the VM budget. With `strict: yes`, trailing non-zero bytes or bits
-after the end-of-information code (and any trailing codes in unpacked mode) are
-rejected. Non-strict decoding intentionally ignores trailing data after
-end-of-information; callers processing untrusted streams must enable
-`strict: yes`. The `strict`, `unpacked`, and `codes` toggle options must be
-`yes` or `no`, and malformed values raise explicit errors. Text is accepted for
-packed bytes only, not for unpacked code lists.
+262,144 symbols, a packed `max_input` of 397,312 bytes (the 12-bit worst-case
+full-frame envelope), and an unpacked `max_input` of 266,240 codes (the
+262,144-symbol frame plus clear/EOI headroom). The default `max_codes` budget
+is derived per call as the larger of `max_output` plus control-code headroom
+and the code capacity of `max_input` (roughly three 3-bit codes per packed byte
+at `min_code_size = 2`, or one per unpacked item). The derived budget and any
+explicit `max_codes` are capped at 999,999 codes so the decoder stays below the
+VM's fixed 1,000,000-iteration `while` ceiling; an explicit `max_codes` above
+999,999 is rejected with a `media_gif_lzw:` error. Independent hard per-call
+work ceilings still apply to actual work: 266,240 decoded codes, 262,144 decoded
+output symbols, 397,312 packed input bytes, 266,240 unpacked input codes,
+262,144 encode input symbols, and 262,144 encode text symbols. Requested
+limits may be larger on small payloads, but crossing an actual work ceiling
+raises a catchable `media_gif_lzw:` work-budget error before the VM's while
+iteration or 32,000,000-step ceiling can fire. An explicit `max_codes` is
+an inclusive bound: exactly that many codes are admitted, and one more is
+rejected. These conservative defaults keep bounded calls inside the fixed
+32,000,000-step VM budget, including clear-code floods, so a crafted expansion
+bomb fails with a catchable `media_gif_lzw:` limit error instead of a raw
+step-budget `RuntimeError`. They cover a 512x512 GIF frame (262,144 pixels)
+with both packed and unpacked streams. Every explicit limit must be a finite
+whole number from 0 through 1,000,000,000; explicit `nothing` is rejected
+rather than disabling a cap. Larger requested limits are accepted, but the
+hard per-call work ceilings above ensure oversized actual work fails with a
+catchable package-prefixed error instead of a raw VM runtime failure.
+
+With `strict: yes` (the default), leftover padding bits in the final
+end-of-information byte are ignored per GIF89a Appendix F, as is standard for
+real-world encoders. Extra bytes after that byte (and any trailing codes in
+unpacked mode) are rejected, and the first code must be a clear code. Once the
+4096-entry dictionary is full, strict decoding also rejects any data code that
+is not preceded by a clear code, matching the encoder's reset behavior and
+compliant GIF decoders. Non-strict decoding intentionally tolerates a missing
+initial clear, a full dictionary without a reset, and ignores trailing data
+after end-of-information; callers processing untrusted streams
+should keep `strict: yes`. The `strict`, `unpacked`, and `codes` toggle options
+must be `yes` or `no`, and malformed values raise explicit errors. Text is
+accepted for packed bytes only, not for unpacked code lists.
 
 A record may instead be passed as the first argument:
 `{data: bytes, min_code_size: 8, max_output: 1000000}` or
-`{codes: [4, 0, 5], min_code_size: 2, strict: yes}`.
+`{codes: [4, 0, 5], min_code_size: 2, strict: yes}`. Record input cannot mix
+`codes` with `data`/`bytes`, rejects `data`/`bytes` combined with
+`unpacked: yes` (or `codes` combined with `unpacked: no`), and cannot be
+combined with a positional minimum/options argument.
 
 ### `lzw_decode_codes(codes, min_code_size, options)`
 
 Decodes an already-unpacked list of integer codes. This is useful for checking
 width-boundary and malformed-code handling. It accepts the same optional
-`options` record as `lzw_decode`, including `max_output`, `max_codes`, and
-`strict`.
+`options` record as `lzw_decode`, including `max_input` (default 266,240
+codes), `max_output`, `max_codes`, and `strict`.
 
 ## Example
 

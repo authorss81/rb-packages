@@ -1,6 +1,6 @@
 // Additional edge and failure coverage for every public entry point in
 // media_gif_lzw. These cases target malformed argument types, negative limit
-// values, strict padding-bit validation, and record-form option parsing.
+// values, GIF89a final-byte padding handling, and record-form option parsing.
 
 test "validate_min_code_size rejects booleans and collections in strict mode"
     import media_gif_lzw to L
@@ -13,7 +13,7 @@ test "validate_min_code_size rejects booleans and collections in strict mode"
         set caught to no
         try
             L.validate_min_code_size(bad, yes)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -26,7 +26,7 @@ test "code_width rejects invalid minimum sizes and negative next codes"
         set caught to no
         try
             L.code_width(bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -34,7 +34,7 @@ test "code_width rejects invalid minimum sizes and negative next codes"
     set caught to no
     try
         L.code_width(-1, 8)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -54,7 +54,7 @@ test "reset_dictionary accepts record minimum sizes and rejects bad ones"
         set caught to no
         try
             L.reset_dictionary(bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -67,7 +67,7 @@ test "lzw_encode rejects non-byte indices and negative limits"
         set caught to no
         try
             L.lzw_encode(bad, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -77,19 +77,19 @@ test "lzw_encode rejects non-byte indices and negative limits"
         set caught to no
         try
             L.lzw_encode([0], 2, opts)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
     end
     expect L.lzw_encode([], 2, {max_input: 0, max_output: 1}) to be [44]
 end
-test "lzw_decode rejects malformed input and strict nonzero padding bits"
+test "lzw_decode rejects malformed input and strict trailing bytes"
     import media_gif_lzw to L
     set caught to no
     try
         L.lzw_decode(42, 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -98,17 +98,21 @@ test "lzw_decode rejects malformed input and strict nonzero padding bits"
         set caught to no
         try
             L.lzw_decode([68, 52, 5], 2, opts)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
     end
+    // GIF89a Appendix F ignores leftover padding bits in the final EOI byte
+    // even in strict mode; only extra bytes beyond that byte are trailing data.
     set padded to [68, 52, 21]
+    expect L.lzw_decode(padded, 2, {strict: no}) to be [0, 1, 2, 3]
     expect L.lzw_decode(padded, 2) to be [0, 1, 2, 3]
+    expect L.lzw_decode(padded, 2, {strict: yes}) to be [0, 1, 2, 3]
     set caught to no
     try
-        L.lzw_decode(padded, 2, {strict: yes})
-    catch problem
+        L.lzw_decode([68, 52, 5, 0], 2, {strict: yes})
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -118,7 +122,7 @@ test "lzw_decode_codes rejects fractional codes and negative limits"
     set caught to no
     try
         L.lzw_decode_codes([4, 1.5, 5], 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -127,7 +131,7 @@ test "lzw_decode_codes rejects fractional codes and negative limits"
         set caught to no
         try
             L.lzw_decode_codes([4, 0, 5], 2, opts)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes

@@ -137,7 +137,7 @@ test "truncated bitstreams return errors instead of panicking"
         set caught to no
         try
             L.lzw_decode(input, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -145,7 +145,7 @@ test "truncated bitstreams return errors instead of panicking"
     set caught to no
     try
         L.lzw_decode_codes([4, 0, 1], 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -157,7 +157,7 @@ test "codes wider than the current width are rejected"
         set caught to no
         try
             L.lzw_decode_codes(bad, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -165,7 +165,7 @@ test "codes wider than the current width are rejected"
     set caught to no
     try
         L.lzw_decode([0, 1, 2, 3], 2, {unpacked: yes})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -177,7 +177,7 @@ test "data before the initial clear code is rejected"
         set caught to no
         try
             L.lzw_decode_codes(bad, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         if bad is [4, 0, 5] then
@@ -189,7 +189,7 @@ test "data before the initial clear code is rejected"
     set caught to no
     try
         L.lzw_decode([68], 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -201,21 +201,21 @@ test "invalid minimum code sizes are rejected by the codec"
         set caught to no
         try
             L.lzw_encode([0], bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             L.lzw_decode([44], bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
         set caught to no
         try
             L.reset_dictionary(bad)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -226,21 +226,21 @@ test "an explicit nothing minimum code size is rejected"
     set caught to no
     try
         L.lzw_encode([0], nothing)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_decode([44], nothing)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_decode_codes([4, 5], nothing)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -252,7 +252,7 @@ test "encoder rejects pixel indices outside the literal alphabet"
         set caught to no
         try
             L.lzw_encode(bad, 2)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -260,7 +260,7 @@ test "encoder rejects pixel indices outside the literal alphabet"
     set caught to no
     try
         L.lzw_encode([256], 8)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -270,21 +270,21 @@ test "malformed packets and codes are rejected explicitly"
     set caught to no
     try
         L.lzw_decode([256], 8)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_decode_codes([4, -1, 5], 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_decode_codes([4, 4096, 5], 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -294,7 +294,7 @@ test "dictionary code beyond the next available entry is rejected"
     set caught to no
     try
         L.lzw_decode_codes([4, 0, 7, 5], 2)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -322,7 +322,7 @@ test "max_output stops an expanding KwKwK stream before it exhausts resources"
     set caught to no
     try
         L.lzw_decode_codes(codes, 8, {max_output: 1000})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -336,35 +336,36 @@ test "max_input and max_codes are enforced for both directions"
     set caught to no
     try
         L.lzw_encode([0, 1, 2, 3], 2, {max_input: 2})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_encode([0, 1, 2, 3], 2, {max_output: 2})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_decode([68, 52, 5], 2, {max_input: 2})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
+    expect L.lzw_decode_codes([4, 5], 2, {max_codes: 2}) to be []
     set caught to no
     try
         L.lzw_decode_codes([4, 0, 5], 2, {max_codes: 2})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
         L.lzw_decode_codes([4, 0, 5], 2, {max_output: 0})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -374,7 +375,7 @@ test "max_output applies to record-form decode options"
     set caught to no
     try
         L.lzw_decode({codes: [4, 0, 1, 5], min_code_size: 2, max_output: 1})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -383,23 +384,50 @@ end
 test "strict mode rejects trailing bytes and codes"
     import media_gif_lzw to L
     expect L.lzw_decode([68, 52, 5], 2, {strict: yes}) to be [0, 1, 2, 3]
-    expect L.lzw_decode([68, 52, 5, 0], 2, {strict: yes}) to be [0, 1, 2, 3]
     set caught to no
     try
-        L.lzw_decode([68, 52, 5, 1], 2, {strict: yes})
-    catch problem
+        L.lzw_decode([68, 52, 5, 0], 2, {strict: yes})
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
+    set caught to no
+    try
+        L.lzw_decode([68, 52, 5, 1], 2, {strict: yes})
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    // Nonzero bits left in the final EOI byte are padding that GIF89a
+    // Appendix F ignores, including under strict mode and as the default.
+    expect L.lzw_decode([68, 52, 21], 2, {strict: yes}) to be [0, 1, 2, 3]
+    expect L.lzw_decode([68, 52, 21], 2) to be [0, 1, 2, 3]
+    expect L.lzw_decode([68, 52, 5, 0], 2, {strict: no}) to be [0, 1, 2, 3]
+    expect L.lzw_decode([68, 52, 21], 2, {strict: no}) to be [0, 1, 2, 3]
     expect L.lzw_decode_codes([4, 0, 5], 2, {strict: yes}) to be [0]
     set caught to no
     try
         L.lzw_decode_codes([4, 0, 5, 0], 2, {strict: yes})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
-    expect L.lzw_decode([68, 52, 5, 1], 2) to be [0, 1, 2, 3]
+    // Strict mode is now the default for both public decoders.
+    set caught to no
+    try
+        L.lzw_decode([68, 52, 5, 0], 2)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    expect L.lzw_decode([68, 52, 5, 1], 2, {strict: no}) to be [0, 1, 2, 3]
+    set caught to no
+    try
+        L.lzw_decode_codes([4, 0, 5, 0], 2)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
 end
 test "code_width rejects ambiguous arguments"
     import media_gif_lzw to L
@@ -408,13 +436,25 @@ test "code_width rejects ambiguous arguments"
         set caught to no
         try
             L.code_width(pair[0], pair[1])
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
     end
-    expect L.code_width(5, 3) to be 4
+    expect L.code_width(10, 3) to be 4
     expect L.code_width(8, 2) to be 4
+    // Positional validation matches record validation: next code must be at
+    // least clear_code + 2.
+    set invalid_next to [[4, 2], [5, 3], [257, 8]]
+    for each pair in invalid_next
+        set caught to no
+        try
+            L.code_width(pair[0], pair[1])
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
 end
 test "reset_dictionary defaults to an eight-bit dictionary"
     import media_gif_lzw to L
@@ -435,7 +475,7 @@ test "validate_min_code_size strict mode raises for invalid values"
         set caught to no
         try
             L.validate_min_code_size(bad, yes)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -459,7 +499,7 @@ test "data before the initial clear is rejected for every minimum code size"
         set caught to no
         try
             L.lzw_decode_codes([0, 1, end_code], min_size)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -475,7 +515,7 @@ test "over-wide codes are rejected for every minimum code size"
         set caught to no
         try
             L.lzw_decode_codes([clear, wide, clear + 1], min_size)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -504,7 +544,7 @@ test "truncated packed streams are rejected for every minimum code size"
         set caught to no
         try
             L.lzw_decode(shorter, min_size)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -524,11 +564,11 @@ test "repeated clears at different widths reset the dictionary correctly"
     set packed to L.lzw_encode(long, 8)
     expect L.lzw_decode(packed, 8) to be long
 end
-test "an all-clear stream decodes to empty output without rebuilding per clear"
+test "an all-clear stream decodes to empty output within the default code budget"
     import media_gif_lzw to L
     set codes to []
     set index to 0
-    while index < 100000
+    while index < 1000
         append("codes", 256)
         set index to index + 1
     end
@@ -541,7 +581,7 @@ test "dictionary entries from before a clear are not reused afterwards"
     set caught to no
     try
         L.lzw_decode_codes([256, 0, 1, 256, 0, 259, 257], 8)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
@@ -551,7 +591,7 @@ test "encoder max_input counts UTF-8 bytes after text conversion"
     set caught to no
     try
         L.lzw_encode("éé", 8, {max_input: 3})
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes

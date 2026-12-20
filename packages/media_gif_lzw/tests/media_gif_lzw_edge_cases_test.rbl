@@ -39,7 +39,7 @@ test "codes beyond the next available entry are rejected at every minimum size"
         set caught to no
         try
             L.lzw_decode_codes([clear, 0, clear + 3, end_code], min_size)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -54,7 +54,7 @@ test "an unterminated unpacked stream is rejected at every minimum size"
         set caught to no
         try
             L.lzw_decode_codes([clear, 0], min_size)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
@@ -101,15 +101,17 @@ test "validate_min_code_size rejects decimal and fractional forms"
     set caught to no
     try
         L.validate_min_code_size(decimal.from_number(9), yes)
-    catch problem
+    catch error of Runtime
         set caught to yes
     end
     expect caught to be yes
 end
-test "the twelve-bit ceiling freezes the dictionary and a later clear resets it"
+test "the twelve-bit ceiling requires a clear in strict mode and non-strict freezes the dictionary"
     import media_gif_lzw to L
-    // Fill every slot from clear+2 through 4095 with literal codes, keep
-    // decoding while the table is frozen, then clear and resume normally.
+    // Fill every slot from clear+2 through 4095 with literal codes, then keep
+    // sending data codes before the clear code. Strict mode rejects the
+    // missing reset; non-strict mode tolerates the frozen dictionary, and the
+    // later clear resets it so decoding resumes normally.
     set codes to [4]
     set index to 0
     while index < 4091
@@ -125,7 +127,17 @@ test "the twelve-bit ceiling freezes the dictionary and a later clear resets it"
     append("codes", 1)
     append("codes", 0)
     append("codes", 5)
-    set out to L.lzw_decode_codes(codes, 2)
+    set caught to no
+    set failure_message to ""
+    try
+        L.lzw_decode_codes(codes, 2)
+    catch error of Runtime failure
+        set caught to yes
+        set failure_message to failure.message
+    end
+    expect caught to be yes
+    expect contains(failure_message, "media_gif_lzw: dictionary is full and requires a clear code") to be yes
+    set out to L.lzw_decode_codes(codes, 2, {strict: no})
     expect length(out) to be 4097
     expect out[4094] to be 0
     expect out[4095] to be 1
@@ -140,7 +152,7 @@ test "a data code equal to the next dictionary slot is rejected when no prefix e
         set caught to no
         try
             L.lzw_decode_codes([clear, clear + 2, end_code], min_size)
-        catch problem
+        catch error of Runtime
             set caught to yes
         end
         expect caught to be yes
