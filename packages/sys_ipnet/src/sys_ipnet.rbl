@@ -70,6 +70,16 @@ module sys_ipnet
     // cycles or deeply nested field aliases fail closed at the same 16-level
     // wrapper limit instead of exhausting the host stack.
     set si_nested_depth to 0
+    // Single-flight lease state. Acquisitions claim a monotonically
+    // increasing token in si_guard_owner and record the epoch of the state
+    // they reset. Release verifies both token and epoch; a mismatch means a
+    // second caller entered while the first was in flight, so both callers
+    // fail closed and the caches are cleared instead of returning results
+    // computed over shared mutable state. si_resolve_busy mirrors whether a
+    // lease is held for backwards-compatible diagnostics.
+    set si_guard_epoch to 0
+    set si_guard_owner to 0
+    set si_guard_races to 0
     set si_resolve_busy to no
     // Lazily initialized bounded range for decimal record metadata so hostile
     // decimals are rejected before cache fingerprinting can materialize text.
@@ -131,6 +141,9 @@ module sys_ipnet
         if not is_text(value) or not is_text(needle) then
             give back no
         end
+        if length(value) > SI_MAX_RAW or length(needle) > SI_MAX_RAW then
+            give back no
+        end
         if text.index_of(value, needle) is nothing then
             give back no
         end
@@ -164,6 +177,17 @@ module sys_ipnet
 
     to _si_busy_error(label)
         give back _si_error("invalid_argument", "concurrent or reentrant " + label + " invocation is not supported; calls must be serialized", nothing)
+    end
+
+    to _si_guard_race_error(label)
+        give back _si_error("invalid_argument", "concurrent or reentrant " + label + " invocation raced with another caller; state was reset and the call was rejected", nothing)
+    end
+
+    to _si_guard_held()
+        if is_number(si_guard_owner) and si_guard_owner > 0 then
+            give back yes
+        end
+        give back no
     end
 
     to _si_ok_bytes(bytes)
@@ -310,17 +334,32 @@ module sys_ipnet
             if not is_text(si_snap_name_check) then
                 give back {ok: no, code: "invalid_record"}
             end
-            if length(si_snap_name_check) > SI_MAX_FIELD_NAME then
+            if length(si_snap_name_check) < 1 or length(si_snap_name_check) > SI_MAX_FIELD_NAME then
                 give back {ok: no, code: "invalid_record"}
             end
             set si_snap_name_index to si_snap_name_index + 1
         end
-        // Sort a copy to detect duplicate field names in O(n log n) instead of
-        // rescanning the whole key list for every key.
+        // Copy keys explicitly before sorting so duplicate detection never
+        // depends on sort() copy semantics, and so the snapshot's names keep
+        // their original single source of truth pairing with values.
+        set si_snap_names_copy to []
+        set si_snap_copy_index to 0
+        while si_snap_copy_index < length(si_snap_names)
+            set si_snap_names_copy to push(si_snap_names_copy, si_snap_names[si_snap_copy_index])
+            set si_snap_copy_index to si_snap_copy_index + 1
+        end
+        // Sort an isolated copy to detect duplicate field names in O(n log n)
+        // instead of rescanning the whole key list for every key.
+        set si_snap_sort_input to []
+        set si_snap_copy_index to 0
+        while si_snap_copy_index < length(si_snap_names_copy)
+            set si_snap_sort_input to push(si_snap_sort_input, si_snap_names_copy[si_snap_copy_index])
+            set si_snap_copy_index to si_snap_copy_index + 1
+        end
         set si_snap_ordered to nothing
         set si_snap_sort_ok to yes
         try
-            set si_snap_ordered to sort(si_snap_names)
+            set si_snap_ordered to sort(si_snap_sort_input)
         catch si_snap_problem
             set si_snap_sort_ok to no
         end
@@ -336,8 +375,8 @@ module sys_ipnet
         end
         set si_snap_values to []
         set si_snap_index to 0
-        while si_snap_index < length(si_snap_names)
-            set si_snap_name to si_snap_names[si_snap_index]
+        while si_snap_index < length(si_snap_names_copy)
+            set si_snap_name to si_snap_names_copy[si_snap_index]
             if not is_text(si_snap_name) then
                 give back {ok: no, code: "invalid_record"}
             end
@@ -357,7 +396,7 @@ module sys_ipnet
             set si_snap_values to push(si_snap_values, si_snap_value)
             set si_snap_index to si_snap_index + 1
         end
-        give back {ok: yes, snapshot: {names: si_snap_names, values: si_snap_values}}
+        give back {ok: yes, snapshot: {names: si_snap_names_copy, values: si_snap_values}}
     end
 
     to _si_snapshot_result_charged(record)
@@ -372,19 +411,42 @@ module sys_ipnet
     end
 
     to _si_snapshot_result(record)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back _si_busy_error("snapshot")
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_sr_token to si_guard_epoch
+        set si_sr_epoch to si_guard_epoch
+        if si_guard_owner is not si_sr_token or si_guard_epoch is not si_sr_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back _si_guard_race_error("snapshot")
+        end
+        _si_validation_reset()
         set si_sr_entry_result to nothing
         set si_sr_completed to no
+        set si_sr_raced to no
         try
-            _si_validation_reset()
             set si_sr_entry_result to _si_snapshot_result_charged(record)
             set si_sr_completed to yes
         finally
+            set si_sr_raced to no
+            if not is_number(si_sr_token) or not is_number(si_sr_epoch) or si_sr_token <= 0 or si_guard_owner is not si_sr_token or si_guard_epoch is not si_sr_epoch then
+                set si_sr_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_sr_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_sr_raced then
+            give back _si_guard_race_error("snapshot")
         end
         give back si_sr_entry_result
     end
@@ -406,19 +468,42 @@ module sys_ipnet
     end
 
     to _si_snapshot(record)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back nothing
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_sn_token to si_guard_epoch
+        set si_sn_epoch to si_guard_epoch
+        if si_guard_owner is not si_sn_token or si_guard_epoch is not si_sn_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back nothing
+        end
+        _si_validation_reset()
         set si_sn_entry_result to nothing
         set si_sn_completed to no
+        set si_sn_raced to no
         try
-            _si_validation_reset()
             set si_sn_entry_result to _si_snapshot_charged(record)
             set si_sn_completed to yes
         finally
+            set si_sn_raced to no
+            if not is_number(si_sn_token) or not is_number(si_sn_epoch) or si_sn_token <= 0 or si_guard_owner is not si_sn_token or si_guard_epoch is not si_sn_epoch then
+                set si_sn_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_sn_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_sn_raced then
+            give back nothing
         end
         give back si_sn_entry_result
     end
@@ -445,6 +530,17 @@ module sys_ipnet
         if not is_list(si_sv_keys) or length(si_sv_keys) is not 2 then
             give back no
         end
+        set si_sv_key_index to 0
+        while si_sv_key_index < length(si_sv_keys)
+            set si_sv_key_name to si_sv_keys[si_sv_key_index]
+            if not is_text(si_sv_key_name) then
+                give back no
+            end
+            if si_sv_key_name is not "names" and si_sv_key_name is not "values" then
+                give back no
+            end
+            set si_sv_key_index to si_sv_key_index + 1
+        end
         if length(si_sv_names) is not length(si_sv_values) then
             give back no
         end
@@ -456,7 +552,7 @@ module sys_ipnet
             if not is_text(si_sv_names[si_sv_index]) then
                 give back no
             end
-            if length(si_sv_names[si_sv_index]) > SI_MAX_FIELD_NAME then
+            if length(si_sv_names[si_sv_index]) < 1 or length(si_sv_names[si_sv_index]) > SI_MAX_FIELD_NAME then
                 give back no
             end
             if not _si_value_bounded(si_sv_values[si_sv_index]) then
@@ -464,10 +560,18 @@ module sys_ipnet
             end
             set si_sv_index to si_sv_index + 1
         end
+        // Sort an isolated copy so validating a caller snapshot never depends
+        // on sort() copy semantics and never reorders its names/values pairing.
+        set si_sv_sort_input to []
+        set si_sv_copy_index to 0
+        while si_sv_copy_index < length(si_sv_names)
+            set si_sv_sort_input to push(si_sv_sort_input, si_sv_names[si_sv_copy_index])
+            set si_sv_copy_index to si_sv_copy_index + 1
+        end
         set si_sv_ordered to nothing
         set si_sv_sort_ok to yes
         try
-            set si_sv_ordered to sort(si_sv_names)
+            set si_sv_ordered to sort(si_sv_sort_input)
         catch si_sv_problem
             set si_sv_sort_ok to no
         end
@@ -485,17 +589,45 @@ module sys_ipnet
     end
 
     to _si_snapshot_has(snapshot, name)
+        if not is_text(name) then
+            give back no
+        end
+        if length(name) > SI_MAX_FIELD_NAME then
+            give back no
+        end
         if not _si_snapshot_valid(snapshot) then
             give back no
         end
-        give back _si_snapshot_has_unchecked(snapshot, name)
+        set si_suh_names to snapshot.names
+        set si_suh_index to 0
+        while si_suh_index < length(si_suh_names)
+            if si_suh_names[si_suh_index] is name then
+                give back yes
+            end
+            set si_suh_index to si_suh_index + 1
+        end
+        give back no
     end
 
     to _si_snapshot_field(snapshot, name, fallback)
+        if not is_text(name) then
+            give back fallback
+        end
+        if length(name) > SI_MAX_FIELD_NAME then
+            give back fallback
+        end
         if not _si_snapshot_valid(snapshot) then
             give back fallback
         end
-        give back _si_snapshot_field_unchecked(snapshot, name, fallback)
+        set si_suf_names to snapshot.names
+        set si_suf_index to 0
+        while si_suf_index < length(si_suf_names)
+            if si_suf_names[si_suf_index] is name then
+                give back snapshot.values[si_suf_index]
+            end
+            set si_suf_index to si_suf_index + 1
+        end
+        give back fallback
     end
 
     to _si_snapshot_has_unchecked(snapshot, name)
@@ -615,14 +747,20 @@ module sys_ipnet
         // still reject the control character instead of silently accepting
         // it after trimming.
         set si_ece_start to 0
-        while si_ece_start < si_ece_len and text.slice(value, si_ece_start, 1) is " "
+        while si_ece_start < si_ece_len
+            if text.slice(value, si_ece_start, 1) is not " " then
+                break
+            end
             set si_ece_start to si_ece_start + 1
         end
         if si_ece_start >= si_ece_len then
             give back nothing
         end
         set si_ece_end to si_ece_len - 1
-        while si_ece_end > si_ece_start and text.slice(value, si_ece_end, 1) is " "
+        while si_ece_end > si_ece_start
+            if text.slice(value, si_ece_end, 1) is not " " then
+                break
+            end
             set si_ece_end to si_ece_end - 1
         end
         set si_ece_first to text.slice(value, si_ece_start, 1)
@@ -643,6 +781,10 @@ module sys_ipnet
             _si_fail("invalid_argument", "trim value must be text")
             give back nothing
         end
+        if length(value) > SI_MAX_RAW then
+            _si_fail("invalid_argument", "trim value must be at most 512 characters")
+            give back nothing
+        end
         // Permissive parsing trims only ordinary spaces. Other edge whitespace
         // (tab, CR, LF, vertical tab, form feed, controls) is never silently
         // stripped so it cannot smuggle ambiguous literals into other tools.
@@ -659,6 +801,11 @@ module sys_ipnet
                 break
             end
             set si_t_end to si_t_end - 1
+        end
+        // All-space and empty inputs trim to empty text without requesting an
+        // out-of-range zero-length slice at the end of the string.
+        if si_t_start >= si_t_end then
+            give back ""
         end
         give back text.slice(value, si_t_start, si_t_end - si_t_start)
     end
@@ -918,19 +1065,42 @@ module sys_ipnet
     // is deterministic regardless of any earlier call that exhausted the
     // shared validation budget.
     to _si_same_alias_from(snapshot, names)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back {ok: no, value: nothing}
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_saf_token to si_guard_epoch
+        set si_saf_epoch to si_guard_epoch
+        if si_guard_owner is not si_saf_token or si_guard_epoch is not si_saf_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back {ok: no, value: nothing}
+        end
+        _si_validation_reset()
         set si_saf_entry_result to nothing
         set si_saf_completed to no
+        set si_saf_raced to no
         try
-            _si_validation_reset()
             set si_saf_entry_result to _si_same_alias_from_core(snapshot, names)
             set si_saf_completed to yes
         finally
+            set si_saf_raced to no
+            if not is_number(si_saf_token) or not is_number(si_saf_epoch) or si_saf_token <= 0 or si_guard_owner is not si_saf_token or si_guard_epoch is not si_saf_epoch then
+                set si_saf_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_saf_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_saf_raced then
+            give back {ok: no, value: nothing}
         end
         give back si_saf_entry_result
     end
@@ -939,19 +1109,42 @@ module sys_ipnet
         if not _si_same_alias_names_valid(names) then
             give back {ok: no, value: nothing}
         end
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back {ok: no, value: nothing}
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_sa_token to si_guard_epoch
+        set si_sa_epoch to si_guard_epoch
+        if si_guard_owner is not si_sa_token or si_guard_epoch is not si_sa_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back {ok: no, value: nothing}
+        end
+        _si_validation_reset()
         set si_sa_entry_result to nothing
         set si_sa_completed to no
+        set si_sa_raced to no
         try
-            _si_validation_reset()
             set si_sa_entry_result to _si_same_alias_from_core(_si_snapshot_charged(record), names)
             set si_sa_completed to yes
         finally
+            set si_sa_raced to no
+            if not is_number(si_sa_token) or not is_number(si_sa_epoch) or si_sa_token <= 0 or si_guard_owner is not si_sa_token or si_guard_epoch is not si_sa_epoch then
+                set si_sa_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_sa_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_sa_raced then
+            give back {ok: no, value: nothing}
         end
         give back si_sa_entry_result
     end
@@ -1233,11 +1426,13 @@ module sys_ipnet
         if length(label) > 64 or not _si_error_text_valid(label, 64) then
             give back _si_error("invalid_argument", "prefix label must be short printable text", si_pr_family)
         end
+        if is_text(value) then
+            if length(value) > SI_MAX_PREFIX_TEXT then
+                give back _si_error("prefix_invalid", label + " must be a decimal integer of at most " + to_text(SI_MAX_PREFIX_TEXT) + " characters", si_pr_family)
+            end
+        end
         if strict then
             if is_text(value) then
-                if length(value) > SI_MAX_RAW then
-                    give back _si_error("prefix_invalid", label + " must be a decimal integer", si_pr_family)
-                end
                 set si_pr_strict_error to _si_strict_lexical_error(value, SI_STRICT_PREFIX_CHARS, si_pr_family)
                 if si_pr_strict_error is not nothing then
                     give back si_pr_strict_error
@@ -1262,6 +1457,9 @@ module sys_ipnet
         end
         set si_pr_number to nothing
         if type_of(value) is "decimal" then
+            if not _si_decimal_bounded(value) then
+                give back _si_error("prefix_out_of_range", label + " is out of range for " + si_pr_family + "; valid prefixes are 0.." + to_text(width), si_pr_family)
+            end
             set si_pr_dec_ok to yes
             set si_pr_dec_floor to nothing
             try
@@ -1289,9 +1487,6 @@ module sys_ipnet
             // Text "-0" keeps its sign and is rejected below.
             set si_pr_number to value
         else if is_text(value) then
-            if length(value) > SI_MAX_RAW then
-                give back _si_error("prefix_invalid", label + " must be a decimal integer", si_pr_family)
-            end
             set si_pr_text to _si_trim(value)
             set si_pr_len to length(si_pr_text)
             if si_pr_len < 1 then
@@ -1340,8 +1535,13 @@ module sys_ipnet
             give back _si_error("prefix_invalid", label + " must be a whole number", si_pr_family)
         end
         // Normalize accepted whole numbers (including whole floats and
-        // decimals) to integers before any range check or record field build.
+        // decimals) to integers before any range check or record field build,
+        // and replace signed zero with literal zero so canonical text and
+        // arithmetic output can never inherit a negative-zero sign.
         set si_pr_number to math.floor(si_pr_number)
+        if si_pr_number is 0 then
+            set si_pr_number to 0
+        end
         if si_pr_number < 0 or si_pr_number > width then
             give back _si_error("prefix_out_of_range", label + " " + to_text(si_pr_number) + " is out of range for " + si_pr_family + "; valid prefixes are 0.." + to_text(width), si_pr_family)
         end
@@ -1678,6 +1878,10 @@ module sys_ipnet
             if si_bsv_snapshot is nothing then
                 give back no
             end
+            set si_bsv_fields to _si_block_snapshot_field_names()
+            if not _si_snapshot_fields_known(si_bsv_snapshot, si_bsv_fields) then
+                give back no
+            end
             if not _si_snapshot_has_unchecked(si_bsv_snapshot, "family") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "width") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "prefix") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "address") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "network") or not _si_snapshot_has_unchecked(si_bsv_snapshot, "broadcast") then
                 give back no
             end
@@ -1849,6 +2053,76 @@ module sys_ipnet
                     give back no
                 end
             end
+            // Cross-check the remaining canonical scalar/size fields that a
+            // caller might mutate while leaving the parseable core intact.
+            if _si_snapshot_has_unchecked(si_bsv_snapshot, "ok") then
+                if _si_snapshot_field_unchecked(si_bsv_snapshot, "ok", nothing) is not yes then
+                    give back no
+                end
+            end
+            if _si_snapshot_has_unchecked(si_bsv_snapshot, "kind") then
+                if _si_snapshot_field_unchecked(si_bsv_snapshot, "kind", nothing) is not "sys_ipnet.cidr" then
+                    give back no
+                end
+            end
+            if _si_snapshot_has_unchecked(si_bsv_snapshot, "size") then
+                if _si_snapshot_field_unchecked(si_bsv_snapshot, "size", nothing) is not si_bsv_canonical.size then
+                    give back no
+                end
+            end
+            if _si_snapshot_has_unchecked(si_bsv_snapshot, "host_count") then
+                if _si_snapshot_field_unchecked(si_bsv_snapshot, "host_count", nothing) is not si_bsv_canonical.host_count then
+                    give back no
+                end
+            end
+            if _si_snapshot_has_unchecked(si_bsv_snapshot, "host_count_text") then
+                if _si_snapshot_field_unchecked(si_bsv_snapshot, "host_count_text", nothing) is not si_bsv_canonical.host_count_text then
+                    give back no
+                end
+            end
+            if _si_snapshot_has_unchecked(si_bsv_snapshot, "num_addresses") then
+                if _si_snapshot_field_unchecked(si_bsv_snapshot, "num_addresses", nothing) is not si_bsv_canonical.num_addresses then
+                    give back no
+                end
+            end
+            if _si_snapshot_has_unchecked(si_bsv_snapshot, "octets") then
+                set si_bsv_octets to _si_snapshot_field_unchecked(si_bsv_snapshot, "octets", nothing)
+                if not _si_valid_block_bytes(si_bsv_octets, math.floor(si_bsv_width / 8)) then
+                    give back no
+                end
+                if not _si_deep_equal_shared(si_bsv_octets, si_bsv_canonical.octets) then
+                    give back no
+                end
+            end
+            if _si_snapshot_has_unchecked(si_bsv_snapshot, "groups") then
+                set si_bsv_groups to _si_snapshot_field_unchecked(si_bsv_snapshot, "groups", nothing)
+                if si_bsv_family is SI_IPV4 then
+                    if si_bsv_groups is not nothing then
+                        give back no
+                    end
+                else
+                    if not is_list(si_bsv_groups) then
+                        give back no
+                    end
+                    if length(si_bsv_groups) is not 8 then
+                        give back no
+                    end
+                    set si_bsv_group_index to 0
+                    while si_bsv_group_index < 8
+                        set si_bsv_group_value to si_bsv_groups[si_bsv_group_index]
+                        if not is_number(si_bsv_group_value) or not _si_is_whole(si_bsv_group_value) then
+                            give back no
+                        end
+                        if si_bsv_group_value < 0 or si_bsv_group_value > 65535 then
+                            give back no
+                        end
+                        set si_bsv_group_index to si_bsv_group_index + 1
+                    end
+                    if not _si_deep_equal_shared(si_bsv_groups, si_bsv_canonical.groups) then
+                        give back no
+                    end
+                end
+            end
             if si_validation_tripped then
                 give back no
             end
@@ -1876,8 +2150,12 @@ module sys_ipnet
     end
 
     // Single-flight guard state is maintained inline by each public entry
-    // point and released in finally. No raw enter/exit mutator is exposed, so
-    // external callers cannot pin the guard or clear it mid-operation.
+    // point as a token/epoch lease and released in finally. No raw enter/exit
+    // mutator exists, so external callers cannot pin the guard or clear it
+    // mid-operation. Release verifies ownership of the lease token and the
+    // state epoch; any mismatch means a concurrent caller interleaved, so the
+    // release poisons validation state and the entry returns a fail-closed
+    // error rather than a result computed over shared mutable state.
     to _si_resolve_locked(value, explicit_prefix, strict)
         _si_validation_reset()
         set si_resolve_entry_result to nothing
@@ -1892,24 +2170,9 @@ module sys_ipnet
             // every exit path, including error-result returns that do not
             // raise, so no validation budget, tripped flag, depth, or
             // attacker-supplied cache graph survives the helper call.
-            if si_resolve_busy is not yes then
+            if not _si_guard_held() then
                 _si_validation_reset()
             end
-        end
-        give back si_resolve_entry_result
-    end
-
-    to _si_resolve(value, explicit_prefix, strict)
-        if si_resolve_busy is yes then
-            give back _si_busy_error("parse")
-        end
-        set si_resolve_busy to yes
-        set si_resolve_entry_result to nothing
-        try
-            set si_resolve_entry_result to _si_resolve_locked(value, explicit_prefix, strict)
-        finally
-            _si_validation_reset()
-            set si_resolve_busy to no
         end
         give back si_resolve_entry_result
     end
@@ -2179,6 +2442,38 @@ module sys_ipnet
         give back yes
     end
 
+    // Partial wrapper records (nested resolution, permissive parse) may carry
+    // documentation-only metadata outside the canonical block field set. That
+    // ignored metadata is explicitly bounded rather than silently skipped:
+    // every unknown field name must be non-empty printable ASCII within
+    // SI_MAX_FIELD_NAME, its value was already capped by snapshot creation,
+    // and each unknown field charges the shared validation budget so hostile
+    // wide wrappers still fail closed.
+    to _si_snapshot_unknown_fields_bounded(snapshot, fields)
+        set si_sufb_index to 0
+        while si_sufb_index < length(snapshot.names)
+            set si_sufb_name to snapshot.names[si_sufb_index]
+            set si_sufb_found to no
+            set si_sufb_field_index to 0
+            while si_sufb_field_index < length(fields)
+                if si_sufb_name is fields[si_sufb_field_index] then
+                    set si_sufb_found to yes
+                end
+                set si_sufb_field_index to si_sufb_field_index + 1
+            end
+            if not si_sufb_found then
+                if length(si_sufb_name) < 1 or not _si_error_text_valid(si_sufb_name, SI_MAX_FIELD_NAME) then
+                    give back no
+                end
+                if not _si_validation_spend() then
+                    give back no
+                end
+            end
+            set si_sufb_index to si_sufb_index + 1
+        end
+        give back yes
+    end
+
     // Internal core used by nested resolution: callers pass records that may be
     // partial wrappers, so only known, non-empty field sets are required.
     // Exported validators set si_require_complete first so the caller-supplied
@@ -2214,6 +2509,12 @@ module sys_ipnet
                 give back _si_error("invalid_record", "record fields are inconsistent with its canonical CIDR value", si_vbs_family)
             end
             give back nothing
+        end
+        if not _si_snapshot_unknown_fields_bounded(snapshot, si_vbs_fields) then
+            if si_validation_tripped then
+                give back _si_validation_budget_error(si_vbs_family)
+            end
+            give back _si_error("invalid_record", "record contains an unknown or unbounded field", si_vbs_family)
         end
         set si_vbs_allow_structured to yes
         if _si_snapshot_has_unchecked(snapshot, "kind") and _si_snapshot_has_unchecked(snapshot, "bytes") and _si_snapshot_has_unchecked(snapshot, "network_bytes") and _si_snapshot_has_unchecked(snapshot, "broadcast_bytes") then
@@ -2695,6 +2996,9 @@ module sys_ipnet
             give back nothing
         end
         set prefix to math.floor(prefix)
+        if prefix is 0 then
+            set prefix to 0
+        end
         // Copy caller-owned bytes so later mutation of address_result cannot
         // change the returned block, and normalize whole floats to integers.
         set si_b_bytes to []
@@ -2857,33 +3161,63 @@ module sys_ipnet
     // helper resets shared validation state unconditionally so direct calls
     // cannot leak budget or cached attacker-supplied record graphs.
     to _si_block_shape_valid(block)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back no
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
-        set si_bsv_outcome to no
-        try
-            _si_validation_reset()
-            set si_bsv_outcome to _si_block_shape_valid_core(block)
-        finally
+        set si_bsv_token to si_guard_epoch
+        set si_bsv_epoch to si_guard_epoch
+        if si_guard_owner is not si_bsv_token or si_guard_epoch is not si_bsv_epoch then
+            set si_guard_races to si_guard_races + 1
             _si_validation_reset()
             set si_resolve_busy to no
+            give back no
+        end
+        _si_validation_reset()
+        set si_bsv_outcome to no
+        set si_bsv_raced to no
+        try
+            set si_bsv_outcome to _si_block_shape_valid_core(block)
+        finally
+            set si_bsv_raced to no
+            if not is_number(si_bsv_token) or not is_number(si_bsv_epoch) or si_bsv_token <= 0 or si_guard_owner is not si_bsv_token or si_guard_epoch is not si_bsv_epoch then
+                set si_bsv_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
+            _si_validation_reset()
+            if si_guard_owner is si_bsv_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_bsv_raced then
+            give back no
         end
         give back si_bsv_outcome
     end
 
     to _si_block_field_matches(name, actual, expected, block, nested_next, allow_structured)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back no
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
-        set si_bfm_outcome to no
-        try
-            // Reset shared validation state so direct helper calls are
-            // deterministic regardless of prior public calls; the
-            // single-flight guard prevents reentrant calls from clearing an
-            // in-flight parse's budget or caches.
+        set si_bfm_token to si_guard_epoch
+        set si_bfm_epoch to si_guard_epoch
+        if si_guard_owner is not si_bfm_token or si_guard_epoch is not si_bfm_epoch then
+            set si_guard_races to si_guard_races + 1
             _si_validation_reset()
+            set si_resolve_busy to no
+            give back no
+        end
+        _si_validation_reset()
+        set si_bfm_outcome to no
+        set si_bfm_raced to no
+        try
             if not is_text(name) or length(name) < 1 or length(name) > SI_MAX_FIELD_NAME then
                 _si_fail("invalid_argument", "field name must be bounded non-empty text")
                 give back no
@@ -2916,8 +3250,20 @@ module sys_ipnet
             end
             set si_bfm_outcome to _si_block_field_matches_core(name, actual, expected, block, nested_next, allow_structured)
         finally
+            set si_bfm_raced to no
+            if not is_number(si_bfm_token) or not is_number(si_bfm_epoch) or si_bfm_token <= 0 or si_guard_owner is not si_bfm_token or si_guard_epoch is not si_bfm_epoch then
+                set si_bfm_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_bfm_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_bfm_raced then
+            give back no
         end
         give back si_bfm_outcome
     end
@@ -2983,19 +3329,42 @@ module sys_ipnet
     end
 
     to _si_validate_block_snapshot_with_cached(snapshot, block, nested_next, block_snapshot)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back _si_busy_error("block snapshot validation")
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_vbsc_token to si_guard_epoch
+        set si_vbsc_epoch to si_guard_epoch
+        if si_guard_owner is not si_vbsc_token or si_guard_epoch is not si_vbsc_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back _si_guard_race_error("block snapshot validation")
+        end
+        _si_validation_reset()
         set si_vbsc_entry_result to nothing
         set si_vbsc_completed to no
+        set si_vbsc_raced to no
         try
-            _si_validation_reset()
             set si_vbsc_entry_result to _si_validate_block_snapshot_with_cached_impl(snapshot, block, nested_next, block_snapshot)
             set si_vbsc_completed to yes
         finally
+            set si_vbsc_raced to no
+            if not is_number(si_vbsc_token) or not is_number(si_vbsc_epoch) or si_vbsc_token <= 0 or si_guard_owner is not si_vbsc_token or si_guard_epoch is not si_vbsc_epoch then
+                set si_vbsc_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_vbsc_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_vbsc_raced then
+            give back _si_guard_race_error("block snapshot validation")
         end
         give back si_vbsc_entry_result
     end
@@ -3026,48 +3395,107 @@ module sys_ipnet
     end
 
     to _si_validate_block_snapshot_with_next(snapshot, block, nested_next)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back _si_busy_error("block snapshot validation")
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_vbsn_token to si_guard_epoch
+        set si_vbsn_epoch to si_guard_epoch
+        if si_guard_owner is not si_vbsn_token or si_guard_epoch is not si_vbsn_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back _si_guard_race_error("block snapshot validation")
+        end
+        _si_validation_reset()
         set si_vbsn_entry_result to nothing
         set si_vbsn_completed to no
+        set si_vbsn_raced to no
         try
             set si_vbsn_entry_result to _si_validate_block_snapshot_with_next_locked(snapshot, block, nested_next)
             set si_vbsn_completed to yes
         finally
+            set si_vbsn_raced to no
+            if not is_number(si_vbsn_token) or not is_number(si_vbsn_epoch) or si_vbsn_token <= 0 or si_guard_owner is not si_vbsn_token or si_guard_epoch is not si_vbsn_epoch then
+                set si_vbsn_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_vbsn_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_vbsn_raced then
+            give back _si_guard_race_error("block snapshot validation")
         end
         give back si_vbsn_entry_result
     end
 
     to _si_validate_block_snapshot(snapshot, block)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back _si_busy_error("block snapshot validation")
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_vbs_token to si_guard_epoch
+        set si_vbs_epoch to si_guard_epoch
+        if si_guard_owner is not si_vbs_token or si_guard_epoch is not si_vbs_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back _si_guard_race_error("block snapshot validation")
+        end
+        _si_validation_reset()
         set si_vbs_entry_result to nothing
         set si_vbs_completed to no
+        set si_vbs_raced to no
         try
             set si_vbs_entry_result to _si_validate_block_snapshot_with_next_locked(snapshot, block, nothing)
             set si_vbs_completed to yes
         finally
+            set si_vbs_raced to no
+            if not is_number(si_vbs_token) or not is_number(si_vbs_epoch) or si_vbs_token <= 0 or si_guard_owner is not si_vbs_token or si_guard_epoch is not si_vbs_epoch then
+                set si_vbs_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_vbs_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_vbs_raced then
+            give back _si_guard_race_error("block snapshot validation")
         end
         give back si_vbs_entry_result
     end
 
     to _si_validate_block_record(record, block)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back _si_busy_error("block record validation")
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_vbr_token to si_guard_epoch
+        set si_vbr_epoch to si_guard_epoch
+        if si_guard_owner is not si_vbr_token or si_guard_epoch is not si_vbr_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back _si_guard_race_error("block record validation")
+        end
+        _si_validation_reset()
         set si_vbr_entry_result to nothing
         set si_vbr_completed to no
+        set si_vbr_raced to no
         try
-            _si_validation_reset()
             set si_vbr_record_snapshot to nothing
             if is_record(record) and _si_snapshot_valid(record) then
                 // Accept an already-materialized snapshot directly; wrapping a
@@ -3092,8 +3520,20 @@ module sys_ipnet
             end
             set si_vbr_completed to yes
         finally
+            set si_vbr_raced to no
+            if not is_number(si_vbr_token) or not is_number(si_vbr_epoch) or si_vbr_token <= 0 or si_guard_owner is not si_vbr_token or si_guard_epoch is not si_vbr_epoch then
+                set si_vbr_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_vbr_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_vbr_raced then
+            give back _si_guard_race_error("block record validation")
         end
         give back si_vbr_entry_result
     end
@@ -3182,19 +3622,42 @@ module sys_ipnet
     // Exported helper: reset first so direct calls never inherit a tripped
     // budget or stale snapshot cache from unrelated earlier calls.
     to _si_has_explicit_prefix(value, prefix)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back no
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_hep_token to si_guard_epoch
+        set si_hep_epoch to si_guard_epoch
+        if si_guard_owner is not si_hep_token or si_guard_epoch is not si_hep_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back no
+        end
+        _si_validation_reset()
         set si_hep_entry_result to no
         set si_hep_completed to no
+        set si_hep_raced to no
         try
-            _si_validation_reset()
             set si_hep_entry_result to _si_has_explicit_prefix_core(value, prefix)
             set si_hep_completed to yes
         finally
+            set si_hep_raced to no
+            if not is_number(si_hep_token) or not is_number(si_hep_epoch) or si_hep_token <= 0 or si_guard_owner is not si_hep_token or si_guard_epoch is not si_hep_epoch then
+                set si_hep_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_hep_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_hep_raced then
+            give back no
         end
         give back si_hep_entry_result
     end
@@ -3203,12 +3666,24 @@ module sys_ipnet
         if prefix is not nothing then
             give back _si_error("prefix_not_allowed", "parse_ip accepts only a host address without a prefix; use parse_cidr for CIDR blocks", nothing)
         end
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back _si_busy_error("host parse")
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_rh_token to si_guard_epoch
+        set si_rh_epoch to si_guard_epoch
+        if si_guard_owner is not si_rh_token or si_guard_epoch is not si_rh_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back _si_guard_race_error("host parse")
+        end
+        _si_validation_reset()
         set si_rh_entry_result to nothing
         set si_rh_completed to no
+        set si_rh_raced to no
         try
             set si_rh_result to _si_resolve_locked(value, nothing, no)
             if not si_rh_result.ok then
@@ -3225,10 +3700,61 @@ module sys_ipnet
             end
             set si_rh_completed to yes
         finally
+            set si_rh_raced to no
+            if not is_number(si_rh_token) or not is_number(si_rh_epoch) or si_rh_token <= 0 or si_guard_owner is not si_rh_token or si_guard_epoch is not si_rh_epoch then
+                set si_rh_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_rh_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_rh_raced then
+            give back _si_guard_race_error("host parse")
         end
         give back si_rh_entry_result
+    end
+
+    to _si_resolve(value, explicit_prefix, strict)
+        if _si_guard_held() then
+            give back _si_busy_error("parse")
+        end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
+        set si_resolve_busy to yes
+        set si_resolve_token to si_guard_epoch
+        set si_resolve_epoch to si_guard_epoch
+        if si_guard_owner is not si_resolve_token or si_guard_epoch is not si_resolve_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back _si_guard_race_error("parse")
+        end
+        _si_validation_reset()
+        set si_resolve_entry_result to nothing
+        set si_resolve_raced to no
+        try
+            set si_resolve_entry_result to _si_resolve_locked(value, explicit_prefix, strict)
+        finally
+            set si_resolve_raced to no
+            if not is_number(si_resolve_token) or not is_number(si_resolve_epoch) or si_resolve_token <= 0 or si_guard_owner is not si_resolve_token or si_guard_epoch is not si_resolve_epoch then
+                set si_resolve_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
+            _si_validation_reset()
+            if si_guard_owner is si_resolve_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_resolve_raced then
+            give back _si_guard_race_error("parse")
+        end
+        give back si_resolve_entry_result
     end
 
     to parse_ip(value, prefix)
@@ -3470,14 +3996,28 @@ module sys_ipnet
     // canonical, so "10.0.0.1/24" and "10.0.0.1" are refused while
     // "10.0.0.0/24" succeeds.
     to parse_cidr_strict(value, prefix)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             set si_pcs_busy_error to _si_busy_error("strict parse")
             _si_fail(si_pcs_busy_error.code, si_pcs_busy_error.detail)
             give back nothing
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_pcs_token to si_guard_epoch
+        set si_pcs_epoch to si_guard_epoch
+        if si_guard_owner is not si_pcs_token or si_guard_epoch is not si_pcs_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            set si_pcs_race_error to _si_guard_race_error("strict parse")
+            _si_fail(si_pcs_race_error.code, si_pcs_race_error.detail)
+            give back nothing
+        end
+        _si_validation_reset()
         set si_pcs_entry_result to nothing
         set si_pcs_completed to no
+        set si_pcs_raced to no
         try
             set si_pcs_result to _si_resolve_locked(value, prefix, yes)
             if not si_pcs_result.ok then
@@ -3503,8 +4043,22 @@ module sys_ipnet
                 end
             end
         finally
+            set si_pcs_raced to no
+            if not is_number(si_pcs_token) or not is_number(si_pcs_epoch) or si_pcs_token <= 0 or si_guard_owner is not si_pcs_token or si_guard_epoch is not si_pcs_epoch then
+                set si_pcs_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_pcs_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_pcs_raced then
+            set si_pcs_race_error to _si_guard_race_error("strict parse")
+            _si_fail(si_pcs_race_error.code, si_pcs_race_error.detail)
+            give back nothing
         end
         give back si_pcs_entry_result
     end
@@ -3619,11 +4173,13 @@ module sys_ipnet
             if length(family) > 16 then
                 give back 0
             end
-            set si_fw_text to lowercase(_si_trim(family))
-            // Public contract accepts only the two documented family names as
-            // text; numeric aliases (4/6/32/128) are handled above, while
-            // undocumented spelling aliases such as "inet"/"inet6"/"6" must
-            // not be silently accepted by prefix_mask or record metadata.
+            set si_fw_text to _si_trim(family)
+            // Public contract accepts only the two documented lowercase family
+            // names as text; case-varied labels such as "IPv4" are rejected
+            // consistently with canonical block validation, numeric aliases
+            // (4/6/32/128) are handled above, and undocumented spelling aliases
+            // such as "inet"/"inet6"/"6" must not be silently accepted by
+            // prefix_mask or record metadata.
             if si_fw_text is "ipv6" then
                 give back 128
             end
@@ -3785,19 +4341,42 @@ module sys_ipnet
     end
 
     to prefix_mask(value, family)
-        if si_resolve_busy is yes then
+        if _si_guard_held() then
             give back nothing
         end
+        set si_guard_epoch to si_guard_epoch + 1
+        set si_guard_owner to si_guard_epoch
         set si_resolve_busy to yes
+        set si_pm_token to si_guard_epoch
+        set si_pm_epoch to si_guard_epoch
+        if si_guard_owner is not si_pm_token or si_guard_epoch is not si_pm_epoch then
+            set si_guard_races to si_guard_races + 1
+            _si_validation_reset()
+            set si_resolve_busy to no
+            give back nothing
+        end
+        _si_validation_reset()
         set si_pm_entry_result to nothing
         set si_pm_completed to no
+        set si_pm_raced to no
         try
-            _si_validation_reset()
             set si_pm_entry_result to _si_prefix_mask_locked(value, family)
             set si_pm_completed to yes
         finally
+            set si_pm_raced to no
+            if not is_number(si_pm_token) or not is_number(si_pm_epoch) or si_pm_token <= 0 or si_guard_owner is not si_pm_token or si_guard_epoch is not si_pm_epoch then
+                set si_pm_raced to yes
+                set si_guard_races to si_guard_races + 1
+                set si_guard_epoch to si_guard_epoch + 1
+            end
             _si_validation_reset()
-            set si_resolve_busy to no
+            if si_guard_owner is si_pm_token then
+                set si_guard_owner to 0
+                set si_resolve_busy to no
+            end
+        end
+        if si_pm_raced then
+            give back nothing
         end
         give back si_pm_entry_result
     end

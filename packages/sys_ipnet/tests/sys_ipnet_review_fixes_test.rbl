@@ -471,8 +471,8 @@ test "maximal decimal and oversized text prefixes classify without text conversi
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text(long_fraction)).code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("24.000000000000000001")).code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("24.000000000000000000")).block.prefix to be 24
-    expect IP.parse_cidr_result("10.0.0.1", digits38).code to be "prefix_out_of_range"
-    expect IP.parse_cidr_result("10.0.0.1", "-" + digits38).code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result("10.0.0.1", digits38).code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", "-" + digits38).code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1", "24.000000000000000001").code to be "prefix_invalid"
 end
 

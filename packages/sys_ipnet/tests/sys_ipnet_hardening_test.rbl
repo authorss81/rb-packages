@@ -933,8 +933,8 @@ test "oversized decimal prefixes stay bounded and classify consistently"
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("-" + huge_digits)).code to be "prefix_out_of_range"
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text(huge_digits + ".5")).code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("-" + huge_digits + ".5")).code to be "prefix_invalid"
-    expect IP.parse_cidr_result("10.0.0.1", huge_digits).code to be "prefix_out_of_range"
-    expect IP.parse_cidr_result("10.0.0.1", "-" + huge_digits).code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result("10.0.0.1", huge_digits).code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", "-" + huge_digits).code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("24.000000000000000000000000000000")).block.prefix to be 24
     expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("-1")).code to be "prefix_out_of_range"
     expect IP.parse_cidr_result("10.0.0.1", "-1").code to be "prefix_out_of_range"
@@ -946,7 +946,11 @@ test "oversized decimal prefixes stay bounded and classify consistently"
     ]
     for each boundary_prefix in boundary_prefixes
         expect IP.parse_cidr_result("10.0.0.1", boundary_prefix).code to be "prefix_out_of_range"
-        expect IP.parse_cidr_result("10.0.0.1", "-" + boundary_prefix).code to be "prefix_out_of_range"
+        if length(boundary_prefix) is 24 then
+            expect IP.parse_cidr_result("10.0.0.1", "-" + boundary_prefix).code to be "prefix_invalid"
+        else
+            expect IP.parse_cidr_result("10.0.0.1", "-" + boundary_prefix).code to be "prefix_out_of_range"
+        end
         expect IP.parse_cidr_result("10.0.0.1", decimal.from_text(boundary_prefix)).code to be "prefix_out_of_range"
         expect IP.parse_cidr_result("10.0.0.1", decimal.from_text("-" + boundary_prefix)).code to be "prefix_out_of_range"
         expect IP.parse_cidr_result({address: "10.0.0.1", prefix: decimal.from_text(boundary_prefix)}).code to be "prefix_out_of_range"
@@ -1348,8 +1352,8 @@ test "oversized prefixes beyond the 24-character window classify syntax before r
     end
     set zeros25 to "0000000000000000000000000"
     expect IP.parse_cidr_result("10.0.0.1", digits24 + "x").code to be "prefix_invalid"
-    expect IP.parse_cidr_result("10.0.0.1", digits24 + "9").code to be "prefix_out_of_range"
-    expect IP.parse_cidr_result("10.0.0.1", "+" + digits24 + "9").code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result("10.0.0.1", digits24 + "9").code to be "prefix_invalid"
+    expect IP.parse_cidr_result("10.0.0.1", "+" + digits24 + "9").code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1", "-" + digits24 + "x").code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1", zeros25).code to be "prefix_invalid"
     expect IP.parse_cidr_result("10.0.0.1", "-" + zeros25).code to be "prefix_invalid"
@@ -2152,4 +2156,53 @@ test "bounded decimal record metadata cache fingerprinting stays safe"
         set strict_snapshot_fail to yes
     end
     expect strict_snapshot_fail to be yes
+end
+
+test "prefix resolver bounds oversized whitespace and extreme decimals before scanning"
+    import sys_ipnet to IP
+    set overlong_spaces to ""
+    set index to 0
+    while index < 600
+        set overlong_spaces to overlong_spaces + " "
+        set index to index + 1
+    end
+    expect IP.parse_cidr_result("10.0.0.1", overlong_spaces).code to be "prefix_invalid"
+    expect IP.parse_ip_result("10.0.0.1", overlong_spaces).code to be "prefix_not_allowed"
+    expect IP._si_prefix_result(overlong_spaces, 32, "prefix", no).code to be "prefix_invalid"
+    expect IP._si_prefix_result(overlong_spaces, 128, "prefix", yes).code to be "prefix_invalid"
+    set extreme_digits to "100000000000000000000000000000000000001"
+    set extreme_decimal to decimal.from_text(extreme_digits)
+    set extreme_negative to decimal.from_text("-" + extreme_digits)
+    expect IP.parse_cidr_result("10.0.0.1", extreme_decimal).code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result("10.0.0.1", extreme_negative).code to be "prefix_out_of_range"
+    expect IP._si_prefix_result(extreme_decimal, 32, "prefix", no).code to be "prefix_out_of_range"
+    expect IP._si_prefix_result(extreme_negative, 128, "prefix", no).code to be "prefix_out_of_range"
+    expect IP.try_parse_cidr("10.0.0.1", extreme_decimal) is nothing to be yes
+end
+
+test "published internal helpers enforce input caps on text and names"
+    import sys_ipnet to IP
+    set overlong to ""
+    set index to 0
+    while index < 600
+        set overlong to overlong + "a"
+        set index to index + 1
+    end
+    expect IP._si_text_contains(overlong, "a") to be no
+    expect IP._si_text_contains("abc", overlong) to be no
+    set trim_caught to no
+    try
+        IP._si_trim(overlong)
+    catch error of Runtime
+        set trim_caught to yes
+    end
+    expect trim_caught to be yes
+    set snapshot to IP._si_snapshot({address: "10.0.0.1"})
+    expect snapshot is not nothing to be yes
+    expect IP._si_snapshot_has(snapshot, overlong) to be no
+    expect IP._si_snapshot_field(snapshot, overlong, "fallback") to be "fallback"
+    expect IP._si_snapshot_has(snapshot, "address") to be yes
+    expect IP._si_snapshot_field(snapshot, "address", "fallback") to be "10.0.0.1"
+    expect IP._si_snapshot_has(snapshot, nothing) to be no
+    expect IP._si_snapshot_field(snapshot, nothing, "fallback") to be "fallback"
 end
