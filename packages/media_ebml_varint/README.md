@@ -79,14 +79,42 @@ An optional second options record `{scope: "document-a"}` (or
 or parse session. `validate_buffer(data, options)` accepts the same options.
 
 Every decoder and `is_unknown_size` accepts a view in place of its buffer
-argument. The package keeps a small bounded process-local handle cache (at most
-64 live views per module) so validated data is resolved through an opaque
-handle while it remains live. **Handles are not a security boundary or
-authentication tokens**: they are local cache keys, not secrets, and the
-registry is shared by the module process unless callers supply distinct
-`scope` values. A forged tuple or an evicted handle cannot bypass validation:
-unknown/evicted handles fall back to full validation of their `data` field, and
-contradictory `length`/`size`, wrong-scope, or stale-view metadata is rejected.
+argument. Decoders that receive a bound live handle validate scope, token,
+binding, length, flags, and every supplied `data`/`bytes`/`buffer` alias
+against the registry's private canonical snapshot, then decode that snapshot;
+a same-length forged alias is rejected on decode as well as by `verify_view`.
+Alias validation is iterative and bounded by a per-call work budget (96 alias
+validations) as well as the 8-level nesting cap, preventing exponential work
+amplification. A tokenless view-shaped record is the explicit unvalidated path:
+all supplied aliases, length/size witnesses, scope/session metadata, flags and
+optional binding are validated and must agree. `verify_view` requires a
+view-shaped record and returns `ok: no` for raw text, lists, numbers, or other
+non-handle values.
+
+The package keeps a bounded process-local handle cache (at most 64 live
+non-cursor views per scope, 512 entries globally, and a 32 MiB snapshot byte
+budget). **Handles are not a security boundary or authentication tokens**:
+they are local cache keys, not secrets, and the registry is shared by the
+module process unless callers supply distinct `scope` values. Eviction only
+drops the requesting scope's own oldest non-cursor views; a registry at its
+global or byte budget fails closed with a Runtime error instead of evicting
+another tenant's handles. Unknown, evicted, detached, or redacted tokens fail
+closed on decode. Revocation is physical: `detach_view`, `redact_view`, and
+`release_view(value)` (alias `release_handle`) remove the matching entry and
+free its slot and snapshot bytes immediately instead of retaining tombstones.
+`verify_view` never raises: malformed, non-handle, wrong-scope, detached,
+redacted, evicted, nested, or contradictory handles all return
+`{ok: no, verified: no, ...}`.
+
+Sequential cursor handles (`vint_cursor` / `element_id_cursor`) accept the same
+`{scope: "..."}` (or `{session: "..."}`) option, defaulting to `"cursor"`.
+Cursor handles are scoped and non-evicting: view-cache pressure never drops a
+live cursor, cross-scope cursor tokens fail closed, and `cursor_next` requires
+a binding that matches the live registry entry. `release_cursor(cursor)`
+physically removes a cursor so the 128-per-scope and 512-global cursor budgets
+are reusable; releasing an already-removed handle is idempotent and reports
+`released: no`.
+
 Using a view is the way to decode sequentially in O(1) per read after one O(n)
 setup pass:
 

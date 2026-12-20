@@ -383,5 +383,15 @@ test "view backing snapshots and tokens stay isolated and integrity-bound"
         end
         expect caught to be yes
     end
-    expect E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: "mevbuf-unknown", length: 1, data: [128]}, 0).value to be 0
+    // Unknown tokens fail closed even when their supplied data is valid; only
+    // a tokenless record opts into explicit unvalidated data decoding.
+    set caught to no
+    try
+        E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: "mevbuf-unknown", length: 1, data: [128]}, 0)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(to_text(failure.message), "token is unknown") to be yes
+    end
+    expect caught to be yes
+    expect E.read_vint_at({kind: "media_ebml_varint.buffer_view", length: 1, data: [128]}, 0).value to be 0
 end

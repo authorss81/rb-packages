@@ -16,22 +16,28 @@ test "buffer_view snapshots byte lists and rejects stale contradictory metadata"
     expect length(exposed) to be 3
     expect length(view.data) to be 2
     expect E.read_uint(view, 0, 2) to be 32897
-    // Evict the live handle by filling the bounded registry; the stale record
-    // still decodes its snapshotted data, but a contradictory stale length is
-    // rejected instead of silently ignored.
+    // Evicted handles fail closed even when the old record still carries its
+    // snapshotted data; contradictory stale length metadata is rejected too.
     set original to E.buffer_view([128, 129])
     set step to 0
     while step < 70
         set scratch to E.buffer_view([255])
         set step to step + 1
     end
-    set stale_ok to {
+    set stale_record to {
         kind: "media_ebml_varint.buffer_view",
         token: original.token,
         length: 2,
         data: [128, 129]
     }
-    expect E.read_vint_at(stale_ok, 0).value to be 0
+    set caught to no
+    try
+        E.read_vint_at(stale_record, 0)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(to_text(failure.message), "evicted") to be yes
+    end
+    expect caught to be yes
     set bad_stale_lengths to [
         {kind: "media_ebml_varint.buffer_view", token: original.token, length: 1, data: [128, 129]},
         {kind: "media_ebml_varint.buffer_view", token: original.token, length: 3, data: [128, 129]},
@@ -101,8 +107,7 @@ test "view registry scopes isolate handles and remain bounded and unique"
         set caught to yes
     end
     expect caught to be yes
-    // Repeated eviction yields fresh opaque tokens and evicted records fall
-    // back to full validation.
+    // Repeated eviction yields fresh opaque tokens within one scope.
     set tokens to []
     set step to 0
     while step < 70
