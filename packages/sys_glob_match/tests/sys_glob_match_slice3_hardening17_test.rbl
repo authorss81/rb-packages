@@ -160,7 +160,7 @@ test "slice3 hardening17: glob_is_match_path pins trailing slash, escaped backsl
     expect G.glob_is_match_path("a/**", "a/") to be yes
     expect G.glob_is_match_path("a/b", "a/b/") to be no
     expect G.glob_is_match_path("a\\\\b", "a\\b") to be yes
-    expect G.glob_is_match_path("**", "a\\..") to be yes
+    expect G.glob_is_match_path("**", "a\\..") to be no
     expect G.glob_is_match_path("a/**/b", "a/b") to be yes
     expect G.glob_is_match_path("a/**/b", "a/x/y/b") to be yes
     expect G.glob_is_match_path("a/**/b", "a/xb") to be no

@@ -127,7 +127,7 @@ test "slice3 hardening18: path-safe APIs reject Windows absolute and rooted path
         expect G.glob_is_match_path("**", g18_bad_subject) to be no
     end
     expect G.glob_is_match_path("**", "a/b") to be yes
-    expect G.glob_is_match_path("**", "a\\..") to be yes
+    expect G.glob_is_match_path("**", "a\\..") to be no
 end
 test "slice3 hardening18: list budget errors identify the list scope"
     import sys_glob_match to G

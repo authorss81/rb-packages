@@ -198,7 +198,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -208,7 +207,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -218,7 +216,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match first argument must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -228,7 +225,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match second argument must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -238,7 +234,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list items must be a list") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -248,7 +243,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -258,7 +252,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -268,7 +261,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_escape text must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -278,7 +270,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -288,7 +279,6 @@ test "public functions reject non-text arguments"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -302,7 +292,6 @@ test "public functions reject NUL characters and malformed compiled records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match first argument must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -312,7 +301,6 @@ test "public functions reject NUL characters and malformed compiled records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match second argument must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -322,7 +310,6 @@ test "public functions reject NUL characters and malformed compiled records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_escape text must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -332,7 +319,6 @@ test "public functions reject NUL characters and malformed compiled records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -342,7 +328,6 @@ test "public functions reject NUL characters and malformed compiled records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -455,7 +440,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -465,7 +449,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -475,7 +458,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -485,7 +467,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -495,7 +476,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -505,7 +485,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -515,7 +494,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -525,7 +503,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -535,7 +512,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -545,7 +521,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "regex does not agree with its pattern") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -555,7 +530,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "regex does not agree with its pattern") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -565,7 +539,6 @@ test "compiled records require a pattern and reject raw or mismatched regexes"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     expect sys_glob_match.glob_is_pattern({pattern: "abc"}) to be no
@@ -586,7 +559,6 @@ test "glob helpers reject NUL in patterns, list candidates and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -596,7 +568,6 @@ test "glob helpers reject NUL in patterns, list candidates and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -606,7 +577,6 @@ test "glob helpers reject NUL in patterns, list candidates and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -616,7 +586,6 @@ test "glob helpers reject NUL in patterns, list candidates and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -626,7 +595,6 @@ test "glob helpers reject NUL in patterns, list candidates and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -636,7 +604,6 @@ test "glob helpers reject NUL in patterns, list candidates and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -708,7 +675,6 @@ test "brace expansion accepts bounded patterns and rejects over-limit patterns"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -718,7 +684,6 @@ test "brace expansion accepts bounded patterns and rejects over-limit patterns"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -751,7 +716,6 @@ test "glob_match_list rejects over-limit brace patterns even with no items"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -761,7 +725,6 @@ test "glob_match_list rejects over-limit brace patterns even with no items"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -956,7 +919,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -966,7 +928,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -976,7 +937,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -986,7 +946,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match first argument must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -996,7 +955,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_is_match second argument must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1006,7 +964,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1016,7 +973,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1026,7 +982,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob pattern must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1036,7 +991,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1046,7 +1000,6 @@ test "hardening: every public entry point rejects non-text values"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_escape text must be text") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -1060,7 +1013,6 @@ test "hardening: NUL characters are rejected in list items and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1070,7 +1022,6 @@ test "hardening: NUL characters are rejected in list items and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_match_list item must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1080,7 +1031,6 @@ test "hardening: NUL characters are rejected in list items and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob_compile record pattern must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1090,7 +1040,6 @@ test "hardening: NUL characters are rejected in list items and records"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob pattern must not contain a NUL character") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -1194,7 +1143,6 @@ test "hardening: raw regex records cannot bypass glob anchoring"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
@@ -1204,7 +1152,6 @@ test "hardening: raw regex records cannot bypass glob anchoring"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "compiled glob must contain a pattern field") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set compiled to sys_glob_match.glob_compile("*.rb")
@@ -1240,7 +1187,6 @@ test "hardening: brace expansion enforces amplification and byte budgets"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "byte budget") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -1260,7 +1206,6 @@ test "hardening: brace expansion enforces the step budget before materialising"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "step budget") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -1305,7 +1250,6 @@ test "review: nested fallback brace expansion enforces all budgets"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "10000 alternative limit") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set step_inner to ""
@@ -1323,7 +1267,6 @@ test "review: nested fallback brace expansion enforces all budgets"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "step budget") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set prefix_parts to []
@@ -1343,7 +1286,6 @@ test "review: nested fallback brace expansion enforces all budgets"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "byte budget") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -1594,7 +1536,6 @@ test "hardening: direct brace alternatives stay bounded by expansion work"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "work budget") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set wrapped to "{" + adversarial + "}"
@@ -1605,7 +1546,6 @@ test "hardening: direct brace alternatives stay bounded by expansion work"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "work budget") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set fallback_adversarial to ""
@@ -1619,7 +1559,6 @@ test "hardening: direct brace alternatives stay bounded by expansion work"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "work budget") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
     set empty_adversarial to ""
@@ -1633,7 +1572,6 @@ test "hardening: direct brace alternatives stay bounded by expansion work"
         if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "work budget") is yes then
             set rejected to yes
         end
-        set rejected to yes
     end
     expect rejected to be yes
 end
@@ -1648,4 +1586,67 @@ test "hardening: ambiguous list shapes keep documented reversal semantics"
     import sys_glob_match
     expect sys_glob_match.glob_match_list(["a.rb"], "*.rb") to be ["a.rb"]
     expect sys_glob_match.glob_match_list(["*.rb", "*.txt"], "a.rb") to be []
+end
+
+test "long subjects keep common multi-wildcard patterns within budget"
+    import sys_glob_match
+    set segment to ""
+    for each i from 0 to 79
+        set segment to segment + "a"
+    end
+    set deep_path to "dir/" + segment + "/main.rb"
+    expect length(deep_path) > 64 to be yes
+    expect sys_glob_match.glob_is_match("**/*.rb", deep_path) to be yes
+    expect sys_glob_match.glob_is_match("**/*.rb", deep_path + ".txt") to be no
+    expect sys_glob_match.glob_is_match("src/**/*.rb", "src/" + segment + "/main.rb") to be yes
+    expect sys_glob_match.glob_is_match("src/**/*.rb", "src/lib/" + segment + "/main.rb") to be yes
+    expect sys_glob_match.glob_is_match("src/**/*.rb", "other/" + segment + "/main.rb") to be no
+    expect sys_glob_match.glob_is_match_path("**/*.rb", deep_path) to be yes
+    expect sys_glob_match.glob_is_match_path("src/**/*.rb", "src/lib/" + segment + "/main.rb") to be yes
+    set long_name to ""
+    for each i from 0 to 95
+        set long_name to long_name + "x"
+    end
+    set long_a_b to long_name + "a" + segment + "b"
+    set long_b_a to long_name + "b" + segment + "a"
+    expect length(long_a_b) > 64 to be yes
+    expect sys_glob_match.glob_is_match("*a*b*", long_a_b) to be yes
+    expect sys_glob_match.glob_is_match("*a*b*", long_b_a) to be no
+    expect sys_glob_match.glob_match_list("*a*b*", [long_b_a, long_a_b]) to be [long_a_b]
+end
+test "adversarial long literals reject under match work budget"
+    import sys_glob_match
+    set literal_parts to []
+    for each i from 0 to 4094
+        append("literal_parts", "a")
+    end
+    set long_literal to text.join(literal_parts, "")
+    set near_match to text.slice(long_literal, 0, 4094) + "z"
+    set rejected to no
+    try
+        sys_glob_match.glob_is_match("a*" + long_literal, near_match)
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob match exceeds the work budget") is yes then
+            set rejected to yes
+        end
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_is_match(long_literal + "*{x,y}", near_match)
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob match exceeds the work budget") is yes then
+            set rejected to yes
+        end
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        sys_glob_match.glob_is_match("*" + long_literal + "b", near_match)
+    catch error of Runtime failure
+        if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, "glob match exceeds the work budget") is yes then
+            set rejected to yes
+        end
+    end
+    expect rejected to be yes
 end

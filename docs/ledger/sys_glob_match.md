@@ -599,3 +599,20 @@ by Go `path.Match` (BSD-3-Clause), Rust `globset` (MIT/Apache-2.0), Python
 `fnmatch` (PSF-2.0), and the MIT licensed `sys_glob` package in this repository,
 as recorded in `rb.toml`. This remains an original pure Redblue implementation
 with no copied upstream source and no FFI shims.
+
+## Slice 3 Hardening Round 21 (pkg-sys-174 resume)
+
+- Fixed `_sgm_path_segment_windows_safe` in `src/sys_glob_match.rb` so
+  all-dot path segments longer than two dots (e.g. `...`) remain valid POSIX
+  names, while `.` / `..` and other segments trimming to empty are still
+  rejected; regression pinned by `a/.../b`.
+- Added `tests/sys_glob_match_slice3_hardening21_test.rbl` with new edge/failure
+  coverage for every public API: raw regex records, non-boolean `path_safe`
+  normalization, Windows device-name rejection in path-mode patterns,
+  device-name filtering in path-mode subjects and lists, legacy device handling
+  in default APIs, record promotion in both argument orders, list argument
+  ambiguity/duplicates, and `glob_escape` UTF-8/NUL and 65536-byte caps.
+- `rb format --check tests/sys_glob_match_slice3_hardening21_test.rbl`: exit 0.
+- `ops-core/verify.sh sys_glob_match target-repo`: exit 0,
+  `[PASS] Package 'sys_glob_match' passed delta verification (24 test file(s)).`
+- No `[BLOCKED_BY_CORE]` items.

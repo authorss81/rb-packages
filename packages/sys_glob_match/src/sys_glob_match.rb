@@ -17,6 +17,7 @@ module sys_glob_match
     constant SGM_REGEX_SPECIAL to "\\.^$|?*+()[]{}"
     constant SGM_NUL to bytes.text([0])
     constant SGM_POSIX_CLASSES to ["alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph", "lower", "print", "punct", "space", "upper", "word", "xdigit"]
+    constant SGM_WINDOWS_DEVICE_NAMES to ["con", "prn", "aux", "nul", "clock$", "conin$", "conout$", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"]
     constant SGM_MAX_ALTERNATIVES to 10000
     constant SGM_MAX_EXPANSION_STEPS to 50000
     constant SGM_MAX_EXPANSION_BYTES to 16777216
@@ -369,25 +370,128 @@ module sys_glob_match
         end
         give back no
     end
-    to _sgm_posix_path_piece(token)
+    to _sgm_posix_path_piece(token, safe_mode)
         if token is "[:ascii:]" then
+            if safe_mode then
+                give back "\\x00-\\x2e\\x30-\\x5b\\x5d-\\x7f"
+            end
             give back "\\x00-\\x2e\\x30-\\x7f"
         end
         if token is "[:graph:]" then
+            if safe_mode then
+                give back "\\x21-\\x2e\\x30-\\x5b\\x5d-\\x7e"
+            end
             give back "\\x21-\\x2e\\x30-\\x7e"
         end
         if token is "[:print:]" then
+            if safe_mode then
+                give back "\\x20-\\x2e\\x30-\\x5b\\x5d-\\x7e"
+            end
             give back "\\x20-\\x2e\\x30-\\x7e"
         end
         if token is "[:punct:]" then
+            if safe_mode then
+                give back "\\x21-\\x2e\\x3a-\\x40\\x5b\\x5d-\\x60\\x7b-\\x7e"
+            end
             give back "\\x21-\\x2e\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e"
         end
         give back token
     end
-    to _sgm_parse_class(data, start, path_mode)
+    to _sgm_path_star(safe_mode)
+        if safe_mode then
+            give back "[^/\\\\]*"
+        end
+        give back "[^/]*"
+    end
+    to _sgm_path_question(safe_mode)
+        if safe_mode then
+            give back "[^/\\\\]"
+        end
+        give back "[^/]"
+    end
+    to _sgm_path_class_prefix(safe_mode)
+        if safe_mode then
+            give back "^/\\\\"
+        end
+        give back "^/"
+    end
+    to _sgm_class_range_has_char(first, second, target)
+        set sgm_crhc_sorted to sort([first, second, target])
+        if sgm_crhc_sorted[1] is target then
+            give back yes
+        end
+        give back no
+    end
+    to _sgm_class_range_pieces(first, second, safe_mode)
+        set sgm_crrp_pieces to []
+        set sgm_crrp_start to first.character
+        set sgm_crrp_end to second.character
+        set sgm_crrp_has_slash to _sgm_class_range_has_char(sgm_crrp_start, sgm_crrp_end, "/")
+        set sgm_crrp_has_bs to no
+        if safe_mode then
+            set sgm_crrp_has_bs to _sgm_class_range_has_char(sgm_crrp_start, sgm_crrp_end, "\\")
+        end
+        if sgm_crrp_has_slash is no and sgm_crrp_has_bs is no then
+            give back ["-"]
+        end
+        set sgm_crrp_cursor to sgm_crrp_start
+        set sgm_crrp_done to no
+        if sgm_crrp_has_slash is yes then
+            if sgm_crrp_start is not "/" then
+                if sgm_crrp_cursor is "." then
+                    append("sgm_crrp_pieces", ".")
+                else if sgm_crrp_cursor is not "/" then
+                    append("sgm_crrp_pieces", _sgm_class_member(sgm_crrp_cursor) + "-.")
+                end
+            end
+            if sgm_crrp_end is "/" then
+                set sgm_crrp_done to yes
+            else
+                set sgm_crrp_cursor to "0"
+            end
+        end
+        if sgm_crrp_done is no and sgm_crrp_has_bs is yes then
+            if sgm_crrp_cursor is not "\\" then
+                if sgm_crrp_cursor is "[" then
+                    append("sgm_crrp_pieces", _sgm_class_member("["))
+                else
+                    append("sgm_crrp_pieces", _sgm_class_member(sgm_crrp_cursor) + "-" + _sgm_class_member("["))
+                end
+            end
+            if sgm_crrp_end is "\\" then
+                set sgm_crrp_done to yes
+            else
+                set sgm_crrp_cursor to "]"
+            end
+        end
+        if sgm_crrp_done is no then
+            if sgm_crrp_cursor is sgm_crrp_end then
+                append("sgm_crrp_pieces", _sgm_class_member(sgm_crrp_cursor))
+            else
+                append("sgm_crrp_pieces", _sgm_class_member(sgm_crrp_cursor) + "-" + _sgm_class_member(sgm_crrp_end))
+            end
+        end
+        give back sgm_crrp_pieces
+    end
+    to _sgm_parse_class(data, start, path_mode, safe_mode)
         set sgm_pc_total to length(data)
         set sgm_pc_position to start + 1
         if sgm_pc_position >= sgm_pc_total then
+            give back nothing
+        end
+        set sgm_pc_probe to sgm_pc_position
+        set sgm_pc_has_close to no
+        while sgm_pc_probe < sgm_pc_total
+            if data[sgm_pc_probe] is 92 then
+                set sgm_pc_probe to _sgm_char_stop(data, sgm_pc_probe + 1, sgm_pc_total)
+            else if data[sgm_pc_probe] is 93 then
+                set sgm_pc_has_close to yes
+                break
+            else
+                set sgm_pc_probe to _sgm_char_stop(data, sgm_pc_probe, sgm_pc_total)
+            end
+        end
+        if sgm_pc_has_close is no then
             give back nothing
         end
         set sgm_pc_negated to no
@@ -438,70 +542,74 @@ module sys_glob_match
         set sgm_pc_pieces to []
         set sgm_pc_index to 0
         set sgm_pc_count to length(sgm_pc_tokens)
+        set sgm_pc_skip_next to no
         while sgm_pc_index < sgm_pc_count
-            set sgm_pc_token to sgm_pc_tokens[sgm_pc_index]
-            set sgm_pc_is_range to no
-            if sgm_pc_token.character is "-" and sgm_pc_token.escaped is no then
-                if sgm_pc_index > 0 and sgm_pc_index + 1 < sgm_pc_count then
-                    set sgm_pc_previous to sgm_pc_tokens[sgm_pc_index - 1]
-                    set sgm_pc_next to sgm_pc_tokens[sgm_pc_index + 1]
-                    if _sgm_class_is_endpoint(sgm_pc_previous) is yes and _sgm_class_is_endpoint(sgm_pc_next) is yes then
-                        if _sgm_class_ascending(sgm_pc_previous, sgm_pc_next) is yes then
-                            set sgm_pc_is_range to yes
+            if sgm_pc_skip_next then
+                set sgm_pc_skip_next to no
+                set sgm_pc_index to sgm_pc_index + 1
+            else
+                set sgm_pc_token to sgm_pc_tokens[sgm_pc_index]
+                set sgm_pc_is_range to no
+                if sgm_pc_token.character is "-" and sgm_pc_token.escaped is no then
+                    if sgm_pc_index > 0 and sgm_pc_index + 1 < sgm_pc_count then
+                        set sgm_pc_previous to sgm_pc_tokens[sgm_pc_index - 1]
+                        set sgm_pc_next to sgm_pc_tokens[sgm_pc_index + 1]
+                        if _sgm_class_is_endpoint(sgm_pc_previous) is yes and _sgm_class_is_endpoint(sgm_pc_next) is yes then
+                            if _sgm_class_ascending(sgm_pc_previous, sgm_pc_next) is yes then
+                                set sgm_pc_is_range to yes
+                            end
                         end
                     end
                 end
-            end
-            set sgm_pc_skip_slash to no
-            if path_mode and not sgm_pc_negated then
-                if sgm_pc_token.posix is no and sgm_pc_token.character is "/" then
-                    set sgm_pc_skip_slash to yes
-                end
-            end
-            if sgm_pc_is_range is yes then
-                set sgm_pc_previous to sgm_pc_tokens[sgm_pc_index - 1]
-                set sgm_pc_next to sgm_pc_tokens[sgm_pc_index + 1]
+                set sgm_pc_skip_slash to no
                 if path_mode and not sgm_pc_negated then
-                    if _sgm_class_range_has_slash(sgm_pc_previous, sgm_pc_next) is yes then
-                        set sgm_pc_start_slash to sgm_pc_previous.character is "/"
-                        set sgm_pc_end_slash to sgm_pc_next.character is "/"
-                        if sgm_pc_start_slash and sgm_pc_end_slash then
-                            // The range only contains the separator; omit it.
-                        else if sgm_pc_start_slash then
-                            append("sgm_pc_pieces", "0-")
-                        else if sgm_pc_end_slash then
-                            append("sgm_pc_pieces", "-.")
+                    if sgm_pc_token.posix is no and sgm_pc_token.character is "/" then
+                        set sgm_pc_skip_slash to yes
+                    end
+                    if safe_mode and sgm_pc_token.posix is no and sgm_pc_token.character is "\\" then
+                        set sgm_pc_skip_slash to yes
+                    end
+                end
+                if sgm_pc_is_range is yes then
+                    set sgm_pc_previous to sgm_pc_tokens[sgm_pc_index - 1]
+                    set sgm_pc_next to sgm_pc_tokens[sgm_pc_index + 1]
+                    if path_mode and not sgm_pc_negated then
+                        set sgm_pc_range_pieces to _sgm_class_range_pieces(sgm_pc_previous, sgm_pc_next, safe_mode)
+                        if length(sgm_pc_range_pieces) is 1 and sgm_pc_range_pieces[0] is "-" then
+                            append("sgm_pc_pieces", "-")
                         else
-                            append("sgm_pc_pieces", "-.0-")
+                            set sgm_pc_pieces to take(sgm_pc_pieces, length(sgm_pc_pieces) - 1)
+                            for each sgm_pc_range_piece in sgm_pc_range_pieces
+                                append("sgm_pc_pieces", sgm_pc_range_piece)
+                            end
+                            set sgm_pc_skip_next to yes
                         end
                     else
                         append("sgm_pc_pieces", "-")
                     end
+                else if sgm_pc_skip_slash is yes then
+                    // Positive classes in path mode never consume a separator.
+                else if sgm_pc_token.posix is yes then
+                    if path_mode and not sgm_pc_negated then
+                        append("sgm_pc_pieces", _sgm_posix_path_piece(sgm_pc_token.character, safe_mode))
+                    else
+                        append("sgm_pc_pieces", sgm_pc_token.character)
+                    end
+                else if sgm_pc_token.character is "-" and sgm_pc_token.escaped is no then
+                    append("sgm_pc_pieces", "\\-")
+                else if sgm_pc_token.escaped is yes then
+                    append("sgm_pc_pieces", _sgm_class_escape(sgm_pc_token.character))
                 else
-                    append("sgm_pc_pieces", "-")
+                    append("sgm_pc_pieces", _sgm_class_member(sgm_pc_token.character))
                 end
-            else if sgm_pc_skip_slash is yes then
-                // Positive classes in path mode never consume a separator.
-            else if sgm_pc_token.posix is yes then
-                if path_mode and not sgm_pc_negated then
-                    append("sgm_pc_pieces", _sgm_posix_path_piece(sgm_pc_token.character))
-                else
-                    append("sgm_pc_pieces", sgm_pc_token.character)
-                end
-            else if sgm_pc_token.character is "-" and sgm_pc_token.escaped is no then
-                append("sgm_pc_pieces", "\\-")
-            else if sgm_pc_token.escaped is yes then
-                append("sgm_pc_pieces", _sgm_class_escape(sgm_pc_token.character))
-            else
-                append("sgm_pc_pieces", _sgm_class_member(sgm_pc_token.character))
+                set sgm_pc_index to sgm_pc_index + 1
             end
-            set sgm_pc_index to sgm_pc_index + 1
         end
         set sgm_pc_prefix to ""
         if sgm_pc_negated then
             set sgm_pc_prefix to "^"
             if path_mode then
-                set sgm_pc_prefix to "^/"
+                set sgm_pc_prefix to _sgm_path_class_prefix(safe_mode)
             end
         end
         set sgm_pc_body to join(sgm_pc_pieces, "")
@@ -852,7 +960,7 @@ module sys_glob_match
         end
         give back {options: sgm_eb_finished.options, budget: budget}
     end
-    to _sgm_glob_body(data, path_mode)
+    to _sgm_glob_body(data, path_mode, safe_mode)
         set sgm_gb_total to length(data)
         set sgm_gb_pieces to []
         set sgm_gb_bytes to 0
@@ -893,7 +1001,11 @@ module sys_glob_match
                 end
                 if sgm_gb_stars >= 2 then
                     if _sgm_byte_at(data, sgm_gb_index, sgm_gb_total) is 47 then
-                        set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, "(?:[\\s\\S]*/)?", sgm_gb_bytes)
+                        if safe_mode then
+                            set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, "(?:[\\s\\S]*[/\\\\])?", sgm_gb_bytes)
+                        else
+                            set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, "(?:[\\s\\S]*/)?", sgm_gb_bytes)
+                        end
                         set sgm_gb_pieces to sgm_gb_added.pieces
                         set sgm_gb_bytes to sgm_gb_added.bytes
                         set sgm_gb_index to sgm_gb_index + 1
@@ -904,7 +1016,7 @@ module sys_glob_match
                     end
                 else
                     if path_mode then
-                        set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, "[^/]*", sgm_gb_bytes)
+                        set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, _sgm_path_star(safe_mode), sgm_gb_bytes)
                     else
                         set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, "[\\s\\S]*", sgm_gb_bytes)
                     end
@@ -913,7 +1025,7 @@ module sys_glob_match
                 end
             else if sgm_gb_byte is 63 then
                 if path_mode then
-                    set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, "[^/]", sgm_gb_bytes)
+                    set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, _sgm_path_question(safe_mode), sgm_gb_bytes)
                 else
                     set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, "[\\s\\S]", sgm_gb_bytes)
                 end
@@ -927,7 +1039,7 @@ module sys_glob_match
                     set sgm_gb_bytes to sgm_gb_added.bytes
                     set sgm_gb_index to sgm_gb_index + 1
                 else
-                    set sgm_gb_parsed to _sgm_parse_class(data, sgm_gb_index, path_mode)
+                    set sgm_gb_parsed to _sgm_parse_class(data, sgm_gb_index, path_mode, safe_mode)
                     if sgm_gb_parsed is nothing then
                         set sgm_gb_added to _sgm_append_regex_piece(sgm_gb_pieces, "\\[", sgm_gb_bytes)
                         set sgm_gb_pieces to sgm_gb_added.pieces
@@ -950,14 +1062,14 @@ module sys_glob_match
         end
         give back join(sgm_gb_pieces, "")
     end
-    to _sgm_compile_expanded(expanded, path_mode, budget)
+    to _sgm_compile_expanded(expanded, path_mode, safe_mode, budget)
         set sgm_cx_parts to []
         set sgm_cx_bytes to 0
         set sgm_cx_index to 0
         set sgm_cx_count to length(expanded)
         while sgm_cx_index < sgm_cx_count
             set sgm_cx_data to bytes.from_text(expanded[sgm_cx_index])
-            set sgm_cx_body to _sgm_glob_body(sgm_cx_data, path_mode)
+            set sgm_cx_body to _sgm_glob_body(sgm_cx_data, path_mode, safe_mode)
             set sgm_cx_body_bytes to length(bytes.from_text(sgm_cx_body))
             if sgm_cx_count is 1 then
                 _sgm_check_regex_total(sgm_cx_body_bytes + 2)
@@ -993,7 +1105,7 @@ module sys_glob_match
             if sgm_pbc_byte is 92 then
                 set sgm_pbc_index to _sgm_char_stop(sgm_pbc_data, sgm_pbc_index + 1, sgm_pbc_total)
             else if sgm_pbc_byte is 91 then
-                set sgm_pbc_parsed to _sgm_parse_class(sgm_pbc_data, sgm_pbc_index, no)
+                set sgm_pbc_parsed to _sgm_parse_class(sgm_pbc_data, sgm_pbc_index, no, no)
                 if sgm_pbc_parsed is nothing then
                     give back no
                 end
@@ -1031,7 +1143,7 @@ module sys_glob_match
         end
         give back no
     end
-    to _sgm_compile_direct(pattern, path_mode, budget)
+    to _sgm_compile_direct(pattern, path_mode, safe_mode, budget)
         set budget to _sgm_budget_work(budget, length(pattern) + 1)
         set sgm_cd_simple to _sgm_simple_segments(pattern)
         if sgm_cd_simple is nothing then
@@ -1068,7 +1180,7 @@ module sys_glob_match
                 set sgm_cd_parts to []
                 set sgm_cd_parts_bytes to 0
                 for each sgm_cd_part in sgm_cd_segment.parts
-                    set sgm_cd_body to _sgm_glob_body(bytes.from_text(sgm_cd_part), path_mode)
+                    set sgm_cd_body to _sgm_glob_body(bytes.from_text(sgm_cd_part), path_mode, safe_mode)
                     set sgm_cd_parts_bytes to sgm_cd_parts_bytes + length(bytes.from_text(sgm_cd_body))
                     set sgm_cd_parts to push(sgm_cd_parts, sgm_cd_body)
                 end
@@ -1093,7 +1205,7 @@ module sys_glob_match
                         end
                     end
                 end
-                set sgm_cd_added to _sgm_append_regex_piece(sgm_cd_pieces, _sgm_glob_body(bytes.from_text(sgm_cd_segment.value), path_mode), sgm_cd_bytes)
+                set sgm_cd_added to _sgm_append_regex_piece(sgm_cd_pieces, _sgm_glob_body(bytes.from_text(sgm_cd_segment.value), path_mode, safe_mode), sgm_cd_bytes)
                 set sgm_cd_pieces to sgm_cd_added.pieces
                 set sgm_cd_bytes to sgm_cd_added.bytes
                 set budget to _sgm_budget_work(budget, length(bytes.from_text(sgm_cd_segment.value)) + 1)
@@ -1181,59 +1293,271 @@ module sys_glob_match
         end
         give back yes
     end
+    to _sgm_ascii_lower(value)
+        set sgm_al_data to bytes.from_text(value)
+        set sgm_al_total to length(sgm_al_data)
+        set sgm_al_result to []
+        set sgm_al_index to 0
+        while sgm_al_index < sgm_al_total
+            set sgm_al_byte to sgm_al_data[sgm_al_index]
+            if sgm_al_byte >= 65 and sgm_al_byte <= 90 then
+                set sgm_al_byte to sgm_al_byte + 32
+            end
+            append("sgm_al_result", sgm_al_byte)
+            set sgm_al_index to sgm_al_index + 1
+        end
+        give back bytes.text(sgm_al_result)
+    end
+    to _sgm_windows_device_name(segment)
+        set sgm_wdn_data to bytes.from_text(segment)
+        set sgm_wdn_total to length(sgm_wdn_data)
+        set sgm_wdn_base_end to sgm_wdn_total
+        set sgm_wdn_index to 0
+        while sgm_wdn_index < sgm_wdn_total
+            if sgm_wdn_data[sgm_wdn_index] is 46 then
+                set sgm_wdn_base_end to sgm_wdn_index
+                break
+            end
+            set sgm_wdn_index to sgm_wdn_index + 1
+        end
+        while sgm_wdn_base_end > 0
+            if sgm_wdn_data[sgm_wdn_base_end - 1] is not 32 then
+                break
+            end
+            set sgm_wdn_base_end to sgm_wdn_base_end - 1
+        end
+        set sgm_wdn_base to _sgm_ascii_lower(_sgm_byte_text(sgm_wdn_data, 0, sgm_wdn_base_end))
+        if sgm_wdn_base is in SGM_WINDOWS_DEVICE_NAMES then
+            give back yes
+        end
+        give back no
+    end
+    to _sgm_path_segment_windows_safe(data, start, stop, is_pattern)
+        if stop <= start then
+            give back yes
+        end
+        set sgm_psw_chars to []
+        set sgm_psw_dynamic to no
+        set sgm_psw_last_close to -1
+        if is_pattern then
+            set sgm_psw_scan to start
+            while sgm_psw_scan < stop
+                if data[sgm_psw_scan] is 92 then
+                    set sgm_psw_scan to _sgm_char_stop(data, sgm_psw_scan + 1, stop)
+                else
+                    if data[sgm_psw_scan] is 93 then
+                        set sgm_psw_last_close to sgm_psw_scan
+                    end
+                    set sgm_psw_scan to _sgm_char_stop(data, sgm_psw_scan, stop)
+                end
+            end
+        end
+        set sgm_psw_index to start
+        while sgm_psw_index < stop
+            set sgm_psw_byte to data[sgm_psw_index]
+            if is_pattern and sgm_psw_byte is 92 then
+                if sgm_psw_index + 1 < stop then
+                    set sgm_psw_next to _sgm_char_stop(data, sgm_psw_index + 1, stop)
+                    append("sgm_psw_chars", _sgm_byte_text(data, sgm_psw_index + 1, sgm_psw_next))
+                    set sgm_psw_index to sgm_psw_next
+                else
+                    append("sgm_psw_chars", "\\")
+                    set sgm_psw_index to sgm_psw_index + 1
+                end
+            else if is_pattern and sgm_psw_byte is 91 then
+                if sgm_psw_index < sgm_psw_last_close then
+                    set sgm_psw_class to _sgm_parse_class(data, sgm_psw_index, yes, yes)
+                    if sgm_psw_class is nothing then
+                        append("sgm_psw_chars", "[")
+                        set sgm_psw_index to sgm_psw_index + 1
+                    else
+                        set sgm_psw_dynamic to yes
+                        set sgm_psw_index to sgm_psw_class.next_index
+                    end
+                else
+                    append("sgm_psw_chars", "[")
+                    set sgm_psw_index to sgm_psw_index + 1
+                end
+            else
+                if sgm_psw_byte is 58 then
+                    give back no
+                end
+                if is_pattern and (sgm_psw_byte is 42 or sgm_psw_byte is 63 or sgm_psw_byte is 123 or sgm_psw_byte is 125) then
+                    set sgm_psw_dynamic to yes
+                end
+                set sgm_psw_next to _sgm_char_stop(data, sgm_psw_index, stop)
+                append("sgm_psw_chars", _sgm_byte_text(data, sgm_psw_index, sgm_psw_next))
+                set sgm_psw_index to sgm_psw_next
+            end
+        end
+        set sgm_psw_text to join(sgm_psw_chars, "")
+        set sgm_psw_bytes to bytes.from_text(sgm_psw_text)
+        set sgm_psw_total to length(sgm_psw_bytes)
+        if sgm_psw_total > 0 then
+            // Windows strips trailing dots and spaces. Reject segments that
+            // canonicalize to the current directory or a parent traversal.
+            set sgm_psw_trim to sgm_psw_total
+            while sgm_psw_trim > 0
+                set sgm_psw_last to sgm_psw_bytes[sgm_psw_trim - 1]
+                if sgm_psw_last is not 46 then
+                    if sgm_psw_last is not 32 then
+                        break
+                    end
+                end
+                set sgm_psw_trim to sgm_psw_trim - 1
+            end
+            if sgm_psw_trim is 0 then
+                // An all-dots segment of length one or two is "." or "..".
+                // Longer all-dot names (e.g. "...") are ordinary POSIX file
+                // names and stay allowed; any other segment that trims away
+                // (e.g. only spaces or trailing-space dots) is rejected.
+                if sgm_psw_total < 3 then
+                    give back no
+                end
+                set sgm_psw_dot_only to yes
+                set sgm_psw_dot_index to 0
+                while sgm_psw_dot_index < sgm_psw_total
+                    if sgm_psw_bytes[sgm_psw_dot_index] is not 46 then
+                        set sgm_psw_dot_only to no
+                        break
+                    end
+                    set sgm_psw_dot_index to sgm_psw_dot_index + 1
+                end
+                if sgm_psw_dot_only is no then
+                    give back no
+                end
+            end
+            if sgm_psw_trim is 1 then
+                if sgm_psw_bytes[0] is 46 then
+                    give back no
+                end
+            end
+            if sgm_psw_trim is 2 then
+                if sgm_psw_bytes[0] is 46 and sgm_psw_bytes[1] is 46 then
+                    give back no
+                end
+            end
+        end
+        if sgm_psw_dynamic is no then
+            if _sgm_windows_device_name(sgm_psw_text) is yes then
+                give back no
+            end
+        end
+        give back yes
+    end
     to _sgm_path_pattern_safe(pattern)
         set sgm_pps_data to bytes.from_text(pattern)
         set sgm_pps_total to length(sgm_pps_data)
         if sgm_pps_total is 0 then
             give back yes
         end
-        if sgm_pps_data[0] is 47 or sgm_pps_data[0] is 92 then
+        if sgm_pps_data[0] is 47 then
             give back no
+        end
+        if sgm_pps_data[0] is 92 then
+            // A leading backslash that escapes a glob metacharacter is an
+            // ordinary literal escape, not a Windows rooted separator. Keep
+            // rejecting non-metacharacter and separator escapes such as "\a",
+            // "\\server" and "\/".
+            if sgm_pps_total < 2 then
+                give back no
+            end
+            set sgm_pps_escaped to sgm_pps_data[1]
+            if not (sgm_pps_escaped is 42 or sgm_pps_escaped is 63 or sgm_pps_escaped is 91 or sgm_pps_escaped is 93 or sgm_pps_escaped is 123 or sgm_pps_escaped is 125) then
+                give back no
+            end
         end
         if _sgm_windows_drive_prefix(sgm_pps_data, sgm_pps_total) is yes then
             give back no
+        end
+        set sgm_pps_last_close to -1
+        set sgm_pps_scan to 0
+        while sgm_pps_scan < sgm_pps_total
+            if sgm_pps_data[sgm_pps_scan] is 92 then
+                set sgm_pps_scan to _sgm_char_stop(sgm_pps_data, sgm_pps_scan + 1, sgm_pps_total)
+            else
+                if sgm_pps_data[sgm_pps_scan] is 93 then
+                    set sgm_pps_last_close to sgm_pps_scan
+                end
+                set sgm_pps_scan to _sgm_char_stop(sgm_pps_data, sgm_pps_scan, sgm_pps_total)
+            end
         end
         set sgm_pps_start to 0
         set sgm_pps_index to 0
         while sgm_pps_index < sgm_pps_total
             set sgm_pps_byte to sgm_pps_data[sgm_pps_index]
             if sgm_pps_byte is 92 then
-                set sgm_pps_escaped_slash to no
-                if sgm_pps_index + 1 < sgm_pps_total then
-                    if sgm_pps_data[sgm_pps_index + 1] is 47 then
-                        set sgm_pps_escaped_slash to yes
-                    end
-                end
-                if sgm_pps_escaped_slash is yes then
-                    // An escaped slash is still a path separator; the escape
-                    // backslash is not part of the preceding segment.
+                if sgm_pps_index + 1 >= sgm_pps_total then
+                    // A trailing backslash is a literal separator; trailing
+                    // separators are allowed only after a safe segment.
                     if sgm_pps_index - sgm_pps_start is 0 then
                         give back no
                     end
                     if _sgm_path_dot_segment(sgm_pps_data, sgm_pps_start, sgm_pps_index) is yes then
                         give back no
                     end
-                    set sgm_pps_start to sgm_pps_index + 2
-                    set sgm_pps_index to sgm_pps_index + 2
+                    if _sgm_path_segment_windows_safe(sgm_pps_data, sgm_pps_start, sgm_pps_index, yes) is no then
+                        give back no
+                    end
+                    set sgm_pps_start to sgm_pps_total
+                    set sgm_pps_index to sgm_pps_total
                 else
-                    set sgm_pps_index to _sgm_char_stop(sgm_pps_data, sgm_pps_index + 1, sgm_pps_total)
+                    set sgm_pps_next_stop to _sgm_char_stop(sgm_pps_data, sgm_pps_index + 1, sgm_pps_total)
+                    set sgm_pps_next_byte to sgm_pps_data[sgm_pps_index + 1]
+                    if sgm_pps_next_byte is 92 or sgm_pps_next_byte is 47 then
+                        // Escaped backslash or slash is still a literal path
+                        // separator; validate the segment before it.
+                        if sgm_pps_index - sgm_pps_start is 0 then
+                            give back no
+                        end
+                        if _sgm_path_dot_segment(sgm_pps_data, sgm_pps_start, sgm_pps_index) is yes then
+                            give back no
+                        end
+                        if _sgm_path_segment_windows_safe(sgm_pps_data, sgm_pps_start, sgm_pps_index, yes) is no then
+                            give back no
+                        end
+                        set sgm_pps_start to sgm_pps_next_stop
+                        set sgm_pps_index to sgm_pps_next_stop
+                    else
+                        set sgm_pps_index to sgm_pps_next_stop
+                    end
                 end
             else if sgm_pps_byte is 47 then
-                set sgm_pps_length to sgm_pps_index - sgm_pps_start
-                if sgm_pps_length is 0 then
+                if sgm_pps_index - sgm_pps_start is 0 then
                     give back no
                 end
                 if _sgm_path_dot_segment(sgm_pps_data, sgm_pps_start, sgm_pps_index) is yes then
                     give back no
                 end
+                if _sgm_path_segment_windows_safe(sgm_pps_data, sgm_pps_start, sgm_pps_index, yes) is no then
+                    give back no
+                end
                 set sgm_pps_start to sgm_pps_index + 1
                 set sgm_pps_index to sgm_pps_index + 1
+            else if sgm_pps_byte is 91 then
+                // Parse bracket classes atomically: slash and dot bytes inside
+                // a class are not path separators or literal dot segments.
+                if sgm_pps_index < sgm_pps_last_close then
+                    set sgm_pps_class to _sgm_parse_class(sgm_pps_data, sgm_pps_index, yes, yes)
+                    if sgm_pps_class is nothing then
+                        set sgm_pps_index to _sgm_char_stop(sgm_pps_data, sgm_pps_index, sgm_pps_total)
+                    else
+                        set sgm_pps_index to sgm_pps_class.next_index
+                    end
+                else
+                    set sgm_pps_index to _sgm_char_stop(sgm_pps_data, sgm_pps_index, sgm_pps_total)
+                end
             else
                 set sgm_pps_index to _sgm_char_stop(sgm_pps_data, sgm_pps_index, sgm_pps_total)
             end
         end
-        if _sgm_path_dot_segment(sgm_pps_data, sgm_pps_start, sgm_pps_total) is yes then
-            give back no
+        if sgm_pps_start < sgm_pps_total then
+            if _sgm_path_dot_segment(sgm_pps_data, sgm_pps_start, sgm_pps_total) is yes then
+                give back no
+            end
+            if _sgm_path_segment_windows_safe(sgm_pps_data, sgm_pps_start, sgm_pps_total, yes) is no then
+                give back no
+            end
         end
         give back yes
     end
@@ -1252,7 +1576,7 @@ module sys_glob_match
         set sgm_pss_start to 0
         set sgm_pss_index to 0
         while sgm_pss_index < sgm_pss_total
-            if sgm_pss_data[sgm_pss_index] is 47 then
+            if sgm_pss_data[sgm_pss_index] is 47 or sgm_pss_data[sgm_pss_index] is 92 then
                 set sgm_pss_length to sgm_pss_index - sgm_pss_start
                 if sgm_pss_length is 0 then
                     give back no
@@ -1267,6 +1591,9 @@ module sys_glob_match
                             give back no
                         end
                     end
+                end
+                if _sgm_path_segment_windows_safe(sgm_pss_data, sgm_pss_start, sgm_pss_index, no) is no then
+                    give back no
                 end
                 set sgm_pss_start to sgm_pss_index + 1
                 set sgm_pss_index to sgm_pss_index + 1
@@ -1287,16 +1614,21 @@ module sys_glob_match
                     end
                 end
             end
+            if _sgm_path_segment_windows_safe(sgm_pss_data, sgm_pss_start, sgm_pss_total, no) is no then
+                give back no
+            end
         end
         give back yes
     end
     to _sgm_compile_expression_work(pattern, safe_mode, budget)
         _sgm_require_pattern(pattern, "glob pattern")
-        if safe_mode and _sgm_path_pattern_safe(pattern) is no then
-            _sgm_fail("glob path pattern must be relative and free of dot traversal segments")
+        if safe_mode then
+            if _sgm_path_pattern_safe(pattern) is no then
+                _sgm_fail("glob path pattern must be relative and free of dot traversal segments")
+            end
         end
         set sgm_ce_path_mode to text.contains(pattern, "/") or safe_mode
-        set sgm_ce_direct_result to _sgm_compile_direct(pattern, sgm_ce_path_mode, budget)
+        set sgm_ce_direct_result to _sgm_compile_direct(pattern, sgm_ce_path_mode, safe_mode, budget)
         set budget to sgm_ce_direct_result.budget
         set sgm_ce_direct to sgm_ce_direct_result.regex
         if sgm_ce_direct is not nothing then
@@ -1321,10 +1653,11 @@ module sys_glob_match
                 end
             end
         end
-        set sgm_ce_compile_result to _sgm_compile_expanded(sgm_ce_expanded, sgm_ce_path_mode, budget)
+        set sgm_ce_compile_result to _sgm_compile_expanded(sgm_ce_expanded, sgm_ce_path_mode, safe_mode, budget)
         give back {regex: _sgm_check_regex_size(sgm_ce_compile_result.regex), budget: sgm_ce_compile_result.budget}
     end
     to _sgm_compile_expression(pattern, safe_mode, budget)
+        _sgm_require_pattern(pattern, "glob pattern")
         set budget to _sgm_budget_pattern(budget, pattern)
         give back _sgm_compile_expression_work(pattern, safe_mode, budget)
     end
@@ -1466,8 +1799,9 @@ module sys_glob_match
         set sgm_rc_total to length(sgm_rc_data)
         set sgm_rc_index to 0
         set sgm_rc_in_class to no
-        set sgm_rc_factor to 1
-        set sgm_rc_current to 0
+        set sgm_rc_branch_factor to 1
+        set sgm_rc_branch_stars to 0
+        set sgm_rc_has_alt to no
         set sgm_rc_stack to []
         while sgm_rc_index < sgm_rc_total
             set sgm_rc_byte to sgm_rc_data[sgm_rc_index]
@@ -1494,75 +1828,289 @@ module sys_glob_match
                 set sgm_rc_in_class to yes
                 set sgm_rc_index to sgm_rc_index + 1
             else if sgm_rc_byte is 40 then
-                // Track wildcard counts per alternative on a nesting stack.
-                // Stars must be counted per branch, not summed across brace
-                // alternatives; otherwise a large valid alternation inflates
-                // the count far beyond any single match path.
-                set sgm_rc_stack to push(sgm_rc_stack, {base: sgm_rc_current, max: 0})
-                set sgm_rc_current to 0
+                // Each frame tracks the branch state outside the group and
+                // the maxima seen across the group's alternation branches.
+                set sgm_rc_stack to push(sgm_rc_stack, {outer_factor: sgm_rc_branch_factor, outer_stars: sgm_rc_branch_stars, max_factor: 0, max_stars: 0, branches: 1})
+                set sgm_rc_branch_factor to 1
+                set sgm_rc_branch_stars to 0
                 set sgm_rc_index to sgm_rc_index + 1
+                if sgm_rc_index + 1 < sgm_rc_total then
+                    if sgm_rc_data[sgm_rc_index] is 63 and sgm_rc_data[sgm_rc_index + 1] is 58 then
+                        set sgm_rc_index to sgm_rc_index + 2
+                    end
+                end
             else if sgm_rc_byte is 124 then
-                set sgm_rc_factor to sgm_rc_factor + 1
                 if length(sgm_rc_stack) > 0 then
                     set sgm_rc_top to sgm_rc_stack[length(sgm_rc_stack) - 1]
-                    if sgm_rc_current > sgm_rc_top.max then
-                        set sgm_rc_stack to chain(take(sgm_rc_stack, length(sgm_rc_stack) - 1), [{base: sgm_rc_top.base, max: sgm_rc_current}])
+                    set sgm_rc_new_max_factor to sgm_rc_top.max_factor
+                    if sgm_rc_branch_factor > sgm_rc_new_max_factor then
+                        set sgm_rc_new_max_factor to sgm_rc_branch_factor
                     end
-                    set sgm_rc_current to 0
+                    set sgm_rc_new_max_stars to sgm_rc_top.max_stars
+                    if sgm_rc_branch_stars > sgm_rc_new_max_stars then
+                        set sgm_rc_new_max_stars to sgm_rc_branch_stars
+                    end
+                    set sgm_rc_stack to chain(take(sgm_rc_stack, length(sgm_rc_stack) - 1), [{outer_factor: sgm_rc_top.outer_factor, outer_stars: sgm_rc_top.outer_stars, max_factor: sgm_rc_new_max_factor, max_stars: sgm_rc_new_max_stars, branches: sgm_rc_top.branches + 1}])
+                    set sgm_rc_branch_factor to 1
+                    set sgm_rc_branch_stars to 0
+                    set sgm_rc_has_alt to yes
+                else
+                    set sgm_rc_branch_factor to sgm_rc_branch_factor * 2
+                    if sgm_rc_branch_factor > 1000000000 then
+                        set sgm_rc_branch_factor to 1000000001
+                    end
+                    set sgm_rc_has_alt to yes
                 end
                 set sgm_rc_index to sgm_rc_index + 1
             else if sgm_rc_byte is 41 then
                 if length(sgm_rc_stack) > 0 then
                     set sgm_rc_top to sgm_rc_stack[length(sgm_rc_stack) - 1]
-                    set sgm_rc_group_max to sgm_rc_top.max
-                    if sgm_rc_current > sgm_rc_group_max then
-                        set sgm_rc_group_max to sgm_rc_current
+                    set sgm_rc_group_max_factor to sgm_rc_top.max_factor
+                    if sgm_rc_branch_factor > sgm_rc_group_max_factor then
+                        set sgm_rc_group_max_factor to sgm_rc_branch_factor
+                    end
+                    set sgm_rc_group_max_stars to sgm_rc_top.max_stars
+                    if sgm_rc_branch_stars > sgm_rc_group_max_stars then
+                        set sgm_rc_group_max_stars to sgm_rc_branch_stars
                     end
                     set sgm_rc_stack to take(sgm_rc_stack, length(sgm_rc_stack) - 1)
-                    set sgm_rc_current to sgm_rc_top.base + sgm_rc_group_max
+                    set sgm_rc_group_factor to sgm_rc_group_max_factor * sgm_rc_top.branches
+                    if sgm_rc_group_factor > 1000000000 then
+                        set sgm_rc_group_factor to 1000000001
+                    end
+                    set sgm_rc_branch_factor to sgm_rc_top.outer_factor * sgm_rc_group_factor
+                    if sgm_rc_branch_factor > 1000000000 then
+                        set sgm_rc_branch_factor to 1000000001
+                    end
+                    set sgm_rc_branch_stars to sgm_rc_top.outer_stars + sgm_rc_group_max_stars
+                    if sgm_rc_top.branches > 1 then
+                        set sgm_rc_has_alt to yes
+                    end
                 end
                 set sgm_rc_index to sgm_rc_index + 1
             else
                 if sgm_rc_byte is 42 then
-                    set sgm_rc_factor to sgm_rc_factor + 1
-                    set sgm_rc_current to sgm_rc_current + 1
+                    set sgm_rc_branch_stars to sgm_rc_branch_stars + 1
                 end
                 set sgm_rc_index to sgm_rc_index + 1
             end
         end
-        give back {factor: sgm_rc_factor, stars: sgm_rc_current}
+        if sgm_rc_branch_factor > 1000000000 then
+            set sgm_rc_branch_factor to 1000000001
+        end
+        set sgm_rc_factor to sgm_rc_branch_factor * (1 + sgm_rc_branch_stars)
+        if sgm_rc_factor > 1000000000 then
+            set sgm_rc_factor to 1000000001
+        end
+        set sgm_rc_literal to _sgm_regex_literal_bound(sgm_rc_data)
+        set sgm_rc_common to _sgm_regex_common_literal_bound(sgm_rc_data)
+        give back {factor: sgm_rc_factor, stars: sgm_rc_branch_stars, literal: sgm_rc_literal, common_literal: sgm_rc_common, regex_bytes: sgm_rc_total}
     end
-    to _sgm_check_match_metrics(factor, stars, subject_bytes)
-        if factor * subject_bytes > SGM_MAX_MATCH_WORK then
+    to _sgm_regex_literal_bound(data)
+        // Maximum literal bytes along any alternation branch, including
+        // literals before the first group and after the last group. Regex
+        // metacharacters, quantifiers and character classes are not literal
+        // bytes; escaped regex punctuation reflects one literal byte.
+        set sgm_rl_total to length(data)
+        set sgm_rl_index to 0
+        set sgm_rl_literal to 0
+        set sgm_rl_stack to []
+        while sgm_rl_index < sgm_rl_total
+            set sgm_rl_byte to data[sgm_rl_index]
+            if sgm_rl_byte is 92 then
+                set sgm_rl_literal to sgm_rl_literal + 1
+                if sgm_rl_index + 1 < sgm_rl_total then
+                    set sgm_rl_index to sgm_rl_index + 2
+                else
+                    set sgm_rl_index to sgm_rl_index + 1
+                end
+            else if sgm_rl_byte is 91 then
+                // Skip character classes as a single predicate; the class
+                // source bytes are accounted for by regex_bytes instead.
+                set sgm_rl_index to sgm_rl_index + 1
+                while sgm_rl_index < sgm_rl_total
+                    if data[sgm_rl_index] is 92 then
+                        if sgm_rl_index + 1 < sgm_rl_total then
+                            set sgm_rl_index to sgm_rl_index + 2
+                        else
+                            set sgm_rl_index to sgm_rl_index + 1
+                        end
+                    else if data[sgm_rl_index] is 93 then
+                        set sgm_rl_index to sgm_rl_index + 1
+                        break
+                    else
+                        set sgm_rl_index to sgm_rl_index + 1
+                    end
+                end
+            else if sgm_rl_byte is 40 then
+                set sgm_rl_stack to push(sgm_rl_stack, {base_lit: sgm_rl_literal, max_lit: 0})
+                set sgm_rl_literal to 0
+                set sgm_rl_index to sgm_rl_index + 1
+                if sgm_rl_index + 1 < sgm_rl_total then
+                    if data[sgm_rl_index] is 63 and data[sgm_rl_index + 1] is 58 then
+                        set sgm_rl_index to sgm_rl_index + 2
+                    end
+                end
+            else if sgm_rl_byte is 124 then
+                if length(sgm_rl_stack) > 0 then
+                    set sgm_rl_top to sgm_rl_stack[length(sgm_rl_stack) - 1]
+                    if sgm_rl_literal > sgm_rl_top.max_lit then
+                        set sgm_rl_stack to chain(take(sgm_rl_stack, length(sgm_rl_stack) - 1), [{base_lit: sgm_rl_top.base_lit, max_lit: sgm_rl_literal}])
+                    end
+                    set sgm_rl_literal to 0
+                end
+                set sgm_rl_index to sgm_rl_index + 1
+            else if sgm_rl_byte is 41 then
+                if length(sgm_rl_stack) > 0 then
+                    set sgm_rl_top to sgm_rl_stack[length(sgm_rl_stack) - 1]
+                    set sgm_rl_group_max to sgm_rl_top.max_lit
+                    if sgm_rl_literal > sgm_rl_group_max then
+                        set sgm_rl_group_max to sgm_rl_literal
+                    end
+                    set sgm_rl_stack to take(sgm_rl_stack, length(sgm_rl_stack) - 1)
+                    set sgm_rl_literal to sgm_rl_top.base_lit + sgm_rl_group_max
+                end
+                set sgm_rl_index to sgm_rl_index + 1
+            else
+                if sgm_rl_byte is 43 or sgm_rl_byte is 63 or sgm_rl_byte is 94 or sgm_rl_byte is 36 or sgm_rl_byte is 42 then
+                    set sgm_rl_index to sgm_rl_index + 1
+                else
+                    set sgm_rl_literal to sgm_rl_literal + 1
+                    set sgm_rl_index to sgm_rl_index + 1
+                end
+            end
+        end
+        give back sgm_rl_literal
+    end
+    to _sgm_regex_common_literal_bound(data)
+        // Literal bytes outside any group are shared by every alternation
+        // branch and must be charged once, not multiplied by the branch count.
+        set sgm_rcl_total to length(data)
+        set sgm_rcl_index to 0
+        set sgm_rcl_depth to 0
+        set sgm_rcl_common to 0
+        while sgm_rcl_index < sgm_rcl_total
+            set sgm_rcl_byte to data[sgm_rcl_index]
+            if sgm_rcl_byte is 92 then
+                if sgm_rcl_depth is 0 then
+                    set sgm_rcl_common to sgm_rcl_common + 1
+                end
+                if sgm_rcl_index + 1 < sgm_rcl_total then
+                    set sgm_rcl_index to sgm_rcl_index + 2
+                else
+                    set sgm_rcl_index to sgm_rcl_index + 1
+                end
+            else if sgm_rcl_byte is 91 then
+                set sgm_rcl_index to sgm_rcl_index + 1
+                while sgm_rcl_index < sgm_rcl_total
+                    if data[sgm_rcl_index] is 92 then
+                        if sgm_rcl_index + 1 < sgm_rcl_total then
+                            set sgm_rcl_index to sgm_rcl_index + 2
+                        else
+                            set sgm_rcl_index to sgm_rcl_index + 1
+                        end
+                    else if data[sgm_rcl_index] is 93 then
+                        set sgm_rcl_index to sgm_rcl_index + 1
+                        break
+                    else
+                        set sgm_rcl_index to sgm_rcl_index + 1
+                    end
+                end
+            else if sgm_rcl_byte is 40 then
+                set sgm_rcl_depth to sgm_rcl_depth + 1
+                set sgm_rcl_index to sgm_rcl_index + 1
+                if sgm_rcl_index + 1 < sgm_rcl_total then
+                    if data[sgm_rcl_index] is 63 and data[sgm_rcl_index + 1] is 58 then
+                        set sgm_rcl_index to sgm_rcl_index + 2
+                    end
+                end
+            else if sgm_rcl_byte is 41 then
+                if sgm_rcl_depth > 0 then
+                    set sgm_rcl_depth to sgm_rcl_depth - 1
+                end
+                set sgm_rcl_index to sgm_rcl_index + 1
+            else
+                if sgm_rcl_byte is 43 or sgm_rcl_byte is 63 or sgm_rcl_byte is 94 or sgm_rcl_byte is 36 or sgm_rcl_byte is 42 or sgm_rcl_byte is 124 then
+                    set sgm_rcl_index to sgm_rcl_index + 1
+                else
+                    if sgm_rcl_depth is 0 then
+                        set sgm_rcl_common to sgm_rcl_common + 1
+                    end
+                    set sgm_rcl_index to sgm_rcl_index + 1
+                end
+            end
+        end
+        give back sgm_rcl_common
+    end
+    to _sgm_match_work_estimate(factor, stars, subject_bytes, literal_bytes, regex_bytes, common_literal)
+        // With unbounded wildcards the engine can retry each literal byte at
+        // every subject position (subject x literal backtracking), multiplied
+        // by alternation branches. Without wildcards, regex matching is
+        // linear-ish; shared prefix/suffix literals are charged once while
+        // per-branch literals scale with the alternation factor, and the full
+        // regex length is always included.
+        if stars > 0 then
+            give back factor * (subject_bytes + 1) * (literal_bytes + 1) + regex_bytes
+        end
+        set sgm_mwe_branch to literal_bytes - common_literal
+        if sgm_mwe_branch < 0 then
+            set sgm_mwe_branch to 0
+        end
+        give back subject_bytes + common_literal + factor * (sgm_mwe_branch + 1) + regex_bytes
+    end
+    to _sgm_list_work_estimate(factor, stars, subject_bytes, literal_bytes)
+        // Aggregate list accounting keeps the historical per-candidate charge;
+        // full backtracking/literal and allocation budgets are enforced by
+        // _sgm_check_match_metrics on every attempted match.
+        if stars > 0 then
+            give back factor * (subject_bytes + literal_bytes)
+        end
+        give back subject_bytes + factor * literal_bytes
+    end
+    to _sgm_star_allocation_work(stars, subject_bytes)
+        // Number of ways subject bytes can be allocated across `stars`
+        // unbounded wildcards: C(subject + stars - 1, stars - 1). Evaluate the
+        // binomial incrementally and stop as soon as the budget is exceeded.
+        if stars < 2 then
+            give back 1
+        end
+        set sgm_saw_n to subject_bytes + stars - 1
+        set sgm_saw_r to stars - 1
+        if subject_bytes < sgm_saw_r then
+            set sgm_saw_r to subject_bytes
+        end
+        set sgm_saw_value to 1
+        set sgm_saw_index to 1
+        while sgm_saw_index <= sgm_saw_r
+            set sgm_saw_value to sgm_saw_value * (sgm_saw_n - sgm_saw_r + sgm_saw_index) / sgm_saw_index
+            if sgm_saw_value > SGM_MAX_MATCH_WORK then
+                give back SGM_MAX_MATCH_WORK + 1
+            end
+            set sgm_saw_index to sgm_saw_index + 1
+        end
+        give back sgm_saw_value
+    end
+    to _sgm_check_match_metrics(factor, stars, subject_bytes, literal_bytes, regex_bytes, common_literal)
+        if _sgm_match_work_estimate(factor, stars, subject_bytes, literal_bytes, regex_bytes, common_literal) > SGM_MAX_MATCH_WORK then
             _sgm_fail("glob match exceeds the work budget")
         end
-        // Sequential unbounded wildcards (notably repeated globstars) can
-        // force combinatorial split ambiguity in a backtracking engine even
-        // when factor*bytes stays small. Cap that ambiguity structurally and
-        // scale the allowed count down as the subject grows.
-        if stars >= 16 then
-            _sgm_fail("glob match exceeds the work budget")
-        end
-        if stars >= 4 and subject_bytes >= 16 then
-            _sgm_fail("glob match exceeds the work budget")
-        end
-        if stars >= 2 and subject_bytes >= 64 then
-            _sgm_fail("glob match exceeds the work budget")
-        end
-        if stars >= 1 and subject_bytes >= 4096 then
+        // Sequence of unbounded wildcards creates split/allocation ambiguity
+        // in a backtracking engine. Charge the bounded binomial allocation
+        // count instead of rejecting every pattern with a fixed star count.
+        if _sgm_star_allocation_work(stars, subject_bytes) > SGM_MAX_MATCH_WORK then
             _sgm_fail("glob match exceeds the work budget")
         end
     end
     to _sgm_check_match_work(expression, subject)
         set sgm_cmw_complexity to _sgm_regex_complexity(expression)
         set sgm_cmw_bytes to length(bytes.from_text(subject))
-        _sgm_check_match_metrics(sgm_cmw_complexity.factor, sgm_cmw_complexity.stars, sgm_cmw_bytes)
+        _sgm_check_match_metrics(sgm_cmw_complexity.factor, sgm_cmw_complexity.stars, sgm_cmw_bytes, sgm_cmw_complexity.literal, sgm_cmw_complexity.regex_bytes, sgm_cmw_complexity.common_literal)
     end
-    to _sgm_regex_matches_checked(expression, subject, safe_mode, factor, stars, subject_bytes)
+    to _sgm_regex_matches_checked(expression, subject, safe_mode, factor, stars, subject_bytes, literal_bytes, regex_bytes, common_literal)
         if safe_mode and _sgm_path_subject_safe(subject) is no then
             give back no
         end
-        _sgm_check_match_metrics(factor, stars, subject_bytes)
+        _sgm_check_match_metrics(factor, stars, subject_bytes, literal_bytes, regex_bytes, common_literal)
         if regex.is_match(subject, expression) then
             give back yes
         end
@@ -1571,7 +2119,7 @@ module sys_glob_match
     to _sgm_regex_matches(expression, subject, safe_mode)
         set sgm_rm_complexity to _sgm_regex_complexity(expression)
         set sgm_rm_bytes to length(bytes.from_text(subject))
-        give back _sgm_regex_matches_checked(expression, subject, safe_mode, sgm_rm_complexity.factor, sgm_rm_complexity.stars, sgm_rm_bytes)
+        give back _sgm_regex_matches_checked(expression, subject, safe_mode, sgm_rm_complexity.factor, sgm_rm_complexity.stars, sgm_rm_bytes, sgm_rm_complexity.literal, sgm_rm_complexity.regex_bytes, sgm_rm_complexity.common_literal)
     end
     to _sgm_compiled_record(pattern, safe_mode, budget)
         _sgm_require_pattern(pattern, "glob pattern")
@@ -1580,7 +2128,7 @@ module sys_glob_match
             _sgm_fail("glob path pattern must be relative and free of dot traversal segments")
         end
         set sgm_cr_path_mode to text.contains(pattern, "/") or safe_mode
-        set sgm_cr_direct_result to _sgm_compile_direct(pattern, sgm_cr_path_mode, budget)
+        set sgm_cr_direct_result to _sgm_compile_direct(pattern, sgm_cr_path_mode, safe_mode, budget)
         set budget to sgm_cr_direct_result.budget
         set sgm_cr_regex to sgm_cr_direct_result.regex
         if sgm_cr_regex is not nothing then
@@ -1607,7 +2155,7 @@ module sys_glob_match
                 end
             end
         end
-        set sgm_cr_compile_result to _sgm_compile_expanded(sgm_cr_expanded, sgm_cr_path_mode, budget)
+        set sgm_cr_compile_result to _sgm_compile_expanded(sgm_cr_expanded, sgm_cr_path_mode, safe_mode, budget)
         set sgm_cr_regex to _sgm_check_regex_size(sgm_cr_compile_result.regex)
         give back {result: {pattern: pattern, regex: sgm_cr_regex, path_mode: sgm_cr_path_mode, path_safe: safe_mode, alternatives: sgm_cr_expanded}, budget: sgm_cr_compile_result.budget}
     end
@@ -1708,13 +2256,13 @@ module sys_glob_match
                 set sgm_ml_expression to _sgm_expression_from(sgm_ml_candidate, "glob pattern", safe_mode, sgm_ml_compile_budget)
                 set sgm_ml_compile_budget to sgm_ml_expression.budget
                 set sgm_ml_complexity to _sgm_regex_complexity(sgm_ml_expression.regex)
-                set sgm_ml_expressions to push(sgm_ml_expressions, {regex: sgm_ml_expression.regex, safe: sgm_ml_expression.safe, factor: sgm_ml_complexity.factor, stars: sgm_ml_complexity.stars})
+                set sgm_ml_expressions to push(sgm_ml_expressions, {regex: sgm_ml_expression.regex, safe: sgm_ml_expression.safe, factor: sgm_ml_complexity.factor, stars: sgm_ml_complexity.stars, literal: sgm_ml_complexity.literal, common_literal: sgm_ml_complexity.common_literal, regex_bytes: sgm_ml_complexity.regex_bytes})
             end
         else
             set sgm_ml_expression to _sgm_expression_from(sgm_ml_pattern, "glob pattern", safe_mode, sgm_ml_compile_budget)
             set sgm_ml_compile_budget to sgm_ml_expression.budget
             set sgm_ml_complexity to _sgm_regex_complexity(sgm_ml_expression.regex)
-            set sgm_ml_expressions to push(sgm_ml_expressions, {regex: sgm_ml_expression.regex, safe: sgm_ml_expression.safe, factor: sgm_ml_complexity.factor, stars: sgm_ml_complexity.stars})
+            set sgm_ml_expressions to push(sgm_ml_expressions, {regex: sgm_ml_expression.regex, safe: sgm_ml_expression.safe, factor: sgm_ml_complexity.factor, stars: sgm_ml_complexity.stars, literal: sgm_ml_complexity.literal, common_literal: sgm_ml_complexity.common_literal, regex_bytes: sgm_ml_complexity.regex_bytes})
         end
         set sgm_ml_aggregate_work to 0
         set sgm_ml_result to []
@@ -1723,12 +2271,12 @@ module sys_glob_match
             set sgm_ml_item_bytes to length(bytes.from_text(sgm_ml_item))
             for each sgm_ml_active_expression in sgm_ml_expressions
                 if sgm_ml_matched is no then
-                    set sgm_ml_attempt_work to sgm_ml_active_expression.factor * sgm_ml_item_bytes + 1
+                    set sgm_ml_attempt_work to _sgm_list_work_estimate(sgm_ml_active_expression.factor, sgm_ml_active_expression.stars, sgm_ml_item_bytes, sgm_ml_active_expression.literal) + 1
                     set sgm_ml_aggregate_work to sgm_ml_aggregate_work + sgm_ml_attempt_work
                     if sgm_ml_aggregate_work > SGM_MAX_LIST_WORK then
                         _sgm_fail("glob_match_list exceeds the total match work budget: glob match exceeds the work budget")
                     end
-                    if _sgm_regex_matches_checked(sgm_ml_active_expression.regex, sgm_ml_item, sgm_ml_active_expression.safe, sgm_ml_active_expression.factor, sgm_ml_active_expression.stars, sgm_ml_item_bytes) is yes then
+                    if _sgm_regex_matches_checked(sgm_ml_active_expression.regex, sgm_ml_item, sgm_ml_active_expression.safe, sgm_ml_active_expression.factor, sgm_ml_active_expression.stars, sgm_ml_item_bytes, sgm_ml_active_expression.literal, sgm_ml_active_expression.regex_bytes, sgm_ml_active_expression.common_literal) is yes then
                         set sgm_ml_matched to yes
                     end
                 end

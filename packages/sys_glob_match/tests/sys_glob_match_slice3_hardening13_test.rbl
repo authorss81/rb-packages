@@ -8,9 +8,9 @@ test "slice3 hardening13: explicit path APIs keep slashless wildcards inside one
     expect g13_compiled.pattern to be "*.rb"
     expect g13_compiled.path_mode to be yes
     expect g13_compiled.path_safe to be yes
-    expect g13_compiled.regex to be "^[^/]*\\.rb$"
+    expect g13_compiled.regex to be "^[^/\\\\]*\\.rb$"
     expect g13_compiled.alternatives to be ["*.rb"]
-    expect G.glob_to_regex_path("*.rb") to be "^[^/]*\\.rb$"
+    expect G.glob_to_regex_path("*.rb") to be "^[^/\\\\]*\\.rb$"
     expect G.glob_compile_path("*.rb").regex to be G.glob_to_regex_path("*.rb")
     expect G.glob_is_match_path("*.rb", "main.rb") to be yes
     expect G.glob_is_match_path("*.rb", "src/main.rb") to be no
@@ -131,11 +131,11 @@ test "slice3 hardening13: path-safe records keep path_safe metadata across APIs"
     expect G.glob_match_list_path(["*.rb"], ["a.rb", "src/a.rb"]) to be ["a.rb"]
     set g13_normalized to G.glob_compile(g13_path_record)
     expect g13_normalized.path_safe to be yes
-    expect g13_normalized.regex to be "^[^/]*\\.rb$"
-    expect G.glob_to_regex(g13_normalized) to be "^[^/]*\\.rb$"
+    expect g13_normalized.regex to be "^[^/\\\\]*\\.rb$"
+    expect G.glob_to_regex(g13_normalized) to be "^[^/\\\\]*\\.rb$"
     expect G.glob_is_match(g13_normalized, "src/a.rb") to be no
     set g13_raw_safe to {pattern: "*.rb", path_safe: yes}
-    expect G.glob_to_regex(g13_raw_safe) to be "^[^/]*\\.rb$"
+    expect G.glob_to_regex(g13_raw_safe) to be "^[^/\\\\]*\\.rb$"
     expect G.glob_is_match(g13_raw_safe, "a.rb") to be yes
     expect G.glob_is_match(g13_raw_safe, "src/a.rb") to be no
     set g13_default_record to G.glob_compile("*.rb")

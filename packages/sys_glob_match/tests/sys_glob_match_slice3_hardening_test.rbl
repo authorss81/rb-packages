@@ -2,62 +2,71 @@
 // Additive to existing suites; all names prefixed with g3h_ to avoid collisions.
 test "slice3 hardening: public API rejects invalid argument types"
     import sys_glob_match to G
-    to g3h_rejected(action)
+    to g3h_rejected(action, needle)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "sys_glob_match: ") is yes and contains(failure.message, needle) is yes then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
     expect g3h_rejected(to ()
         give back G.glob_compile(1)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_compile(nothing)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_compile(yes)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_compile([])
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_to_regex(1)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_to_regex(nothing)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
+    expect g3h_rejected(to ()
+        give back G.glob_to_regex_path(1)
+    end, "glob pattern must be text") to be yes
+    expect g3h_rejected(to ()
+        give back G.glob_to_regex_path(nothing)
+    end, "glob pattern must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_is_pattern(1)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_is_pattern(nothing)
-    end) to be yes
+    end, "glob pattern must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_escape(1)
-    end) to be yes
+    end, "glob_escape text must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_escape(nothing)
-    end) to be yes
+    end, "glob_escape text must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_is_match(1, "*")
-    end) to be yes
+    end, "glob_is_match first argument must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_is_match("*", 1)
-    end) to be yes
+    end, "glob_is_match second argument must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_is_match(nothing, "*")
-    end) to be yes
+    end, "glob_is_match first argument must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_is_match("*", nothing)
-    end) to be yes
+    end, "glob_is_match second argument must be text") to be yes
     expect g3h_rejected(to ()
         give back G.glob_match_list("*.rb", "notalist")
-    end) to be yes
+    end, "glob_match_list items must be a list") to be yes
     expect g3h_rejected(to ()
         give back G.glob_match_list("*.rb", 1)
-    end) to be yes
+    end, "glob_match_list items must be a list") to be yes
 end
 test "slice3 hardening: NUL bytes are rejected in patterns, subjects and list items"
     import sys_glob_match to G
