@@ -4,19 +4,27 @@ test "low order peer keys produce zero and are rejected"
     set zero_key to hex.decode("0000000000000000000000000000000000000000000000000000000000000000")
     set one_key to hex.decode("0100000000000000000000000000000000000000000000000000000000000000")
     set caught_zero to no
+    set message_zero to ""
     try
         X.x25519(scalar, zero_key)
-    catch problem_zero
-        set caught_zero to problem_zero
+    catch error of Runtime problem_zero
+        set caught_zero to "error"
+        set message_zero to to_text(problem_zero.message)
     end
     expect caught_zero to be "error"
+    expect text.contains(message_zero, "crypto_x25519:") to be yes
+    expect text.contains(message_zero, "shared secret is all zero") to be yes
     set caught_one to no
+    set message_one to ""
     try
         X.x25519(scalar, one_key)
-    catch problem_one
-        set caught_one to problem_one
+    catch error of Runtime problem_one
+        set caught_one to "error"
+        set message_one to to_text(problem_one.message)
     end
     expect caught_one to be "error"
+    expect text.contains(message_one, "crypto_x25519:") to be yes
+    expect text.contains(message_one, "shared secret is all zero") to be yes
 end
 test "non-canonical u-coordinates are masked and reduced before use"
     import crypto_x25519 to X
@@ -36,8 +44,8 @@ test "masked non-canonical aliases of zero and one are rejected as low order"
         set caught to no
         try
             X.x25519(scalar, alias)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
         end
         expect caught to be "error"
     end

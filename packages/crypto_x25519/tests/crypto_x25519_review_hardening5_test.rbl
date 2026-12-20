@@ -479,6 +479,28 @@ test "hardening5: every fast helper wrapper rejects malformed inputs"
     expect X._x_fold_255_fixed_fast([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be X._x_fold_255_fixed([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     expect X._x_reduce_scalar_fast(one11) to be X._x_reduce_scalar_coeffs(one11)
     expect X._x_reduce_product_fast([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be X._x_reduce_coeffs([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    // Fold equivalence at boundary coefficients: limb 11 maximum, limb 10
+    // high bits, all-max limbs, and p / p + 1 boundary representatives.
+    set max_limb to 16777215
+    set p_limbs to [16777197, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, 32767, 0]
+    set p_plus_one to [16777198, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, 32767, 0]
+    set fold_boundaries to [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, max_limb],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32768, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, max_limb, 0],
+        [max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32767, 0],
+        p_limbs,
+        p_plus_one
+    ]
+    for each boundary in fold_boundaries
+        set folded_slow to X._x_fold_255_fixed(boundary)
+        set folded_fast to X._x_fold_255_fixed_fast(boundary)
+        expect folded_fast to be folded_slow
+        expect X._x_is_canonical_ok(folded_slow) to be 1
+    end
+    expect X._x_fold_255_fixed(p_limbs) to be [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect X._x_fold_255_fixed(p_plus_one) to be [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set swap to X._x_cswap_fast(one11, zero11, one11, zero11, 1)
     expect swap.x2 to be zero11
     expect swap.x3 to be one11

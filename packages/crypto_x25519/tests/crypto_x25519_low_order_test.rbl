@@ -8,12 +8,16 @@ test "all libsodium low-order public keys are rejected part 1"
     ]
     for each peer in low_order_keys
         set caught to no
+        set caught_message to ""
         try
             X.x25519(scalar, peer)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            set caught_message to to_text(problem.message)
         end
         expect caught to be "error"
+        expect text.contains(caught_message, "crypto_x25519:") to be yes
+        expect text.contains(caught_message, "shared secret is all zero") to be yes
     end
 end
 test "all libsodium low-order public keys are rejected part 2"
@@ -25,11 +29,15 @@ test "all libsodium low-order public keys are rejected part 2"
     ]
     for each peer in low_order_keys
         set caught to no
+        set caught_message to ""
         try
             X.x25519(scalar, peer)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            set caught_message to to_text(problem.message)
         end
         expect caught to be "error"
+        expect text.contains(caught_message, "crypto_x25519:") to be yes
+        expect text.contains(caught_message, "shared secret is all zero") to be yes
     end
 end

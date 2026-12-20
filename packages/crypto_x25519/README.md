@@ -67,15 +67,20 @@ Returns a record with `private_key`, `secret_key`, and `seed` (the raw 32-byte
 input), `scalar`, `clamped_scalar`, and `private_key_clamped` (the clamped
 scalar), plus `public_key` and `public` (the Curve25519 public key). Each field
 is an independent copy. When `seed` is omitted, 32 bytes are derived via
-SHA-256 from operating-system CSPRNG bytes read by `uuid_generate`. The live
-path collects three canonical, distinct UUID v4 values (366 bits of host OS
-CSPRNG entropy from `/dev/urandom` / `getrandom`) and hashes their lowercase
-hex with SHA-256; malformed, missing, extra, non-v4, or repeated UUIDs fail
-closed. The `_x_secure_random_from` and `_x_secure_random_bytes_from` seams
-accept the same three-UUID list for deterministic and failure-injection tests,
-without bypassing validation. A supplied seed must be exactly 32 bytes and is
-stored unmodified; clamping is applied when the key is used and is also
-exposed in `scalar`.
+SHA-256 from operating-system CSPRNG random UUID samples. The live path reads
+`/proc/sys/kernel/random/uuid` (the Linux kernel CSPRNG text interface) and
+requires strictly canonical UUIDv4 output; there is no `uuid_generate()`
+fallback because that API is not guaranteed CSPRNG-backed across hosts and may
+emit predictable time/MAC-based UUIDv1 values. Three distinct v4 samples are
+hashed as lowercase canonical hex with SHA-256; malformed, non-v4, missing,
+extra, or repeated samples fail closed and are retried a bounded number of
+times. The `_x_secure_random_from`, `_x_secure_random_bytes_from`, and
+`_x_secure_random_check` deterministic seams keep the same strict canonical-v4
+contract for fixed vectors and failure-injection tests, without bypassing
+validation. Live samples use `_x_secure_random_check_live`, which is also
+strict canonical v4 and rejects predictable UUID versions. A supplied seed
+must be exactly 32 bytes and is stored unmodified; clamping is applied when the
+key is used and is also exposed in `scalar`.
 
 ```redblue
 set keypair to X.x25519_keypair(hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))
@@ -144,13 +149,23 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   matches the Curve25519 base-point multiplication of the clamped scalar.
   Record arguments are resolved once per call, so validation adds at most one
   base-point ladder before the requested operation.
-- The CSPRNG seam accepts exactly three canonical v4 UUIDs, rejects
-  case-insensitive duplicates, and hashes lowercase canonical hex. Host
-  `uuid_generate()` values are validated before use, malformed or duplicate
-  host samples are retried a bounded four times, and failure fails closed.
+- The deterministic CSPRNG seam and the live path both accept exactly three
+  canonical v4 UUIDs, reject non-v4/time-based versions and case-insensitive
+  duplicates, and hash lowercase canonical hex. The live path reads only the
+  kernel CSPRNG source `/proc/sys/kernel/random/uuid`, retries malformed,
+  non-v4, or duplicate host samples a bounded four times, and fails closed.
   Keypair construction from raw bytes is exposed as `_x_keypair_from_raw` for
   deterministic tests; it and `_x_keypair_record_parts` are documented
   internal seams because Redblue has no module privacy modifier.
+- Module-visible arithmetic cores (`_x_fold_255_fixed`, `_x_reduce_*_fixed`,
+  `_x_mul_scalar_fast_core`, `_x_cond_sub_p_11`, `_x_encode_limbs`) enforce
+  their exact shapes and coefficient/factor bounds directly, not only in the
+  convenience wrappers. `_x_encode_limbs` rejects non-canonical limbs instead
+  of truncating them. `_x_ladder` canonicalizes its `u` input at the boundary.
+  Byte outputs normalize IEEE-754 negative zero to positive zero. The
+  `*_fast_core` hot-path functions are documented non-production seams: they
+  assume inputs validated at `_x_ladder` or by the matching `_x_*_fast`
+  wrapper and intentionally skip per-limb validation in the 255-step loop.
 - Only the five public functions are exported; implementation constants are
   module-level immutable `constant` values.
 

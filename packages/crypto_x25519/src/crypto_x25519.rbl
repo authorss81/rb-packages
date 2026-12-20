@@ -57,6 +57,13 @@ module crypto_x25519
         give back yes
     end
 
+    // Canonicalize a validated byte value. IEEE-754 negative zero (-0.0)
+    // compares equal to 0 and passes _x_is_byte/_x_is_byte_mask, so adding
+    // +0.0 turns it into positive zero before it can enter an output list.
+    to _x_norm_byte(value)
+        give back value + 0
+    end
+
     to _x_validate_limbs(values, min_len, max_len, label)
         if not is_list(values) then
             give back _x_fail(label + " must be a list of limbs")
@@ -321,7 +328,7 @@ module crypto_x25519
                 if not _x_is_byte(xm_byte) then
                     give back _x_fail(label + " byte at index " + to_text(xm_i) + " must be a whole number between 0 and 255")
                 end
-                append("xm_out", xm_byte)
+                append("xm_out", _x_norm_byte(xm_byte))
                 set xm_i to xm_i + 1
             end
             give back xm_out
@@ -607,14 +614,33 @@ module crypto_x25519
     end
 
     to _x_clamp_bytes(data)
-        if not is_list(data) or length(data) is not 32 then
+        // Byte validation matches _x_material_bytes: this helper is reachable
+        // from tests and internal callers, so negative, fractional, or >255
+        // values must fail closed instead of producing malformed scalar limbs.
+        if not is_list(data) then
+            give back _x_fail("scalar must be a list of exactly 32 byte values")
+        end
+        if length(data) is not 32 then
             give back _x_fail("scalar must be exactly 32 bytes")
         end
-        set xcl_out to _x_copy(data)
-        set xcl_first to xcl_out[0]
-        set xcl_out to _x_list_replace(xcl_out, 0, xcl_first - (xcl_first % 8))
-        set xcl_last to xcl_out[31]
-        set xcl_out to _x_list_replace(xcl_out, 31, (xcl_last % 64) + 64)
+        set xcl_out to []
+        set xcl_i to 0
+        while xcl_i < 32
+            set xcl_byte to data[xcl_i]
+            if not _x_is_byte(xcl_byte) then
+                give back _x_fail("scalar byte at index " + to_text(xcl_i) + " must be a whole number between 0 and 255")
+            end
+            if xcl_i is 0 then
+                append("xcl_out", _x_norm_byte(xcl_byte) - (xcl_byte % 8))
+            else
+                if xcl_i is 31 then
+                    append("xcl_out", (xcl_byte % 64) + 64)
+                else
+                    append("xcl_out", _x_norm_byte(xcl_byte))
+                end
+            end
+            set xcl_i to xcl_i + 1
+        end
         give back xcl_out
     end
 
@@ -870,6 +896,12 @@ module crypto_x25519
     // Carry propagation uses a fixed width of 12 and conditional subtraction
     // always receives an 11-limb fixed-width value.
     to _x_fold_255_fixed(values)
+        // Defense in depth: this fixed-width core is module-visible, so it
+        // validates its exact 12-limb bounded shape instead of indexing past
+        // the end of a short list or accepting out-of-bound coefficients.
+        if _x_validate_bounded_limbs(values, _x_limbs + 1, _x_limbs + 1, "folded limbs") is not 1 then
+            give back nothing
+        end
         set xf_limb11 to values[11]
         set xf_high to math.floor(values[10] / 32768)
         set xf_low0 to values[0] + 19 * xf_high + 9728 * xf_limb11
@@ -908,6 +940,9 @@ module crypto_x25519
     // reduced with the fixed-width 12-limb fold instead of being returned
     // non-canonically. No value-dependent loop count or list width occurs.
     to _x_cond_sub_p_11(values)
+        if _x_validate_bounded_limbs(values, _x_limbs, _x_limbs, "conditional subtraction limbs") is not 1 then
+            give back nothing
+        end
         set xcc_raw to _x_cond_sub_p_11_raw(values)
         if _x_is_canonical_ok(xcc_raw) is 1 then
             give back xcc_raw
@@ -1076,6 +1111,9 @@ module crypto_x25519
     // deterministic fold of limbs 11 and 12 -> fixed 11-limb canonical output.
     // No value-dependent loop count or intermediate list width occurs.
     to _x_reduce_scalar_fixed(coeffs)
+        if _x_validate_coeffs(coeffs, _x_limbs, _x_limbs, "scalar coefficients") is not 1 then
+            give back nothing
+        end
         set xrs_c13 to _x_carry_fixed_core(coeffs, 2)
         // Fold positions 11 and 12 with weight B^11 = 9728 mod p.
         set xrs_stage to []
@@ -1107,6 +1145,9 @@ module crypto_x25519
     // canonical output. Every round count and width depends only on the public
     // 21-coefficient product shape, never on secret coefficient magnitudes.
     to _x_reduce_product_fixed(coeffs)
+        if _x_validate_coeffs(coeffs, 21, 21, "product coefficients") is not 1 then
+            give back nothing
+        end
         set xrp_c23 to _x_carry_fixed_core(coeffs, 2)
         // Fold positions 11..21 into positions 0..10 and position 22 into 11.
         set xrp_stage1 to []
@@ -1322,6 +1363,31 @@ module crypto_x25519
         give back _x_cond_sub_p_11(xfb_limbs)
     end
 
+    // Fixed-width little-endian encoding of an already canonical 11-limb
+    // field element. No branch depends on limb values.
+    to _x_encode_limbs(value)
+        // Enforce the canonical field contract here as well as in _x_to_bytes:
+        // direct callers must never silently truncate limb 10's high bits,
+        // aliasing a value >= 2^255 (or >= p) onto a different 32-byte string.
+        set xel_check to _x_is_canonical_field(value)
+        if xel_check is not 1 then
+            give back nothing
+        end
+        set xel_src to _x_copy(value)
+        set xel_out to []
+        set xel_i to 0
+        while xel_i < 10
+            set xel_v to xel_src[xel_i]
+            append("xel_out", _x_norm_byte(xel_v % 256))
+            append("xel_out", _x_norm_byte(math.floor(xel_v / 256) % 256))
+            append("xel_out", _x_norm_byte(math.floor(xel_v / 65536) % 256))
+            set xel_i to xel_i + 1
+        end
+        append("xel_out", _x_norm_byte(xel_src[10] % 256))
+        append("xel_out", _x_norm_byte(math.floor(xel_src[10] / 256) % 256))
+        give back xel_out
+    end
+
     to _x_to_bytes(value)
         // Require a canonical field element: the top limb must fit in two
         // bytes (below 32768) and the full value must be below p, so no limb
@@ -1330,19 +1396,26 @@ module crypto_x25519
         if xtb_check is not 1 then
             give back nothing
         end
-        set xtb_src to _x_pad(value)
-        set xtb_out to []
-        set xtb_i to 0
-        while xtb_i < 10
-            set xtb_v to xtb_src[xtb_i]
-            append("xtb_out", xtb_v % 256)
-            append("xtb_out", math.floor(xtb_v / 256) % 256)
-            append("xtb_out", math.floor(xtb_v / 65536) % 256)
-            set xtb_i to xtb_i + 1
+        give back _x_encode_limbs(value)
+    end
+
+    // Ladder-output conversion. The Montgomery ladder always yields a
+    // canonical field element, so only the structural limb shape is checked
+    // here. Canonicalization runs through the fixed-round 12-limb fold rather
+    // than a value-dependent canonicality gate, and encoding uses a fixed
+    // 10+1 limb loop, so no branch or error path depends on the secret scalar
+    // or on the secret-derived ladder output.
+    to _x_to_bytes_ladder(value)
+        if _x_validate_field_limbs(value, "ladder output") is not 1 then
+            give back nothing
         end
-        append("xtb_out", xtb_src[10] % 256)
-        append("xtb_out", math.floor(xtb_src[10] / 256) % 256)
-        give back xtb_out
+        set xtl_pad to _x_copy(value)
+        append("xtl_pad", 0)
+        set xtl_canonical to _x_fold_255_fixed(xtl_pad)
+        if not is_list(xtl_canonical) then
+            give back nothing
+        end
+        give back _x_encode_limbs(xtl_canonical)
     end
 
     to _x_sq_n(value, count)
@@ -1432,6 +1505,13 @@ module crypto_x25519
     // loops (the dominant step cost under the interpreter's fixed step budget)
     // but perform the exact same arithmetic as the validated public helpers.
     // Public/direct helper entry points above keep full validation.
+    // Hot-path *_fast_core functions below are non-production internal seams:
+    // they assume their inputs have already been validated at the _x_ladder
+    // boundary or by the matching validated _x_*_fast wrapper, and skip
+    // per-limb validation so the fixed 255-step ladder remains practical.
+    // Module-visible direct callers and tests must use the validated wrappers
+    // (or the validated fixed-width cores above), which enforce shape, bounds,
+    // and canonical-output invariants.
     to _x_data_bit_fast_core(data, index)
         set xdbf_byte to math.floor(index / 8)
         set xdbf_bit to index % 8
@@ -1627,6 +1707,12 @@ module crypto_x25519
     end
 
     to _x_mul_scalar_fast_core(value, factor)
+        if not _x_is_finite_number(factor) or factor < 0 or factor is not math.floor(factor) or factor > _x_max_scale_factor then
+            give back _x_fail("scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
+        if _x_validate_bounded_limbs(value, _x_limbs, _x_limbs, "fast scalar field limbs") is not 1 then
+            give back nothing
+        end
         set xmsf_coeffs to []
         set xmsf_i to 0
         while xmsf_i < _x_limbs
@@ -1885,7 +1971,15 @@ module crypto_x25519
         if xl_u_check is not 1 then
             give back nothing
         end
-        set xl_u_data to _x_copy(u)
+        // Canonicalize the caller-supplied u-coordinate at the ladder
+        // boundary. _x_ladder is module-visible, so a direct caller could
+        // otherwise pass a bounded but non-canonical value at or above p that
+        // would make the ladder operate on an unreduced representative.
+        set xl_u_canonical to _x_cond_sub_p_11(_x_copy(u))
+        if not is_list(xl_u_canonical) then
+            give back nothing
+        end
+        set xl_u_data to _x_copy(xl_u_canonical)
         // x1 and x3 start from the same value but must never alias the same
         // mutable list: every helper is functional today, and copying here
         // keeps that assumption from silently becoming a correctness bug if a
@@ -1926,10 +2020,10 @@ module crypto_x25519
         set xl_x3 to xl_pair.x3
         set xl_z2 to xl_pair.z2
         set xl_z3 to xl_pair.z3
-        give back _x_to_bytes(_x_mul_fast_core(xl_x2, _x_inv_fast_core(xl_z2)))
+        give back _x_to_bytes_ladder(_x_mul_fast_core(xl_x2, _x_inv_fast_core(xl_z2)))
     end
 
-    to _x_is_uuid_v4_text(value)
+    to _x_is_uuid_text(value, strict_v4)
         if not is_text(value) then
             give back no
         end
@@ -1951,7 +2045,12 @@ module crypto_x25519
                 set xu_nib to _x_hex_nibble(xu_code)
                 set xu_bad to xu_bad + (1 - xu_nib.valid)
                 if xu_i is 14 then
-                    set xu_ver to 1 - _x_nz_mask(xu_nib.value - 4)
+                    set xu_ver to 0
+                    if strict_v4 then
+                        set xu_ver to 1 - _x_nz_mask(xu_nib.value - 4)
+                    else
+                        set xu_ver to _x_between_mask(xu_nib.value, 1, 8)
+                    end
                     set xu_bad to xu_bad + (1 - xu_ver * xu_nib.valid)
                 end
                 if xu_i is 19 then
@@ -1967,21 +2066,32 @@ module crypto_x25519
         give back yes
     end
 
+    to _x_is_uuid_v4_text(value)
+        give back _x_is_uuid_text(value, yes)
+    end
+
+    to _x_is_canonical_uuid_text(value)
+        give back _x_is_uuid_text(value, no)
+    end
+
+    to _x_uuid_hex_from_valid_text(value)
+        give back text.slice(value, 0, 8) + text.slice(value, 9, 4) + text.slice(value, 14, 4) + text.slice(value, 19, 4) + text.slice(value, 24, 12)
+    end
+
     to _x_uuid_hex_from_text(value)
         if not _x_is_uuid_v4_text(value) then
             give back _x_fail("operating system random source returned a malformed or non-v4 UUID")
         end
-        give back text.slice(value, 0, 8) + text.slice(value, 9, 4) + text.slice(value, 14, 4) + text.slice(value, 19, 4) + text.slice(value, 24, 12)
+        give back _x_uuid_hex_from_valid_text(value)
     end
 
-    // Validate the deterministic fault-injection seam and derive 32 bytes.
-    // Returns {ok: 1, bytes: [...]} or {ok: 0, reason: "..."} so production
-    // callers can retry a bad host sample without an intermediate assert.
-    to _x_secure_random_check(uuids)
-        // Fault-injection seam: validate every supplied UUID is canonical v4,
-        // all supplied UUIDs are distinct, then hash their concatenated hex
-        // with SHA-256. Three v4 UUIDs provide 366 bits of OS CSPRNG entropy
-        // before hashing, avoiding generic PRNG state and repeated values.
+    // Validate a UUID sample list and derive 32 bytes. Returns
+    // {ok: 1, bytes: [...]} or {ok: 0, reason: "..."} so production callers
+    // can retry a bad host sample without an intermediate assert. Both the
+    // deterministic test seam and the live host path require strictly
+    // canonical v4 UUIDs (CSPRNG-backed); v1/time/MAC-based and other
+    // predictable UUID versions fail closed.
+    to _x_secure_random_check_mode(uuids, strict_v4)
         if not is_list(uuids) then
             give back {ok: 0, reason: "operating system random source returned too few UUIDs"}
         end
@@ -1998,7 +2108,10 @@ module crypto_x25519
         set xsf_i to 0
         while xsf_i < length(uuids)
             set xsf_uuid to uuids[xsf_i]
-            if not _x_is_uuid_v4_text(xsf_uuid) then
+            // Always enforce canonical v4, including on the live path; the
+            // strict_v4 parameter is retained only for call compatibility.
+            set xsf_valid to _x_is_uuid_v4_text(xsf_uuid)
+            if not xsf_valid then
                 give back {ok: 0, reason: "operating system random source returned a malformed or non-v4 UUID"}
             end
             // UUID text is case-insensitive; compare and hash the lowercase
@@ -2013,7 +2126,7 @@ module crypto_x25519
                 set xsf_j to xsf_j + 1
             end
             append("xsf_seen", xsf_canonical)
-            set xsf_entropy to xsf_entropy + _x_uuid_hex_from_text(xsf_canonical)
+            set xsf_entropy to xsf_entropy + _x_uuid_hex_from_valid_text(xsf_canonical)
             set xsf_i to xsf_i + 1
         end
         set xsf_digest to hash_sha256(xsf_entropy)
@@ -2027,6 +2140,17 @@ module crypto_x25519
         give back {ok: 1, bytes: xsf_parsed.bytes}
     end
 
+    to _x_secure_random_check(uuids)
+        // Deterministic fault-injection seam: strict canonical v4 UUIDs.
+        give back _x_secure_random_check_mode(uuids, yes)
+    end
+
+    to _x_secure_random_check_live(uuids)
+        // Live host samples must also be strictly canonical v4 CSPRNG output;
+        // non-v4/predictable UUID formats fail closed.
+        give back _x_secure_random_check_mode(uuids, yes)
+    end
+
     to _x_secure_random_from(uuids)
         set xsf_result to _x_secure_random_check(uuids)
         if xsf_result.ok is not 1 then
@@ -2037,32 +2161,55 @@ module crypto_x25519
 
     to _x_secure_random_bytes_from(uuids)
         // Deterministic fault-injection seam over the live OS CSPRNG path.
-        // Production callers supply three host uuid_generate() values; tests
-        // can inject malformed, repeated, or fixed UUID lists here.
+        // Tests can inject malformed, repeated, or fixed UUID lists here.
         give back _x_secure_random_from(uuids)
     end
 
+    // Read one UUID sample from the operating-system CSPRNG. The Linux kernel
+    // exposes a kernel CSPRNG-backed UUIDv4 text file
+    // (/proc/sys/kernel/random/uuid). There is deliberately no uuid_generate()
+    // fallback: that API is not guaranteed CSPRNG-backed across hosts and may
+    // emit predictable time/MAC-based UUIDv1 values. If the kernel source is
+    // unavailable or does not yield a canonical v4 UUID, fail closed by
+    // returning nothing (callers bound retries and then raise).
+    to _x_os_random_uuid()
+        set xoru_text to nothing
+        try
+            set xoru_text to files_read("/proc/sys/kernel/random/uuid")
+        catch problem
+            set xoru_text to nothing
+        end
+        if not is_text(xoru_text) then
+            give back nothing
+        end
+        set xoru_trimmed to trim(xoru_text)
+        if not _x_is_uuid_v4_text(xoru_trimmed) then
+            give back nothing
+        end
+        give back lowercase(xoru_trimmed)
+    end
+
     to _x_secure_random_bytes()
-        // uuid_generate reads operating-system CSPRNG bytes (/dev/urandom /
-        // getrandom). Collect three validated, distinct UUID v4 values and
-        // hash them with SHA-256 to obtain a uniform 32-byte key. A malformed
-        // or duplicate host sample is retried a bounded number of times, then
-        // the function fails closed instead of returning weak material.
+        // Collect three validated, distinct UUID samples from the OS CSPRNG
+        // and hash their raw hex with SHA-256 to obtain a uniform 32-byte key.
+        // A malformed or duplicate sample is retried a bounded number of
+        // times, then the function fails closed instead of returning weak
+        // material.
         set xsr_attempt to 0
         while xsr_attempt < _x_random_attempts
             set xsr_uuids to []
             set xsr_i to 0
             while xsr_i < 3
-                append("xsr_uuids", uuid_generate())
+                append("xsr_uuids", _x_os_random_uuid())
                 set xsr_i to xsr_i + 1
             end
-            set xsr_result to _x_secure_random_check(xsr_uuids)
+            set xsr_result to _x_secure_random_check_live(xsr_uuids)
             if xsr_result.ok is 1 then
                 give back xsr_result.bytes
             end
             set xsr_attempt to xsr_attempt + 1
         end
-        give back _x_fail("operating system random source failed to provide three distinct v4 UUIDs after " + to_text(_x_random_attempts) + " attempts")
+        give back _x_fail("operating system random source failed to provide three distinct random UUIDs after " + to_text(_x_random_attempts) + " attempts")
     end
 
     // Internal test seam, not part of the public API. There is no language
@@ -2255,6 +2402,9 @@ module crypto_x25519
             give back nothing
         end
         set x_s_output to _x_ladder(x_s_clamped, _x_from_bytes(x_s_public))
+        if not is_list(x_s_output) then
+            give back _x_fail("scalar multiplication did not produce a canonical 32-byte field element")
+        end
         if _x_shared_secret_rejected(x_s_output) then
             give back _x_fail("shared secret is all zero; the peer public key is low order or invalid")
         end
@@ -2280,7 +2430,11 @@ module crypto_x25519
         if not is_list(xb_clamped) then
             give back nothing
         end
-        give back _x_ladder(xb_clamped, _x_from_bytes(_x_base_u))
+        set xb_output to _x_ladder(xb_clamped, _x_from_bytes(_x_base_u))
+        if not is_list(xb_output) or length(xb_output) is not 32 then
+            give back _x_fail("scalar multiplication did not produce a canonical 32-byte field element")
+        end
+        give back xb_output
     end
 
     to x25519_keypair(seed)

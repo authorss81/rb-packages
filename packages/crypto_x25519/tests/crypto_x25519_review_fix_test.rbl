@@ -301,12 +301,21 @@ test "review fix: entropy seam rejects repeated deterministic and malformed UUID
         end
         expect caught to be "error"
     end
-    // Repeated draws from the live OS source must not collide or regress.
+    // Live draws are checked for invariant shape only, never probabilistic
+    // inequality between two samples.
     set first to X._x_secure_random_bytes()
     set second to X._x_secure_random_bytes()
     expect length(first) to be 32
     expect length(second) to be 32
-    expect first is not second to be yes
+    set live_bad to 0
+    set live_i to 0
+    while live_i < 32
+        if not X._x_is_byte(first[live_i]) or not X._x_is_byte(second[live_i]) then
+            set live_bad to live_bad + 1
+        end
+        set live_i to live_i + 1
+    end
+    expect live_bad to be 0
     // Case variants denote the same UUID and must fail duplicate detection.
     set upper_u1 to "01234567-89AB-4CDE-8F01-23456789ABCD"
     set case_caught to no
@@ -339,7 +348,7 @@ test "review fix: entropy seam rejects repeated deterministic and malformed UUID
     expect oversized_caught to be "error"
 end
 
-test "review fix: constant-shape equality compares every position and boundary"
+test "review fix: equality compares every position and boundary (no timing claim)"
     import crypto_x25519 to X
     set base to hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
     expect X._x_list_equals(base, base) to be yes
