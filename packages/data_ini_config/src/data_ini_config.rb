@@ -30,12 +30,57 @@ module data_ini_config
     constant INI_MAX_PREFIX_CHARS to 64
     constant INI_MAX_LOOKUP_SEGMENTS to 64
     constant INI_MAX_DOTTED_LOOKUP_CHARS to INI_MAX_KEY_CHARS + INI_MAX_SECTION_NAME_CHARS + 1
+    constant INI_MAX_NON_TEXT_DEPTH to 32
+    constant INI_MAX_NON_TEXT_NODES to 4096
+    constant INI_MAX_ERROR_CHARS to 4096
+    to _ini_sanitize_error_text(raw)
+        if not is_text(raw) then
+            give back "invalid INI input"
+        end
+        set safe_parts to []
+        set safe_index to 0
+        while safe_index < length(raw) and length(safe_parts) <= INI_MAX_ERROR_CHARS
+            set safe_char to text.slice(raw, safe_index, 1)
+            set safe_bytes to bytes.from_text(safe_char)
+            set safe_bad to no
+            if length(safe_bytes) is 1 then
+                set safe_b0 to safe_bytes[0]
+                if safe_b0 < 32 or safe_b0 is 127 then
+                    set safe_bad to yes
+                end
+            else if length(safe_bytes) is 2 then
+                if safe_bytes[0] is 194 and safe_bytes[1] >= 128 and safe_bytes[1] <= 159 then
+                    set safe_bad to yes
+                end
+            end
+            if safe_bad is no then
+                if safe_char is bytes.text([226, 128, 168]) or safe_char is bytes.text([226, 128, 169]) then
+                    set safe_bad to yes
+                else if _ini_is_format_control(safe_bytes, 0) then
+                    set safe_bad to yes
+                end
+            end
+            if safe_bad then
+                set safe_parts to push(safe_parts, "?")
+            else
+                set safe_parts to push(safe_parts, safe_char)
+            end
+            set safe_index to safe_index + 1
+        end
+        if length(safe_parts) > INI_MAX_ERROR_CHARS then
+            set safe_limited to []
+            set safe_i to 0
+            while safe_i < INI_MAX_ERROR_CHARS
+                set safe_limited to push(safe_limited, safe_parts[safe_i])
+                set safe_i to safe_i + 1
+            end
+            give back text.join(safe_limited, "") + "..."
+        end
+        give back text.join(safe_parts, "")
+    end
     to _ini_fail(reason)
         // Fail closed through an unconditional catchable runtime failure.
-        set fail_detail to reason
-        if not is_text(fail_detail) then
-            set fail_detail to "invalid INI input"
-        end
+        set fail_detail to _ini_sanitize_error_text(reason)
         set fail_text to "data_ini_config: " + fail_detail
         assert(no, fail_text)
         set fail_ignored to to_number(fail_text)
@@ -530,6 +575,67 @@ module data_ini_config
     to _ini_validate_key(vk_key)
         give back _ini_validate_structural_name(vk_key, "key", INI_MAX_KEY_CHARS, no)
     end
+    to _ini_validate_line_safe_text(value)
+        _ini_reject_nul(value)
+        _ini_reject_unsafe_controls(value, yes)
+        _ini_reject_unicode_format(value)
+        if length(value) > INI_MAX_VALUE_CHARS then
+            _ini_fail("value exceeds maximum length")
+        end
+        if text.index_of(value, "\n") is not nothing then
+            _ini_fail("value must not contain a newline")
+        end
+        if text.index_of(value, "\r") is not nothing then
+            _ini_fail("value must not contain a carriage return")
+        end
+        give back value
+    end
+    to _ini_bound_non_text(value, depth)
+        if depth > INI_MAX_NON_TEXT_DEPTH then
+            _ini_fail("structured value exceeds maximum nesting depth")
+        end
+        if is_text(value) then
+            if length(value) > INI_MAX_VALUE_CHARS then
+                _ini_fail("value exceeds maximum length")
+            end
+            give back length(value) + 2
+        end
+        if is_list(value) then
+            if length(value) > INI_MAX_NON_TEXT_NODES then
+                _ini_fail("structured value exceeds maximum item count")
+            end
+            set bound_total to 2
+            for each item in value
+                set bound_total to bound_total + _ini_bound_non_text(item, depth + 1) + 2
+                if bound_total > INI_MAX_VALUE_CHARS * 6 then
+                    _ini_fail("value exceeds maximum length")
+                end
+            end
+            give back bound_total
+        end
+        if is_record(value) then
+            set bound_names to keys(value)
+            if length(bound_names) > INI_MAX_NON_TEXT_NODES then
+                _ini_fail("structured value exceeds maximum item count")
+            end
+            set bound_total to 2
+            for each bound_name in bound_names
+                if not is_text(bound_name) then
+                    _ini_fail("structured value keys must be text")
+                end
+                if length(bound_name) > INI_MAX_VALUE_CHARS then
+                    _ini_fail("value exceeds maximum length")
+                end
+                set bound_total to bound_total + length(bound_name) + 4
+                set bound_total to bound_total + _ini_bound_non_text(collections.field(value, bound_name), depth + 1) + 2
+                if bound_total > INI_MAX_VALUE_CHARS * 6 then
+                    _ini_fail("value exceeds maximum length")
+                end
+            end
+            give back bound_total
+        end
+        give back 16
+    end
     to _ini_validate_record_limits(vrl_record, vrl_label, vrl_is_root, vrl_total)
         set vrl_names to keys(vrl_record)
         if vrl_is_root is yes then
@@ -557,6 +663,8 @@ module data_ini_config
                 if length(vrl_value) > INI_MAX_VALUE_CHARS then
                     _ini_fail("value exceeds maximum length")
                 end
+            else
+                set vrl_bound_ignored to _ini_bound_non_text(vrl_value, 0)
             end
         end
         give back vrl_total + length(vrl_names)
@@ -711,13 +819,18 @@ module data_ini_config
         give back yes
     end
     to _ini_looks_canonical(lc_config)
-        // Fail closed when a record carries any unambiguous canonical marker.
-        // A tampered canonical record (missing/renamed kind, tampered marker,
-        // or a canonical-shaped core) must never fall through to plain-record
-        // reinterpretation.
+        // Fail closed only for unambiguous canonical metadata or a full
+        // canonical-shaped core. Ordinary plain records may legitimately have
+        // a root key named "marker" with arbitrary text data.
         set lc_names to keys(lc_config)
         if "marker" is in lc_names then
-            give back yes
+            set lc_marker_value to collections.field(lc_config, "marker")
+            if is_text(lc_marker_value) and lc_marker_value is INI_MARKER then
+                give back yes
+            end
+            if "kind" is in lc_names and "version" is in lc_names then
+                give back yes
+            end
         end
         if "kind" is in lc_names then
             if collections.field(lc_config, "kind") is INI_KIND then
@@ -888,20 +1001,6 @@ module data_ini_config
             end
         end
         give back key
-    end
-    to _ini_validate_line_safe_text(value)
-        _ini_reject_nul(value)
-        _ini_reject_unsafe_controls(value, yes)
-        if length(value) > INI_MAX_VALUE_CHARS then
-            _ini_fail("value exceeds maximum length")
-        end
-        if text.index_of(value, "\n") is not nothing then
-            _ini_fail("value must not contain a newline")
-        end
-        if text.index_of(value, "\r") is not nothing then
-            _ini_fail("value must not contain a carriage return")
-        end
-        give back value
     end
     to _ini_validate_value_text(value)
         _ini_validate_line_safe_text(value)
@@ -1233,6 +1332,7 @@ module data_ini_config
                     if strip_quotes then
                         set value to _ini_unquote(value)
                     end
+                    _ini_validate_line_safe_text(value)
                 end
                 _ini_validate_key(key)
                 set key to _ini_case_name(key, case_sensitive)
@@ -1380,6 +1480,11 @@ module data_ini_config
         set lookup_section to section
         set lookup_key to key
         set answer to fallback
+        // Explicit overload dispatch:
+        //   get_key(config, key)                 -> lookup_key omitted
+        //   get_key(config, section, key)        -> fallback omitted/nothing
+        //   get_key(config, key, non-text fb)    -> legacy root fallback form
+        //   get_key(config, section, key, fb)    -> explicit four-argument form
         if lookup_key is nothing then
             _ini_check_lookup_args(lookup_section, nothing, yes)
             set lookup_key to lookup_section
@@ -1419,6 +1524,15 @@ module data_ini_config
             give back result.value
         end
         give back answer
+    end
+    to get_root_key(config, key, fallback)
+        // Explicit non-overloaded root lookup. Unlike the historical
+        // get_key(config, key, fallback) form this works for text fallbacks.
+        give back get_key(config, "", key, fallback)
+    end
+    to get_section_key(config, section, key, fallback)
+        // Explicit non-overloaded section lookup.
+        give back get_key(config, section, key, fallback)
     end
     to has_key(config, section, key)
         set config to _ini_as_config(config)
@@ -1533,11 +1647,15 @@ module data_ini_config
             give back _ini_encode_text(to_text(value), settings)
         end
         if is_list(value) or is_record(value) then
+            set bound_check to _ini_bound_non_text(value, 0)
             set rendered to ""
             try
                 set rendered to json.stringify(value)
             catch problem
                 set rendered to to_text(value)
+            end
+            if length(rendered) > INI_MAX_VALUE_CHARS * 6 then
+                _ini_fail("value exceeds maximum length")
             end
             give back _ini_encode_text(rendered, settings)
         end
@@ -1660,14 +1778,11 @@ module data_ini_config
             if _ini_option(sc_settings, "allow_no_value", no) is not yes then
                 _ini_fail("set_key cannot write a key without a value unless allow_no_value is enabled")
             end
-        else if _ini_option(sc_settings, "strip_quotes", no) is yes then
-            if is_text(sc_target_value) then
-                set sc_encoded_check to _ini_encode_text(sc_target_value, sc_settings)
-            else
-                set sc_encoded_check to _ini_value_text(sc_target_value, sc_settings)
-            end
-        else if is_text(sc_target_value) then
-            _ini_validate_value_text(sc_target_value)
+        else
+            // Every mutation value is validated through the exact encoder that
+            // stringify uses, so a stored mutation can never fail later during
+            // serialization.
+            set sc_encoded_check to _ini_value_text(sc_target_value, sc_settings)
         end
         set sc_root to _ini_root_record(sc_config)
         set sc_section_records to _ini_sections_record(sc_config)
@@ -1708,6 +1823,15 @@ module data_ini_config
         end
         give back _ini_set_config_value(sk_config, sk_section, sk_key, sk_value)
     end
+    to _ini_next_rendered_count(current)
+        // A trailing newline means the parser observes one final empty line
+        // after the emitted content lines, so content is capped at MAX-1.
+        set next to current + 1
+        if next >= INI_MAX_LINES then
+            _ini_fail("serialized output exceeds maximum line count")
+        end
+        give back next
+    end
     to stringify(config)
         if not is_record(config) then
             _ini_fail("stringify expects an ini config")
@@ -1727,10 +1851,7 @@ module data_ini_config
             if length(rendered_line) > INI_MAX_LINE_CHARS then
                 _ini_fail("serialized line exceeds maximum length")
             end
-            set next_count to rendered_count + 1
-            if next_count + 1 > INI_MAX_LINES then
-                _ini_fail("serialized output exceeds maximum line count")
-            end
+            set next_count to _ini_next_rendered_count(rendered_count)
             set next_chars to total_chars + length(rendered_line) + 1
             if next_chars > INI_MAX_SOURCE_CHARS then
                 _ini_fail("serialized output exceeds maximum size")
@@ -1746,10 +1867,7 @@ module data_ini_config
                     set record to collections.field(section_records, name)
                     if is_record(record) then
                         if rendered_count > 0 then
-                            set next_count to rendered_count + 1
-                            if next_count + 1 > INI_MAX_LINES then
-                                _ini_fail("serialized output exceeds maximum line count")
-                            end
+                            set next_count to _ini_next_rendered_count(rendered_count)
                             set next_chars to total_chars + 1
                             if next_chars > INI_MAX_SOURCE_CHARS then
                                 _ini_fail("serialized output exceeds maximum size")
@@ -1762,10 +1880,7 @@ module data_ini_config
                         if length(rendered_line) > INI_MAX_LINE_CHARS then
                             _ini_fail("serialized line exceeds maximum length")
                         end
-                        set next_count to rendered_count + 1
-                        if next_count + 1 > INI_MAX_LINES then
-                            _ini_fail("serialized output exceeds maximum line count")
-                        end
+                        set next_count to _ini_next_rendered_count(rendered_count)
                         set next_chars to total_chars + length(rendered_line) + 1
                         if next_chars > INI_MAX_SOURCE_CHARS then
                             _ini_fail("serialized output exceeds maximum size")
@@ -1778,10 +1893,7 @@ module data_ini_config
                             if length(rendered_line) > INI_MAX_LINE_CHARS then
                                 _ini_fail("serialized line exceeds maximum length")
                             end
-                            set next_count to rendered_count + 1
-                            if next_count + 1 > INI_MAX_LINES then
-                                _ini_fail("serialized output exceeds maximum line count")
-                            end
+                            set next_count to _ini_next_rendered_count(rendered_count)
                             set next_chars to total_chars + length(rendered_line) + 1
                             if next_chars > INI_MAX_SOURCE_CHARS then
                                 _ini_fail("serialized output exceeds maximum size")
@@ -1799,5 +1911,5 @@ module data_ini_config
         end
         give back text.join(lines, "\n") + "\n"
     end
-    export parse_ini, get_key, set_key, set_root_key, set_no_value, sections, stringify, has_key, section_keys
+    export parse_ini, get_key, get_root_key, get_section_key, set_key, set_root_key, set_no_value, sections, stringify, has_key, section_keys
 end

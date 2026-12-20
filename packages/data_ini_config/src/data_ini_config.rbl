@@ -39,7 +39,7 @@ module data_ini_config
         end
         set safe_parts to []
         set safe_index to 0
-        while safe_index < length(raw)
+        while safe_index < length(raw) and length(safe_parts) <= INI_MAX_ERROR_CHARS
             set safe_char to text.slice(raw, safe_index, 1)
             set safe_bytes to bytes.from_text(safe_char)
             set safe_bad to no
@@ -575,6 +575,67 @@ module data_ini_config
     to _ini_validate_key(vk_key)
         give back _ini_validate_structural_name(vk_key, "key", INI_MAX_KEY_CHARS, no)
     end
+    to _ini_validate_line_safe_text(value)
+        _ini_reject_nul(value)
+        _ini_reject_unsafe_controls(value, yes)
+        _ini_reject_unicode_format(value)
+        if length(value) > INI_MAX_VALUE_CHARS then
+            _ini_fail("value exceeds maximum length")
+        end
+        if text.index_of(value, "\n") is not nothing then
+            _ini_fail("value must not contain a newline")
+        end
+        if text.index_of(value, "\r") is not nothing then
+            _ini_fail("value must not contain a carriage return")
+        end
+        give back value
+    end
+    to _ini_bound_non_text(value, depth)
+        if depth > INI_MAX_NON_TEXT_DEPTH then
+            _ini_fail("structured value exceeds maximum nesting depth")
+        end
+        if is_text(value) then
+            if length(value) > INI_MAX_VALUE_CHARS then
+                _ini_fail("value exceeds maximum length")
+            end
+            give back length(value) + 2
+        end
+        if is_list(value) then
+            if length(value) > INI_MAX_NON_TEXT_NODES then
+                _ini_fail("structured value exceeds maximum item count")
+            end
+            set bound_total to 2
+            for each item in value
+                set bound_total to bound_total + _ini_bound_non_text(item, depth + 1) + 2
+                if bound_total > INI_MAX_VALUE_CHARS * 6 then
+                    _ini_fail("value exceeds maximum length")
+                end
+            end
+            give back bound_total
+        end
+        if is_record(value) then
+            set bound_names to keys(value)
+            if length(bound_names) > INI_MAX_NON_TEXT_NODES then
+                _ini_fail("structured value exceeds maximum item count")
+            end
+            set bound_total to 2
+            for each bound_name in bound_names
+                if not is_text(bound_name) then
+                    _ini_fail("structured value keys must be text")
+                end
+                if length(bound_name) > INI_MAX_VALUE_CHARS then
+                    _ini_fail("value exceeds maximum length")
+                end
+                set bound_total to bound_total + length(bound_name) + 4
+                set bound_total to bound_total + _ini_bound_non_text(collections.field(value, bound_name), depth + 1) + 2
+                if bound_total > INI_MAX_VALUE_CHARS * 6 then
+                    _ini_fail("value exceeds maximum length")
+                end
+            end
+            give back bound_total
+        end
+        give back 16
+    end
     to _ini_validate_record_limits(vrl_record, vrl_label, vrl_is_root, vrl_total)
         set vrl_names to keys(vrl_record)
         if vrl_is_root is yes then
@@ -602,6 +663,8 @@ module data_ini_config
                 if length(vrl_value) > INI_MAX_VALUE_CHARS then
                     _ini_fail("value exceeds maximum length")
                 end
+            else
+                set vrl_bound_ignored to _ini_bound_non_text(vrl_value, 0)
             end
         end
         give back vrl_total + length(vrl_names)
@@ -938,21 +1001,6 @@ module data_ini_config
             end
         end
         give back key
-    end
-    to _ini_validate_line_safe_text(value)
-        _ini_reject_nul(value)
-        _ini_reject_unsafe_controls(value, yes)
-        _ini_reject_unicode_format(value)
-        if length(value) > INI_MAX_VALUE_CHARS then
-            _ini_fail("value exceeds maximum length")
-        end
-        if text.index_of(value, "\n") is not nothing then
-            _ini_fail("value must not contain a newline")
-        end
-        if text.index_of(value, "\r") is not nothing then
-            _ini_fail("value must not contain a carriage return")
-        end
-        give back value
     end
     to _ini_validate_value_text(value)
         _ini_validate_line_safe_text(value)
@@ -1584,52 +1632,6 @@ module data_ini_config
         end
         _ini_fail("value cannot be safely encoded for the configured INI options")
         give back value
-    end
-    to _ini_bound_non_text(value, depth)
-        if depth > INI_MAX_NON_TEXT_DEPTH then
-            _ini_fail("structured value exceeds maximum nesting depth")
-        end
-        if is_text(value) then
-            if length(value) > INI_MAX_VALUE_CHARS then
-                _ini_fail("value exceeds maximum length")
-            end
-            give back length(value) + 2
-        end
-        if is_list(value) then
-            if length(value) > INI_MAX_NON_TEXT_NODES then
-                _ini_fail("structured value exceeds maximum item count")
-            end
-            set bound_total to 2
-            for each item in value
-                set bound_total to bound_total + _ini_bound_non_text(item, depth + 1) + 2
-                if bound_total > INI_MAX_VALUE_CHARS * 6 then
-                    _ini_fail("value exceeds maximum length")
-                end
-            end
-            give back bound_total
-        end
-        if is_record(value) then
-            set bound_names to keys(value)
-            if length(bound_names) > INI_MAX_NON_TEXT_NODES then
-                _ini_fail("structured value exceeds maximum item count")
-            end
-            set bound_total to 2
-            for each bound_name in bound_names
-                if not is_text(bound_name) then
-                    _ini_fail("structured value keys must be text")
-                end
-                if length(bound_name) > INI_MAX_VALUE_CHARS then
-                    _ini_fail("value exceeds maximum length")
-                end
-                set bound_total to bound_total + length(bound_name) + 4
-                set bound_total to bound_total + _ini_bound_non_text(collections.field(value, bound_name), depth + 1) + 2
-                if bound_total > INI_MAX_VALUE_CHARS * 6 then
-                    _ini_fail("value exceeds maximum length")
-                end
-            end
-            give back bound_total
-        end
-        give back 16
     end
     to _ini_value_text(value, settings)
         if is_text(value) then
