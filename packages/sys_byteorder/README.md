@@ -77,6 +77,19 @@ cannot re-read or reparse kernel evidence. Darwin/BSD hosts without these
 kernel interfaces also fail closed at runtime instead of guessing from rootfs
 paths.
 
+**Unsupported environments (explicit contract):** native-order detection
+requires at least one readable kernel evidence file, `/proc/version` or
+`/proc/cpuinfo`. Containers, chroots, or static sandboxes that hide both files
+are unsupported for `*_native` calls: detection fails closed with the catchable
+error `sys_byteorder: native byte order cannot be determined on this runtime`
+instead of guessing from rootfs, maps, environment, or caller text. The same
+fail-closed result applies to MIPS/MIPS64 and other architectures when neither
+kernel file carries a recognized anchored machine field. There is deliberately
+no environment-variable, uname, or map-path fallback because those signals are
+spoofable or describe a different execution domain (for example user-mode
+emulation). Callers that need a static-binary guarantee in a no-`/proc` sandbox
+must use the explicit `_le`/`_be` APIs.
+
 `native_is_little_endian()` reports the detected order as `yes` or `no`, and
 `endian_name()` reports `"little"` or `"big"`. Neither query accepts a
 caller-supplied order override, so untrusted text cannot spoof native byte

@@ -905,6 +905,127 @@ module sys_byteorder
         give back yes
     end
 
+    to _sbo_mips_suffix_tail(suffix, digits)
+        // Tail after the leading MIPS ISA digits: bare ("32"), ABI ("64n32"),
+        // or a revision ("64r2"). Anything else is not a MIPS token.
+        if digits is 0 then
+            give back no
+        end
+        set sbo_mst_tail to text.slice(suffix, digits, length(suffix) - digits)
+        if length(sbo_mst_tail) is 0 then
+            give back yes
+        end
+        if sbo_mst_tail is "n32" then
+            give back yes
+        end
+        if text.starts_with(sbo_mst_tail, "r") then
+            set sbo_mst_rev to text.slice(sbo_mst_tail, 1, length(sbo_mst_tail) - 1)
+            if _sbo_text_is_digits(sbo_mst_rev) then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _sbo_mips_suffix_valid(suffix)
+        // Anchored MIPS/MIPS64 grammar: ISA names (mips1, mips32r2, mips64r6,
+        // mips64n32) and board names (mips-malta, mips64-loongson-3a). Only
+        // alphanumeric board groups are accepted so arbitrary hyphen suffixes
+        // such as "-evil" never match a real machine field.
+        if length(suffix) is 0 then
+            give back yes
+        end
+        if text.starts_with(suffix, "-") then
+            set sbo_msv_groups to text.split(text.slice(suffix, 1, length(suffix) - 1), "-")
+            if length(sbo_msv_groups) > 4 then
+                give back no
+            end
+            for each sbo_msv_group in sbo_msv_groups
+                if not _sbo_text_is_alnum(sbo_msv_group) then
+                    give back no
+                end
+            end
+            // Only exact known MIPS board tokens are accepted. Single-group
+            // boards must match an allowlisted token exactly; legitimate
+            // multi-group boards must match an explicit multi-group allowlist.
+            // Prefix/substring matching would let "mips-maltaevil",
+            // "mips-malta-evil", or "mips-qemuevil" masquerade as real boards.
+            set sbo_msv_single to ["malta", "boston", "sead3", "generic", "loongson", "lemote", "fuloong", "yeeloong", "cavium", "octeon", "brcm", "bcm", "ath", "ar7", "ralink", "mt7", "jz4", "ci2", "img", "pistachio", "netlogic", "xlp", "sgi", "ip2", "ip3", "decstation", "cobalt", "qemu", "mti", "lantiq", "amazon", "xilfpga", "microchip", "pic32"]
+            set sbo_msv_multi to ["loongson-1", "loongson-1a", "loongson-1b", "loongson-1c", "loongson-2", "loongson-2e", "loongson-2f", "loongson-2h", "loongson-3", "loongson-3a", "loongson-3b", "loongson-3c", "loongson-3d", "loongson-3e", "cavium-octeon", "cavium-octeon2", "cavium-octeon3", "octeon-2", "octeon-3", "brcm-bcm3384", "brcm-bcm7425", "brcm-bcm7435", "bcm-7425", "bcm-7435", "ralink-mt7620", "ralink-mt7621", "ralink-mt7628", "ralink-rt2880", "ralink-rt3050", "ralink-rt3883", "img-pistachio", "lantiq-xrx200", "netlogic-xlp", "netlogic-xlr", "mti-malta", "sgi-ip27", "sgi-ip28", "sgi-ip30", "decstation-5000", "microchip-pic32"]
+            if length(sbo_msv_groups) is 1 then
+                set sbo_msv_known to no
+                for each sbo_msv_board in sbo_msv_single
+                    if sbo_msv_groups[0] is sbo_msv_board then
+                        set sbo_msv_known to yes
+                    end
+                end
+                if sbo_msv_known is no then
+                    give back no
+                end
+                give back yes
+            end
+            set sbo_msv_joined to sbo_msv_groups[0]
+            set sbo_msv_gi to 1
+            while sbo_msv_gi < length(sbo_msv_groups)
+                set sbo_msv_joined to sbo_msv_joined + "-" + sbo_msv_groups[sbo_msv_gi]
+                set sbo_msv_gi to sbo_msv_gi + 1
+            end
+            set sbo_msv_known to no
+            for each sbo_msv_board in sbo_msv_multi
+                if sbo_msv_joined is sbo_msv_board then
+                    set sbo_msv_known to yes
+                end
+            end
+            if sbo_msv_known is no then
+                give back no
+            end
+            give back yes
+        end
+        set sbo_msv_digits to 0
+        while sbo_msv_digits < length(suffix)
+            if text.contains("0123456789", text.slice(suffix, sbo_msv_digits, 1)) then
+                set sbo_msv_digits to sbo_msv_digits + 1
+            else
+                give back _sbo_mips_suffix_tail(suffix, sbo_msv_digits)
+            end
+        end
+        give back _sbo_mips_suffix_tail(suffix, sbo_msv_digits)
+    end
+
+    to _sbo_arm_model_endian(value)
+        // Real ARM32/Linux cpuinfo reports e.g.
+        // "model name : ARMv7 Processor rev 4 (v7l)". The kernel-provided
+        // platform token in parentheses is authoritative for endianness:
+        // v* l is little-endian, v* b is big-endian. Generic/free-text model
+        // names without that token remain inert.
+        set sbo_ame_lower to lowercase(value)
+        if not (text.contains(sbo_ame_lower, "armv") or text.contains(sbo_ame_lower, "arm ")) then
+            give back nothing
+        end
+        for each sbo_ame_part in text.split(sbo_ame_lower, " ")
+            set sbo_ame_tok to trim(sbo_ame_part)
+            if sbo_ame_tok is "(v5l)" or sbo_ame_tok is "(v6l)" or sbo_ame_tok is "(v7l)" or sbo_ame_tok is "(v8l)" or sbo_ame_tok is "(v8l)" then
+                give back "little"
+            end
+            if sbo_ame_tok is "(v5b)" or sbo_ame_tok is "(v6b)" or sbo_ame_tok is "(v7b)" or sbo_ame_tok is "(v8b)" then
+                give back "big"
+            end
+        end
+        give back nothing
+    end
+
+    to _sbo_mips_endian(value)
+        // Little-endian MIPS variants are always spelled with an "el" suffix
+        // (mipsel, mips64el); plain mips/mips64 machine fields are big-endian.
+        if _sbo_value_has_prefix_token(value, "mipsel", "mips") or _sbo_value_has_prefix_token(value, "mips64el", "mips") then
+            give back "little"
+        end
+        if _sbo_value_has_prefix_token(value, "mips", "mips") then
+            give back "big"
+        end
+        give back nothing
+    end
+
     to _sbo_value_has_prefix_token(value, prefix, mode)
         // Fully anchored prefix token match: prefix alone or an explicitly
         // validated architecture/numeric suffix. Arbitrary trailing text such
@@ -927,6 +1048,10 @@ module sys_byteorder
                         end
                     else if mode is "m68k" then
                         if _sbo_text_is_digits(sbo_vhp_suffix) and length(sbo_vhp_suffix) >= 2 and length(sbo_vhp_suffix) <= 3 then
+                            give back yes
+                        end
+                    else if mode is "mips" then
+                        if _sbo_mips_suffix_valid(sbo_vhp_suffix) then
                             give back yes
                         end
                     else if mode is "loongarch" then
@@ -1053,9 +1178,10 @@ module sys_byteorder
         end
         set sbo_oc_lines to text.split(sbo_oc_scan, "\n")
         set sbo_oc_limit to length(sbo_oc_lines)
-        set sbo_oc_line_overflow to no
         set sbo_oc_little to no
         set sbo_oc_big to no
+        set sbo_oc_mips_el to no
+        set sbo_oc_mips_generic to no
         set sbo_oc_line_poisoned to no
         set sbo_oc_index to 0
         while sbo_oc_index < sbo_oc_limit
@@ -1093,6 +1219,18 @@ module sys_byteorder
                         if _sbo_value_has_token(sbo_oc_val, "ppc64") or _sbo_value_has_token(sbo_oc_val, "powerpc") or _sbo_value_has_token(sbo_oc_val, "powerpc64") or _sbo_value_has_token(sbo_oc_val, "m68k") then
                             set sbo_oc_big to yes
                         end
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        if sbo_oc_mips is "little" then
+                            set sbo_oc_little to yes
+                            set sbo_oc_mips_el to yes
+                        end
+                        if sbo_oc_mips is "big" then
+                            // Generic MIPS ISA/model text is endianness-neutral on
+                            // its own: mipsel kernels also report "isa : mips32r2"
+                            // and "cpu model : MIPS ...". Hold it as a candidate
+                            // that an explicit mipsel/mips64el marker supersedes.
+                            set sbo_oc_mips_generic to yes
+                        end
                     else if sbo_oc_key is "cpu" then
                         if _sbo_value_has_token(sbo_oc_val, "aarch64_be") or _sbo_value_has_token(sbo_oc_val, "armeb") or _sbo_value_has_token(sbo_oc_val, "sh4eb") or _sbo_value_has_token(sbo_oc_val, "mips64n32") then
                             set sbo_oc_big to yes
@@ -1118,9 +1256,41 @@ module sys_byteorder
                         if _sbo_value_has_token(sbo_oc_val, "m68k") or _sbo_value_has_prefix_token(sbo_oc_val, "680", "m68k") or _sbo_value_has_prefix_token(sbo_oc_val, "coldfire", "coldfire") then
                             set sbo_oc_big to yes
                         end
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        if sbo_oc_mips is "little" then
+                            set sbo_oc_little to yes
+                            set sbo_oc_mips_el to yes
+                        end
+                        if sbo_oc_mips is "big" then
+                            // Generic MIPS ISA/model text is endianness-neutral on
+                            // its own: mipsel kernels also report "isa : mips32r2"
+                            // and "cpu model : MIPS ...". Hold it as a candidate
+                            // that an explicit mipsel/mips64el marker supersedes.
+                            set sbo_oc_mips_generic to yes
+                        end
+                    else if sbo_oc_key is "model name" then
+                        set sbo_oc_arm to _sbo_arm_model_endian(sbo_oc_val)
+                        if sbo_oc_arm is "little" then
+                            set sbo_oc_little to yes
+                        end
+                        if sbo_oc_arm is "big" then
+                            set sbo_oc_big to yes
+                        end
                     else if sbo_oc_key is "cpu model" then
                         if _sbo_value_has_token(sbo_oc_val, "hppa") or _sbo_value_has_token(sbo_oc_val, "parisc") or _sbo_value_has_token(sbo_oc_val, "pa-risc") or _sbo_value_has_prefix_token(sbo_oc_val, "sun4", "sun4") or _sbo_value_has_token(sbo_oc_val, "sparc") or _sbo_value_has_token(sbo_oc_val, "sparc64") or _sbo_value_has_token(sbo_oc_val, "ultrasparc") then
                             set sbo_oc_big to yes
+                        end
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        if sbo_oc_mips is "little" then
+                            set sbo_oc_little to yes
+                            set sbo_oc_mips_el to yes
+                        end
+                        if sbo_oc_mips is "big" then
+                            // Generic MIPS ISA/model text is endianness-neutral on
+                            // its own: mipsel kernels also report "isa : mips32r2"
+                            // and "cpu model : MIPS ...". Hold it as a candidate
+                            // that an explicit mipsel/mips64el marker supersedes.
+                            set sbo_oc_mips_generic to yes
                         end
                     else if sbo_oc_key is "system type" then
                         if _sbo_value_has_prefix_token(sbo_oc_val, "loongarch", "loongarch") or _sbo_value_has_prefix_token(sbo_oc_val, "loongson", "loongson") then
@@ -1129,14 +1299,46 @@ module sys_byteorder
                         if _sbo_value_has_prefix_token(sbo_oc_val, "sun4", "sun4") or _sbo_value_has_token(sbo_oc_val, "sparc") or _sbo_value_has_token(sbo_oc_val, "sparc64") or _sbo_value_has_token(sbo_oc_val, "ultrasparc") then
                             set sbo_oc_big to yes
                         end
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        if sbo_oc_mips is "little" then
+                            set sbo_oc_little to yes
+                            set sbo_oc_mips_el to yes
+                        end
+                        if sbo_oc_mips is "big" then
+                            // Generic MIPS ISA/model text is endianness-neutral on
+                            // its own: mipsel kernels also report "isa : mips32r2"
+                            // and "cpu model : MIPS ...". Hold it as a candidate
+                            // that an explicit mipsel/mips64el marker supersedes.
+                            set sbo_oc_mips_generic to yes
+                        end
                     else if sbo_oc_key is "isa" then
                         if _sbo_value_has_prefix_token(sbo_oc_val, "rv32", "riscv") or _sbo_value_has_prefix_token(sbo_oc_val, "rv64", "riscv") or _sbo_value_has_prefix_token(sbo_oc_val, "loongarch", "loongarch") then
                             set sbo_oc_little to yes
                         end
+                        set sbo_oc_mips to _sbo_mips_endian(sbo_oc_val)
+                        if sbo_oc_mips is "little" then
+                            set sbo_oc_little to yes
+                            set sbo_oc_mips_el to yes
+                        end
+                        if sbo_oc_mips is "big" then
+                            // Generic MIPS ISA/model text is endianness-neutral on
+                            // its own: mipsel kernels also report "isa : mips32r2"
+                            // and "cpu model : MIPS ...". Hold it as a candidate
+                            // that an explicit mipsel/mips64el marker supersedes.
+                            set sbo_oc_mips_generic to yes
+                        end
                     else if sbo_oc_key is "cpu architecture" then
                         // ARM CPU architecture (for example "8") is shared by
                         // little-endian aarch64 and big-endian aarch64_be, so
-                        // it is never authoritative endianness evidence.
+                        // it is never authoritative endianness evidence. It is
+                        // retained for explicit ARM32 model-name corroboration
+                        // only; on stock ARM64 the kernel version triplet must
+                        // disambiguate aarch64 from aarch64_be.
+                        set sbo_oc_ignored to sbo_oc_val
+                    else if sbo_oc_key is "cpu implementer" then
+                        // "0x41" identifies ARM Ltd. but is shared by LE and
+                        // BE ARM builds; endianness still comes from the model
+                        // platform token (ARM32) or kernel triplet (ARM64).
                         set sbo_oc_ignored to sbo_oc_val
                     end
                 end
@@ -1146,11 +1348,14 @@ module sys_byteorder
             end
             set sbo_oc_index to sbo_oc_index + 1
         end
-        if sbo_oc_line_poisoned is yes or sbo_oc_line_overflow is yes or sbo_oc_truncated is yes then
+        if sbo_oc_line_poisoned is yes or sbo_oc_truncated is yes then
             // Truncated, overlong-line, or over-limit evidence is never
             // silently dropped: it poisons the source so another source
             // cannot mask ambiguity.
             give back "conflict"
+        end
+        if sbo_oc_mips_generic is yes and sbo_oc_mips_el is no then
+            set sbo_oc_big to yes
         end
         // Fail closed: ARM feature flags (e.g. asimd, which big-endian
         // aarch64_be also reports) and generic model/flag field presence are
@@ -1373,6 +1578,139 @@ module sys_byteorder
         give back _sbo_order_from_process_maps_text(maps_text)
     end
 
+    to _sbo_maps_field_list(line)
+        set sbo_mf_out to []
+        for each sbo_mf_piece in text.split(text.replace(line, "\t", " "), " ")
+            if length(sbo_mf_piece) > 0 then
+                append("sbo_mf_out", sbo_mf_piece)
+            end
+        end
+        give back sbo_mf_out
+    end
+
+    to _sbo_process_maps_proves_order(order, raw)
+        // Process-local proof that the code actually mapped into this process
+        // shares the byte order reported by kernel evidence. This is a positive
+        // corroboration, not a negative path heuristic:
+        //   * missing/empty/unparseable maps fail closed ("unknown");
+        //   * an executable mapping must exist;
+        //   * any emulator token anywhere in a mapping path (arbitrary location
+        //     included) fails closed ("conflict");
+        //   * executable mappings in standard system paths must not carry an
+        //     architecture token contradicting the kernel evidence, and at
+        //     least one must positively corroborate it.
+        // Emulated big-endian guests expose guest-architecture loader/library
+        // paths (or an emulator binary path), so they cannot silently inherit
+        // the host kernel's order.
+        if raw is nothing then
+            give back "unknown"
+        end
+        if not is_text(raw) then
+            give back "conflict"
+        end
+        if length(raw) is 0 then
+            give back "unknown"
+        end
+        if length(raw) > _sbo_max_maps_chars then
+            give back "conflict"
+        end
+        if text.count(raw, "\n") + 1 > _sbo_max_maps_lines then
+            give back "conflict"
+        end
+        set sbo_pm_emulators to ["qemu", "box64", "box86", "fex", "rosetta", "wine", "wineserver"]
+        set sbo_pm_little_tokens to ["x86_64", "x86-64", "amd64", "i386", "i486", "i586", "i686", "aarch64", "arm64", "armv5l", "armv6l", "armv7l", "armv8l", "arm", "ppc64le", "powerpc64le", "riscv32", "riscv64", "loongarch32", "loongarch64", "mipsel", "mips64el", "sh4", "alpha", "ia64"]
+        set sbo_pm_big_tokens to ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "sh4eb", "armeb", "aarch64_be", "mips", "mips64", "mips64n32", "ppc64", "powerpc", "powerpc64"]
+        set sbo_pm_exec_files to 0
+        set sbo_pm_saw_little to no
+        set sbo_pm_saw_big to no
+        for each sbo_pm_line in text.split(lowercase(raw), "\n")
+            if length(sbo_pm_line) > 16384 then
+                give back "conflict"
+            end
+            if length(sbo_pm_line) > 0 then
+                set sbo_pm_fields to _sbo_maps_field_list(sbo_pm_line)
+                if length(sbo_pm_fields) >= 6 then
+                    set sbo_pm_perms to sbo_pm_fields[1]
+                    set sbo_pm_path to sbo_pm_fields[5]
+                    // Emulator detection applies to every mapped path, at any
+                    // directory depth (e.g. /tmp/qemu-s390x, /opt/fex/..., /usr/local/bin/box64).
+                    if text.starts_with(sbo_pm_path, "/") then
+                        for each sbo_pm_emu in sbo_pm_emulators
+                            if _sbo_maps_line_has_token(sbo_pm_path, sbo_pm_emu) then
+                                give back "conflict"
+                            end
+                        end
+                    end
+                    if text.contains(sbo_pm_perms, "x") and text.starts_with(sbo_pm_path, "/") then
+                        set sbo_pm_exec_files to sbo_pm_exec_files + 1
+                        if _sbo_maps_line_path_trusted(sbo_pm_line) then
+                            for each sbo_pm_tok in sbo_pm_little_tokens
+                                if _sbo_maps_line_has_token(sbo_pm_path, sbo_pm_tok) then
+                                    set sbo_pm_saw_little to yes
+                                end
+                            end
+                            for each sbo_pm_tok in sbo_pm_big_tokens
+                                if _sbo_maps_line_has_token(sbo_pm_path, sbo_pm_tok) then
+                                    set sbo_pm_saw_big to yes
+                                end
+                            end
+                            if sbo_pm_saw_little is yes and sbo_pm_saw_big is yes then
+                                give back "conflict"
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if sbo_pm_exec_files is 0 then
+            give back "unknown"
+        end
+        if sbo_pm_saw_little is yes and sbo_pm_saw_big is yes then
+            give back "conflict"
+        end
+        if order is "little" then
+            if sbo_pm_saw_big is yes then
+                give back "conflict"
+            end
+            if sbo_pm_saw_little is yes then
+                give back "proven"
+            end
+            give back "unknown"
+        end
+        if order is "big" then
+            if sbo_pm_saw_little is yes then
+                give back "conflict"
+            end
+            if sbo_pm_saw_big is yes then
+                give back "proven"
+            end
+            give back "unknown"
+        end
+        give back "unknown"
+    end
+
+    to native_order_from_process_probe(version_text, cpuinfo_text, maps_text)
+        // Pure end-to-end probe classifier: kernel evidence must resolve an
+        // order AND process-executable mappings must positively corroborate
+        // that order. Missing maps, unrecognized mapping evidence, emulator
+        // paths (at any location), and conflicting mapped architecture tokens
+        // all fail closed instead of returning the host kernel's order.
+        set sbo_np_evidence to native_order_from_evidence(version_text, cpuinfo_text, nothing)
+        if sbo_np_evidence is "conflict" then
+            give back "conflict"
+        end
+        if sbo_np_evidence is "little" or sbo_np_evidence is "big" then
+            set sbo_np_proof to _sbo_process_maps_proves_order(sbo_np_evidence, maps_text)
+            if sbo_np_proof is "conflict" then
+                give back "conflict"
+            end
+            if sbo_np_proof is "proven" then
+                give back sbo_np_evidence
+            end
+        end
+        give back "unknown"
+    end
+
     to _sbo_native_from_platform()
         // Windows contract: the compiled runtime path separator is a backslash
         // and all supported Windows targets are little-endian.
@@ -1384,11 +1722,11 @@ module sys_byteorder
             set sbo_np_windows_problem to nothing
         end
         // Kernel-generated text evidence only. /proc/version and /proc/cpuinfo
-        // are produced by the running kernel, so static binaries work (no
-        // mapped-loader dependency) and process mapping paths can never spoof
-        // or block detection. Overlapping or oversized evidence fails closed.
-        // Hosts without these kernel interfaces (Darwin/BSD) return nothing so
-        // the runtime API raises a clear package error instead of guessing.
+        // are produced by the running kernel, and /proc/self/maps is used only
+        // as a positive process-architecture proof. Missing or ambiguous maps
+        // fail closed; emulator mappings at any path fail closed too, so
+        // emulated guests with a different endianness can never inherit the
+        // host kernel's order. Overlapping or oversized evidence fails closed.
         set sbo_nf_version to nothing
         try
             set sbo_nf_version to files.read("/proc/version")
@@ -1404,28 +1742,13 @@ module sys_byteorder
         if sbo_nf_version is nothing and sbo_nf_cpuinfo is nothing then
             give back nothing
         end
-        // Fail closed under user-mode emulation/translation: kernel evidence
-        // can describe the host order while the guest process runs with a
-        // different order. Maps are consulted only for this emulation refusal,
-        // never to choose an order; oversized markers fail closed too.
         set sbo_nf_maps to nothing
         try
             set sbo_nf_maps to files.read("/proc/self/maps")
         catch sbo_nf_maps_problem
             set sbo_nf_maps to nothing
         end
-        if sbo_nf_maps is not nothing then
-            if not is_text(sbo_nf_maps) or length(sbo_nf_maps) > _sbo_max_maps_chars then
-                give back nothing
-            end
-            set sbo_nf_maps_lower to lowercase(sbo_nf_maps)
-            for each sbo_nf_emu_path in ["/usr/bin/qemu-", "/bin/qemu-", "/usr/libexec/qemu", "/usr/bin/box64", "/usr/bin/box86", "/usr/bin/fex-", "/usr/bin/rosetta"]
-                if text.contains(sbo_nf_maps_lower, sbo_nf_emu_path) then
-                    give back nothing
-                end
-            end
-        end
-        set sbo_nf_order to native_order_from_evidence(sbo_nf_version, sbo_nf_cpuinfo, nothing)
+        set sbo_nf_order to native_order_from_process_probe(sbo_nf_version, sbo_nf_cpuinfo, sbo_nf_maps)
         if sbo_nf_order is "little" then
             give back yes
         end
