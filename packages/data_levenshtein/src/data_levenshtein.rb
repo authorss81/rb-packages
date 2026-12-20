@@ -34,6 +34,26 @@ module data_levenshtein
     end
 
     to _dl_decode_bytes(dl_cp_bytes)
+        if not is_list(dl_cp_bytes) then
+            _dl_fail("UTF-8 input must be a list of bytes")
+        end
+        if length(dl_cp_bytes) > DL_MAX_TEXT_LENGTH * 4 then
+            _dl_fail("UTF-8 input must be at most " + to_text(DL_MAX_TEXT_LENGTH * 4) + " bytes")
+        end
+        set dl_cp_validate to 0
+        while dl_cp_validate < length(dl_cp_bytes)
+            set dl_cp_byte to dl_cp_bytes[dl_cp_validate]
+            if not _dl_is_finite_number(dl_cp_byte) then
+                _dl_fail("UTF-8 byte must be an integer from 0 to 255")
+            end
+            if dl_cp_byte is not math.floor(dl_cp_byte) then
+                _dl_fail("UTF-8 byte must be an integer from 0 to 255")
+            end
+            if dl_cp_byte < 0 or dl_cp_byte > 255 then
+                _dl_fail("UTF-8 byte must be an integer from 0 to 255")
+            end
+            set dl_cp_validate to dl_cp_validate + 1
+        end
         set dl_cp_result to []
         set dl_cp_index to 0
         set dl_cp_total to length(dl_cp_bytes)
@@ -95,7 +115,11 @@ module data_levenshtein
     end
 
     to _dl_codepoints(value)
-        give back _dl_decode_bytes(bytes.from_text(value))
+        set dl_cp_text to _dl_text(value, "input")
+        if length(dl_cp_text) > DL_MAX_TEXT_LENGTH then
+            _dl_fail("input must be at most " + to_text(DL_MAX_TEXT_LENGTH) + " codepoints")
+        end
+        give back _dl_decode_bytes(bytes.from_text(dl_cp_text))
     end
 
     to _dl_guard_length(first, second, operation)
@@ -121,6 +145,30 @@ module data_levenshtein
         give back nothing
     end
 
+    to _dl_validate_codes(values, label)
+        if not is_list(values) then
+            _dl_fail(label + " must be a list of Unicode code points")
+        end
+        set dl_vc_index to 0
+        while dl_vc_index < length(values)
+            set dl_vc_value to values[dl_vc_index]
+            if not _dl_is_finite_number(dl_vc_value) then
+                _dl_fail(label + " must contain only integer Unicode code points")
+            end
+            if dl_vc_value is not math.floor(dl_vc_value) then
+                _dl_fail(label + " must contain only integer Unicode code points")
+            end
+            if dl_vc_value < 0 or dl_vc_value > 1114111 then
+                _dl_fail(label + " contains a code point outside 0..1114111")
+            end
+            if dl_vc_value >= 55296 and dl_vc_value <= 57343 then
+                _dl_fail(label + " contains a surrogate code point")
+            end
+            set dl_vc_index to dl_vc_index + 1
+        end
+        give back nothing
+    end
+
     to _dl_distinct_count(values)
         set dl_dc_seen to collections.defaultdict(0)
         set dl_dc_total to 0
@@ -137,6 +185,12 @@ module data_levenshtein
     end
 
     to _dl_union_distinct_count(first, second)
+        if not is_list(first) or not is_list(second) then
+            _dl_fail("union input must be a list of Unicode code points")
+        end
+        if length(first) > DL_MAX_TEXT_LENGTH or length(second) > DL_MAX_TEXT_LENGTH then
+            _dl_fail("union input must be at most " + to_text(DL_MAX_TEXT_LENGTH) + " codepoints")
+        end
         set dl_ud_seen to collections.defaultdict(0)
         set dl_ud_total to 0
         set dl_ud_index to 0
@@ -161,6 +215,9 @@ module data_levenshtein
     end
 
     to _dl_dense_codes(first, second)
+        _dl_validate_codes(first, "first")
+        _dl_validate_codes(second, "second")
+        _dl_guard_damerau_work(first, second, "damerau_levenshtein")
         set dl_dc_map to collections.defaultdict(-1)
         set dl_dc_first to []
         set dl_dc_second to []
@@ -203,7 +260,83 @@ module data_levenshtein
         give back _dl_min2(_dl_min2(first, second), third)
     end
 
+    to _dl_trim_codepoints(first, second)
+        // Common prefix and suffix are distance-neutral for both Levenshtein
+        // and unrestricted Damerau-Levenshtein, so strip them before any
+        // dynamic program to keep the work on long near-identical inputs small.
+        if not is_list(first) or not is_list(second) then
+            _dl_fail("trim input must be a list of Unicode code points")
+        end
+        if length(first) > DL_MAX_TEXT_LENGTH or length(second) > DL_MAX_TEXT_LENGTH then
+            _dl_fail("trim input must be at most " + to_text(DL_MAX_TEXT_LENGTH) + " codepoints")
+        end
+        set dl_tc_limit to length(first)
+        if length(second) < dl_tc_limit then
+            set dl_tc_limit to length(second)
+        end
+        set dl_tc_prefix to 0
+        set dl_tc_scan to yes
+        while dl_tc_scan and dl_tc_prefix < dl_tc_limit
+            if first[dl_tc_prefix] is second[dl_tc_prefix] then
+                set dl_tc_prefix to dl_tc_prefix + 1
+            else
+                set dl_tc_scan to no
+            end
+        end
+        set dl_tc_room to dl_tc_limit - dl_tc_prefix
+        set dl_tc_suffix to 0
+        set dl_tc_suffix_scan to yes
+        while dl_tc_suffix_scan and dl_tc_suffix < dl_tc_room
+            if first[length(first) - 1 - dl_tc_suffix] is second[length(second) - 1 - dl_tc_suffix] then
+                set dl_tc_suffix to dl_tc_suffix + 1
+            else
+                set dl_tc_suffix_scan to no
+            end
+        end
+        set dl_tc_first to []
+        set dl_tc_index to dl_tc_prefix
+        set dl_tc_first_end to length(first) - dl_tc_suffix
+        while dl_tc_index < dl_tc_first_end
+            append("dl_tc_first", first[dl_tc_index])
+            set dl_tc_index to dl_tc_index + 1
+        end
+        set dl_tc_second to []
+        set dl_tc_index to dl_tc_prefix
+        set dl_tc_second_end to length(second) - dl_tc_suffix
+        while dl_tc_index < dl_tc_second_end
+            append("dl_tc_second", second[dl_tc_index])
+            set dl_tc_index to dl_tc_index + 1
+        end
+        give back {first: dl_tc_first, second: dl_tc_second}
+    end
+
+    to _dl_shares_codepoint(first, second)
+        if not is_list(first) or not is_list(second) then
+            _dl_fail("shared-code-point input must be a list of Unicode code points")
+        end
+        if length(first) > DL_MAX_TEXT_LENGTH or length(second) > DL_MAX_TEXT_LENGTH then
+            _dl_fail("shared-code-point input must be at most " + to_text(DL_MAX_TEXT_LENGTH) + " codepoints")
+        end
+        set dl_sh_seen to collections.defaultdict(0)
+        set dl_sh_index to 0
+        while dl_sh_index < length(first)
+            set dl_sh_seen to collections.put(dl_sh_seen, first[dl_sh_index], 1)
+            set dl_sh_index to dl_sh_index + 1
+        end
+        set dl_sh_index to 0
+        while dl_sh_index < length(second)
+            if collections.get(dl_sh_seen, second[dl_sh_index]).value is not 0 then
+                give back yes
+            end
+            set dl_sh_index to dl_sh_index + 1
+        end
+        give back no
+    end
+
     to _dl_levenshtein_codes(lev_cp_a, lev_cp_b)
+        _dl_validate_codes(lev_cp_a, "first")
+        _dl_validate_codes(lev_cp_b, "second")
+        _dl_guard_levenshtein_work(lev_cp_a, lev_cp_b, "levenshtein")
         set lev_la to length(lev_cp_a)
         set lev_lb to length(lev_cp_b)
         if lev_la is 0 then
@@ -211,6 +344,23 @@ module data_levenshtein
         end
         if lev_lb is 0 then
             give back lev_la
+        end
+        set lev_trimmed to _dl_trim_codepoints(lev_cp_a, lev_cp_b)
+        set lev_cp_a to lev_trimmed.first
+        set lev_cp_b to lev_trimmed.second
+        set lev_la to length(lev_cp_a)
+        set lev_lb to length(lev_cp_b)
+        if lev_la is 0 then
+            give back lev_lb
+        end
+        if lev_lb is 0 then
+            give back lev_la
+        end
+        if not _dl_shares_codepoint(lev_cp_a, lev_cp_b) then
+            if lev_la > lev_lb then
+                give back lev_la
+            end
+            give back lev_lb
         end
         if lev_la < lev_lb then
             set lev_swap to lev_cp_a
@@ -310,8 +460,38 @@ module data_levenshtein
         end
 
         set dam_union to _dl_union_distinct_count(dam_cp_a, dam_cp_b)
-        if dam_union * (dam_lb + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
+        // After swapping above, dam_la is the shorter (row) dimension, so the
+        // per-row cache work is the union alphabet times the processed rows.
+        if dam_union * (dam_la + 2) > DL_MAX_DAMERAU_CACHE_CELLS then
             _dl_fail("damerau_levenshtein input needs more than " + to_text(DL_MAX_DAMERAU_CACHE_CELLS) + " cached comparison cells")
+        end
+
+        // Trim only after the retained-matrix and cache guards so the
+        // documented work caps keep applying to the caller's original inputs.
+        set dam_trimmed to _dl_trim_codepoints(dam_cp_a, dam_cp_b)
+        set dam_cp_a to dam_trimmed.first
+        set dam_cp_b to dam_trimmed.second
+        set dam_la to length(dam_cp_a)
+        set dam_lb to length(dam_cp_b)
+        if dam_la is 0 then
+            give back dam_lb
+        end
+        if dam_lb is 0 then
+            give back dam_la
+        end
+        if not _dl_shares_codepoint(dam_cp_a, dam_cp_b) then
+            if dam_la > dam_lb then
+                give back dam_la
+            end
+            give back dam_lb
+        end
+        if dam_la > dam_lb then
+            set dam_swap to dam_cp_a
+            set dam_cp_a to dam_cp_b
+            set dam_cp_b to dam_swap
+            set dam_swap_length to dam_la
+            set dam_la to dam_lb
+            set dam_lb to dam_swap_length
         end
 
         set dam_maxdist to dam_la + dam_lb
@@ -488,6 +668,33 @@ module data_levenshtein
         end
         if wth_la * wth_band > DL_MAX_WITHIN_CELLS then
             _dl_fail("levenshtein_within input requires more than " + to_text(DL_MAX_WITHIN_CELLS) + " comparison cells")
+        end
+        // Trim only after the band guard so the documented work cap keeps
+        // applying to the caller's original inputs.
+        set wth_trimmed to _dl_trim_codepoints(wth_cp_a, wth_cp_b)
+        set wth_cp_a to wth_trimmed.first
+        set wth_cp_b to wth_trimmed.second
+        set wth_la to length(wth_cp_a)
+        set wth_lb to length(wth_cp_b)
+        if wth_la > wth_lb then
+            set wth_cp_swap to wth_cp_a
+            set wth_cp_a to wth_cp_b
+            set wth_cp_b to wth_cp_swap
+            set wth_swap_length to wth_la
+            set wth_la to wth_lb
+            set wth_lb to wth_swap_length
+        end
+        if wth_la is 0 then
+            if wth_lb <= wth_limit then
+                give back yes
+            end
+            give back no
+        end
+        if wth_limit >= wth_lb then
+            give back yes
+        end
+        if not _dl_shares_codepoint(wth_cp_a, wth_cp_b) then
+            give back no
         end
 
         set wth_inf to wth_la + wth_lb + 1

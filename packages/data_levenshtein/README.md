@@ -113,7 +113,7 @@ The following conditions raise a catchable Redblue runtime error:
 - a `damerau_levenshtein` pair whose code-point product exceeds 1000000
   comparison cells, whose retained row matrix
   `(shorter + 2) * (longer + 2)` exceeds 1000000 cells, or whose union
-  alphabet cache estimate `distinct(first ∪ second) * (longer + 2)` exceeds
+  alphabet cache estimate `distinct(first ∪ second) * (shorter + 2)` exceeds
   1000000 cells
 - a `levenshtein_within` band whose estimated comparison-cell count exceeds
   1000000

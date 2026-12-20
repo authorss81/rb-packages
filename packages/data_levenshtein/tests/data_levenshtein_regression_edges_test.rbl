@@ -45,21 +45,10 @@ test "damerau_levenshtein transposes astral chars and guards asymmetric cache"
     set edge2_dam_long to text.slice(edge2_dam_long, 0, 4096)
     expect length(edge2_dam_long) to be 4096
 
-    set edge2_dam_caught to no
-    try
-        D.damerau_levenshtein("a", edge2_dam_long)
-    catch problem
-        set edge2_dam_caught to yes
-    end
-    expect edge2_dam_caught to be yes
-
-    set edge2_dam_rev_caught to no
-    try
-        D.damerau_levenshtein(edge2_dam_long, "a")
-    catch problem
-        set edge2_dam_rev_caught to yes
-    end
-    expect edge2_dam_rev_caught to be yes
+    // The row cache work is union * (shorter + 2), so a one-code-point side
+    // versus a 4096-code-point side is well within the 1000000-cell cap.
+    expect D.damerau_levenshtein("a", edge2_dam_long) to be 4096
+    expect D.damerau_levenshtein(edge2_dam_long, "a") to be 4096
 end
 
 test "hamming distinguishes UTF-8 boundaries and embedded NUL positions"

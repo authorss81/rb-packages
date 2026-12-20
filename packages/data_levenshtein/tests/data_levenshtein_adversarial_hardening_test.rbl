@@ -112,6 +112,40 @@ test "damerau guards enforce the retained matrix and union cache caps"
         D.damerau_levenshtein(adv_997_b, adv_997_a)
     end, "needs more than 1000000 cached comparison cells")
 
+    // Asymmetric lengths measure cache work by the shorter processed-row
+    // dimension: 1 code point vs 4096 distinct code points is only
+    // 4097 * (1 + 2) = 12291 cache cells, so it must not be false-rejected.
+    set adv_asym_short to "a"
+    set adv_asym_long to adv_cache_unique(256, 4096)
+    expect length(adv_asym_long) to be 4096
+    expect D.damerau_levenshtein(adv_asym_short, adv_asym_long) to be 4096
+    expect D.damerau_levenshtein(adv_asym_long, adv_asym_short) to be 4096
+
+    // A true asymmetric cache overflow: 498x1996 passes the product guard
+    // (994008) and retained matrix guard (500*1998 = 999000), but the union
+    // cache estimate 2494 * (498 + 2) = 1247000 exceeds the cap.
+    set adv_asym_over_short to adv_cache_unique(256, 498)
+    set adv_asym_over_long to adv_cache_unique(2048, 1996)
+    expect length(adv_asym_over_short) to be 498
+    expect length(adv_asym_over_long) to be 1996
+    expect length(adv_asym_over_short) * length(adv_asym_over_long) to be 994008
+    expect (length(adv_asym_over_short) + 2) * (length(adv_asym_over_long) + 2) to be 999000
+    expect (length(adv_asym_over_short) + length(adv_asym_over_long)) * (length(adv_asym_over_short) + 2) to be 1247000
+    adv_expect_runtime_error(to ()
+        D.damerau_levenshtein(adv_asym_over_short, adv_asym_over_long)
+    end, "needs more than 1000000 cached comparison cells")
+    adv_expect_runtime_error(to ()
+        D.damerau_levenshtein(adv_asym_over_long, adv_asym_over_short)
+    end, "needs more than 1000000 cached comparison cells")
+
+    // Just inside the asymmetric cache boundary: 400 + 1996 union times
+    // (400 + 2) is 963192 cells, and disjoint inputs short-circuit to 1996.
+    set adv_asym_edge_short to adv_cache_unique(256, 400)
+    set adv_asym_edge_long to adv_cache_unique(2048, 1996)
+    expect (length(adv_asym_edge_short) + length(adv_asym_edge_long)) * (length(adv_asym_edge_short) + 2) to be 963192
+    expect D.damerau_levenshtein(adv_asym_edge_short, adv_asym_edge_long) to be 1996
+    expect D.damerau_levenshtein(adv_asym_edge_long, adv_asym_edge_short) to be 1996
+
     // 4096x244 passes the comparison guard (999424) but retains
     // 246 * 4098 = 1008108 matrix cells.
     set adv_wide_long to adv_cache_rep("a", 4096)
@@ -346,4 +380,265 @@ test "levenshtein_within rejects non-finite limits and handles huge floats"
     expect D.levenshtein_within("kitten", "sitting", 1e300) to be yes
     expect D.levenshtein_within("kitten", "sitting", 2.999) to be no
     expect D.levenshtein_within("kitten", "sitting", 3.0) to be yes
+end
+
+
+test "low-level helpers validate inputs and enforce internal caps"
+    import data_levenshtein to D
+
+    to advh_expect_error(action, needle)
+        set advh_caught to no
+        set advh_message to ""
+        try
+            action()
+        catch error of Runtime
+            set advh_caught to yes
+            set advh_message to to_text(error.message)
+        end
+        expect advh_caught to be yes
+        expect text.contains(advh_message, "data_levenshtein:") to be yes
+        expect text.contains(advh_message, needle) to be yes
+    end
+
+    to advh_rep(unit, count)
+        set advh_text to unit
+        while length(advh_text) < count
+            set advh_text to advh_text + advh_text
+        end
+        give back text.slice(advh_text, 0, count)
+    end
+
+    expect D._dl_decode_bytes([0, 127, 194, 128]) to be [0, 127, 128]
+    advh_expect_error(to ()
+        D._dl_decode_bytes(5)
+    end, "UTF-8 input must be a list of bytes")
+    advh_expect_error(to ()
+        D._dl_decode_bytes([65, "b"])
+    end, "UTF-8 byte must be an integer from 0 to 255")
+    advh_expect_error(to ()
+        D._dl_decode_bytes([65, 1.5])
+    end, "UTF-8 byte must be an integer from 0 to 255")
+    advh_expect_error(to ()
+        D._dl_decode_bytes([65, -1])
+    end, "UTF-8 byte must be an integer from 0 to 255")
+    advh_expect_error(to ()
+        D._dl_decode_bytes([65, 256])
+    end, "UTF-8 byte must be an integer from 0 to 255")
+
+    set advh_huge_bytes to []
+    set advh_huge_index to 0
+    while advh_huge_index < 16385
+        append("advh_huge_bytes", 0)
+        set advh_huge_index to advh_huge_index + 1
+    end
+    advh_expect_error(to ()
+        D._dl_decode_bytes(advh_huge_bytes)
+    end, "UTF-8 input must be at most 16384 bytes")
+
+    set advh_long_text to advh_rep("a", 4097)
+    advh_expect_error(to ()
+        D._dl_codepoints(advh_long_text)
+    end, "input must be at most 4096 codepoints")
+    advh_expect_error(to ()
+        D._dl_codepoints(7)
+    end, "input must be text")
+
+    advh_expect_error(to ()
+        D._dl_levenshtein_codes("abc", [97])
+    end, "first must be a list of Unicode code points")
+    advh_expect_error(to ()
+        D._dl_levenshtein_codes([55296], [97])
+    end, "contains a surrogate code point")
+    advh_expect_error(to ()
+        D._dl_levenshtein_codes([-1], [97])
+    end, "contains a code point outside 0..1114111")
+    advh_expect_error(to ()
+        D._dl_levenshtein_codes([1114112], [97])
+    end, "contains a code point outside 0..1114111")
+    advh_expect_error(to ()
+        D._dl_levenshtein_codes([97.5], [97])
+    end, "must contain only integer Unicode code points")
+    advh_expect_error(to ()
+        D._dl_levenshtein_codes(["a"], [97])
+    end, "must contain only integer Unicode code points")
+
+    set advh_thousand_a to []
+    set advh_thousand_b to []
+    set advh_thousand_index to 0
+    while advh_thousand_index < 1001
+        append("advh_thousand_a", 97)
+        append("advh_thousand_b", 98)
+        set advh_thousand_index to advh_thousand_index + 1
+    end
+    advh_expect_error(to ()
+        D._dl_levenshtein_codes(advh_thousand_a, advh_thousand_b)
+    end, "requires more than 1000000 comparison cells")
+    advh_expect_error(to ()
+        D._dl_dense_codes(advh_thousand_a, advh_thousand_b)
+    end, "damerau_levenshtein input requires more than 1000000 comparison cells")
+    advh_expect_error(to ()
+        D._dl_dense_codes([55296], [97])
+    end, "contains a surrogate code point")
+    expect D._dl_dense_codes([97, 98], [98, 97]).count to be 2
+    expect D._dl_levenshtein_codes([97, 98], [98, 97]) to be 2
+
+    set advh_over_code_list to []
+    set advh_over_index to 0
+    while advh_over_index < 4097
+        append("advh_over_code_list", 97)
+        set advh_over_index to advh_over_index + 1
+    end
+    advh_expect_error(to ()
+        D._dl_levenshtein_codes(advh_over_code_list, [97])
+    end, "input must be at most 4096 codepoints")
+    advh_expect_error(to ()
+        D._dl_trim_codepoints(advh_over_code_list, [97])
+    end, "trim input must be at most 4096 codepoints")
+    advh_expect_error(to ()
+        D._dl_shares_codepoint(advh_over_code_list, [97])
+    end, "shared-code-point input must be at most 4096 codepoints")
+    advh_expect_error(to ()
+        D._dl_union_distinct_count(advh_over_code_list, [97])
+    end, "union input must be at most 4096 codepoints")
+end
+
+test "all exported functions enforce length caps before fast paths"
+    import data_levenshtein to D
+
+    to advl_rep(unit, count)
+        set advl_text to unit
+        while length(advl_text) < count
+            set advl_text to advl_text + advl_text
+        end
+        give back text.slice(advl_text, 0, count)
+    end
+
+    to advl_expect_error(action, needle)
+        set advl_caught to no
+        set advl_message to ""
+        try
+            action()
+        catch error of Runtime
+            set advl_caught to yes
+            set advl_message to to_text(error.message)
+        end
+        expect advl_caught to be yes
+        expect text.contains(advl_message, "data_levenshtein:") to be yes
+        expect text.contains(advl_message, needle) to be yes
+    end
+
+    set advl_limit to advl_rep("a", 4096)
+    set advl_over to advl_rep("a", 4097)
+    set advl_over_other to advl_rep("b", 4097)
+    expect length(advl_limit) to be 4096
+    expect length(advl_over) to be 4097
+    expect D.levenshtein(advl_limit, "a") to be 4095
+    expect D.levenshtein_normalized(advl_limit, "a") to be (4095 / 4096)
+    expect D.damerau_levenshtein(advl_limit, "a") to be 4095
+    expect D.hamming(advl_limit, advl_limit) to be 0
+    expect D.levenshtein_within(advl_limit, advl_limit, 0) to be yes
+
+    advl_expect_error(to ()
+        D.levenshtein(advl_over, advl_over)
+    end, "levenshtein input must be at most 4096 codepoints")
+    advl_expect_error(to ()
+        D.levenshtein(advl_over, "a")
+    end, "levenshtein input must be at most 4096 codepoints")
+    advl_expect_error(to ()
+        D.levenshtein_normalized(advl_over, advl_over)
+    end, "levenshtein_normalized input must be at most 4096 codepoints")
+    advl_expect_error(to ()
+        D.levenshtein_normalized("a", advl_over)
+    end, "levenshtein_normalized input must be at most 4096 codepoints")
+    advl_expect_error(to ()
+        D.damerau_levenshtein(advl_over, advl_over)
+    end, "damerau_levenshtein input must be at most 4096 codepoints")
+    advl_expect_error(to ()
+        D.hamming(advl_over, advl_over)
+    end, "hamming input must be at most 4096 codepoints")
+    advl_expect_error(to ()
+        D.hamming(advl_over, advl_over_other)
+    end, "hamming input must be at most 4096 codepoints")
+    advl_expect_error(to ()
+        D.levenshtein_within(advl_over, advl_over, 0)
+    end, "levenshtein_within input must be at most 4096 codepoints")
+end
+
+test "exported APIs reject malformed Unicode inputs and accept valid U+FFFD"
+    import data_levenshtein to D
+
+    // Every exported entry point validates text before any fast path, so a
+    // malformed byte buffer cannot slip through as text.
+    set advm_malformed_values to [[237, 160, 128], [195], [244, 144, 128, 128], bytes.from_text("ok")]
+    set advm_value_index to 0
+    while advm_value_index < length(advm_malformed_values)
+        set advm_value to advm_malformed_values[advm_value_index]
+        set advm_caught_count to 0
+        try
+            D.levenshtein(advm_value, "a")
+        catch error of Runtime
+            set advm_caught_count to advm_caught_count + 1
+        end
+        try
+            D.damerau_levenshtein("a", advm_value)
+        catch error of Runtime
+            set advm_caught_count to advm_caught_count + 1
+        end
+        try
+            D.hamming(advm_value, advm_value)
+        catch error of Runtime
+            set advm_caught_count to advm_caught_count + 1
+        end
+        try
+            D.levenshtein_normalized(advm_value, "a")
+        catch error of Runtime
+            set advm_caught_count to advm_caught_count + 1
+        end
+        try
+            D.levenshtein_within("a", advm_value, 1)
+        catch error of Runtime
+            set advm_caught_count to advm_caught_count + 1
+        end
+        expect advm_caught_count to be 5
+        set advm_value_index to advm_value_index + 1
+    end
+
+    // Malformed UTF-8 and non-scalar code points are rejected by the decoder
+    // and internal scalar validator directly, not silently replaced.
+    set advm_decode_caught to 0
+    set advm_decode_bad to [[237, 160, 128], [244, 144, 128, 128], [195], [255]]
+    set advm_decode_index to 0
+    while advm_decode_index < length(advm_decode_bad)
+        try
+            D._dl_decode_bytes(advm_decode_bad[advm_decode_index])
+        catch error of Runtime
+            set advm_decode_caught to advm_decode_caught + 1
+        end
+        set advm_decode_index to advm_decode_index + 1
+    end
+    expect advm_decode_caught to be 4
+
+    set advm_scalar_caught to 0
+    set advm_bad_codes to [[55296], [57343], [-1], [1114112], [65.5], [nothing]]
+    set advm_code_index to 0
+    while advm_code_index < length(advm_bad_codes)
+        try
+            D._dl_levenshtein_codes(advm_bad_codes[advm_code_index], [97])
+        catch error of Runtime
+            set advm_scalar_caught to advm_scalar_caught + 1
+        end
+        set advm_code_index to advm_code_index + 1
+    end
+    expect advm_scalar_caught to be 6
+
+    // U+FFFD is a valid scalar value and must be measured, not rejected or
+    // treated as an error when it occurs in legitimate text.
+    set advm_replacement to "\ufffd"
+    expect length(advm_replacement) to be 1
+    expect D.levenshtein(advm_replacement, "a") to be 1
+    expect D.damerau_levenshtein(advm_replacement, "a") to be 1
+    expect D.hamming(advm_replacement, "a") to be 1
+    expect D.levenshtein_normalized(advm_replacement, "a") to be 1
+    expect D.levenshtein_within(advm_replacement, "a", 1) to be yes
+    expect D.levenshtein(advm_replacement + "x", "ax") to be 1
 end
