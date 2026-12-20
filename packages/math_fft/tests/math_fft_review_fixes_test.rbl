@@ -459,7 +459,7 @@ test "review fixes: error-state guards preserve failures whose message is boolea
     expect caught to be yes
     set bad_guard to no
     try
-        F._fft_busy_enter(no)
+        F._fft_busy_enter(no, "forged-token")
     catch error of Runtime failure
         set bad_guard to yes
         expect contains(failure.message, "math_fft:") to be yes

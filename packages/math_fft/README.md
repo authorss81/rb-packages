@@ -147,6 +147,7 @@ rb test tests/math_fft_slice3_resume_final_test.rbl
 rb test tests/math_fft_slice3_review_edge_test.rbl
 rb test tests/math_fft_review_fixes_test.rbl
 rb test tests/math_fft_slice3_final_invariants_test.rbl
+rb test tests/math_fft_slice3_edge_final_fixes_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error

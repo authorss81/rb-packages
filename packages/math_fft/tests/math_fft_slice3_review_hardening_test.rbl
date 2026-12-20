@@ -115,35 +115,43 @@ test "slice3 review: single-flight guard rejects reentrant calls and releases af
     end
     expect shift_failed to be yes
     expect F.fft_shift([1, 2]) to be [2, 1]
-    F._fft_busy_enter("probe")
+    // Internal mutators are token-protected and cannot be driven from the
+    // imported module surface to wedge or clear shared state.
+    set forged_enter to no
     try
-        set reentered to no
-        try
-            F.fft([1])
-        catch error of Runtime failure
-            set reentered to yes
-            expect contains(failure.message, "concurrent or reentrant") to be yes
-        end
-        expect reentered to be yes
-        set double_enter to no
-        try
-            F._fft_busy_enter("probe2")
-        catch error of Runtime failure
-            set double_enter to yes
-            expect contains(failure.message, "concurrent or reentrant") to be yes
-        end
-        expect double_enter to be yes
-        set shift_reentered to no
-        try
-            F.fft_shift([1, 2])
-        catch error of Runtime failure
-            set shift_reentered to yes
-            expect contains(failure.message, "concurrent or reentrant") to be yes
-        end
-        expect shift_reentered to be yes
-    finally
-        F._fft_busy_exit()
+        F._fft_busy_enter("probe", "forged-token")
+    catch error of Runtime failure
+        set forged_enter to yes
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "internal invocation token") to be yes
     end
+    expect forged_enter to be yes
+    set forged_exit to no
+    try
+        F._fft_busy_exit("forged-token")
+    catch error of Runtime failure
+        set forged_exit to yes
+        expect contains(failure.message, "math_fft:") to be yes
+        expect contains(failure.message, "internal invocation token") to be yes
+    end
+    expect forged_exit to be yes
+    set forged_budget_begin to no
+    try
+        F._fft_clone_budget_begin("forged-token")
+    catch error of Runtime failure
+        set forged_budget_begin to yes
+        expect contains(failure.message, "internal invocation token") to be yes
+    end
+    expect forged_budget_begin to be yes
+    set forged_budget_end to no
+    try
+        F._fft_clone_budget_end("forged-token")
+    catch error of Runtime failure
+        set forged_budget_end to yes
+        expect contains(failure.message, "internal invocation token") to be yes
+    end
+    expect forged_budget_end to be yes
     expect F.fft([1])[0].real to be 1
+    expect F.fft_shift([1, 2]) to be [2, 1]
     expect F.magnitude_spectrum([3, 4]) to be [7, 1]
 end

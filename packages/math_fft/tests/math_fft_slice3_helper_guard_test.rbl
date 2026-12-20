@@ -162,15 +162,18 @@ test "slice3 guard: overflow inputs fail with package errors instead of non-fini
             expect contains(failure.message, "non-finite") to be yes
         end
         expect fft_caught to be yes
-        set ifft_caught to no
-        try
-            F.ifft(signal)
-        catch error of Runtime failure
-            set ifft_caught to yes
-            expect contains(failure.message, "math_fft:") to be yes
-            expect contains(failure.message, "non-finite") to be yes
+        // Constant near-max spectra have representable finite inverses once
+        // inputs are pre-scaled by 1/N before transforming.
+        set restored to F.ifft(signal)
+        expect length(restored) to be length(signal)
+        expect restored[0].real > 1e307 to be yes
+        expect math.abs(restored[0].imag) < 1e292 to be yes
+        set check_index to 1
+        while check_index < length(restored)
+            expect math.abs(restored[check_index].real) < 1e292 to be yes
+            expect math.abs(restored[check_index].imag) < 1e292 to be yes
+            set check_index to check_index + 1
         end
-        expect ifft_caught to be yes
         set mag_caught to no
         try
             F.magnitude_spectrum(signal)
