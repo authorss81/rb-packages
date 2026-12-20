@@ -375,3 +375,19 @@ over 19 test files. No `[BLOCKED_BY_CORE]` items.
   `modules/crypto_aes_gcm.rbl`, and `modules/crypto_aes_gcm.rb` remain
   byte-identical (the `modules/*.rbl` artifact remains the canonical symlink).
 - `ops-core/verify.sh crypto_aes_gcm` exits 0 over 22 test files.
+
+## Resume completion pass (pkg-crypto-169)
+
+- Preserved the interrupted attempt's `tests/crypto_aes_gcm_slice3_edge_gap_test.rbl`
+  (20 tests, one or more new edge/failure cases per exported function).
+- Finished the associated tracker hardening: `_ag_tracker_entry_valid` now
+  validates every historical tracker key/nonce element with the strict byte
+  check rather than accepting arbitrary lists, and tracker entry copies are
+  canonicalized and validated before duplicate comparison or retention.
+- Added `tests/crypto_aes_gcm_slice3_resume_canonical_test.rbl` proving
+  whole-float tracker entries canonicalize to ordinary integer bytes and still
+  collide with the equivalent integer key/nonce pair under reuse detection.
+- Source remains byte-identical across `src/crypto_aes_gcm.rbl`,
+  `src/crypto_aes_gcm.rb`, `modules/crypto_aes_gcm.rb`, and the canonical
+  `modules/crypto_aes_gcm.rbl` symlink.
+- `ops-core/verify.sh crypto_aes_gcm` exits 0 over all 24 test files.
