@@ -51,6 +51,25 @@
 // failures. Multibyte text that passes the character pre-check but expands past
 // the byte limit fails closed with `length_limit`.
 //
+// Nonce tracking: occurrence records store domain-separated SHA-256 key
+// fingerprints and RFC 2104 HMAC-SHA256 entry authenticators, never raw key
+// material. The hard 1024-entry capacity is pre-checked before any scan or
+// derivation, and duplicate detection uses bounded O(1) map lookups. The
+// tracker is caller-threaded immutable state; rollback of an older tracker
+// snapshot cannot be detected without a trusted atomic external store, so
+// production deployments must not rely on caller-held trackers alone.
+//
+// Production backend path: chacha20_poly1305_hardened_backend_available()
+// reports no because pure Redblue cannot guarantee constant-time execution or
+// memory wiping. chacha20_poly1305_production_* entry points route through the
+// always-failing hardened-backend gate before touching any inputs, and callers
+// requiring production secrets must deploy an external platform-hardened
+// constant-time backend/binding with documented zeroization.
+//
+// Hot-path validation: key, nonce, counter, framing, and work budgets are
+// validated once per public operation; prepared internal helpers consume the
+// already-normalized byte lists without redundant interpreter validation.
+//
 // Zeroization: Redblue lists are immutable values managed by the runtime, so
 // this package cannot erase key material from memory and makes NO overwrite or
 // secure-erasure claim. `_cp_wipe` returns a fresh zero-filled list without
@@ -365,7 +384,64 @@ module crypto_chacha20_poly1305
         give back cp_ubl_len + cp_ubl_n2 + 2 * cp_ubl_n3 + 3 * cp_ubl_n4
     end
 
+    // Validate caller-supplied measurement parameters before any length
+    // comparison, concatenation, or conversion. Exported measurement helpers
+    // must never trust hostile max_bytes/work_cap/label/message arguments:
+    // negative or non-whole caps cannot disable the work gate, and non-text
+    // labels/messages cannot trigger raw host concatenation failures.
+    to _cp_measure_base_params_valid(label, kind, max_bytes, length_message)
+        if not is_text(label) then
+            give back no
+        end
+        if length(label) > 256 then
+            give back no
+        end
+        if not is_text(kind) then
+            give back no
+        end
+        if length(kind) is 0 or length(kind) > 64 then
+            give back no
+        end
+        if not is_text(length_message) then
+            give back no
+        end
+        if length(length_message) > 512 then
+            give back no
+        end
+        if not _cp_is_whole(max_bytes) then
+            give back no
+        end
+        if max_bytes < 0 or max_bytes > CP_MAX_POLY1305 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _cp_measure_work_params_valid(label, kind, max_bytes, length_message, work_cap, work_message)
+        if _cp_measure_base_params_valid(label, kind, max_bytes, length_message) is not yes then
+            give back no
+        end
+        if not _cp_is_whole(work_cap) then
+            give back no
+        end
+        // Reject negative work_cap (including the historical -1 sentinel) so
+        // direct helper callers cannot silently disable the work budget.
+        if work_cap < 0 or work_cap > CP_MAX_POLY1305 then
+            give back no
+        end
+        if not is_text(work_message) then
+            give back no
+        end
+        if length(work_message) > 512 then
+            give back no
+        end
+        give back yes
+    end
+
     to _cp_check_text_bytes(value, label, kind, max_bytes, length_message, work_cap, work_message)
+        if _cp_measure_work_params_valid(label, kind, max_bytes, length_message, work_cap, work_message) is not yes then
+            give back _cp_error("invalid_data", "measurement parameters are malformed")
+        end
         set cp_ctb_bytes to _cp_utf8_byte_length(value)
         if _cp_is_error(cp_ctb_bytes) then
             give back cp_ctb_bytes
@@ -373,7 +449,7 @@ module crypto_chacha20_poly1305
         if cp_ctb_bytes > max_bytes then
             give back _cp_error("length_limit", length_message)
         end
-        if work_cap >= 0 and cp_ctb_bytes > work_cap then
+        if cp_ctb_bytes > work_cap then
             give back {ok: yes, bytes: work_cap + 1, over_work: yes, error_code: "", error: ""}
         end
         give back {ok: yes, bytes: cp_ctb_bytes, over_work: no, error_code: "", error: ""}
@@ -384,6 +460,11 @@ module crypto_chacha20_poly1305
     // input first and enforce the combined padded block budget before any
     // full-size UTF-8 conversion occurs.
     to _cp_measure_input(value, label, kind, max_bytes, length_message, work_cap, work_message)
+        // Validation-first: reject malformed control parameters before touching
+        // the caller value or evaluating any comparison.
+        if _cp_measure_work_params_valid(label, kind, max_bytes, length_message, work_cap, work_message) is not yes then
+            give back _cp_error("invalid_data", "measurement parameters are malformed")
+        end
         if is_text(value) then
             if length(value) > max_bytes then
                 give back _cp_error("length_limit", length_message)
@@ -401,7 +482,7 @@ module crypto_chacha20_poly1305
             // Byte lists are measured exactly, so the same work cap applied to
             // text must apply here. Without this a list could report
             // over_work: no and let a caller skip the AEAD work gate.
-            if work_cap >= 0 and length(value) > work_cap then
+            if length(value) > work_cap then
                 give back {ok: yes, bytes: work_cap + 1, over_work: yes, error_code: "", error: ""}
             end
             give back {ok: yes, bytes: length(value), over_work: no, error_code: "", error: ""}
@@ -445,6 +526,9 @@ module crypto_chacha20_poly1305
     // converted byte length. `work_cap` is the raw-byte cap for this field
     // (sealed data includes the 16-byte tag in its cap).
     to _cp_convert_measured(value, label, kind, max_bytes, length_message)
+        if _cp_measure_base_params_valid(label, kind, max_bytes, length_message) is not yes then
+            give back _cp_error("invalid_data", "measurement parameters are malformed")
+        end
         set cp_cm_bytes to _cp_to_bytes(value, label, kind)
         if _cp_is_error(cp_cm_bytes) then
             give back cp_cm_bytes
@@ -456,13 +540,18 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_convert_measured_work(value, label, kind, max_bytes, length_message, work_cap, work_message)
+        // Validation-first: reject malformed control parameters before any
+        // measurement, comparison, concatenation, or conversion.
+        if _cp_measure_work_params_valid(label, kind, max_bytes, length_message, work_cap, work_message) is not yes then
+            give back _cp_error("invalid_data", "measurement parameters are malformed")
+        end
         // Enforce framing and work caps on the measured input BEFORE any
         // full-size text-to-byte conversion or byte-list walk.
         set cp_cmw_measure to _cp_measure_input(value, label, kind, max_bytes, length_message, work_cap, work_message)
         if _cp_is_error(cp_cmw_measure) then
             give back cp_cmw_measure
         end
-        if cp_cmw_measure.over_work is yes or (work_cap >= 0 and cp_cmw_measure.bytes > work_cap) then
+        if cp_cmw_measure.over_work is yes or cp_cmw_measure.bytes > work_cap then
             give back _cp_error("work_limit", work_message)
         end
         set cp_cmw_bytes to _cp_to_bytes(value, label, kind)
@@ -472,7 +561,7 @@ module crypto_chacha20_poly1305
         if length(cp_cmw_bytes) > max_bytes then
             give back _cp_error("length_limit", length_message)
         end
-        if work_cap >= 0 and length(cp_cmw_bytes) > work_cap then
+        if length(cp_cmw_bytes) > work_cap then
             give back _cp_error("work_limit", work_message)
         end
         give back cp_cmw_bytes
@@ -507,28 +596,37 @@ module crypto_chacha20_poly1305
         if not is_list(key) or length(key) is not CP_KEY_BYTES then
             give back _cp_error("invalid_key", "key must be exactly 32 bytes")
         end
+        set cp_ik_out to []
         set cp_ik_i to 0
         while cp_ik_i < CP_KEY_BYTES
-            if not _cp_is_byte(key[cp_ik_i]) then
+            set cp_ik_byte to key[cp_ik_i]
+            if not _cp_is_byte(cp_ik_byte) then
                 give back _cp_error("invalid_key", "key bytes must be whole numbers between 0 and 255")
             end
+            // Return an independent copy with -0 normalized so exported
+            // internal helpers never alias caller-owned lists or leak -0.
+            set cp_ik_out to push(cp_ik_out, cp_ik_byte + 0)
             set cp_ik_i to cp_ik_i + 1
         end
-        give back key
+        give back cp_ik_out
     end
 
     to _cp_internal_nonce(nonce)
         if not is_list(nonce) or length(nonce) is not CP_NONCE_BYTES then
             give back _cp_error("invalid_nonce", "nonce must be exactly 12 bytes")
         end
+        set cp_in_out to []
         set cp_in_i to 0
         while cp_in_i < CP_NONCE_BYTES
-            if not _cp_is_byte(nonce[cp_in_i]) then
+            set cp_in_byte to nonce[cp_in_i]
+            if not _cp_is_byte(cp_in_byte) then
                 give back _cp_error("invalid_nonce", "nonce bytes must be whole numbers between 0 and 255")
             end
+            // Independent normalized copy; see _cp_internal_key.
+            set cp_in_out to push(cp_in_out, cp_in_byte + 0)
             set cp_in_i to cp_in_i + 1
         end
-        give back nonce
+        give back cp_in_out
     end
 
     to _cp_nonce(value)
@@ -992,6 +1090,33 @@ module crypto_chacha20_poly1305
         give back cp_cb_out
     end
 
+    // Hot-path XOR over already-validated, normalized byte lists. Callers
+    // validate key, nonce, counter, framing, and work exactly once before
+    // entering this helper; this avoids duplicate interpreter validation work
+    // inside encrypt/decrypt without changing public error precedence.
+    to _cp_counter_xor_prepared(key_bytes, start_counter, nonce_bytes, data_bytes)
+        set cp_cxp_blocks to math.floor((length(data_bytes) + CP_BLOCK_BYTES - 1) / CP_BLOCK_BYTES)
+        if cp_cxp_blocks > 0 then
+            if start_counter + cp_cxp_blocks - 1 > CP_U32_MAX then
+                give back _cp_error("counter_overflow", "message length exceeds the remaining ChaCha20 counter space")
+            end
+        end
+        set cp_cxp_out to []
+        set cp_cxp_offset to 0
+        set cp_cxp_counter to start_counter
+        while cp_cxp_offset < length(data_bytes)
+            set cp_cxp_stream to _cp_block_bytes(key_bytes, cp_cxp_counter, nonce_bytes)
+            set cp_cxp_j to 0
+            while cp_cxp_j < CP_BLOCK_BYTES and cp_cxp_offset + cp_cxp_j < length(data_bytes)
+                set cp_cxp_out to push(cp_cxp_out, _cp_xor8(data_bytes[cp_cxp_offset + cp_cxp_j], cp_cxp_stream[cp_cxp_j]))
+                set cp_cxp_j to cp_cxp_j + 1
+            end
+            set cp_cxp_offset to cp_cxp_offset + CP_BLOCK_BYTES
+            set cp_cxp_counter to cp_cxp_counter + 1
+        end
+        give back cp_cxp_out
+    end
+
     to _cp_counter_xor(key, start_counter, nonce, data)
         set cp_cx_key to _cp_internal_key(key)
         if _cp_is_error(cp_cx_key) then
@@ -1018,26 +1143,7 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_cx_data) then
             give back cp_cx_data
         end
-        set cp_cx_blocks to math.floor((length(cp_cx_data) + CP_BLOCK_BYTES - 1) / CP_BLOCK_BYTES)
-        if cp_cx_blocks > 0 then
-            if cp_cx_start + cp_cx_blocks - 1 > CP_U32_MAX then
-                give back _cp_error("counter_overflow", "message length exceeds the remaining ChaCha20 counter space")
-            end
-        end
-        set cp_cx_out to []
-        set cp_cx_offset to 0
-        set cp_cx_counter to cp_cx_start
-        while cp_cx_offset < length(cp_cx_data)
-            set cp_cx_stream to _cp_block_bytes(cp_cx_key, cp_cx_counter, cp_cx_nonce)
-            set cp_cx_j to 0
-            while cp_cx_j < CP_BLOCK_BYTES and cp_cx_offset + cp_cx_j < length(cp_cx_data)
-                set cp_cx_out to push(cp_cx_out, _cp_xor8(cp_cx_data[cp_cx_offset + cp_cx_j], cp_cx_stream[cp_cx_j]))
-                set cp_cx_j to cp_cx_j + 1
-            end
-            set cp_cx_offset to cp_cx_offset + CP_BLOCK_BYTES
-            set cp_cx_counter to cp_cx_counter + 1
-        end
-        give back cp_cx_out
+        give back _cp_counter_xor_prepared(cp_cx_key, cp_cx_start, cp_cx_nonce, cp_cx_data)
     end
 
     to _cp_chacha20_xor_core(key, counter, nonce, data)
@@ -1705,6 +1811,10 @@ module crypto_chacha20_poly1305
         give back cp_ce_difference is 0
     end
 
+    to _cp_one_time_key_prepared(key_bytes, nonce_bytes)
+        give back _cp_slice(_cp_block_bytes(key_bytes, 0, nonce_bytes), 0, 32)
+    end
+
     to _cp_one_time_key(key, nonce)
         set cp_otk_key to _cp_internal_key(key)
         if _cp_is_error(cp_otk_key) then
@@ -1714,7 +1824,23 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_otk_nonce) then
             give back cp_otk_nonce
         end
-        give back _cp_slice(_cp_block_bytes(cp_otk_key, 0, cp_otk_nonce), 0, 32)
+        give back _cp_one_time_key_prepared(cp_otk_key, cp_otk_nonce)
+    end
+
+    // Hot-path AEAD MAC over already-validated, normalized byte lists and a
+    // prevalidated key/nonce pair. Avoids recomputing key and nonce validation
+    // inside encrypt_core/decrypt_prepared.
+    to _cp_tag_prepared(key_bytes, nonce_bytes, aad_bytes, ciphertext_bytes)
+        set cp_tp_one_time to _cp_one_time_key_prepared(key_bytes, nonce_bytes)
+        set cp_tp_tag to _cp_poly1305_aead_mac(cp_tp_one_time, aad_bytes, ciphertext_bytes)
+        set cp_tp_one_time to _cp_wipe(cp_tp_one_time)
+        if _cp_is_error(cp_tp_tag) then
+            give back cp_tp_tag
+        end
+        if length(cp_tp_tag) is not CP_TAG_BYTES then
+            give back _cp_error("invalid_input", "Poly1305 tag generation failed")
+        end
+        give back cp_tp_tag
     end
 
     to _cp_tag(key, nonce, aad, ciphertext)
@@ -1740,19 +1866,15 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_t_work_again) then
             give back cp_t_work_again
         end
-        set cp_t_one_time to _cp_one_time_key(key, nonce)
-        if _cp_is_error(cp_t_one_time) then
-            give back cp_t_one_time
+        set cp_t_key to _cp_internal_key(key)
+        if _cp_is_error(cp_t_key) then
+            give back cp_t_key
         end
-        set cp_t_tag to _cp_poly1305_aead_mac(cp_t_one_time, cp_t_aad, cp_t_ciphertext)
-        set cp_t_one_time to _cp_wipe(cp_t_one_time)
-        if _cp_is_error(cp_t_tag) then
-            give back cp_t_tag
+        set cp_t_nonce to _cp_internal_nonce(nonce)
+        if _cp_is_error(cp_t_nonce) then
+            give back cp_t_nonce
         end
-        if length(cp_t_tag) is not CP_TAG_BYTES then
-            give back _cp_error("invalid_input", "Poly1305 tag generation failed")
-        end
-        give back cp_t_tag
+        give back _cp_tag_prepared(cp_t_key, cp_t_nonce, cp_t_aad, cp_t_ciphertext)
     end
 
     to _cp_encrypt_core(key, nonce, plaintext, aad)
@@ -1791,11 +1913,11 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_ec_recheck) then
             give back cp_ec_recheck
         end
-        set cp_ec_ciphertext to _cp_counter_xor(cp_ec_key, 1, cp_ec_nonce, cp_ec_plaintext)
+        set cp_ec_ciphertext to _cp_counter_xor_prepared(cp_ec_key, 1, cp_ec_nonce, cp_ec_plaintext)
         if _cp_is_error(cp_ec_ciphertext) then
             give back cp_ec_ciphertext
         end
-        set cp_ec_tag to _cp_tag(cp_ec_key, cp_ec_nonce, cp_ec_aad, cp_ec_ciphertext)
+        set cp_ec_tag to _cp_tag_prepared(cp_ec_key, cp_ec_nonce, cp_ec_aad, cp_ec_ciphertext)
         if _cp_is_error(cp_ec_tag) then
             give back cp_ec_tag
         end
@@ -1819,14 +1941,14 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_dp_recheck) then
             give back cp_dp_recheck
         end
-        set cp_dp_expected to _cp_tag(key_bytes, nonce_bytes, aad_bytes, ciphertext_bytes)
+        set cp_dp_expected to _cp_tag_prepared(key_bytes, nonce_bytes, aad_bytes, ciphertext_bytes)
         if _cp_is_error(cp_dp_expected) then
             give back cp_dp_expected
         end
         if not _cp_constant_equal(cp_dp_expected, tag_bytes) then
             give back _cp_error("authentication_failed", "message authentication failed")
         end
-        set cp_dp_plaintext to _cp_counter_xor(key_bytes, 1, nonce_bytes, ciphertext_bytes)
+        set cp_dp_plaintext to _cp_counter_xor_prepared(key_bytes, 1, nonce_bytes, ciphertext_bytes)
         if _cp_is_error(cp_dp_plaintext) then
             give back cp_dp_plaintext
         end
@@ -2185,7 +2307,9 @@ module crypto_chacha20_poly1305
     // ---------------------------------------------------------------------
     constant _CP_MAX_TRACKER_ENTRIES to 1024
     constant _CP_TRACKER_KIND to "chacha20_poly1305_nonce_tracker"
-    constant _CP_TRACKER_VERSION to 1
+    // Version 2 stores domain-separated, non-reversible key fingerprints and
+    // keyed entry authenticators instead of raw caller key material.
+    constant _CP_TRACKER_VERSION to 2
 
     to _cp_is_uuid_v4_text(value)
         if not is_text(value) then
@@ -2226,39 +2350,118 @@ module crypto_chacha20_poly1305
         give back text.slice(cp_uh_text, 0, 8) + text.slice(cp_uh_text, 9, 4) + text.slice(cp_uh_text, 14, 4) + text.slice(cp_uh_text, 19, 4) + text.slice(cp_uh_text, 24, 12)
     end
 
+    to _cp_uuid_sample_check(uuids)
+        // Validation-first check for the deterministic fault-injection seam.
+        // Reject non-list, wrong-size, non-text, malformed/non-v4, and
+        // repeated UUID samples BEFORE any concatenation or hashing. Returns
+        // `yes` or a typed random_source_failed error record.
+        if not is_list(uuids) then
+            give back _cp_error("random_source_failed", "operating system random source returned a non-list UUID sample")
+        end
+        if length(uuids) is not 3 then
+            if length(uuids) < 3 then
+                give back _cp_error("random_source_failed", "operating system random source returned too few UUIDs")
+            end
+            give back _cp_error("random_source_failed", "operating system random source returned too many UUIDs")
+        end
+        set cp_usc_seen to []
+        set cp_usc_i to 0
+        while cp_usc_i < 3
+            set cp_usc_uuid to uuids[cp_usc_i]
+            if not is_text(cp_usc_uuid) then
+                give back _cp_error("random_source_failed", "operating system random source returned a non-text UUID")
+            end
+            if not _cp_is_uuid_v4_text(cp_usc_uuid) then
+                give back _cp_error("random_source_failed", "operating system random source returned a malformed or non-v4 UUID")
+            end
+            // UUID text is case-insensitive; canonicalize before duplicate
+            // comparison so case variants cannot mask repeated weak values.
+            set cp_usc_canonical to lowercase(cp_usc_uuid)
+            set cp_usc_j to 0
+            while cp_usc_j < length(cp_usc_seen)
+                if cp_usc_seen[cp_usc_j] is cp_usc_canonical then
+                    give back _cp_error("random_source_failed", "operating system random source returned a repeated UUID")
+                end
+                set cp_usc_j to cp_usc_j + 1
+            end
+            set cp_usc_seen to push(cp_usc_seen, cp_usc_canonical)
+            set cp_usc_i to cp_usc_i + 1
+        end
+        give back yes
+    end
+
+    to _cp_nonce_from_uuids(uuids)
+        // Deterministic fault-injection seam over the OS CSPRNG path: accepts
+        // exactly three distinct canonical v4 UUID texts, hashes their raw
+        // hex entropy with SHA-256, and returns the first 12 bytes with a
+        // typed result record (never a raw runtime error). Tests inject
+        // malformed, repeated, or fixed/weak UUID samples here.
+        set cp_nfu_valid to _cp_uuid_sample_check(uuids)
+        if _cp_is_error(cp_nfu_valid) then
+            give back cp_nfu_valid
+        end
+        set cp_nfu_entropy to ""
+        set cp_nfu_i to 0
+        while cp_nfu_i < 3
+            set cp_nfu_canonical to lowercase(uuids[cp_nfu_i])
+            set cp_nfu_entropy to cp_nfu_entropy + _cp_uuid_hex_text(cp_nfu_canonical)
+            set cp_nfu_i to cp_nfu_i + 1
+        end
+        set cp_nfu_digest to hash_sha256(cp_nfu_entropy)
+        if not is_text(cp_nfu_digest) then
+            give back _cp_error("random_source_failed", "operating system random source could not be hashed")
+        end
+        if length(cp_nfu_digest) is not 64 then
+            give back _cp_error("random_source_failed", "operating system random source could not be hashed")
+        end
+        set cp_nfu_bytes to []
+        set cp_nfu_decode_failed to no
+        try
+            set cp_nfu_bytes to hex.decode(cp_nfu_digest)
+        catch problem
+            set cp_nfu_decode_failed to yes
+        end
+        if cp_nfu_decode_failed then
+            give back _cp_error("random_source_failed", "operating system random source digest could not be decoded")
+        end
+        if not is_list(cp_nfu_bytes) then
+            give back _cp_error("random_source_failed", "operating system random source produced malformed entropy bytes")
+        end
+        if length(cp_nfu_bytes) is not 32 then
+            give back _cp_error("random_source_failed", "operating system random source produced malformed entropy bytes")
+        end
+        set cp_nfu_out to []
+        set cp_nfu_i to 0
+        while cp_nfu_i < CP_NONCE_BYTES
+            set cp_nfu_b to cp_nfu_bytes[cp_nfu_i]
+            if not _cp_is_byte(cp_nfu_b) then
+                give back _cp_error("random_source_failed", "operating system random source produced a non-byte value")
+            end
+            set cp_nfu_out to push(cp_nfu_out, cp_nfu_b + 0)
+            set cp_nfu_i to cp_nfu_i + 1
+        end
+        give back {ok: yes, nonce: cp_nfu_out, error_code: "", error: ""}
+    end
+
     to _cp_nonce_from_os_random()
+        // Collect three UUID v4 values from the host OS CSPRNG, validate all
+        // of them (type, canonical v4 shape, distinctness) before deriving,
+        // and retry a bounded number of times on any malformed/weak/failing
+        // host sample. UUID generator exceptions are caught and surfaced as
+        // typed random_source_failed errors instead of raw runtime failures.
         set cp_nfr_attempt to 0
         while cp_nfr_attempt < 8
-            set cp_nfr_u1 to uuid_generate()
-            set cp_nfr_u2 to uuid_generate()
-            set cp_nfr_u3 to uuid_generate()
-            if _cp_is_uuid_v4_text(cp_nfr_u1) is yes and _cp_is_uuid_v4_text(cp_nfr_u2) is yes and _cp_is_uuid_v4_text(cp_nfr_u3) is yes then
-                set cp_nfr_h1 to lowercase(cp_nfr_u1)
-                set cp_nfr_h2 to lowercase(cp_nfr_u2)
-                set cp_nfr_h3 to lowercase(cp_nfr_u3)
-                if cp_nfr_h1 is not cp_nfr_h2 and cp_nfr_h1 is not cp_nfr_h3 and cp_nfr_h2 is not cp_nfr_h3 then
-                    set cp_nfr_material to _cp_uuid_hex_text(cp_nfr_h1) + _cp_uuid_hex_text(cp_nfr_h2) + _cp_uuid_hex_text(cp_nfr_h3)
-                    set cp_nfr_digest to hash_sha256(cp_nfr_material)
-                    if is_text(cp_nfr_digest) and length(cp_nfr_digest) is 64 then
-                        set cp_nfr_bytes to hex.decode(cp_nfr_digest)
-                        if is_list(cp_nfr_bytes) and length(cp_nfr_bytes) is 32 then
-                            set cp_nfr_out to []
-                            set cp_nfr_i to 0
-                            set cp_nfr_bad to no
-                            while cp_nfr_i < CP_NONCE_BYTES
-                                set cp_nfr_b to cp_nfr_bytes[cp_nfr_i]
-                                if not _cp_is_byte(cp_nfr_b) then
-                                    set cp_nfr_bad to yes
-                                else
-                                    set cp_nfr_out to push(cp_nfr_out, cp_nfr_b + 0)
-                                end
-                                set cp_nfr_i to cp_nfr_i + 1
-                            end
-                            if cp_nfr_bad is no then
-                                give back {ok: yes, nonce: cp_nfr_out, error_code: "", error: ""}
-                            end
-                        end
-                    end
+            set cp_nfr_sample to []
+            set cp_nfr_gen_failed to no
+            try
+                set cp_nfr_sample to [uuid_generate(), uuid_generate(), uuid_generate()]
+            catch problem
+                set cp_nfr_gen_failed to yes
+            end
+            if cp_nfr_gen_failed is no then
+                set cp_nfr_derived to _cp_nonce_from_uuids(cp_nfr_sample)
+                if _cp_is_error(cp_nfr_derived) is not yes then
+                    give back cp_nfr_derived
                 end
             end
             set cp_nfr_attempt to cp_nfr_attempt + 1
@@ -2267,9 +2470,11 @@ module crypto_chacha20_poly1305
     end
 
     to chacha20_poly1305_generate_nonce()
-        // Fresh 96-bit nonce derived from operating-system CSPRNG UUIDv4
-        // values hashed with SHA-256. Callers that persist nonces across
-        // processes must still enforce uniqueness with a tracker or datastore.
+        // Fresh 96-bit nonce derived from three validated, distinct
+        // operating-system CSPRNG UUIDv4 values hashed with SHA-256. Typed
+        // random_source_failed errors are raised on weak/failing sources.
+        // Callers that persist nonces across processes must still enforce
+        // uniqueness with a tracker or datastore.
         set cp_gn_nonce to _cp_nonce_from_os_random()
         if _cp_is_error(cp_gn_nonce) then
             give back _cp_fail(cp_gn_nonce.error_code, cp_gn_nonce.error)
@@ -2281,23 +2486,168 @@ module crypto_chacha20_poly1305
         give back {kind: _CP_TRACKER_KIND, version: _CP_TRACKER_VERSION, entries: entries}
     end
 
+    to _cp_is_canonical_hex(value, count)
+        if not is_text(value) or length(value) is not count then
+            give back no
+        end
+        set cp_ich_i to 0
+        while cp_ich_i < count
+            if contains("0123456789abcdef", text.slice(value, cp_ich_i, 1)) is not yes then
+                give back no
+            end
+            set cp_ich_i to cp_ich_i + 1
+        end
+        give back yes
+    end
+
+    to _cp_hex_equal_ct(left, right)
+        if not is_text(left) or not is_text(right) then
+            give back no
+        end
+        if length(left) is not length(right) then
+            give back no
+        end
+        give back _cp_constant_equal(hex.decode(left), hex.decode(right))
+    end
+
     to _cp_tracker_entry_valid(entry)
         if not is_record(entry) then
             give back no
         end
-        if contains(keys(entry), "key") is not yes then
+        set cp_tev_keys to keys(entry)
+        if length(cp_tev_keys) is not 3 then
             give back no
         end
-        if contains(keys(entry), "nonce") is not yes then
+        if contains(cp_tev_keys, "key_id") is not yes then
             give back no
         end
-        if not is_text(entry.key) or not is_text(entry.nonce) then
+        if contains(cp_tev_keys, "nonce") is not yes then
             give back no
         end
-        if length(entry.key) is not CP_KEY_BYTES * 2 or length(entry.nonce) is not CP_NONCE_BYTES * 2 then
+        if contains(cp_tev_keys, "mac") is not yes then
+            give back no
+        end
+        if _cp_is_canonical_hex(entry.key_id, CP_KEY_BYTES * 2) is not yes then
+            give back no
+        end
+        if _cp_is_canonical_hex(entry.nonce, CP_NONCE_BYTES * 2) is not yes then
+            give back no
+        end
+        if _cp_is_canonical_hex(entry.mac, 64) is not yes then
             give back no
         end
         give back yes
+    end
+
+    to _cp_tracker_key_id(key_bytes)
+        give back hash_sha256("crypto_chacha20_poly1305:nonce_tracker:key_id:v2:" + hex.encode(key_bytes))
+    end
+
+    to _cp_hmac_sha256_hex(key_bytes, message_bytes)
+        // RFC 2104 / FIPS 198-1 HMAC-SHA256 over byte lists using the host
+        // SHA-256 primitive (which accepts byte lists directly). This replaces
+        // the earlier raw prefix hash for secret-keyed tracker authenticators.
+        if not is_list(key_bytes) or not is_list(message_bytes) then
+            give back ""
+        end
+        set cp_hh_key to key_bytes
+        if length(cp_hh_key) > 64 then
+            set cp_hh_hashed to hash_sha256(cp_hh_key)
+            if not is_text(cp_hh_hashed) or length(cp_hh_hashed) is not 64 then
+                give back ""
+            end
+            set cp_hh_key to hex.decode(cp_hh_hashed)
+            if not is_list(cp_hh_key) or length(cp_hh_key) is not 32 then
+                give back ""
+            end
+        end
+        set cp_hh_ipad to []
+        set cp_hh_opad to []
+        set cp_hh_i to 0
+        while cp_hh_i < 64
+            set cp_hh_kb to 0
+            if cp_hh_i < length(cp_hh_key) then
+                set cp_hh_kb to cp_hh_key[cp_hh_i]
+            end
+            set cp_hh_ipad to push(cp_hh_ipad, _cp_xor8(cp_hh_kb, 54))
+            set cp_hh_opad to push(cp_hh_opad, _cp_xor8(cp_hh_kb, 92))
+            set cp_hh_i to cp_hh_i + 1
+        end
+        set cp_hh_inner to cp_hh_ipad
+        set cp_hh_i to 0
+        while cp_hh_i < length(message_bytes)
+            set cp_hh_inner to push(cp_hh_inner, message_bytes[cp_hh_i])
+            set cp_hh_i to cp_hh_i + 1
+        end
+        set cp_hh_inner_hex to hash_sha256(cp_hh_inner)
+        if not is_text(cp_hh_inner_hex) or length(cp_hh_inner_hex) is not 64 then
+            give back ""
+        end
+        set cp_hh_inner_digest to hex.decode(cp_hh_inner_hex)
+        if not is_list(cp_hh_inner_digest) or length(cp_hh_inner_digest) is not 32 then
+            give back ""
+        end
+        set cp_hh_outer to cp_hh_opad
+        set cp_hh_i to 0
+        while cp_hh_i < length(cp_hh_inner_digest)
+            set cp_hh_outer to push(cp_hh_outer, cp_hh_inner_digest[cp_hh_i])
+            set cp_hh_i to cp_hh_i + 1
+        end
+        set cp_hh_outer_hex to hash_sha256(cp_hh_outer)
+        if not is_text(cp_hh_outer_hex) or length(cp_hh_outer_hex) is not 64 then
+            give back ""
+        end
+        give back cp_hh_outer_hex
+    end
+
+    to _cp_tracker_entry_mac(key_bytes, nonce_id)
+        // True HMAC-SHA256 keyed by the caller key over a domain-separated
+        // canonical nonce identifier. Raw key bytes are never serialized.
+        set cp_tem_message to bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v2:" + nonce_id)
+        if not is_list(cp_tem_message) then
+            give back ""
+        end
+        give back _cp_hmac_sha256_hex(key_bytes, cp_tem_message)
+    end
+
+    to _cp_tracker_entry_record(key_bytes, nonce_bytes)
+        // Internal strictly-validated fixture helper: build one authenticated
+        // tracker entry from a 32-byte key and 12-byte nonce. Fails closed
+        // with typed errors for malformed inputs; exported only to let tests
+        // construct full-capacity trackers without 1024 encrypt calls.
+        if not is_list(key_bytes) then
+            give back _cp_error("invalid_key", "tracker entry key must be a 32-byte list")
+        end
+        if length(key_bytes) is not CP_KEY_BYTES then
+            give back _cp_error("invalid_key", "tracker entry key must be a 32-byte list")
+        end
+        if not is_list(nonce_bytes) then
+            give back _cp_error("invalid_nonce", "tracker entry nonce must be a 12-byte list")
+        end
+        if length(nonce_bytes) is not CP_NONCE_BYTES then
+            give back _cp_error("invalid_nonce", "tracker entry nonce must be a 12-byte list")
+        end
+        set cp_ter_i to 0
+        while cp_ter_i < CP_KEY_BYTES
+            if not _cp_is_byte(key_bytes[cp_ter_i]) then
+                give back _cp_error("invalid_key", "tracker entry key must contain only bytes")
+            end
+            set cp_ter_i to cp_ter_i + 1
+        end
+        set cp_ter_i to 0
+        while cp_ter_i < CP_NONCE_BYTES
+            if not _cp_is_byte(nonce_bytes[cp_ter_i]) then
+                give back _cp_error("invalid_nonce", "tracker entry nonce must contain only bytes")
+            end
+            set cp_ter_i to cp_ter_i + 1
+        end
+        set cp_ter_key_id to _cp_tracker_key_id(key_bytes)
+        set cp_ter_nonce_id to hex.encode(nonce_bytes)
+        set cp_ter_mac to _cp_tracker_entry_mac(key_bytes, cp_ter_nonce_id)
+        if _cp_is_canonical_hex(cp_ter_key_id, CP_KEY_BYTES * 2) is not yes or _cp_is_canonical_hex(cp_ter_nonce_id, CP_NONCE_BYTES * 2) is not yes or _cp_is_canonical_hex(cp_ter_mac, 64) is not yes then
+            give back _cp_error("internal_error", "tracker entry authentication generation failed")
+        end
+        give back {key_id: cp_ter_key_id, nonce: cp_ter_nonce_id, mac: cp_ter_mac}
     end
 
     to chacha20_poly1305_nonce_tracker()
@@ -2312,7 +2662,11 @@ module crypto_chacha20_poly1305
         if not is_record(tracker) then
             give back _cp_error("invalid_tracker", "nonce tracker must be a record created by chacha20_poly1305_nonce_tracker()")
         end
-        if contains(keys(tracker), "kind") is not yes or contains(keys(tracker), "version") is not yes or contains(keys(tracker), "entries") is not yes then
+        set cp_ntr_header_keys to keys(tracker)
+        if length(cp_ntr_header_keys) is not 3 then
+            give back _cp_error("invalid_tracker", "nonce tracker is malformed")
+        end
+        if contains(cp_ntr_header_keys, "kind") is not yes or contains(cp_ntr_header_keys, "version") is not yes or contains(cp_ntr_header_keys, "entries") is not yes then
             give back _cp_error("invalid_tracker", "nonce tracker is malformed")
         end
         if tracker.kind is not _CP_TRACKER_KIND or tracker.version is not _CP_TRACKER_VERSION then
@@ -2321,25 +2675,56 @@ module crypto_chacha20_poly1305
         if not is_list(tracker.entries) then
             give back _cp_error("invalid_tracker", "nonce tracker entries must be a list")
         end
-        if length(tracker.entries) >= _CP_MAX_TRACKER_ENTRIES then
-            give back _cp_error("tracker_limit", "nonce tracker reached its maximum of " + to_text(_CP_MAX_TRACKER_ENTRIES) + " entries; rotate keys and start a new tracker")
+        // Hard capacity pre-check BEFORE any key derivation, entry scan, or
+        // authenticator work so an oversized hostile/deserialized tracker
+        // fails in O(1) instead of cycling the interpreter over unbounded
+        // entries or performing quadratic duplicate searches.
+        if length(tracker.entries) > _CP_MAX_TRACKER_ENTRIES then
+            give back _cp_error("invalid_tracker", "nonce tracker exceeds its maximum of " + to_text(_CP_MAX_TRACKER_ENTRIES) + " entries")
         end
-        set cp_ntr_key_id to hex.encode(key_bytes)
+        set cp_ntr_key_id to _cp_tracker_key_id(key_bytes)
+        if _cp_is_canonical_hex(cp_ntr_key_id, CP_KEY_BYTES * 2) is not yes then
+            give back _cp_error("internal_error", "nonce tracker key fingerprint generation failed")
+        end
         set cp_ntr_nonce_id to hex.encode(nonce_bytes)
+        set cp_ntr_mac to _cp_tracker_entry_mac(key_bytes, cp_ntr_nonce_id)
+        if _cp_is_canonical_hex(cp_ntr_nonce_id, CP_NONCE_BYTES * 2) is not yes or _cp_is_canonical_hex(cp_ntr_mac, 64) is not yes then
+            give back _cp_error("internal_error", "nonce tracker entry authentication generation failed")
+        end
         set cp_ntr_kept to []
+        // Bounded O(1)-lookup duplicate detection. With the hard 1024-entry
+        // capacity pre-check this map contains at most 1024 fixed-shape keys.
+        set cp_ntr_seen to collections.defaultdict(no)
         set cp_ntr_i to 0
         while cp_ntr_i < length(tracker.entries)
             set cp_ntr_entry to tracker.entries[cp_ntr_i]
             if _cp_tracker_entry_valid(cp_ntr_entry) is not yes then
-                give back _cp_error("invalid_tracker", "nonce tracker contains a malformed entry")
+                give back _cp_error("invalid_tracker", "nonce tracker contains a malformed or non-canonical entry")
             end
-            if cp_ntr_entry.key is cp_ntr_key_id and cp_ntr_entry.nonce is cp_ntr_nonce_id then
-                give back _cp_error("nonce_reuse", "nonce reuse rejected: this nonce was already used with this key; generate a fresh unpredictable nonce for every encryption")
+            set cp_ntr_pair to cp_ntr_entry.key_id + ":" + cp_ntr_entry.nonce
+            if collections.get(cp_ntr_seen, cp_ntr_pair).value is yes then
+                give back _cp_error("invalid_tracker", "nonce tracker contains duplicate entries")
             end
-            set cp_ntr_kept to push(cp_ntr_kept, {key: cp_ntr_entry.key, nonce: cp_ntr_entry.nonce})
+            set cp_ntr_seen to collections.put(cp_ntr_seen, cp_ntr_pair, yes)
+            if _cp_hex_equal_ct(cp_ntr_entry.key_id, cp_ntr_key_id) is yes then
+                set cp_ntr_expected_mac to _cp_tracker_entry_mac(key_bytes, cp_ntr_entry.nonce)
+                if _cp_hex_equal_ct(cp_ntr_entry.mac, cp_ntr_expected_mac) is not yes then
+                    give back _cp_error("invalid_tracker", "nonce tracker entry authentication failed for the supplied key")
+                end
+                if _cp_hex_equal_ct(cp_ntr_entry.nonce, cp_ntr_nonce_id) is yes then
+                    give back _cp_error("nonce_reuse", "nonce reuse rejected: this nonce was already used with this key; generate a fresh unpredictable nonce for every encryption")
+                end
+            end
+            set cp_ntr_kept to push(cp_ntr_kept, {key_id: cp_ntr_entry.key_id, nonce: cp_ntr_entry.nonce, mac: cp_ntr_entry.mac})
             set cp_ntr_i to cp_ntr_i + 1
         end
-        set cp_ntr_kept to push(cp_ntr_kept, {key: cp_ntr_key_id, nonce: cp_ntr_nonce_id})
+        // Capacity is checked AFTER scanning/authenticating existing entries so
+        // a replay at the 1024-entry boundary still reports nonce_reuse
+        // instead of being masked by tracker_limit.
+        if length(tracker.entries) >= _CP_MAX_TRACKER_ENTRIES then
+            give back _cp_error("tracker_limit", "nonce tracker reached its maximum of " + to_text(_CP_MAX_TRACKER_ENTRIES) + " entries; rotate keys and start a new tracker")
+        end
+        set cp_ntr_kept to push(cp_ntr_kept, {key_id: cp_ntr_key_id, nonce: cp_ntr_nonce_id, mac: cp_ntr_mac})
         give back {ok: yes, tracker: _cp_tracker_header(cp_ntr_kept), error_code: "", error: ""}
     end
 
@@ -2362,60 +2747,153 @@ module crypto_chacha20_poly1305
         give back {nonce: cp_su_result.nonce, sealed: chain(cp_su_result.ciphertext, cp_su_result.tag)}
     end
 
+    to _cp_tracked_encrypt_error(error)
+        give back {ok: no, ciphertext: [], tag: [], tracker: [], error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked encryption failed")}
+    end
+
+    to _cp_tracked_seal_error(error)
+        give back {ok: no, sealed: [], tracker: [], error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked seal failed")}
+    end
+
     to chacha20_poly1305_tracked_encrypt(tracker, key, nonce, plaintext, aad)
         set cp_te_key to _cp_key(key)
         if _cp_is_error(cp_te_key) then
-            give back cp_te_key
+            give back _cp_tracked_encrypt_error(cp_te_key)
         end
         set cp_te_nonce to _cp_nonce(nonce)
         if _cp_is_error(cp_te_nonce) then
-            give back cp_te_nonce
+            give back _cp_tracked_encrypt_error(cp_te_nonce)
         end
         set cp_te_registered to _cp_nonce_tracker_register(tracker, cp_te_key, cp_te_nonce)
         if _cp_is_error(cp_te_registered) then
-            give back cp_te_registered
+            give back _cp_tracked_encrypt_error(cp_te_registered)
         end
         set cp_te_result to _cp_encrypt_core(cp_te_key, cp_te_nonce, plaintext, aad)
         if _cp_is_error(cp_te_result) then
-            give back cp_te_result
+            give back _cp_tracked_encrypt_error(cp_te_result)
         end
-        give back {ok: yes, ciphertext: cp_te_result.ciphertext, tag: cp_te_result.tag, tracker: cp_te_registered.tracker, error_code: "", error: ""}
+        give back {ok: yes, ciphertext: _cp_copy_list(cp_te_result.ciphertext), tag: _cp_copy_list(cp_te_result.tag), tracker: cp_te_registered.tracker, error_code: "", error: ""}
     end
 
     to chacha20_poly1305_tracked_seal(tracker, key, nonce, plaintext, aad)
         set cp_ts_result to chacha20_poly1305_tracked_encrypt(tracker, key, nonce, plaintext, aad)
         if _cp_is_error(cp_ts_result) then
-            give back cp_ts_result
+            give back _cp_tracked_seal_error(cp_ts_result)
         end
         give back {ok: yes, sealed: chain(cp_ts_result.ciphertext, cp_ts_result.tag), tracker: cp_ts_result.tracker, error_code: "", error: ""}
     end
 
     to chacha20_poly1305_tracked_seal_result(tracker, key, nonce, plaintext, aad)
-        set cp_tsr_result to chacha20_poly1305_tracked_seal(tracker, key, nonce, plaintext, aad)
-        give back cp_tsr_result
+        try
+            set cp_tsr_result to chacha20_poly1305_tracked_seal(tracker, key, nonce, plaintext, aad)
+            if _cp_is_error(cp_tsr_result) then
+                give back _cp_tracked_seal_error(cp_tsr_result)
+            end
+            give back {ok: yes, sealed: _cp_copy_list(cp_tsr_result.sealed), tracker: cp_tsr_result.tracker, error_code: "", error: ""}
+        catch cp_tsr_problem
+            give back {ok: no, sealed: [], tracker: [], error_code: "internal_error", error: "tracked seal failed with an internal error"}
+        end
+        give back {ok: no, sealed: [], tracker: [], error_code: "internal_error", error: "tracked seal failed with an internal error"}
     end
 
     to chacha20_poly1305_tracked_encrypt_result(tracker, key, nonce, plaintext, aad)
-        set cp_ter_result to chacha20_poly1305_tracked_encrypt(tracker, key, nonce, plaintext, aad)
-        give back cp_ter_result
+        try
+            set cp_ter_result to chacha20_poly1305_tracked_encrypt(tracker, key, nonce, plaintext, aad)
+            if _cp_is_error(cp_ter_result) then
+                give back _cp_tracked_encrypt_error(cp_ter_result)
+            end
+            give back {ok: yes, ciphertext: _cp_copy_list(cp_ter_result.ciphertext), tag: _cp_copy_list(cp_ter_result.tag), tracker: cp_ter_result.tracker, error_code: "", error: ""}
+        catch cp_ter_problem
+            give back {ok: no, ciphertext: [], tag: [], tracker: [], error_code: "internal_error", error: "tracked encryption failed with an internal error"}
+        end
+        give back {ok: no, ciphertext: [], tag: [], tracker: [], error_code: "internal_error", error: "tracked encryption failed with an internal error"}
     end
 
     to chacha20_poly1305_tracked_seal_unique(tracker, key, plaintext, aad)
-        set cp_tsu_nonce to _cp_nonce_from_os_random()
-        if _cp_is_error(cp_tsu_nonce) then
-            give back cp_tsu_nonce
+        try
+            set cp_tsu_nonce to _cp_nonce_from_os_random()
+            if _cp_is_error(cp_tsu_nonce) then
+                give back {ok: no, nonce: [], sealed: [], tracker: [], error_code: _cp_result_code(cp_tsu_nonce, "random_source_failed"), error: _cp_result_detail(cp_tsu_nonce, "nonce generation failed")}
+            end
+            set cp_tsu_result to chacha20_poly1305_tracked_seal(tracker, key, cp_tsu_nonce.nonce, plaintext, aad)
+            if _cp_is_error(cp_tsu_result) then
+                give back {ok: no, nonce: [], sealed: [], tracker: [], error_code: _cp_result_code(cp_tsu_result, "invalid_input"), error: _cp_result_detail(cp_tsu_result, "tracked seal failed")}
+            end
+            give back {ok: yes, nonce: _cp_copy_list(cp_tsu_nonce.nonce), sealed: _cp_copy_list(cp_tsu_result.sealed), tracker: cp_tsu_result.tracker, error_code: "", error: ""}
+        catch cp_tsu_problem
+            give back {ok: no, nonce: [], sealed: [], tracker: [], error_code: "internal_error", error: "tracked seal failed with an internal error"}
         end
-        set cp_tsu_result to chacha20_poly1305_tracked_seal(tracker, key, cp_tsu_nonce.nonce, plaintext, aad)
-        if _cp_is_error(cp_tsu_result) then
-            give back cp_tsu_result
-        end
-        give back {ok: yes, nonce: _cp_copy_list(cp_tsu_nonce.nonce), sealed: cp_tsu_result.sealed, tracker: cp_tsu_result.tracker, error_code: "", error: ""}
+        give back {ok: no, nonce: [], sealed: [], tracker: [], error_code: "internal_error", error: "tracked seal failed with an internal error"}
     end
 
     to chacha20_poly1305_require_production_safe()
         // Always-failing production gate. Production in-scope crypto must use a
         // platform-hardened constant-time backend with documented zeroization.
         give back _cp_fail("non_production", "crypto_chacha20_poly1305 is non-production for side-channel and memory-remanence threats; deploy behind a platform-hardened constant-time backend with documented memory wiping")
+    end
+
+    to chacha20_poly1305_hardened_backend_available()
+        // Pure interpreted Redblue cannot satisfy constant-time execution or
+        // in-place memory wiping, so no hardened backend is bundled here.
+        give back no
+    end
+
+    to chacha20_poly1305_hardened_backend_requirement()
+        // Machine-readable contract for the external hardened backend path.
+        give back {
+            available: no,
+            required_class: "platform-hardened-constant-time-backend-with-memory-wiping",
+            required_constant_time: yes,
+            required_zeroization: yes,
+            pure_redblue_satisfies: no,
+            production_entry_points_fail_closed: yes,
+            production_entry_points: [
+                "chacha20_poly1305_production_encrypt",
+                "chacha20_poly1305_production_decrypt",
+                "chacha20_poly1305_production_seal",
+                "chacha20_poly1305_production_open",
+                "chacha20_poly1305_production_encrypt_unique",
+                "chacha20_poly1305_production_seal_unique",
+                "chacha20_poly1305_production_tracked_encrypt",
+                "chacha20_poly1305_production_tracked_seal"
+            ]
+        }
+    end
+
+    // Production-facing entry points route through the always-failing hardened
+    // backend gate BEFORE validating or converting any key, nonce, plaintext,
+    // tag, AAD, or tracker. They fail closed until an external hardened
+    // constant-time/zeroizing binding provides a real production backend.
+    to chacha20_poly1305_production_encrypt(key, nonce, plaintext, aad)
+        give back chacha20_poly1305_require_production_safe()
+    end
+
+    to chacha20_poly1305_production_decrypt(key, nonce, ciphertext, tag, aad)
+        give back chacha20_poly1305_require_production_safe()
+    end
+
+    to chacha20_poly1305_production_seal(key, nonce, plaintext, aad)
+        give back chacha20_poly1305_require_production_safe()
+    end
+
+    to chacha20_poly1305_production_open(key, nonce, sealed, aad)
+        give back chacha20_poly1305_require_production_safe()
+    end
+
+    to chacha20_poly1305_production_encrypt_unique(key, plaintext, aad)
+        give back chacha20_poly1305_require_production_safe()
+    end
+
+    to chacha20_poly1305_production_seal_unique(key, plaintext, aad)
+        give back chacha20_poly1305_require_production_safe()
+    end
+
+    to chacha20_poly1305_production_tracked_encrypt(tracker, key, nonce, plaintext, aad)
+        give back chacha20_poly1305_require_production_safe()
+    end
+
+    to chacha20_poly1305_production_tracked_seal(tracker, key, nonce, plaintext, aad)
+        give back chacha20_poly1305_require_production_safe()
     end
 
     to chacha20_poly1305_production_secret_use_allowed()
@@ -2440,6 +2918,15 @@ module crypto_chacha20_poly1305
             nonce_policy: {
                 raw_api_requires_external_unique_nonce: yes,
                 tracker_rejects_reused_key_nonce_pairs: yes,
+                tracker_version: _CP_TRACKER_VERSION,
+                tracker_stores_raw_key: no,
+                tracker_key_id: "domain-separated SHA-256 fingerprint",
+                tracker_entry_authentication: "HMAC-SHA256 over domain-separated canonical fields",
+                tracker_max_entries_prechecked_before_scan: yes,
+                tracker_duplicate_detection: "bounded O(1) map lookup after hard 1024-entry cap",
+                tracker_requires_canonical_hex_and_unique_entries: yes,
+                tracker_rollback_resistant: no,
+                tracker_requires_trusted_atomic_store_for_production: yes,
                 max_tracked_entries: _CP_MAX_TRACKER_ENTRIES,
                 generated_nonce_bytes: CP_NONCE_BYTES,
                 generator_source: "operating-system CSPRNG UUIDv4 values hashed with SHA-256",
@@ -2447,7 +2934,10 @@ module crypto_chacha20_poly1305
             },
             backend: "pure-redblue-interpreted",
             threat_model: "non-production: local microarchitectural side channels and process-memory inspection are excluded",
-            requires_hardened_backend_for_production: yes
+            requires_hardened_backend_for_production: yes,
+            hardened_backend_available: no,
+            hardened_backend_requirement: "platform-hardened-constant-time-backend-with-memory-wiping",
+            production_entry_points_fail_closed: yes
         }
     end
 
@@ -2463,6 +2953,11 @@ module crypto_chacha20_poly1305
     export chacha20_poly1305_max_plaintext, chacha20_poly1305_max_accepted_plaintext, chacha20_poly1305_max_work_bytes, chacha20_poly1305_check_length, chacha20_poly1305_check_aead_length
     export chacha20_poly1305_production_secret_use_allowed, chacha20_poly1305_security_profile
     export chacha20_poly1305_require_production_safe
+    export chacha20_poly1305_hardened_backend_available, chacha20_poly1305_hardened_backend_requirement
+    export chacha20_poly1305_production_encrypt, chacha20_poly1305_production_decrypt
+    export chacha20_poly1305_production_seal, chacha20_poly1305_production_open
+    export chacha20_poly1305_production_encrypt_unique, chacha20_poly1305_production_seal_unique
+    export chacha20_poly1305_production_tracked_encrypt, chacha20_poly1305_production_tracked_seal
     export chacha20_poly1305_generate_nonce, chacha20_poly1305_nonce_tracker
     export chacha20_poly1305_encrypt_unique, chacha20_poly1305_seal_unique
     export chacha20_poly1305_tracked_encrypt, chacha20_poly1305_tracked_encrypt_result
@@ -2474,5 +2969,6 @@ module crypto_chacha20_poly1305
     export _cp_aad, _cp_measure_aad, _cp_plaintext, _cp_ciphertext
     export _cp_internal_key, _cp_internal_nonce, _cp_one_time_key, _cp_tag, _cp_counter_xor
     export _cp_measure_input, _cp_convert_measured, _cp_convert_measured_work, _cp_recheck_aead_work
+    export _cp_nonce_from_uuids, _cp_tracker_entry_record, _cp_hmac_sha256_hex
     export _cp_utf8_byte_length, _cp_check_aead_work
 end

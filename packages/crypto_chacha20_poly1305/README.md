@@ -119,9 +119,18 @@ inputs.
 (`production_ready`, `production_secret_use_allowed`,
 `constant_time_guarantee`, `memory_zeroization_guarantee`,
 `nonce_reuse_safe`, `backend`, `threat_model`,
-`requires_hardened_backend_for_production`) for deployment policy and audit
-tooling. These make the non-production boundary machine-checkable rather than
-documentation-only.
+`requires_hardened_backend_for_production`, `hardened_backend_available`,
+`production_entry_points_fail_closed`) for deployment policy and audit
+tooling. `chacha20_poly1305_hardened_backend_available()` returns `no`, and
+`chacha20_poly1305_hardened_backend_requirement()` returns the machine-readable
+external backend contract (constant-time execution, documented memory wiping,
+and the production entry-point list). The `chacha20_poly1305_production_*`
+entry points (`_encrypt`, `_decrypt`, `_seal`, `_open`, `_encrypt_unique`,
+`_seal_unique`, `_tracked_encrypt`, `_tracked_seal`) route every call through
+the always-failing hardened-backend gate before validating or converting any
+key, nonce, tracker, tag, AAD, or payload. They therefore fail closed with
+`non_production` and can never execute the pure-interpreter backend. The raw
+non-production APIs remain available for interoperability and test vectors.
 
 Text inputs are measured in UTF-8 bytes with native regex width-class counting
 against these byte limits before any byte list is constructed, so oversized
@@ -220,13 +229,28 @@ confidentiality and authenticity.
   encrypt, and return `{nonce, ciphertext, tag}` or `{nonce, sealed}`. Callers
   must persist the returned nonce with the ciphertext/tag.
 - `chacha20_poly1305_nonce_tracker()` creates caller-threaded immutable
-  nonce-reuse state. `chacha20_poly1305_tracked_encrypt` /
-  `_tracked_seal` / `_tracked_encrypt_result` / `_tracked_seal_result` reject
-  a reused key+nonce pair with `error_code: "nonce_reuse"` before any crypto
-  work; `_tracked_seal_unique` mints, records, and returns a fresh nonce. Each
-  call returns the updated tracker, and the input tracker value is never
-  mutated. Trackers are capped at 1024 entries (`tracker_limit`), after which
-  callers should rotate keys and start a new tracker.
+  nonce-reuse state (tracker format version 2). Entries store only a
+  domain-separated SHA-256 key fingerprint (`key_id`), the canonical lowercase
+  nonce hex, and a true RFC 2104 HMAC-SHA256 entry authenticator (`mac`) keyed
+  by the caller key over domain-separated canonical fields; raw key material is
+  never serialized into a tracker. Malformed trackers, non-canonical hex,
+  extra/missing entry fields, duplicate entries, and tampered entries for the
+  supplied key fail closed with `invalid_tracker`. The hard 1024-entry capacity
+  is pre-checked before any key derivation, entry scan, or authenticator work,
+  so oversized hostile/deserialized trackers fail immediately, and duplicate
+  detection uses bounded O(1) map lookups after the cap check.
+  `chacha20_poly1305_tracked_encrypt` / `_tracked_seal` /
+  `_tracked_encrypt_result` / `_tracked_seal_result` reject a reused
+  key+nonce pair with `error_code: "nonce_reuse"` before any crypto work;
+  `_tracked_seal_unique` mints, records, and returns a fresh nonce. Tracked
+  result companions always return complete typed result records with safe
+  empty output/tracker fields on failure and catch unexpected internal errors
+  as `internal_error`. Each call returns the updated tracker, and the input
+  tracker value is never mutated. Trackers are capped at 1024 entries
+  (`tracker_limit`), after which callers should rotate keys and start a new
+  tracker. A caller-held immutable tracker cannot detect rollback to an older
+  snapshot or state stripped outside the passed value; production use requires
+  a trusted atomic external nonce store.
 - `chacha20_poly1305_require_production_safe()` always fails closed with
   `non_production`, reinforcing that this package must deploy behind a
   platform-hardened constant-time backend with documented memory wiping for
@@ -250,11 +274,13 @@ assert-independent empty-list index fallback so a host that disables assertion
 checks still fails closed instead of returning an empty success sentinel.
 
 Malformed numeric lengths and counters (fractions, negatives, booleans, text,
-lists, and out-of-range values) fail closed with typed errors. Redblue v0.16.1
-rejects non-finite numeric literals and expressions such as `NaN` or infinity
-at evaluation time before they can reach this package; the `_cp_is_whole` and
+lists, out-of-range values, and numeric-looking strings such as `"NaN"` or
+`"Infinity"`) fail closed with typed package errors. Redblue v0.19 rejects
+non-finite numeric literals and expressions such as `NaN` or infinity during
+host evaluation before a value can reach this package; the `_cp_is_whole` and
 `_cp_is_byte` guards remain as defense in depth if a future runtime allows
-them.
+non-finite values to cross a call boundary. Host-level non-finite evaluator
+tests are explicitly marked as host invariants, not as package-guard coverage.
 
 ## Sensitive input handling and zeroization
 

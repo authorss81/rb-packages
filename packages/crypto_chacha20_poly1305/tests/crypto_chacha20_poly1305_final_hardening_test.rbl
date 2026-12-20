@@ -3,7 +3,9 @@
 // Covers bounded validation of the exported limb helpers, the
 // assertion-independent abort path, the accepted-vs-framing plaintext API
 // distinction, independent maximum-work-budget Poly1305/AEAD known-answer
-// vectors, and direct non-finite package-boundary probes.
+// vectors, and host-invariant non-finite evaluator probes (kept separate from
+// package-boundary tests because the host rejects non-finite expressions
+// before a value can enter this package).
 
 test "exported limb helpers cap width, count, and limb magnitude"
     import crypto_chacha20_poly1305 to C
@@ -218,13 +220,16 @@ test "maximum work-budget Poly1305 and AEAD known-answer vectors"
     expect over_poly.tag to be []
 end
 
-test "non-finite values cannot cross any public package boundary"
+test "host evaluator rejects non-finite expressions before package entry (host invariant)"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
-    // NaN and infinities are rejected by the host at evaluation time; every
-    // boundary must surface a catchable Runtime error, never a result record
-    // or a silent success.
+    // HOST-INVARIANT COVERAGE ONLY: Redblue v0.19 rejects non-finite numeric
+    // expressions while evaluating the argument expression, before any
+    // package function is entered. These assertions prove the host cannot
+    // mint NaN/infinity values for this package; they do NOT claim to exercise
+    // the package's _cp_is_whole/_cp_is_byte non-finite branches. Package-level
+    // malformed numeric coverage lives in the review5 closure tests.
     set rejected to 0
     try
         set nan_length to C.chacha20_poly1305_check_length(to_number("NaN"))
