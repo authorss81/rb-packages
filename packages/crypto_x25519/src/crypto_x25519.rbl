@@ -8,6 +8,13 @@ module crypto_x25519
     constant _x_base_u to [9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     constant _x_pow2 to [1, 2, 4, 8, 16, 32, 64, 128]
     constant _x_max_key_bytes to 32
+    // Hard upper bound for hex text accepted by the validation helper. The
+    // widest supported fixed-width parse is 64 bytes (128 hex characters), so
+    // anything longer is rejected before any byte buffer is allocated. The
+    // helper is reachable directly from tests/callers (Redblue has no module
+    // privacy), so the bound lives inside the helper itself and does not rely
+    // on callers checking the length first.
+    constant _x_max_hex_chars to 128
     constant _x_carry_extra_limbs to 1
     // Exactness bound for limb scaling: limbs are below 2^24, so any factor
     // up to 2^29 keeps every product below 2^53 and therefore exact in IEEE-754
@@ -46,13 +53,7 @@ module crypto_x25519
     end
 
     to _x_is_byte(value)
-        if not _x_is_finite_number(value) then
-            give back no
-        end
-        if value is not math.floor(value) then
-            give back no
-        end
-        if value < 0 or value > 255 then
+        if not is_number(value) or value < 0 or value > 255 or value % 1 is not 0 then
             give back no
         end
         give back yes
@@ -75,17 +76,8 @@ module crypto_x25519
         set xvl_i to 0
         while xvl_i < length(values)
             set xvl_v to values[xvl_i]
-            if not is_number(xvl_v) or xvl_v is not xvl_v then
-                give back _x_fail(label + " limb at index " + to_text(xvl_i) + " must be a finite number")
-            end
-            if xvl_v < 0 or xvl_v > 1.0e308 then
-                give back _x_fail(label + " limb at index " + to_text(xvl_i) + " is out of range")
-            end
-            if xvl_v - xvl_v is not 0 then
-                give back _x_fail(label + " limb at index " + to_text(xvl_i) + " must be finite")
-            end
-            if xvl_v is not math.floor(xvl_v) then
-                give back _x_fail(label + " limb at index " + to_text(xvl_i) + " must be a whole number")
+            if not is_number(xvl_v) or xvl_v < 0 or xvl_v > 1.0e308 or xvl_v % 1 is not 0 then
+                give back _x_fail(label + " limb at index " + to_text(xvl_i) + " must be a finite whole number in range")
             end
             set xvl_i to xvl_i + 1
         end
@@ -98,27 +90,53 @@ module crypto_x25519
         if not is_list(values) or length(values) is not _x_limbs then
             give back _x_fail(label + " must be a list of exactly " + to_text(_x_limbs) + " limbs")
         end
-        set xvfl_i to 0
-        while xvfl_i < _x_limbs
-            set xvfl_v to values[xvfl_i]
-            if not is_number(xvfl_v) or xvfl_v is not xvfl_v then
-                give back _x_fail(label + " limb at index " + to_text(xvfl_i) + " must be a finite number")
-            end
-            if xvfl_v < 0 or xvfl_v >= _x_base then
-                give back _x_fail(label + " limb at index " + to_text(xvfl_i) + " must be below " + to_text(_x_base))
-            end
-            if xvfl_v is not math.floor(xvfl_v) then
-                give back _x_fail(label + " limb at index " + to_text(xvfl_i) + " must be a whole number")
-            end
-            set xvfl_i to xvfl_i + 1
+        set xvfl_v to values[0]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(0) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[1]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(1) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[2]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(2) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[3]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(3) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[4]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(4) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[5]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(5) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[6]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(6) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[7]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(7) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[8]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(8) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[9]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(9) + " must be a whole number below " + to_text(_x_base))
+        end
+        set xvfl_v to values[10]
+        if not is_number(xvfl_v) or xvfl_v < 0 or xvfl_v >= _x_base or xvfl_v % 1 is not 0 then
+            give back _x_fail(label + " limb at index " + to_text(10) + " must be a whole number below " + to_text(_x_base))
         end
         give back 1
     end
 
-    // Canonical field element check: 11 bounded limbs whose top limb is below
-    // 32768 and whose value is strictly below the field modulus p. Used to
-    // reject non-canonical direct-helper inputs/outputs instead of silently
-    // truncating or aliasing them.
     to _x_is_canonical_field(value)
         if _x_validate_field_limbs(value, "canonical field limbs") is not 1 then
             give back nothing
@@ -151,14 +169,8 @@ module crypto_x25519
         set xvbl_i to 0
         while xvbl_i < length(values)
             set xvbl_v to values[xvbl_i]
-            if not is_number(xvbl_v) or xvbl_v is not xvbl_v then
-                give back _x_fail(label + " limb at index " + to_text(xvbl_i) + " must be a finite number")
-            end
-            if xvbl_v < 0 or xvbl_v >= _x_base then
-                give back _x_fail(label + " limb at index " + to_text(xvbl_i) + " must be below " + to_text(_x_base))
-            end
-            if xvbl_v is not math.floor(xvbl_v) then
-                give back _x_fail(label + " limb at index " + to_text(xvbl_i) + " must be a whole number")
+            if not is_number(xvbl_v) or xvbl_v < 0 or xvbl_v >= _x_base or xvbl_v % 1 is not 0 then
+                give back _x_fail(label + " limb at index " + to_text(xvbl_i) + " must be a whole number below " + to_text(_x_base))
             end
             set xvbl_i to xvbl_i + 1
         end
@@ -178,14 +190,8 @@ module crypto_x25519
         set xvc_i to 0
         while xvc_i < length(values)
             set xvc_v to values[xvc_i]
-            if not is_number(xvc_v) or xvc_v is not xvc_v then
-                give back _x_fail(label + " coefficient at index " + to_text(xvc_i) + " must be a finite number")
-            end
-            if xvc_v < 0 or xvc_v > _x_max_coeff then
-                give back _x_fail(label + " coefficient at index " + to_text(xvc_i) + " exceeds the exactness bound " + to_text(_x_max_coeff))
-            end
-            if xvc_v is not math.floor(xvc_v) then
-                give back _x_fail(label + " coefficient at index " + to_text(xvc_i) + " must be a whole number")
+            if not is_number(xvc_v) or xvc_v < 0 or xvc_v > _x_max_coeff or xvc_v % 1 is not 0 then
+                give back _x_fail(label + " coefficient at index " + to_text(xvc_i) + " must be a whole number at or below the exactness bound " + to_text(_x_max_coeff))
             end
             set xvc_i to xvc_i + 1
         end
@@ -233,8 +239,30 @@ module crypto_x25519
         give back 0
     end
 
+    // 0/1 mask for "low <= value <= high". The contract is fail-closed for
+    // every non-finite input: NaN, +Infinity, -Infinity, non-numbers, and
+    // inverted or non-finite bounds all return 0 instead of raising or leaking a
+    // truthy mask. Bounds comparisons are performed directly on the validated
+    // finite operands: subtracting value-high or value-low can overflow to
+    // +/-Infinity for wide finite ranges (e.g. -1e308..1e308) and would turn a
+    // valid range member into a false negative.
     to _x_between_mask(value, low, high)
-        give back _x_ge0_mask(value - low) * _x_le0_mask(value - high)
+        if not _x_is_finite_number(value) then
+            give back 0
+        end
+        if not _x_is_finite_number(low) or not _x_is_finite_number(high) then
+            give back 0
+        end
+        if low > high then
+            give back 0
+        end
+        if value < low then
+            give back 0
+        end
+        if value > high then
+            give back 0
+        end
+        give back 1
     end
 
     // 0/1 mask for "value is a whole number in [0, 255]". Non-numeric input
@@ -263,6 +291,16 @@ module crypto_x25519
     // Redblue does not guarantee data-independent interpreter timing, so this
     // is not advertised as a constant-time secret-decoding path.
     to _x_hex_nibble(code)
+        // Explicit numeric guard: without it a text/NaN/Infinity/fractional
+        // code would reach the arithmetic below (e.g. code - 48) and either
+        // raise or produce a nonsense nibble value. Invalid input fails closed
+        // to {valid: 0, value: 0}.
+        if not _x_is_finite_number(code) then
+            give back {valid: 0, value: 0}
+        end
+        if code is not math.floor(code) then
+            give back {valid: 0, value: 0}
+        end
         set xhn_digit to _x_between_mask(code, 48, 57)
         set xhn_upper to _x_between_mask(code, 65, 70)
         set xhn_lower to _x_between_mask(code, 97, 102)
@@ -276,6 +314,11 @@ module crypto_x25519
     // interpreter timing is not guaranteed to be data-independent.
     to _x_is_hex_text(value)
         if not is_text(value) then
+            give back no
+        end
+        // Reject oversized input before converting to bytes so a direct
+        // caller can never force an unbounded allocation or scan.
+        if length(value) > _x_max_hex_chars then
             give back no
         end
         set xh_data to bytes.from_text(value)
@@ -298,7 +341,21 @@ module crypto_x25519
     // never be consumed by a caller that only checks the byte width. This is
     // not a formal constant-time claim; Redblue interpreter timing is outside
     // the package's control.
+    // Validate fixed-width byte counts passed to parsers/copiers. Bounds the
+    // allocation/scan width to 1..64 bytes and rejects non-number, fractional,
+    // negative, zero, and oversized expectations instead of silently
+    // accepting a malformed width.
+    to _x_validate_expected_length(expected, label)
+        if not is_number(expected) or expected < 1 or expected > 64 or expected % 1 is not 0 then
+            give back _x_fail(label + " expected byte length must be a whole number between 1 and 64")
+        end
+        give back 1
+    end
+
     to _x_hex_parse(value, expected)
+        if _x_validate_expected_length(expected, "hex parse") is not 1 then
+            give back {valid: 0, bytes: []}
+        end
         if not is_text(value) then
             give back {valid: 0, bytes: []}
         end
@@ -340,6 +397,9 @@ module crypto_x25519
     end
 
     to _x_material_bytes(value, expected, label)
+        if _x_validate_expected_length(expected, label) is not 1 then
+            give back nothing
+        end
         if is_list(value) then
             // Reject oversized or undersized lists before copying or scanning.
             if length(value) is not expected then
@@ -373,6 +433,9 @@ module crypto_x25519
     end
 
     to _x_hex_bytes(value, expected, label)
+        if _x_validate_expected_length(expected, label) is not 1 then
+            give back nothing
+        end
         if not is_text(value) then
             give back _x_fail(label + " hex form must be text")
         end
@@ -693,10 +756,15 @@ module crypto_x25519
         if not _x_is_finite_number(index) or index is not math.floor(index) or index < 0 or index >= length(data) * 8 then
             give back _x_fail("bit index is out of range")
         end
-        set xd_byte to math.floor(index / 8)
-        if not _x_is_byte(data[xd_byte]) then
-            give back _x_fail("bit data byte must be a whole number between 0 and 255")
+        set xd_check_i to 0
+        while xd_check_i < length(data)
+            set xd_v to data[xd_check_i]
+            if not is_number(xd_v) or xd_v < 0 or xd_v > 255 or xd_v % 1 is not 0 then
+                give back _x_fail("bit data byte at index " + to_text(xd_check_i) + " must be a whole number between 0 and 255")
+            end
+            set xd_check_i to xd_check_i + 1
         end
+        set xd_byte to math.floor(index / 8)
         set xd_bit to index % 8
         give back math.floor(data[xd_byte] / _x_pow2[xd_bit]) % 2
     end
@@ -707,6 +775,12 @@ module crypto_x25519
     // Any remaining carry after those fixed rounds fails closed instead of
     // appending a data-dependent number of limbs.
     to _x_carry_fixed_core(values, extra)
+        if _x_validate_coeffs(values, 1, 64, "limb coefficients") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(extra) or extra is not math.floor(extra) or extra < 0 or extra > 8 then
+            give back _x_fail("fixed carry extra width must be a whole number between 0 and 8")
+        end
         set xn_out to []
         set xn_carry to 0
         set xn_i to 0
@@ -832,43 +906,153 @@ module crypto_x25519
         if not is_list(value) or length(value) is not _x_limbs then
             give back 0
         end
-        set xco_i to 0
-        while xco_i < _x_limbs
-            set xco_v to value[xco_i]
-            if not _x_is_finite_number(xco_v) then
-                give back 0
-            end
-            if xco_v is not math.floor(xco_v) then
-                give back 0
-            end
-            if xco_v < 0 then
-                give back 0
-            end
-            if xco_v >= _x_base then
-                give back 0
-            end
-            set xco_i to xco_i + 1
-        end
-        // value < p exactly when subtracting p borrows.
-        set xco_diff to _x_sub_raw(value, _x_p)
-        if not is_record(xco_diff) then
+        set xco_v to value[0]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
             give back 0
         end
-        if xco_diff.borrow is 1 then
+        set xco_v to value[1]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[2]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[3]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[4]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[5]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[6]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[7]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[8]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[9]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[10]
+        if not is_number(xco_v) or xco_v < 0 or xco_v >= _x_base or xco_v % 1 is not 0 then
+            give back 0
+        end
+        set xco_v to value[10]
+        if xco_v < 32767 then
             give back 1
+        end
+        if xco_v > 32767 then
+            give back 0
+        end
+        set xco_v to value[9]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[8]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[7]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[6]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[5]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[4]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[3]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[2]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[1]
+        if xco_v < 16777215 then
+            give back 1
+        end
+        if xco_v > 16777215 then
+            give back 0
+        end
+        set xco_v to value[0]
+        if xco_v < 16777197 then
+            give back 1
+        end
+        if xco_v > 16777197 then
+            give back 0
         end
         give back 0
     end
 
-    // Fixed-width conditional subtraction over exactly 11 bounded limbs.
-    // The subtract/select uses an arithmetic borrow mask, with a fixed loop
-    // count independent of the limb values.
-    //
-    // This raw core performs exactly one subtraction, so it is only correct
-    // for inputs already known to be below 2^255 (canonical operands, folded
-    // 12-limb values, or decoded coordinates with the top bit cleared). It is
-    // never reachable from the public API without the canonicalizing wrapper
-    // `_x_cond_sub_p_11` below, which rejects/fully reduces anything else.
+    // Branch-free conditional subtraction core for already validated bounded
+    // 11-limb inputs whose value is below 2p. Fixed 11-limb loops only; the
+    // borrow mask selects between value-p and value without any value branch.
+    to _x_cond_sub_p_11_raw_unchecked(values)
+        set xcu_diff to []
+        set xcu_borrow to 0
+        set xcu_i to 0
+        while xcu_i < _x_limbs
+            set xcu_t to values[xcu_i] - _x_p[xcu_i] - xcu_borrow
+            set xcu_q to math.floor(xcu_t / _x_base)
+            set xcu_borrow to 0 - xcu_q
+            append("xcu_diff", xcu_t - xcu_q * _x_base)
+            set xcu_i to xcu_i + 1
+        end
+        set xcu_out to []
+        set xcu_i to 0
+        while xcu_i < _x_limbs
+            append("xcu_out", xcu_diff[xcu_i] * (1 - xcu_borrow) + values[xcu_i] * xcu_borrow)
+            set xcu_i to xcu_i + 1
+        end
+        give back xcu_out
+    end
+
     to _x_cond_sub_p_11_raw(values)
         set xc_diff to _x_sub_raw(values, _x_p)
         set xc_mask to xc_diff.borrow
@@ -922,8 +1106,8 @@ module crypto_x25519
     // entry point below performs full shape/type/range validation before
     // delegating to these loops.
     to _x_carry_fixed_loop(values, extra)
-        if not is_list(values) or length(values) < 1 or length(values) > 64 then
-            give back _x_fail("limb coefficients must be a bounded non-empty list")
+        if _x_validate_coeffs(values, 1, 64, "limb coefficients") is not 1 then
+            give back nothing
         end
         if not _x_is_finite_number(extra) or extra is not math.floor(extra) or extra < 0 or extra > 8 then
             give back _x_fail("fixed carry extra width must be a whole number between 0 and 8")
@@ -953,6 +1137,12 @@ module crypto_x25519
         if not is_list(left) or not is_list(right) or length(left) is not _x_limbs or length(right) is not _x_limbs then
             give back _x_fail("fast raw subtraction requires two 11-limb lists")
         end
+        if _x_validate_field_limbs(left, "fast raw subtraction left operand") is not 1 then
+            give back nothing
+        end
+        if _x_validate_field_limbs(right, "fast raw subtraction right operand") is not 1 then
+            give back nothing
+        end
         set xsrf_out to []
         set xsrf_borrow to 0
         set xsrf_i to 0
@@ -973,15 +1163,114 @@ module crypto_x25519
         if not is_list(values) or length(values) is not _x_limbs then
             give back _x_fail("fast conditional subtraction requires an 11-limb list")
         end
-        set xcsf_diff to _x_sub_raw_loop(values, _x_p)
-        set xcsf_mask to xcsf_diff.borrow
+        if _x_validate_bounded_limbs(values, _x_limbs, _x_limbs, "conditional subtraction limbs") is not 1 then
+            give back nothing
+        end
+        set xcsf_diff to []
+        set xcsf_borrow to 0
+        set xcsf_i to 0
+        while xcsf_i < _x_limbs
+            set xcsf_t to values[xcsf_i] - _x_p[xcsf_i] - xcsf_borrow
+            set xcsf_q to math.floor(xcsf_t / _x_base)
+            set xcsf_borrow to 0 - xcsf_q
+            append("xcsf_diff", xcsf_t - xcsf_q * _x_base)
+            set xcsf_i to xcsf_i + 1
+        end
+        set xcsf_mask to xcsf_borrow
         set xcsf_out to []
         set xcsf_i to 0
         while xcsf_i < _x_limbs
-            append("xcsf_out", xcsf_diff.limbs[xcsf_i] * (1 - xcsf_mask) + values[xcsf_i] * xcsf_mask)
+            append("xcsf_out", xcsf_diff[xcsf_i] * (1 - xcsf_mask) + values[xcsf_i] * xcsf_mask)
             set xcsf_i to xcsf_i + 1
         end
-        give back xcsf_out
+        if _x_is_canonical_ok(xcsf_out) is 1 then
+            give back xcsf_out
+        end
+        // Bounded values at or above 2p cannot escape non-canonical from the
+        // single-subtraction raw loop; fully reduce them with the fixed-width
+        // 12-limb fold (inline to avoid a forward reference) rather than
+        // truncating or branching on limb magnitudes.
+        set xcsf_high to math.floor(xcsf_out[10] / 32768)
+        set xcsf_low0 to xcsf_out[0] + 19 * xcsf_high
+        set xcsf_low to []
+        append("xcsf_low", xcsf_low0)
+        set xcsf_j to 1
+        while xcsf_j < 10
+            append("xcsf_low", xcsf_out[xcsf_j])
+            set xcsf_j to xcsf_j + 1
+        end
+        append("xcsf_low", xcsf_out[10] % 32768)
+        set xcsf_carried_out to []
+        set xcsf_carried_carry to 0
+        set xcsf_carried_i to 0
+        while xcsf_carried_i < length(xcsf_low)
+            set xcsf_carried_v to xcsf_low[xcsf_carried_i] + xcsf_carried_carry
+            set xcsf_carried_carry to math.floor(xcsf_carried_v / _x_base)
+            append("xcsf_carried_out", xcsf_carried_v - xcsf_carried_carry * _x_base)
+            set xcsf_carried_i to xcsf_carried_i + 1
+        end
+        set xcsf_carried_e to 0
+        while xcsf_carried_e < 1
+            append("xcsf_carried_out", xcsf_carried_carry % _x_base)
+            set xcsf_carried_carry to math.floor(xcsf_carried_carry / _x_base)
+            set xcsf_carried_e to xcsf_carried_e + 1
+        end
+        if xcsf_carried_carry is not 0 then
+            give back _x_fail("conditional subtraction fold overflowed its fixed 12-limb width")
+        end
+        if not is_list(xcsf_carried_out) or length(xcsf_carried_out) is not 12 or xcsf_carried_out[11] is not 0 then
+            give back _x_fail("conditional subtraction fold overflowed its fixed 12-limb width")
+        end
+        set xcsf_11 to []
+        set xcsf_k to 0
+        while xcsf_k < _x_limbs
+            append("xcsf_11", xcsf_carried_out[xcsf_k])
+            set xcsf_k to xcsf_k + 1
+        end
+        set xcsf_reduced to _x_cond_sub_p_11_raw(xcsf_11)
+        if not is_list(xcsf_reduced) or _x_is_canonical_ok(xcsf_reduced) is not 1 then
+            give back _x_fail("fast conditional subtraction did not produce a canonical field element")
+        end
+        give back xcsf_reduced
+    end
+
+    // Fixed-width 2^255-19 fold for validated 12-limb inputs. Every loop has a
+    // fixed bound and no carry/overflow/canonicality branch executes on values.
+    to _x_fold_255_fixed_unchecked(values)
+        set xfff_limb11 to values[11]
+        set xfff_high to math.floor(values[10] / 32768)
+        set xfff_low0 to values[0] + 19 * xfff_high + 9728 * xfff_limb11
+        set xfff_low to []
+        append("xfff_low", xfff_low0)
+        set xfff_j to 1
+        while xfff_j < 10
+            append("xfff_low", values[xfff_j])
+            set xfff_j to xfff_j + 1
+        end
+        append("xfff_low", values[10] % 32768)
+        set xfff_fold_out to []
+        set xfff_fold_carry to 0
+        set xfff_fold_i to 0
+        while xfff_fold_i < length(xfff_low)
+            set xfff_fold_v to xfff_low[xfff_fold_i] + xfff_fold_carry
+            set xfff_fold_carry to math.floor(xfff_fold_v / _x_base)
+            append("xfff_fold_out", xfff_fold_v - xfff_fold_carry * _x_base)
+            set xfff_fold_i to xfff_fold_i + 1
+        end
+        set xfff_fold_e to 0
+        while xfff_fold_e < 1
+            append("xfff_fold_out", xfff_fold_carry % _x_base)
+            set xfff_fold_carry to math.floor(xfff_fold_carry / _x_base)
+            set xfff_fold_e to xfff_fold_e + 1
+        end
+        set xfff_11 to []
+        set xfff_k to 0
+        while xfff_k < _x_limbs
+            append("xfff_11", xfff_fold_out[xfff_k])
+            set xfff_k to xfff_k + 1
+        end
+        set xfff_result to _x_cond_sub_p_11_raw(xfff_11)
+        give back xfff_result
     end
 
     to _x_fold_255_fixed_loop(values)
@@ -996,31 +1285,55 @@ module crypto_x25519
         set xfff_low0 to values[0] + 19 * xfff_high + 9728 * xfff_limb11
         set xfff_low to []
         append("xfff_low", xfff_low0)
-        set xfff_i to 1
-        while xfff_i < 10
-            append("xfff_low", values[xfff_i])
-            set xfff_i to xfff_i + 1
+        set xfff_j to 1
+        while xfff_j < 10
+            append("xfff_low", values[xfff_j])
+            set xfff_j to xfff_j + 1
         end
         append("xfff_low", values[10] % 32768)
-        set xfff_carried to _x_carry_fixed_loop(xfff_low, 1)
-        if not is_list(xfff_carried) or length(xfff_carried) is not 12 then
-            give back _x_fail("folded field value overflowed the fixed 12-limb width")
+        set xfff_fold_out to []
+        set xfff_fold_carry to 0
+        set xfff_fold_i to 0
+        while xfff_fold_i < length(xfff_low)
+            set xfff_fold_v to xfff_low[xfff_fold_i] + xfff_fold_carry
+            set xfff_fold_carry to math.floor(xfff_fold_v / _x_base)
+            append("xfff_fold_out", xfff_fold_v - xfff_fold_carry * _x_base)
+            set xfff_fold_i to xfff_fold_i + 1
         end
-        if xfff_carried[11] is not 0 then
+        set xfff_fold_e to 0
+        while xfff_fold_e < 1
+            append("xfff_fold_out", xfff_fold_carry % _x_base)
+            set xfff_fold_carry to math.floor(xfff_fold_carry / _x_base)
+            set xfff_fold_e to xfff_fold_e + 1
+        end
+        if xfff_fold_carry is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        if not is_list(xfff_fold_out) or length(xfff_fold_out) is not 12 or xfff_fold_out[11] is not 0 then
             give back _x_fail("folded field value overflowed the fixed 12-limb width")
         end
         set xfff_11 to []
-        set xfff_copy_i to 0
-        while xfff_copy_i < _x_limbs
-            append("xfff_11", xfff_carried[xfff_copy_i])
-            set xfff_copy_i to xfff_copy_i + 1
+        set xfff_k to 0
+        while xfff_k < _x_limbs
+            append("xfff_11", xfff_fold_out[xfff_k])
+            set xfff_k to xfff_k + 1
         end
-        give back _x_cond_sub_loop(xfff_11)
+        set xfff_result to _x_cond_sub_p_11_raw(xfff_11)
+        if not is_list(xfff_result) or _x_is_canonical_ok(xfff_result) is not 1 then
+            give back _x_fail("reduced field element is not canonical")
+        end
+        give back xfff_result
     end
 
     to _x_add_raw_loop(left, right)
         if not is_list(left) or not is_list(right) or length(left) is not _x_limbs or length(right) is not _x_limbs then
             give back _x_fail("fast raw addition requires two 11-limb lists")
+        end
+        if _x_validate_field_limbs(left, "fast raw addition left operand") is not 1 then
+            give back nothing
+        end
+        if _x_validate_field_limbs(right, "fast raw addition right operand") is not 1 then
+            give back nothing
         end
         set xarf_out to []
         set xarf_carry to 0
@@ -1041,75 +1354,300 @@ module crypto_x25519
         if not is_list(coeffs) or length(coeffs) is not 21 then
             give back _x_fail("fast product reduction requires 21 coefficients")
         end
-        set xrpf_c23 to _x_carry_fixed_loop(coeffs, 2)
+        if _x_validate_coeffs(coeffs, 21, 21, "fast product coefficients") is not 1 then
+            give back nothing
+        end
+        set xrpf_c23_out to []
+        set xrpf_c23_carry to 0
+        set xrpf_c23_i to 0
+        while xrpf_c23_i < length(coeffs)
+            set xrpf_c23_v to coeffs[xrpf_c23_i] + xrpf_c23_carry
+            set xrpf_c23_carry to math.floor(xrpf_c23_v / _x_base)
+            append("xrpf_c23_out", xrpf_c23_v - xrpf_c23_carry * _x_base)
+            set xrpf_c23_i to xrpf_c23_i + 1
+        end
+        set xrpf_c23_e to 0
+        while xrpf_c23_e < 2
+            append("xrpf_c23_out", xrpf_c23_carry % _x_base)
+            set xrpf_c23_carry to math.floor(xrpf_c23_carry / _x_base)
+            set xrpf_c23_e to xrpf_c23_e + 1
+        end
+        if xrpf_c23_carry is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
         set xrpf_stage1 to []
         set xrpf_i to 0
         while xrpf_i < _x_limbs
-            append("xrpf_stage1", xrpf_c23[xrpf_i] + 9728 * xrpf_c23[_x_limbs + xrpf_i])
+            append("xrpf_stage1", xrpf_c23_out[xrpf_i] + 9728 * xrpf_c23_out[_x_limbs + xrpf_i])
             set xrpf_i to xrpf_i + 1
         end
-        append("xrpf_stage1", 9728 * xrpf_c23[22])
-        set xrpf_13 to _x_carry_fixed_loop(xrpf_stage1, 1)
+        append("xrpf_stage1", 9728 * xrpf_c23_out[22])
+        set xrpf_c13_out to []
+        set xrpf_c13_carry to 0
+        set xrpf_c13_i to 0
+        while xrpf_c13_i < length(xrpf_stage1)
+            set xrpf_c13_v to xrpf_stage1[xrpf_c13_i] + xrpf_c13_carry
+            set xrpf_c13_carry to math.floor(xrpf_c13_v / _x_base)
+            append("xrpf_c13_out", xrpf_c13_v - xrpf_c13_carry * _x_base)
+            set xrpf_c13_i to xrpf_c13_i + 1
+        end
+        set xrpf_c13_e to 0
+        while xrpf_c13_e < 1
+            append("xrpf_c13_out", xrpf_c13_carry % _x_base)
+            set xrpf_c13_carry to math.floor(xrpf_c13_carry / _x_base)
+            set xrpf_c13_e to xrpf_c13_e + 1
+        end
+        if xrpf_c13_carry is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
         set xrpf_stage2 to []
-        append("xrpf_stage2", xrpf_13[0] + 9728 * xrpf_13[11])
-        append("xrpf_stage2", xrpf_13[1] + 9728 * xrpf_13[12])
+        append("xrpf_stage2", xrpf_c13_out[0] + 9728 * xrpf_c13_out[11])
+        append("xrpf_stage2", xrpf_c13_out[1] + 9728 * xrpf_c13_out[12])
         set xrpf_i to 2
         while xrpf_i < _x_limbs
-            append("xrpf_stage2", xrpf_13[xrpf_i])
+            append("xrpf_stage2", xrpf_c13_out[xrpf_i])
             set xrpf_i to xrpf_i + 1
         end
-        set xrpf_12 to _x_carry_fixed_loop(xrpf_stage2, 1)
-        // Inline fixed-width 12-limb fold: same arithmetic as
-        // _x_fold_255_fixed_loop, avoiding repeated validation on the hot
-        // ladder path (direct loop entries remain validated).
-        if not is_list(xrpf_12) or length(xrpf_12) is not 12 then
-            give back _x_fail("product reduction fold requires 12 limbs")
+        set xrpf_c12_out to []
+        set xrpf_c12_carry to 0
+        set xrpf_c12_i to 0
+        while xrpf_c12_i < length(xrpf_stage2)
+            set xrpf_c12_v to xrpf_stage2[xrpf_c12_i] + xrpf_c12_carry
+            set xrpf_c12_carry to math.floor(xrpf_c12_v / _x_base)
+            append("xrpf_c12_out", xrpf_c12_v - xrpf_c12_carry * _x_base)
+            set xrpf_c12_i to xrpf_c12_i + 1
         end
-        set xrpf_limb11 to xrpf_12[11]
-        set xrpf_high to math.floor(xrpf_12[10] / 32768)
-        set xrpf_low0 to xrpf_12[0] + 19 * xrpf_high + 9728 * xrpf_limb11
-        set xrpf_low to []
-        append("xrpf_low", xrpf_low0)
-        set xrpf_j to 1
-        while xrpf_j < 10
-            append("xrpf_low", xrpf_12[xrpf_j])
-            set xrpf_j to xrpf_j + 1
+        set xrpf_c12_e to 0
+        while xrpf_c12_e < 1
+            append("xrpf_c12_out", xrpf_c12_carry % _x_base)
+            set xrpf_c12_carry to math.floor(xrpf_c12_carry / _x_base)
+            set xrpf_c12_e to xrpf_c12_e + 1
         end
-        append("xrpf_low", xrpf_12[10] % 32768)
-        set xrpf_carried to _x_carry_fixed_loop(xrpf_low, 1)
-        if not is_list(xrpf_carried) or length(xrpf_carried) is not 12 or xrpf_carried[11] is not 0 then
+        if xrpf_c12_carry is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        set xrpff_limb11 to xrpf_c12_out[11]
+        set xrpff_high to math.floor(xrpf_c12_out[10] / 32768)
+        set xrpff_low0 to xrpf_c12_out[0] + 19 * xrpff_high + 9728 * xrpff_limb11
+        set xrpff_low to []
+        append("xrpff_low", xrpff_low0)
+        set xrpff_j to 1
+        while xrpff_j < 10
+            append("xrpff_low", xrpf_c12_out[xrpff_j])
+            set xrpff_j to xrpff_j + 1
+        end
+        append("xrpff_low", xrpf_c12_out[10] % 32768)
+        set xrpff_fold_out to []
+        set xrpff_fold_carry to 0
+        set xrpff_fold_i to 0
+        while xrpff_fold_i < length(xrpff_low)
+            set xrpff_fold_v to xrpff_low[xrpff_fold_i] + xrpff_fold_carry
+            set xrpff_fold_carry to math.floor(xrpff_fold_v / _x_base)
+            append("xrpff_fold_out", xrpff_fold_v - xrpff_fold_carry * _x_base)
+            set xrpff_fold_i to xrpff_fold_i + 1
+        end
+        set xrpff_fold_e to 0
+        while xrpff_fold_e < 1
+            append("xrpff_fold_out", xrpff_fold_carry % _x_base)
+            set xrpff_fold_carry to math.floor(xrpff_fold_carry / _x_base)
+            set xrpff_fold_e to xrpff_fold_e + 1
+        end
+        if xrpff_fold_carry is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        if not is_list(xrpff_fold_out) or length(xrpff_fold_out) is not 12 or xrpff_fold_out[11] is not 0 then
             give back _x_fail("folded field value overflowed the fixed 12-limb width")
         end
-        set xrpf_11 to []
-        set xrpf_k to 0
-        while xrpf_k < _x_limbs
-            append("xrpf_11", xrpf_carried[xrpf_k])
-            set xrpf_k to xrpf_k + 1
+        set xrpff_11 to []
+        set xrpff_k to 0
+        while xrpff_k < _x_limbs
+            append("xrpff_11", xrpff_fold_out[xrpff_k])
+            set xrpff_k to xrpff_k + 1
         end
-        give back _x_cond_sub_loop(xrpf_11)
+        set xrpff_result to _x_cond_sub_p_11_raw(xrpff_11)
+        if not is_list(xrpff_result) or _x_is_canonical_ok(xrpff_result) is not 1 then
+            give back _x_fail("reduced field element is not canonical")
+        end
+        give back xrpff_result
+    end
+
+    // Fixed-schedule scalar reduction over exactly 11 pre-validated bounded
+    // coefficients; emits a canonical field element with no value branches.
+    to _x_reduce_scalar_loop_unchecked(coeffs)
+        set xrsf_c13_out to []
+        set xrsf_c13_carry to 0
+        set xrsf_c13_i to 0
+        while xrsf_c13_i < length(coeffs)
+            set xrsf_c13_v to coeffs[xrsf_c13_i] + xrsf_c13_carry
+            set xrsf_c13_carry to math.floor(xrsf_c13_v / _x_base)
+            append("xrsf_c13_out", xrsf_c13_v - xrsf_c13_carry * _x_base)
+            set xrsf_c13_i to xrsf_c13_i + 1
+        end
+        set xrsf_c13_e to 0
+        while xrsf_c13_e < 2
+            append("xrsf_c13_out", xrsf_c13_carry % _x_base)
+            set xrsf_c13_carry to math.floor(xrsf_c13_carry / _x_base)
+            set xrsf_c13_e to xrsf_c13_e + 1
+        end
+        set xrsf_stage to []
+        append("xrsf_stage", xrsf_c13_out[0] + 9728 * xrsf_c13_out[11])
+        append("xrsf_stage", xrsf_c13_out[1] + 9728 * xrsf_c13_out[12])
+        set xrsf_i to 2
+        while xrsf_i < _x_limbs
+            append("xrsf_stage", xrsf_c13_out[xrsf_i])
+            set xrsf_i to xrsf_i + 1
+        end
+        set xrsf_c12_out to []
+        set xrsf_c12_carry to 0
+        set xrsf_c12_i to 0
+        while xrsf_c12_i < length(xrsf_stage)
+            set xrsf_c12_v to xrsf_stage[xrsf_c12_i] + xrsf_c12_carry
+            set xrsf_c12_carry to math.floor(xrsf_c12_v / _x_base)
+            append("xrsf_c12_out", xrsf_c12_v - xrsf_c12_carry * _x_base)
+            set xrsf_c12_i to xrsf_c12_i + 1
+        end
+        set xrsf_c12_e to 0
+        while xrsf_c12_e < 1
+            append("xrsf_c12_out", xrsf_c12_carry % _x_base)
+            set xrsf_c12_carry to math.floor(xrsf_c12_carry / _x_base)
+            set xrsf_c12_e to xrsf_c12_e + 1
+        end
+        set xrsff_limb11 to xrsf_c12_out[11]
+        set xrsff_high to math.floor(xrsf_c12_out[10] / 32768)
+        set xrsff_low0 to xrsf_c12_out[0] + 19 * xrsff_high + 9728 * xrsff_limb11
+        set xrsff_low to []
+        append("xrsff_low", xrsff_low0)
+        set xrsff_j to 1
+        while xrsff_j < 10
+            append("xrsff_low", xrsf_c12_out[xrsff_j])
+            set xrsff_j to xrsff_j + 1
+        end
+        append("xrsff_low", xrsf_c12_out[10] % 32768)
+        set xrsff_fold_out to []
+        set xrsff_fold_carry to 0
+        set xrsff_fold_i to 0
+        while xrsff_fold_i < length(xrsff_low)
+            set xrsff_fold_v to xrsff_low[xrsff_fold_i] + xrsff_fold_carry
+            set xrsff_fold_carry to math.floor(xrsff_fold_v / _x_base)
+            append("xrsff_fold_out", xrsff_fold_v - xrsff_fold_carry * _x_base)
+            set xrsff_fold_i to xrsff_fold_i + 1
+        end
+        set xrsff_fold_e to 0
+        while xrsff_fold_e < 1
+            append("xrsff_fold_out", xrsff_fold_carry % _x_base)
+            set xrsff_fold_carry to math.floor(xrsff_fold_carry / _x_base)
+            set xrsff_fold_e to xrsff_fold_e + 1
+        end
+        set xrsff_11 to []
+        set xrsff_k to 0
+        while xrsff_k < _x_limbs
+            append("xrsff_11", xrsff_fold_out[xrsff_k])
+            set xrsff_k to xrsff_k + 1
+        end
+        set xrsff_result to _x_cond_sub_p_11_raw(xrsff_11)
+        give back xrsff_result
     end
 
     to _x_reduce_scalar_loop(coeffs)
         if not is_list(coeffs) or length(coeffs) is not _x_limbs then
             give back _x_fail("fast scalar reduction requires 11 coefficients")
         end
-        set xrsf_c13 to _x_carry_fixed_loop(coeffs, 2)
+        if _x_validate_coeffs(coeffs, _x_limbs, _x_limbs, "fast scalar coefficients") is not 1 then
+            give back nothing
+        end
+        set xrsf_c13_out to []
+        set xrsf_c13_carry to 0
+        set xrsf_c13_i to 0
+        while xrsf_c13_i < length(coeffs)
+            set xrsf_c13_v to coeffs[xrsf_c13_i] + xrsf_c13_carry
+            set xrsf_c13_carry to math.floor(xrsf_c13_v / _x_base)
+            append("xrsf_c13_out", xrsf_c13_v - xrsf_c13_carry * _x_base)
+            set xrsf_c13_i to xrsf_c13_i + 1
+        end
+        set xrsf_c13_e to 0
+        while xrsf_c13_e < 2
+            append("xrsf_c13_out", xrsf_c13_carry % _x_base)
+            set xrsf_c13_carry to math.floor(xrsf_c13_carry / _x_base)
+            set xrsf_c13_e to xrsf_c13_e + 1
+        end
+        if xrsf_c13_carry is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
         set xrsf_stage to []
-        append("xrsf_stage", xrsf_c13[0] + 9728 * xrsf_c13[11])
-        append("xrsf_stage", xrsf_c13[1] + 9728 * xrsf_c13[12])
+        append("xrsf_stage", xrsf_c13_out[0] + 9728 * xrsf_c13_out[11])
+        append("xrsf_stage", xrsf_c13_out[1] + 9728 * xrsf_c13_out[12])
         set xrsf_i to 2
         while xrsf_i < _x_limbs
-            append("xrsf_stage", xrsf_c13[xrsf_i])
+            append("xrsf_stage", xrsf_c13_out[xrsf_i])
             set xrsf_i to xrsf_i + 1
         end
-        set xrsf_12 to _x_carry_fixed_loop(xrsf_stage, 1)
-        give back _x_fold_255_fixed_loop(xrsf_12)
+        set xrsf_c12_out to []
+        set xrsf_c12_carry to 0
+        set xrsf_c12_i to 0
+        while xrsf_c12_i < length(xrsf_stage)
+            set xrsf_c12_v to xrsf_stage[xrsf_c12_i] + xrsf_c12_carry
+            set xrsf_c12_carry to math.floor(xrsf_c12_v / _x_base)
+            append("xrsf_c12_out", xrsf_c12_v - xrsf_c12_carry * _x_base)
+            set xrsf_c12_i to xrsf_c12_i + 1
+        end
+        set xrsf_c12_e to 0
+        while xrsf_c12_e < 1
+            append("xrsf_c12_out", xrsf_c12_carry % _x_base)
+            set xrsf_c12_carry to math.floor(xrsf_c12_carry / _x_base)
+            set xrsf_c12_e to xrsf_c12_e + 1
+        end
+        if xrsf_c12_carry is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        set xrsff_limb11 to xrsf_c12_out[11]
+        set xrsff_high to math.floor(xrsf_c12_out[10] / 32768)
+        set xrsff_low0 to xrsf_c12_out[0] + 19 * xrsff_high + 9728 * xrsff_limb11
+        set xrsff_low to []
+        append("xrsff_low", xrsff_low0)
+        set xrsff_j to 1
+        while xrsff_j < 10
+            append("xrsff_low", xrsf_c12_out[xrsff_j])
+            set xrsff_j to xrsff_j + 1
+        end
+        append("xrsff_low", xrsf_c12_out[10] % 32768)
+        set xrsff_fold_out to []
+        set xrsff_fold_carry to 0
+        set xrsff_fold_i to 0
+        while xrsff_fold_i < length(xrsff_low)
+            set xrsff_fold_v to xrsff_low[xrsff_fold_i] + xrsff_fold_carry
+            set xrsff_fold_carry to math.floor(xrsff_fold_v / _x_base)
+            append("xrsff_fold_out", xrsff_fold_v - xrsff_fold_carry * _x_base)
+            set xrsff_fold_i to xrsff_fold_i + 1
+        end
+        set xrsff_fold_e to 0
+        while xrsff_fold_e < 1
+            append("xrsff_fold_out", xrsff_fold_carry % _x_base)
+            set xrsff_fold_carry to math.floor(xrsff_fold_carry / _x_base)
+            set xrsff_fold_e to xrsff_fold_e + 1
+        end
+        if xrsff_fold_carry is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        if not is_list(xrsff_fold_out) or length(xrsff_fold_out) is not 12 or xrsff_fold_out[11] is not 0 then
+            give back _x_fail("folded field value overflowed the fixed 12-limb width")
+        end
+        set xrsff_11 to []
+        set xrsff_k to 0
+        while xrsff_k < _x_limbs
+            append("xrsff_11", xrsff_fold_out[xrsff_k])
+            set xrsff_k to xrsff_k + 1
+        end
+        set xrsff_result to _x_cond_sub_p_11_raw(xrsff_11)
+        if not is_list(xrsff_result) or _x_is_canonical_ok(xrsff_result) is not 1 then
+            give back _x_fail("reduced field element is not canonical")
+        end
+        give back xrsff_result
     end
 
-    to _x_mul_loop(left, right)
-        if not is_list(left) or not is_list(right) or length(left) is not _x_limbs or length(right) is not _x_limbs then
-            give back _x_fail("fast multiplication requires two 11-limb lists")
-        end
+    // Fixed-schedule field multiplication for validated canonical operands.
+    // No input validation early-exits or value/canonicality branches remain on
+    // the ladder hot path; fixed 21-coefficient reduction and 12-limb fold.
+    to _x_mul_loop_unchecked(left, right)
         set xmf_c0 to left[0] * right[0]
         set xmf_c1 to left[0] * right[1] + left[1] * right[0]
         set xmf_c2 to left[0] * right[2] + left[1] * right[1] + left[2] * right[0]
@@ -1131,13 +1669,118 @@ module crypto_x25519
         set xmf_c18 to left[8] * right[10] + left[9] * right[9] + left[10] * right[8]
         set xmf_c19 to left[9] * right[10] + left[10] * right[9]
         set xmf_c20 to left[10] * right[10]
-        give back _x_reduce_product_loop([xmf_c0, xmf_c1, xmf_c2, xmf_c3, xmf_c4, xmf_c5, xmf_c6, xmf_c7, xmf_c8, xmf_c9, xmf_c10, xmf_c11, xmf_c12, xmf_c13, xmf_c14, xmf_c15, xmf_c16, xmf_c17, xmf_c18, xmf_c19, xmf_c20])
+        set xmf_coeffs to [xmf_c0, xmf_c1, xmf_c2, xmf_c3, xmf_c4, xmf_c5, xmf_c6, xmf_c7, xmf_c8, xmf_c9, xmf_c10, xmf_c11, xmf_c12, xmf_c13, xmf_c14, xmf_c15, xmf_c16, xmf_c17, xmf_c18, xmf_c19, xmf_c20]
+        set xmfr_c23_out to []
+        set xmfr_c23_carry to 0
+        set xmfr_c23_i to 0
+        while xmfr_c23_i < length(xmf_coeffs)
+            set xmfr_c23_v to xmf_coeffs[xmfr_c23_i] + xmfr_c23_carry
+            set xmfr_c23_carry to math.floor(xmfr_c23_v / _x_base)
+            append("xmfr_c23_out", xmfr_c23_v - xmfr_c23_carry * _x_base)
+            set xmfr_c23_i to xmfr_c23_i + 1
+        end
+        set xmfr_c23_e to 0
+        while xmfr_c23_e < 2
+            append("xmfr_c23_out", xmfr_c23_carry % _x_base)
+            set xmfr_c23_carry to math.floor(xmfr_c23_carry / _x_base)
+            set xmfr_c23_e to xmfr_c23_e + 1
+        end
+        set xmfr_stage1 to []
+        set xmfr_i to 0
+        while xmfr_i < _x_limbs
+            append("xmfr_stage1", xmfr_c23_out[xmfr_i] + 9728 * xmfr_c23_out[_x_limbs + xmfr_i])
+            set xmfr_i to xmfr_i + 1
+        end
+        append("xmfr_stage1", 9728 * xmfr_c23_out[22])
+        set xmfr_c13_out to []
+        set xmfr_c13_carry to 0
+        set xmfr_c13_i to 0
+        while xmfr_c13_i < length(xmfr_stage1)
+            set xmfr_c13_v to xmfr_stage1[xmfr_c13_i] + xmfr_c13_carry
+            set xmfr_c13_carry to math.floor(xmfr_c13_v / _x_base)
+            append("xmfr_c13_out", xmfr_c13_v - xmfr_c13_carry * _x_base)
+            set xmfr_c13_i to xmfr_c13_i + 1
+        end
+        set xmfr_c13_e to 0
+        while xmfr_c13_e < 1
+            append("xmfr_c13_out", xmfr_c13_carry % _x_base)
+            set xmfr_c13_carry to math.floor(xmfr_c13_carry / _x_base)
+            set xmfr_c13_e to xmfr_c13_e + 1
+        end
+        set xmfr_stage2 to []
+        append("xmfr_stage2", xmfr_c13_out[0] + 9728 * xmfr_c13_out[11])
+        append("xmfr_stage2", xmfr_c13_out[1] + 9728 * xmfr_c13_out[12])
+        set xmfr_i to 2
+        while xmfr_i < _x_limbs
+            append("xmfr_stage2", xmfr_c13_out[xmfr_i])
+            set xmfr_i to xmfr_i + 1
+        end
+        set xmfr_c12_out to []
+        set xmfr_c12_carry to 0
+        set xmfr_c12_i to 0
+        while xmfr_c12_i < length(xmfr_stage2)
+            set xmfr_c12_v to xmfr_stage2[xmfr_c12_i] + xmfr_c12_carry
+            set xmfr_c12_carry to math.floor(xmfr_c12_v / _x_base)
+            append("xmfr_c12_out", xmfr_c12_v - xmfr_c12_carry * _x_base)
+            set xmfr_c12_i to xmfr_c12_i + 1
+        end
+        set xmfr_c12_e to 0
+        while xmfr_c12_e < 1
+            append("xmfr_c12_out", xmfr_c12_carry % _x_base)
+            set xmfr_c12_carry to math.floor(xmfr_c12_carry / _x_base)
+            set xmfr_c12_e to xmfr_c12_e + 1
+        end
+        set xmfrf_limb11 to xmfr_c12_out[11]
+        set xmfrf_high to math.floor(xmfr_c12_out[10] / 32768)
+        set xmfrf_low0 to xmfr_c12_out[0] + 19 * xmfrf_high + 9728 * xmfrf_limb11
+        set xmfrf_low to []
+        append("xmfrf_low", xmfrf_low0)
+        set xmfrf_j to 1
+        while xmfrf_j < 10
+            append("xmfrf_low", xmfr_c12_out[xmfrf_j])
+            set xmfrf_j to xmfrf_j + 1
+        end
+        append("xmfrf_low", xmfr_c12_out[10] % 32768)
+        set xmfrf_fold_out to []
+        set xmfrf_fold_carry to 0
+        set xmfrf_fold_i to 0
+        while xmfrf_fold_i < length(xmfrf_low)
+            set xmfrf_fold_v to xmfrf_low[xmfrf_fold_i] + xmfrf_fold_carry
+            set xmfrf_fold_carry to math.floor(xmfrf_fold_v / _x_base)
+            append("xmfrf_fold_out", xmfrf_fold_v - xmfrf_fold_carry * _x_base)
+            set xmfrf_fold_i to xmfrf_fold_i + 1
+        end
+        set xmfrf_fold_e to 0
+        while xmfrf_fold_e < 1
+            append("xmfrf_fold_out", xmfrf_fold_carry % _x_base)
+            set xmfrf_fold_carry to math.floor(xmfrf_fold_carry / _x_base)
+            set xmfrf_fold_e to xmfrf_fold_e + 1
+        end
+        set xmfrf_11 to []
+        set xmfrf_k to 0
+        while xmfrf_k < _x_limbs
+            append("xmfrf_11", xmfrf_fold_out[xmfrf_k])
+            set xmfrf_k to xmfrf_k + 1
+        end
+        give back _x_cond_sub_p_11_raw_unchecked(xmfrf_11)
     end
 
-    to _x_sq_loop(value)
-        if not is_list(value) or length(value) is not _x_limbs then
-            give back _x_fail("fast squaring requires an 11-limb list")
+    to _x_mul_loop(left, right)
+        if not is_list(left) or not is_list(right) or length(left) is not _x_limbs or length(right) is not _x_limbs then
+            give back _x_fail("fast multiplication requires two 11-limb lists")
         end
+        if _x_validate_field_limbs(left, "fast multiplication left operand") is not 1 then
+            give back nothing
+        end
+        if _x_validate_field_limbs(right, "fast multiplication right operand") is not 1 then
+            give back nothing
+        end
+        give back _x_mul_loop_unchecked(left, right)
+    end
+
+    // Fixed-schedule field squaring for validated canonical operands; no
+    // value-dependent validation or canonicality branches.
+    to _x_sq_loop_unchecked(value)
         set xsf_c0 to value[0] * value[0]
         set xsf_c1 to 2 * value[0] * value[1]
         set xsf_c2 to 2 * value[0] * value[2] + value[1] * value[1]
@@ -1159,7 +1802,121 @@ module crypto_x25519
         set xsf_c18 to 2 * value[8] * value[10] + value[9] * value[9]
         set xsf_c19 to 2 * value[9] * value[10]
         set xsf_c20 to value[10] * value[10]
-        give back _x_reduce_product_loop([xsf_c0, xsf_c1, xsf_c2, xsf_c3, xsf_c4, xsf_c5, xsf_c6, xsf_c7, xsf_c8, xsf_c9, xsf_c10, xsf_c11, xsf_c12, xsf_c13, xsf_c14, xsf_c15, xsf_c16, xsf_c17, xsf_c18, xsf_c19, xsf_c20])
+        set xsf_coeffs to [xsf_c0, xsf_c1, xsf_c2, xsf_c3, xsf_c4, xsf_c5, xsf_c6, xsf_c7, xsf_c8, xsf_c9, xsf_c10, xsf_c11, xsf_c12, xsf_c13, xsf_c14, xsf_c15, xsf_c16, xsf_c17, xsf_c18, xsf_c19, xsf_c20]
+        set xsfr_c23_out to []
+        set xsfr_c23_carry to 0
+        set xsfr_c23_i to 0
+        while xsfr_c23_i < length(xsf_coeffs)
+            set xsfr_c23_v to xsf_coeffs[xsfr_c23_i] + xsfr_c23_carry
+            set xsfr_c23_carry to math.floor(xsfr_c23_v / _x_base)
+            append("xsfr_c23_out", xsfr_c23_v - xsfr_c23_carry * _x_base)
+            set xsfr_c23_i to xsfr_c23_i + 1
+        end
+        set xsfr_c23_e to 0
+        while xsfr_c23_e < 2
+            append("xsfr_c23_out", xsfr_c23_carry % _x_base)
+            set xsfr_c23_carry to math.floor(xsfr_c23_carry / _x_base)
+            set xsfr_c23_e to xsfr_c23_e + 1
+        end
+        set xsfr_stage1 to []
+        set xsfr_i to 0
+        while xsfr_i < _x_limbs
+            append("xsfr_stage1", xsfr_c23_out[xsfr_i] + 9728 * xsfr_c23_out[_x_limbs + xsfr_i])
+            set xsfr_i to xsfr_i + 1
+        end
+        append("xsfr_stage1", 9728 * xsfr_c23_out[22])
+        set xsfr_c13_out to []
+        set xsfr_c13_carry to 0
+        set xsfr_c13_i to 0
+        while xsfr_c13_i < length(xsfr_stage1)
+            set xsfr_c13_v to xsfr_stage1[xsfr_c13_i] + xsfr_c13_carry
+            set xsfr_c13_carry to math.floor(xsfr_c13_v / _x_base)
+            append("xsfr_c13_out", xsfr_c13_v - xsfr_c13_carry * _x_base)
+            set xsfr_c13_i to xsfr_c13_i + 1
+        end
+        set xsfr_c13_e to 0
+        while xsfr_c13_e < 1
+            append("xsfr_c13_out", xsfr_c13_carry % _x_base)
+            set xsfr_c13_carry to math.floor(xsfr_c13_carry / _x_base)
+            set xsfr_c13_e to xsfr_c13_e + 1
+        end
+        set xsfr_stage2 to []
+        append("xsfr_stage2", xsfr_c13_out[0] + 9728 * xsfr_c13_out[11])
+        append("xsfr_stage2", xsfr_c13_out[1] + 9728 * xsfr_c13_out[12])
+        set xsfr_i to 2
+        while xsfr_i < _x_limbs
+            append("xsfr_stage2", xsfr_c13_out[xsfr_i])
+            set xsfr_i to xsfr_i + 1
+        end
+        set xsfr_c12_out to []
+        set xsfr_c12_carry to 0
+        set xsfr_c12_i to 0
+        while xsfr_c12_i < length(xsfr_stage2)
+            set xsfr_c12_v to xsfr_stage2[xsfr_c12_i] + xsfr_c12_carry
+            set xsfr_c12_carry to math.floor(xsfr_c12_v / _x_base)
+            append("xsfr_c12_out", xsfr_c12_v - xsfr_c12_carry * _x_base)
+            set xsfr_c12_i to xsfr_c12_i + 1
+        end
+        set xsfr_c12_e to 0
+        while xsfr_c12_e < 1
+            append("xsfr_c12_out", xsfr_c12_carry % _x_base)
+            set xsfr_c12_carry to math.floor(xsfr_c12_carry / _x_base)
+            set xsfr_c12_e to xsfr_c12_e + 1
+        end
+        set xsfrf_limb11 to xsfr_c12_out[11]
+        set xsfrf_high to math.floor(xsfr_c12_out[10] / 32768)
+        set xsfrf_low0 to xsfr_c12_out[0] + 19 * xsfrf_high + 9728 * xsfrf_limb11
+        set xsfrf_low to []
+        append("xsfrf_low", xsfrf_low0)
+        set xsfrf_j to 1
+        while xsfrf_j < 10
+            append("xsfrf_low", xsfr_c12_out[xsfrf_j])
+            set xsfrf_j to xsfrf_j + 1
+        end
+        append("xsfrf_low", xsfr_c12_out[10] % 32768)
+        set xsfrf_fold_out to []
+        set xsfrf_fold_carry to 0
+        set xsfrf_fold_i to 0
+        while xsfrf_fold_i < length(xsfrf_low)
+            set xsfrf_fold_v to xsfrf_low[xsfrf_fold_i] + xsfrf_fold_carry
+            set xsfrf_fold_carry to math.floor(xsfrf_fold_v / _x_base)
+            append("xsfrf_fold_out", xsfrf_fold_v - xsfrf_fold_carry * _x_base)
+            set xsfrf_fold_i to xsfrf_fold_i + 1
+        end
+        set xsfrf_fold_e to 0
+        while xsfrf_fold_e < 1
+            append("xsfrf_fold_out", xsfrf_fold_carry % _x_base)
+            set xsfrf_fold_carry to math.floor(xsfrf_fold_carry / _x_base)
+            set xsfrf_fold_e to xsfrf_fold_e + 1
+        end
+        set xsfrf_11 to []
+        set xsfrf_k to 0
+        while xsfrf_k < _x_limbs
+            append("xsfrf_11", xsfrf_fold_out[xsfrf_k])
+            set xsfrf_k to xsfrf_k + 1
+        end
+        give back _x_cond_sub_p_11_raw_unchecked(xsfrf_11)
+    end
+
+    to _x_sq_loop(value)
+        if not is_list(value) or length(value) is not _x_limbs then
+            give back _x_fail("fast squaring requires an 11-limb list")
+        end
+        if _x_validate_field_limbs(value, "fast squaring operand") is not 1 then
+            give back nothing
+        end
+        give back _x_sq_loop_unchecked(value)
+    end
+
+    // Fixed-count squaring over an already validated canonical operand.
+    to _x_sq_n_loop_unchecked(value, count)
+        set xsnfu_result to value
+        set xsnfu_i to 0
+        while xsnfu_i < count
+            set xsnfu_result to _x_sq_loop_unchecked(xsnfu_result)
+            set xsnfu_i to xsnfu_i + 1
+        end
+        give back xsnfu_result
     end
 
     to _x_sq_n_loop(value, count)
@@ -1169,45 +1926,41 @@ module crypto_x25519
         if not _x_is_finite_number(count) or count is not math.floor(count) or count < 0 or count > 1024 then
             give back _x_fail("repeated squaring count must be a whole number between 0 and 1024")
         end
-        set xsnf_result to value
-        set xsnf_i to 0
-        while xsnf_i < count
-            set xsnf_result to _x_sq_loop(xsnf_result)
-            if not is_list(xsnf_result) then
-                give back nothing
-            end
-            set xsnf_i to xsnf_i + 1
-        end
-        give back xsnf_result
+        give back _x_sq_n_loop_unchecked(value, count)
+    end
+
+    // Fixed addition chain inversion over a validated canonical operand.
+    to _x_inv_loop_unchecked(z)
+        set xifu_t0 to _x_sq_loop_unchecked(z)
+        set xifu_t1 to _x_sq_n_loop_unchecked(xifu_t0, 2)
+        set xifu_t1 to _x_mul_loop_unchecked(z, xifu_t1)
+        set xifu_t0 to _x_mul_loop_unchecked(xifu_t0, xifu_t1)
+        set xifu_t2 to _x_sq_loop_unchecked(xifu_t0)
+        set xifu_t1 to _x_mul_loop_unchecked(xifu_t1, xifu_t2)
+        set xifu_t2 to _x_sq_loop_unchecked(xifu_t1)
+        set xifu_t2 to _x_sq_n_loop_unchecked(xifu_t2, 4)
+        set xifu_t1 to _x_mul_loop_unchecked(xifu_t2, xifu_t1)
+        set xifu_t2 to _x_sq_n_loop_unchecked(xifu_t1, 10)
+        set xifu_t2 to _x_mul_loop_unchecked(xifu_t2, xifu_t1)
+        set xifu_t3 to _x_sq_n_loop_unchecked(xifu_t2, 20)
+        set xifu_t2 to _x_mul_loop_unchecked(xifu_t3, xifu_t2)
+        set xifu_t2 to _x_sq_n_loop_unchecked(xifu_t2, 10)
+        set xifu_t1 to _x_mul_loop_unchecked(xifu_t1, xifu_t2)
+        set xifu_t2 to _x_sq_n_loop_unchecked(xifu_t1, 50)
+        set xifu_t2 to _x_mul_loop_unchecked(xifu_t2, xifu_t1)
+        set xifu_t3 to _x_sq_n_loop_unchecked(xifu_t2, 100)
+        set xifu_t2 to _x_mul_loop_unchecked(xifu_t3, xifu_t2)
+        set xifu_t2 to _x_sq_n_loop_unchecked(xifu_t2, 50)
+        set xifu_t1 to _x_mul_loop_unchecked(xifu_t1, xifu_t2)
+        set xifu_t1 to _x_sq_n_loop_unchecked(xifu_t1, 5)
+        give back _x_mul_loop_unchecked(xifu_t1, xifu_t0)
     end
 
     to _x_inv_loop(z)
         if _x_validate_field_limbs(z, "fast inversion operand") is not 1 then
             give back nothing
         end
-        set xif_t0 to _x_sq_loop(z)
-        set xif_t1 to _x_sq_n_loop(xif_t0, 2)
-        set xif_t1 to _x_mul_loop(z, xif_t1)
-        set xif_t0 to _x_mul_loop(xif_t0, xif_t1)
-        set xif_t2 to _x_sq_loop(xif_t0)
-        set xif_t1 to _x_mul_loop(xif_t1, xif_t2)
-        set xif_t2 to _x_sq_loop(xif_t1)
-        set xif_t2 to _x_sq_n_loop(xif_t2, 4)
-        set xif_t1 to _x_mul_loop(xif_t2, xif_t1)
-        set xif_t2 to _x_sq_n_loop(xif_t1, 10)
-        set xif_t2 to _x_mul_loop(xif_t2, xif_t1)
-        set xif_t3 to _x_sq_n_loop(xif_t2, 20)
-        set xif_t2 to _x_mul_loop(xif_t3, xif_t2)
-        set xif_t2 to _x_sq_n_loop(xif_t2, 10)
-        set xif_t1 to _x_mul_loop(xif_t1, xif_t2)
-        set xif_t2 to _x_sq_n_loop(xif_t1, 50)
-        set xif_t2 to _x_mul_loop(xif_t2, xif_t1)
-        set xif_t3 to _x_sq_n_loop(xif_t2, 100)
-        set xif_t2 to _x_mul_loop(xif_t3, xif_t2)
-        set xif_t2 to _x_sq_n_loop(xif_t2, 50)
-        set xif_t1 to _x_mul_loop(xif_t1, xif_t2)
-        set xif_t1 to _x_sq_n_loop(xif_t1, 5)
-        give back _x_mul_loop(xif_t1, xif_t0)
+        give back _x_inv_loop_unchecked(z)
     end
 
     to _x_add_loop(left, right)
@@ -1253,58 +2006,118 @@ module crypto_x25519
         give back _x_cond_sub_loop(xsf_diff.limbs)
     end
 
-    to _x_add_canonical_loop(left, right)
-        set xacl_raw to _x_add_raw_loop(left, right)
-        if length(xacl_raw) is not _x_limbs then
-            give back _x_fail("canonical fast addition overflowed the 11-limb width")
+    // Ladder hot-path canonical addition: fixed 11+1 limb carry and fixed fold.
+    to _x_add_canonical_loop_unchecked(left, right)
+        set xaclu_raw to []
+        set xaclu_carry to 0
+        set xaclu_i to 0
+        while xaclu_i < _x_limbs
+            set xaclu_v to left[xaclu_i] + right[xaclu_i] + xaclu_carry
+            set xaclu_carry to math.floor(xaclu_v / _x_base)
+            append("xaclu_raw", xaclu_v - xaclu_carry * _x_base)
+            set xaclu_i to xaclu_i + 1
         end
-        give back _x_cond_sub_loop(xacl_raw)
+        append("xaclu_raw", xaclu_carry)
+        give back _x_fold_255_fixed_unchecked(xaclu_raw)
+    end
+
+    // Ladder hot-path canonical subtraction: computes (left + p) - right in
+    // fixed 11-limb loops then a branch-free conditional subtraction.
+    to _x_sub_canonical_loop_unchecked(left, right)
+        set xsclu_temp to []
+        set xsclu_carry to 0
+        set xsclu_i to 0
+        while xsclu_i < _x_limbs
+            set xsclu_v to left[xsclu_i] + _x_p[xsclu_i] + xsclu_carry
+            set xsclu_carry to math.floor(xsclu_v / _x_base)
+            append("xsclu_temp", xsclu_v - xsclu_carry * _x_base)
+            set xsclu_i to xsclu_i + 1
+        end
+        set xsclu_diff to []
+        set xsclu_borrow to 0
+        set xsclu_i to 0
+        while xsclu_i < _x_limbs
+            set xsclu_t to xsclu_temp[xsclu_i] - right[xsclu_i] - xsclu_borrow
+            set xsclu_q to math.floor(xsclu_t / _x_base)
+            set xsclu_borrow to 0 - xsclu_q
+            append("xsclu_diff", xsclu_t - xsclu_q * _x_base)
+            set xsclu_i to xsclu_i + 1
+        end
+        give back _x_cond_sub_p_11_raw_unchecked(xsclu_diff)
+    end
+
+    // Ladder hot-path constant-factor multiplication over validated limbs.
+    to _x_mul_scalar_loop_unchecked(value, factor)
+        set xmslu_coeffs to []
+        set xmslu_i to 0
+        while xmslu_i < _x_limbs
+            append("xmslu_coeffs", value[xmslu_i] * factor)
+            set xmslu_i to xmslu_i + 1
+        end
+        give back _x_reduce_scalar_loop_unchecked(xmslu_coeffs)
+    end
+
+    // Ladder hot-path conditional swap. Fixed 11-limb loop, arithmetic masks,
+    // no operand validation or secret-bit branch.
+    to _x_cswap_loop_unchecked(x2, x3, z2, z3, bit)
+        set xswu_x2 to []
+        set xswu_x3 to []
+        set xswu_z2 to []
+        set xswu_z3 to []
+        set xswu_i to 0
+        while xswu_i < _x_limbs
+            set xswu_dx to x3[xswu_i] - x2[xswu_i]
+            append("xswu_x2", x2[xswu_i] + xswu_dx * bit)
+            append("xswu_x3", x3[xswu_i] - xswu_dx * bit)
+            set xswu_dz to z3[xswu_i] - z2[xswu_i]
+            append("xswu_z2", z2[xswu_i] + xswu_dz * bit)
+            append("xswu_z3", z3[xswu_i] - xswu_dz * bit)
+            set xswu_i to xswu_i + 1
+        end
+        give back {x2: xswu_x2, x3: xswu_x3, z2: xswu_z2, z3: xswu_z3}
+    end
+
+    to _x_add_canonical_loop(left, right)
+        if _x_is_canonical_ok(left) is not 1 or _x_is_canonical_ok(right) is not 1 then
+            give back _x_fail("canonical fast addition requires two canonical 11-limb field elements")
+        end
+        give back _x_add_canonical_loop_unchecked(left, right)
     end
 
     to _x_sub_canonical_loop(left, right)
-        set xscl_temp to _x_add_raw_loop(left, _x_p)
-        if length(xscl_temp) is not _x_limbs then
-            give back _x_fail("canonical fast subtraction overflowed the 11-limb width")
+        if _x_is_canonical_ok(left) is not 1 or _x_is_canonical_ok(right) is not 1 then
+            give back _x_fail("canonical fast subtraction requires two canonical 11-limb field elements")
         end
-        set xscl_diff to _x_sub_raw_loop(xscl_temp, right)
-        if xscl_diff.borrow is not 0 then
-            give back _x_fail("canonical fast subtraction underflowed")
-        end
-        give back _x_cond_sub_loop(xscl_diff.limbs)
+        give back _x_sub_canonical_loop_unchecked(left, right)
     end
 
     to _x_mul_scalar_loop(value, factor)
         if not _x_is_finite_number(factor) or factor < 0 or factor is not math.floor(factor) or factor > _x_max_scale_factor then
             give back _x_fail("scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
         end
-        if _x_validate_bounded_limbs(value, _x_limbs, _x_limbs, "fast scalar field limbs") is not 1 then
+        if _x_validate_field_limbs(value, "fast scalar field limbs") is not 1 then
             give back nothing
         end
-        set xmsf_coeffs to []
-        set xmsf_i to 0
-        while xmsf_i < _x_limbs
-            append("xmsf_coeffs", value[xmsf_i] * factor)
-            set xmsf_i to xmsf_i + 1
-        end
-        give back _x_reduce_scalar_loop(xmsf_coeffs)
+        give back _x_mul_scalar_loop_unchecked(value, factor)
     end
 
     to _x_cswap_loop(x2, x3, z2, z3, bit)
-        set xswf_x2 to []
-        set xswf_x3 to []
-        set xswf_z2 to []
-        set xswf_z3 to []
-        set xswf_i to 0
-        while xswf_i < _x_limbs
-            set xswf_dx to x3[xswf_i] - x2[xswf_i]
-            append("xswf_x2", x2[xswf_i] + xswf_dx * bit)
-            append("xswf_x3", x3[xswf_i] - xswf_dx * bit)
-            set xswf_dz to z3[xswf_i] - z2[xswf_i]
-            append("xswf_z2", z2[xswf_i] + xswf_dz * bit)
-            append("xswf_z3", z3[xswf_i] - xswf_dz * bit)
-            set xswf_i to xswf_i + 1
+        if _x_validate_field_limbs(x2, "fast swap x2") is not 1 then
+            give back nothing
         end
-        give back {x2: xswf_x2, x3: xswf_x3, z2: xswf_z2, z3: xswf_z3}
+        if _x_validate_field_limbs(x3, "fast swap x3") is not 1 then
+            give back nothing
+        end
+        if _x_validate_field_limbs(z2, "fast swap z2") is not 1 then
+            give back nothing
+        end
+        if _x_validate_field_limbs(z3, "fast swap z3") is not 1 then
+            give back nothing
+        end
+        if (bit is not 0) and (bit is not 1) then
+            give back _x_fail("swap bit must be 0 or 1")
+        end
+        give back _x_cswap_loop_unchecked(x2, x3, z2, z3, bit)
     end
 
     // Internal fast arithmetic used only inside the ladder. Every
@@ -1318,8 +2131,13 @@ module crypto_x25519
         if not _x_is_finite_number(index) or index is not math.floor(index) or index < 0 or index >= length(data) * 8 then
             give back _x_fail("bit index is out of range")
         end
-        if not _x_is_byte(data[math.floor(index / 8)]) then
-            give back _x_fail("bit data byte must be a whole number between 0 and 255")
+        set xdbf_check_i to 0
+        while xdbf_check_i < length(data)
+            set xdbf_v to data[xdbf_check_i]
+            if not is_number(xdbf_v) or xdbf_v < 0 or xdbf_v > 255 or xdbf_v % 1 is not 0 then
+                give back _x_fail("bit data byte at index " + to_text(xdbf_check_i) + " must be a whole number between 0 and 255")
+            end
+            set xdbf_check_i to xdbf_check_i + 1
         end
         set xdbf_byte to math.floor(index / 8)
         set xdbf_bit to index % 8
@@ -1418,7 +2236,7 @@ module crypto_x25519
         if not _x_is_finite_number(factor) or factor < 0 or factor is not math.floor(factor) or factor > _x_max_scale_factor then
             give back _x_fail("scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
         end
-        if _x_validate_bounded_limbs(value, _x_limbs, _x_limbs, "fast scalar field limbs") is not 1 then
+        if _x_validate_field_limbs(value, "fast scalar field limbs") is not 1 then
             give back nothing
         end
         give back _x_mul_scalar_loop(value, factor)
@@ -1676,7 +2494,10 @@ module crypto_x25519
             give back nothing
         end
         set xrr_12 to _x_reduce_width_fixed(limbs)
-        if xrr_12 is nothing or length(xrr_12) is not 12 then
+        if xrr_12 is nothing then
+            give back _x_fail("reduction round did not produce fixed 12-limb width")
+        end
+        if not is_list(xrr_12) or length(xrr_12) is not 12 then
             give back _x_fail("reduction round did not produce fixed 12-limb width")
         end
         // Enforce the declared wide width contract: the fixed carry output
@@ -2009,24 +2830,29 @@ module crypto_x25519
     // a fixed 10+1 limb loop over already validated canonical limbs. Redblue
     // interpreter timing is not guaranteed data-independent; the fixed loop
     // shape is an algorithmic property, not a formal constant-time claim.
+    // Branch-free fixed-width ladder output encoder. Assumes validated limbs;
+    // no canonicality or value comparisons occur on the hot path.
+    to _x_encode_limbs_ladder_unchecked(value)
+        set xel_u_out to []
+        set xel_u_i to 0
+        while xel_u_i < 10
+            set xel_u_v to value[xel_u_i]
+            append("xel_u_out", _x_norm_byte(xel_u_v % 256))
+            append("xel_u_out", _x_norm_byte(math.floor(xel_u_v / 256) % 256))
+            append("xel_u_out", _x_norm_byte(math.floor(xel_u_v / 65536) % 256))
+            set xel_u_i to xel_u_i + 1
+        end
+        append("xel_u_out", _x_norm_byte(value[10] % 256))
+        append("xel_u_out", _x_norm_byte(math.floor(value[10] / 256) % 256))
+        give back xel_u_out
+    end
+
     to _x_encode_limbs_ladder(value)
         set xell_check to _x_is_canonical_field(value)
         if xell_check is not 1 then
             give back nothing
         end
-        set xell_src to _x_copy(value)
-        set xell_out to []
-        set xell_i to 0
-        while xell_i < 10
-            set xell_v to xell_src[xell_i]
-            append("xell_out", _x_norm_byte(xell_v % 256))
-            append("xell_out", _x_norm_byte(math.floor(xell_v / 256) % 256))
-            append("xell_out", _x_norm_byte(math.floor(xell_v / 65536) % 256))
-            set xell_i to xell_i + 1
-        end
-        append("xell_out", _x_norm_byte(xell_src[10] % 256))
-        append("xell_out", _x_norm_byte(math.floor(xell_src[10] / 256) % 256))
-        give back xell_out
+        give back _x_encode_limbs_ladder_unchecked(value)
     end
 
     to _x_to_bytes_ladder(value)
@@ -2035,11 +2861,8 @@ module crypto_x25519
         end
         set xtl_pad to _x_copy(value)
         append("xtl_pad", 0)
-        set xtl_canonical to _x_fold_255_fixed_fast_core(xtl_pad)
-        if not is_list(xtl_canonical) then
-            give back nothing
-        end
-        give back _x_encode_limbs_ladder(xtl_canonical)
+        set xtl_canonical to _x_fold_255_fixed_unchecked(xtl_pad)
+        give back _x_encode_limbs_ladder_unchecked(xtl_canonical)
     end
 
     to _x_sq_n(value, count)
@@ -2303,6 +3126,85 @@ module crypto_x25519
     // verified constant-time guarantee: the Redblue interpreter makes no
     // promise of data-independent execution timing. See README "Behavior and
     // errors".
+    //
+    // Structural contract for the Montgomery ladder hot path. The ladder core
+    // delegates every secret-derived operation to the unchecked fixed-width
+    // cores listed here (fixed loop schedules and limb widths, arithmetic
+    // conditional swap, no validation/canonicality/swap-bit branches). The only
+    // value validation occurs in the _x_ladder boundary wrapper before the core
+    // is called. Redblue still offers no formal interpreter-level timing claim.
+    to _x_ladder_hot_path_contract()
+        give back {
+            iteration_bits: 255,
+            conditional_swap: "arithmetic_fixed_11_limb",
+            arithmetic: [
+                "_x_add_canonical_loop_unchecked",
+                "_x_sub_canonical_loop_unchecked",
+                "_x_mul_loop_unchecked",
+                "_x_sq_loop_unchecked",
+                "_x_sq_n_loop_unchecked",
+                "_x_mul_scalar_loop_unchecked",
+                "_x_inv_loop_unchecked",
+                "_x_cswap_loop_unchecked",
+                "_x_fold_255_fixed_unchecked",
+                "_x_cond_sub_p_11_raw_unchecked",
+                "_x_encode_limbs_ladder_unchecked"
+            ],
+            validation_in_hot_path: no,
+            native_constant_time_binding: no,
+            interpreter_timing_guaranteed: no
+        }
+    end
+
+    // Branch-free Montgomery ladder core. Inputs are already validated,
+    // clamped scalar bytes and a canonical u-coordinate. Every arithmetic step
+    // uses the unchecked fixed-width cores above: fixed loop schedule, fixed
+    // limb widths, arithmetic conditional swaps, no value-dependent validation,
+    // canonicality, list-shape, or swap-bit branches over secret-derived data.
+    // Redblue interpreter timing itself is still not formally guaranteed.
+    to _x_ladder_core(scalar_clamped, u_canonical)
+        set xl_u_data to _x_copy(u_canonical)
+        set xl_x1 to _x_copy(xl_u_data)
+        set xl_x2 to _x_copy(_x_one)
+        set xl_z2 to _x_copy(_x_zero)
+        set xl_x3 to _x_copy(xl_u_data)
+        set xl_z3 to _x_copy(_x_one)
+        set xl_swap to 0
+        set xl_i to 254
+        while xl_i >= 0
+            set xl_byte_i to math.floor(xl_i / 8)
+            set xl_bit_i to xl_i % 8
+            set xl_bit to math.floor(scalar_clamped[xl_byte_i] / _x_pow2[xl_bit_i]) % 2
+            set xl_swap to xl_swap + xl_bit - 2 * xl_swap * xl_bit
+            set xl_pair to _x_cswap_loop_unchecked(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
+            set xl_x2 to xl_pair.x2
+            set xl_x3 to xl_pair.x3
+            set xl_z2 to xl_pair.z2
+            set xl_z3 to xl_pair.z3
+            set xl_swap to xl_bit
+            set xl_a to _x_add_canonical_loop_unchecked(xl_x2, xl_z2)
+            set xl_aa to _x_sq_loop_unchecked(xl_a)
+            set xl_b to _x_sub_canonical_loop_unchecked(xl_x2, xl_z2)
+            set xl_bb to _x_sq_loop_unchecked(xl_b)
+            set xl_e to _x_sub_canonical_loop_unchecked(xl_aa, xl_bb)
+            set xl_c to _x_add_canonical_loop_unchecked(xl_x3, xl_z3)
+            set xl_d to _x_sub_canonical_loop_unchecked(xl_x3, xl_z3)
+            set xl_da to _x_mul_loop_unchecked(xl_d, xl_a)
+            set xl_cb to _x_mul_loop_unchecked(xl_c, xl_b)
+            set xl_x3 to _x_sq_loop_unchecked(_x_add_canonical_loop_unchecked(xl_da, xl_cb))
+            set xl_z3 to _x_mul_loop_unchecked(xl_x1, _x_sq_loop_unchecked(_x_sub_canonical_loop_unchecked(xl_da, xl_cb)))
+            set xl_x2 to _x_mul_loop_unchecked(xl_aa, xl_bb)
+            set xl_z2 to _x_mul_loop_unchecked(xl_e, _x_add_canonical_loop_unchecked(xl_aa, _x_mul_scalar_loop_unchecked(xl_e, _x_a24)))
+            set xl_i to xl_i - 1
+        end
+        set xl_pair to _x_cswap_loop_unchecked(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
+        set xl_x2 to xl_pair.x2
+        set xl_x3 to xl_pair.x3
+        set xl_z2 to xl_pair.z2
+        set xl_z3 to xl_pair.z3
+        give back _x_encode_limbs_ladder_unchecked(_x_mul_loop_unchecked(xl_x2, _x_inv_loop_unchecked(xl_z2)))
+    end
+
     to _x_ladder(scalar, u)
         set xl_scalar_data to _x_material_bytes(scalar, _x_max_key_bytes, "ladder scalar")
         if not is_list(xl_scalar_data) then
@@ -2331,43 +3233,7 @@ module crypto_x25519
         // mutable list: every helper is functional today, and copying here
         // keeps that assumption from silently becoming a correctness bug if a
         // future helper mutates its argument in place.
-        set xl_x1 to _x_copy(xl_u_data)
-        set xl_x2 to _x_one
-        set xl_z2 to _x_zero
-        set xl_x3 to _x_copy(xl_u_data)
-        set xl_z3 to _x_one
-        set xl_swap to 0
-        set xl_i to 254
-        while xl_i >= 0
-            set xl_bit to _x_data_bit_fast_core(xl_scalar_clamped, xl_i)
-            set xl_swap to xl_swap + xl_bit - 2 * xl_swap * xl_bit
-            set xl_pair to _x_cswap_loop(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
-            set xl_x2 to xl_pair.x2
-            set xl_x3 to xl_pair.x3
-            set xl_z2 to xl_pair.z2
-            set xl_z3 to xl_pair.z3
-            set xl_swap to xl_bit
-            set xl_a to _x_add_canonical_loop(xl_x2, xl_z2)
-            set xl_aa to _x_sq_loop(xl_a)
-            set xl_b to _x_sub_canonical_loop(xl_x2, xl_z2)
-            set xl_bb to _x_sq_loop(xl_b)
-            set xl_e to _x_sub_canonical_loop(xl_aa, xl_bb)
-            set xl_c to _x_add_canonical_loop(xl_x3, xl_z3)
-            set xl_d to _x_sub_canonical_loop(xl_x3, xl_z3)
-            set xl_da to _x_mul_loop(xl_d, xl_a)
-            set xl_cb to _x_mul_loop(xl_c, xl_b)
-            set xl_x3 to _x_sq_loop(_x_add_canonical_loop(xl_da, xl_cb))
-            set xl_z3 to _x_mul_loop(xl_x1, _x_sq_loop(_x_sub_canonical_loop(xl_da, xl_cb)))
-            set xl_x2 to _x_mul_loop(xl_aa, xl_bb)
-            set xl_z2 to _x_mul_loop(xl_e, _x_add_canonical_loop(xl_aa, _x_mul_scalar_loop(xl_e, _x_a24)))
-            set xl_i to xl_i - 1
-        end
-        set xl_pair to _x_cswap_loop(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
-        set xl_x2 to xl_pair.x2
-        set xl_x3 to xl_pair.x3
-        set xl_z2 to xl_pair.z2
-        set xl_z3 to xl_pair.z3
-        give back _x_to_bytes_ladder(_x_mul_loop(xl_x2, _x_inv_loop(xl_z2)))
+        give back _x_ladder_core(xl_scalar_clamped, xl_u_canonical)
     end
 
     to _x_is_uuid_text(value, strict_v4)
@@ -2559,6 +3425,13 @@ module crypto_x25519
     // deterministic unavailable-source seam. Never performs unbounded work:
     // at most _x_random_attempts passes of three samples each.
     to _x_secure_random_bytes_result(os_unavailable)
+        // Validate the seam argument strictly: only the literal booleans
+        // yes/no are accepted. Truthy values such as 1 or "yes" must not fall
+        // through to the live OS path or disable entropy silently; they fail
+        // closed with a distinct reason instead.
+        if not (os_unavailable is yes or os_unavailable is no) then
+            give back {ok: 0, reason: "entropy seam argument must be exactly yes or no"}
+        end
         // Collect three validated, distinct UUID samples from the OS CSPRNG
         // and hash their raw hex with SHA-256 to obtain a uniform 32-byte key.
         // A malformed or duplicate sample is retried a bounded number of
@@ -2626,14 +3499,14 @@ module crypto_x25519
             if _x_is_keypair_record(scalar) then
                 set xcs_parts to _x_keypair_record_parts(scalar)
                 if not is_record(xcs_parts) then
-                    give back nothing
+                    give back _x_fail("keypair record could not be validated")
                 end
                 set xcs_source to xcs_parts.clamped
             end
         end
         set xcs_data to _x_key_bytes(_x_scalar_value(xcs_source), 32, "scalar")
         if not is_list(xcs_data) then
-            give back nothing
+            give back _x_fail("scalar could not be validated")
         end
         give back _x_clamp_bytes(xcs_data)
     end
@@ -2679,27 +3552,26 @@ module crypto_x25519
         if length(xz_data) is not _x_max_key_bytes then
             give back no
         end
-        // Fixed-width scan over all 32 bytes: malformed entries are excluded
-        // from the accumulator and counted in xz_bad, and the aggregate
-        // validity decision happens once after the fixed-width loop. The scan
-        // contains comparison/validation branches and is not a formal
-        // constant-time primitive under the Redblue interpreter.
+        // Fixed-width validity scan first, then a branch-free numeric scan
+        // over the validated bytes. Keeping the per-byte byte-value guard out
+        // of the accumulation loop avoids a data-dependent branch inside the
+        // zero-byte scan; interpreter timing is still not formally
+        // constant-time.
         set xz_bad to 0
-        set xz_accumulator to 0
         set xz_i to 0
         while xz_i < _x_max_key_bytes
-            set xz_byte to xz_data[xz_i]
-            set xz_mask to _x_is_byte_mask(xz_byte)
-            set xz_num to 0
-            if xz_mask is 1 then
-                set xz_num to xz_byte
-            end
-            set xz_bad to xz_bad + (1 - xz_mask)
-            set xz_accumulator to xz_accumulator + xz_mask * xz_num * xz_num
+            set xz_bad to xz_bad + (1 - _x_is_byte_mask(xz_data[xz_i]))
             set xz_i to xz_i + 1
         end
         if _x_nz_mask(xz_bad) is 1 then
             give back no
+        end
+        set xz_accumulator to 0
+        set xz_i to 0
+        while xz_i < _x_max_key_bytes
+            set xz_norm to _x_norm_byte(xz_data[xz_i])
+            set xz_accumulator to xz_accumulator + xz_norm * xz_norm
+            set xz_i to xz_i + 1
         end
         if xz_accumulator is 0 then
             give back yes
@@ -2721,26 +3593,58 @@ module crypto_x25519
             give back yes
         end
         set xsr_bad to 0
-        set xsr_accumulator to 0
         set xsr_i to 0
         while xsr_i < _x_max_key_bytes
-            set xsr_byte to value[xsr_i]
-            set xsr_mask to _x_is_byte_mask(xsr_byte)
-            set xsr_num to 0
-            if xsr_mask is 1 then
-                set xsr_num to xsr_byte
-            end
-            set xsr_bad to xsr_bad + (1 - xsr_mask)
-            set xsr_accumulator to xsr_accumulator + xsr_mask * xsr_num * xsr_num
+            set xsr_bad to xsr_bad + (1 - _x_is_byte_mask(value[xsr_i]))
             set xsr_i to xsr_i + 1
         end
         if _x_nz_mask(xsr_bad) is 1 then
             give back yes
         end
+        set xsr_accumulator to 0
+        set xsr_i to 0
+        while xsr_i < _x_max_key_bytes
+            set xsr_norm to _x_norm_byte(value[xsr_i])
+            set xsr_accumulator to xsr_accumulator + xsr_norm * xsr_norm
+            set xsr_i to xsr_i + 1
+        end
         if xsr_accumulator is 0 then
             give back yes
         end
         give back no
+    end
+
+    // Human-readable companion to _x_shared_secret_rejected. Returns nothing
+    // when the ladder output is a well-formed non-zero 32-byte secret, and a
+    // distinct diagnostic otherwise, so a malformed or wrong-width ladder
+    // result is never reported as a low-order all-zero secret. Never raises.
+    to _x_shared_secret_rejection_reason(value)
+        if not is_list(value) then
+            give back "scalar multiplication did not produce a byte list"
+        end
+        if length(value) is not _x_max_key_bytes then
+            give back "scalar multiplication produced " + to_text(length(value)) + " bytes instead of 32"
+        end
+        set xssr_bad to 0
+        set xssr_i to 0
+        while xssr_i < _x_max_key_bytes
+            set xssr_bad to xssr_bad + (1 - _x_is_byte_mask(value[xssr_i]))
+            set xssr_i to xssr_i + 1
+        end
+        if _x_nz_mask(xssr_bad) is 1 then
+            give back "scalar multiplication produced a non-byte value in the 32-byte field element"
+        end
+        set xssr_accumulator to 0
+        set xssr_i to 0
+        while xssr_i < _x_max_key_bytes
+            set xssr_norm to _x_norm_byte(value[xssr_i])
+            set xssr_accumulator to xssr_accumulator + xssr_norm * xssr_norm
+            set xssr_i to xssr_i + 1
+        end
+        if xssr_accumulator is 0 then
+            give back "shared secret is all zero; the peer public key is low order or invalid"
+        end
+        give back nothing
     end
 
     to x25519(scalar, u)
@@ -2755,7 +3659,7 @@ module crypto_x25519
             if _x_is_keypair_record(scalar) then
                 set x_s_parts to _x_keypair_record_parts(scalar)
                 if not is_record(x_s_parts) then
-                    give back nothing
+                    give back _x_fail("keypair record could not be validated")
                 end
                 set x_s_source to x_s_parts.clamped
             end
@@ -2773,7 +3677,7 @@ module crypto_x25519
                 else
                     set x_s_peer_parts to _x_keypair_record_parts(u)
                     if not is_record(x_s_peer_parts) then
-                        give back nothing
+                        give back _x_fail("keypair record could not be validated")
                     end
                     set x_s_peer_source to x_s_peer_parts.public
                 end
@@ -2781,22 +3685,23 @@ module crypto_x25519
         end
         set x_s_scalar to _x_key_bytes(_x_scalar_value(x_s_source), 32, "scalar")
         if not is_list(x_s_scalar) then
-            give back nothing
+            give back _x_fail("scalar could not be validated")
         end
         set x_s_public to _x_key_bytes(_x_public_value(x_s_peer_source), 32, "public key")
         if not is_list(x_s_public) then
-            give back nothing
+            give back _x_fail("public key could not be validated")
         end
         set x_s_clamped to _x_clamp_bytes(x_s_scalar)
         if not is_list(x_s_clamped) then
-            give back nothing
+            give back _x_fail("scalar could not be clamped")
         end
         set x_s_output to _x_ladder(x_s_clamped, _x_from_bytes(x_s_public))
         if not is_list(x_s_output) then
             give back _x_fail("scalar multiplication did not produce a canonical 32-byte field element")
         end
-        if _x_shared_secret_rejected(x_s_output) then
-            give back _x_fail("shared secret is all zero; the peer public key is low order or invalid")
+        set x_s_reason to _x_shared_secret_rejection_reason(x_s_output)
+        if x_s_reason is not nothing then
+            give back _x_fail(x_s_reason)
         end
         give back x_s_output
     end
@@ -2807,18 +3712,18 @@ module crypto_x25519
             if _x_is_keypair_record(scalar) then
                 set xb_parts to _x_keypair_record_parts(scalar)
                 if not is_record(xb_parts) then
-                    give back nothing
+                    give back _x_fail("keypair record could not be validated")
                 end
                 set xb_source to xb_parts.clamped
             end
         end
         set xb_scalar to _x_key_bytes(_x_scalar_value(xb_source), 32, "scalar")
         if not is_list(xb_scalar) then
-            give back nothing
+            give back _x_fail("scalar could not be validated")
         end
         set xb_clamped to _x_clamp_bytes(xb_scalar)
         if not is_list(xb_clamped) then
-            give back nothing
+            give back _x_fail("scalar could not be clamped")
         end
         set xb_output to _x_ladder(xb_clamped, _x_from_bytes(_x_base_u))
         if not is_list(xb_output) or length(xb_output) is not 32 then
@@ -2835,7 +3740,7 @@ module crypto_x25519
             set xk_raw to _x_key_bytes(seed, 32, "seed")
         end
         if not is_list(xk_raw) or length(xk_raw) is not 32 then
-            give back nothing
+            give back _x_fail("seed could not be validated as 32 bytes")
         end
         give back _x_keypair_from_raw(xk_raw)
     end

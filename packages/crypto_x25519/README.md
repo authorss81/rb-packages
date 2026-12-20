@@ -20,10 +20,17 @@ All key, scalar, and coordinate arguments accept a list of 32 whole numbers
 from `0` to `255`, 64-character hexadecimal text, or 32 ASCII bytes of text.
 Ambiguous encodings must be made explicit with `{hex: "..."}`, `{text: "..."}`
 (the text is UTF-8 encoded and must be exactly 32 bytes), or `{bytes: [...]}`.
-In particular, a 32-character text value whose characters all look
-hexadecimal is rejected as ambiguous instead of being silently treated as raw
-bytes; use `{text: "..."}` for those bytes or `{hex: "..."}` for a 64-character
-hex key. Inputs are length-checked before any copying or full conversion.
+
+> **Warning: length-based text ambiguity.** A plain 64-character text value
+> is always interpreted as a 32-byte hexadecimal key when every character is
+> hexadecimal. If it contains any non-hex character, it raises instead of
+> falling back to raw text. A plain 32-character text value whose characters
+> all look hexadecimal is likewise rejected as ambiguous. Always use explicit
+> `{hex: "..."}` for hexadecimal keys and `{bytes: [...]}` or `{text: "..."}`
+> for raw 32-byte material; never pass secret material as ambiguous implicit
+> text.
+
+Inputs are length-checked before any copying or full conversion.
 Results are always 32-byte lists, so they can be passed directly to
 `hex.encode`.
 
@@ -106,6 +113,17 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
 
 ## Behavior and errors
 
+- Error contract: the exported key-agreement, scalar-clamping, and keypair
+  functions raise catchable `crypto_x25519:` runtime errors for invalid types,
+  shapes, lengths, ranges, record conflicts, low-order all-zero shared
+  secrets, and entropy failures; they do not return `nothing` as a success
+  sentinel. `x25519_is_all_zero` is the one documented non-raising public
+  predicate and returns `no` for malformed input. Module-visible internal
+  helpers are unexported test/hot-path seams: most validate their exact inputs
+  and raise via the same `_x_fail` helper, while a few defensive internal
+  guards return `nothing` only if an internal invariant is unexpectedly
+  violated. Internal callers treat `nothing` as failure and fail closed, and
+  callers should not rely on unexported helper signatures.
 - Scalars and peer coordinates must be exactly 32 bytes; malformed lengths,
   fractional or out-of-range byte values, and unsupported argument types raise
   catchable `crypto_x25519:` errors.
@@ -138,12 +156,35 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   the interpreter does not promise data-independent execution timing, so fixed
   loop counts and fixed list widths reduce algorithmic leakage but do not prove
   timing invariance of the interpreter itself.
+- The Montgomery ladder hot path (`_x_ladder_core`) delegates every
+  secret-derived operation to fixed-width unchecked cores
+  (`_x_add_canonical_loop_unchecked`, `_x_sub_canonical_loop_unchecked`,
+  `_x_mul_loop_unchecked`, `_x_sq_loop_unchecked`,
+  `_x_sq_n_loop_unchecked`, `_x_mul_scalar_loop_unchecked`,
+  `_x_inv_loop_unchecked`, `_x_cswap_loop_unchecked`,
+  `_x_fold_255_fixed_unchecked`, `_x_cond_sub_p_11_raw_unchecked`, and
+  `_x_encode_limbs_ladder_unchecked`). These have no value-dependent validation
+  early-exits, canonicality branches, list-shape branches, or swap-bit checks;
+  input validation and canonicalization happen once in the `_x_ladder` boundary
+  wrapper before the core is called. `_x_ladder_hot_path_contract()` reports
+  this structural contract (including that no native constant-time binding and
+  no interpreter timing guarantee is claimed). The existing module-visible
+  checked wrappers (`_x_mul_loop`, `_x_sq_loop`, `_x_cswap_loop`,
+  `_x_encode_limbs_ladder`, etc.) remain as validating entry points and still
+  fail closed on malformed direct calls. `_x_between_mask` compares validated
+  finite operands directly instead of subtracting them, so wide finite ranges
+  such as `-1.0e308..1.0e308` cannot overflow to infinity and produce false
+  negatives.
 - `x25519_is_all_zero` accepts exactly 32 bytes (or a 64-character hexadecimal
   string) and returns `no` for short, oversized, malformed containers, and
   explicit `{hex:...}`/`{text:...}`/`{bytes:...}` records without scanning
-  them. Scalar multiplication uses a fail-closed internal companion instead, so
-  a malformed ladder result is rejected exactly like a low-order all-zero
-  shared secret.
+  them. Scalar multiplication uses a fail-closed rejection check whose reason
+  distinguishes malformed/wrong-width/non-byte ladder output from a genuine
+  low-order all-zero shared secret instead of conflating the causes.
+- Hex validation (`_x_is_hex_text`) rejects text longer than 128 characters
+  before allocating or scanning bytes, and numeric helpers (`_x_between_mask`,
+  `_x_hex_nibble`) fail closed to `0` for non-numbers and inverted bounds
+  rather than raising or producing a truthy mask.
 - Secret alias equality uses a fixed-length accumulator comparison with
   per-byte validation and an aggregate equality check; keypair records are
   rejected unless all aliases agree and the public key
@@ -152,7 +193,10 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   base-point ladder before the requested operation.
 - The deterministic CSPRNG seam and the live path both accept exactly three
   canonical v4 UUIDs, reject non-v4/time-based versions and case-insensitive
-  duplicates, and hash lowercase canonical hex. The live path reads only the
+  duplicates, and hash lowercase canonical hex. The entropy seam accepts only
+  literal `yes` or `no` and rejects other values such as `1` or `"yes"` with a
+  distinct error instead of falling through to the live path. The live path
+  reads only the
   kernel CSPRNG source `/proc/sys/kernel/random/uuid`, retries malformed,
   non-v4, or duplicate host samples a bounded four times, and fails closed.
   Keypair construction from raw bytes is exposed as `_x_keypair_from_raw` for
@@ -168,11 +212,30 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   `_x_encode_limbs_ladder` reject non-canonical limbs instead of truncating
   them. `_x_cond_sub_p_11_fast`/`_x_cond_sub_p_11_fast_core` route through the
   canonicalizing fold so bounded inputs at or above `2p` cannot escape
-  non-canonical. `_x_ladder` canonicalizes its `u` input at the boundary.
+  non-canonical. `_x_ladder` canonicalizes its `u` input at the boundary and
+  copies its `_x_one`/`_x_zero` constants instead of aliasing module constants.
+  `_x_mul_loop`, `_x_sq_loop`, `_x_add_raw_loop`, `_x_sub_raw_loop`,
+  `_x_cond_sub_loop`, `_x_carry_fixed_loop`, `_x_reduce_product_loop`,
+  `_x_reduce_scalar_loop`, `_x_cswap_loop`, `_x_data_bit_fast_core`, and every
+  module-visible `_x_reduce_*` helper validate shapes, finite integer ranges,
+  bits, and canonicality where promised and fail closed on malformed input.
+  `_x_add_canonical_loop` and `_x_sub_canonical_loop` require canonical
+  operands and verify canonical outputs. `_x_hex_parse`, `_x_hex_bytes`, and
+  `_x_material_bytes` validate their declared `expected` byte width as a whole
+  number in `[1, 64]`. All-zero scans check the fixed width first and then
+  accumulate byte squares in a separate branch-free numeric loop over the
+  validated bytes, still without claiming interpreter-level constant time.
   Byte outputs normalize IEEE-754 negative zero to positive zero. The
   `*_fast_core` hot-path functions are documented non-production seams: they
   validate inputs at every module-visible entry and intentionally skip repeated
   per-limb validation only inside internal ladder steps.
+- Known limitation: Redblue provides no explicit secret-zeroization or secure
+  memory-wiping primitive for lists/strings, and interpreter garbage collection
+  timing is not under package control. Key material copies created by
+  `_x_keypair_from_raw`/`x25519_keypair` and Montgomery-ladder locals remain in
+  process memory until collected or the process exits. Callers with strict
+  memory-disclosure requirements should account for this at the runtime/host
+  level.
 - Hex validation/decoding (`_x_hex_nibble`, `_x_hex_parse`,
   `_x_is_hex_text`) and byte-mask helpers (`_x_ge0_mask`, `_x_le0_mask`,
   `_x_between_mask`) are implemented with explicit Redblue comparisons. They

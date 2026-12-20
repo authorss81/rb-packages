@@ -1,7 +1,9 @@
 // Seventh review hardening pass: direct *_fast_core entry points validate
-// malformed/unbounded inputs, ladder output encoding skips value-dependent
-// canonicality branches, and subtraction reduces non-canonical right operands
-// consistently with addition and conditional subtraction.
+// malformed/unbounded inputs, the Montgomery ladder hot path uses branch-free
+// unchecked fixed-width arithmetic/swap/encoding cores while module-visible
+// compatibility wrappers validate canonical output at the boundary, and
+// subtraction reduces non-canonical right operands consistently with addition
+// and conditional subtraction.
 
 test "hardening7: direct fast cores reject malformed and unbounded inputs"
     import crypto_x25519 to X
