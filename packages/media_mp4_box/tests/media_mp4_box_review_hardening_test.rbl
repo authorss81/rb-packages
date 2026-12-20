@@ -619,11 +619,26 @@ test "review: caller mutation cannot alter parsed records or trusted contexts"
     expect invalid_caught to be yes
 end
 
-test "review: self-asserted iteration contexts are revalidated, not trusted"
+test "review: unregistered iteration contexts claiming trust are rejected"
     import media_mp4_box to M
     set data to [0, 0, 0, 8, 102, 114, 101, 101, 0, 0, 0, 8, 115, 107, 105, 112]
+    // A self-asserted validated/reused context is an unregistered capability
+    // and is rejected outright rather than silently revalidated.
     set forged to {kind: "iter_context", validated: yes, reused: yes, data: data, start: 0, limit: 16}
-    set page to M.iter_boxes_page(forged, nothing, nothing, nothing, 10)
+    set forged_caught to no
+    set forged_message to ""
+    try
+        M.iter_boxes_page(forged, nothing, nothing, nothing, 10)
+    catch error of Runtime failure
+        set forged_caught to yes
+        set forged_message to failure.message
+    end
+    expect forged_caught to be yes
+    expect text.index_of(forged_message, "not registered") is not nothing to be yes
+    // A plain context-shaped data record with no trust claim is still
+    // revalidated and never trusted.
+    set plain to {kind: "iter_context", data: data, start: 0, limit: 16}
+    set page to M.iter_boxes_page(plain, nothing, nothing, nothing, 10)
     expect page.context_reused to be no
     expect page.validated_context to be yes
     expect page.count to be 2

@@ -5,7 +5,7 @@
 // normalization, O(1) size rejection before source hashing, and context
 // source-handle ownership propagation.
 
-test "review-final: owner capabilities have per-label quotas and safe eviction"
+test "review-final: same-label capabilities remain independent and revocable"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
     set first to M.create_owner_capability("cap-tenant")
@@ -15,16 +15,10 @@ test "review-final: owner capabilities have per-label quotas and safe eviction"
         set newest to M.create_owner_capability("cap-tenant")
         set index to index + 1
     end
-    set caught to no
-    set message to ""
-    try
-        M.parse_box_header(data, nothing, nothing, first)
-    catch error of Runtime failure
-        set caught to yes
-        set message to failure.message
-    end
-    expect caught to be yes
-    expect text.index_of(message, "unknown or stale owner capability") is not nothing to be yes
+    // Minting same-label capabilities must not silently evict earlier tokens.
+    set first_box to M.parse_box_header(data, nothing, nothing, first)
+    expect M.payload_slice(first_box, 0, 4) to be [1, 2, 3, 4]
+    expect M.release_source_handle(first_box.source_handle, first) to be yes
     set other to M.create_owner_capability("cap-other")
     set box to M.parse_box_header(data, nothing, nothing, newest)
     set other_box to M.parse_box_header(data, nothing, nothing, other)
@@ -63,58 +57,34 @@ test "review-final: owner capabilities can be explicitly revoked"
     expect M.revoke_owner_capability({kind: "owner_capability", token: "moc-forged"}) to be no
 end
 
-test "review-final: capability flooding fails closed and revocation frees capacity"
+test "review-final: capability flooding cannot exhaust issuance or evict live tokens"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
-    // A legitimate tenant reserves its capability before the flood.
+    // A legitimate tenant mints its capability before the flood.
     set legit to M.create_owner_capability("legit-tenant")
     set first_flood to nothing
     set successes to 0
-    set failures to 0
     set index to 0
     while index < 300
-        set created to nothing
-        try
-            set created to M.create_owner_capability("flood-" + to_text(index))
-        catch error of Runtime failure
-            set failures to failures + 1
-        end
-        if created is not nothing then
-            set successes to successes + 1
-            if first_flood is nothing then
-                set first_flood to created
-            end
+        set created to M.create_owner_capability("flood-" + to_text(index))
+        set successes to successes + 1
+        if first_flood is nothing then
+            set first_flood to created
         end
         set index to index + 1
     end
-    // The global capability table is hard-capped at 256 entries. Unique-label
-    // flood entries beyond the cap are rejected instead of evicting another
-    // tenant's live capability.
-    expect successes to be 255
-    expect failures to be 45
-    // The pre-existing tenant capability survives the flood untouched.
+    // Self-authenticating tokens do not occupy a bounded global issue table.
+    expect successes to be 300
     set box to M.parse_box_header(data, nothing, nothing, legit)
     expect M.payload_slice(box, 0, 4) to be [1, 2, 3, 4]
     expect M.release_source_handle(box.source_handle, legit) to be yes
-    // Earlier flood entries were not evicted by later foreign labels either.
-    set flood_box to M.parse_box_header(data, nothing, nothing, first_flood)
-    expect M.release_source_handle(flood_box.source_handle, first_flood) to be yes
-    // A new tenant cannot mint while the bounded table is full.
-    set blocked_caught to no
-    set blocked_message to ""
-    try
-        M.create_owner_capability("late-tenant")
-    catch error of Runtime failure
-        set blocked_caught to yes
-        set blocked_message to failure.message
-    end
-    expect blocked_caught to be yes
-    expect text.index_of(blocked_message, "owner capability quota or storage cap exceeded") is not nothing to be yes
-    // Explicit revocation frees a slot without revoking the legitimate tenant.
-    expect M.revoke_owner_capability(first_flood) to be yes
+    expect M.parse_box_header(data, nothing, nothing, first_flood).type to be "free"
+    // A new tenant can always mint, even after the sustained flood.
     set late to M.create_owner_capability("late-tenant")
     set late_box to M.parse_box_header(data, nothing, nothing, late)
     expect M.release_source_handle(late_box.source_handle, late) to be yes
+    expect M.revoke_owner_capability(first_flood) to be yes
+    expect M.revoke_owner_capability(first_flood) to be no
     expect M.revoke_owner_capability(legit) to be yes
 end
 

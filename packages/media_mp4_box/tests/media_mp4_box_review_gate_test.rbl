@@ -231,29 +231,146 @@ test "gate: owner capability texts cannot evict or release another tenant's cont
     expect M.release_iter_context(victim_context) to be no
 end
 
-test "gate: unique capability flooding cannot evict a victim capability or context"
+test "gate: same-label capability flooding cannot evict another tenant's token"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+    set victim_cap to M.create_owner_capability("shared-public-label")
+    set victim_context to M.create_iter_context(data, 0, length(data), victim_cap)
+    set attacker_tokens to []
+    set index to 0
+    while index < 40
+        set attacker_cap to M.create_owner_capability("shared-public-label")
+        set attacker_tokens to push(attacker_tokens, attacker_cap)
+        set index to index + 1
+    end
+    // Minting many same-label capabilities must never evict the victim's
+    // token or its live context, even though the public label is identical.
+    set victim_box to M.parse_box_header(data, nothing, nothing, victim_cap)
+    expect M.payload_slice(victim_box, 0, 4) to be [1, 2, 3, 4]
+    set page to M.iter_boxes_page(victim_context, nothing, nothing, nothing, 10)
+    expect page.context_reused to be yes
+    expect page.count to be 1
+    expect M.release_source_handle(victim_box.source_handle, victim_cap) to be yes
+    // Revoking an attacker token with the same label does not revoke victim.
+    expect M.revoke_owner_capability(attacker_tokens[0]) to be yes
+    expect M.release_iter_context(victim_context) to be yes
+    expect M.release_source_handle(M.parse_box_header(data, nothing, nothing, victim_cap).source_handle, victim_cap) to be yes
+    expect M.revoke_owner_capability(victim_cap) to be yes
+end
+
+test "gate: unique capability flooding leaves fresh tenants able to allocate"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
     set victim_cap to M.create_owner_capability("gate-victim-tenant")
     set victim_context to M.create_iter_context(data, 0, length(data), victim_cap)
     set index to 0
-    while index < 255
+    while index < 300
         set created to M.create_owner_capability("gate-flood-" + to_text(index))
         set index to index + 1
     end
-    set overflow_caught to no
-    try
-        M.create_owner_capability("gate-overflow")
-    catch error of Runtime failure
-        set overflow_caught to yes
-    end
-    expect overflow_caught to be yes
+    // Self-authenticating capabilities are not a mutable global table, so the
+    // flood cannot block a fresh tenant from minting and using a capability.
+    set fresh_cap to M.create_owner_capability("gate-fresh-tenant")
+    set fresh_box to M.parse_box_header(data, nothing, nothing, fresh_cap)
+    expect M.payload_slice(fresh_box, 0, 4) to be [1, 2, 3, 4]
     set page to M.iter_boxes_page(victim_context, nothing, nothing, nothing, 10)
     expect page.context_reused to be yes
     expect page.count to be 1
     expect M.payload_slice(page.boxes[0], 0, 4) to be [1, 2, 3, 4]
+    expect M.release_source_handle(fresh_box.source_handle, fresh_cap) to be yes
     expect M.release_iter_context(victim_context) to be yes
     expect M.revoke_owner_capability(victim_cap) to be yes
+end
+
+test "gate: source-handle flooding by four labels still admits a fresh tenant"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+    set victim to M.parse_box_header(data, nothing, nothing, "gate-handle-victim")
+    set index to 0
+    while index < 4
+        set owner to "gate-handle-flood-" + to_text(index)
+        set count to 0
+        while count < 32
+            M.parse_box_header(data, nothing, nothing, owner)
+            set count to count + 1
+        end
+        set index to index + 1
+    end
+    set fresh to M.parse_box_header(data, nothing, nothing, "gate-handle-fresh")
+    expect M.payload_slice(fresh, 0, 4) to be [1, 2, 3, 4]
+    // Reclaiming a slot for the fresh tenant must not evict the single-entry
+    // victim anchor.
+    expect M.payload_slice(victim, 0, 4) to be [1, 2, 3, 4]
+    expect M.release_source_handle(fresh.source_handle, "gate-handle-fresh") to be yes
+    expect M.release_source_handle(victim.source_handle, "gate-handle-victim") to be yes
+end
+
+test "gate: context flooding by four labels still admits a fresh tenant"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+    set victim to M.create_iter_context(data, 0, length(data), "gate-context-victim")
+    set flood_contexts to []
+    set index to 0
+    while index < 4
+        set owner to "gate-context-flood-" + to_text(index)
+        set count to 0
+        while count < 16
+            set created to M.create_iter_context(data, 0, length(data), owner)
+            set flood_contexts to push(flood_contexts, created)
+            set count to count + 1
+        end
+        set index to index + 1
+    end
+    set fresh to M.create_iter_context(data, 0, length(data), "gate-context-fresh")
+    set fresh_page to M.iter_boxes_page(fresh, nothing, nothing, nothing, 10)
+    expect fresh_page.count to be 1
+    expect M.payload_slice(fresh_page.boxes[0], 0, 4) to be [1, 2, 3, 4]
+    set victim_page to M.iter_boxes_page(victim, nothing, nothing, nothing, 10)
+    expect victim_page.count to be 1
+    expect M.release_iter_context(fresh) to be yes
+    expect M.release_iter_context(victim) to be yes
+end
+
+test "gate: capability labels reject controls, bidi, and invisible code points"
+    import media_mp4_box to M
+    for each bad_label in [bytes.text([27]), bytes.text([10]), bytes.text([226, 128, 174]), bytes.text([226, 128, 139]), bytes.text([226, 128, 168])]
+        set caught to no
+        try
+            M.create_owner_capability(bad_label)
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    set safe to M.create_owner_capability(bytes.text([195, 169, 97, 98]))
+    expect safe.label to be bytes.text([195, 169, 97, 98])
+    expect M.revoke_owner_capability(safe) to be yes
+end
+
+test "gate: forged tokens, label mutation, and mismatched comparison fail closed"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+    set cap to M.create_owner_capability("gate-binding-tenant")
+    set tampered_label to cap
+    set tampered_label.label to "gate-other-tenant"
+    set label_caught to no
+    try
+        M.parse_box_header(data, nothing, nothing, tampered_label)
+    catch error of Runtime failure
+        set label_caught to yes
+    end
+    expect label_caught to be yes
+    set tampered_token to cap
+    set tampered_token.token to text.slice(cap.token, 0, length(cap.token) - 1) + "0"
+    if tampered_token.token is cap.token then
+        set tampered_token.token to text.slice(cap.token, 0, length(cap.token) - 1) + "1"
+    end
+    expect M.release_source_handle("anything", tampered_token) to be no
+    expect M.revoke_owner_capability(tampered_token) to be no
+    set box to M.parse_box_header(data, nothing, nothing, cap)
+    expect M.payload_slice(box, 0, 4) to be [1, 2, 3, 4]
+    expect M.release_source_handle(box.source_handle, cap) to be yes
+    expect M.revoke_owner_capability(cap) to be yes
 end
 
 test "gate: successful raw iteration returns a lease that releases the retained buffer"

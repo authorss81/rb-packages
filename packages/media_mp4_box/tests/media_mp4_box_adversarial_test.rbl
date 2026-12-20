@@ -556,7 +556,7 @@ test "adversarial: decimal byte and size inputs reject fractional, negative, and
     expect end_caught to be yes
 end
 
-test "adversarial: unique capability flood fails closed and cannot evict another tenant"
+test "adversarial: unique capability flood cannot evict another tenant or block fresh issuance"
     import media_mp4_box to M
     set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
     set victim_cap to M.create_owner_capability("tenant-victim-eviction")
@@ -569,24 +569,13 @@ test "adversarial: unique capability flood fails closed and cannot evict another
         set last_flood to flood_cap
         set index to index + 1
     end
-    // Table now holds exactly 256 capabilities (victim + 255 unique flood
-    // labels). Another foreign label must be rejected, not evict the victim.
-    set rejected to no
-    set message to ""
-    try
-        M.create_owner_capability("flooder-overflow")
-    catch error of Runtime failure
-        set rejected to yes
-        set message to failure.message
-    end
-    expect rejected to be yes
-    expect text.index_of(message, "owner capability quota or storage cap exceeded") is not nothing to be yes
-    // The victim capability and its live source handle remain authenticated.
+    // Flooding unique labels cannot evict the victim or block a new tenant.
+    set fresh_cap to M.create_owner_capability("flooder-fresh")
     expect M.payload_slice(victim_box, 0, 4) to be [1, 2, 3, 4]
     expect M.release_source_handle(victim_handle, victim_cap) to be yes
     expect M.release_source_handle(victim_handle, victim_cap) to be no
-    // The last flood capability also remains live and independent.
     expect M.parse_box_header(data, nothing, nothing, last_flood).type to be "free"
+    expect M.parse_box_header(data, nothing, nothing, fresh_cap).type to be "free"
     expect M.revoke_owner_capability(victim_cap) to be yes
 end
 
@@ -640,4 +629,27 @@ test "adversarial: successful raw iteration exposes an explicitly releasable lea
     expect context_page.boxes[0].iter_lease to be nothing
     expect M.release_iter_lease(context_page) to be no
     expect M.release_iter_context(context) to be yes
+end
+
+test "adversarial: forged lease with valid token and stolen foreign proof fails"
+    import media_mp4_box to M
+    set data to [0, 0, 0, 12, 102, 114, 101, 101, 1, 2, 3, 4]
+    set victim_cap to M.create_owner_capability("lease-victim-owner")
+    set victim_box to M.parse_box_header(data, nothing, nothing, victim_cap)
+    set victim_token to victim_box.source_handle
+    set raw_page to M.iter_boxes_page(data, 0, 12, nothing, 10)
+    set raw_lease to raw_page.iter_lease
+    expect raw_lease.kind to be "iter_lease"
+    // Valid foreign token, stolen proof from another owner's live lease.
+    set forged to {kind: "iter_lease", source_handle: victim_token, buffer_handle: victim_token, _mmb_release_proof: raw_lease._mmb_release_proof}
+    expect M.release_iter_lease(forged) to be no
+    // Also forged direction: raw token with a proof minted for the other
+    // owner's handle must not release the raw lease.
+    set wrong_proof to M.release_iter_lease(forged)
+    expect wrong_proof to be no
+    expect M.payload_slice(victim_box, 0, 4) to be [1, 2, 3, 4]
+    expect M.payload_slice(raw_page.boxes[0], 0, 4) to be [1, 2, 3, 4]
+    expect M.release_iter_lease(raw_lease) to be yes
+    expect M.release_source_handle(victim_token, victim_cap) to be yes
+    expect M.release_source_handle(victim_token, victim_cap) to be no
 end

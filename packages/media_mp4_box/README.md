@@ -68,24 +68,36 @@ The source handle and its full SHA-256 buffer signature are compared in
 constant time and resolved to the canonical registered buffer, so a
 caller-supplied colliding buffer (including one that only changes a middle
 byte) is never trusted or rebound. Handles are minted with the OS CSPRNG
-(`uuid_generate`) and bounded to 128 entries and 32 MiB of retained buffer;
+(`uuid_generate`, validated at load time for canonical distinct high-diversity
+v4 output while the host CSPRNG itself is trusted) and bounded to 128 entries
+and 32 MiB of retained buffer; each handle carries a CSPRNG generation nonce
+bound into its release/lease proof so stale proofs cannot outlive a handle;
 eviction is scoped to the caller's `owner` (an optional trailing argument on
 `parse_box_header`, `try_parse_box_header`, and `read_full_box`) so one tenant
 cannot evict another tenant's live handles. Owners may be plain text for
 compatibility or an unforgeable capability returned by
 `create_owner_capability(label)` (alias `owner_capability`), which returns a
 registered CSPRNG token and cannot be impersonated by guessing its label or
-forging a token. Capabilities are quota-scoped per label, safely evict older
-capabilities of the same label, and can be revoked explicitly with
+forging a token. Capability tokens have a strict canonical `moc-<id>-<tag>-<mac>` ASCII
+encoding with explicit delimiters and lowercase hex fields; the tag is a full
+256-bit SHA-256 digest of the capability label and the MAC covers the owner id
+and tag, so tokens are self-contained and minting never evicts another
+tenant's capability. They can be revoked explicitly with
 `revoke_owner_capability`/`release_owner_capability` (alias
-`revoke_capability`). Public parsed/context records expose only a capability's
-label, never its secret token. Callers that omit an owner use a module-private
-anonymous default principal; the shared literal text `"default"` is a separate
-plain-text owner and cannot release or evict anonymous handles/contexts. An
-oversized single buffer is rejected rather than retained,
-and when the global hard bound is occupied by foreign owners the new
-registration fails closed instead of evicting their entries; the newest
-same-owner handle is always kept. `release_source_handle(handle, owner)`
+`revoke_capability`); revocation records store only the owner id and a SHA-256
+token digest in a bounded FIFO recent-revocation window (128 entries), so new
+revocations always succeed and an attacker-saturated revocation table can
+never permanently block a victim's revocation. Public parsed/context records
+expose only a capability's label, never its secret token. Callers that omit an
+owner use a module-private anonymous default principal; the shared literal
+text `"default"` is a separate plain-text owner and cannot release or evict
+anonymous handles/contexts. An oversized single buffer is rejected rather
+than retained, and when the global hard bound is occupied by foreign owners
+the new registration fails closed rather than evicting their entries: only
+older same-owner handles or the oldest entry of a foreign owner holding at
+least two entries may be reclaimed, so a tenant's last live source handle or
+iteration context is never evicted, and the newest same-owner handle is always
+kept. `release_source_handle(handle, owner)`
 releases one explicitly for the caller's owner; an unknown or forged
 capability fails closed without releasing anything. Unknown, released, or
 evicted handles fail closed as stale.
