@@ -121,6 +121,7 @@ test "hardening: NUL bytes and malformed values fail with structured codes"
         set message to failure.message
     end
     expect contains(message, "[nul_byte]") to be yes
+    expect contains(message, "must not contain NUL") to be yes
     set safe to P.clean_path_safe("a" + nul + "b")
     expect safe.ok to be no
     expect safe.value to be nothing
@@ -134,73 +135,108 @@ test "hardening: NUL bytes and malformed values fail with structured codes"
     set rejected to no
     try
         P.join_paths(["a", "b" + nul + "c"])
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
     end
     expect rejected to be yes
     set rejected to no
     try
         P.is_absolute("/a" + nul + "b")
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
     end
     expect rejected to be yes
     set rejected to no
     try
         P.split_path("a" + nul + "b")
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
     end
     expect rejected to be yes
     set rejected to no
     try
         P.path_components("a" + nul + "b")
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
     end
     expect rejected to be yes
 end
 
 test "hardening: hostile argument shapes stay catchable"
     import sys_path_clean as P
-    to raises(action)
-        try
-            action()
-        catch problem
-            give back yes
-        end
-        give back no
-    end
     set bad_values to [nothing, yes, no, 0, 42, 1.5, [], {}, {path: "a"}]
     for each bad in bad_values
-        expect raises(to ()
-            P.clean_path(bad)
-        end) to be yes
-        expect raises(to ()
-            P.is_absolute(bad)
-        end) to be yes
-        expect raises(to ()
-            P.split_path(bad)
-        end) to be yes
-        expect raises(to ()
-            P.path_components(bad)
-        end) to be yes
+        for each check in ["clean_path", "is_absolute", "split_path", "path_components"]
+            set rejected to no
+            try
+                if check is "clean_path" then
+                    P.clean_path(bad)
+                else if check is "is_absolute" then
+                    P.is_absolute(bad)
+                else if check is "split_path" then
+                    P.split_path(bad)
+                else
+                    P.path_components(bad)
+                end
+            catch error of Runtime
+                set rejected to yes
+                expect contains(to_text(error.message), "[invalid_type]") to be yes
+            end
+            expect rejected to be yes
+        end
     end
-    expect raises(to ()
-        P.clean_path("a", {separator: 1})
-    end) to be yes
-    expect raises(to ()
-        P.clean_path("a", {windows: "maybe"})
-    end) to be yes
-    expect raises(to ()
+    set bad_option_calls to ["clean_path", "is_absolute", "split_path", "path_components", "join_paths"]
+    set bad_options to [{separator: 1}, {windows: "maybe"}, {unknown: yes}]
+    for each method in bad_option_calls
+        for each bad_option in bad_options
+            set rejected to no
+            try
+                if method is "clean_path" then
+                    P.clean_path("a", bad_option)
+                else if method is "is_absolute" then
+                    P.is_absolute("a", bad_option)
+                else if method is "split_path" then
+                    P.split_path("a", bad_option)
+                else if method is "path_components" then
+                    P.path_components("a", bad_option)
+                else
+                    P.join_paths(["a"], bad_option)
+                end
+            catch error of Runtime
+                set rejected to yes
+                expect contains(to_text(error.message), "[invalid_option]") to be yes
+            end
+            expect rejected to be yes
+        end
+    end
+    set rejected to no
+    try
         P.join_paths("a/b")
-    end) to be yes
-    expect raises(to ()
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[invalid_type]") to be yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
         P.join_paths(["a", 1])
-    end) to be yes
-    expect raises(to ()
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[invalid_type]") to be yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
         P.join_paths(["a", nothing])
-    end) to be yes
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[invalid_type]") to be yes
+    end
+    expect rejected to be yes
 end
 
 test "hardening: deep parent chains within the bound remain stable"

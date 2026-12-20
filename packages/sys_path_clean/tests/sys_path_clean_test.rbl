@@ -134,39 +134,58 @@ end
 
 test "clean_path rejects non-text values and invalid options"
     import sys_path_clean as P
-    set rejected to no
-    try
-        P.clean_path(123)
-    catch problem
-        set rejected to yes
+    set bad_paths to [123, nothing, yes]
+    for each bad_path in bad_paths
+        set rejected to no
+        try
+            P.clean_path(bad_path)
+        catch error of Runtime
+            set rejected to yes
+            expect contains(to_text(error.message), "[invalid_type]") to be yes
+        end
+        expect rejected to be yes
     end
-    expect rejected to be yes
-    set rejected to no
-    try
-        P.clean_path(nothing)
-    catch problem
-        set rejected to yes
+    set bad_options to [{windows: "maybe"}, {separator: "|"}, {windows: no, win32: yes}]
+    for each bad_option in bad_options
+        set rejected to no
+        try
+            P.clean_path("a", bad_option)
+        catch error of Runtime
+            set rejected to yes
+            expect contains(to_text(error.message), "[invalid_option]") to be yes
+        end
+        expect rejected to be yes
     end
-    expect rejected to be yes
-    set rejected to no
-    try
-        P.clean_path("a", {windows: "maybe"})
-    catch problem
-        set rejected to yes
-    end
-    expect rejected to be yes
-    set rejected to no
-    try
-        P.clean_path("a", {separator: "|"})
-    catch problem
-        set rejected to yes
-    end
-    expect rejected to be yes
     set rejected to no
     try
         P.split_path("a", {separator: 1})
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[invalid_option]") to be yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        P.split_path(42)
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[invalid_type]") to be yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        P.path_components({})
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[invalid_type]") to be yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        P.is_absolute(nothing)
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[invalid_type]") to be yes
     end
     expect rejected to be yes
 end
@@ -176,22 +195,42 @@ test "NUL bytes are rejected with a structured catchable error"
     set rejected to no
     try
         P.clean_path("a\u0000b")
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
+        expect contains(to_text(error.message), "must not contain NUL") to be yes
     end
     expect rejected to be yes
     set rejected to no
     try
         P.is_absolute("/a\u0000b")
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
     end
     expect rejected to be yes
     set rejected to no
     try
         P.join_paths(["a", "b\u0000c"])
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        P.split_path("a\u0000b")
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
+    end
+    expect rejected to be yes
+    set rejected to no
+    try
+        P.path_components("a\u0000b")
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[nul_byte]") to be yes
     end
     expect rejected to be yes
 end
@@ -226,33 +265,36 @@ test "deep parent chains are handled and bounded"
     set rejected to no
     try
         P.clean_path(huge)
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[dotdot_limit]") to be yes
     end
     expect rejected to be yes
 end
 
 test "join_paths rejects malformed lists and oversized totals"
     import sys_path_clean as P
-    set rejected to no
-    try
-        P.join_paths("a/b")
-    catch problem
-        set rejected to yes
+    set bad_joins to [
+        {parts: "a/b", code: "invalid_type"},
+        {parts: ["a", 1], code: "invalid_type"},
+        {parts: ["a", nothing], code: "invalid_type"}
+    ]
+    for each bad in bad_joins
+        set rejected to no
+        try
+            P.join_paths(bad.parts)
+        catch error of Runtime
+            set rejected to yes
+            expect contains(to_text(error.message), "[" + bad.code + "]") to be yes
+        end
+        expect rejected to be yes
     end
-    expect rejected to be yes
     set rejected to no
     try
-        P.join_paths(["a", 1])
-    catch problem
+        P.join_paths(["a"], {separator: "|"})
+    catch error of Runtime
         set rejected to yes
-    end
-    expect rejected to be yes
-    set rejected to no
-    try
-        P.join_paths(["a", nothing])
-    catch problem
-        set rejected to yes
+        expect contains(to_text(error.message), "[invalid_option]") to be yes
     end
     expect rejected to be yes
 end

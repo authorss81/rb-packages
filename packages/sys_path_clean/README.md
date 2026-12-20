@@ -48,9 +48,14 @@ Options:
   NTFS-hostile components with `unsafe_component`: alternate data stream
   colons, illegal characters (`* ? < > | "` and C0 controls), trailing dots or
   spaces, degenerate `.`/`..` components, reserved device names (including
-  `COM¹`/`LPT¹` variants, `CONIN$`, `CONOUT$`, and `CLOCK$`), and namespace
-  device targets such as `\\.\CON` or `\\?\CON`. Unsafe components are
-  rejected even when a later `..` would cancel them.
+  `COM¹`/`LPT¹` variants, `CONIN$`, `CONOUT$`, and `CLOCK$`), and arbitrary
+  device namespace paths (`\\.\PhysicalDrive0`, `\\.\pipe\name`,
+  `\\?\GLOBALROOT\...`). Unsafe components are rejected even when a later `..`
+  would cancel them. Extended drive paths (`\\?\C:\...`) and extended UNC paths
+  (`\\?\UNC\server\share`) remain allowed.
+- `{allow_device: yes}` (or alias `allow_devices: yes`): explicitly permits
+  device namespace paths in strict Windows mode; `allow_device: no` conflicts
+  with `windows: no`.
 
 Windows mode recognizes drive-relative (`C:foo`), drive-absolute (`C:\foo`),
 rooted (`\foo`), UNC (`\\server\share`), extended-length (`\\?\C:\...`,
@@ -92,28 +97,35 @@ with code `invalid_root` (root is not absolute or invalid), `outside_root`
 
 This is a pure lexical check: it rejects leading relative `..` escapes and
 paths that normalize outside the root, but it does not inspect the filesystem
-and therefore cannot detect symlinks. Windows containment comparison uses a
-deterministic ASCII-only case fold (non-ASCII code points must match exactly),
-and `strict_windows: yes` rejects NTFS-hostile components before comparing.
+and therefore cannot detect symlinks. Windows containment comparison uses
+parsed root identity checks (rooted roots cannot contain UNC, extended, drive,
+or device paths), a deterministic ASCII-only case fold (non-ASCII code points
+must match exactly), and always enforces strict Windows validation on the root
+and candidate path even when `strict_windows` is omitted.
 
 ### `windows_path_check(path, options)`
 
 Explicitly validates a Windows path for NTFS-hostile components without
 changing the documented lexical behavior of default Windows mode. Returns
 `{ok: yes, value: <cleaned path>, error: nothing}` or a structured error with
-code `unsafe_component`.
+code `unsafe_component`. Invalid options or non-Windows mode return a
+structured `invalid_option` result instead of raising. Device namespace paths
+are rejected unless `allow_device: yes` is supplied.
 
 ### `is_absolute(path, options)`
 
 Returns `yes` for POSIX paths beginning with `/`, and in Windows mode for
 drive-absolute, rooted, and UNC paths. Drive-relative paths such as `C:foo` are
-not absolute.
+not absolute. Malformed roots are rejected with `invalid_path`, and
+`strict_windows: yes` enforces the same NTFS component checks as `clean_path`.
 
 ### `split_path(path, options)`
 
 Returns lexical components, dropping empty components created by repeated or
 trailing separators. `.` and `..` components are preserved and the root itself
-is not included. Use `is_absolute` to test for a root.
+is not included. Malformed roots are rejected with `invalid_path`, and
+`strict_windows: yes` enforces the same NTFS component checks as `clean_path`.
+Use `is_absolute` to test for a root.
 
 ```redblue
 P.split_path("/a//b/./")  // ["a", "b", "."]
@@ -124,7 +136,8 @@ P.split_path("")          // []
 ### `path_components(path, options)`
 
 Returns the resolved non-root components from the same lexical cleaning used by
-`clean_path`. Leading relative parent components are retained.
+`clean_path`, including `strict_windows: yes` validation. Leading relative
+parent components are retained.
 
 ```redblue
 P.path_components("a/./b/../c")  // ["a", "c"]

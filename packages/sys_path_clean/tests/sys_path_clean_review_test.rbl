@@ -35,7 +35,14 @@ test "review: UNC root slots are positional and malformed UNC is rejected"
     expect P.clean_path("\\\\..\\..\\x", yes) to be "\\\\..\\..\\x"
     expect P.split_path("\\\\server\\..\\x", yes) to be ["server", "..", "x"]
     expect P.path_components("\\\\server\\..\\..\\x", yes) to be ["server", "..", "x"]
-    expect P.is_absolute("\\\\server", yes) to be yes
+    set rejected to no
+    try
+        P.is_absolute("\\\\server", yes)
+    catch error of Runtime
+        set rejected to yes
+        expect contains(to_text(error.message), "[invalid_path]") to be yes
+    end
+    expect rejected to be yes
     set rejected to no
     try
         P.clean_path("\\\\server", yes)
@@ -51,8 +58,9 @@ test "review: UNC root slots are positional and malformed UNC is rejected"
     set rejected to no
     try
         P.split_path("\\\\?\\UNC\\server", yes)
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[invalid_path]") to be yes
     end
     expect rejected to be yes
 end
@@ -97,8 +105,9 @@ test "review: separator floods and 8 MiB boundaries fail before splitting"
     set rejected to no
     try
         P.split_path(flood)
-    catch problem
+    catch error of Runtime
         set rejected to yes
+        expect contains(to_text(error.message), "[component_limit]") to be yes
     end
     expect rejected to be yes
     set over to flood + "a"
@@ -186,6 +195,31 @@ test "review: containment helpers reject lexical traversal escapes"
     expect P.within_root("\\\\server\\share\\a", "\\\\server\\share", yes) to be yes
     expect P.within_root("\\\\server\\other\\a", "\\\\server\\share", yes) to be no
     expect P.within_root("\\\\server\\share\\..\\..\\x", "\\\\server\\share", yes) to be yes
+    // A rooted \\ root must not contain UNC, extended, drive, or device paths.
+    expect P.within_root("\\\\server\\share\\a", "\\", yes) to be no
+    expect P.within_root("\\\\?\\C:\\Windows", "\\", yes) to be no
+    expect P.within_root("C:\\Windows", "\\", yes) to be no
+    expect P.within_root("\\\\.\\pipe\\x", "\\", yes) to be no
+    expect P.within_root("\\a", "\\", yes) to be yes
+    set escape_rooted to P.clean_path_within("\\\\server\\share\\a", "\\", yes)
+    expect escape_rooted.ok to be no
+    expect escape_rooted.value to be nothing
+    expect escape_rooted.error.code to be "outside_root"
+    set escape_extended to P.clean_path_within("\\\\?\\C:\\Windows", "\\", yes)
+    expect escape_extended.ok to be no
+    expect escape_extended.error.code to be "outside_root"
+    // A drive root must not contain extended or UNC aliases of another kind.
+    expect P.within_root("\\\\?\\C:\\base\\a", "C:\\base", yes) to be no
+    expect P.within_root("\\\\server\\share\\a", "C:\\base", yes) to be no
+    // Default Windows containment enforces strict validation even without the option.
+    expect P.within_root(".. ", "C:\\base", yes) to be no
+    expect P.within_root("CON", "C:\\base", yes) to be no
+    expect P.within_root("file:stream", "C:\\base", yes) to be no
+    expect P.within_root("\\\\.\\pipe\\name", "C:\\base", yes) to be no
+    expect P.within_root("\\\\?\\GLOBALROOT\\Device\\x", "C:\\base", yes) to be no
+    set default_strict to P.clean_path_within("CON", "C:\\base", yes)
+    expect default_strict.ok to be no
+    expect default_strict.error.code to be "unsafe_component"
 end
 
 test "review: unicode combining, non-BMP and fullwidth lookalikes are explicit"
@@ -301,6 +335,25 @@ test "review: strict Windows mode rejects NTFS-hostile components"
     set conflict to P.clean_path_safe("a", {windows: no, strict_windows: yes})
     expect conflict.ok to be no
     expect conflict.error.code to be "invalid_option"
+    // windows_path_check always returns structured results, including bad options.
+    set bad_options to [[], 42, "invalid", {windows: "maybe"}, {wondows: yes}, {separator: "|"}, {windows: no}, {windows: yes, strict_windows: no, allow_device: "maybe"}]
+    for each bad_option in bad_options
+        set checked_bad to P.windows_path_check("C:\\base\\a", bad_option)
+        expect checked_bad.ok to be no
+        expect checked_bad.value to be nothing
+        expect checked_bad.error.code to be "invalid_option"
+    end
+    set not_text to P.windows_path_check(42, yes)
+    expect not_text.ok to be no
+    expect not_text.value to be nothing
+    expect not_text.error.code to be "invalid_type"
+    set nul_path to P.windows_path_check("C:\\a\u0000b", yes)
+    expect nul_path.ok to be no
+    expect nul_path.error.code to be "nul_byte"
+    expect P.windows_path_check("C:\\base\\a", {windows: yes, strict_windows: no}).ok to be yes
+    set strict_override to P.windows_path_check("C:\\base\\CON", {windows: yes, strict_windows: no})
+    expect strict_override.ok to be no
+    expect strict_override.error.code to be "unsafe_component"
 end
 
 test "review: Windows containment uses deterministic ASCII-only case folding"
