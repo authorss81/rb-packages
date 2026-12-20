@@ -98,31 +98,70 @@ test "slice3 nist: multi-block streaming updates equal one-shot digest"
     end
 end
 
-test "slice3 nist: forged state lengths up to 2^53 bits encode correctly"
+test "slice3 nist: forged state lengths must match the work accounting"
     import crypto_hkdf to H
     set hk_nist_h0 to [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-    set hk_nist_state to {hash: hk_nist_h0, buffer: [], length: 1048576}
-    expect hex.encode(H.sha256_final(hk_nist_state)) to be "acda0b4a4293cb5ae749a67fc7c356ee302d2aeb7c2a90701a6b74ffeafb5697"
-    set hk_nist_state to {hash: hk_nist_h0, buffer: [], length: 2097152}
-    expect hex.encode(H.sha256_final(hk_nist_state)) to be "bf37a5bd9ac1ecea25ed38e53303dfea2aaf5f2b204056849fc32281d49d64fe"
-    set hk_nist_state to {hash: hk_nist_h0, buffer: [], length: 2097088}
-    expect hex.encode(H.sha256_final(hk_nist_state)) to be "897365d8a07a51ead9b05f1d26f2fa81fae753d7c6f0766b688afbd2d29fd952"
-    set hk_nist_state to {hash: hk_nist_h0, buffer: [], length: 536870912}
-    expect hex.encode(H.sha256_final(hk_nist_state)) to be "0631d34041c92e76b584f8922943526982f9053a1b7895aeae06f641df905370"
-    set hk_nist_state to {hash: hk_nist_h0, buffer: [], length: 536870976}
-    expect hex.encode(H.sha256_final(hk_nist_state)) to be "225a38fe363e83a01a09f6ad288d178d594cf40f899f1900cd88002bb99943bf"
-    set hk_nist_state to {hash: hk_nist_h0, buffer: [], length: 1125899906842624}
-    expect hex.encode(H.sha256_final(hk_nist_state)) to be "027d6c8af4e6e2b89714de0bb2ed864c5447aedc4ea760269ee92a97db995ad5"
+    // A state that reports a huge processed length but a forged zero work
+    // counter is rejected instead of silently resetting the streaming budget.
+    set hk_nist_forged to [64, 128, 192, 320, 65472]
+    set hk_nist_s to 0
+    while hk_nist_s < length(hk_nist_forged)
+        set hk_nist_caught to no
+        set hk_nist_message to ""
+        try
+            H.sha256_final({hash: hk_nist_h0, buffer: [], length: hk_nist_forged[hk_nist_s], work: 0})
+        catch error of Runtime failure
+            set hk_nist_caught to yes
+            set hk_nist_message to failure.message
+        end
+        expect hk_nist_caught to be yes
+        expect contains(hk_nist_message, "state work is inconsistent with the processed byte length") to be yes
+        set hk_nist_s to hk_nist_s + 1
+    end
+    // A forged work counter above the aggregate budget is rejected even when
+    // the processed byte length itself is small.
     set hk_nist_caught to no
     set hk_nist_message to ""
     try
-        H.sha256_final({hash: hk_nist_h0, buffer: [], length: 1125899906842625})
+        H.sha256_final({hash: hk_nist_h0, buffer: [], length: 0, work: 1025})
     catch error of Runtime failure
         set hk_nist_caught to yes
         set hk_nist_message to failure.message
     end
     expect hk_nist_caught to be yes
-    expect contains(hk_nist_message, "state length must not exceed 1125899906842624 bytes") to be yes
+    expect contains(hk_nist_message, "state work must not exceed 1024 compression blocks") to be yes
+
+    // Lengths beyond the reachable 65,527-byte input cap are rejected by the
+    // structural state guard before any work or hash checks.
+    set hk_nist_big_lengths to [1048576, 1125899906842625]
+    set hk_nist_s to 0
+    while hk_nist_s < length(hk_nist_big_lengths)
+        set hk_nist_caught to no
+        set hk_nist_message to ""
+        try
+            H.sha256_final({hash: hk_nist_h0, buffer: [], length: hk_nist_big_lengths[hk_nist_s], work: 16384})
+        catch error of Runtime failure
+            set hk_nist_caught to yes
+            set hk_nist_message to failure.message
+        end
+        expect hk_nist_caught to be yes
+        expect contains(hk_nist_message, "state length must not exceed 65527 bytes") to be yes
+        set hk_nist_s to hk_nist_s + 1
+    end
+
+    // A consistent length/work pair with a caller-forged chaining hash is
+    // rejected even for the largest reachable block count.
+    set hk_nist_caught to no
+    set hk_nist_message to ""
+    try
+        H.sha256_final({hash: hk_nist_h0, buffer: [], length: 65472, work: 1023})
+    catch error of Runtime failure
+        set hk_nist_caught to yes
+        set hk_nist_message to failure.message
+    end
+    expect hk_nist_caught to be yes
+    expect contains(hk_nist_message, "crypto_hkdf:") to be yes
+    expect contains(hk_nist_message, "state hash is inconsistent with the processed byte length") to be yes
 end
 
 test "slice3 review: SHA-256 state and input sizes are bounded"
@@ -138,7 +177,7 @@ test "slice3 review: SHA-256 state and input sizes are bounded"
         set hk_nist_caught to no
         set hk_nist_message to ""
         try
-            H.sha256_update({hash: hk_nist_h0, buffer: [], length: hk_nist_cases[hk_nist_i]}, "")
+            H.sha256_update({hash: hk_nist_h0, buffer: [], length: hk_nist_cases[hk_nist_i], work: 0}, "")
         catch error of Runtime failure
             set hk_nist_caught to yes
             set hk_nist_message to failure.message
@@ -148,43 +187,76 @@ test "slice3 review: SHA-256 state and input sizes are bounded"
         set hk_nist_i to hk_nist_i + 1
     end
 
-    // A forged state at the maximum supported completed length can accept an
-    // empty update, but any extra cipher input must be rejected.
-    set hk_nist_state to {hash: hk_nist_h0, buffer: [], length: 2097152}
-    set hk_nist_same to H.sha256_update(hk_nist_state, "")
-    expect hk_nist_same.length to be 2097152
+    // A forged state already at the input and 1,024-block cap is rejected by
+    // state authentication before any input conversion or budget work.
+    set hk_nist_buffer to []
+    set hk_nist_bi to 0
+    while hk_nist_bi < 55
+        set hk_nist_buffer to push(hk_nist_buffer, 0)
+        set hk_nist_bi to hk_nist_bi + 1
+    end
+    set hk_nist_state to {hash: hk_nist_h0, buffer: hk_nist_buffer, length: 65527, work: 1023}
     set hk_nist_caught to no
     set hk_nist_message to ""
     try
-        H.sha256_update(hk_nist_state, "a")
+        H.sha256_update(hk_nist_state, [0])
     catch error of Runtime failure
         set hk_nist_caught to yes
         set hk_nist_message to failure.message
     end
     expect hk_nist_caught to be yes
-    expect contains(hk_nist_message, "total SHA-256 input length must not exceed 2097152 bytes") to be yes
+    expect contains(hk_nist_message, "state hash is inconsistent with the processed byte length") to be yes
 
-    // A 63-byte buffered state one byte below the cap accepts one more byte
-    // and then rejects cumulative growth beyond the cap.
+    // A forged state one block below the cap is still rejected because its
+    // chaining hash was not issued by this module.
+    set hk_nist_caught to no
+    set hk_nist_message to ""
+    try
+        H.sha256_update({hash: hk_nist_h0, buffer: [], length: 65472, work: 1023}, "")
+    catch error of Runtime failure
+        set hk_nist_caught to yes
+        set hk_nist_message to failure.message
+    end
+    expect hk_nist_caught to be yes
+    expect contains(hk_nist_message, "state hash is inconsistent with the processed byte length") to be yes
+
+    // A genuinely issued state accepts an empty update and keeps its counter.
+    set hk_nist_genuine to H.sha256_update(H.sha256_init(), "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz0123456789")
+    expect hk_nist_genuine.length to be 62
+    set hk_nist_genuine_block to H.sha256_update(hk_nist_genuine, [0, 1])
+    expect hk_nist_genuine_block.length to be 64
+    expect hk_nist_genuine_block.work to be 1
+    set hk_nist_same to H.sha256_update(hk_nist_genuine_block, "")
+    expect hk_nist_same.length to be 64
+    expect hk_nist_same.work to be 1
+    expect length(hk_nist_same.buffer) to be 0
+
+    // A 63-byte buffered state accepts one more byte, completes a block, and
+    // advances the work counter exactly once.
     set hk_nist_buf to []
     set hk_nist_i to 0
     while hk_nist_i < 63
         set hk_nist_buf to push(hk_nist_buf, 0)
         set hk_nist_i to hk_nist_i + 1
     end
-    set hk_nist_state to H.sha256_update({hash: hk_nist_h0, buffer: hk_nist_buf, length: 2097151}, [1])
-    expect hk_nist_state.length to be 2097152
+    set hk_nist_state to H.sha256_update({hash: hk_nist_h0, buffer: hk_nist_buf, length: 63, work: 0}, [1])
+    expect hk_nist_state.length to be 64
+    expect hk_nist_state.work to be 1
     expect length(hk_nist_state.buffer) to be 0
+    expect hex.encode(H.sha256_final(hk_nist_state)) to be H.sha256_hex(chain(hk_nist_buf, [1]))
     set hk_nist_caught to no
+    set hk_nist_message to ""
     try
-        H.sha256_update(hk_nist_state, [2])
+        H.sha256_update({hash: hk_nist_h0, buffer: hk_nist_buf, length: 63, work: 1}, [1])
     catch error of Runtime failure
         set hk_nist_caught to yes
+        set hk_nist_message to failure.message
     end
     expect hk_nist_caught to be yes
+    expect contains(hk_nist_message, "state work is inconsistent with the processed byte length") to be yes
 
-    // Oversized text is rejected on UTF-8 byte length, not character count,
-    // during the bounded preflight before a full encoded copy is trusted.
+    // Oversized multi-byte text is rejected on UTF-8 byte length, not character
+    // count, during the bounded preflight before a full encoded copy is trusted.
     to hk_nist_double(value, count)
         set hk_nist_d_out to value
         set hk_nist_d_i to 0
@@ -194,9 +266,9 @@ test "slice3 review: SHA-256 state and input sizes are bounded"
         end
         give back hk_nist_d_out
     end
-    set hk_nist_big to hk_nist_double("é", 20) + "é"
-    expect length(hk_nist_big) to be 1048577
-    expect length(bytes.from_text(hk_nist_big)) to be 2097154
+    set hk_nist_big to hk_nist_double("é", 15)
+    expect length(hk_nist_big) to be 32768
+    expect length(bytes.from_text(hk_nist_big)) to be 65536
     set hk_nist_caught to no
     set hk_nist_message to ""
     try
@@ -206,7 +278,7 @@ test "slice3 review: SHA-256 state and input sizes are bounded"
         set hk_nist_message to failure.message
     end
     expect hk_nist_caught to be yes
-    expect contains(hk_nist_message, "data must be at most 2097152 bytes") to be yes
+    expect contains(hk_nist_message, "data must be at most 65527 bytes") to be yes
 end
 
 test "slice3 review: malformed Unicode cannot become text input and valid scalars match bytes"

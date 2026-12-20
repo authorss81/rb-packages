@@ -175,7 +175,7 @@ test "slice3 requeue4: sha256_update rejects negative and boolean lengths and co
         set hk_r4_caught to no
         set hk_r4_message to ""
         try
-            H.sha256_update({hash: hk_r4_h0, buffer: [], length: hk_r4_bad_lengths[hk_r4_i]}, "x")
+            H.sha256_update({hash: hk_r4_h0, buffer: [], length: hk_r4_bad_lengths[hk_r4_i], work: 0}, "x")
         catch error of Runtime failure
             set hk_r4_caught to yes
             set hk_r4_message to failure.message
@@ -188,7 +188,7 @@ test "slice3 requeue4: sha256_update rejects negative and boolean lengths and co
     set hk_r4_caught to no
     set hk_r4_message to ""
     try
-        H.sha256_update({hash: hk_r4_h0, buffer: "not-a-list", length: 0}, "x")
+        H.sha256_update({hash: hk_r4_h0, buffer: "not-a-list", length: 0, work: 0}, "x")
     catch error of Runtime failure
         set hk_r4_caught to yes
         set hk_r4_message to failure.message
@@ -199,7 +199,7 @@ test "slice3 requeue4: sha256_update rejects negative and boolean lengths and co
     set hk_r4_caught to no
     set hk_r4_message to ""
     try
-        H.sha256_update({hash: [yes, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 0}, "x")
+        H.sha256_update({hash: [yes, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 0, work: 0}, "x")
     catch error of Runtime failure
         set hk_r4_caught to yes
         set hk_r4_message to failure.message
@@ -210,7 +210,7 @@ test "slice3 requeue4: sha256_update rejects negative and boolean lengths and co
     set hk_r4_caught to no
     set hk_r4_message to ""
     try
-        H.sha256_update({hash: 123, buffer: [], length: 0}, "x")
+        H.sha256_update({hash: 123, buffer: [], length: 0, work: 0}, "x")
     catch error of Runtime failure
         set hk_r4_caught to yes
         set hk_r4_message to failure.message
@@ -224,7 +224,7 @@ test "slice3 requeue4: sha256_update rejects negative and boolean lengths and co
         set hk_r4_buf63 to push(hk_r4_buf63, hk_r4_i)
         set hk_r4_i to hk_r4_i + 1
     end
-    set hk_r4_state to {hash: hk_r4_h0, buffer: hk_r4_buf63, length: 63}
+    set hk_r4_state to {hash: hk_r4_h0, buffer: hk_r4_buf63, length: 63, work: 0}
     set hk_r4_updated to H.sha256_update(hk_r4_state, [63])
     expect hk_r4_updated.length to be 64
     expect length(hk_r4_updated.buffer) to be 0
@@ -241,17 +241,17 @@ test "slice3 requeue4: sha256_final accepts nothing state and rejects oversized 
     set hk_r4_caught to no
     set hk_r4_message to ""
     try
-        H.sha256_final({hash: hk_r4_h0, buffer: [0], length: 1125899906842625})
+        H.sha256_final({hash: hk_r4_h0, buffer: [0], length: 1125899906842625, work: 0})
     catch error of Runtime failure
         set hk_r4_caught to yes
         set hk_r4_message to failure.message
     end
     expect hk_r4_caught to be yes
-    expect contains(hk_r4_message, "state length must not exceed 1125899906842624 bytes") to be yes
+    expect contains(hk_r4_message, "state length must not exceed 65527 bytes") to be yes
 
     set hk_r4_caught to no
     try
-        H.sha256_final({hash: hk_r4_h0, buffer: [], length: 1152921504606846976})
+        H.sha256_final({hash: hk_r4_h0, buffer: [], length: 1152921504606846976, work: 0})
     catch error of Runtime failure
         set hk_r4_caught to yes
     end

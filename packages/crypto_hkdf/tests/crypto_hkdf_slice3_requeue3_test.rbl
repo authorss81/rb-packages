@@ -138,7 +138,7 @@ test "slice3 requeue3: sha256 streaming states stay independent after malformed 
 
     set hk_s3r3_caught to no
     try
-        H.sha256_update({hash: [1], buffer: [], length: 0}, "x")
+        H.sha256_update({hash: [1], buffer: [], length: 0, work: 0}, "x")
     catch error of Runtime failure
         set hk_s3r3_caught to yes
         expect contains(failure.message, "state hash must be a list of eight 32-bit words") to be yes

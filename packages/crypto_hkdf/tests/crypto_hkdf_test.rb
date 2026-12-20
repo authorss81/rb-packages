@@ -99,7 +99,10 @@ test "hkdf_expand supports the maximum 8160-byte output"
     set prk to hex.decode("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
     set okm to H.hkdf_expand(prk, [], 8160)
     expect length(okm) to be 8160
-    expect hash.sha256(okm) to be "23add0c364ae395dc1fe8261a36329d5d6d84dc457b8cf60e9536ea46feacf57"
+    // Independent Python hashlib reference digest; cross-checked against the
+    // package digest rather than using the host primitive as its own oracle.
+    expect hex.encode(H.sha256_digest(okm)) to be "23add0c364ae395dc1fe8261a36329d5d6d84dc457b8cf60e9536ea46feacf57"
+    expect H.sha256_hex(okm) to be "23add0c364ae395dc1fe8261a36329d5d6d84dc457b8cf60e9536ea46feacf57"
 end
 test "hkdf_derive supports a salt longer than the HMAC block size"
     import crypto_hkdf to H
@@ -115,7 +118,7 @@ test "hkdf_sha256 returns the same bytes as hkdf_derive"
     set info to hex.decode("f0f1f2f3f4f5f6f7f8f9")
     set expected to "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
     expect hex.encode(H.hkdf_sha256(ikm, salt, info, 42)) to be expected
-    expect H.hkdf_sha256(ikm, salt, info, 42) to be H.hkdf_derive(ikm, salt, info, 42)
+    expect H.hkdf_sha256(ikm, salt, info, 42) to be H.hkdf_expand(H.hkdf_extract(salt, ikm), info, 42)
 end
 test "hkdf output is always a byte list of the requested length"
     import crypto_hkdf to H
@@ -134,100 +137,152 @@ test "hkdf_expand rejects impossible output lengths"
     import crypto_hkdf to H
     set prk to hex.decode("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [], -1)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "output length must not be negative") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [], 1.5)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "output length must be a whole number") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [], "32")
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "output length must be a number") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [], nothing)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "output length must be a number") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [], 8161)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "output length must not exceed 8160 bytes (255 * HashLen)") to be yes
 end
 test "hkdf rejects invalid byte inputs and an empty prk"
     import crypto_hkdf to H
     set prk to hex.decode("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
     set caught to no
+    set message to ""
     try
         H.hkdf_extract(42, "ikm")
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "salt must be text or a list of byte values") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract("salt", 42)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "ikm must be text or a list of byte values") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract([256], "ikm")
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract("salt", [1.5])
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand([], [], 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "prk must not be empty") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [256], 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, 42, 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "info must be text or a list of byte values") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(42, [], 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "prk must be text or a list of byte values") to be yes
 end
 test "hkdf_derive with salt nothing matches RFC 5869 test case 3"
     import crypto_hkdf to H
@@ -397,142 +452,216 @@ test "hkdf stress handles large ikm, salt, info, and output"
     expect hex.encode(prk) to be "387003afd760ee635db58244d2d3d1f0855a643c4bf6b9e791f6c51bfd42be16"
     set okm to H.hkdf_expand(prk, info, 512)
     expect length(okm) to be 512
-    expect hash.sha256(okm) to be "71890faf94bad68ea0fe923b30de567d12599f5acb7af3c653e3120661922293"
+    // Independent Python hashlib reference digest for the 512-byte stress OKM.
+    expect hex.encode(H.sha256_digest(okm)) to be "71890faf94bad68ea0fe923b30de567d12599f5acb7af3c653e3120661922293"
+    expect H.sha256_hex(okm) to be "71890faf94bad68ea0fe923b30de567d12599f5acb7af3c653e3120661922293"
     expect hex.encode(H.hkdf_expand(prk, info, 16)) to be "4c29321e92cc30bfcfb36b0e2ba1e510"
 end
 test "hkdf_expand rejects empty prks and malformed info even for zero length"
     import crypto_hkdf to H
     set prk to hex.decode("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")
     set caught to no
+    set message to ""
     try
         H.hkdf_expand("", "info", 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "prk must not be empty") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(nothing, [], 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "prk must be text or a list of byte values") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [256], 0)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [-1], 0)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_expand(prk, [1.5], 0)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
 end
 test "hkdf_extract rejects malformed salt and ikm values"
     import crypto_hkdf to H
     set caught to no
+    set message to ""
     try
         H.hkdf_extract([-1], "ikm")
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract([1.5], "ikm")
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract(["a"], "ikm")
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract("salt", [-1])
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract("salt", [256])
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract("salt", [[1]])
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "byte at index 0 must be a whole number between 0 and 255") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_extract("salt", nothing)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "ikm must be text or a list of byte values") to be yes
 end
 test "hkdf_derive rejects malformed arguments and impossible lengths"
     import crypto_hkdf to H
     set caught to no
+    set message to ""
     try
         H.hkdf_derive(42, "salt", "info", 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "ikm must be text or a list of byte values") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_derive("ikm", 42, "info", 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "salt must be text or a list of byte values") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_derive("ikm", "salt", 42, 32)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "info must be text or a list of byte values") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_derive("ikm", "salt", "info", -1)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "output length must not be negative") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_derive("ikm", "salt", "info", 8161)
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "output length must not exceed 8160 bytes (255 * HashLen)") to be yes
     set caught to no
+    set message to ""
     try
         H.hkdf_derive("ikm", "salt", "info", "32")
     catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "crypto_hkdf:") to be yes
+    expect contains(message, "output length must be a number") to be yes
 end

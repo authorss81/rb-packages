@@ -170,7 +170,7 @@ test "slice3 review: non-finite values are rejected before package entry"
     set hk_rv_caught to no
     set hk_rv_message to ""
     try
-        H.sha256_update({hash: [yes, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 0}, "x")
+        H.sha256_update({hash: [yes, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 0, work: 0}, "x")
     catch error of Runtime failure
         set hk_rv_caught to yes
         set hk_rv_message to failure.message
@@ -182,7 +182,7 @@ test "slice3 review: non-finite values are rejected before package entry"
     set hk_rv_caught to no
     set hk_rv_message to ""
     try
-        H.sha256_update({hash: [1.0e308, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 0}, "x")
+        H.sha256_update({hash: [1.0e308, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 0, work: 0}, "x")
     catch error of Runtime failure
         set hk_rv_caught to yes
         set hk_rv_message to failure.message
@@ -194,14 +194,14 @@ test "slice3 review: non-finite values are rejected before package entry"
     set hk_rv_caught to no
     set hk_rv_message to ""
     try
-        H.sha256_update({hash: [0, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 1.0e308}, "x")
+        H.sha256_update({hash: [0, 0, 0, 0, 0, 0, 0, 0], buffer: [], length: 1.0e308, work: 0}, "x")
     catch error of Runtime failure
         set hk_rv_caught to yes
         set hk_rv_message to failure.message
     end
     expect hk_rv_caught to be yes
     expect contains(hk_rv_message, "crypto_hkdf:") to be yes
-    expect contains(hk_rv_message, "state length must not exceed 1125899906842624 bytes") to be yes
+    expect contains(hk_rv_message, "state length must not exceed 65527 bytes") to be yes
 end
 
 test "slice3 review: text limits use UTF-8 byte length, not character count"
