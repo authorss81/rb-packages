@@ -20,9 +20,9 @@ test "final: every whole float tag length from 12.0 through 16.0 round-trips"
     while tag_length <= 16
         set float_length to tag_length * 1.0
         expect float_length is tag_length to be yes
-        set sealed to A.aes_gcm_seal(key, nonce, plaintext, aad, float_length)
+        set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, float_length, A.aes_gcm_educational_acknowledgment())
         expect length(sealed) to be length(plaintext) + tag_length
-        expect A.aes_gcm_open(key, nonce, sealed, aad, float_length) to be plaintext
+        expect A.aes_gcm_educational_open(key, nonce, sealed, aad, float_length, A.aes_gcm_educational_acknowledgment()) to be plaintext
         set ciphertext to []
         set index to 0
         while index < length(plaintext)
@@ -35,12 +35,12 @@ test "final: every whole float tag length from 12.0 through 16.0 round-trips"
             set index to index + 1
         end
         expect length(tag) to be tag_length
-        expect A.aes_gcm_decrypt(key, nonce, ciphertext, tag, aad, float_length) to be plaintext
+        expect A.aes_gcm_educational_decrypt(key, nonce, ciphertext, tag, aad, float_length, A.aes_gcm_educational_acknowledgment()) to be plaintext
         // A mismatched whole float is still rejected; no float branch is taken.
         if tag_length < 16 then
             set rejected to 0
             try
-                A.aes_gcm_open(key, nonce, sealed, aad, (tag_length + 1) * 1.0)
+                A.aes_gcm_educational_open(key, nonce, sealed, aad, (tag_length + 1) * 1.0, A.aes_gcm_educational_acknowledgment())
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set rejected to rejected + 1
@@ -70,15 +70,15 @@ test "final: combined work cap is exact and machine-readable"
         set index to index + 1
     end
     // 4096 + 4096 + 16 = 8208 is exactly the combined cap and must complete.
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     expect length(result.ciphertext) to be 4096
     expect length(result.tag) to be 16
-    expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, aad) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     // One extra AAD byte is rejected by the individual AAD cap before hashing.
     set over_aad to chain(aad, [0])
     set rejected to 0
     try
-        A.aes_gcm_encrypt(key, nonce, plaintext, over_aad)
+        A.aes_gcm_educational_encrypt(key, nonce, plaintext, over_aad, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -93,17 +93,17 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("behavioral hardening probe")
     set aad to bytes.from_text("probe aad")
-    set sealed to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
-    expect A.aes_gcm_decrypt(key, nonce, sealed.ciphertext, sealed.tag, aad) to be plaintext
-    set sealed_bytes to A.aes_gcm_seal(key, nonce, plaintext, aad)
-    expect A.aes_gcm_open(key, nonce, sealed_bytes, aad) to be plaintext
+    set sealed to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_decrypt(key, nonce, sealed.ciphertext, sealed.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+    set sealed_bytes to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, nothing, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonce, sealed_bytes, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     // Reject every malformed key length (0, 1, 15, 17, 31, 33 bytes).
     set bad_keys to [[], [0], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]]
     set bad_index to 0
     while bad_index < length(bad_keys)
         set rejected to 0
         try
-            A.aes_gcm_encrypt(bad_keys[bad_index], nonce, plaintext, aad)
+            A.aes_gcm_educational_encrypt(bad_keys[bad_index], nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm: key") to be yes
             set rejected to rejected + 1
@@ -123,7 +123,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     while bad_index < length(bad_nonces)
         set rejected to 0
         try
-            A.aes_gcm_encrypt(key, bad_nonces[bad_index], plaintext, aad)
+            A.aes_gcm_educational_encrypt(key, bad_nonces[bad_index], plaintext, aad, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -154,7 +154,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     end
     set rejected to 0
     try
-        A.aes_gcm_decrypt(key, nonce, tampered_ciphertext, sealed.tag, aad)
+        A.aes_gcm_educational_decrypt(key, nonce, tampered_ciphertext, sealed.tag, aad, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "authentication failed") to be yes
         set rejected to rejected + 1
@@ -162,7 +162,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     expect rejected to be 1
     set rejected to 0
     try
-        A.aes_gcm_decrypt(key, nonce, sealed.ciphertext, tampered_tag, aad)
+        A.aes_gcm_educational_decrypt(key, nonce, sealed.ciphertext, tampered_tag, aad, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "authentication failed") to be yes
         set rejected to rejected + 1
@@ -186,7 +186,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     if nan_constructed then
         set rejected to 0
         try
-            A.aes_gcm_seal(key, nonce, plaintext, aad, nan_value)
+            A.aes_gcm_educational_seal(key, nonce, plaintext, aad, nan_value, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -207,7 +207,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     if inf_constructed then
         set rejected to 0
         try
-            A.aes_gcm_seal(key, nonce, plaintext, aad, inf_value)
+            A.aes_gcm_educational_seal(key, nonce, plaintext, aad, inf_value, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -237,7 +237,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     while bad_index < length(bad_types)
         set rejected to 0
         try
-            A.aes_gcm_seal(key, nonce, plaintext, aad, bad_types[bad_index])
+            A.aes_gcm_educational_seal(key, nonce, plaintext, aad, bad_types[bad_index], A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -245,7 +245,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
         expect rejected to be 1
         set rejected to 0
         try
-            A.aes_gcm_encrypt(key, nonce, [bad_types[bad_index]], aad)
+            A.aes_gcm_educational_encrypt(key, nonce, [bad_types[bad_index]], aad, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -258,7 +258,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     while bad_index < length(bad_bytes)
         set rejected to 0
         try
-            A.aes_gcm_encrypt(key, nonce, [bad_bytes[bad_index]], aad)
+            A.aes_gcm_educational_encrypt(key, nonce, [bad_bytes[bad_index]], aad, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -272,7 +272,7 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     while bad_index < length(bad_lengths)
         set rejected to 0
         try
-            A.aes_gcm_seal(key, nonce, plaintext, aad, bad_lengths[bad_index])
+            A.aes_gcm_educational_seal(key, nonce, plaintext, aad, bad_lengths[bad_index], A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -300,7 +300,7 @@ test "final: outputs and nested policy records are fresh on every call"
     import crypto_aes_gcm to A
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
-    set baseline to A.aes_gcm_encrypt(key, nonce, [])
+    set baseline to A.aes_gcm_educational_encrypt(key, nonce, [], nothing, A.aes_gcm_educational_acknowledgment())
     expect length(baseline.ciphertext) to be 0
     expect length(baseline.tag) to be 16
     set expected_tag to []
@@ -313,7 +313,7 @@ test "final: outputs and nested policy records are fresh on every call"
     // record or list references leak out of the module).
     set baseline.tag to [1, 2, 3]
     set baseline.ciphertext to [1, 2, 3]
-    set later to A.aes_gcm_encrypt(key, nonce, [])
+    set later to A.aes_gcm_educational_encrypt(key, nonce, [], nothing, A.aes_gcm_educational_acknowledgment())
     expect later.ciphertext to be []
     expect later.tag to be expected_tag
     // Nested boundary policy records are independent too.
@@ -330,7 +330,7 @@ test "final: outputs and nested policy records are fresh on every call"
     expect second.limits.max_combined_bytes to be 8208
     // Mutating returned byte lists must not alter later encryption output.
     set plaintext to bytes.from_text("fresh list probe")
-    set encrypted to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set encrypted to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     set first_ciphertext to encrypted.ciphertext[0]
     set expected_ciphertext to []
     set expected_full_tag to []
@@ -366,13 +366,13 @@ test "final: outputs and nested policy records are fresh on every call"
     end
     set encrypted.ciphertext to mutated_ciphertext
     set encrypted.tag to mutated_tag
-    set again to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set again to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     expect again.ciphertext to be expected_ciphertext
     expect again.tag to be expected_full_tag
     expect again.ciphertext[0] to be first_ciphertext
-    expect A.aes_gcm_decrypt(key, nonce, again.ciphertext, again.tag) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, again.ciphertext, again.tag, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     // The baseline output used in this test must remain valid as well.
-    set clean_again to A.aes_gcm_encrypt(key, nonce, [])
+    set clean_again to A.aes_gcm_educational_encrypt(key, nonce, [], nothing, A.aes_gcm_educational_acknowledgment())
     expect clean_again.tag to be expected_tag
 end
 
@@ -394,13 +394,13 @@ test "final: nonce reuse and short-tag downgrade policy is machine-readable"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("policy probe")
-    set default_sealed to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set default_sealed to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     expect length(default_sealed.tag) to be 16
-    set short_sealed to A.aes_gcm_seal(key, nonce, plaintext, nothing, 12)
+    set short_sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, 12, A.aes_gcm_educational_acknowledgment())
     expect length(short_sealed) to be length(plaintext) + 12
     set rejected to 0
     try
-        A.aes_gcm_open(key, nonce, short_sealed, nothing)
+        A.aes_gcm_educational_open(key, nonce, short_sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1

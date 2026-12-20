@@ -12,23 +12,23 @@ test "slice3 final: encrypt normalizes astral key text and rejects 28-byte astra
     set nonce_bytes to bytes.from_text(nonce)
     set plaintext to bytes.from_text("astral key payload")
     set aad to [0, 255]
-    set text_result to A.aes_gcm_encrypt(astral_key, nonce, plaintext, aad)
-    set byte_result to A.aes_gcm_encrypt(astral_key_bytes, nonce_bytes, plaintext, aad)
+    set text_result to A.aes_gcm_educational_encrypt(astral_key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+    set byte_result to A.aes_gcm_educational_encrypt(astral_key_bytes, nonce_bytes, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     expect text_result.ciphertext to be byte_result.ciphertext
     expect text_result.tag to be byte_result.tag
     expect length(text_result.tag) to be 16
     set nul_key_text to "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
     set nul_key_bytes to bytes.from_text(nul_key_text)
     expect length(nul_key_bytes) to be 16
-    set nul_text_result to A.aes_gcm_encrypt(nul_key_text, nonce, plaintext, aad)
-    set nul_byte_result to A.aes_gcm_encrypt(nul_key_bytes, nonce_bytes, plaintext, aad)
+    set nul_text_result to A.aes_gcm_educational_encrypt(nul_key_text, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+    set nul_byte_result to A.aes_gcm_educational_encrypt(nul_key_bytes, nonce_bytes, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     expect nul_text_result.ciphertext to be nul_byte_result.ciphertext
     expect nul_text_result.tag to be nul_byte_result.tag
     set short_astral_key to "🔒🔒🔒🔒🔒🔒🔒"
     expect length(bytes.from_text(short_astral_key)) to be 28
     set caught to no
     try
-        A.aes_gcm_encrypt(short_astral_key, nonce, plaintext, aad)
+        A.aes_gcm_educational_encrypt(short_astral_key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         expect contains(problem.message, "16, 24, or 32 bytes") to be yes
@@ -37,31 +37,39 @@ test "slice3 final: encrypt normalizes astral key text and rejects 28-byte astra
     expect caught to be yes
 end
 
-test "slice3 final: decrypt completes nothing-tag records with text or list tags"
+test "slice3 final: decrypt completes nothing-tag records with byte-list tags and refuses text tags"
     import crypto_aes_gcm to A
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("000000000000000000009c60")
     set tag_text to "\u0005\u005c\u0050\u0048\u0067\u003a\u0006\u0026\u0009\u000e\u0061\u0004"
-    set tag_bytes to bytes.from_text(tag_text)
+    set tag_bytes to hex.decode("055c5048673a0626090e6104")
     expect length(tag_bytes) to be 12
     set expected to bytes.from_text("hi")
     set empty_tag_record to {ciphertext: "Mn", tag: nothing, extra: [1, 2, 3]}
-    expect A.aes_gcm_decrypt(key, nonce, empty_tag_record, tag_text, nothing, 12) to be expected
-    expect A.aes_gcm_decrypt(key, nonce, empty_tag_record, tag_bytes, nothing, 12) to be expected
-    expect A.aes_gcm_decrypt(key, nonce, empty_tag_record, tag_bytes, [], 12) to be expected
+    expect A.aes_gcm_educational_decrypt(key, nonce, empty_tag_record, tag_bytes, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be expected
+    expect A.aes_gcm_educational_decrypt(key, nonce, empty_tag_record, tag_bytes, [], 12, A.aes_gcm_educational_acknowledgment()) to be expected
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, empty_tag_record, nothing, nothing, 12)
+        A.aes_gcm_educational_decrypt(key, nonce, empty_tag_record, tag_text, nothing, 12, A.aes_gcm_educational_acknowledgment())
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        expect contains(problem.message, "tag must be a list of byte values, not text") to be yes
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        A.aes_gcm_educational_decrypt(key, nonce, empty_tag_record, nothing, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         expect contains(problem.message, "tag is required") to be yes
         set caught to yes
     end
     expect caught to be yes
-    set tampered_tag to "\u0006\u005c\u0050\u0048\u0067\u003a\u0006\u0026\u0009\u000e\u0061\u0004"
+    set tampered_tag to hex.decode("065c5048673a0626090e6104")
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, empty_tag_record, tampered_tag, nothing, 12)
+        A.aes_gcm_educational_decrypt(key, nonce, empty_tag_record, tampered_tag, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -74,18 +82,18 @@ test "slice3 final: seal truncates whole-float tag lengths with astral aad"
     set key to hex.decode("101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("000102030405060708090a0b")
     set aad to bytes.from_text("aad-🔒-数据")
-    set sealed to A.aes_gcm_seal(key, nonce, [], aad, 13.0)
+    set sealed to A.aes_gcm_educational_seal(key, nonce, [], aad, 13.0, A.aes_gcm_educational_acknowledgment())
     expect length(sealed) to be 13
-    expect A.aes_gcm_open(key, nonce, sealed, aad, 13.0) to be []
-    set short_sealed to A.aes_gcm_seal(key, nonce, bytes.from_text("abc"), aad, 12.0)
+    expect A.aes_gcm_educational_open(key, nonce, sealed, aad, 13.0, A.aes_gcm_educational_acknowledgment()) to be []
+    set short_sealed to A.aes_gcm_educational_seal(key, nonce, bytes.from_text("abc"), aad, 12.0, A.aes_gcm_educational_acknowledgment())
     expect length(short_sealed) to be 15
-    expect A.aes_gcm_open(key, nonce, short_sealed, aad, 12.0) to be bytes.from_text("abc")
+    expect A.aes_gcm_educational_open(key, nonce, short_sealed, aad, 12.0, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("abc")
     set bad_lengths to [12.5, 13.000001, 16.5, 11, 17, -0.5]
     set index to 0
     while index < length(bad_lengths)
         set caught to no
         try
-            A.aes_gcm_seal(key, nonce, [], aad, bad_lengths[index])
+            A.aes_gcm_educational_seal(key, nonce, [], aad, bad_lengths[index], A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -100,21 +108,21 @@ test "slice3 final: open rejects encrypt records and appended or shrunken sealed
     set key to hex.decode("202122232425262728292a2b2c2d2e2f")
     set nonce to hex.decode("000102030405060708090a0b")
     set plaintext to bytes.from_text("open edge payload")
-    set record to A.aes_gcm_encrypt(key, nonce, plaintext, nothing)
+    set record to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     set caught to no
     try
-        A.aes_gcm_open(key, nonce, record, nothing)
+        A.aes_gcm_educational_open(key, nonce, record, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
-    set sealed to A.aes_gcm_seal(key, nonce, plaintext, nothing, 12)
-    expect A.aes_gcm_open(key, nonce, sealed, nothing, 12) to be plaintext
+    set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, 12, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonce, sealed, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set appended to push(sealed, 0)
     set caught to no
     try
-        A.aes_gcm_open(key, nonce, appended, nothing, 12)
+        A.aes_gcm_educational_open(key, nonce, appended, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -128,7 +136,7 @@ test "slice3 final: open rejects encrypt records and appended or shrunken sealed
     end
     set caught to no
     try
-        A.aes_gcm_open(key, nonce, shrunk, nothing, 12)
+        A.aes_gcm_educational_open(key, nonce, shrunk, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -136,7 +144,7 @@ test "slice3 final: open rejects encrypt records and appended or shrunken sealed
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_open(key, nonce, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], nothing, 12)
+        A.aes_gcm_educational_open(key, nonce, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         expect contains(problem.message, "12-byte tag") to be yes
@@ -232,8 +240,8 @@ test "slice3 final: generate_nonce emits distinct 12-byte nonces usable with sea
     end
     set key to hex.decode("404142434445464748494a4b4c4d4e4f")
     set plaintext to bytes.from_text("generated nonce usable")
-    set sealed to A.aes_gcm_seal(key, nonces[0], plaintext, nothing, 13)
-    expect A.aes_gcm_open(key, nonces[0], sealed, nothing, 13) to be plaintext
+    set sealed to A.aes_gcm_educational_seal(key, nonces[0], plaintext, nothing, 13, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonces[0], sealed, nothing, 13, A.aes_gcm_educational_acknowledgment()) to be plaintext
 end
 
 test "slice3 final: nonce_tracker ignores injected entries in acknowledgment records"
@@ -283,13 +291,13 @@ test "slice3 final: encrypt_unique mints distinct nonces with astral aad and ext
         scope: "custom scope text kept local",
         note: "extra fields are ignored"
     }
-    set first to A.aes_gcm_encrypt_unique(ack, key, plaintext, aad)
-    set second to A.aes_gcm_encrypt_unique(base_ack, key, plaintext, aad)
+    set first to A.aes_gcm_encrypt_random_nonce(ack, key, plaintext, aad)
+    set second to A.aes_gcm_encrypt_random_nonce(base_ack, key, plaintext, aad)
     expect length(first.nonce) to be 12
     expect length(second.nonce) to be 12
     expect first.nonce is not second.nonce to be yes
-    expect A.aes_gcm_decrypt(key, first.nonce, first, nothing, aad) to be plaintext
-    expect A.aes_gcm_decrypt(key, second.nonce, second, nothing, aad) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, first.nonce, first, nothing, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, second.nonce, second, nothing, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     expect length(first.tag) to be 16
 end
 
@@ -298,21 +306,21 @@ test "slice3 final: seal_unique whole-float tag length truncates exactly"
     set key to hex.decode("707172737475767778797a7b7c7d7e7f")
     set aad to [1, 2, 3]
     set ack to A.aes_gcm_educational_acknowledgment()
-    set out to A.aes_gcm_seal_unique(ack, key, [], aad, 13.0)
+    set out to A.aes_gcm_seal_random_nonce(ack, key, [], aad, 13.0)
     expect length(out.nonce) to be 12
     expect length(out.sealed) to be 13
-    expect A.aes_gcm_open(key, out.nonce, out.sealed, aad, 13.0) to be []
+    expect A.aes_gcm_educational_open(key, out.nonce, out.sealed, aad, 13.0, A.aes_gcm_educational_acknowledgment()) to be []
     set caught to no
     try
-        A.aes_gcm_open(key, out.nonce, out.sealed, aad, 12)
+        A.aes_gcm_educational_open(key, out.nonce, out.sealed, aad, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
-    set long to A.aes_gcm_seal_unique(ack, key, bytes.from_text("seal unique longer"), aad, 16.0)
+    set long to A.aes_gcm_seal_random_nonce(ack, key, bytes.from_text("seal unique longer"), aad, 16.0)
     expect length(long.sealed) to be 18 + 16
-    expect A.aes_gcm_open(key, long.nonce, long.sealed, aad, 16.0) to be bytes.from_text("seal unique longer")
+    expect A.aes_gcm_educational_open(key, long.nonce, long.sealed, aad, 16.0, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("seal unique longer")
 end
 
 test "slice3 final: tracked_encrypt normalizes astral key text against bytes for reuse"
@@ -326,7 +334,7 @@ test "slice3 final: tracked_encrypt normalizes astral key text against bytes for
     set tracker to A.aes_gcm_nonce_tracker(ack)
     set step1 to A.aes_gcm_tracked_encrypt(tracker, key_text, nonce, plaintext, nothing)
     expect length(step1.tracker.entries) to be 1
-    expect A.aes_gcm_decrypt(key_bytes, nonce, step1.result, nothing, nothing) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key_bytes, nonce, step1.result, nothing, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set caught to no
     try
         A.aes_gcm_tracked_encrypt(step1.tracker, key_bytes, nonce, plaintext, nothing)
@@ -351,10 +359,10 @@ test "slice3 final: tracked_seal isolates nonce reuse per key size"
     set tracker to A.aes_gcm_nonce_tracker(ack)
     set first to A.aes_gcm_tracked_seal(tracker, key16, nonce, plaintext, nothing, 12)
     expect length(first.tracker.entries) to be 1
-    expect A.aes_gcm_open(key16, nonce, first.sealed, nothing, 12) to be plaintext
+    expect A.aes_gcm_educational_open(key16, nonce, first.sealed, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set second to A.aes_gcm_tracked_seal(first.tracker, key32, nonce, plaintext, nothing, 12)
     expect length(second.tracker.entries) to be 2
-    expect A.aes_gcm_open(key32, nonce, second.sealed, nothing, 12) to be plaintext
+    expect A.aes_gcm_educational_open(key32, nonce, second.sealed, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set caught to no
     try
         A.aes_gcm_tracked_seal(second.tracker, key16, nonce, plaintext, nothing, 12)
@@ -379,7 +387,7 @@ test "slice3 final: tracked_seal_unique grows tracker across three distinct nonc
         expect length(out.nonce) to be 12
         expect length(out.sealed) to be length(plaintext) + 12
         expect length(out.tracker.entries) to be index + 1
-        expect A.aes_gcm_open(key, out.nonce, out.sealed, nothing, 12) to be plaintext
+        expect A.aes_gcm_educational_open(key, out.nonce, out.sealed, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
         set previous to 0
         while previous < length(seen)
             expect out.nonce is not seen[previous] to be yes

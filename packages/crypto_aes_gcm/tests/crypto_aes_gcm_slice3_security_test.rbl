@@ -12,7 +12,7 @@ test "security: oversized and fractional numeric values fail closed"
     while index < length(bad_lengths)
         set rejected to 0
         try
-            A.aes_gcm_seal(key, nonce, plaintext, nothing, bad_lengths[index])
+            A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, bad_lengths[index], A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -20,7 +20,7 @@ test "security: oversized and fractional numeric values fail closed"
         expect rejected to be 1
         set rejected to 0
         try
-            A.aes_gcm_decrypt(key, nonce, [], [], nothing, bad_lengths[index])
+            A.aes_gcm_educational_decrypt(key, nonce, [], [], nothing, bad_lengths[index], A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -29,14 +29,14 @@ test "security: oversized and fractional numeric values fail closed"
         set index to index + 1
     end
     // Whole-number floats and -0 bytes normalize safely.
-    expect A.aes_gcm_seal(key, nonce, plaintext, nothing, 12.0) to be A.aes_gcm_seal(key, nonce, plaintext, nothing, 12)
-    expect A.aes_gcm_open(key, nonce, A.aes_gcm_seal(key, nonce, [0]), nothing, 16) to be [0]
+    expect A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, 12.0, A.aes_gcm_educational_acknowledgment()) to be A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, 12, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonce, A.aes_gcm_educational_seal(key, nonce, [0], nothing, nothing, A.aes_gcm_educational_acknowledgment()), nothing, 16, A.aes_gcm_educational_acknowledgment()) to be [0]
     set scalar_key_values to [huge, [huge], [1e9], [-1], [256], [12.5], [0.0 - 0.5], "wrong"]
     set index to 0
     while index < length(scalar_key_values)
         set rejected to 0
         try
-            A.aes_gcm_encrypt(scalar_key_values[index], nonce, plaintext)
+            A.aes_gcm_educational_encrypt(scalar_key_values[index], nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -49,7 +49,7 @@ test "security: oversized and fractional numeric values fail closed"
     while index < length(bad_data_lists)
         set rejected to 0
         try
-            A.aes_gcm_encrypt(key, nonce, bad_data_lists[index])
+            A.aes_gcm_educational_encrypt(key, nonce, bad_data_lists[index], nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -150,7 +150,7 @@ test "security: oversized and fractional numeric values fail closed"
     while index < length(finite_extremes)
         set rejected to 0
         try
-            A.aes_gcm_decrypt(key, nonce, [], [], nothing, finite_extremes[index])
+            A.aes_gcm_educational_decrypt(key, nonce, [], [], nothing, finite_extremes[index], A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -165,7 +165,7 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("bounded work")
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     // Plaintext/ciphertext cap is 4096 bytes; 4097 is rejected by list and text.
     set over_data to []
     set index to 0
@@ -175,7 +175,7 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     end
     set rejected to 0
     try
-        A.aes_gcm_encrypt(key, nonce, over_data)
+        A.aes_gcm_educational_encrypt(key, nonce, over_data, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -183,7 +183,7 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     expect rejected to be 1
     set rejected to 0
     try
-        A.aes_gcm_decrypt(key, nonce, over_data, result.tag)
+        A.aes_gcm_educational_decrypt(key, nonce, over_data, result.tag, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -191,7 +191,7 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     expect rejected to be 1
     set rejected to 0
     try
-        A.aes_gcm_seal(key, nonce, over_data)
+        A.aes_gcm_educational_seal(key, nonce, over_data, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -211,7 +211,7 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     expect length(bytes.from_text(over_text)) to be 4098
     set rejected to 0
     try
-        A.aes_gcm_encrypt(key, nonce, over_text)
+        A.aes_gcm_educational_encrypt(key, nonce, over_text, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -226,13 +226,13 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     end
     set rejected to 0
     try
-        A.aes_gcm_encrypt(key, nonce, plaintext, over_aad)
+        A.aes_gcm_educational_encrypt(key, nonce, plaintext, over_aad, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
     end
     expect rejected to be 1
-    set sealed to A.aes_gcm_seal(key, nonce, plaintext)
+    set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     set over_sealed to chain(sealed, [0])
     while length(over_sealed) < 4113
         set over_sealed to push(over_sealed, 0)
@@ -240,7 +240,7 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     expect length(over_sealed) to be 4113
     set rejected to 0
     try
-        A.aes_gcm_open(key, nonce, over_sealed)
+        A.aes_gcm_educational_open(key, nonce, over_sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -254,14 +254,14 @@ test "security: resource caps reject cap-plus-one inputs before crypto runs"
     end
     set rejected to 0
     try
-        A.aes_gcm_encrypt(key, over_nonce, plaintext)
+        A.aes_gcm_educational_encrypt(key, over_nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
     end
     expect rejected to be 1
     // A small bounded message still round trips normally.
-    expect A.aes_gcm_open(key, nonce, sealed) to be plaintext
+    expect A.aes_gcm_educational_open(key, nonce, sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
 end
 
 test "security: exact tag length handling and failed authentication leave inputs unchanged"
@@ -276,7 +276,7 @@ test "security: exact tag length handling and failed authentication leave inputs
         set key_copy to push(key_copy, key[index])
         set index to index + 1
     end
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     set ciphertext_copy to []
     set index to 0
     while index < length(result.ciphertext)
@@ -292,7 +292,7 @@ test "security: exact tag length handling and failed authentication leave inputs
     // 16-byte supplied tag is rejected when a 12-byte tag is requested.
     set rejected to 0
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, aad, 12)
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, aad, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -304,7 +304,7 @@ test "security: exact tag length handling and failed authentication leave inputs
         set truncated to push(truncated, result.tag[index])
         set index to index + 1
     end
-    expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, truncated, aad, 12) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, truncated, aad, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set tampered_tag to []
     set index to 0
     while index < length(truncated)
@@ -317,7 +317,7 @@ test "security: exact tag length handling and failed authentication leave inputs
     end
     set rejected to 0
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, tampered_tag, aad, 12)
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, tampered_tag, aad, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1

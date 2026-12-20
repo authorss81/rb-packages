@@ -18,16 +18,16 @@ test "tracked_encrypt_unique: round trips, advances tracker, and isolates values
     expect length(first.tracker.entries[0].nonce) to be 32
     expect first.tracker.digest is not tracker.digest to be yes
     expect tracker.count to be 0
-    expect A.aes_gcm_decrypt(key, first.nonce, first.ciphertext, first.tag, aad) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, first.nonce, first.ciphertext, first.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set second to A.aes_gcm_tracked_encrypt_unique(first.tracker, key, plaintext, aad)
     expect second.tracker.count to be 2
     expect second.nonce is not first.nonce to be yes
     expect second.ciphertext is not first.ciphertext to be yes
-    expect A.aes_gcm_decrypt(key, second.nonce, second.ciphertext, second.tag, aad) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, second.nonce, second.ciphertext, second.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     // Truncated-tag decrypt still rejects the full-tag output when opted out.
     set rejected to 0
     try
-        A.aes_gcm_decrypt(key, first.nonce, first.ciphertext, first.tag, aad, 12)
+        A.aes_gcm_educational_decrypt(key, first.nonce, first.ciphertext, first.tag, aad, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -74,5 +74,5 @@ test "tracked_encrypt_unique: malformed tracker, key, and payload fail closed wi
     // Tracker remains usable after the failure above.
     set ok to A.aes_gcm_tracked_encrypt_unique(tracker, key, plaintext, nothing)
     expect ok.tracker.count to be 1
-    expect A.aes_gcm_decrypt(key, ok.nonce, ok.ciphertext, ok.tag) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, ok.nonce, ok.ciphertext, ok.tag, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
 end

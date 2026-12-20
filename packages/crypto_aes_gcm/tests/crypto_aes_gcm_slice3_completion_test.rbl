@@ -17,10 +17,10 @@ test "completion encrypt: UTF-8 plaintext cap is exact and off-by-one text fails
     end
     expect length(max_text) to be 2048
     expect length(bytes.from_text(max_text)) to be 4096
-    set result to A.aes_gcm_encrypt(key, nonce, max_text)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, max_text, nothing, A.aes_gcm_educational_acknowledgment())
     expect length(result.ciphertext) to be 4096
     expect length(result.tag) to be 16
-    expect A.aes_gcm_decrypt(key, nonce, result) to be bytes.from_text(max_text)
+    expect A.aes_gcm_educational_decrypt(key, nonce, result, nothing, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text(max_text)
     // One more ASCII byte is 4097 encoded bytes even though the character
     // count (2049) is still under the cap: conversion-time byte validation
     // must reject it before any encryption work.
@@ -29,7 +29,7 @@ test "completion encrypt: UTF-8 plaintext cap is exact and off-by-one text fails
     expect length(bytes.from_text(over_text)) to be 4097
     set rejected to 0
     try
-        A.aes_gcm_encrypt(key, nonce, over_text)
+        A.aes_gcm_educational_encrypt(key, nonce, over_text, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "plaintext exceeds the supported maximum") to be yes
         set rejected to rejected + 1
@@ -43,20 +43,20 @@ test "completion decrypt: fractional tag lengths just outside bounds fail closed
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("float boundary")
     set aad to bytes.from_text("float boundary aad")
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     set short_tag to []
     set index to 0
     while index < 12
         set short_tag to push(short_tag, result.tag[index])
         set index to index + 1
     end
-    expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, short_tag, aad, 12.0) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, short_tag, aad, 12.0, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set bad_lengths to [11.999999999999998, 12.000000000000002, 15.999999999999998, 16.000000000000004, -0.0, 12.5, 16.5]
     set bad_index to 0
     while bad_index < length(bad_lengths)
         set rejected to 0
         try
-            A.aes_gcm_decrypt(key, nonce, result.ciphertext, short_tag, aad, bad_lengths[bad_index])
+            A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, short_tag, aad, bad_lengths[bad_index], A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -65,7 +65,7 @@ test "completion decrypt: fractional tag lengths just outside bounds fail closed
         set bad_index to bad_index + 1
     end
     // The failed attempts must not have disturbed authentication.
-    expect A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, nothing, aad) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, nothing, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
 end
 
 test "completion seal: UTF-8 AAD cap exact boundary and off-by-one rejection"
@@ -81,15 +81,15 @@ test "completion seal: UTF-8 AAD cap exact boundary and off-by-one rejection"
     end
     expect length(max_aad) to be 2048
     expect length(bytes.from_text(max_aad)) to be 4096
-    set sealed to A.aes_gcm_seal(key, nonce, plaintext, max_aad, 12)
+    set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, max_aad, 12, A.aes_gcm_educational_acknowledgment())
     expect length(sealed) to be length(plaintext) + 12
-    expect A.aes_gcm_open(key, nonce, sealed, max_aad, 12) to be plaintext
+    expect A.aes_gcm_educational_open(key, nonce, sealed, max_aad, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set over_aad to max_aad + "a"
     expect length(over_aad) to be 2049
     expect length(bytes.from_text(over_aad)) to be 4097
     set rejected to 0
     try
-        A.aes_gcm_seal(key, nonce, plaintext, over_aad, 12)
+        A.aes_gcm_educational_seal(key, nonce, plaintext, over_aad, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "additional authenticated data exceeds the supported maximum") to be yes
         set rejected to rejected + 1
@@ -119,7 +119,7 @@ test "completion open: text sealed cap follows the requested tag length"
     expect length(bytes.from_text(over12)) to be 4109
     set rejected to 0
     try
-        A.aes_gcm_open(key, nonce, over12, nothing, 12)
+        A.aes_gcm_educational_open(key, nonce, over12, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "sealed data exceeds the supported maximum of 4108 bytes") to be yes
         set rejected to rejected + 1
@@ -127,7 +127,7 @@ test "completion open: text sealed cap follows the requested tag length"
     expect rejected to be 1
     set auth_failures to 0
     try
-        A.aes_gcm_open(key, nonce, over12, nothing, 16)
+        A.aes_gcm_educational_open(key, nonce, over12, nothing, 16, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "authentication failed") to be yes
         set auth_failures to auth_failures + 1
@@ -177,7 +177,7 @@ test "completion gate: production check fails closed across prior failures and s
     // Produce a validation failure before invoking the gate.
     set pre_failures to 0
     try
-        A.aes_gcm_seal(key, nonce, "gate state", nothing, 11)
+        A.aes_gcm_educational_seal(key, nonce, "gate state", nothing, 11, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         set pre_failures to pre_failures + 1
     end
@@ -194,8 +194,8 @@ test "completion gate: production check fails closed across prior failures and s
     expect contains(first_message, "deploy behind a platform-provided constant-time AES-GCM implementation") to be yes
     // Successful truncated-tag operation between gates must not change the
     // always-failing production boundary.
-    set sealed to A.aes_gcm_seal(key, nonce, "gate state", bytes.from_text("gate aad"), 12)
-    expect A.aes_gcm_open(key, nonce, sealed, bytes.from_text("gate aad"), 12) to be bytes.from_text("gate state")
+    set sealed to A.aes_gcm_educational_seal(key, nonce, "gate state", bytes.from_text("gate aad"), 12, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonce, sealed, bytes.from_text("gate aad"), 12, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("gate state")
     set second_message to ""
     try
         A.aes_gcm_require_production_safe()

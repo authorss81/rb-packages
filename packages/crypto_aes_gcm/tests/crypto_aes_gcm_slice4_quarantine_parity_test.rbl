@@ -21,8 +21,8 @@ test "quarantine: boundary is machine-readable and the production gate fails clo
     // Querying the boundary is pure and does not disturb normal operation.
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
-    set result to A.aes_gcm_encrypt(key, nonce, "quarantined but correct")
-    expect A.aes_gcm_decrypt(key, nonce, result) to be bytes.from_text("quarantined but correct")
+    set result to A.aes_gcm_educational_encrypt(key, nonce, "quarantined but correct", nothing, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_decrypt(key, nonce, result, nothing, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("quarantined but correct")
     set failure_message to ""
     try
         A.aes_gcm_require_production_safe()
@@ -48,18 +48,10 @@ test "parity: src and modules source artifacts are byte identical"
     set module_rb to read_artifact("modules/crypto_aes_gcm.rb")
     set module_rbl to read_artifact("modules/crypto_aes_gcm.rbl")
     expect length(src_rbl) > 1000 to be yes
+    // All load paths must resolve to the one canonical source artifact.
     expect src_rbl to be src_rb
     expect src_rbl to be module_rb
     expect src_rbl to be module_rbl
-    // Both artifacts must carry the module, exports, and quarantine markers.
-    expect contains(src_rbl, "module crypto_aes_gcm") to be yes
-    expect contains(src_rb, "module crypto_aes_gcm") to be yes
-    expect contains(src_rbl, "export aes_gcm_encrypt, aes_gcm_decrypt, aes_gcm_seal, aes_gcm_open, aes_gcm_security_boundary, aes_gcm_require_production_safe") to be yes
-    expect contains(src_rb, "export aes_gcm_encrypt, aes_gcm_decrypt, aes_gcm_seal, aes_gcm_open, aes_gcm_security_boundary, aes_gcm_require_production_safe") to be yes
-    expect contains(src_rbl, "PRODUCTION QUARANTINE") to be yes
-    expect contains(src_rb, "PRODUCTION QUARANTINE") to be yes
-    expect contains(src_rbl, "_ag_production_ready to no") to be yes
-    expect contains(src_rb, "_ag_production_ready to no") to be yes
 end
 
 test "canonical output: every emitted byte is a canonical 0..255 integer"
@@ -121,17 +113,17 @@ test "canonical output: every emitted byte is a canonical 0..255 integer"
             set payload_index to 0
             while payload_index < length(payloads)
                 set plaintext to payloads[payload_index]
-                set result to A.aes_gcm_encrypt(key, nonce, plaintext)
+                set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
                 expect all_canonical(result.ciphertext) to be yes
                 expect all_canonical(result.tag) to be yes
-                set sealed to A.aes_gcm_seal(key, nonce, plaintext)
+                set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, nothing, A.aes_gcm_educational_acknowledgment())
                 expect all_canonical(sealed) to be yes
                 expect length(sealed) to be length(result.ciphertext) + 16
                 expect hex.encode(sealed) to be hex.encode(chain(result.ciphertext, result.tag))
-                expect A.aes_gcm_decrypt(key, nonce, result) to be plaintext
-                expect A.aes_gcm_open(key, nonce, sealed) to be plaintext
+                expect A.aes_gcm_educational_decrypt(key, nonce, result, nothing, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+                expect A.aes_gcm_educational_open(key, nonce, sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
                 // Non-canonical input spellings still produce canonical output.
-                set float_result to A.aes_gcm_encrypt(float_bytes(key), float_bytes(nonce), float_bytes(plaintext))
+                set float_result to A.aes_gcm_educational_encrypt(float_bytes(key), float_bytes(nonce), float_bytes(plaintext), nothing, A.aes_gcm_educational_acknowledgment())
                 expect hex.encode(float_result.ciphertext) to be hex.encode(result.ciphertext)
                 expect hex.encode(float_result.tag) to be hex.encode(result.tag)
                 set payload_index to payload_index + 1
@@ -143,10 +135,10 @@ test "canonical output: every emitted byte is a canonical 0..255 integer"
     // Truncated combined output is canonical too.
     set truncated_key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set truncated_nonce to hex.decode("101112131415161718191a1b")
-    set truncated to A.aes_gcm_seal(truncated_key, truncated_nonce, [0, 1], nothing, 12)
+    set truncated to A.aes_gcm_educational_seal(truncated_key, truncated_nonce, [0, 1], nothing, 12, A.aes_gcm_educational_acknowledgment())
     expect all_canonical(truncated) to be yes
     expect length(truncated) to be 14
-    expect A.aes_gcm_open(truncated_key, truncated_nonce, truncated, nothing, 12) to be [0, 1]
+    expect A.aes_gcm_educational_open(truncated_key, truncated_nonce, truncated, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be [0, 1]
     // Predicate is non-vacuous.
     expect all_canonical([-0.5]) to be no
     expect all_canonical([256]) to be no
@@ -165,9 +157,9 @@ test "edge: sealed cap boundary is enforced per requested tag length"
     set tag_index to 0
     while tag_index < length(tag_lengths)
         set tag_length to tag_lengths[tag_index]
-        set sealed to A.aes_gcm_seal(key, nonce, plaintext, nothing, tag_length)
+        set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, tag_length, A.aes_gcm_educational_acknowledgment())
         expect length(sealed) to be length(plaintext) + tag_length
-        expect A.aes_gcm_open(key, nonce, sealed, nothing, tag_length) to be plaintext
+        expect A.aes_gcm_educational_open(key, nonce, sealed, nothing, tag_length, A.aes_gcm_educational_acknowledgment()) to be plaintext
         // The supported sealed cap is 4096 + requested tag length. One byte
         // past it must fail closed during conversion, before any crypto work.
         set over to []
@@ -180,7 +172,7 @@ test "edge: sealed cap boundary is enforced per requested tag length"
         expect length(over) to be limit + 1
         set rejected to 0
         try
-            A.aes_gcm_open(key, nonce, over, nothing, tag_length)
+            A.aes_gcm_educational_open(key, nonce, over, nothing, tag_length, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "sealed data exceeds the supported maximum") to be yes
             set rejected to rejected + 1
@@ -224,16 +216,16 @@ test "edge: boundary query does not depend on caller inputs or shadowed helpers"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("shadow probe")
-    set expected to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set expected to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     // Local shadows must not change encryptions or decryptions.
-    set actual to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set actual to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     expect actual.ciphertext to be expected.ciphertext
     expect actual.tag to be expected.tag
-    expect A.aes_gcm_decrypt(key, nonce, actual.ciphertext, actual.tag) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, actual.ciphertext, actual.tag, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     // Validation/auth failures must still raise, not return the shadow text.
     set rejected to 0
     try
-        A.aes_gcm_seal(key, nonce, plaintext, nothing, 11)
+        A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, 11, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1

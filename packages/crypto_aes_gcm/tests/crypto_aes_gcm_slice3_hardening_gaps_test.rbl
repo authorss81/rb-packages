@@ -18,19 +18,19 @@ test "hardening2: encrypt normalizes multibyte key text for AES-192 and AES-256"
     set key_text_256 to "éééééééééééééééé"
     set key_bytes_256 to bytes.from_text(key_text_256)
     expect length(key_bytes_256) to be 32
-    set text_192 to A.aes_gcm_encrypt(key_text_192, nonce_text, plaintext, aad)
-    set bytes_192 to A.aes_gcm_encrypt(key_bytes_192, nonce_bytes, plaintext, aad)
+    set text_192 to A.aes_gcm_educational_encrypt(key_text_192, nonce_text, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+    set bytes_192 to A.aes_gcm_educational_encrypt(key_bytes_192, nonce_bytes, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     expect text_192.ciphertext to be bytes_192.ciphertext
     expect text_192.tag to be bytes_192.tag
-    expect A.aes_gcm_decrypt(key_text_192, nonce_text, text_192, nothing, aad) to be plaintext
-    set text_256 to A.aes_gcm_encrypt(key_text_256, nonce_text, plaintext, aad)
-    set bytes_256 to A.aes_gcm_encrypt(key_bytes_256, nonce_bytes, plaintext, aad)
+    expect A.aes_gcm_educational_decrypt(key_text_192, nonce_text, text_192, nothing, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+    set text_256 to A.aes_gcm_educational_encrypt(key_text_256, nonce_text, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+    set bytes_256 to A.aes_gcm_educational_encrypt(key_bytes_256, nonce_bytes, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     expect text_256.ciphertext to be bytes_256.ciphertext
     expect text_256.tag to be bytes_256.tag
-    expect A.aes_gcm_decrypt(key_bytes_256, nonce_bytes, text_256, nothing, aad) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key_bytes_256, nonce_bytes, text_256, nothing, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set caught to no
     try
-        A.aes_gcm_encrypt(key_text_256 + "é", nonce_text, plaintext, aad)
+        A.aes_gcm_educational_encrypt(key_text_256 + "é", nonce_text, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -38,27 +38,29 @@ test "hardening2: encrypt normalizes multibyte key text for AES-192 and AES-256"
     expect caught to be yes
 end
 
-test "hardening2: decrypt rejects malformed record tag fields and duplicate text tags"
+test "hardening2: decrypt rejects malformed record tag fields and text tags"
     import crypto_aes_gcm to A
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("000000000000000000009c60")
     set tag_text to "\u0005\u005c\u0050\u0048\u0067\u003a\u0006\u0026\u0009\u000e\u0061\u0004"
-    set tag_bytes to bytes.from_text(tag_text)
+    set tag_bytes to hex.decode("055c5048673a0626090e6104")
     expect length(tag_bytes) to be 12
-    expect A.aes_gcm_decrypt(key, nonce, "Mn", tag_text, nothing, 12) to be bytes.from_text("hi")
-    expect A.aes_gcm_decrypt(key, nonce, {ciphertext: "Mn", tag: tag_text}, nothing, nothing, 12) to be bytes.from_text("hi")
-    expect A.aes_gcm_decrypt(key, nonce, {ciphertext: "Mn", tag: tag_text, extra: yes}, nothing, nothing, 12) to be bytes.from_text("hi")
-    set caught to no
+    expect A.aes_gcm_educational_decrypt(key, nonce, "Mn", tag_bytes, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("hi")
+    expect A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: "Mn", tag: tag_bytes}, nothing, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("hi")
+    expect A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: "Mn", tag: tag_bytes, extra: yes}, nothing, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("hi")
+    // Text tags, including an inline record tag, are refused as text before
+    // any decoding; a valid byte tag also rejects a duplicate separate tag.
+    set text_tag_caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, {ciphertext: "Mn", tag: tag_text}, tag_text, nothing, 12)
+        A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: "Mn", tag: tag_text}, nothing, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
-        expect contains(problem.message, "crypto_aes_gcm:") to be yes
-        set caught to yes
+        expect contains(problem.message, "tag must be a list of byte values, not text") to be yes
+        set text_tag_caught to yes
     end
-    expect caught to be yes
+    expect text_tag_caught to be yes
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, {ciphertext: "Mn", tag: tag_text}, tag_bytes, nothing, 12)
+        A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: "Mn", tag: tag_bytes}, tag_bytes, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -69,7 +71,7 @@ test "hardening2: decrypt rejects malformed record tag fields and duplicate text
     while index < length(bad_record_tags)
         set caught to no
         try
-            A.aes_gcm_decrypt(key, nonce, {ciphertext: "Mn", tag: bad_record_tags[index]}, nothing, nothing, 12)
+            A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: "Mn", tag: bad_record_tags[index]}, nothing, nothing, 12, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -82,7 +84,7 @@ test "hardening2: decrypt rejects malformed record tag fields and duplicate text
     while index < length(bad_record_ciphertexts)
         set caught to no
         try
-            A.aes_gcm_decrypt(key, nonce, {ciphertext: bad_record_ciphertexts[index], tag: tag_text}, nothing, nothing, 12)
+            A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: bad_record_ciphertexts[index], tag: tag_bytes}, nothing, nothing, 12, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -90,10 +92,10 @@ test "hardening2: decrypt rejects malformed record tag fields and duplicate text
         expect caught to be yes
         set index to index + 1
     end
-    set tampered_text to "\u0006\u005c\u0050\u0048\u0067\u003a\u0006\u0026\u0009\u000e\u0061\u0004"
+    set tampered_bytes to hex.decode("065c5048673a0626090e6104")
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, {ciphertext: "Mn", tag: tampered_text}, nothing, nothing, 12)
+        A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: "Mn", tag: tampered_bytes}, nothing, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -108,7 +110,7 @@ test "hardening2: seal empty payloads with truncated tags, non-96-bit nonce, and
     set nonce_bytes to bytes.from_text(nonce_text)
     expect length(nonce_bytes) to be 14
     set aad to bytes.from_text("aad-数据-🔒")
-    set full to A.aes_gcm_encrypt(key, nonce_text, [], aad)
+    set full to A.aes_gcm_educational_encrypt(key, nonce_text, [], aad, A.aes_gcm_educational_acknowledgment())
     expect full.ciphertext to be []
     expect length(full.tag) to be 16
     set tag_length to 12
@@ -119,15 +121,15 @@ test "hardening2: seal empty payloads with truncated tags, non-96-bit nonce, and
             set prefix to push(prefix, full.tag[index])
             set index to index + 1
         end
-        set sealed to A.aes_gcm_seal(key, nonce_text, "", aad, tag_length)
+        set sealed to A.aes_gcm_educational_seal(key, nonce_text, "", aad, tag_length, A.aes_gcm_educational_acknowledgment())
         expect sealed to be prefix
         expect length(sealed) to be tag_length
-        expect A.aes_gcm_open(key, nonce_text, sealed, aad, tag_length) to be []
-        expect A.aes_gcm_open(key, nonce_bytes, sealed, aad, tag_length) to be []
+        expect A.aes_gcm_educational_open(key, nonce_text, sealed, aad, tag_length, A.aes_gcm_educational_acknowledgment()) to be []
+        expect A.aes_gcm_educational_open(key, nonce_bytes, sealed, aad, tag_length, A.aes_gcm_educational_acknowledgment()) to be []
         if tag_length < 16 then
             set caught to no
             try
-                A.aes_gcm_open(key, nonce_text, sealed, aad)
+                A.aes_gcm_educational_open(key, nonce_text, sealed, aad, nothing, A.aes_gcm_educational_acknowledgment())
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
@@ -146,7 +148,7 @@ test "hardening2: seal empty payloads with truncated tags, non-96-bit nonce, and
         end
         set caught to no
         try
-            A.aes_gcm_open(key, nonce_text, tampered, aad, tag_length)
+            A.aes_gcm_educational_open(key, nonce_text, tampered, aad, tag_length, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -163,15 +165,15 @@ test "hardening2: open validates aad types and empty-aad spellings with explicit
     set plaintext to "open aad validation"
     set aad_text to "header-🔒"
     set aad_bytes to bytes.from_text(aad_text)
-    set sealed to A.aes_gcm_seal(key, nonce, plaintext, aad_text, 14)
-    expect A.aes_gcm_open(key, nonce, sealed, aad_text, 14) to be bytes.from_text(plaintext)
-    expect A.aes_gcm_open(key, nonce, sealed, aad_bytes, 14) to be bytes.from_text(plaintext)
+    set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, aad_text, 14, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonce, sealed, aad_text, 14, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text(plaintext)
+    expect A.aes_gcm_educational_open(key, nonce, sealed, aad_bytes, 14, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text(plaintext)
     set wrong_aads to [nothing, "", [], 42, yes, no, {value: []}, [256], [1.5], [yes], [nothing]]
     set index to 0
     while index < length(wrong_aads)
         set caught to no
         try
-            A.aes_gcm_open(key, nonce, sealed, wrong_aads[index], 14)
+            A.aes_gcm_educational_open(key, nonce, sealed, wrong_aads[index], 14, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -179,13 +181,13 @@ test "hardening2: open validates aad types and empty-aad spellings with explicit
         expect caught to be yes
         set index to index + 1
     end
-    set no_aad_sealed to A.aes_gcm_seal(key, nonce, plaintext, nothing, 14)
-    expect A.aes_gcm_open(key, nonce, no_aad_sealed, nothing, 14) to be bytes.from_text(plaintext)
-    expect A.aes_gcm_open(key, nonce, no_aad_sealed, [], 14) to be bytes.from_text(plaintext)
-    expect A.aes_gcm_open(key, nonce, no_aad_sealed, "", 14) to be bytes.from_text(plaintext)
+    set no_aad_sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, 14, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonce, no_aad_sealed, nothing, 14, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text(plaintext)
+    expect A.aes_gcm_educational_open(key, nonce, no_aad_sealed, [], 14, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text(plaintext)
+    expect A.aes_gcm_educational_open(key, nonce, no_aad_sealed, "", 14, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text(plaintext)
     set caught to no
     try
-        A.aes_gcm_open(key, nonce, no_aad_sealed, aad_text, 14)
+        A.aes_gcm_educational_open(key, nonce, no_aad_sealed, aad_text, 14, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -193,7 +195,7 @@ test "hardening2: open validates aad types and empty-aad spellings with explicit
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_open(key, nonce, no_aad_sealed, 42, 14)
+        A.aes_gcm_educational_open(key, nonce, no_aad_sealed, 42, 14, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes

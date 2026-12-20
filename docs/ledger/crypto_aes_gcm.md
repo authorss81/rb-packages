@@ -426,3 +426,58 @@ over 19 test files. No `[BLOCKED_BY_CORE]` items.
   explicit deployment guidance.
 - Added `tests/crypto_aes_gcm_slice7_edge_hardening_test.rbl` (4 tests).
 - `ops-core/verify.sh crypto_aes_gcm` exits 0 over 29 test files.
+
+## Slice 8/9 review remediation pass (pkg-crypto-169)
+
+- Preserved and updated the interrupted slice-8 review-remediation test
+  (`tests/crypto_aes_gcm_slice8_review_remediation_test.rbl`, 3 tests). Large
+  caller records with many extra fields are now validated by direct
+  fixed-field access and succeed when required fields are valid; malformed or
+  missing required fields still fail closed. No record key enumeration or
+  linear key scan occurs.
+- Removed all `keys(record)` calls and `_ag_record_keys_within` from source.
+  Ciphertext/tracker/acknowledgment records and tracker entries are validated
+  through fixed required fields only, ignoring extra fields safely; the
+  compatibility limit fields remain in metadata with
+  `record_key_scan_policy` documenting no record key enumeration.
+- Hardened the host text-conversion boundary in `_ag_to_bytes_limited`: bytes
+  returned by `bytes.from_text` are now validated as whole `0..255` values and
+  canonicalized, so malformed host output fails closed with a module-prefixed
+  error instead of leaking values into table indexes or arithmetic.
+- Hardened `_ag_nonce_from_uuid_triplet` to validate and canonicalize all 32
+  digest bytes returned through `hex.decode` before truncating to the 12-byte
+  nonce, rather than validating only the first 12 bytes.
+- Removed the deterministic nonce-source test seam from the public surface
+  (`aes_gcm_generate_nonce_with_source` and
+  `_ag_test_generate_nonce_with_source` are no longer present); only the
+  host-CSPRNG-backed `aes_gcm_generate_nonce()` remains exported and metadata
+  reports the seam as non-exported and non-predictable.
+- Renamed the misleading unique wrappers to
+  `aes_gcm_encrypt_random_nonce` / `aes_gcm_seal_random_nonce` and removed the
+  old source names. Boundary metadata states these wrappers are explicitly
+  probabilistic and do not enforce per-key uniqueness.
+- Changed the legacy raw exports `aes_gcm_encrypt` / `aes_gcm_decrypt` /
+  `aes_gcm_seal` / `aes_gcm_open` into always-failing fail-closed quarantine
+  stubs. Functional AEAD is behind acknowledged
+  `aes_gcm_educational_encrypt` / `_decrypt` / `_seal` / `_open` wrappers that
+  validate the acknowledgment before any key/nonce/data/tag validation.
+- Hardened tracker `count` validation to reject non-numbers, non-finite values
+  (including constructible NaN/Infinity), negatives, and fractional values;
+  whole-number floats and `-0` are accepted and canonicalized to non-negative
+  integers before equality checking against normalized entries length and the
+  1024-entry cap.
+- Expanded `tests/crypto_aes_gcm_slice9_hardening_test.rbl` (6 tests) covering
+  removed seam/old names, renamed random-nonce wrappers, count canonicalization
+  and non-finite rejection, raw legacy export fail-closed stubs, educational
+  acknowledgment gating precedence, case-normalized UUID triplets, malformed
+  tracker containers, identical inline/separate tag ambiguity with `tag:
+  nothing` completion, numeric probes, and truncated-tag mismatches.
+- Updated `packages/crypto_aes_gcm/README.md` to document the final
+  educational API, fail-closed legacy exports, removed seam, probabilistic
+  generator/random-nonce wrappers, advisory tracker limitations, fixed-field
+  record validation without key enumeration, and updated boundary metadata.
+- Kept `src/crypto_aes_gcm.rbl`, `src/crypto_aes_gcm.rb`,
+  `modules/crypto_aes_gcm.rb`, and the canonical `modules/crypto_aes_gcm.rbl`
+  symlink byte-identical.
+- `ops-core/verify.sh crypto_aes_gcm` exits 0 over all 32 test files. No
+  `[BLOCKED_BY_CORE]` items.

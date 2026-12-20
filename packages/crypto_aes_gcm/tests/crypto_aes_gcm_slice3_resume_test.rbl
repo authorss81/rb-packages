@@ -12,14 +12,14 @@ test "resume: encrypt enforces UTF-8 encoded key cap and accepts whole-number fl
     end
     expect length(key_text) to be 16
     expect length(bytes.from_text(key_text)) to be 32
-    set result to A.aes_gcm_encrypt(key_text, nonce, "utf8 key")
-    expect A.aes_gcm_decrypt(key_text, nonce, result) to be bytes.from_text("utf8 key")
+    set result to A.aes_gcm_educational_encrypt(key_text, nonce, "utf8 key", nothing, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_decrypt(key_text, nonce, result, nothing, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("utf8 key")
     set too_long_key to key_text + "é"
     expect length(too_long_key) to be 17
     expect length(bytes.from_text(too_long_key)) to be 34
     set caught to no
     try
-        A.aes_gcm_encrypt(too_long_key, nonce, "data")
+        A.aes_gcm_educational_encrypt(too_long_key, nonce, "data", nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -33,7 +33,7 @@ test "resume: encrypt enforces UTF-8 encoded key cap and accepts whole-number fl
         end
         set caught to no
         try
-            A.aes_gcm_encrypt(bad_key, nonce, "data")
+            A.aes_gcm_educational_encrypt(bad_key, nonce, "data", nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -50,8 +50,8 @@ test "resume: encrypt enforces UTF-8 encoded key cap and accepts whole-number fl
         set float_plain to push(float_plain, index + 0.0)
         set index to index + 1
     end
-    set int_result to A.aes_gcm_encrypt(int_key, nonce, float_plain)
-    set float_result to A.aes_gcm_encrypt(float_key, nonce, float_plain)
+    set int_result to A.aes_gcm_educational_encrypt(int_key, nonce, float_plain, nothing, A.aes_gcm_educational_acknowledgment())
+    set float_result to A.aes_gcm_educational_encrypt(float_key, nonce, float_plain, nothing, A.aes_gcm_educational_acknowledgment())
     expect float_result.ciphertext to be int_result.ciphertext
     expect float_result.tag to be int_result.tag
 end
@@ -60,10 +60,10 @@ test "resume: decrypt rejects record tag ambiguity and multibyte tag expansion"
     import crypto_aes_gcm to A
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
-    set result to A.aes_gcm_encrypt(key, nonce, "ambiguous tag")
+    set result to A.aes_gcm_educational_encrypt(key, nonce, "ambiguous tag", nothing, A.aes_gcm_educational_acknowledgment())
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, result, [])
+        A.aes_gcm_educational_decrypt(key, nonce, result, [], nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -71,7 +71,7 @@ test "resume: decrypt rejects record tag ambiguity and multibyte tag expansion"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, [])
+        A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: result.tag}, [], nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -87,7 +87,7 @@ test "resume: decrypt rejects record tag ambiguity and multibyte tag expansion"
     expect length(bytes.from_text(wide_tag)) to be 32
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, wide_tag)
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, wide_tag, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -95,13 +95,13 @@ test "resume: decrypt rejects record tag ambiguity and multibyte tag expansion"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: wide_tag})
+        A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: wide_tag}, nothing, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
-    expect A.aes_gcm_decrypt(key, nonce, result) to be bytes.from_text("ambiguous tag")
+    expect A.aes_gcm_educational_decrypt(key, nonce, result, nothing, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("ambiguous tag")
 end
 
 test "resume: seal enforces UTF-8 encoded caps for plaintext and aad"
@@ -121,7 +121,7 @@ test "resume: seal enforces UTF-8 encoded caps for plaintext and aad"
     expect length(bytes.from_text(over_text)) to be 4098
     set caught to no
     try
-        A.aes_gcm_seal(key, nonce, over_text)
+        A.aes_gcm_educational_seal(key, nonce, over_text, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -129,14 +129,14 @@ test "resume: seal enforces UTF-8 encoded caps for plaintext and aad"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_seal(key, nonce, "small", over_text)
+        A.aes_gcm_educational_seal(key, nonce, "small", over_text, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
-    set sealed to A.aes_gcm_seal(key, nonce, "small")
-    expect A.aes_gcm_open(key, nonce, sealed, nothing, 16.0) to be bytes.from_text("small")
+    set sealed to A.aes_gcm_educational_seal(key, nonce, "small", nothing, nothing, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonce, sealed, nothing, 16.0, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("small")
 end
 
 test "resume: open enforces UTF-8 encoded sealed cap before splitting"
@@ -158,7 +158,7 @@ test "resume: open enforces UTF-8 encoded sealed cap before splitting"
     expect length(bytes.from_text(over_sealed)) to be 4114
     set caught to no
     try
-        A.aes_gcm_open(key, nonce, over_sealed)
+        A.aes_gcm_educational_open(key, nonce, over_sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -166,7 +166,7 @@ test "resume: open enforces UTF-8 encoded sealed cap before splitting"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_open(key, nonce, over_sealed, nothing, 12)
+        A.aes_gcm_educational_open(key, nonce, over_sealed, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes

@@ -25,14 +25,14 @@ test "stress: block boundary plaintexts across AES-128/192/256 combined tags"
                 set index to index + 1
             end
             set aad to bytes.from_text("boundary-aad")
-            set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
-            expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, aad) to be plaintext
+            set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+            expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
             set tag_length to 12
             while tag_length <= 16
                 if tag_length is 12 or tag_length is 16 then
-                    set sealed to A.aes_gcm_seal(key, nonce, plaintext, aad, tag_length)
+                    set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, tag_length, A.aes_gcm_educational_acknowledgment())
                     expect length(sealed) to be length(plaintext) + tag_length
-                    expect A.aes_gcm_open(key, nonce, sealed, aad, tag_length) to be plaintext
+                    expect A.aes_gcm_educational_open(key, nonce, sealed, aad, tag_length, A.aes_gcm_educational_acknowledgment()) to be plaintext
                 end
                 set tag_length to tag_length + 1
             end
@@ -55,10 +55,10 @@ test "stress: block-aligned nonces use GHASH J0 and reject nonce tampering"
             set nonce to push(nonce, (index * 43 + nonce_sizes[nonce_index] + 1) % 256)
             set index to index + 1
         end
-        set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
-        expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, aad) to be plaintext
-        set sealed to A.aes_gcm_seal(key, nonce, plaintext, aad, 12)
-        expect A.aes_gcm_open(key, nonce, sealed, aad, 12) to be plaintext
+        set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+        expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+        set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, 12, A.aes_gcm_educational_acknowledgment())
+        expect A.aes_gcm_educational_open(key, nonce, sealed, aad, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
         set tampered_nonce to []
         set index to 0
         while index < length(nonce)
@@ -71,7 +71,7 @@ test "stress: block-aligned nonces use GHASH J0 and reject nonce tampering"
         end
         set caught to no
         try
-            A.aes_gcm_open(key, tampered_nonce, sealed, aad, 12)
+            A.aes_gcm_educational_open(key, tampered_nonce, sealed, aad, 12, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -87,12 +87,12 @@ test "stress: aad-only empty ciphertext across every tag length"
     set aads to [nothing, [], "", bytes.from_text("aad-only")]
     set aad_index to 0
     while aad_index < length(aads)
-        set full to A.aes_gcm_encrypt(key, nonce, [], aads[aad_index])
+        set full to A.aes_gcm_educational_encrypt(key, nonce, [], aads[aad_index], A.aes_gcm_educational_acknowledgment())
         expect length(full.ciphertext) to be 0
         expect length(full.tag) to be 16
         set tag_length to 12
         while tag_length <= 16
-            set sealed to A.aes_gcm_seal(key, nonce, [], aads[aad_index], tag_length)
+            set sealed to A.aes_gcm_educational_seal(key, nonce, [], aads[aad_index], tag_length, A.aes_gcm_educational_acknowledgment())
             expect length(sealed) to be tag_length
             set prefix to []
             set index to 0
@@ -101,7 +101,7 @@ test "stress: aad-only empty ciphertext across every tag length"
                 set index to index + 1
             end
             expect sealed to be prefix
-            expect A.aes_gcm_open(key, nonce, sealed, aads[aad_index], tag_length) to be []
+            expect A.aes_gcm_educational_open(key, nonce, sealed, aads[aad_index], tag_length, A.aes_gcm_educational_acknowledgment()) to be []
             set tag_length to tag_length + 1
         end
         set aad_index to aad_index + 1
@@ -137,13 +137,13 @@ test "stress: encryption is deterministic and leaves caller inputs unchanged"
         set aad_copy to push(aad_copy, aad[index])
         set index to index + 1
     end
-    set first to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
-    set second to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
+    set first to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+    set second to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     expect first.ciphertext to be second.ciphertext
     expect first.tag to be second.tag
     expect key to be key_copy
     expect nonce to be nonce_copy
     expect plaintext to be plaintext_copy
     expect aad to be aad_copy
-    expect A.aes_gcm_seal(key, nonce, plaintext, aad, 12) to be A.aes_gcm_seal(key, nonce, plaintext, aad, 12)
+    expect A.aes_gcm_educational_seal(key, nonce, plaintext, aad, 12, A.aes_gcm_educational_acknowledgment()) to be A.aes_gcm_educational_seal(key, nonce, plaintext, aad, 12, A.aes_gcm_educational_acknowledgment())
 end

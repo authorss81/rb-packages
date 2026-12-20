@@ -28,9 +28,9 @@ test "slice3: truncated combined tags round trip across key sizes and lengths"
                     set index to index + 1
                 end
                 set tag_length to tag_sizes[tag_index]
-                set sealed to A.aes_gcm_seal(key, nonce, plaintext, aad, tag_length)
+                set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, tag_length, A.aes_gcm_educational_acknowledgment())
                 expect length(sealed) to be length(plaintext) + tag_length
-                expect A.aes_gcm_open(key, nonce, sealed, aad, tag_length) to be plaintext
+                expect A.aes_gcm_educational_open(key, nonce, sealed, aad, tag_length, A.aes_gcm_educational_acknowledgment()) to be plaintext
                 set length_index to length_index + 1
             end
             set tag_index to tag_index + 1
@@ -51,8 +51,8 @@ test "slice3: non-96-bit nonces work with truncated combined tags"
             set index to index + 1
         end
         set plaintext to bytes.from_text("nonce " + to_text(nonce_sizes[nonce_index]))
-        set sealed to A.aes_gcm_seal(key, nonce, plaintext, "aad", 12)
-        expect A.aes_gcm_open(key, nonce, sealed, "aad", 12) to be plaintext
+        set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, "aad", 12, A.aes_gcm_educational_acknowledgment())
+        expect A.aes_gcm_educational_open(key, nonce, sealed, "aad", 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
         set nonce_index to nonce_index + 1
     end
 end
@@ -70,8 +70,8 @@ test "slice3: additional-data length boundaries authenticate correctly"
             set aad to push(aad, (index * 43 + aad_sizes[aad_index]) % 256)
             set index to index + 1
         end
-        set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
-        expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, aad) to be plaintext
+        set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+        expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
         set aad_index to aad_index + 1
     end
 end
@@ -84,7 +84,7 @@ test "slice3: every truncated tag byte is authenticated"
     set tag_index to 0
     while tag_index < length(tag_sizes)
         set tag_length to tag_sizes[tag_index]
-        set result to A.aes_gcm_encrypt(key, nonce, plaintext)
+        set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
         set position to 0
         while position < tag_length
             set tampered to []
@@ -99,7 +99,7 @@ test "slice3: every truncated tag byte is authenticated"
             end
             set caught to no
             try
-                A.aes_gcm_decrypt(key, nonce, result.ciphertext, tampered, nothing, tag_length)
+                A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, tampered, nothing, tag_length, A.aes_gcm_educational_acknowledgment())
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
@@ -115,7 +115,7 @@ test "slice3: truncated tags still detect every ciphertext byte change"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("sixteen bytes!!")
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     set position to 0
     while position < length(result.ciphertext)
         set tampered to []
@@ -130,7 +130,7 @@ test "slice3: truncated tags still detect every ciphertext byte change"
         end
         set caught to no
         try
-            A.aes_gcm_decrypt(key, nonce, tampered, result.tag, nothing, 12)
+            A.aes_gcm_educational_decrypt(key, nonce, tampered, result.tag, nothing, 12, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -145,7 +145,7 @@ test "slice3: truncated tags still detect every additional-data byte change"
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("aad position stress")
     set aad to hex.decode("000102030405060708090a0b0c0d0e0f")
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     set position to 0
     while position < length(aad)
         set tampered to []
@@ -160,7 +160,7 @@ test "slice3: truncated tags still detect every additional-data byte change"
         end
         set caught to no
         try
-            A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, tampered, 12)
+            A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, tampered, 12, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -174,7 +174,7 @@ test "slice3: records with a nothing tag accept an explicit truncated tag"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("record truncated tag")
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     set size to 12
     while size <= 16
         set short_tag to []
@@ -184,7 +184,7 @@ test "slice3: records with a nothing tag accept an explicit truncated tag"
             set index to index + 1
         end
         set record to {ciphertext: result.ciphertext, tag: nothing}
-        expect A.aes_gcm_decrypt(key, nonce, record, short_tag, nothing, size) to be plaintext
+        expect A.aes_gcm_educational_decrypt(key, nonce, record, short_tag, nothing, size, A.aes_gcm_educational_acknowledgment()) to be plaintext
         set size to size + 1
     end
 end
@@ -193,12 +193,12 @@ test "slice3: truncated seal data cannot be opened with a mismatched tag length"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("mismatched tag length")
-    set sealed to A.aes_gcm_seal(key, nonce, plaintext, nothing, 12)
+    set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, 12, A.aes_gcm_educational_acknowledgment())
     set index to 13
     while index <= 16
         set caught to no
         try
-            A.aes_gcm_open(key, nonce, sealed, nothing, index)
+            A.aes_gcm_educational_open(key, nonce, sealed, nothing, index, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -223,7 +223,7 @@ test "slice3: open rejects every sealed length below the requested tag length"
             end
             set caught to no
             try
-                A.aes_gcm_open(key, nonce, sealed, nothing, tag_length)
+                A.aes_gcm_educational_open(key, nonce, sealed, nothing, tag_length, A.aes_gcm_educational_acknowledgment())
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
@@ -241,13 +241,13 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     // Positive controls prove each rejection loop is not simply a permanently
     // failing call path. Redblue exposes only generic "error" to catch (OOS-004),
     // so each malformed case is also counted against its category length.
-    expect length(A.aes_gcm_seal(key, nonce, "data")) to be 20
+    expect length(A.aes_gcm_educational_seal(key, nonce, "data", nothing, nothing, A.aes_gcm_educational_acknowledgment())) to be 20
     set bad_keys to [[], [0], [255], hex.decode("000102030405060708090a0b0c0d"), hex.decode("000102030405060708090a0b0c0d0e0f10"), 42, "short", {value: 1}]
     set rejected to 0
     set index to 0
     while index < length(bad_keys)
         try
-            A.aes_gcm_seal(bad_keys[index], nonce, "data")
+            A.aes_gcm_educational_seal(bad_keys[index], nonce, "data", nothing, nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -255,13 +255,13 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
         set index to index + 1
     end
     expect rejected to be length(bad_keys)
-    expect length(A.aes_gcm_seal(key, nonce, "data")) to be 20
+    expect length(A.aes_gcm_educational_seal(key, nonce, "data", nothing, nothing, A.aes_gcm_educational_acknowledgment())) to be 20
     set bad_nonces to ["", [], [256], [1.5], [-1], 42, nothing, {value: 1}]
     set rejected to 0
     set index to 0
     while index < length(bad_nonces)
         try
-            A.aes_gcm_seal(key, bad_nonces[index], "data")
+            A.aes_gcm_educational_seal(key, bad_nonces[index], "data", nothing, nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -271,17 +271,17 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     expect rejected to be length(bad_nonces)
     set rejected to 0
     try
-        A.aes_gcm_seal(key, nonce, 42)
+        A.aes_gcm_educational_seal(key, nonce, 42, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
     end
     expect rejected to be 1
     // AAD in the fourth position must reject a scalar, while omission works.
-    expect length(A.aes_gcm_seal(key, nonce, "data", [])) to be 20
+    expect length(A.aes_gcm_educational_seal(key, nonce, "data", [], nothing, A.aes_gcm_educational_acknowledgment())) to be 20
     set rejected to 0
     try
-        A.aes_gcm_seal(key, nonce, "data", 42)
+        A.aes_gcm_educational_seal(key, nonce, "data", 42, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set rejected to rejected + 1
@@ -292,7 +292,7 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     set index to 0
     while index < length(bad_sealed)
         try
-            A.aes_gcm_open(key, nonce, bad_sealed[index])
+            A.aes_gcm_educational_open(key, nonce, bad_sealed[index], nothing, nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set rejected to rejected + 1
@@ -301,8 +301,8 @@ test "slice3: seal and open reject malformed key, nonce, data, and sealed values
     end
     expect rejected to be length(bad_sealed)
     // Valid sealed payload still opens after the rejection matrix.
-    set sealed to A.aes_gcm_seal(key, nonce, "data")
-    expect A.aes_gcm_open(key, nonce, sealed) to be bytes.from_text("data")
+    set sealed to A.aes_gcm_educational_seal(key, nonce, "data", nothing, nothing, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, nonce, sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("data")
 end
 test "slice3: truncated seals authenticate and leave inputs unchanged"
     import crypto_aes_gcm to A
@@ -322,12 +322,12 @@ test "slice3: truncated seals authenticate and leave inputs unchanged"
         set plaintext_copy to push(plaintext_copy, plaintext[index])
         set index to index + 1
     end
-    set first to A.aes_gcm_seal(key, nonce, plaintext, aad, 12)
-    set second to A.aes_gcm_seal(key, nonce, plaintext, aad, 12)
+    set first to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, 12, A.aes_gcm_educational_acknowledgment())
+    set second to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, 12, A.aes_gcm_educational_acknowledgment())
     expect first to be second
     expect key to be key_copy
     expect plaintext to be plaintext_copy
-    expect A.aes_gcm_open(key, nonce, first, aad, 12) to be plaintext
+    expect A.aes_gcm_educational_open(key, nonce, first, aad, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     expect key to be key_copy
     expect plaintext to be plaintext_copy
 end

@@ -10,8 +10,8 @@ test "adversarial: supplied tags must match the exact requested length"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("exact tag comparison")
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext)
-    expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag) to be plaintext
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set prefix to []
     set index to 0
     while index < 12
@@ -22,13 +22,13 @@ test "adversarial: supplied tags must match the exact requested length"
     // must never authenticate the default 16-byte verification path.
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, prefix)
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, prefix, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
     end
     expect caught to be yes
-    expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, prefix, nothing, 12) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, prefix, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set short to []
     set index to 0
     while index < 11
@@ -37,7 +37,7 @@ test "adversarial: supplied tags must match the exact requested length"
     end
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, short, nothing, 12)
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, short, nothing, 12, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -45,7 +45,7 @@ test "adversarial: supplied tags must match the exact requested length"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, [])
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, [], nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -53,7 +53,7 @@ test "adversarial: supplied tags must match the exact requested length"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, chain(result.tag, [0]))
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, chain(result.tag, [0]), nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -71,7 +71,7 @@ test "adversarial: supplied tags must match the exact requested length"
     end
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, changed)
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, changed, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -112,8 +112,8 @@ test "adversarial: every byte value round trips and tampering is detected"
             set nonce to push(nonce, all_bytes[255 - index])
             set index to index + 1
         end
-        set result to A.aes_gcm_encrypt(key, nonce, all_bytes, reversed)
-        expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, reversed) to be all_bytes
+        set result to A.aes_gcm_educational_encrypt(key, nonce, all_bytes, reversed, A.aes_gcm_educational_acknowledgment())
+        expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, reversed, nothing, A.aes_gcm_educational_acknowledgment()) to be all_bytes
         set positions to [0, 15, 16, 255]
         set position_index to 0
         while position_index < length(positions)
@@ -130,7 +130,7 @@ test "adversarial: every byte value round trips and tampering is detected"
             end
             set caught to no
             try
-                A.aes_gcm_decrypt(key, nonce, tampered, result.tag, reversed)
+                A.aes_gcm_educational_decrypt(key, nonce, tampered, result.tag, reversed, nothing, A.aes_gcm_educational_acknowledgment())
             catch error of Runtime problem
                 expect contains(problem.message, "crypto_aes_gcm:") to be yes
                 set caught to yes
@@ -169,12 +169,12 @@ test "adversarial: block-boundary plaintext and aad lengths across tag sizes"
                 set aad to push(aad, (index * 37 + aad_lengths[aad_index]) % 256)
                 set index to index + 1
             end
-            set full to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
-            expect A.aes_gcm_decrypt(key, nonce, full.ciphertext, full.tag, aad) to be plaintext
+            set full to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+            expect A.aes_gcm_educational_decrypt(key, nonce, full.ciphertext, full.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
             set tag_index to 0
             while tag_index < length(tag_lengths)
                 set tag_length to tag_lengths[tag_index]
-                set sealed to A.aes_gcm_seal(key, nonce, plaintext, aad, tag_length)
+                set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, tag_length, A.aes_gcm_educational_acknowledgment())
                 expect length(sealed) to be length(plaintext) + tag_length
                 set expected to []
                 set index to 0
@@ -188,7 +188,7 @@ test "adversarial: block-boundary plaintext and aad lengths across tag sizes"
                     set index to index + 1
                 end
                 expect sealed to be expected
-                expect A.aes_gcm_open(key, nonce, sealed, aad, tag_length) to be plaintext
+                expect A.aes_gcm_educational_open(key, nonce, sealed, aad, tag_length, A.aes_gcm_educational_acknowledgment()) to be plaintext
                 set tampered_aad to []
                 set index to 0
                 while index < length(aad)
@@ -202,7 +202,7 @@ test "adversarial: block-boundary plaintext and aad lengths across tag sizes"
                 if length(aad) > 0 then
                     set caught to no
                     try
-                        A.aes_gcm_open(key, nonce, sealed, tampered_aad, tag_length)
+                        A.aes_gcm_educational_open(key, nonce, sealed, tampered_aad, tag_length, A.aes_gcm_educational_acknowledgment())
                     catch error of Runtime problem
                         expect contains(problem.message, "crypto_aes_gcm:") to be yes
                         set caught to yes
@@ -231,10 +231,10 @@ test "adversarial: nonce lengths around block boundaries round trip and reject t
             set nonce to push(nonce, (index * 43 + nonce_sizes[nonce_index] + 1) % 256)
             set index to index + 1
         end
-        set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
-        expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, aad) to be plaintext
-        set sealed to A.aes_gcm_seal(key, nonce, plaintext, aad, 12)
-        expect A.aes_gcm_open(key, nonce, sealed, aad, 12) to be plaintext
+        set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
+        expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+        set sealed to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, 12, A.aes_gcm_educational_acknowledgment())
+        expect A.aes_gcm_educational_open(key, nonce, sealed, aad, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
         set tampered_nonce to []
         set index to 0
         while index < length(nonce)
@@ -247,7 +247,7 @@ test "adversarial: nonce lengths around block boundaries round trip and reject t
         end
         set caught to no
         try
-            A.aes_gcm_decrypt(key, tampered_nonce, result.ciphertext, result.tag, aad)
+            A.aes_gcm_educational_decrypt(key, tampered_nonce, result.ciphertext, result.tag, aad, nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -255,7 +255,7 @@ test "adversarial: nonce lengths around block boundaries round trip and reject t
         expect caught to be yes
         set caught to no
         try
-            A.aes_gcm_open(key, tampered_nonce, sealed, aad, 12)
+            A.aes_gcm_educational_open(key, tampered_nonce, sealed, aad, 12, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -275,12 +275,12 @@ test "adversarial: nonce byte caps hold for list and text inputs"
         set index to index + 1
     end
     expect length(max_nonce) to be 256
-    set sealed to A.aes_gcm_seal(key, max_nonce, "max nonce payload")
-    expect A.aes_gcm_open(key, max_nonce, sealed) to be bytes.from_text("max nonce payload")
+    set sealed to A.aes_gcm_educational_seal(key, max_nonce, "max nonce payload", nothing, nothing, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_open(key, max_nonce, sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("max nonce payload")
     set over_nonce to chain(max_nonce, [0])
     set caught to no
     try
-        A.aes_gcm_open(key, over_nonce, sealed)
+        A.aes_gcm_educational_open(key, over_nonce, sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -288,7 +288,7 @@ test "adversarial: nonce byte caps hold for list and text inputs"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_encrypt(key, over_nonce, "reject")
+        A.aes_gcm_educational_encrypt(key, over_nonce, "reject", nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -296,7 +296,7 @@ test "adversarial: nonce byte caps hold for list and text inputs"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_seal(key, over_nonce, "reject")
+        A.aes_gcm_educational_seal(key, over_nonce, "reject", nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -304,7 +304,7 @@ test "adversarial: nonce byte caps hold for list and text inputs"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_decrypt(key, over_nonce, [], [])
+        A.aes_gcm_educational_decrypt(key, over_nonce, [], [], nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -312,7 +312,7 @@ test "adversarial: nonce byte caps hold for list and text inputs"
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_open(key, over_nonce, sealed)
+        A.aes_gcm_educational_open(key, over_nonce, sealed, nothing, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -328,7 +328,7 @@ test "adversarial: every explicit tag length only accepts an equally sized tag"
     set sealed_by_length to []
     set tag_length to 12
     while tag_length <= 16
-        set sealed_by_length to push(sealed_by_length, A.aes_gcm_seal(key, nonce, plaintext, nothing, tag_length))
+        set sealed_by_length to push(sealed_by_length, A.aes_gcm_educational_seal(key, nonce, plaintext, nothing, tag_length, A.aes_gcm_educational_acknowledgment()))
         set tag_length to tag_length + 1
     end
     set expected_length to 12
@@ -337,11 +337,11 @@ test "adversarial: every explicit tag length only accepts an equally sized tag"
         while supplied_length <= 16
             set sealed to sealed_by_length[supplied_length - 12]
             if supplied_length is expected_length then
-                expect A.aes_gcm_open(key, nonce, sealed, nothing, expected_length) to be plaintext
+                expect A.aes_gcm_educational_open(key, nonce, sealed, nothing, expected_length, A.aes_gcm_educational_acknowledgment()) to be plaintext
             else
                 set caught to no
                 try
-                    A.aes_gcm_open(key, nonce, sealed, nothing, expected_length)
+                    A.aes_gcm_educational_open(key, nonce, sealed, nothing, expected_length, A.aes_gcm_educational_acknowledgment())
                 catch error of Runtime problem
                     expect contains(problem.message, "crypto_aes_gcm:") to be yes
                     set caught to yes
@@ -356,7 +356,7 @@ test "adversarial: every explicit tag length only accepts an equally sized tag"
     while tag_length <= 16
         set caught to no
         try
-            A.aes_gcm_open(key, nonce, [], nothing, tag_length)
+            A.aes_gcm_educational_open(key, nonce, [], nothing, tag_length, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -372,7 +372,7 @@ test "adversarial: failed authentication leaves caller inputs and records unchan
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("immutable failure path")
     set aad to bytes.from_text("immutable aad")
-    set result to A.aes_gcm_encrypt(key, nonce, plaintext, aad)
+    set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, aad, A.aes_gcm_educational_acknowledgment())
     set ciphertext_copy to []
     set tag_copy to []
     set index to 0
@@ -398,7 +398,7 @@ test "adversarial: failed authentication leaves caller inputs and records unchan
     set record to {ciphertext: result.ciphertext, tag: result.tag, label: "stable"}
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, record, nothing, aad)
+        A.aes_gcm_educational_decrypt(key, nonce, record, nothing, aad, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -409,7 +409,7 @@ test "adversarial: failed authentication leaves caller inputs and records unchan
     expect record.label to be "stable"
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, result.ciphertext, bad_tag, aad)
+        A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, bad_tag, aad, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -417,7 +417,7 @@ test "adversarial: failed authentication leaves caller inputs and records unchan
     expect caught to be yes
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: bad_tag}, nothing, aad)
+        A.aes_gcm_educational_decrypt(key, nonce, {ciphertext: result.ciphertext, tag: bad_tag}, nothing, aad, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -427,18 +427,18 @@ test "adversarial: failed authentication leaves caller inputs and records unchan
     expect result.tag to be tag_copy
     expect record.ciphertext to be ciphertext_copy
     expect record.tag to be tag_copy
-    expect A.aes_gcm_decrypt(key, nonce, record, nothing, aad) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, record, nothing, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
 end
 
 test "adversarial: output byte lists stay in range for text and zero payloads"
     import crypto_aes_gcm to A
     set key to "0123456789abcdef"
     set nonce to "0123456789ab"
-    set result to A.aes_gcm_encrypt(key, nonce, "héllo→世界", "π payload")
+    set result to A.aes_gcm_educational_encrypt(key, nonce, "héllo→世界", "π payload", A.aes_gcm_educational_acknowledgment())
     expect length(result.tag) to be 16
     // Public decrypt validates every ciphertext and tag byte, so a successful
     // round trip proves both output lists contain only whole bytes 0..255.
-    expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, "π payload") to be bytes.from_text("héllo→世界")
+    expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, "π payload", nothing, A.aes_gcm_educational_acknowledgment()) to be bytes.from_text("héllo→世界")
     set zeros to []
     set index to 0
     while index < 32
@@ -451,8 +451,8 @@ test "adversarial: output byte lists stay in range for text and zero payloads"
         set zero_nonce to push(zero_nonce, 0)
         set index to index + 1
     end
-    set zero_result to A.aes_gcm_encrypt(zeros, zero_nonce, zeros, zeros)
-    expect A.aes_gcm_decrypt(zeros, zero_nonce, zero_result.ciphertext, zero_result.tag, zeros) to be zeros
+    set zero_result to A.aes_gcm_educational_encrypt(zeros, zero_nonce, zeros, zeros, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_decrypt(zeros, zero_nonce, zero_result.ciphertext, zero_result.tag, zeros, nothing, A.aes_gcm_educational_acknowledgment()) to be zeros
     expect length(zero_result.ciphertext) to be 32
     expect length(zero_result.tag) to be 16
 end

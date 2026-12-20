@@ -14,7 +14,7 @@ test "spec: counter block progression spans 15, 16, 17, 31, and 32 byte payloads
         set plaintext to push(plaintext, (index * 11 + 5) % 256)
         set index to index + 1
     end
-    set full to A.aes_gcm_encrypt(key, nonce, plaintext)
+    set full to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
     set lengths to [15, 16, 17, 31, 32]
     set length_index to 0
     while length_index < length(lengths)
@@ -25,7 +25,7 @@ test "spec: counter block progression spans 15, 16, 17, 31, and 32 byte payloads
             set slice to push(slice, plaintext[index])
             set index to index + 1
         end
-        set result to A.aes_gcm_encrypt(key, nonce, slice)
+        set result to A.aes_gcm_educational_encrypt(key, nonce, slice, nothing, A.aes_gcm_educational_acknowledgment())
         expect length(result.ciphertext) to be length_value
         set prefix to []
         set index to 0
@@ -34,7 +34,7 @@ test "spec: counter block progression spans 15, 16, 17, 31, and 32 byte payloads
             set index to index + 1
         end
         expect result.ciphertext to be prefix
-        expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag) to be slice
+        expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, nothing, nothing, A.aes_gcm_educational_acknowledgment()) to be slice
         set length_index to length_index + 1
     end
 end
@@ -44,17 +44,17 @@ test "spec: length encoding and padding keep empty, partial, and full AAD distin
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
     set plaintext to bytes.from_text("padding separation")
-    set empty_aad to A.aes_gcm_encrypt(key, nonce, plaintext, [])
-    expect A.aes_gcm_decrypt(key, nonce, empty_aad.ciphertext, empty_aad.tag, []) to be plaintext
-    set one_byte to A.aes_gcm_encrypt(key, nonce, plaintext, [170])
-    set padded16 to A.aes_gcm_encrypt(key, nonce, plaintext, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    set empty_aad to A.aes_gcm_educational_encrypt(key, nonce, plaintext, [], A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_decrypt(key, nonce, empty_aad.ciphertext, empty_aad.tag, [], nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+    set one_byte to A.aes_gcm_educational_encrypt(key, nonce, plaintext, [170], A.aes_gcm_educational_acknowledgment())
+    set padded16 to A.aes_gcm_educational_encrypt(key, nonce, plaintext, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], A.aes_gcm_educational_acknowledgment())
     expect one_byte.tag is padded16.tag to be no
     expect one_byte.tag is empty_aad.tag to be no
-    expect A.aes_gcm_decrypt(key, nonce, one_byte.ciphertext, one_byte.tag, [170]) to be plaintext
-    expect A.aes_gcm_decrypt(key, nonce, padded16.ciphertext, padded16.tag, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, one_byte.ciphertext, one_byte.tag, [170], nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+    expect A.aes_gcm_educational_decrypt(key, nonce, padded16.ciphertext, padded16.tag, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, one_byte.ciphertext, one_byte.tag, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        A.aes_gcm_educational_decrypt(key, nonce, one_byte.ciphertext, one_byte.tag, [170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -66,18 +66,18 @@ test "spec: ghash and gf128 zero identities hold through public encryption"
     import crypto_aes_gcm to A
     set key to hex.decode("000102030405060708090a0b0c0d0e0f")
     set nonce to hex.decode("101112131415161718191a1b")
-    set empty_result to A.aes_gcm_encrypt(key, nonce, [], [])
+    set empty_result to A.aes_gcm_educational_encrypt(key, nonce, [], [], A.aes_gcm_educational_acknowledgment())
     expect empty_result.ciphertext to be []
     expect length(empty_result.tag) to be 16
-    expect A.aes_gcm_decrypt(key, nonce, [], empty_result.tag, []) to be []
+    expect A.aes_gcm_educational_decrypt(key, nonce, [], empty_result.tag, [], nothing, A.aes_gcm_educational_acknowledgment()) to be []
     set zeros16 to []
     set index to 0
     while index < 16
         set zeros16 to push(zeros16, 0)
         set index to index + 1
     end
-    set zero_block to A.aes_gcm_encrypt(key, nonce, zeros16, zeros16)
-    expect A.aes_gcm_decrypt(key, nonce, zero_block.ciphertext, zero_block.tag, zeros16) to be zeros16
+    set zero_block to A.aes_gcm_educational_encrypt(key, nonce, zeros16, zeros16, A.aes_gcm_educational_acknowledgment())
+    expect A.aes_gcm_educational_decrypt(key, nonce, zero_block.ciphertext, zero_block.tag, zeros16, nothing, A.aes_gcm_educational_acknowledgment()) to be zeros16
     set tampered_tag to []
     set index to 0
     while index < length(zero_block.tag)
@@ -90,7 +90,7 @@ test "spec: ghash and gf128 zero identities hold through public encryption"
     end
     set caught to no
     try
-        A.aes_gcm_decrypt(key, nonce, zero_block.ciphertext, tampered_tag, zeros16)
+        A.aes_gcm_educational_decrypt(key, nonce, zero_block.ciphertext, tampered_tag, zeros16, nothing, A.aes_gcm_educational_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         set caught to yes
@@ -120,12 +120,12 @@ test "spec: default combined seal and open equal the explicit sixteen-byte path"
             end
             set plaintext to bytes.from_text("default tag path")
             set aad to bytes.from_text("spec default aad")
-            set implicit to A.aes_gcm_seal(key, nonce, plaintext, aad)
-            set explicit to A.aes_gcm_seal(key, nonce, plaintext, aad, 16)
+            set implicit to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, nothing, A.aes_gcm_educational_acknowledgment())
+            set explicit to A.aes_gcm_educational_seal(key, nonce, plaintext, aad, 16, A.aes_gcm_educational_acknowledgment())
             expect implicit to be explicit
             expect length(implicit) to be length(plaintext) + 16
-            expect A.aes_gcm_open(key, nonce, implicit, aad) to be plaintext
-            expect A.aes_gcm_open(key, nonce, explicit, aad, 16) to be plaintext
+            expect A.aes_gcm_educational_open(key, nonce, implicit, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
+            expect A.aes_gcm_educational_open(key, nonce, explicit, aad, 16, A.aes_gcm_educational_acknowledgment()) to be plaintext
             set nonce_index to nonce_index + 1
         end
         set key_index to key_index + 1
@@ -145,11 +145,11 @@ test "spec: tag byte counts adjacent to sixteen fail closed across key sizes"
         end
         set nonce to hex.decode("101112131415161718191a1b")
         set plaintext to bytes.from_text("tag byte count")
-        set result to A.aes_gcm_encrypt(key, nonce, plaintext)
+        set result to A.aes_gcm_educational_encrypt(key, nonce, plaintext, nothing, A.aes_gcm_educational_acknowledgment())
         set long_tag to chain(result.tag, [0])
         set caught to no
         try
-            A.aes_gcm_decrypt(key, nonce, result.ciphertext, long_tag)
+            A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, long_tag, nothing, nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
@@ -163,13 +163,13 @@ test "spec: tag byte counts adjacent to sixteen fail closed across key sizes"
         end
         set caught to no
         try
-            A.aes_gcm_decrypt(key, nonce, result.ciphertext, short_tag)
+            A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, short_tag, nothing, nothing, A.aes_gcm_educational_acknowledgment())
         catch error of Runtime problem
             expect contains(problem.message, "crypto_aes_gcm:") to be yes
             set caught to yes
         end
         expect caught to be yes
-        expect A.aes_gcm_decrypt(key, nonce, result.ciphertext, result.tag, nothing, 16) to be plaintext
+        expect A.aes_gcm_educational_decrypt(key, nonce, result.ciphertext, result.tag, nothing, 16, A.aes_gcm_educational_acknowledgment()) to be plaintext
         set key_index to key_index + 1
     end
 end
