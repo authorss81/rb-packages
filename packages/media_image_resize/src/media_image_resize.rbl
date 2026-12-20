@@ -235,129 +235,6 @@ module media_image_resize
         end
         give back 1
     end
-    to _mir_helper_validate_image(image, limits)
-        // Lightweight standalone validation for private helpers that may be
-        // called in the middle of a public operation. Uses only mir_hv_*
-        // scratch names so it cannot clobber caller state in this dialect.
-        // Every cap (including defaults) and the validation scan itself are
-        // charged so direct helper calls cannot bypass a caller budget.
-        if not is_record(image) then
-            give back _mir_fail("image must be a record with width, height, and pixels, or a list of rows")
-        end
-        if not ("width" is in keys(image)) then
-            give back _mir_fail("image record needs a width field")
-        end
-        if not ("height" is in keys(image)) then
-            give back _mir_fail("image record needs a height field")
-        end
-        if not ("pixels" is in keys(image)) and not ("data" is in keys(image)) then
-            give back _mir_fail("image record needs a pixels or data list")
-        end
-        set mir_hv_limits to _mir_parse_limits(limits)
-        set mir_hv_width to _mir_positive_int(collections.field(image, "width"), "image width")
-        set mir_hv_height to _mir_positive_int(collections.field(image, "height"), "image height")
-        if mir_hv_width * mir_hv_height > MIR_MAX_PIXELS then
-            give back _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
-        end
-        if mir_hv_width * mir_hv_height > mir_hv_limits.max_pixels then
-            give back _mir_fail("image exceeds configured pixel limit of " + to_text(mir_hv_limits.max_pixels))
-        end
-        set mir_hv_raw to nothing
-        if "pixels" is in keys(image) then
-            set mir_hv_raw to collections.field(image, "pixels")
-        else
-            set mir_hv_raw to collections.field(image, "data")
-        end
-        if not is_list(mir_hv_raw) then
-            give back _mir_fail("image pixels must be a list")
-        end
-        if length(mir_hv_raw) is not mir_hv_width * mir_hv_height then
-            give back _mir_fail("image pixels length must equal width times height")
-        end
-        set mir_hv_shape_known to no
-        set mir_hv_shape_list to no
-        set mir_hv_channel_known to no
-        set mir_hv_channels to 0
-        set mir_hv_all_whole to yes
-        for each mir_hv_pixel in mir_hv_raw
-            set mir_hv_details to _mir_pixel_details(mir_hv_pixel)
-            set mir_hv_pixel_list to mir_hv_details[0]
-            set mir_hv_pixel_channels to mir_hv_details[1]
-            if not mir_hv_details[2] then
-                set mir_hv_all_whole to no
-            end
-            if mir_hv_shape_known then
-                if mir_hv_pixel_list is not mir_hv_shape_list then
-                    give back _mir_fail("image pixels must either all be numbers or all be lists")
-                end
-            else
-                set mir_hv_shape_list to mir_hv_pixel_list
-                set mir_hv_shape_known to yes
-            end
-            if mir_hv_channel_known then
-                if mir_hv_pixel_channels is not mir_hv_channels then
-                    give back _mir_fail("image pixels must use a consistent channel count")
-                end
-            else
-                set mir_hv_channels to mir_hv_pixel_channels
-                set mir_hv_channel_known to yes
-                if mir_hv_channels * mir_hv_width * mir_hv_height > MIR_MAX_SAMPLES then
-                    give back _mir_fail("image must contain at most " + to_text(MIR_MAX_SAMPLES) + " samples")
-                end
-                if mir_hv_channels * mir_hv_width * mir_hv_height > mir_hv_limits.max_samples then
-                    give back _mir_fail("image exceeds configured sample limit of " + to_text(mir_hv_limits.max_samples))
-                end
-                _mir_enforce_work(mir_hv_channels * mir_hv_width * mir_hv_height, mir_hv_limits, "image validation")
-            end
-        end
-        give back {width: mir_hv_width, height: mir_hv_height, pixels: mir_hv_raw, all_whole: mir_hv_all_whole, channels: mir_hv_channels}
-    end
-    to _mir_background_for_validated(image, background, limits)
-        // Even "validated" helper entry points are reachable with arbitrary
-        // records, so always re-validate the whole image and its limits before
-        // trusting derived metadata such as channels.
-        set mir_bfv_image to _mir_helper_validate_image(image, limits)
-        if background is nothing then
-            give back nothing
-        end
-        if not _mir_pixel_is_valid(background) then
-            give back _mir_fail("rotation background must be a number or a non-empty list of finite numbers")
-        end
-        if _mir_pixel_width(background) is not mir_bfv_image.channels then
-            give back _mir_fail("rotation background must match the image channel count")
-        end
-        if not _mir_pixel_in_range(background) then
-            give back _mir_fail("rotation background channels must have magnitude at most " + to_text(MIR_MAX_SAMPLE_MAGNITUDE))
-        end
-        give back background
-    end
-    to _mir_validate_background(image, background, limits)
-        // Validate the image itself first so direct helper calls fail closed
-        // with a package error instead of indexing a malformed image.
-        give back _mir_background_for_validated(image, background, limits)
-    end
-    to _mir_copy_pixel(pixel)
-        if not is_list(pixel) then
-            give back pixel
-        end
-        set mir_copy to []
-        for each mir_channel in pixel
-            set mir_copy to push(mir_copy, mir_channel)
-        end
-        give back mir_copy
-    end
-    to _mir_copy_image(image, limits)
-        set mir_ci_image to _mir_helper_validate_image(image, limits)
-        set mir_ci_pixels to []
-        for each mir_ci_pixel in mir_ci_image.pixels
-            set mir_ci_pixels to push(mir_ci_pixels, _mir_copy_pixel(mir_ci_pixel))
-        end
-        give back {width: mir_ci_image.width, height: mir_ci_image.height, pixels: mir_ci_pixels}
-    end
-    to _mir_channel_count(image, limits)
-        set mir_cc_image to _mir_helper_validate_image(image, limits)
-        give back mir_cc_image.channels
-    end
     to _mir_rows_have_shape(raw, width, height)
         if not is_list(raw) then
             give back no
@@ -374,60 +251,6 @@ module media_image_resize
             end
         end
         give back yes
-    end
-    to _mir_validate_pixels(raw, width, height, limits)
-        set mir_width to _mir_positive_int(width, "image width")
-        set mir_height to _mir_positive_int(height, "image height")
-        set mir_limits to _mir_parse_limits(limits)
-        if not is_list(raw) then
-            give back _mir_fail("image pixels must be a list")
-        end
-        if mir_width * mir_height > MIR_MAX_PIXELS then
-            give back _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
-        end
-        if mir_width * mir_height > mir_limits.max_pixels then
-            give back _mir_fail("image exceeds configured pixel limit of " + to_text(mir_limits.max_pixels))
-        end
-        if length(raw) is not mir_width * mir_height then
-            give back _mir_fail("image pixels length must equal width times height")
-        end
-        set mir_channel_count to 0
-        set mir_channel_known to no
-        set mir_shape_known to no
-        set mir_shape_is_list to no
-        set mir_all_whole to yes
-        for each mir_pixel in raw
-            set mir_details to _mir_pixel_details(mir_pixel)
-            set mir_pixel_is_list to mir_details[0]
-            set mir_pixel_channels to mir_details[1]
-            if not mir_details[2] then
-                set mir_all_whole to no
-            end
-            if mir_shape_known then
-                if mir_pixel_is_list is not mir_shape_is_list then
-                    give back _mir_fail("image pixels must either all be numbers or all be lists")
-                end
-            else
-                set mir_shape_is_list to mir_pixel_is_list
-                set mir_shape_known to yes
-            end
-            if mir_channel_known then
-                if mir_pixel_channels is not mir_channel_count then
-                    give back _mir_fail("image pixels must use a consistent channel count")
-                end
-            else
-                set mir_channel_count to mir_pixel_channels
-                set mir_channel_known to yes
-                if mir_channel_count * mir_width * mir_height > MIR_MAX_SAMPLES then
-                    give back _mir_fail("image must contain at most " + to_text(MIR_MAX_SAMPLES) + " samples")
-                end
-                if mir_channel_count * mir_width * mir_height > mir_limits.max_samples then
-                    give back _mir_fail("image exceeds configured sample limit of " + to_text(mir_limits.max_samples))
-                end
-                _mir_enforce_work(mir_channel_count * mir_width * mir_height, mir_limits, "image validation")
-            end
-        end
-        give back {width: mir_width, height: mir_height, pixels: raw, all_whole: mir_all_whole, channels: mir_channel_count}
     end
     to _mir_image_from_rows(rows, limits)
         if not is_list(rows) then
@@ -522,6 +345,189 @@ module media_image_resize
             set mir_y to mir_y + 1
         end
         give back {width: mir_width, height: mir_height, pixels: mir_pixels, all_whole: mir_all_whole, channels: mir_channel_count}
+    end
+    to _mir_helper_validate_image(image, limits)
+        // Lightweight standalone validation for private helpers that may be
+        // called in the middle of a public operation. Uses only mir_hv_*
+        // scratch names so it cannot clobber caller state in this dialect.
+        // Every cap (including defaults) and the validation scan itself are
+        // charged so direct helper calls cannot bypass a caller budget.
+        if is_list(image) then
+            give back _mir_image_from_rows(image, limits)
+        end
+        if not is_record(image) then
+            give back _mir_fail("image must be a record with width, height, and pixels, or a list of rows")
+        end
+        if not ("width" is in keys(image)) then
+            give back _mir_fail("image record needs a width field")
+        end
+        if not ("height" is in keys(image)) then
+            give back _mir_fail("image record needs a height field")
+        end
+        if not ("pixels" is in keys(image)) and not ("data" is in keys(image)) then
+            give back _mir_fail("image record needs a pixels or data list")
+        end
+        set mir_hv_limits to _mir_parse_limits(limits)
+        set mir_hv_width to _mir_positive_int(collections.field(image, "width"), "image width")
+        set mir_hv_height to _mir_positive_int(collections.field(image, "height"), "image height")
+        if mir_hv_width * mir_hv_height > MIR_MAX_PIXELS then
+            give back _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
+        end
+        if mir_hv_width * mir_hv_height > mir_hv_limits.max_pixels then
+            give back _mir_fail("image exceeds configured pixel limit of " + to_text(mir_hv_limits.max_pixels))
+        end
+        set mir_hv_raw to nothing
+        if "pixels" is in keys(image) then
+            set mir_hv_raw to collections.field(image, "pixels")
+        else
+            set mir_hv_raw to collections.field(image, "data")
+        end
+        if not is_list(mir_hv_raw) then
+            give back _mir_fail("image pixels must be a list")
+        end
+        if length(mir_hv_raw) is not mir_hv_width * mir_hv_height then
+            if _mir_rows_have_shape(mir_hv_raw, mir_hv_width, mir_hv_height) then
+                give back _mir_image_from_rows(mir_hv_raw, mir_hv_limits)
+            end
+            give back _mir_fail("image pixels length must equal width times height")
+        end
+        set mir_hv_shape_known to no
+        set mir_hv_shape_list to no
+        set mir_hv_channel_known to no
+        set mir_hv_channels to 0
+        set mir_hv_all_whole to yes
+        for each mir_hv_pixel in mir_hv_raw
+            set mir_hv_details to _mir_pixel_details(mir_hv_pixel)
+            set mir_hv_pixel_list to mir_hv_details[0]
+            set mir_hv_pixel_channels to mir_hv_details[1]
+            if not mir_hv_details[2] then
+                set mir_hv_all_whole to no
+            end
+            if mir_hv_shape_known then
+                if mir_hv_pixel_list is not mir_hv_shape_list then
+                    give back _mir_fail("image pixels must either all be numbers or all be lists")
+                end
+            else
+                set mir_hv_shape_list to mir_hv_pixel_list
+                set mir_hv_shape_known to yes
+            end
+            if mir_hv_channel_known then
+                if mir_hv_pixel_channels is not mir_hv_channels then
+                    give back _mir_fail("image pixels must use a consistent channel count")
+                end
+            else
+                set mir_hv_channels to mir_hv_pixel_channels
+                set mir_hv_channel_known to yes
+                if mir_hv_channels * mir_hv_width * mir_hv_height > MIR_MAX_SAMPLES then
+                    give back _mir_fail("image must contain at most " + to_text(MIR_MAX_SAMPLES) + " samples")
+                end
+                if mir_hv_channels * mir_hv_width * mir_hv_height > mir_hv_limits.max_samples then
+                    give back _mir_fail("image exceeds configured sample limit of " + to_text(mir_hv_limits.max_samples))
+                end
+                _mir_enforce_work(mir_hv_channels * mir_hv_width * mir_hv_height, mir_hv_limits, "image validation")
+            end
+        end
+        give back {width: mir_hv_width, height: mir_hv_height, pixels: mir_hv_raw, all_whole: mir_hv_all_whole, channels: mir_hv_channels}
+    end
+    to _mir_background_for_validated(image, background, limits)
+        // Even "validated" helper entry points are reachable with arbitrary
+        // records, so always re-validate the whole image and its limits before
+        // trusting derived metadata such as channels.
+        set mir_bfv_image to _mir_helper_validate_image(image, limits)
+        if background is nothing then
+            give back nothing
+        end
+        if not _mir_pixel_is_valid(background) then
+            give back _mir_fail("rotation background must be a number or a non-empty list of finite numbers")
+        end
+        if _mir_pixel_width(background) is not mir_bfv_image.channels then
+            give back _mir_fail("rotation background must match the image channel count")
+        end
+        if not _mir_pixel_in_range(background) then
+            give back _mir_fail("rotation background channels must have magnitude at most " + to_text(MIR_MAX_SAMPLE_MAGNITUDE))
+        end
+        give back background
+    end
+    to _mir_validate_background(image, background, limits)
+        // Validate the image itself first so direct helper calls fail closed
+        // with a package error instead of indexing a malformed image.
+        give back _mir_background_for_validated(image, background, limits)
+    end
+    to _mir_copy_pixel(pixel)
+        if not is_list(pixel) then
+            give back pixel
+        end
+        set mir_copy to []
+        for each mir_channel in pixel
+            set mir_copy to push(mir_copy, mir_channel)
+        end
+        give back mir_copy
+    end
+    to _mir_copy_image(image, limits)
+        set mir_ci_image to _mir_helper_validate_image(image, limits)
+        set mir_ci_pixels to []
+        for each mir_ci_pixel in mir_ci_image.pixels
+            set mir_ci_pixels to push(mir_ci_pixels, _mir_copy_pixel(mir_ci_pixel))
+        end
+        give back {width: mir_ci_image.width, height: mir_ci_image.height, pixels: mir_ci_pixels}
+    end
+    to _mir_channel_count(image, limits)
+        set mir_cc_image to _mir_helper_validate_image(image, limits)
+        give back mir_cc_image.channels
+    end
+    to _mir_validate_pixels(raw, width, height, limits)
+        set mir_width to _mir_positive_int(width, "image width")
+        set mir_height to _mir_positive_int(height, "image height")
+        set mir_limits to _mir_parse_limits(limits)
+        if not is_list(raw) then
+            give back _mir_fail("image pixels must be a list")
+        end
+        if mir_width * mir_height > MIR_MAX_PIXELS then
+            give back _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
+        end
+        if mir_width * mir_height > mir_limits.max_pixels then
+            give back _mir_fail("image exceeds configured pixel limit of " + to_text(mir_limits.max_pixels))
+        end
+        if length(raw) is not mir_width * mir_height then
+            give back _mir_fail("image pixels length must equal width times height")
+        end
+        set mir_channel_count to 0
+        set mir_channel_known to no
+        set mir_shape_known to no
+        set mir_shape_is_list to no
+        set mir_all_whole to yes
+        for each mir_pixel in raw
+            set mir_details to _mir_pixel_details(mir_pixel)
+            set mir_pixel_is_list to mir_details[0]
+            set mir_pixel_channels to mir_details[1]
+            if not mir_details[2] then
+                set mir_all_whole to no
+            end
+            if mir_shape_known then
+                if mir_pixel_is_list is not mir_shape_is_list then
+                    give back _mir_fail("image pixels must either all be numbers or all be lists")
+                end
+            else
+                set mir_shape_is_list to mir_pixel_is_list
+                set mir_shape_known to yes
+            end
+            if mir_channel_known then
+                if mir_pixel_channels is not mir_channel_count then
+                    give back _mir_fail("image pixels must use a consistent channel count")
+                end
+            else
+                set mir_channel_count to mir_pixel_channels
+                set mir_channel_known to yes
+                if mir_channel_count * mir_width * mir_height > MIR_MAX_SAMPLES then
+                    give back _mir_fail("image must contain at most " + to_text(MIR_MAX_SAMPLES) + " samples")
+                end
+                if mir_channel_count * mir_width * mir_height > mir_limits.max_samples then
+                    give back _mir_fail("image exceeds configured sample limit of " + to_text(mir_limits.max_samples))
+                end
+                _mir_enforce_work(mir_channel_count * mir_width * mir_height, mir_limits, "image validation")
+            end
+        end
+        give back {width: mir_width, height: mir_height, pixels: raw, all_whole: mir_all_whole, channels: mir_channel_count}
     end
     to _mir_normalize(image, limits)
         if is_record(image) then

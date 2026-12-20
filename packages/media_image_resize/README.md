@@ -8,10 +8,9 @@ Concept id: `media_media_image_resize`
 
 ## Install and import
 
-The canonical package entry is `src/media_image_resize.rbl`; a byte-for-byte
-`.rb` mirror remains at `src/media_image_resize.rb` for existing callers.
-Importable mirrors live under `modules/media_image_resize.rbl` and
-`modules/media_image_resize.rb`.
+The canonical package entry is `src/media_image_resize.rbl`. There are no
+duplicate source or module mirrors; imports resolve the package's `rb.toml`
+entrypoint directly.
 
 ```redblue
 import media_image_resize to R
@@ -42,8 +41,9 @@ set rgb_image to {
 ```
 
 For convenience, a list of rows is also accepted anywhere an image is
-expected, and the `pixels` field may contain rows instead of a flat list.
-Rows must all have the same length:
+expected by the public operations and private helpers, and the `pixels` or
+`data` field may contain rows instead of a flat list. Rows must all have the
+same length:
 
 ```redblue
 set rows to [[10, 20], [30, 40]]
@@ -219,6 +219,7 @@ rb test tests/media_image_resize_slice3_edge_round6_test.rbl
 rb test tests/media_image_resize_slice3_edge_round7_test.rbl
 rb test tests/media_image_resize_slice3_edge_round8_test.rbl
 rb test tests/media_image_resize_slice3_edge_round9_test.rbl
+rb test tests/media_image_resize_slice3_edge_round10_test.rbl
 rb test tests/media_image_resize_public_final_edge_test.rbl
 ```
 
