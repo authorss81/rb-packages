@@ -73,11 +73,22 @@ test "kmeans_fit rejects explicit nothing init aliases even with explicit centro
     expect valid.centroids to be [[0], [10]]
 end
 
-test "predict gives centroids precedence over an empty later centroid alias"
+test "predict rejects an empty later centroid alias instead of preferring centroids"
     import ai_kmeans to K
     set model to {centroids: [[0], [10]], cluster_centers: [], cluster_centers_: "ignored"}
-    expect K.predict([9], model) to be 1
-    expect K.predict([0 - 0.0], model) to be 0
+    set caught to no
+    set message to ""
+    try
+        K.predict([9], model)
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "ai_kmeans: centroid fields conflict") to be yes
+    set valid to {centroids: [[0], [10]], cluster_centers: [[0], [10]], cluster_centers_: [[0], [10]]}
+    expect K.predict([9], valid) to be 1
+    expect K.predict([0 - 0.0], valid) to be 0
 end
 
 test "silhouette_nearest handles symmetric maximum finite other-centroid distances"

@@ -14,20 +14,21 @@ test "inertia accepts nothing as an omitted-assignment sentinel"
     expect K.inertia(separated, nothing, [[0, 0], [10, 0]]) to be 0
     expect K.inertia(separated, [[0, 0], [10, 0]], nothing) to be 0
 end
-test "inertia still rejects a missing centroid with the sentinel"
+test "inertia accepts assignments after the omitted-centroids sentinel"
     import ai_kmeans to K
     set both_missing to no
-    set scalar_second to no
+    set malformed_second to no
     set text_second to no
     try
         K.inertia([[0, 0]], nothing, nothing)
     catch problem
         set both_missing to yes
     end
+    expect K.inertia([[0, 0]], nothing, [0]) to be K.inertia([[0, 0]], [0])
     try
-        K.inertia([[0, 0]], nothing, [0])
+        K.inertia([[0, 0]], nothing, [yes])
     catch problem
-        set scalar_second to yes
+        set malformed_second to yes
     end
     try
         K.inertia([[0, 0]], nothing, "centroids")
@@ -35,7 +36,7 @@ test "inertia still rejects a missing centroid with the sentinel"
         set text_second to yes
     end
     expect both_missing to be yes
-    expect scalar_second to be yes
+    expect malformed_second to be yes
     expect text_second to be yes
 end
 test "every init mode handles a single point"

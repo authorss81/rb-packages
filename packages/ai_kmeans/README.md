@@ -45,7 +45,10 @@ iteration/tolerance aliases, and seed aliases) instead of silently falling back
 to another alias or `init`.
 `predict` reads `centroids`, `cluster_centers`, or `cluster_centers_` from a
 model record, checking them in that order, and rejects an explicit `nothing` in
-any alias even when a later alias is also present. All public entry points,
+any alias even when a later alias is also present. When more than one alias
+contains a valid centroid list, the lists must be equal; conflicting aliases
+fail catchably instead of letting a stale `centroids` field override the
+canonical `cluster_centers`. All public entry points,
 including `euclidean_dist`, `assign_cluster`, `predict`, and
 `silhouette_nearest`, validate inputs and enforce the package work ceiling;
 exported helpers also charge validation, distance, copy, and allocation work
@@ -101,7 +104,10 @@ value.
 
 Centroid computation uses an overflow-safe incremental mean when a running
 coordinate sum approaches the finite double limit, so huge but representable
-input coordinates still produce finite means. Farthest-first seeding compares
+input coordinates still produce finite means. If a weighted update would
+overflow the finite double range, the prior mean is retained for that
+coordinate as a documented finite approximation rather than emitting a
+non-finite centroid. Farthest-first seeding compares
 distances directly, and k-means++ scales squared distances before sampling in
 both the overflow and underflow directions, so huge distances do not square
 into an overflow and subnormal distances do not collapse all sampling weights

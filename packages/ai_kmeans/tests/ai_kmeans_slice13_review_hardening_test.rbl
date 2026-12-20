@@ -116,3 +116,92 @@ test "exported label-taking helpers sanitize caller labels in error messages"
     expect contains(k_message, "ai_kmeans: bad?label must be at least 1") to be yes
     expect contains(k_message, "\n") to be no
 end
+
+test "oversized caller labels are bounded and sanitized before full scans"
+    import ai_kmeans to K
+    set huge to ""
+    set count to 0
+    while count < 2000
+        set huge to huge + "ab\n"
+        set count to count + 1
+    end
+    set caught to no
+    set message to ""
+    try
+        K._akm_k(0, 5, huge)
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "ai_kmeans: ") to be yes
+    expect contains(message, "... must be at least 1") to be yes
+    expect contains(message, "\n") to be no
+    expect length(message) < 160 to be yes
+    set centroids_caught to no
+    set centroids_message to ""
+    try
+        K._akm_centroids([], 1, huge)
+    catch error of Runtime failure
+        set centroids_caught to yes
+        set centroids_message to failure.message
+    end
+    expect centroids_caught to be yes
+    expect length(centroids_message) < 160 to be yes
+    expect contains(centroids_message, "\n") to be no
+    // Multi-byte labels truncate by code points, not bytes, and stay bounded.
+    set emoji to bytes.text([240, 159, 152, 128])
+    set wide to ""
+    set count to 0
+    while count < 120
+        set wide to wide + emoji
+        set count to count + 1
+    end
+    set wide_caught to no
+    set wide_message to ""
+    try
+        K._akm_k(0, 5, wide)
+    catch error of Runtime failure
+        set wide_caught to yes
+        set wide_message to failure.message
+    end
+    expect wide_caught to be yes
+    expect contains(wide_message, emoji) to be no
+    expect contains(wide_message, "...") to be yes
+    expect length(wide_message) < 160 to be yes
+end
+
+test "oversized options records are rejected before evaluation"
+    import ai_kmeans to K
+    set names to ["max_iterations"]
+    set values to [1]
+    set index to 0
+    while index < 128
+        set names to push(names, "unused_" + to_text(index))
+        set values to push(values, index)
+        set index to index + 1
+    end
+    set huge_options to collections.namedtuple(names, values)
+    set caught to no
+    set message to ""
+    try
+        K.kmeans_fit([[0, 0]], 1, huge_options)
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "ai_kmeans: options must contain at most 64 keys") to be yes
+    // Mixed valid and unsupported keys still fail clearly and bound the label.
+    set mixed_caught to no
+    set mixed_message to ""
+    try
+        K.kmeans_fit([[0, 0]], 1, {max_iterations: 1, bogus: 2})
+    catch error of Runtime failure
+        set mixed_caught to yes
+        set mixed_message to failure.message
+    end
+    expect mixed_caught to be yes
+    expect contains(mixed_message, "ai_kmeans: options contains unsupported key '") to be yes
+    expect length(mixed_message) < 160 to be yes
+end

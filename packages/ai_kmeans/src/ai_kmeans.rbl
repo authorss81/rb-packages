@@ -33,32 +33,77 @@ module ai_kmeans
         assert(no, "ai_kmeans: " + reason)
         give back nothing
     end
+    to _akm_bounded_prefix(value, max_length)
+        // Return {source, length, limited} for a text value, taking at most a
+        // max_length+1 code-point probe before any further scan. A short-string
+        // slice past the end is refused by the runtime, so fall back to a
+        // bounded binary search for the actual length.
+        try
+            set akm_bp_probe to text.slice(value, 0, max_length + 1)
+        catch error of Runtime failure
+            // The probe failed, but that does not prove the text ended before
+            // the window: a malformed value could fail for another reason.
+            // Ask for the authoritative length instead of binary-searching on
+            // slice failures, which would mistake malformed text for a short
+            // value and silently return a truncated prefix.
+            set akm_bp_len to -1
+            try
+                set akm_bp_len to length(value)
+            catch error of Runtime failure
+                give back nothing
+            end
+            if not _akm_is_finite_number(akm_bp_len) then
+                give back nothing
+            end
+            if akm_bp_len % 1 is not 0 or akm_bp_len < 0 then
+                give back nothing
+            end
+            if akm_bp_len > max_length then
+                // Defensive: a value longer than the probe window should not
+                // reach this branch, but keep the bounded contract if it does.
+                try
+                    set akm_bp_source to text.slice(value, 0, max_length)
+                catch error of Runtime failure
+                    give back nothing
+                end
+                give back {source: akm_bp_source, length: length(akm_bp_source), limited: yes}
+            end
+            try
+                set akm_bp_source to text.slice(value, 0, akm_bp_len)
+            catch error of Runtime failure
+                give back nothing
+            end
+            if length(akm_bp_source) is not akm_bp_len then
+                give back nothing
+            end
+            give back {source: akm_bp_source, length: akm_bp_len, limited: no}
+        end
+        set akm_bp_probe_len to length(akm_bp_probe)
+        if akm_bp_probe_len > max_length then
+            try
+                set akm_bp_source to text.slice(akm_bp_probe, 0, max_length)
+                set akm_bp_len to length(akm_bp_source)
+            catch error of Runtime failure
+                give back nothing
+            end
+            give back {source: akm_bp_source, length: akm_bp_len, limited: yes}
+        end
+        give back {source: akm_bp_probe, length: akm_bp_probe_len, limited: no}
+    end
     to _akm_safe_text(value)
         if not is_text(value) then
             give back "<non-text>"
         end
         // Redblue text length and slice index Unicode code points (not bytes
-        // or grapheme clusters). Bound the source to a code-point prefix before
-        // any full-string byte conversion or normalization work.
-        set akm_st_limit to 0
-        try
-            set akm_st_limit to length(value)
-        catch error of Runtime failure
+        // or grapheme clusters). Take a bounded prefix first so oversized
+        // caller-controlled labels are never fully scanned or converted.
+        set akm_st_prefix to _akm_bounded_prefix(value, AKM_MAX_SAFE_TEXT_LENGTH)
+        if akm_st_prefix is nothing then
             give back "<invalid-text>"
         end
-        set akm_st_limited to no
-        if akm_st_limit > AKM_MAX_SAFE_TEXT_LENGTH then
-            set akm_st_limit to AKM_MAX_SAFE_TEXT_LENGTH
-            set akm_st_limited to yes
-        end
-        set akm_st_source to value
-        if akm_st_limited then
-            try
-                set akm_st_source to text.slice(value, 0, akm_st_limit)
-            catch error of Runtime failure
-                give back "<invalid-text>"
-            end
-        end
+        set akm_st_source to akm_st_prefix.source
+        set akm_st_limit to akm_st_prefix.length
+        set akm_st_limited to akm_st_prefix.limited
         try
             set akm_st_bytes to bytes.from_text(akm_st_source)
         catch error of Runtime failure
@@ -216,8 +261,12 @@ module ai_kmeans
         set akm_rb_n to length(points)
         set akm_rb_dim to length(points[0])
         // Taken-list construction, per-selection list copies, worst-case
-        // collision probes, and copied seed vectors.
-        set akm_rb_work to _akm_points_validation_cost(akm_rb_n, akm_rb_dim) + akm_rb_n + k * (2 * akm_rb_n + akm_rb_dim + 16)
+        // collision probes, and copied seed vectors. The probe loop can advance
+        // at most n times per selection before failing, so charge n*k probes
+        // explicitly and keep the per-selection copy/vector charge separate.
+        // The total matches the previous k*(2n+dim+16) bound exactly, so exact
+        // budget-boundary callers are unaffected.
+        set akm_rb_work to _akm_points_validation_cost(akm_rb_n, akm_rb_dim) + akm_rb_n + akm_rb_n * k + k * (akm_rb_n + akm_rb_dim + 16)
         give back _akm_guard_work_limit(akm_rb_work, label, limit)
     end
     to _akm_is_vector(value)
@@ -497,20 +546,23 @@ module ai_kmeans
         if not is_record(options) then
             give back fallback
         end
-        set akm_o_keys to keys(options)
+        // Probe only the fixed alias names instead of materializing every key
+        // in an untrusted record. `collections.field` raises on a missing
+        // field, which distinguishes absence from an explicit `nothing`.
         set akm_o_value to fallback
         set akm_o_found to no
         set akm_o_used to ""
         set akm_o_poisoned to no
         for each akm_o_name in names
             set akm_o_present to no
+            set akm_o_candidate to nothing
             try
-                set akm_o_present to akm_o_name is in akm_o_keys
+                set akm_o_candidate to collections.field(options, akm_o_name)
+                set akm_o_present to yes
             catch error of Runtime failure
-                _akm_fail("options keys must be valid text")
+                set akm_o_present to no
             end
             if akm_o_present then
-                set akm_o_candidate to collections.field(options, akm_o_name)
                 if akm_o_candidate is nothing then
                     // Explicit `nothing` in any alias is malformed and must not
                     // be bypassed by an earlier or later valid alias.
@@ -540,11 +592,18 @@ module ai_kmeans
     to _akm_seed_option(options)
         set akm_so_present to no
         if is_record(options) then
-            set akm_so_keys to keys(options)
             for each akm_so_name in ["seed", "random_state", "random_seed"]
-                if akm_so_name is in akm_so_keys then
+                set akm_so_candidate to nothing
+                set akm_so_found to no
+                try
+                    set akm_so_candidate to collections.field(options, akm_so_name)
+                    set akm_so_found to yes
+                catch error of Runtime failure
+                    set akm_so_found to no
+                end
+                if akm_so_found then
                     set akm_so_present to yes
-                    if collections.field(options, akm_so_name) is nothing then
+                    if akm_so_candidate is nothing then
                         _akm_fail("seed must be a whole number")
                     end
                 end
@@ -574,28 +633,29 @@ module ai_kmeans
         if length(akm_o_keys) > AKM_MAX_OPTION_KEYS then
             _akm_fail("options must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys")
         end
+        // Bound each key with a prefix probe before any full-length scan.
         set akm_o_allowed to ["max_iterations", "max_iter", "iterations", "tolerance", "tol", "init", "initialization", "centroids", "initial_centroids", "seed", "random_state", "random_seed"]
         for each akm_o_key in akm_o_keys
             if not is_text(akm_o_key) then
                 _akm_fail("options keys must be text")
             end
-            set akm_o_key_len to 0
-            try
-                set akm_o_key_len to length(akm_o_key)
-            catch error of Runtime failure
+            set akm_o_key_info to _akm_bounded_prefix(akm_o_key, AKM_MAX_OPTION_KEY_LENGTH)
+            if akm_o_key_info is nothing then
                 _akm_fail("options keys must be valid text")
             end
-            if akm_o_key_len > AKM_MAX_OPTION_KEY_LENGTH then
+            set akm_o_key_prefix to akm_o_key_info.source
+            set akm_o_key_len to akm_o_key_info.length
+            if akm_o_key_info.limited then
                 _akm_fail("options keys must not exceed " + to_text(AKM_MAX_OPTION_KEY_LENGTH) + " characters")
             end
             set akm_o_supported to no
             try
-                set akm_o_supported to akm_o_key is in akm_o_allowed
+                set akm_o_supported to akm_o_key_prefix is in akm_o_allowed
             catch error of Runtime failure
                 _akm_fail("options keys must be valid text")
             end
             if not akm_o_supported then
-                _akm_fail("options contains unsupported key '" + _akm_safe_text(akm_o_key) + "'")
+                _akm_fail("options contains unsupported key '" + _akm_safe_text(akm_o_key_prefix) + "'")
             end
         end
         give back value
@@ -644,7 +704,21 @@ module ai_kmeans
         set akm_ed_peak to 0
         set akm_ed_index to 0
         while akm_ed_index < length(akm_ed_first)
-            set akm_ed_delta to math.abs(akm_ed_first[akm_ed_index] - akm_ed_second[akm_ed_index])
+            // Subtracting opposite-signed extremes can overflow before the
+            // finiteness check, so detect that case with a magnitude guard.
+            set akm_ed_left to akm_ed_first[akm_ed_index]
+            set akm_ed_right to akm_ed_second[akm_ed_index]
+            set akm_ed_left_abs to math.abs(akm_ed_left)
+            set akm_ed_right_abs to math.abs(akm_ed_right)
+            set akm_ed_delta to 0
+            if (akm_ed_left < 0 and akm_ed_right > 0) or (akm_ed_left > 0 and akm_ed_right < 0) then
+                if akm_ed_left_abs > AKM_MAX_VALUE - akm_ed_right_abs then
+                    _akm_fail("distance exceeds the finite numeric range")
+                end
+                set akm_ed_delta to akm_ed_left_abs + akm_ed_right_abs
+            else
+                set akm_ed_delta to math.abs(akm_ed_left_abs - akm_ed_right_abs)
+            end
             if akm_ed_delta > akm_ed_peak then
                 set akm_ed_peak to akm_ed_delta
             end
@@ -664,7 +738,13 @@ module ai_kmeans
                 set akm_ed_total to akm_ed_total + akm_ed_scaled * akm_ed_scaled
                 set akm_ed_index to akm_ed_index + 1
             end
-            set akm_ed_result to math.sqrt(akm_ed_total) * akm_ed_peak
+            set akm_ed_root to math.sqrt(akm_ed_total)
+            set akm_ed_result to 0
+            try
+                set akm_ed_result to akm_ed_root * akm_ed_peak
+            catch error of Runtime failure
+                _akm_fail("distance exceeds the finite numeric range")
+            end
             if not _akm_is_finite_number(akm_ed_result) then
                 _akm_fail("distance exceeds the finite numeric range")
             end
@@ -905,8 +985,16 @@ module ai_kmeans
         set akm_i_seed to _akm_seed_option(akm_i_options)
         set akm_i_explicit to _akm_option(akm_i_options, ["centroids", "initial_centroids"], nothing)
         for each akm_i_seed_name in ["centroids", "initial_centroids"]
-            if akm_i_seed_name is in keys(akm_i_options) then
-                if collections.field(akm_i_options, akm_i_seed_name) is nothing then
+            set akm_i_seed_present to no
+            set akm_i_seed_value to nothing
+            try
+                set akm_i_seed_value to collections.field(akm_i_options, akm_i_seed_name)
+                set akm_i_seed_present to yes
+            catch error of Runtime failure
+                set akm_i_seed_present to no
+            end
+            if akm_i_seed_present then
+                if akm_i_seed_value is nothing then
                     _akm_fail("initial centroids must be a non-empty list of vectors")
                 end
             end
@@ -916,8 +1004,16 @@ module ai_kmeans
         // short-circuit, so `init: nothing` cannot be silently ignored when
         // centroids are supplied.
         for each akm_i_mode_name in ["init", "initialization"]
-            if akm_i_mode_name is in keys(akm_i_options) then
-                if collections.field(akm_i_options, akm_i_mode_name) is nothing then
+            set akm_i_mode_present to no
+            set akm_i_mode_value to nothing
+            try
+                set akm_i_mode_value to collections.field(akm_i_options, akm_i_mode_name)
+                set akm_i_mode_present to yes
+            catch error of Runtime failure
+                set akm_i_mode_present to no
+            end
+            if akm_i_mode_present then
+                if akm_i_mode_value is nothing then
                     _akm_fail("init must be text, a centroid list, or omitted")
                 end
             end
@@ -1038,6 +1134,11 @@ module ai_kmeans
                 set akm_um_old_part to akm_um_mean[akm_um_index] * (count / akm_um_new_count)
                 set akm_um_new_part to akm_um_point[akm_um_index] / akm_um_new_count
                 if math.abs(akm_um_old_part) > AKM_MAX_VALUE - math.abs(akm_um_new_part) then
+                    // Approximation: the weighted update would overflow the
+                    // finite double range, so retain the prior mean rather
+                    // than emitting a non-finite centroid. The result stays
+                    // finite and deterministic but may omit this point's
+                    // contribution for that coordinate.
                     set akm_um_value to akm_um_mean[akm_um_index]
                 else
                     set akm_um_value to akm_um_old_part + akm_um_new_part
@@ -1181,6 +1282,15 @@ module ai_kmeans
         give back akm_cc_out
     end
     to _akm_inertia_value(akm_in_points, akm_in_centroids, akm_in_assignments, akm_in_strict)
+        // This helper is exported for internal-helper tests, so it must not
+        // trust raw arguments. Validate and normalize once before indexing.
+        set akm_iv_points to _akm_points(akm_in_points)
+        set akm_iv_dim to length(akm_iv_points[0])
+        set akm_iv_centroids to _akm_centroids(akm_in_centroids, akm_iv_dim, "centroids")
+        set akm_iv_assignments to _akm_assignments(akm_in_assignments, length(akm_iv_points), length(akm_iv_centroids))
+        set akm_in_points to akm_iv_points
+        set akm_in_centroids to akm_iv_centroids
+        set akm_in_assignments to akm_iv_assignments
         set akm_in_distances to []
         set akm_in_peak to 0
         set akm_in_index to 0
@@ -1210,7 +1320,12 @@ module ai_kmeans
                 end
                 give back 0
             end
-            set akm_in_result to (akm_in_total * akm_in_peak) * akm_in_peak
+            set akm_in_result to 0
+            try
+                set akm_in_result to (akm_in_total * akm_in_peak) * akm_in_peak
+            catch error of Runtime failure
+                _akm_fail("inertia exceeds the finite numeric range")
+            end
             if not _akm_is_finite_number(akm_in_result) then
                 _akm_fail("inertia exceeds the finite numeric range")
             end
@@ -1254,7 +1369,12 @@ module ai_kmeans
         set akm_in_assignments to nothing
         _akm_reject_oversized_centroid_candidate(first, "centroids")
         _akm_reject_oversized_centroid_candidate(second, "centroids")
-        if first is nothing and _akm_is_vector_list(second) then
+        if first is nothing and is_list(second) then
+            // `nothing` is the omitted-centroids sentinel, so a list in the
+            // second slot may be either centroids or assignments. Swapping
+            // makes both `inertia(points, nothing, assignments)` and
+            // `inertia(points, nothing, centroids)` symmetric with the
+            // explicit forms.
             set first to second
             set second to nothing
         end
@@ -1326,7 +1446,11 @@ module ai_kmeans
                 break
             end
         end
-        set akm_kf_assignments to assign_clusters(akm_kf_points, akm_kf_centroids)
+        // Every loop iteration ends with `centroids` equal to the means of the
+        // labels that produced them. Do not reassign labels here: doing so
+        // would pair fresh labels with centroids computed from the previous
+        // assignment and break the model invariants
+        // (centroids == means(labels), inertia == recompute(centroids, labels)).
         set akm_kf_score to _akm_inertia_value(akm_kf_points, akm_kf_centroids, akm_kf_assignments, no)
         give back {k: akm_kf_k, centroids: akm_kf_centroids, cluster_centers: _akm_copy_vectors(akm_kf_centroids), cluster_centers_: _akm_copy_vectors(akm_kf_centroids), assignments: akm_kf_assignments, labels: _akm_copy_numbers(akm_kf_assignments), labels_: _akm_copy_numbers(akm_kf_assignments), inertia: akm_kf_score, inertia_: akm_kf_score, iterations: akm_kf_iterations, n_iter: akm_kf_iterations, n_iter_: akm_kf_iterations, converged: akm_kf_converged}
     end
@@ -1354,6 +1478,24 @@ module ai_kmeans
                     if akm_pr_selected_found is no then
                         set akm_pr_selected to akm_pr_candidate
                         set akm_pr_selected_found to yes
+                    else if not _akm_is_vector_list(akm_pr_candidate) or not _akm_is_vector_list(akm_pr_selected) then
+                        // A duplicate alias that is malformed must not be
+                        // silently ignored just because the other alias is
+                        // valid; that would hide a conflicting/stale model.
+                        _akm_fail("centroid fields conflict")
+                    else
+                        // Two valid centroid aliases must agree. Silently
+                        // preferring the first would let a stale `centroids`
+                        // field override the canonical `cluster_centers`.
+                        set akm_pr_conflict to no
+                        try
+                            set akm_pr_conflict to akm_pr_candidate is not akm_pr_selected
+                        catch error of Runtime failure
+                            set akm_pr_conflict to yes
+                        end
+                        if akm_pr_conflict then
+                            _akm_fail("centroid fields conflict")
+                        end
                     end
                 end
             end
@@ -1397,4 +1539,5 @@ module ai_kmeans
     export _akm_is_finite_number, _akm_is_vector, _akm_is_vector_list, _akm_points, _akm_centroids, _akm_k, _akm_int
     export _akm_zero_vector, _akm_list_set, _akm_sum_safe, _akm_update_mean, _akm_nearest_distance
     export _akm_initial, _akm_initial_first, _akm_initial_farthest, _akm_initial_kmeanspp, _akm_initial_random
+    export _akm_inertia_value
 end

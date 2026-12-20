@@ -24,10 +24,26 @@ test "previous centroids only replace empty clusters"
     expect centroids[1] to be [10, 0]
     expect centroids[2] to be [7, 7]
 end
-test "predict gives the centroids field precedence over later aliases"
+test "predict accepts equal centroid aliases and rejects conflicting ones"
     import ai_kmeans to K
-    set model to {centroids: [[0, 0], [10, 10]], cluster_centers: [[100, 100], [200, 200]], cluster_centers_: "invalid"}
+    set model to {centroids: [[0, 0], [10, 10]], cluster_centers: [[0, 0], [10, 10]]}
     expect K.predict([9, 9], model) to be 1
+    set malformed_alias to {centroids: [[0, 0], [10, 10]], cluster_centers: [[0, 0], [10, 10]], cluster_centers_: "invalid"}
+    set malformed_alias_caught to no
+    try
+        K.predict([9, 9], malformed_alias)
+    catch error of Runtime failure
+        set malformed_alias_caught to contains(failure.message, "ai_kmeans: centroid fields conflict")
+    end
+    expect malformed_alias_caught to be yes
+    set conflict to {centroids: [[0, 0], [10, 10]], cluster_centers: [[100, 100], [200, 200]]}
+    set conflict_caught to no
+    try
+        K.predict([9, 9], conflict)
+    catch error of Runtime failure
+        set conflict_caught to contains(failure.message, "ai_kmeans: centroid fields conflict")
+    end
+    expect conflict_caught to be yes
     set caught to no
     try
         K.predict([0, 0], {centroids: "invalid", cluster_centers: [[0, 0]]})

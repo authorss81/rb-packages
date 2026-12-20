@@ -98,9 +98,18 @@ test "kmeans_fit handles k equal to duplicate point count without mutation"
     expect model.converged to be yes
     expect points to be [[2, 3], [2, 3], [2, 3]]
 end
-test "predict honors a valid middle alias before a malformed later alias"
+test "predict rejects a malformed alias after a valid middle alias"
     import ai_kmeans to K
-    expect K.predict([9, 9], {cluster_centers: [[0, 0], [10, 10]], cluster_centers_: "bad"}) to be 1
+    set caught to no
+    set message to ""
+    try
+        K.predict([9, 9], {cluster_centers: [[0, 0], [10, 10]], cluster_centers_: "bad"})
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "ai_kmeans: centroid fields conflict") to be yes
     expect K.predict([1, 1], [[0, 0], [10, 10]]) to be 0
 end
 test "silhouette_nearest rejects an overflowing other-centroid diagonal"

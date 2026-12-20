@@ -926,8 +926,16 @@ test "predict accepts scikit-learn style centroid record fields with precedence"
     set model to K.kmeans_fit([[0, 0], [10, 10]], 2)
     expect K.predict([9, 9], {cluster_centers: model.centroids}) to be 1
     expect K.predict([9, 9], {cluster_centers_: model.centroids}) to be 1
+    set same to {centroids: model.centroids, cluster_centers: model.centroids}
+    expect K.predict([9, 9], same) to be 1
     set both to {centroids: model.centroids, cluster_centers: [[0, 0], [0, 0]]}
-    expect K.predict([9, 9], both) to be 1
+    set conflict_caught to no
+    try
+        K.predict([9, 9], both)
+    catch error of Runtime failure
+        set conflict_caught to contains(failure.message, "ai_kmeans: centroid fields conflict")
+    end
+    expect conflict_caught to be yes
 end
 test "assign_clusters scales to thousands of points with stable boundaries"
     import ai_kmeans to K

@@ -70,7 +70,13 @@ test "predict rejects explicit nothing in later centroid aliases"
     expect first_caught to be yes
     expect second_caught to be yes
     expect third_caught to be yes
-    expect K.predict([0], {centroids: [[0]], cluster_centers: "ignored"}) to be 0
+    set malformed_caught to no
+    try
+        K.predict([0], {centroids: [[0]], cluster_centers: "ignored"})
+    catch error of Runtime failure
+        set malformed_caught to contains(failure.message, "ai_kmeans: centroid fields conflict")
+    end
+    expect malformed_caught to be yes
 end
 
 test "initialization budget charges full euclidean distance work and rejects overrun"
