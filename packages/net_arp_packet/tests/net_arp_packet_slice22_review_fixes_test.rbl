@@ -4,7 +4,7 @@
 
 test "slice22 builder rejects canonical padding/trailing metadata divergence"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -71,7 +71,7 @@ end
 
 test "slice22 known ARP type-to-width mismatches are rejected everywhere"
     import net_arp_packet
-    set zero_mac to [0, 1, 2, 3, 4, 5]
+    set zero_mac to [0, 1, 2, 3, 8, 0]
     set zero_ip to [10, 0, 0, 1]
     set tmac to [6, 7, 8, 9, 10, 11]
     set tip to [10, 0, 0, 2]

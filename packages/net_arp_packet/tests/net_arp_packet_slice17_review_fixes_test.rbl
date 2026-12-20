@@ -4,7 +4,7 @@
 
 test "slice17 802.3 length framing reports and validates padding metadata"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set body_bytes to []
     set index to 0
@@ -43,7 +43,7 @@ end
 
 test "slice17 IPv4 and IPv6 padding metadata and non-zero padding rejection"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ipv4_payload to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     set ipv4_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4_payload, min_length: 60})
@@ -87,7 +87,7 @@ end
 test "slice17 oversized nested records are rejected across entry points"
     import net_arp_packet
     set names to ["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip"]
-    set values to [1, [0, 1, 2, 3, 4, 5], [10, 0, 0, 2], [6, 7, 8, 9, 10, 11], [10, 0, 0, 2]]
+    set values to [1, [0, 1, 2, 3, 8, 0], [10, 0, 0, 2], [6, 7, 8, 9, 10, 11], [10, 0, 0, 2]]
     set index to 0
     while index < 4091
         set names to push(names, "extra_" + to_text(index))
@@ -95,7 +95,7 @@ test "slice17 oversized nested records are rejected across entry points"
         set index to index + 1
     end
     set huge to collections.namedtuple(names, values)
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})

@@ -5,7 +5,7 @@
 
 test "slice31 flat ARP records reject malformed wrapper MAC aliases uniformly"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set valid to {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip}
@@ -57,7 +57,7 @@ end
 
 test "slice31 ambiguous flat ARP and Ethernet records fail closed everywhere"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set ambiguous to [
@@ -93,13 +93,13 @@ test "slice31 ambiguous flat ARP and Ethernet records fail closed everywhere"
 
     // Non-overlapping flat ARP record metadata still round-trips (hlen != 6).
     set hlen8 to [0, 2, 8, 0, 8, 4, 0, 1, 0, 1, 2, 3, 4, 5, 6, 7, 10, 0, 0, 2, 8, 7, 6, 5, 4, 3, 2, 1, 10, 0, 0, 2]
-    set parsed8 to net_arp_packet.parse_arp(hlen8)
+    set parsed8 to net_arp_packet.parse_arp(hlen8, "bare")
     expect net_arp_packet.build_arp(parsed8) to be hlen8
 end
 
 test "slice31 non-Ethernet data wrapper alias resolves ARP consistently"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})

@@ -4,7 +4,7 @@
 
 test "slice21 forged parser-exposed ARP MAC aliases are rejected"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -63,7 +63,7 @@ end
 
 test "slice21 unified Ethernet aliases reject smuggling and conflicts"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -169,7 +169,7 @@ end
 
 test "slice21 Ethernet MAC text metadata is normalized"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -191,8 +191,8 @@ test "slice21 Ethernet MAC text metadata is normalized"
         destination_mac_text: "06-07-08-09-0A-0B",
         dst_mac_text: "06:07:08:09:0a:0b",
         source_mac: mac_s,
-        source_mac_text: "00-01-02-03-04-05",
-        src_mac_text: "00:01:02:03:04:05",
+        source_mac_text: "00-01-02-03-08-00",
+        src_mac_text: "00:01:02:03:08:00",
         ethertype: 2054,
         payload: arp_bytes
     })
@@ -202,8 +202,8 @@ test "slice21 Ethernet MAC text metadata is normalized"
         destination_mac_text: "06-07-08-09-0A-0B",
         dst_mac_text: "06:07:08:09:0a:0b",
         source_mac: mac_s,
-        source_mac_text: "00-01-02-03-04-05",
-        src_mac_text: "00:01:02:03:04:05",
+        source_mac_text: "00-01-02-03-08-00",
+        src_mac_text: "00:01:02:03:08:00",
         ethertype: 2054,
         payload: arp_bytes,
         raw: canonical

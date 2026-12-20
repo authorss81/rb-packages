@@ -6,7 +6,7 @@
 
 test "slice28 checksum_valid is protocol-specific"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 3]
@@ -75,7 +75,8 @@ test "slice28 checksum_valid is protocol-specific"
     set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     set stored to ipv4[10] * 256 + ipv4[11]
     set ipv4_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4})
-    expect net_arp_packet.checksum_valid(ipv4, stored) to be yes
+    expect net_arp_packet.checksum_valid(ipv4, stored) to be no
+    expect net_arp_packet.checksum_valid(ipv4, stored, "bare_ipv4") to be yes
     expect net_arp_packet.checksum_valid(ipv4, stored, "ipv4") to be yes
     expect net_arp_packet.checksum_valid(ipv4_frame, stored) to be yes
     expect net_arp_packet.checksum_valid(ipv4_frame, stored, "ethernet") to be yes
@@ -85,7 +86,7 @@ end
 
 test "slice28 auto expected rejects unknown EtherTypes and short bypasses"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set unknown_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, payload: [1, 2, 3]})
     set parsed_unknown to net_arp_packet.parse_ethernet(unknown_frame)
@@ -107,7 +108,7 @@ end
 
 test "slice28 ambiguous ARP and Ethernet records fail closed"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 3]
@@ -156,7 +157,7 @@ end
 
 test "slice28 parse_ethernet padding lengths are never negative"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 3]})
     set header to [6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 8, 6]
@@ -206,7 +207,7 @@ end
 
 test "slice28 negative padding metadata records fail closed"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 3]

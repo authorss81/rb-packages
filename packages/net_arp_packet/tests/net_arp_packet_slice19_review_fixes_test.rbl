@@ -5,7 +5,7 @@
 
 test "slice19 flat ARP records enforce EtherType/opcode consistency"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set bads to [
@@ -37,14 +37,14 @@ end
 
 test "slice19 is_arp trust marker must agree with opcode and is_rarp"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set bads to [
         {opcode: 3, is_arp: yes, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same},
         {opcode: 3, is_arp: yes, is_rarp: yes, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same},
         {opcode: 1, is_arp: yes, is_rarp: yes, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same},
-        {opcode: 3, is_arp: no, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same}
+        {opcode: 9, is_arp: no, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same}
     ]
     for each rec in bads
         expect net_arp_packet.checksum_valid(rec) to be no
@@ -67,11 +67,21 @@ test "slice19 is_arp trust marker must agree with opcode and is_rarp"
     set rarp_ok to {opcode: 3, is_rarp: yes, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same}
     expect net_arp_packet.checksum_valid(rarp_ok) to be yes
     expect net_arp_packet.is_gratuitous_arp(rarp_ok) to be no
+    // RARP-only opcodes 3/4 legitimately carry is_arp: no (RARP is not ARP),
+    // and that metadata must round-trip instead of being rejected.
+    for each rarp_meta in [
+        {opcode: 3, is_arp: no, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same},
+        {opcode: 4, is_arp: no, is_rarp: yes, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same}
+    ]
+        expect net_arp_packet.checksum_valid(rarp_meta) to be yes
+        expect net_arp_packet.is_gratuitous_arp(rarp_meta) to be no
+        expect length(net_arp_packet.build_arp(rarp_meta)) to be 28
+    end
 end
 
 test "slice19 known protocol and hardware types enforce address widths"
     import net_arp_packet
-    set mac6 to [0, 1, 2, 3, 4, 5]
+    set mac6 to [0, 1, 2, 3, 8, 0]
     set mac_t6 to [6, 7, 8, 9, 10, 11]
     set mac8 to [0, 1, 2, 3, 4, 5, 6, 7]
     set mac_t8 to [6, 7, 8, 9, 10, 11, 12, 13]

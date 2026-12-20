@@ -4,7 +4,7 @@
 
 test "slice16 padded frame parse/build/checksum round-trips without duplicating padding"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -67,7 +67,7 @@ end
 
 test "slice16 builder rejects forged raw or padding metadata"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -121,7 +121,7 @@ end
 test "slice16 oversized records far beyond the cap are rejected by every record entry point"
     import net_arp_packet
     set names to ["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip"]
-    set values to [1, [0, 1, 2, 3, 4, 5], [10, 0, 0, 2], [6, 7, 8, 9, 10, 11], [10, 0, 0, 2]]
+    set values to [1, [0, 1, 2, 3, 8, 0], [10, 0, 0, 2], [6, 7, 8, 9, 10, 11], [10, 0, 0, 2]]
     set index to 0
     while index < 4091
         set names to push(names, "extra_" + to_text(index))
@@ -151,7 +151,7 @@ test "slice16 oversized records far beyond the cap are rejected by every record 
 
     set wrapped to {
         destination_mac: [6, 7, 8, 9, 10, 11],
-        source_mac: [0, 1, 2, 3, 4, 5],
+        source_mac: [0, 1, 2, 3, 8, 0],
         ethertype: 2054,
         payload: huge
     }
@@ -166,7 +166,7 @@ test "slice16 oversized records far beyond the cap are rejected by every record 
 
     // Exactly 128 fields with valid ARP aliases remain accepted; 129 are rejected.
     set names128 to ["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip"]
-    set values128 to [1, [0, 1, 2, 3, 4, 5], [10, 0, 0, 2], [6, 7, 8, 9, 10, 11], [10, 0, 0, 2]]
+    set values128 to [1, [0, 1, 2, 3, 8, 0], [10, 0, 0, 2], [6, 7, 8, 9, 10, 11], [10, 0, 0, 2]]
     set index to 0
     while index < 123
         set names128 to push(names128, "f" + to_text(index))
@@ -188,7 +188,7 @@ end
 
 test "slice16 build_arp rejects nonzero raw padding instead of dropping it"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]

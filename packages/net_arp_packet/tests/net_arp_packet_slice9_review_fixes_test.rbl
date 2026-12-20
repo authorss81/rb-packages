@@ -4,7 +4,7 @@
 
 test "slice9 is_gratuitous_arp bounds deep ARP wrapper recursion"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_same to [10, 0, 0, 2]
     set leaf to {opcode: 1, sender_mac: mac_s, sender_ip: ip_same, target_mac: mac_t, target_ip: ip_same}
@@ -31,7 +31,7 @@ end
 
 test "slice9 ARP record metadata and address widths must agree"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 2]
@@ -62,7 +62,7 @@ end
 
 test "slice9 IPv6 trailing bytes are zero-padding only"
     import net_arp_packet
-    set mac_a to [0, 1, 2, 3, 4, 5]
+    set mac_a to [0, 1, 2, 3, 8, 0]
     set mac_b to [6, 7, 8, 9, 10, 11]
 
     // Header declares zero payload, but unrelated bytes trail it.
@@ -110,7 +110,7 @@ end
 
 test "slice9 build_arp validates metadata markers without raw bytes"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -147,7 +147,7 @@ end
 
 test "slice9 mixed record and positional builder arguments fail closed"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]

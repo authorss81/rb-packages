@@ -10,14 +10,14 @@ test "slice37 build_ethernet rejects malformed MAC aliases with package diagnost
     import net_arp_packet
     set good_payload to [1, 2, 3]
     set bad_records to [
-        {destination_mac: "not-a-mac", source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054, payload: good_payload},
+        {destination_mac: "not-a-mac", source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2054, payload: good_payload},
         {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: "not-a-mac", ethertype: 2054, payload: good_payload},
-        {destination_mac: [6, 7], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054, payload: good_payload},
+        {destination_mac: [6, 7], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2054, payload: good_payload},
         {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5, 6, 7], ethertype: 2054, payload: good_payload},
-        {destination_mac: {}, source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054, payload: good_payload},
-        {destination_mac: yes, source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054, payload: good_payload},
-        {dst: "not-a-mac", destination_mac: "also-bad", source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054, payload: good_payload},
-        {dst: "not-a-mac", source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054, payload: good_payload}
+        {destination_mac: {}, source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2054, payload: good_payload},
+        {destination_mac: yes, source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2054, payload: good_payload},
+        {dst: "not-a-mac", destination_mac: "also-bad", source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2054, payload: good_payload},
+        {dst: "not-a-mac", source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2054, payload: good_payload}
     ]
     for each bad in bad_records
         expect net_arp_packet.checksum_valid(bad) to be no
@@ -43,7 +43,7 @@ test "slice37 build_arp rejects malformed MAC aliases with package diagnostics"
     set ip_a to [10, 0, 0, 2]
     set bad_records to [
         {opcode: 1, sender_mac: "not-a-mac", sender_ip: ip_a, target_mac: [6, 7, 8, 9, 10, 11], target_ip: ip_a},
-        {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: ip_a, target_mac: "not-a-mac", target_ip: ip_a},
+        {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: ip_a, target_mac: "not-a-mac", target_ip: ip_a},
         {opcode: 1, sender_mac: [0, 1, 2, 3], sender_ip: ip_a, target_mac: [6, 7, 8, 9, 10, 11], target_ip: ip_a},
         {opcode: 1, sender_mac: {}, sender_ip: ip_a, target_mac: [6, 7, 8, 9, 10, 11], target_ip: ip_a}
     ]
@@ -67,7 +67,7 @@ end
 
 test "slice37 build_ethernet rejects malformed padding with package diagnostics"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set bad_records to [
         {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: [1, 2, 3], pad: {}},
@@ -146,7 +146,7 @@ end
 
 test "slice37 ethernet alias helpers tolerate malformed wrapper values"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set bad_values to ["not-a-mac", {}, yes, 7, [1, 2]]
     for each bad in bad_values

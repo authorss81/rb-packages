@@ -256,6 +256,19 @@ The Slice 5 adversarial suite closes the remaining review findings:
   helper when `value` is an IP address; record targets require complete
   validated ARP records on both operands.
 
+## Security boundaries
+
+- Untrusted wire data must enter through `parse_arp`, `parse_ethernet`, or
+  `checksum_valid` with byte lists or text. Those paths enforce the 65535-byte
+  frame cap before copying.
+- Raw record objects are a trusted-only convenience API. Every record entry
+  point routes through one admission helper that materializes `keys(record)`
+  once, rejects records above the 128-field cap before reading any value, and
+  fails closed if the runtime cannot enumerate the record. Redblue exposes no
+  constant-time record field count, so callers that accept record objects from
+  an untrusted boundary should decode bytes first and build records
+  themselves.
+
 ## Tests
 
 Run from the package directory:

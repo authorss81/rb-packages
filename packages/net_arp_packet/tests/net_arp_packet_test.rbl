@@ -38,8 +38,8 @@ end
 
 test "canonical nominal RARP reply frame decodes separately from ARP"
     import net_arp_packet
-    set rarp to net_arp_packet.build_arp({opcode: 4, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
-    set frame_wire to net_arp_packet.build_ethernet([6, 7, 8, 9, 10, 11], [0, 1, 2, 3, 4, 5], 32821, rarp)
+    set rarp to net_arp_packet.build_arp({opcode: 4, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
+    set frame_wire to net_arp_packet.build_ethernet([6, 7, 8, 9, 10, 11], [0, 1, 2, 3, 8, 0], 32821, rarp)
     expect length(frame_wire) to be 42
     set frame to net_arp_packet.parse_ethernet(frame_wire)
     expect frame.ethertype to be 32821
@@ -97,12 +97,12 @@ end
 
 test "canonical builder caps hostile padding and minimum lengths"
     import net_arp_packet
-    set base to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3]}
+    set base to {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3]}
     set oversized to [65536, 100000, 2147483647]
     for each count in oversized
         set caught to no
         try
-            net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: count})
+            net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: count})
         catch padding_error
             set caught to yes
         end
@@ -110,7 +110,7 @@ test "canonical builder caps hostile padding and minimum lengths"
 
         set caught to no
         try
-            net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: count})
+            net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: count})
         catch min_error
             set caught to yes
         end
@@ -119,7 +119,7 @@ test "canonical builder caps hostile padding and minimum lengths"
 
     set caught to no
     try
-        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: "60"})
+        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: "60"})
     catch text_min_error
         set caught to yes
     end
@@ -127,18 +127,18 @@ test "canonical builder caps hostile padding and minimum lengths"
 
     set caught to no
     try
-        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: [9, 256]})
+        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: [9, 256]})
     catch wide_padding
         set caught to yes
     end
     expect caught to be yes
 
-    set at_limit to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: 65535})
+    set at_limit to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, min_length: 65535})
     expect length(at_limit) to be 65535
     expect at_limit[0] to be 0
     expect at_limit[65534] to be 0
-    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: 0, min_length: 0})
-    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no})
+    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, padding: 0, min_length: 0})
+    expect net_arp_packet.build_ethernet(base) to be net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no})
 end
 
 test "canonical checksum accepts validated expected operands and IPv4 options"
@@ -155,10 +155,11 @@ test "canonical checksum accepts validated expected operands and IPv4 options"
     expect net_arp_packet.checksum_valid([1, 2, 3, 4, 5, 7, 246, 243], 63219) to be no
 
     set options_header to [70, 0, 0, 24, 0, 1, 0, 0, 64, 6, 99, 219, 10, 0, 0, 1, 10, 0, 0, 2, 1, 1, 1, 1]
-    set frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, options_header)
+    set frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 8, 0], [6, 7, 8, 9, 10, 11], 2048, options_header)
     expect net_arp_packet.checksum_valid(frame) to be yes
-    expect net_arp_packet.checksum_valid(options_header) to be yes
-    set truncated_options to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, [70, 0, 0, 24, 0, 1, 0, 0, 64, 6, 99, 219, 10, 0, 0, 1, 10, 0, 0, 2])
+    expect net_arp_packet.checksum_valid(options_header) to be no
+    expect net_arp_packet.checksum_valid(options_header, nothing, "bare_ipv4") to be yes
+    set truncated_options to net_arp_packet.build_ethernet([0, 1, 2, 3, 8, 0], [6, 7, 8, 9, 10, 11], 2048, [70, 0, 0, 24, 0, 1, 0, 0, 64, 6, 99, 219, 10, 0, 0, 1, 10, 0, 0, 2])
     expect net_arp_packet.checksum_valid(truncated_options) to be no
 end
 
@@ -193,7 +194,7 @@ test "canonical large aliased payload lists compare linearly and agree"
         set payload to push(payload, index % 256)
         set index to index + 1
     end
-    set frame to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: payload, data: payload})
+    set frame to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: payload, data: payload})
     expect length(frame) to be 14 + 4096
     expect payload[4095] to be 255
     // Make the final element differ so alias agreement must reject.
@@ -211,7 +212,7 @@ test "canonical large aliased payload lists compare linearly and agree"
     expect payload[4094] to be 254
     set caught to no
     try
-        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: payload, data: last_diff})
+        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: payload, data: last_diff})
     catch alias_conflict
         set caught to yes
     end

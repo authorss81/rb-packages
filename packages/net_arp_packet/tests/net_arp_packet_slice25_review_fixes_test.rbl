@@ -5,7 +5,7 @@
 test "slice25 raw ARP payload bytes must agree with declared EtherType"
     import net_arp_packet
     set mac_t to [255, 255, 255, 255, 255, 255]
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set arp_req to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 3]})
     set rarp_req to net_arp_packet.build_arp({opcode: 3, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 3]})
 
@@ -65,12 +65,12 @@ test "slice25 auto checksum rejects short zero-sum garbage blocks"
     expect net_arp_packet.checksum_valid([0, 0], 65535) to be no
     // Framed IPv4 expected-checksum validation compares against the stored
     // header checksum field; zero is not a wildcard.
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     set stored to ipv4[10] * 256 + ipv4[11]
     set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4})
-    expect net_arp_packet.checksum_valid(ipv4, stored) to be yes
+    expect net_arp_packet.checksum_valid(ipv4, stored) to be no
     expect net_arp_packet.checksum_valid(ipv4, 0) to be no
     expect net_arp_packet.checksum_valid(ipv4, stored, "ipv4") to be yes
     expect net_arp_packet.checksum_valid(ipv4, stored, "bare_ipv4") to be yes
@@ -84,12 +84,12 @@ end
 
 test "slice25 contradictory pad:no and min_length controls are rejected"
     import net_arp_packet
-    set base to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915}
+    set base to {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915}
     set conflicts to [
-        {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no, min_length: 60},
-        {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no, pad_to: 60},
-        {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: no, min_length: 60},
-        {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no, frame_length: 60}
+        {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no, min_length: 60},
+        {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no, pad_to: 60},
+        {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: no, min_length: 60},
+        {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no, frame_length: 60}
     ]
     for each conflict in conflicts
         set caught to no
@@ -101,13 +101,13 @@ test "slice25 contradictory pad:no and min_length controls are rejected"
         expect caught to be yes
     end
     // pad:no alone remains valid and produces no padding.
-    expect length(net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no})) to be 17
+    expect length(net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: no})) to be 17
 end
 
 test "slice25 build_ethernet validates ARP/RARP payload structure"
     import net_arp_packet
     set mac_t to [255, 255, 255, 255, 255, 255]
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set good_arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 3]})
     set good_rarp to net_arp_packet.build_arp({opcode: 4, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 3]})
 

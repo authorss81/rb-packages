@@ -9,13 +9,13 @@ test "slice11 negative zero is canonicalized in every serializer"
     import net_arp_packet
     set neg_zero to to_number("-0.0")
     set zero_math to 0.0 * -1
-    set mac_s to [neg_zero, 1, 2, 3, 4, 5]
-    set mac_t to [zero_math, 1, 2, 3, 4, 5]
+    set mac_s to [neg_zero, 1, 2, 3, 8, 0]
+    set mac_t to [zero_math, 1, 2, 3, 8, 0]
     set ip_s to [neg_zero, 0, 0, 0]
     set ip_t to [zero_math, 0, 0, 0]
 
-    expect net_arp_packet.mac_to_text(mac_s) to be "00:01:02:03:04:05"
-    expect net_arp_packet.mac_to_text(mac_t) to be "00:01:02:03:04:05"
+    expect net_arp_packet.mac_to_text(mac_s) to be "00:01:02:03:08:00"
+    expect net_arp_packet.mac_to_text(mac_t) to be "00:01:02:03:08:00"
     expect net_arp_packet.ipv4_to_text(ip_s) to be "0.0.0.0"
     expect net_arp_packet.ipv4_to_text(ip_t) to be "0.0.0.0"
 
@@ -39,7 +39,7 @@ test "slice11 negative zero is canonicalized in every serializer"
     expect wire[6] to be 0
     expect wire[7] to be 0
     set parsed to net_arp_packet.parse_arp(wire)
-    expect parsed.sender_mac_text to be "00:01:02:03:04:05"
+    expect parsed.sender_mac_text to be "00:01:02:03:08:00"
     expect parsed.sender_ip_text to be "0.0.0.0"
     expect parsed.opcode_name to be "OPCODE_0"
 
@@ -50,7 +50,7 @@ end
 
 test "slice11 explicit nothing is rejected for required ARP record fields"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -81,7 +81,7 @@ end
 
 test "slice11 Ethernet list aliases must agree"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set arp_a to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 2]})
     set arp_b to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 3]})
@@ -123,7 +123,7 @@ end
 
 test "slice11 Ethernet metadata fields are validated"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set arp_a to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 2]})
     set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_a, min_length: 60})
@@ -139,7 +139,7 @@ end
 
 test "slice11 ARP trailing padding alias is validated"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 2]
@@ -163,7 +163,7 @@ end
 
 test "slice11 two-argument gratuitous ARP validates record operands"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 1]
     // Unvalidated record target is rejected instead of comparing raw IPs.
@@ -182,7 +182,7 @@ end
 
 test "slice11 parse_ethernet marks truncated known-protocol payloads invalid"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set v4_short_frame to []
     for each value in mac_t
@@ -346,7 +346,7 @@ end
 
 test "slice11 cross-API differential agreement on one frame"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 2]
@@ -384,7 +384,7 @@ end
 
 test "slice11 checksum expected operand honors the explicit format contract"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -433,7 +433,7 @@ end
 
 test "slice11 parse_arp auto mode rejects all Ethernet framing"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
 
@@ -486,7 +486,7 @@ end
 
 test "slice11 Ethernet record metadata is cross-checked against raw bytes"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})

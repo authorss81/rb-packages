@@ -65,7 +65,7 @@ test "slice15 bare ARP sender MAC tail matrix across auto APIs"
     import net_arp_packet
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
-    set allowed_tails to [[0, 0], [0, 1], [4, 5], [5, 220], [5, 221], [5, 255], [6, 0], [18, 52], [128, 53], [255, 255]]
+    set allowed_tails to [[128, 53]]
     for each tail in allowed_tails
         set mac_s to [0, 1, 2, 3, tail[0], tail[1]]
         set bare to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
@@ -75,6 +75,34 @@ test "slice15 bare ARP sender MAC tail matrix across auto APIs"
         expect parsed.sender_mac to be mac_s
         expect net_arp_packet.checksum_valid(bare) to be yes
         expect net_arp_packet.is_gratuitous_arp(bare) to be yes
+        set explicit to net_arp_packet.parse_arp(bare, "bare")
+        expect explicit.sender_mac to be mac_s
+        expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
+    end
+
+    // IEEE 802.3 length-range tails (including malformed/zero declared
+    // lengths), reserved 1501..1535 gap tails, and unassigned/reserved
+    // EtherType-range sender MAC tails fail closed in auto mode (no parser
+    // differential with short Ethernet framing) and require explicit bare
+    // framing.
+    set fail_closed_tails to [[0, 0], [0, 1], [4, 5], [5, 220], [5, 221], [5, 255], [6, 0], [18, 52], [255, 255]]
+    for each tail in fail_closed_tails
+        set mac_s to [0, 1, 2, 3, tail[0], tail[1]]
+        set bare to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+        expect bare[12] to be tail[0]
+        expect bare[13] to be tail[1]
+        expect net_arp_packet.checksum_valid(bare) to be no
+        expect net_arp_packet.is_gratuitous_arp(bare) to be no
+        set caught_auto to no
+        try
+            net_arp_packet.parse_arp(bare)
+        catch parse_error
+            set caught_auto to yes
+        end
+        expect caught_auto to be yes
+        set explicit to net_arp_packet.parse_arp(bare, "bare")
+        expect explicit.sender_mac to be mac_s
+        expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
     end
 
     // Known non-ARP protocols that this package interprets (IPv4 and IPv6)
@@ -121,7 +149,7 @@ end
 
 test "slice15 zero ARP padding is enforced on raw and record paths"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set wire to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})
@@ -183,7 +211,7 @@ end
 
 test "slice15 auto plus expected checksum is structurally fail-closed"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})
@@ -272,6 +300,7 @@ test "slice15 auto plus expected checksum is structurally fail-closed"
     // expected operand is the stored IPv4 header checksum field.
     set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     set v_expected to ipv4[10] * 256 + ipv4[11]
-    expect net_arp_packet.checksum_valid(ipv4, v_expected) to be yes
+    expect net_arp_packet.checksum_valid(ipv4, v_expected) to be no
+    expect net_arp_packet.checksum_valid(ipv4, v_expected, "bare_ipv4") to be yes
     expect net_arp_packet.checksum_valid(ipv4, 0) to be no
 end

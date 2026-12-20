@@ -5,7 +5,7 @@
 
 test "slice32 raw ARP payload aliases resolve with EtherType gating"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
@@ -182,7 +182,7 @@ end
 
 test "slice32 numeric edge values obey whole-number byte and control contracts"
     import net_arp_packet
-    set mac_s to [-0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    set mac_s to [-0.0, 1.0, 2.0, 3.0, 8.0, 0.0]
     set mac_t to [6.0, 7.0, 8.0, 9.0, 10.0, 11.0]
     set same_ip to [10.0, 0.0, 0.0, 2.0]
     set whole_record to {
@@ -220,25 +220,25 @@ test "slice32 numeric edge values obey whole-number byte and control contracts"
     expect net_arp_packet.parse_ethernet(whole_frame).valid to be yes
     expect net_arp_packet.mac_to_text([-0.0, 26.0, 43.0, 60.0, 77.0, 94.0]) to be "00:1a:2b:3c:4d:5e"
     expect net_arp_packet.ipv4_to_text([-0.0, 0.0, 0.0, 1.0]) to be "0.0.0.1"
-    expect net_arp_packet.parse_arp([-0.0, 1.0, 8.0, 0.0, 6.0, 4.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 10.0, 0.0, 0.0, 2.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 10.0, 0.0, 0.0, 2.0]).valid to be yes
+    expect net_arp_packet.parse_arp([-0.0, 1.0, 8.0, 0.0, 6.0, 4.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 8.0, 0.0, 10.0, 0.0, 0.0, 2.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 10.0, 0.0, 0.0, 2.0]).valid to be yes
 
     // Whole-valued boundary floats normalize; out-of-range and fractional
     // values are rejected by every relevant public entry point.
     set bad_record_values to [
-        {opcode: yes, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
-        {opcode: no, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
-        {opcode: 1.5, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
-        {opcode: 65536.0, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
-        {opcode: 1, hardware_length: yes, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
-        {opcode: 1, hardware_length: 6.5, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
-        {opcode: 1, protocol_length: no, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
+        {opcode: yes, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
+        {opcode: no, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
+        {opcode: 1.5, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
+        {opcode: 65536.0, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
+        {opcode: 1, hardware_length: yes, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
+        {opcode: 1, hardware_length: 6.5, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
+        {opcode: 1, protocol_length: no, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
         {opcode: 1, sender_mac: [0, 1, 2, 3, 4, yes], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
         {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5.5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
-        {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 256.0], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
-        {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2], pad: 1.5},
-        {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2], pad: yes, min_length: 60.5},
-        {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2], pad: yes, min_length: 65536.0},
-        {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2], frame_length: no}
+        {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 256.0], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]},
+        {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2], pad: 1.5},
+        {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2], pad: yes, min_length: 60.5},
+        {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2], pad: yes, min_length: 65536.0},
+        {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2], frame_length: no}
     ]
     for each bad in bad_record_values
         expect net_arp_packet.checksum_valid(bad) to be no
@@ -253,12 +253,12 @@ test "slice32 numeric edge values obey whole-number byte and control contracts"
     end
 
     set bad_eth_records to [
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: yes, payload: [1, 2, 3]},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054.5, payload: [1, 2, 3]},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], min_length: yes},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], pad: yes, min_length: 60.5},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], padding: [1, yes]},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], frame_length: 20.5}
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: yes, payload: [1, 2, 3]},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2054.5, payload: [1, 2, 3]},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], min_length: yes},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], pad: yes, min_length: 60.5},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], padding: [1, yes]},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], frame_length: 20.5}
     ]
     for each bad in bad_eth_records
         set caught_eth to no
@@ -296,10 +296,10 @@ test "slice32 numeric edge values obey whole-number byte and control contracts"
     expect caught_ninf to be yes
     expect candidate is nothing to be yes
     expect net_arp_packet.checksum_valid([candidate]) to be no
-    expect net_arp_packet.is_gratuitous_arp({opcode: candidate, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]}) to be no
+    expect net_arp_packet.is_gratuitous_arp({opcode: candidate, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]}) to be no
     set caught_build to no
     try
-        net_arp_packet.build_arp({opcode: candidate, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]})
+        net_arp_packet.build_arp({opcode: candidate, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]})
     catch nonfinite_error
         set caught_build to yes
     end
@@ -315,7 +315,7 @@ end
 
 test "slice32 record field caps and deep value graphs fail closed"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp_record to {opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip}

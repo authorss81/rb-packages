@@ -15,7 +15,7 @@ test "slice35 non-number opcode slots fail closed with controlled diagnostics"
 
     set base_arp to {
         opcode: 1,
-        sender_mac: [0, 1, 2, 3, 4, 5],
+        sender_mac: [0, 1, 2, 3, 8, 0],
         sender_ip: [10, 0, 0, 2],
         target_mac: [6, 7, 8, 9, 10, 11],
         target_ip: [10, 0, 0, 2]
@@ -23,7 +23,7 @@ test "slice35 non-number opcode slots fail closed with controlled diagnostics"
     for each bad_opcode in [yes, no, "one", {}, [1], 1.5, 65536.0, -1.0]
         set bad to {
             opcode: bad_opcode,
-            sender_mac: [0, 1, 2, 3, 4, 5],
+            sender_mac: [0, 1, 2, 3, 8, 0],
             sender_ip: [10, 0, 0, 2],
             target_mac: [6, 7, 8, 9, 10, 11],
             target_ip: [10, 0, 0, 2]
@@ -50,18 +50,18 @@ test "slice35 non-number Ethernet control metadata fails closed cleanly"
     import net_arp_packet
     set good_frame to net_arp_packet.build_ethernet({
         destination_mac: [6, 7, 8, 9, 10, 11],
-        source_mac: [0, 1, 2, 3, 4, 5],
+        source_mac: [0, 1, 2, 3, 8, 0],
         ethertype: 34915,
         payload: [1, 2, 3]
     })
     set bad_meta_records to [
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], pad: "yes"},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], pad: {}, min_length: 60},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], pad: yes, min_length: yes},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], min_length: {}},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], frame_length: "20"},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], min_length: 60, frame_length: {}},
-        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 34915, payload: [1, 2, 3], raw: good_frame, min_length: yes, pad: yes}
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], pad: "yes"},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], pad: {}, min_length: 60},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], pad: yes, min_length: yes},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], min_length: {}},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], frame_length: "20"},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], min_length: 60, frame_length: {}},
+        {destination_mac: [6, 7, 8, 9, 10, 11], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 34915, payload: [1, 2, 3], raw: good_frame, min_length: yes, pad: yes}
     ]
     for each bad in bad_meta_records
         expect net_arp_packet.checksum_valid(bad) to be no

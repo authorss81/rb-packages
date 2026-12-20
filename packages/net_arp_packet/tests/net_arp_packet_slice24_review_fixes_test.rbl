@@ -5,13 +5,13 @@
 
 test "slice24 wrong-type pad values are rejected with and without min_length"
     import net_arp_packet
-    set base to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915}
+    set base to {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915}
 
     set bad_pads to ["yes", "", [], [yes], {value: 60}, -1, 1.5, 999999, 65536]
     for each bad_pad in bad_pads
         set caught_plain to no
         try
-            set plain_record to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: bad_pad}
+            set plain_record to {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: bad_pad}
             set wire to net_arp_packet.build_ethernet(plain_record)
         catch plain_error
             set caught_plain to yes
@@ -20,7 +20,7 @@ test "slice24 wrong-type pad values are rejected with and without min_length"
 
         set caught_padded to no
         try
-            set padded_record to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: bad_pad, min_length: 60}
+            set padded_record to {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: bad_pad, min_length: 60}
             set wire to net_arp_packet.build_ethernet(padded_record)
         catch padded_error
             set caught_padded to yes
@@ -35,26 +35,26 @@ test "slice24 pad_frame mirrors pad validation and valid flags still work"
     for each bad_pad in bad_pad_frames
         set caught to no
         try
-            set wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: bad_pad, min_length: 60})
+            set wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: bad_pad, min_length: 60})
         catch pad_frame_error
             set caught to yes
         end
         expect caught to be yes
     end
 
-    set no_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: no})
+    set no_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: no})
     expect length(no_pad) to be 17
-    set yes_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: yes})
+    set yes_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: yes})
     expect length(yes_pad) to be 60
-    set numeric_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: 42})
+    set numeric_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: 42})
     expect length(numeric_pad) to be 42
-    set zero_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: 0})
+    set zero_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad_frame: 0})
     expect length(zero_pad) to be 17
 
     // Valid pad metadata must agree with the frame actually produced.
-    set valid_meta to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: 60}
+    set valid_meta to {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: 60}
     expect length(net_arp_packet.build_ethernet(valid_meta)) to be 60
-    set unsatisfied_meta to {destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: 60, min_length: 20}
+    set unsatisfied_meta to {destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2, 3], ethertype: 34915, pad: 60, min_length: 20}
     set caught_meta to no
     try
         set wire to net_arp_packet.build_ethernet(unsatisfied_meta)
@@ -66,7 +66,7 @@ end
 
 test "slice24 arp-only and payload-only Ethernet aliases are cross-checked"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 3]

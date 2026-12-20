@@ -62,7 +62,7 @@ test "slice36 non-standard address widths reject text and keep exact lists"
     end
 
     // Standard-width text addresses remain supported.
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set standard to {opcode: 1, sender_mac: "00:01:02:03:04:05", sender_ip: "10.0.0.2", target_mac: mac_t, target_ip: "10.0.0.2"}
     expect length(net_arp_packet.build_arp(standard)) to be 28
@@ -70,7 +70,7 @@ end
 
 test "slice36 frame_length expansion metadata is accepted and validated"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 2]
@@ -146,38 +146,49 @@ test "slice36 short unknown EtherType frames do not validate opaque collision by
     expect parsed.valid to be no
     expect parsed.payload_valid to be no
     expect parsed.ethertype to be 4660
-    expect net_arp_packet.checksum_valid(collide) to be yes
-    expect net_arp_packet.checksum_valid(collide, stored) to be yes
+    // Short unknown EtherType tails fail closed in auto mode on both checksum
+    // paths; explicit bare-IPv4 format remains available.
+    expect net_arp_packet.checksum_valid(collide) to be no
+    expect net_arp_packet.checksum_valid(collide, stored) to be no
+    expect net_arp_packet.checksum_valid(collide, nothing, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(collide, stored, "bare_ipv4") to be yes
     expect net_arp_packet.checksum_valid(collide, stored, "ethernet") to be no
     expect net_arp_packet.checksum_valid(collide, nothing, "ethernet") to be no
     expect net_arp_packet.checksum_valid(collide, 0) to be no
 
     // Bare ARP frame-tail collisions remain bounded by the 42-byte framing
     // threshold and continue to behave consistently.
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 18, 52], sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
     expect arp[12] * 256 + arp[13] to be 4660
-    expect net_arp_packet.checksum_valid(arp) to be yes
-    expect net_arp_packet.is_gratuitous_arp(arp) to be yes
+    // The 0x1234 sender MAC tail is an unassigned EtherType, so auto mode now
+    // fails closed and explicit bare framing is required.
+    expect net_arp_packet.checksum_valid(arp) to be no
+    expect net_arp_packet.is_gratuitous_arp(arp) to be no
+    expect net_arp_packet.checksum_valid(arp, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(arp, "bare")) to be yes
 
-    // Existing 0xAC10 bare IPv4 fixture stays checksum-valid in auto mode
-    // while Ethernet parsing rejects the short opaque framing.
+    // The 0xAC10 bare IPv4 fixture is a short unknown EtherType tail, so auto
+    // mode fails closed on both checksum paths while explicit bare-IPv4
+    // format remains available.
     set ipv4_ac10 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     expect ipv4_ac10[12] * 256 + ipv4_ac10[13] to be 44048
     set ac10_stored to ipv4_ac10[10] * 256 + ipv4_ac10[11]
     expect net_arp_packet.parse_ethernet(ipv4_ac10).valid to be no
-    expect net_arp_packet.checksum_valid(ipv4_ac10) to be yes
-    expect net_arp_packet.checksum_valid(ipv4_ac10, ac10_stored) to be yes
-    expect net_arp_packet.checksum_valid(ipv4_ac10, 0) to be no
+    expect net_arp_packet.checksum_valid(ipv4_ac10) to be no
+    expect net_arp_packet.checksum_valid(ipv4_ac10, ac10_stored) to be no
+    expect net_arp_packet.checksum_valid(ipv4_ac10, nothing, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(ipv4_ac10, ac10_stored, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(ipv4_ac10, 0, "bare_ipv4") to be no
     expect net_arp_packet.checksum_valid(ipv4_ac10, ac10_stored, "ethernet") to be no
 end
 
 test "slice36 nested resolver rejects conflicting raw aliases"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_a to [10, 0, 0, 2]
     set ip_b to [10, 0, 0, 1]
@@ -248,7 +259,7 @@ end
 
 test "slice36 raw-less Ethernet wrappers enforce canonical metadata"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_a to [10, 0, 0, 2]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a})
@@ -286,7 +297,7 @@ end
 
 test "slice36 forged nested payload and twin ARP records reject everywhere"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_a to [10, 0, 0, 2]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a})

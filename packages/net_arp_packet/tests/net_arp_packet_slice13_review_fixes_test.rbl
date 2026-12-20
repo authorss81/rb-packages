@@ -11,7 +11,7 @@ test "slice13 nested alias equality is work-bounded"
         set node to [node, node, node, node]
         set depth to depth + 1
     end
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set ip_same to [10, 0, 0, 2]
     set rec to {opcode: 1, sender_mac: node, sha: node, sender_ip: ip_same, target_mac: mac_s, target_ip: ip_same}
     expect net_arp_packet.checksum_valid(rec) to be no
@@ -25,7 +25,7 @@ end
 
 test "slice13 parsed records expose independent defensive field values"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -46,7 +46,7 @@ test "slice13 parsed records expose independent defensive field values"
     set parsed_arp.sender_mac to [9, 9, 9, 9, 9, 9]
     expect parsed_arp.sha to be mac_s
     expect parsed_arp.source to be mac_s
-    expect parsed_arp.sender_mac_text to be "00:01:02:03:04:05"
+    expect parsed_arp.sender_mac_text to be "00:01:02:03:08:00"
     set parsed_arp.target_ip to [1, 2, 3, 4]
     expect parsed_arp.pdst to be ip_t
     expect parsed_arp.target_ip_text to be "10.0.0.1"
@@ -69,7 +69,7 @@ end
 
 test "slice13 exported type alias is cross-checked against ethertype"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
@@ -185,14 +185,14 @@ end
 
 test "slice13 Ethernet record MAC text aliases normalize like builders"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
     set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp})
     set rec to {
         destination_mac: "06:07:08:09:0a:0b",
-        source_mac: "00-01-02-03-04-05",
+        source_mac: "00-01-02-03-08-00",
         ethertype: 2054,
         payload: arp,
         raw: frame
@@ -202,7 +202,7 @@ test "slice13 Ethernet record MAC text aliases normalize like builders"
 
     set conflicting to {
         destination_mac: "06:07:08:09:0a:0c",
-        source_mac: "00:01:02:03:04:05",
+        source_mac: "00:01:02:03:08:00",
         ethertype: 2054,
         payload: arp,
         raw: frame
@@ -212,7 +212,7 @@ test "slice13 Ethernet record MAC text aliases normalize like builders"
 
     set bad_text to {
         destination_mac: "not-a-mac",
-        source_mac: "00:01:02:03:04:05",
+        source_mac: "00:01:02:03:08:00",
         ethertype: 2054,
         payload: arp,
         raw: frame

@@ -38,7 +38,7 @@ test "slice27 auto expected checksum ignores spoofed bare IPv4 field on framed A
 
     // RARP framing with a 0x4* destination prefix is equally not a bare IPv4
     // header checksum carrier.
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set rarp to net_arp_packet.build_arp({opcode: 3, sender_mac: mac_s, sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 3]})
     set rarp_frame to net_arp_packet.build_ethernet({destination_mac: [69, 1, 2, 3, 4, 5], source_mac: mac_s, ethertype: 32821, payload: rarp})
@@ -50,7 +50,7 @@ end
 
 test "slice27 build_arp round-trips validated zero padding"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 3]
@@ -131,7 +131,7 @@ end
 
 test "slice27 numeric Ethernet padding agrees across builders and validators"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})

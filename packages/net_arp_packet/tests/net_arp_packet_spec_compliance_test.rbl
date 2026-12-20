@@ -23,7 +23,7 @@ end
 
 test "spec build_arp four, five, and nine argument forms agree"
     import net_arp_packet
-    set sender_mac to [0, 1, 2, 3, 4, 5]
+    set sender_mac to [0, 1, 2, 3, 8, 0]
     set sender_ip to [10, 0, 0, 2]
     set target_mac to [6, 7, 8, 9, 10, 11]
     set target_ip to [10, 0, 0, 1]
@@ -35,13 +35,13 @@ test "spec build_arp four, five, and nine argument forms agree"
     expect length(four) to be 28
     expect net_arp_packet.parse_arp(four).opcode to be 1
 
-    set text_form to net_arp_packet.build_arp("00:01:02:03:04:05", "10.0.0.2", "06:07:08:09:0a:0b", "10.0.0.1")
+    set text_form to net_arp_packet.build_arp("00:01:02:03:08:00", "10.0.0.2", "06:07:08:09:0a:0b", "10.0.0.1")
     expect text_form to be four
 end
 
 test "spec zero-payload Ethernet frame classifies without an ARP record"
     import net_arp_packet
-    set frame_wire to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 34915, [])
+    set frame_wire to net_arp_packet.build_ethernet([0, 1, 2, 3, 8, 0], [6, 7, 8, 9, 10, 11], 34915, [])
     expect length(frame_wire) to be 14
     set frame to net_arp_packet.parse_ethernet(frame_wire)
     expect frame.frame_length to be 14
@@ -58,7 +58,7 @@ end
 
 test "spec three-argument builder treats a record as the ARP payload"
     import net_arp_packet
-    set sender_mac to [0, 1, 2, 3, 4, 5]
+    set sender_mac to [0, 1, 2, 3, 8, 0]
     set target_mac to [6, 7, 8, 9, 10, 11]
     set record to {opcode: 1, sender_mac: sender_mac, sender_ip: [10, 0, 0, 2], target_mac: target_mac, target_ip: [10, 0, 0, 1]}
     set frame_wire to net_arp_packet.build_ethernet(sender_mac, target_mac, record)
@@ -72,7 +72,7 @@ end
 
 test "spec explicit padding lists accept integral floats and compose with minimum length"
     import net_arp_packet
-    set frame_wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2], ethertype: 34915, padding: [0.0, 255.0], min_length: 21})
+    set frame_wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1, 2], ethertype: 34915, padding: [0.0, 255.0], min_length: 21})
     expect length(frame_wire) to be 21
     expect frame_wire[16] to be 0
     expect frame_wire[17] to be 255
@@ -80,7 +80,7 @@ test "spec explicit padding lists accept integral floats and compose with minimu
     expect frame_wire[19] to be 0
     expect frame_wire[20] to be 0
 
-    set text_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], payload: [1], ethertype: 34915, padding: "xy"})
+    set text_pad to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], payload: [1], ethertype: 34915, padding: "xy"})
     expect length(text_pad) to be 17
     expect text_pad[15] to be 120
     expect text_pad[16] to be 121
@@ -113,7 +113,7 @@ end
 
 test "spec gratuitous ARP alias records stay total and opcode independent"
     import net_arp_packet
-    set sender_mac to [0, 1, 2, 3, 4, 5]
+    set sender_mac to [0, 1, 2, 3, 8, 0]
     set target_mac to [6, 7, 8, 9, 10, 11]
     expect net_arp_packet.is_gratuitous_arp({psrc: "10.1.2.3", pdst: [10, 1, 2, 3]}) to be no
     expect net_arp_packet.is_gratuitous_arp({sender_protocol_address: [10, 1, 2, 3], target_protocol_address: [10, 1, 2, 3]}) to be no
@@ -126,7 +126,7 @@ end
 
 test "spec builder padding budget boundary is exact and one byte over fails"
     import net_arp_packet
-    set sm to [0, 1, 2, 3, 4, 5]
+    set sm to [0, 1, 2, 3, 8, 0]
     set tm to [6, 7, 8, 9, 10, 11]
     set at_limit to net_arp_packet.build_ethernet({destination_mac: sm, source_mac: tm, payload: [1], ethertype: 34915, padding: 65520})
     expect length(at_limit) to be 65535

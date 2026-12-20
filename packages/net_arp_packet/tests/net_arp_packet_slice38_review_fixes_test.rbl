@@ -5,7 +5,7 @@
 
 test "slice38 truncated payload metadata cannot omit ARP or IPv4 structure"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [0, 0, 0, 0]
@@ -57,7 +57,7 @@ end
 
 test "slice38 partial Ethernet aliases around nested ARP validate MAC values"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set garp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})
@@ -89,7 +89,7 @@ test "slice38 partial Ethernet aliases around nested ARP validate MAC values"
     end
 end
 
-test "slice38 auto parse accepts wide non-classic bare ARP packets"
+test "slice38 wide non-classic bare ARP requires explicit framing"
     import net_arp_packet
     set mac_s to [0, 1, 2, 3, 0, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
@@ -105,14 +105,23 @@ test "slice38 auto parse accepts wide non-classic bare ARP packets"
         target_ip: ip_t
     })
     expect length(wide) to be 52
-    set parsed to net_arp_packet.parse_arp(wide)
+    // Wide bare ARP is >=42 bytes and its bytes 12-13 are sender-MAC tail
+    // bytes, so auto mode fails closed just like classic padded bare ARP.
+    set caught_wide to no
+    try
+        net_arp_packet.parse_arp(wide)
+    catch wide_error
+        set caught_wide to yes
+    end
+    expect caught_wide to be yes
+    set parsed to net_arp_packet.parse_arp(wide, "bare")
     expect parsed.valid to be yes
     expect parsed.hardware_length to be 6
     expect parsed.protocol_length to be 16
     expect parsed.sender_ip to be ip_s
     expect parsed.packet_length to be 52
 
-    // Padded wide bare ARP remains auto-parseable when padding is zero.
+    // Padded wide bare ARP also requires explicit bare framing.
     set padded to []
     for each b in wide
         set padded to push(padded, b)
@@ -121,7 +130,14 @@ test "slice38 auto parse accepts wide non-classic bare ARP packets"
     while length(padded) < 60
         set padded to push(padded, 0)
     end
-    set parsed_padded to net_arp_packet.parse_arp(padded)
+    set caught_padded to no
+    try
+        net_arp_packet.parse_arp(padded)
+    catch padded_error
+        set caught_padded to yes
+    end
+    expect caught_padded to be yes
+    set parsed_padded to net_arp_packet.parse_arp(padded, "bare")
     expect parsed_padded.valid to be yes
     expect parsed_padded.padding_length to be 8
 
@@ -151,4 +167,127 @@ test "slice38 auto parse accepts wide non-classic bare ARP packets"
         set caught_classic to yes
     end
     expect caught_classic to be yes
+end
+
+test "slice38 gratuitous ARP canonicalizes float, negative-zero and text operands"
+    import net_arp_packet
+    // Whole-number floats and negative zero are accepted by the IP validator,
+    // so equality must compare canonical integer bytes, not raw numerics.
+    expect net_arp_packet.is_gratuitous_arp([10.0, 0.0, 0, 1], [10, 0, 0, 1]) to be yes
+    expect net_arp_packet.is_gratuitous_arp([10, 0, 0, 1], [10.0, -0.0, 0.0, 1.0]) to be yes
+    expect net_arp_packet.is_gratuitous_arp([10.0, -0.0, 0.0, 1.0], [10.0, -0.0, 0.0, 1.0]) to be yes
+    expect net_arp_packet.is_gratuitous_arp([10.0, 0.0, 0, 2], [10, 0, 0, 1]) to be no
+
+    // Mixed text/list pairs canonicalize to the same bytes in both directions.
+    expect net_arp_packet.is_gratuitous_arp("10.0.0.1", [10.0, 0.0, 0.0, 1.0]) to be yes
+    expect net_arp_packet.is_gratuitous_arp([10, 0, 0, 1], "10.0.0.1") to be yes
+    expect net_arp_packet.is_gratuitous_arp(" 10.0.0.1 ", [10, 0, 0, 1]) to be yes
+    expect net_arp_packet.is_gratuitous_arp("10.0.0.2", [10.0, 0.0, 0.0, 1.0]) to be no
+
+    // Malformed widths, out-of-range octets and fractional octets fail closed.
+    expect net_arp_packet.is_gratuitous_arp([10, 0, 0], [10, 0, 0, 1]) to be no
+    expect net_arp_packet.is_gratuitous_arp([10, 0, 0, 1, 0], [10, 0, 0, 1]) to be no
+    expect net_arp_packet.is_gratuitous_arp([10, 0, 0, 256], [10, 0, 0, 256]) to be no
+    expect net_arp_packet.is_gratuitous_arp([10, 0, 0, -1], [10, 0, 0, -1]) to be no
+    expect net_arp_packet.is_gratuitous_arp([10, 0, 0, 1.5], [10, 0, 0, 1.5]) to be no
+    expect net_arp_packet.is_gratuitous_arp([10, 0, 0, "1"], [10, 0, 0, "1"]) to be no
+
+    // Record fields follow the same canonicalization contract.
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set float_rec to {opcode: 1, sender_mac: mac_s, sender_ip: [10.0, 0.0, 0.0, 1.0], target_mac: mac_t, target_ip: [10, 0, 0, 1]}
+    expect net_arp_packet.is_gratuitous_arp(float_rec) to be yes
+    set int_rec to {opcode: 1, sender_mac: mac_s, sender_ip: [10, 0, 0, 1], target_mac: mac_t, target_ip: [10.0, -0.0, 0.0, 1.0]}
+    expect net_arp_packet.is_gratuitous_arp(int_rec) to be yes
+    expect net_arp_packet.is_gratuitous_arp({opcode: 1, sender_mac: mac_s, sender_ip: [10.0, 0.0, 0.0, 2.0], target_mac: mac_t, target_ip: [10, 0, 0, 1]}) to be no
+end
+
+test "slice38 malformed IPv4 and IPv6 headers cannot hide structural truncation"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+
+    // IPv4 IHL=6 requires a 24-byte header, but total_length claims only 20.
+    // Declaring 20 payload bytes must not omit the four option bytes.
+    set ihl6 to [70, 0, 0, 20, 0, 1, 0, 0, 64, 6, 175, 57, 192, 168, 1, 2, 10, 0, 0, 0, 0, 0, 0, 0]
+    set ihl6_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ihl6})
+    set ihl6_short to []
+    set index to 0
+    while index < 20
+        set ihl6_short to push(ihl6_short, ihl6[index])
+        set index to index + 1
+    end
+    expect net_arp_packet.checksum_valid({raw: ihl6_frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ihl6_short}) to be no
+
+    // Wrong IPv4 version nibble with a short total_length is equally invalid.
+    set bad_ver to [85, 0, 0, 20, 0, 1, 0, 0, 64, 6, 175, 57, 192, 168, 1, 2, 10, 0, 0, 0, 0, 0, 0, 0]
+    set bad_ver_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: bad_ver})
+    set bad_ver_short to []
+    set index to 0
+    while index < 20
+        set bad_ver_short to push(bad_ver_short, bad_ver[index])
+        set index to index + 1
+    end
+    expect net_arp_packet.checksum_valid({raw: bad_ver_frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: bad_ver_short}) to be no
+
+    // IHL below the 5-word minimum is structurally invalid.
+    set ihl4 to [68, 0, 0, 20, 0, 1, 0, 0, 64, 6, 175, 57, 192, 168, 1, 2, 10, 0, 0, 0, 0, 0, 0, 0]
+    set ihl4_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ihl4})
+    set ihl4_short to []
+    set index to 0
+    while index < 16
+        set ihl4_short to push(ihl4_short, ihl4[index])
+        set index to index + 1
+    end
+    expect net_arp_packet.checksum_valid({raw: ihl4_frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ihl4_short}) to be no
+
+    // A valid IHL=5 header still permits omitting only bytes beyond its
+    // declared total_length.
+    set valid4 to [69, 0, 0, 20, 0, 1, 0, 0, 64, 6, 175, 57, 192, 168, 1, 2, 10, 0, 0, 0, 0, 0, 0, 0]
+    set valid4_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: valid4})
+    set valid4_declared to []
+    set index to 0
+    while index < 20
+        set valid4_declared to push(valid4_declared, valid4[index])
+        set index to index + 1
+    end
+    expect net_arp_packet.checksum_valid({raw: valid4_frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: valid4_declared}) to be yes
+
+    // IPv6 version nibble must be 6; a 4-in-6 frame with 60 payload bytes
+    // cannot use the 40-byte header boundary to omit 20 zero bytes.
+    set bad6 to []
+    set index to 0
+    while index < 60
+        if index is 0 then
+            set bad6 to push(bad6, 69)
+        else
+            set bad6 to push(bad6, 0)
+        end
+        set index to index + 1
+    end
+    set bad6_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 34525, payload: bad6})
+    set bad6_short to []
+    set index to 0
+    while index < 40
+        set bad6_short to push(bad6_short, bad6[index])
+        set index to index + 1
+    end
+    expect net_arp_packet.checksum_valid({raw: bad6_frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 34525, payload: bad6_short}) to be no
+
+    // A well-formed IPv6 header still accepts a declared payload covering the
+    // full 40 + payload_length structure.
+    set good6 to []
+    set index to 0
+    while index < 48
+        if index is 0 then
+            set good6 to push(good6, 96)
+        else if index is 5 then
+            set good6 to push(good6, 8)
+        else
+            set good6 to push(good6, 0)
+        end
+        set index to index + 1
+    end
+    set good6_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 34525, payload: good6})
+    expect net_arp_packet.checksum_valid({raw: good6_frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 34525, payload: good6}) to be yes
 end

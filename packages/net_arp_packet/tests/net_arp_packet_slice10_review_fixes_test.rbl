@@ -27,7 +27,7 @@ end
 
 test "slice10 raw and structured ARP fields must agree"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -66,7 +66,7 @@ end
 
 test "slice10 conflicting aliases are rejected everywhere"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 2]
@@ -110,7 +110,7 @@ end
 
 test "slice10 positional build_arp validates opcode in every branch"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 1]
@@ -138,7 +138,7 @@ end
 
 test "slice10 gratuitous ARP requires complete validated ARP record"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [192, 168, 1, 50]
     expect net_arp_packet.is_gratuitous_arp({sender_ip: same, target_ip: same}) to be no
@@ -151,7 +151,7 @@ end
 
 test "slice10 checksum validators reject non-zero padding smuggling"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set garp_fields to {opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same}
@@ -210,7 +210,7 @@ end
 
 test "slice10 Ethernet record alias conflicts are rejected"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [192, 168, 1, 50]
     set other_ip to [192, 168, 1, 51]
@@ -284,7 +284,7 @@ test "slice10 framing and bare ARP sender MAC collision handling"
     expect caught_arp_frame to be yes
 
     set valid_ipv4 to [69, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]
-    set ethernet_ipv4_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2048, payload: valid_ipv4})
+    set ethernet_ipv4_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2048, payload: valid_ipv4})
     set caught_ipv4_frame to no
     try
         net_arp_packet.parse_arp(ethernet_ipv4_frame)
@@ -297,7 +297,7 @@ end
 
 test "slice10 builder enforces known EtherType minimum payloads"
     import net_arp_packet
-    set mac_a to [0, 1, 2, 3, 4, 5]
+    set mac_a to [0, 1, 2, 3, 8, 0]
     set mac_b to [6, 7, 8, 9, 10, 11]
     set cases to [
         [2048, []],
@@ -346,7 +346,7 @@ end
 
 test "slice10 leading-zero IPv4 text forms are rejected everywhere"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set candidates to ["010.0.0.1", "1.02.3.4", "1.2.3.004", "000.000.000.000"]
     for each candidate in candidates
@@ -370,7 +370,7 @@ end
 
 test "slice10 oversized record field counts are rejected by validators and builders"
     import net_arp_packet
-    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_s to [0, 1, 2, 3, 8, 0]
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set wide_record to {opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same, extra_0: 0, extra_1: 1, extra_2: 2, extra_3: 3, extra_4: 4, extra_5: 5, extra_6: 6, extra_7: 7, extra_8: 8, extra_9: 9, extra_10: 10, extra_11: 11, extra_12: 12, extra_13: 13, extra_14: 14, extra_15: 15, extra_16: 16, extra_17: 17, extra_18: 18, extra_19: 19, extra_20: 20, extra_21: 21, extra_22: 22, extra_23: 23, extra_24: 24, extra_25: 25, extra_26: 26, extra_27: 27, extra_28: 28, extra_29: 29, extra_30: 30, extra_31: 31, extra_32: 32, extra_33: 33, extra_34: 34, extra_35: 35, extra_36: 36, extra_37: 37, extra_38: 38, extra_39: 39, extra_40: 40, extra_41: 41, extra_42: 42, extra_43: 43, extra_44: 44, extra_45: 45, extra_46: 46, extra_47: 47, extra_48: 48, extra_49: 49, extra_50: 50, extra_51: 51, extra_52: 52, extra_53: 53, extra_54: 54, extra_55: 55, extra_56: 56, extra_57: 57, extra_58: 58, extra_59: 59, extra_60: 60, extra_61: 61, extra_62: 62, extra_63: 63, extra_64: 64, extra_65: 65, extra_66: 66, extra_67: 67, extra_68: 68, extra_69: 69, extra_70: 70, extra_71: 71, extra_72: 72, extra_73: 73, extra_74: 74, extra_75: 75, extra_76: 76, extra_77: 77, extra_78: 78, extra_79: 79, extra_80: 80, extra_81: 81, extra_82: 82, extra_83: 83, extra_84: 84, extra_85: 85, extra_86: 86, extra_87: 87, extra_88: 88, extra_89: 89, extra_90: 90, extra_91: 91, extra_92: 92, extra_93: 93, extra_94: 94, extra_95: 95, extra_96: 96, extra_97: 97, extra_98: 98, extra_99: 99, extra_100: 100, extra_101: 101, extra_102: 102, extra_103: 103, extra_104: 104, extra_105: 105, extra_106: 106, extra_107: 107, extra_108: 108, extra_109: 109, extra_110: 110, extra_111: 111, extra_112: 112, extra_113: 113, extra_114: 114, extra_115: 115, extra_116: 116, extra_117: 117, extra_118: 118, extra_119: 119, extra_120: 120, extra_121: 121, extra_122: 122, extra_123: 123, extra_124: 124, extra_125: 125, extra_126: 126, extra_127: 127, extra_128: 128, extra_129: 129}

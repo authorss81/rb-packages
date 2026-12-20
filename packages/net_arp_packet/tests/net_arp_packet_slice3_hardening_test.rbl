@@ -203,7 +203,7 @@ end
 
 test "slice3 build_arp accepts integral float scalar fields"
     import net_arp_packet
-    set wire to net_arp_packet.build_arp({hardware_type: 1.0, protocol_type: 2048.0, hardware_length: 6.0, protocol_length: 4.0, opcode: 2.0, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
+    set wire to net_arp_packet.build_arp({hardware_type: 1.0, protocol_type: 2048.0, hardware_length: 6.0, protocol_length: 4.0, opcode: 2.0, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
     expect length(wire) to be 28
     set arp to net_arp_packet.parse_arp(wire)
     expect arp.hardware_type to be 1
@@ -269,7 +269,7 @@ end
 test "slice3 parse_ethernet decodes short non-classic ARP frames without auto-unwrap"
     import net_arp_packet
     set inner to [0, 2, 8, 0, 1, 4, 0, 1, 7, 10, 0, 0, 2, 8, 10, 0, 0, 1]
-    set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 4, 5], 2054, inner)
+    set frame to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 8, 0], 2054, inner)
     expect length(frame) to be 32
     set parsed to net_arp_packet.parse_ethernet(frame).arp
     expect parsed.hardware_length to be 1
@@ -280,7 +280,7 @@ test "slice3 parse_ethernet decodes short non-classic ARP frames without auto-un
     expect parsed.required_length to be 18
     expect parsed.packet_length to be 18
 
-    set padded to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], ethertype: 2054, payload: inner, min_length: 60})
+    set padded to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 2054, payload: inner, min_length: 60})
     expect length(padded) to be 60
     set padded_frame to net_arp_packet.parse_ethernet(padded)
     set padded_parsed to padded_frame.arp
@@ -301,12 +301,12 @@ end
 
 test "slice3 Ethernet size classification uses the 60-byte FCS-less minimum"
     import net_arp_packet
-    set arp to {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [10, 0, 0, 1]}
+    set arp to {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [10, 0, 0, 1]}
     set lengths to [42, 43, 59, 60, 61, 64]
     set index to 0
     while index < length(lengths)
         set chosen to lengths[index]
-        set frame_wire to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], payload: arp, min_length: chosen})
+        set frame_wire to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 8, 0], payload: arp, min_length: chosen})
         expect length(frame_wire) to be chosen
         set frame to net_arp_packet.parse_ethernet(frame_wire)
         expect frame.frame_length to be chosen
@@ -320,20 +320,20 @@ end
 
 test "slice3 builder padding and minimum frame boundaries are no-ops when empty"
     import net_arp_packet
-    set base to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 34915, [1, 2, 3, 4])
+    set base to net_arp_packet.build_ethernet([0, 1, 2, 3, 8, 0], [6, 7, 8, 9, 10, 11], 34915, [1, 2, 3, 4])
     expect length(base) to be 18
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: []}) to be base
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: 0}) to be base
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], min_length: 0}) to be base
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], pad: no}) to be base
-    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], min_length: 5}) to be base
-    set padded_text to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: "abc"})
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: []}) to be base
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: 0}) to be base
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], min_length: 0}) to be base
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], pad: no}) to be base
+    expect net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], min_length: 5}) to be base
+    set padded_text to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], padding: "abc"})
     expect length(padded_text) to be 21
     expect padded_text[18] to be 97
     expect padded_text[19] to be 98
     expect padded_text[20] to be 99
-    set already_long to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], pad: yes, min_length: 60})
-    set no_truncate to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: already_long, pad: yes})
+    set already_long to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: [1, 2, 3, 4], pad: yes, min_length: 60})
+    set no_truncate to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: already_long, pad: yes})
     expect length(no_truncate) to be 74
 end
 
@@ -362,14 +362,15 @@ end
 test "slice3 checksum_valid validates IPv4 headers with option words"
     import net_arp_packet
     set options_header to [70, 0, 0, 24, 0, 1, 0, 0, 64, 6, 99, 219, 10, 0, 0, 1, 10, 0, 0, 2, 1, 1, 1, 1]
-    set frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, options_header)
+    set frame to net_arp_packet.build_ethernet([0, 1, 2, 3, 8, 0], [6, 7, 8, 9, 10, 11], 2048, options_header)
     expect net_arp_packet.checksum_valid(frame) to be yes
-    expect net_arp_packet.checksum_valid(options_header) to be yes
+    expect net_arp_packet.checksum_valid(options_header) to be no
+    expect net_arp_packet.checksum_valid(options_header, nothing, "bare_ipv4") to be yes
 
-    set corrupt to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, [70, 0, 0, 24, 0, 1, 0, 0, 64, 6, 99, 219, 10, 0, 0, 1, 10, 0, 0, 2, 1, 1, 1, 2])
+    set corrupt to net_arp_packet.build_ethernet([0, 1, 2, 3, 8, 0], [6, 7, 8, 9, 10, 11], 2048, [70, 0, 0, 24, 0, 1, 0, 0, 64, 6, 99, 219, 10, 0, 0, 1, 10, 0, 0, 2, 1, 1, 1, 2])
     expect net_arp_packet.checksum_valid(corrupt) to be no
 
-    set truncated to net_arp_packet.build_ethernet([0, 1, 2, 3, 4, 5], [6, 7, 8, 9, 10, 11], 2048, [70, 0, 0, 24, 0, 1, 0, 0, 64, 6, 99, 219, 10, 0, 0, 1, 10, 0, 0, 2])
+    set truncated to net_arp_packet.build_ethernet([0, 1, 2, 3, 8, 0], [6, 7, 8, 9, 10, 11], 2048, [70, 0, 0, 24, 0, 1, 0, 0, 64, 6, 99, 219, 10, 0, 0, 1, 10, 0, 0, 2])
     expect net_arp_packet.checksum_valid(truncated) to be no
 end
 
@@ -383,9 +384,9 @@ test "slice3 gratuitous ARP handles probes, zero, broadcast, and text forms"
     expect net_arp_packet.is_gratuitous_arp("192.168.1.50", "192.168.1.51") to be no
     expect net_arp_packet.is_gratuitous_arp([0, 0, 0, 0], [192, 168, 1, 1]) to be no
 
-    set probe to {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [0, 0, 0, 0], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [192, 168, 1, 1]}
+    set probe to {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [0, 0, 0, 0], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [192, 168, 1, 1]}
     expect net_arp_packet.is_gratuitous_arp(probe) to be no
-    set announcement to {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [192, 168, 1, 50], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [192, 168, 1, 50]}
+    set announcement to {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [192, 168, 1, 50], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [192, 168, 1, 50]}
     expect net_arp_packet.is_gratuitous_arp(announcement) to be yes
     expect net_arp_packet.is_gratuitous_arp({sender_ip: [10, 0, 0, 1]}) to be no
     expect net_arp_packet.is_gratuitous_arp("\u00A0192.168.1.1", "192.168.1.1") to be no
@@ -426,7 +427,7 @@ end
 test "slice3 deterministic malformed mutations never break parse invariants"
     import net_arp_packet
     set seed to 22695477
-    set base to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 4, 5], payload: {opcode: 1, sender_mac: [0, 1, 2, 3, 4, 5], sender_ip: [10, 0, 0, 2], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [10, 0, 0, 1]}, min_length: 60})
+    set base to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 8, 0], payload: {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [10, 0, 0, 1]}, min_length: 60})
     set iteration to 0
     while iteration < 300
         set seed to (seed * 1103515245 + 12345) % 2147483648
@@ -549,7 +550,9 @@ test "slice3 deterministic text and list builders stay byte-identical"
         for each form in text_forms
             set text_wire to net_arp_packet.build_arp({opcode: opcode, sender_mac: form, sender_ip: ip_text, target_mac: target_text, target_ip: target_ip_text})
             expect text_wire to be list_wire
-            set parsed to net_arp_packet.parse_arp(text_wire)
+            // Random sender MAC tails may look like unassigned EtherTypes;
+            // these are genuine bare ARP packets, so request bare framing.
+            set parsed to net_arp_packet.parse_arp(text_wire, "bare")
             expect parsed.opcode to be opcode
             expect parsed.sender_mac to be octets
             expect parsed.sender_ip to be ip
