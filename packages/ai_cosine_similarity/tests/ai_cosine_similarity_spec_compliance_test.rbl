@@ -119,7 +119,7 @@ test "pre-scored records are ranked without touching their metadata"
     append("records", {id: "low", score: -1.7e308, meta: [1, 2]})
     append("records", {id: "high", score: 1.7e308, meta: {tag: "hi"}})
     append("records", {id: "mid", score: 0, meta: {tag: "mid"}})
-    set ranked to C.rank_by_score(records, nothing, {limit: 2})
+    set ranked to C.rank_scores(records,  {limit: 2})
     expect length(ranked) to be 2
     expect ranked[0].value.id to be "high"
     expect ranked[0].value.meta.tag to be "hi"

@@ -13,20 +13,20 @@ test "vector mode rejects score-only candidates and raw mode rejects un-scored r
     expect score_only to be yes
     set vector_payload to no
     try
-        C.rank_by_score([{id: "vector", vector: [1, 0]}])
+        C.rank_scores([{id: "vector", vector: [1, 0]}])
     catch problem
         set vector_payload to yes
     end
     expect vector_payload to be yes
     set missing_score to no
     try
-        C.rank_by_score([{id: "bare"}], nothing)
+        C.rank_scores([{id: "bare"}])
     catch problem
         set missing_score to yes
     end
     expect missing_score to be yes
     expect length(C.rank_by_score([1, 0], [{id: "ok", vector: [1, 0]}])) to be 1
-    expect C.rank_by_score([{id: "ok", score: 0.5}])[0].value.id to be "ok"
+    expect C.rank_scores([{id: "ok", score: 0.5}])[0].value.id to be "ok"
 end
 
 test "nested record and list limit aliases are rejected at any position"
@@ -99,7 +99,7 @@ test "repeated malformed mode calls stay isolated from later valid work"
         expect caught to be yes
         set raw_caught to no
         try
-            C.rank_by_score([{id: "bad", vector: [1, 0]}])
+            C.rank_scores([{id: "bad", vector: [1, 0]}])
         catch problem
             set raw_caught to yes
         end

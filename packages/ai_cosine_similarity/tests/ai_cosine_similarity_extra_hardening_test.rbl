@@ -20,7 +20,7 @@ test "rank alias supports vector ranking and raw score ranking with limits"
     expect length(ranked) to be 2
     expect ranked[0].index to be 1
     expect ranked[0].score to be 1
-    set scores to C.rank([0.1, 0.9, 0.2], nothing, 1)
+    set scores to C.rank_scores([0.1, 0.9, 0.2],  1)
     expect length(scores) to be 1
     expect scores[0].index to be 1
 end
@@ -87,7 +87,7 @@ test "options record with unknown fields is accepted when no limit alias is pres
     set ranked to C.rank_by_score([1, 0], [[0, 1], [1, 0]], {foo: 99, bar: "x"})
     expect length(ranked) to be 2
     expect ranked[0].index to be 1
-    set scores to C.rank_by_score([0.2, 0.8], nothing, {mode: "fast"})
+    set scores to C.rank_scores([0.2, 0.8], {mode: "score"})
     expect scores[0].index to be 1
 end
 
@@ -109,7 +109,7 @@ test "rank_by_score rejects non-list candidates and invalid options types"
     expect bad_options to be yes
     set bad_raw_options to no
     try
-        C.rank_by_score([0.1, 0.2], nothing, "top")
+        C.rank_scores([0.1, 0.2],  "top")
     catch problem
         set bad_raw_options to yes
     end

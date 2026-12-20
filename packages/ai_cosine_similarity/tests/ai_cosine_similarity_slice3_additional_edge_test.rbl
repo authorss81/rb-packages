@@ -49,23 +49,23 @@ end
 
 test "raw score mode accepts integer float limits and rejects negative fractions"
     import ai_cosine_similarity to C
-    set limited to C.rank_by_score([0.25, 0.75, 0.5, 1], nothing, {limit: 2.0})
+    set limited to C.rank_scores([0.25, 0.75, 0.5, 1],  {limit: 2.0})
     expect length(limited) to be 2
     expect limited[0].score to be 1
     expect limited[1].score to be 0.75
     set rejected to no
     try
-        C.rank_by_score([0.25, 0.75], nothing, -0.5)
+        C.rank_scores([0.25, 0.75],  -0.5)
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
-    set zero_ok to C.rank_by_score([0.25, 0.75], nothing, {limit: 0})
+    set zero_ok to C.rank_scores([0.25, 0.75],  {limit: 0})
     expect length(zero_ok) to be 0
-    set fallback to C.rank_by_score([0.1, 0.9, 0.5], nothing, {top_k: nothing, k: 1})
+    set fallback to C.rank_scores([0.1, 0.9, 0.5],  {top_k: nothing, k: 1})
     expect length(fallback) to be 1
     expect fallback[0].score to be 0.9
-    set untruncated to C.rank_by_score([0.1, 0.9, 0.5], nothing, {other: 1})
+    set untruncated to C.rank_scores([0.1, 0.9, 0.5],  {other: 1})
     expect length(untruncated) to be 3
 end
 
@@ -89,7 +89,7 @@ test "subnormal vectors normalize to unit length and raw ranking truncates at ma
     expect math.abs(C.vector_norm(tiny) - 1) < 0.000000001 to be yes
     expect tiny[1] > tiny[0] to be yes
     set max_value to 1.7e308
-    set ranked to C.rank_by_score([max_value, -max_value, 0], nothing, {top_k: 2})
+    set ranked to C.rank_scores([max_value, -max_value, 0],  {top_k: 2})
     expect length(ranked) to be 2
     expect ranked[0].score to be max_value
     expect ranked[1].score to be 0

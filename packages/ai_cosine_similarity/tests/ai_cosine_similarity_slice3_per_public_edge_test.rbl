@@ -218,7 +218,7 @@ test "rank alias rejects a query over the component cap"
         set caught to yes
     end
     expect caught to be yes
-    set scores to C.rank([-0, 0.5, -0.5], nothing, {top_k: 2})
+    set scores to C.rank_scores([-0, 0.5, -0.5],  {top_k: 2})
     expect length(scores) to be 2
     expect scores[0].index to be 1
     expect scores[0].score to be 0.5

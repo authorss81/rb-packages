@@ -186,14 +186,14 @@ test "invalid score records and candidate aliases are rejected"
     import ai_cosine_similarity to C
     set text_score to no
     try
-        C.rank_by_score([{id: "a", score: "high"}])
+        C.rank_scores([{id: "a", score: "high"}])
     catch problem
         set text_score to yes
     end
     expect text_score to be yes
     set nothing_score to no
     try
-        C.rank_by_score([{id: "a", score: nothing}])
+        C.rank_scores([{id: "a", score: nothing}])
     catch problem
         set nothing_score to yes
     end
@@ -246,26 +246,26 @@ test "limits are validated even for an empty corpus and raw scores"
     expect empty_fractional to be yes
     set score_negative to no
     try
-        C.rank_by_score([0.1, 0.2], nothing, {top_k: -2})
+        C.rank_scores([0.1, 0.2],  {top_k: -2})
     catch problem
         set score_negative to yes
     end
     expect score_negative to be yes
-    expect length(C.rank_by_score([0.1, 0.9], nothing, {limit: 1})) to be 1
-    expect C.rank_by_score([0.1, 0.9], nothing, {top_k: 1})[0].index to be 1
+    expect length(C.rank_scores([0.1, 0.9],  {limit: 1})) to be 1
+    expect C.rank_scores([0.1, 0.9],  {top_k: 1})[0].index to be 1
 end
 
 test "raw score ranking handles negatives and stable ties"
     import ai_cosine_similarity to C
-    set negatives to C.rank_by_score([-0.2, -0.9, -0.5])
+    set negatives to C.rank_scores([-0.2, -0.9, -0.5])
     expect negatives[0].index to be 0
     expect negatives[1].index to be 2
     expect negatives[2].index to be 1
-    set ties to C.rank_by_score([0.5, 0.5, 0.5])
+    set ties to C.rank_scores([0.5, 0.5, 0.5])
     expect ties[0].index to be 0
     expect ties[1].index to be 1
     expect ties[2].index to be 2
-    expect C.rank_by_score([], nothing) to be []
+    expect C.rank_scores([]) to be []
 end
 
 test "failed calls do not modify their arguments"

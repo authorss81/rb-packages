@@ -80,7 +80,7 @@ test "rank_by_score raw mode rejects non-list and malformed score records"
     for each shape in bad_shapes
         set caught to no
         try
-            C.rank_by_score(shape, nothing)
+            C.rank_scores(shape)
         catch problem
             set caught to yes
         end
@@ -88,14 +88,14 @@ test "rank_by_score raw mode rejects non-list and malformed score records"
     end
     set bad_score_record to no
     try
-        C.rank_by_score([{score: yes}], nothing)
+        C.rank_scores([{score: yes}])
     catch problem
         set bad_score_record to yes
     end
     expect bad_score_record to be yes
     set nested_score to no
     try
-        C.rank_by_score([{score: [1]}], nothing)
+        C.rank_scores([{score: [1]}])
     catch problem
         set nested_score to yes
     end
@@ -156,7 +156,7 @@ test "raw score ranking preserves original record values and supports ties stabl
     append("candidates", {id: "a", score: 0.5})
     append("candidates", {id: "b", score: 0.5})
     append("candidates", {id: "c", score: 0.5})
-    set ranked to C.rank_by_score(candidates, nothing, 2)
+    set ranked to C.rank_scores(candidates,  2)
     expect length(ranked) to be 2
     expect ranked[0].score to be 0.5
     expect ranked[1].score to be 0.5

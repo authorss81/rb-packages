@@ -20,7 +20,7 @@ test "empty vector queries are rejected before an empty corpus returns"
     end
     expect empty_nonempty to be yes
     expect C.rank_by_score([1, 0], []) to be []
-    expect C.rank_by_score([], nothing) to be []
+    expect C.rank_scores([]) to be []
 end
 
 test "a zero limit still validates queries candidates and raw scores"
@@ -41,13 +41,13 @@ test "a zero limit still validates queries candidates and raw scores"
     expect bad_candidate to be yes
     set bad_score to no
     try
-        C.rank_by_score(["high"], nothing, 0)
+        C.rank_scores(["high"],  0)
     catch problem
         set bad_score to yes
     end
     expect bad_score to be yes
     expect C.rank_by_score([1, 0], [[1, 0]], 0) to be []
-    expect C.rank_by_score([0.1, 0.9], nothing, 0) to be []
+    expect C.rank_scores([0.1, 0.9],  0) to be []
 end
 
 test "raw score records with vector payloads still rank by their score"
@@ -55,7 +55,7 @@ test "raw score records with vector payloads still rank by their score"
     set corpus to []
     append("corpus", {id: "low", score: 0.2, vector: [1, 0]})
     append("corpus", {id: "high", score: 0.9, vector: [0, 1]})
-    set ranked to C.rank_by_score(corpus)
+    set ranked to C.rank_scores(corpus)
     expect length(ranked) to be 2
     expect ranked[0].index to be 1
     expect ranked[0].value.id to be "high"
@@ -63,7 +63,7 @@ test "raw score records with vector payloads still rank by their score"
     expect ranked[0].value.vector to be [0, 1]
     expect ranked[1].value.id to be "low"
     expect ranked[1].value.vector to be [1, 0]
-    set top to C.rank_by_score(corpus, nothing, {top_k: 1})
+    set top to C.rank_scores(corpus,  {top_k: 1})
     expect length(top) to be 1
     expect top[0].value.id to be "high"
 end

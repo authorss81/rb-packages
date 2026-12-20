@@ -78,7 +78,7 @@ test "rank alias works for vector and raw-score modes"
     expect length(by_vector) to be 1
     expect by_vector[0].value.id to be "b"
     expect by_vector[0].score to be 1
-    set by_score to C.rank([0.1, 0.9, 0.2], nothing, 2)
+    set by_score to C.rank_scores([0.1, 0.9, 0.2],  2)
     expect length(by_score) to be 2
     expect by_score[0].index to be 1
     expect by_score[0].score to be 0.9
@@ -89,28 +89,28 @@ test "raw score ranking rejects malformed candidates and non-finite-like shapes"
     import ai_cosine_similarity to C
     set bad_number to no
     try
-        C.rank_by_score([1, yes, 2])
+        C.rank_scores([1, yes, 2])
     catch problem
         set bad_number to yes
     end
     expect bad_number to be yes
     set bad_record to no
     try
-        C.rank_by_score([{score: "high"}])
+        C.rank_scores([{score: "high"}])
     catch problem
         set bad_record to yes
     end
     expect bad_record to be yes
     set missing_score to no
     try
-        C.rank_by_score([{id: "x", value: 1}])
+        C.rank_scores([{id: "x", value: 1}])
     catch problem
         set missing_score to yes
     end
     expect missing_score to be yes
     set bad_container to no
     try
-        C.rank_by_score("not-a-list")
+        C.rank_scores("not-a-list")
     catch problem
         set bad_container to yes
     end

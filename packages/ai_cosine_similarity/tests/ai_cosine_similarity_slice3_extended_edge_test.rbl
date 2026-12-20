@@ -17,14 +17,14 @@ test "boolean scores in raw score mode are rejected"
     import ai_cosine_similarity to C
     set raw to no
     try
-        C.rank_by_score([yes, no], nothing)
+        C.rank_scores([yes, no])
     catch problem
         set raw to yes
     end
     expect raw to be yes
     set record to no
     try
-        C.rank_by_score([{score: yes}], nothing)
+        C.rank_scores([{score: yes}])
     catch problem
         set record to yes
     end

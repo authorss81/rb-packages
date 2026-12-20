@@ -11,7 +11,7 @@ end
 
 test "rank alias supports raw score mode and vector mode"
     import ai_cosine_similarity to C
-    set scores to C.rank([0.1, 0.9, 0.5], nothing, 2)
+    set scores to C.rank_scores([0.1, 0.9, 0.5],  2)
     expect length(scores) to be 2
     expect scores[0].index to be 1
     expect scores[0].score to be 0.9
@@ -65,21 +65,21 @@ test "raw score mode rejects malformed candidates consistently"
     import ai_cosine_similarity to C
     set bad_number to no
     try
-        C.rank_by_score([1, "2"], nothing)
+        C.rank_scores([1, "2"])
     catch problem
         set bad_number to yes
     end
     expect bad_number to be yes
     set bad_record to no
     try
-        C.rank_by_score([{score: "x"}], nothing)
+        C.rank_scores([{score: "x"}])
     catch problem
         set bad_record to yes
     end
     expect bad_record to be yes
     set missing_score to no
     try
-        C.rank_by_score([{id: "a"}], nothing)
+        C.rank_scores([{id: "a"}])
     catch problem
         set missing_score to yes
     end
@@ -107,8 +107,15 @@ test "vector mode validates query before limit parsing side effects matter"
         set zero_query_message to failure.message
     end
     expect zero_query_limit to be yes
-    expect contains(zero_query_message, "cosine similarity is undefined for a zero vector") to be yes
-    expect contains(zero_query_message, "limit") to be no
+    // Limits are validated before the expensive query preparation.
+    expect contains(zero_query_message, "limit must not be negative") to be yes
+    set zero_query_valid_limit to no
+    try
+        C.rank_by_score([0, 0], [[1, 0]], {limit: 1})
+    catch error of Runtime failure
+        set zero_query_valid_limit to yes
+    end
+    expect zero_query_valid_limit to be yes
     set bad_limit to no
     set bad_limit_message to ""
     try

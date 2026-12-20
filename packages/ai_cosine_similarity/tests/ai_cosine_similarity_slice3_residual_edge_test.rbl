@@ -51,7 +51,7 @@ test "rank alias rejects malformed options and candidates like canonical name"
     expect bad_candidate to be yes
     set bad_score to no
     try
-        C.rank([{id: "x"}], nothing)
+        C.rank_scores([{id: "x"}])
     catch problem
         set bad_score to yes
     end
@@ -60,7 +60,7 @@ end
 
 test "raw score ranking accepts numeric candidates and preserves values"
     import ai_cosine_similarity to C
-    set ranked to C.rank_by_score([3, -1, 2], nothing)
+    set ranked to C.rank_scores([3, -1, 2])
     expect length(ranked) to be 3
     expect ranked[0].index to be 0
     expect ranked[0].score to be 3
@@ -78,7 +78,7 @@ test "raw score ranking handles mixed numeric and record candidates"
     append("candidates", {id: "b", score: 0.9})
     append("candidates", 0.5)
     append("candidates", {id: "d", score: -1})
-    set ranked to C.rank_by_score(candidates, nothing, 3)
+    set ranked to C.rank_scores(candidates,  3)
     expect length(ranked) to be 3
     expect ranked[0].index to be 1
     expect ranked[0].value.id to be "b"
@@ -135,7 +135,7 @@ end
 
 test "options with unknown keys only are ignored in both modes"
     import ai_cosine_similarity to C
-    set scores to C.rank_by_score([0.2, 0.9], nothing, {foo: 1, bar: "x"})
+    set scores to C.rank_scores([0.2, 0.9],  {foo: 1, bar: "x"})
     expect length(scores) to be 2
     expect scores[0].score to be 0.9
     set vectors to C.rank_by_score([1, 0], [[0, 1], [1, 0]], {foo: 1, bar: "x"})
@@ -145,7 +145,7 @@ end
 
 test "limit larger than candidate count returns all results"
     import ai_cosine_similarity to C
-    set scores to C.rank_by_score([0.2, 0.9], nothing, 99)
+    set scores to C.rank_scores([0.2, 0.9],  99)
     expect length(scores) to be 2
     set vectors to C.rank_by_score([1, 0], [[0, 1], [1, 0]], {top_k: 99})
     expect length(vectors) to be 2

@@ -6,12 +6,12 @@ test "raw score limit rejects negative fractions and accepts integer-valued floa
     import ai_cosine_similarity to C
     set fractional to no
     try
-        C.rank_by_score([0.4, 0.9, 0.1], nothing, {k: -0.5})
+        C.rank_scores([0.4, 0.9, 0.1],  {k: -0.5})
     catch problem
         set fractional to yes
     end
     expect fractional to be yes
-    set ranked to C.rank_by_score([0.4, 0.9, 0.1], nothing, {k: 2.0})
+    set ranked to C.rank_scores([0.4, 0.9, 0.1],  {k: 2.0})
     expect length(ranked) to be 2
     expect ranked[0].score to be 0.9
     expect ranked[1].score to be 0.4

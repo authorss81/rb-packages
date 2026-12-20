@@ -129,27 +129,27 @@ test "raw score ranking validates limits before empty results"
     import ai_cosine_similarity to C
     set negative to no
     try
-        C.rank_by_score([], nothing, {limit: -1})
+        C.rank_scores([],  {limit: -1})
     catch problem
         set negative to yes
     end
     expect negative to be yes
     set fractional to no
     try
-        C.rank_by_score([], nothing, {top_k: 1.5})
+        C.rank_scores([],  {top_k: 1.5})
     catch problem
         set fractional to yes
     end
     expect fractional to be yes
     set bad_type to no
     try
-        C.rank_by_score([], nothing, "one")
+        C.rank_scores([],  "one")
     catch problem
         set bad_type to yes
     end
     expect bad_type to be yes
-    expect C.rank_by_score([], nothing, {limit: 0}) to be []
-    expect length(C.rank_by_score([0.2, 0.8], nothing, {limit: 1})) to be 1
+    expect C.rank_scores([],  {limit: 0}) to be []
+    expect length(C.rank_scores([0.2, 0.8],  {limit: 1})) to be 1
 end
 
 test "recognized limit aliases keep documented precedence"
@@ -191,7 +191,7 @@ test "unknown option fields never mask a recognized invalid alias"
         set text_alias to yes
     end
     expect text_alias to be yes
-    expect length(C.rank_by_score([1, 0], corpus, {unknown: 1, mode: "fast"})) to be 1
+    expect length(C.rank_by_score([1, 0], corpus, {unknown: 1, mode: "vector"})) to be 1
 end
 
 test "candidate records with empty or nested vector aliases are rejected"

@@ -24,9 +24,16 @@ A vector is a non-empty list of finite numbers. Every public function validates
 the input and raises a catchable Redblue runtime error for malformed vectors.
 Vectors are capped at 131,072 components and functions never modify their
 arguments. Ranking also accepts at most 131,072 candidates and rejects calls
-whose query plus candidate vectors exceed 1,048,576 total components, so a
-single call has a predictable work bound. `rank_by_score` validates and scales
-the query once before scoring candidates.
+whose weighted work exceeds 1,048,576 units, so a single call has a predictable
+work bound. Component work is charged pre-emptively and explicitly for every
+pass: query components twice (scale and norm), each candidate component three
+times for preparation (scale, norm, and dot, even for candidates later
+discarded by a limit), and each returned result's components once more for the
+normalized output vector. Record field-key scans are materialized once and
+charged to the same budget, as is sort work (two comparator keys per
+comparison). Options key scans are cached once per call. `rank_by_score`
+validates limits and candidate counts before preparing the query, and scales the
+query once before scoring candidates.
 
 Norm and cosine calculations scale by the largest component magnitude first, so
 very large and very small finite inputs do not overflow or underflow
@@ -119,20 +126,39 @@ set top to C.rank_by_score([1, 0], [[0, 1], [1, 0]], {limit: 1})
 expect length(top) to be 1
 ```
 
-When called with `nothing` as the second argument, `rank_by_score` treats the
-first argument as a list of raw scores, ranks those scores instead, and returns
-records `{index, score, value}` in descending score order. Records that already
-contain a numeric `score` field are accepted as well. A non-`nothing` second
-argument always selects vector mode, even when every candidate is a bare number;
-in that case candidates must be vectors or records with a vector alias. In both
-modes the query/score list is validated before the result is computed, so an
-empty raw score list returns `[]` while an empty vector query raises an error.
+Passing `nothing` as the `candidates` argument is rejected in vector mode; a
+malformed or missing candidate list never silently reinterprets the query as a
+list of scores. Raw score ranking is available either through the dedicated
+`rank_scores(scores, options)` entry point or by passing the explicit
+`{mode: "score"}` option:
 
 ```redblue
-set ranked to C.rank_by_score([0.2, 0.9, 0.5])
+set ranked to C.rank_scores([0.2, 0.9, 0.5])
 expect ranked[0].index to be 1
 expect ranked[0].score to be 0.9
+
+set explicit to C.rank_by_score([0.2, 0.9, 0.5], nothing, {mode: "score"})
+expect explicit[0].score to be 0.9
 ```
+
+`rank_scores` accepts numbers or records with a finite numeric `score` field and
+returns records `{index, score, value}` in descending score order. The optional
+`options` argument has the same limit forms as `rank_by_score`. `{mode:
+"vector"}` only selects vector mode explicitly; `{mode: "score"}` with a
+non-`nothing` candidate list is rejected, and unknown mode values raise a
+prefixed error. In both modes the query/score list is validated before the
+result is computed, so an empty raw score list returns `[]` while an empty
+vector query raises an error.
+
+Ranking work is bounded across vector components, record field-key scans,
+options key scans, and sorting cost. Candidate record and options keys are
+materialized and cached once per record and charged before field scanning to the
+same `ACS_MAX_RANK_WORK` budget as vector components and sort work, so
+adversarial records with many fields cannot bypass the limit. Ranking ties use
+an explicit composite merge-sort comparator that orders by descending numeric
+score and then ascending numeric original index, so equal scores keep input
+order deterministically without depending on sort stability or stringified
+fields.
 
 ### Aliases
 
@@ -152,10 +178,17 @@ error:
 - a dot product or norm outside the finite number range
 - a candidate that is neither a vector nor a record with a non-`nothing` vector field
 - a candidate alias present with an invalid (non-list or non-numeric) value
-- more than 131,072 candidates, or ranking work above 1,048,576 components
+- more than 131,072 candidates, or ranking work (components, record key scans, and sort work) above 1,048,576 units
 - a candidate vector whose length differs from the query
 - a negative or fractional limit, a non-number/non-finite limit, or an invalid options value
 - a scored candidate without a numeric score
+- `nothing` as `candidates` in `rank_by_score` without an explicit `{mode: "score"}` option
+
+Every validation failure goes through a package failure helper that raises
+through Redblue's assertion path and uses an unconditional runtime index error
+as a defensive guard, so error paths remain fail-closed even if a host compiles
+assertions out. Validation helper results are consumed rather than discarded,
+and error helpers never return a guard value as a successful result.
 
 Invalid limit values use distinct messages: non-number/non-finite shapes report
 `limit must be a non-negative finite whole number`, negative numbers report
@@ -186,6 +219,8 @@ rb test tests/ai_cosine_similarity_realworld_edge_test.rbl
 rb test tests/ai_cosine_similarity_slice2_hardening_test.rbl
 rb test tests/ai_cosine_similarity_stress_test.rbl
 rb test tests/ai_cosine_similarity_slice4_hardening_test.rbl
+rb test tests/ai_cosine_similarity_review_hardening_test.rbl
+rb test tests/ai_cosine_similarity_slice5_review_fixes_test.rbl
 ```
 
 ## Attribution
