@@ -438,6 +438,12 @@ module crypto_ed25519
         if not _ce_is_whole_in_range(index, 0, 1048576) then
             _ce_fail("replace index must be a whole number")
         end
+        // Bound direct calls so an internal helper cannot copy an unbounded
+        // list. The limit matches message processing capacity because
+        // _ce_list_replace is also used on multi-byte message lists.
+        if length(items) > _ce_max_concat_items then
+            _ce_fail("list value must be at most " + to_text(_ce_max_concat_items) + " items")
+        end
         set ce_lr_out to []
         set ce_lr_i to 0
         while ce_lr_i < length(items)
@@ -1680,7 +1686,10 @@ module crypto_ed25519
         if ce_pd_x[0] % 2 is not ce_pd_sign then
             give back {ok: no, point: nothing}
         end
-        give back {ok: yes, point: [ce_pd_x, ce_pd_y, _ce_one, _ce_f_mul_raw(ce_pd_x, ce_pd_y)]}
+        // Z must be an independent copy: returning the module constant _ce_one
+        // would let a caller mutate point[2] in place and corrupt every later
+        // keygen/sign/verify operation process-wide.
+        give back {ok: yes, point: [_ce_list_copy(ce_pd_x), _ce_list_copy(ce_pd_y), _ce_list_copy(_ce_one), _ce_f_mul_raw(ce_pd_x, ce_pd_y)]}
     end
 
     to _ce_bytes_to_limbs_raw(data)

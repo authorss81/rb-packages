@@ -1243,3 +1243,27 @@ test "review oversized record fields reject before derivation"
     end
     expect caught_expanded to be yes
 end
+
+test "review list_replace rejects oversized inputs directly"
+    import crypto_ed25519 to E
+    set oversized to [0]
+    while length(oversized) < 1048576
+        set oversized to chain(oversized, oversized)
+    end
+    append("oversized", 0)
+    expect length(oversized) to be 1048577
+    set caught to no
+    try
+        E._ce_list_replace(oversized, 0, 1)
+    catch replace_err
+        set caught to yes
+    end
+    expect caught to be yes
+
+    // Valid message-sized and small inputs still work and return a copied list.
+    set boundary to [0, 0, 0]
+    set updated to E._ce_list_replace(boundary, 2, 7)
+    expect length(updated) to be 3
+    expect updated[2] to be 7
+    expect boundary[2] to be 0
+end

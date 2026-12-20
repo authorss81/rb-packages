@@ -146,3 +146,36 @@ test "hardening fixed-iteration validators reject late invalid bytes and hex cha
     expect E._ce_byte_list_valid([0, 256], 2) to be no
     expect E._ce_byte_list_valid([-1, 255], 2) to be no
 end
+
+test "hardening decoded point coordinates never alias module constants"
+    import crypto_ed25519 to E
+    set encoded to hex.decode("5866666666666666666666666666666666666666666666666666666666666666")
+    set decoded to E._ce_point_decode(encoded)
+    expect decoded.ok to be yes
+    set point to decoded.point
+    expect length(point) to be 4
+    set z_alias to point[2]
+    append("z_alias", 9)
+    expect length(z_alias) to be 12
+    expect length(point[2]) to be 11
+    expect point[2] to be [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    set x_alias to point[0]
+    append("x_alias", 9)
+    expect length(point[0]) to be 11
+    set y_alias to point[1]
+    append("y_alias", 9)
+    expect length(point[1]) to be 11
+    set t_alias to point[3]
+    append("t_alias", 9)
+    expect length(point[3]) to be 11
+
+    // Fresh decodes and public operations must be unaffected.
+    set fresh to E._ce_point_decode(encoded)
+    expect fresh.ok to be yes
+    expect fresh.point[2] to be [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect hex.encode(E._ce_point_encode(fresh.point)) to be "5866666666666666666666666666666666666666666666666666666666666666"
+    set seed to hex.decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+    expect hex.encode(E.ed25519_public_key(seed)) to be "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    expect hex.encode(E.ed25519_sign(seed, "")) to be "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+end
