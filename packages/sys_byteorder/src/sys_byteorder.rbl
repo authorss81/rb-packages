@@ -60,7 +60,12 @@
 // executable. Missing, oversized, ambiguous, or conflicting kernel evidence
 // fails closed with a "sys_byteorder:" error rather than guessing.
 // native_is_little_endian and endian_name take no caller-supplied override;
-// callers cannot force an untrusted order token. native_order_from_evidence is
+// callers cannot force an untrusted order token. native_* is formally scoped
+// as emulation-unsafe: user-mode emulation can present host kernel evidence to
+// a guest of a different byte order, so only trustworthy non-emulated hosts
+// should rely on it; emulator markers fail closed, and callers needing an
+// emulation-safe answer must use the explicit _le/_be APIs.
+// native_order_from_evidence is
 // a pure diagnostic that applies the same anchored parser to supplied trusted
 // kernel evidence (never untrusted user data; its bounded anchored grammar
 // accepts numeric triplet groups, so it is not an untrusted-input boundary),
@@ -89,9 +94,14 @@ module sys_byteorder
     set _sbo_max_finite to 1.0e308
     set _sbo_neg_max_finite to -1.0e308
     set _sbo_max_pad_offset to 65536
+    // Hard cap on target slices before any text-to-byte materialization or
+    // byte-list copy. Bounds the work/allocation of attacker-sized targets.
+    set _sbo_max_target_chars to 65536
     // Text inputs longer than this get an O(1) 4-bytes-per-char upper-bound
     // rejection before chunk conversion; short text keeps exact reporting.
     set _sbo_text_precheck_chars to 4096
+    // Hard cap for one bounded UTF-8 conversion window.
+    set _sbo_max_text_chunk_chars to 256
     // Decimal work is bounded before any floor/subtraction: supported operands
     // never exceed 20 integer digits + sign + 18 fractional digits. Longer
     // canonical forms are rejected before arithmetic as a DoS guard. The
@@ -160,15 +170,10 @@ module sys_byteorder
         if not is_number(value) then
             give back no
         end
-        // Reject non-finite numbers defensively: compare against the finite
-        // range, check self-identity for NaN, and inspect the runtime's text
-        // form for any NaN/Infinity spelling. Wrapping in try/catch keeps
-        // exotic runtime values from escaping as non-package errors.
+        // Reject non-finite numbers defensively without locale/format-sensitive
+        // text sniffing: self-identity catches NaN, value-value catches any
+        // non-finite residue, and the finite range catches +/-infinity.
         try
-            set sbo_if_text to lowercase(to_text(value))
-            if text.contains(sbo_if_text, "nan") or text.contains(sbo_if_text, "inf") then
-                give back no
-            end
             if value is not value then
                 give back no
             end
@@ -322,6 +327,47 @@ module sys_byteorder
         give back sbo_tb_bytes
     end
 
+    to _sbo_text_chunk_bytes(data, pos, max_chars, label)
+        // Convert a bounded text window defensively. If the host text slice is
+        // UTF-16 code-unit based, a fixed chunk boundary can split an astral
+        // character into an unpaired surrogate; shrink the window by one unit
+        // until the chunk is valid UTF-8. Bounded memory is preserved and the
+        // next window starts exactly at the first unconverted unit. Defensive
+        // internal clamp: reject malformed bounds and never slice more than
+        // the fixed chunk cap even if an internal caller passes a huge window.
+        if not is_number(pos) or pos < 0 then
+            give back _sbo_fail(label + " must be valid UTF-8 text")
+        end
+        if not is_number(max_chars) or max_chars < 1 then
+            give back _sbo_fail(label + " must be valid UTF-8 text")
+        end
+        if max_chars > _sbo_max_text_chunk_chars then
+            set max_chars to _sbo_max_text_chunk_chars
+        end
+        set sbo_tcb_try to max_chars
+        while sbo_tcb_try > 0
+            set sbo_tcb_chunk to text.slice(data, pos, sbo_tcb_try)
+            set sbo_tcb_bytes to nothing
+            set sbo_tcb_ok to no
+            try
+                set sbo_tcb_bytes to bytes.from_text(sbo_tcb_chunk)
+                if is_list(sbo_tcb_bytes) then
+                    set sbo_tcb_ok to yes
+                end
+            catch sbo_tcb_problem
+                set sbo_tcb_ok to no
+            end
+            if sbo_tcb_ok is yes then
+                give back {chars: sbo_tcb_try, bytes: sbo_tcb_bytes}
+            end
+            if sbo_tcb_try <= 1 then
+                give back _sbo_fail(label + " must be valid UTF-8 text")
+            end
+            set sbo_tcb_try to sbo_tcb_try - 1
+        end
+        give back _sbo_fail(label + " must be valid UTF-8 text")
+    end
+
     to _sbo_text_byte_slice(data, offset, count, fname, label)
         // Convert text in bounded chunks and retain only the requested byte
         // range, so reading a small field from huge text never materializes
@@ -331,12 +377,12 @@ module sys_byteorder
         set sbo_tbs_pos to 0
         set sbo_tbs_chars to length(data)
         while sbo_tbs_pos < sbo_tbs_chars and length(sbo_tbs_out) < count
-            set sbo_tbs_chunk_chars to 256
+            set sbo_tbs_chunk_chars to _sbo_max_text_chunk_chars
             if sbo_tbs_chars - sbo_tbs_pos < sbo_tbs_chunk_chars then
                 set sbo_tbs_chunk_chars to sbo_tbs_chars - sbo_tbs_pos
             end
-            set sbo_tbs_chunk to text.slice(data, sbo_tbs_pos, sbo_tbs_chunk_chars)
-            set sbo_tbs_bytes to _sbo_text_bytes(sbo_tbs_chunk, label)
+            set sbo_tbs_piece to _sbo_text_chunk_bytes(data, sbo_tbs_pos, sbo_tbs_chunk_chars, label)
+            set sbo_tbs_bytes to sbo_tbs_piece.bytes
             set sbo_tbs_chunk_len to length(sbo_tbs_bytes)
             if sbo_tbs_total + sbo_tbs_chunk_len > offset then
                 set sbo_tbs_i to 0
@@ -349,7 +395,7 @@ module sys_byteorder
                 end
             end
             set sbo_tbs_total to sbo_tbs_total + sbo_tbs_chunk_len
-            set sbo_tbs_pos to sbo_tbs_pos + sbo_tbs_chunk_chars
+            set sbo_tbs_pos to sbo_tbs_pos + sbo_tbs_piece.chars
         end
         if length(sbo_tbs_out) < count then
             set sbo_tbs_available to sbo_tbs_total - offset
@@ -368,14 +414,13 @@ module sys_byteorder
         set sbo_ttb_pos to 0
         set sbo_ttb_chars to length(data)
         while sbo_ttb_pos < sbo_ttb_chars
-            set sbo_ttb_chunk_chars to 256
+            set sbo_ttb_chunk_chars to _sbo_max_text_chunk_chars
             if sbo_ttb_chars - sbo_ttb_pos < sbo_ttb_chunk_chars then
                 set sbo_ttb_chunk_chars to sbo_ttb_chars - sbo_ttb_pos
             end
-            set sbo_ttb_chunk to text.slice(data, sbo_ttb_pos, sbo_ttb_chunk_chars)
-            set sbo_ttb_bytes to _sbo_text_bytes(sbo_ttb_chunk, label)
-            set sbo_ttb_total to sbo_ttb_total + length(sbo_ttb_bytes)
-            set sbo_ttb_pos to sbo_ttb_pos + sbo_ttb_chunk_chars
+            set sbo_ttb_piece to _sbo_text_chunk_bytes(data, sbo_ttb_pos, sbo_ttb_chunk_chars, label)
+            set sbo_ttb_total to sbo_ttb_total + length(sbo_ttb_piece.bytes)
+            set sbo_ttb_pos to sbo_ttb_pos + sbo_ttb_piece.chars
         end
         give back sbo_ttb_total
     end
@@ -556,6 +601,9 @@ module sys_byteorder
             // width before validating any byte value in the slice.
             _sbo_need(sbo_r_source, sbo_r_offset, count, fname)
         end
+        // Slice reads validate only bytes inside the requested window; bytes
+        // outside [offset, offset+count) are never inspected (documented and
+        // tested for compatibility, matching typical byte-slice APIs).
         set sbo_r_value to _sbo_zero
         set sbo_r_index to 0
         while sbo_r_index < count
@@ -776,6 +824,9 @@ module sys_byteorder
         end
         if is_list(target) then
             set sbo_w_target_len to length(target)
+            if sbo_w_target_len > _sbo_max_target_chars then
+                give back _sbo_fail("target is too large: target slices are limited to " + to_text(_sbo_max_target_chars) + " bytes")
+            end
             set sbo_w_short to no
             if sbo_w_offset > sbo_w_target_len then
                 set sbo_w_short to yes
@@ -800,6 +851,9 @@ module sys_byteorder
             if length(target) is 0 then
                 give back _sbo_write_bounds(fname, sbo_w_offset, count, 0)
             end
+            if length(target) > _sbo_max_target_chars then
+                give back _sbo_fail("target is too large: target text is limited to " + to_text(_sbo_max_target_chars) + " characters")
+            end
             if length(target) > _sbo_text_precheck_chars and sbo_w_offset > length(target) * 4 - count then
                 // O(1) early reject: N characters encode to at most 4*N
                 // bytes, so remaining target availability is bounded above
@@ -814,6 +868,9 @@ module sys_byteorder
             // the complete target output; bounds messages report remaining
             // bytes after the requested offset, not a 4x character estimate.
             set sbo_w_text_total to _sbo_text_total_bytes(target, "target")
+            if sbo_w_text_total > _sbo_max_target_chars then
+                give back _sbo_fail("target is too large: target slices are limited to " + to_text(_sbo_max_target_chars) + " bytes")
+            end
             if sbo_w_offset > sbo_w_text_total or count > sbo_w_text_total - sbo_w_offset then
                 set sbo_w_text_avail to sbo_w_text_total - sbo_w_offset
                 if sbo_w_text_avail < 0 then
@@ -1205,14 +1262,12 @@ module sys_byteorder
                         // mipsel32 or mipseljunk; only bare names and
                         // validated hyphen board forms are accepted.
                         set sbo_me_ignored to sbo_me_tok
-                    else if sbo_me_tok is "mips64" then
-                        if field is "machine" or field is "cpu" or field is "platform" then
-                            set sbo_me_big to yes
-                        end
-                    else if sbo_me_tok is "mips" then
-                        if field is "machine" or field is "cpu" or field is "platform" then
-                            set sbo_me_big to yes
-                        end
+                    else if sbo_me_tok is "mips64" or sbo_me_tok is "mips" then
+                        // Bare MIPS/MIPS64 machine strings are endianness-neutral:
+                        // Linux reports them for little-endian kernels too (the
+                        // ELF/ISA name carries no endianness). Require an explicit
+                        // mipsel/mips64el marker or validated board name.
+                        set sbo_me_ignored to sbo_me_tok
                     else if text.starts_with(sbo_me_tok, "mips64-") then
                         set sbo_me_suffix to text.slice(sbo_me_tok, 6, length(sbo_me_tok) - 6)
                         if _sbo_mips_suffix_valid(sbo_me_suffix) then
@@ -1391,7 +1446,7 @@ module sys_byteorder
                             set sbo_ov_little to yes
                         end
                     end
-                    for each sbo_ov_large in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "sh4eb", "armeb", "armv5b", "armv6b", "armv7b", "armv8b", "armv9b", "aarch64_be", "mips", "mips64", "mips64n32", "ppc64", "powerpc", "powerpc64"]
+                    for each sbo_ov_large in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "sh4eb", "armeb", "armv5b", "armv6b", "armv7b", "armv8b", "armv9b", "aarch64_be", "mips64n32", "ppc64", "powerpc", "powerpc64"]
                         if _sbo_text_has_arch(sbo_ov_norm, sbo_ov_large) then
                             set sbo_ov_big to yes
                         end
@@ -1733,6 +1788,9 @@ module sys_byteorder
             set sbo_rt_token to trim(sbo_rt_raw_token)
             if length(sbo_rt_token) > 0 then
                 for each sbo_rt_emu in ["qemu", "rosetta", "oahd", "box64", "box86", "fex", "wine"]
+                    // Prefix matching is intentional over-matching: an `fex`-prefixed
+                    // user binary is negative-only evidence, so a false positive degrades
+                    // native detection to fail-closed unknown rather than guessing wrong.
                     if sbo_rt_token is sbo_rt_emu or text.starts_with(sbo_rt_token, sbo_rt_emu) then
                         give back yes
                     end

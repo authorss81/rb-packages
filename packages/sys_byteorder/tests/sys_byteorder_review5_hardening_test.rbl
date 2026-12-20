@@ -5,18 +5,24 @@
 test "review5: explicit MIPS markers propagate conflict while generic text stays neutral"
     import sys_byteorder to B
     for each sb_mixed in [
-        "cpu : mips64 mipsel",
-        "cpu : mipsel mips64",
-        "cpu : mips mipsel",
-        "cpu : mipsel mips",
-        "machine : mips64el mips64",
         "machine : mips-malta mipsel-malta",
         "machine : mips64el-malta mips-malta"
     ]
         expect B.native_order_from_evidence("", sb_mixed, nothing) to be "conflict"
     end
-    // Pure MIPS variants keep their unambiguous order.
-    expect B.native_order_from_evidence("", "cpu : mips64", nothing) to be "big"
+    // Bare mips/mips64 is endianness-neutral, so an explicit el marker wins.
+    for each sb_little_mixed in [
+        "cpu : mips64 mipsel",
+        "cpu : mipsel mips64",
+        "cpu : mips mipsel",
+        "cpu : mipsel mips",
+        "machine : mips64el mips64"
+    ]
+        expect B.native_order_from_evidence("", sb_little_mixed, nothing) to be "little"
+    end
+    // Pure bare MIPS variants fail closed as unknown; explicit markers decide.
+    expect B.native_order_from_evidence("", "cpu : mips64", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "machine : mips", nothing) to be "unknown"
     expect B.native_order_from_evidence("", "cpu : mipsel", nothing) to be "little"
     expect B.native_order_from_evidence("", "machine : mips64el-malta", nothing) to be "little"
     expect B.native_order_from_evidence("", "machine : mips64-loongson-3a", nothing) to be "big"

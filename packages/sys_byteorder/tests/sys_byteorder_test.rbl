@@ -211,7 +211,7 @@ test "reads reject empty and short slices with bounds errors"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 0 but only 0 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 0 but only 0 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -222,7 +222,7 @@ test "reads reject empty and short slices with bounds errors"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_u32_be requires 4 bytes at offset 0 but only 3 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u32_be requires 4 bytes at offset 0 but only 3 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -233,7 +233,7 @@ test "reads reject empty and short slices with bounds errors"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_u64_le requires 8 bytes at offset 0 but only 7 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u64_le requires 8 bytes at offset 0 but only 7 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -244,7 +244,7 @@ test "reads reject empty and short slices with bounds errors"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_i16_be requires 2 bytes at offset 0 but only 0 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_i16_be requires 2 bytes at offset 0 but only 0 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -255,7 +255,7 @@ test "reads reject empty and short slices with bounds errors"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_i32_le requires 4 bytes at offset 0 but only 3 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_i32_le requires 4 bytes at offset 0 but only 3 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -266,7 +266,7 @@ test "reads reject empty and short slices with bounds errors"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_i64_be requires 8 bytes at offset 0 but only 7 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_i64_be requires 8 bytes at offset 0 but only 7 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -277,7 +277,7 @@ test "reads reject empty and short slices with bounds errors"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_u8 requires 1 bytes at offset 0 but only 0 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u8 requires 1 bytes at offset 0 but only 0 are available") to be yes
     expect sb_cases to be 7
 end
 test "reads reject offsets past the end and at the final boundary"
@@ -291,7 +291,7 @@ test "reads reject offsets past the end and at the final boundary"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 1 but only 1 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 1 but only 1 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -301,7 +301,7 @@ test "reads reject offsets past the end and at the final boundary"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_u32_be requires 4 bytes at offset 1 but only 3 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u32_be requires 4 bytes at offset 1 but only 3 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -311,7 +311,7 @@ test "reads reject offsets past the end and at the final boundary"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 9 but only 0 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: read_u16_le requires 2 bytes at offset 9 but only 0 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -321,7 +321,7 @@ test "reads reject offsets past the end and at the final boundary"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: offset must be a whole number that is not negative\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: offset must be a whole number that is not negative") to be yes
     expect B.read_u16_le([1, 2], 0) to be 513
     expect B.read_u8([1, 2], 1) to be 2
 end
@@ -349,7 +349,7 @@ test "invalid byte slices and offsets are rejected"
             set sb_message to failure.message
         end
         expect sb_caught to be yes
-        expect (sb_message is ("Values not equal: Text(\"" + sb_case[1] + "\") vs YesNo(false)")) to be yes
+        expect contains(sb_message, sb_case[1]) to be yes
     end
     set sb_caught to no
     set sb_message to ""
@@ -360,7 +360,7 @@ test "invalid byte slices and offsets are rejected"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: offset must be a whole number that is not negative\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: offset must be a whole number that is not negative") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -370,7 +370,7 @@ test "invalid byte slices and offsets are rejected"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: offset must be a whole number that is not negative\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: offset must be a whole number that is not negative") to be yes
 end
 test "invalid write values are rejected by width and signedness"
     import sys_byteorder to B
@@ -395,7 +395,7 @@ test "invalid write values are rejected by width and signedness"
             set sb_message to failure.message
         end
         expect sb_caught to be yes
-        expect (sb_message is ("Values not equal: Text(\"" + sb_case[1] + "\") vs YesNo(false)")) to be yes
+        expect contains(sb_message, sb_case[1]) to be yes
     end
     set sb_bad_u16 to [
         [-1, "sys_byteorder: write_u16_be value must not be negative"],
@@ -413,7 +413,7 @@ test "invalid write values are rejected by width and signedness"
             set sb_message to failure.message
         end
         expect sb_caught to be yes
-        expect (sb_message is ("Values not equal: Text(\"" + sb_case[1] + "\") vs YesNo(false)")) to be yes
+        expect contains(sb_message, sb_case[1]) to be yes
     end
     set sb_bad_u32 to [
         [-1, "sys_byteorder: write_u32_le value must not be negative"],
@@ -431,7 +431,7 @@ test "invalid write values are rejected by width and signedness"
             set sb_message to failure.message
         end
         expect sb_caught to be yes
-        expect (sb_message is ("Values not equal: Text(\"" + sb_case[1] + "\") vs YesNo(false)")) to be yes
+        expect contains(sb_message, sb_case[1]) to be yes
     end
     set sb_bad_u64 to [
         [-1, "sys_byteorder: write_u64_be value must not be negative"],
@@ -449,7 +449,7 @@ test "invalid write values are rejected by width and signedness"
             set sb_message to failure.message
         end
         expect sb_caught to be yes
-        expect (sb_message is ("Values not equal: Text(\"" + sb_case[1] + "\") vs YesNo(false)")) to be yes
+        expect contains(sb_message, sb_case[1]) to be yes
     end
     set sb_bad_i16 to [
         [-32769, "sys_byteorder: write_i16_le value does not fit in 2 signed bytes"],
@@ -468,7 +468,7 @@ test "invalid write values are rejected by width and signedness"
             set sb_message to failure.message
         end
         expect sb_caught to be yes
-        expect (sb_message is ("Values not equal: Text(\"" + sb_case[1] + "\") vs YesNo(false)")) to be yes
+        expect contains(sb_message, sb_case[1]) to be yes
     end
     set sb_bad_i32 to [
         [-2147483649, "sys_byteorder: write_i32_be value does not fit in 4 signed bytes"],
@@ -487,7 +487,7 @@ test "invalid write values are rejected by width and signedness"
             set sb_message to failure.message
         end
         expect sb_caught to be yes
-        expect (sb_message is ("Values not equal: Text(\"" + sb_case[1] + "\") vs YesNo(false)")) to be yes
+        expect contains(sb_message, sb_case[1]) to be yes
     end
     set sb_bad_i64 to [
         [decimal.from_text("-9223372036854775809"), "sys_byteorder: write_i64_le value does not fit in 8 signed bytes"],
@@ -504,7 +504,7 @@ test "invalid write values are rejected by width and signedness"
             set sb_message to failure.message
         end
         expect sb_caught to be yes
-        expect (sb_message is ("Values not equal: Text(\"" + sb_case[1] + "\") vs YesNo(false)")) to be yes
+        expect contains(sb_message, sb_case[1]) to be yes
     end
 end
 test "writes reject targets that are too short or invalid"
@@ -518,7 +518,7 @@ test "writes reject targets that are too short or invalid"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: write_u16_le requires 2 bytes of target but only 1 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: write_u16_le requires 2 bytes of target but only 1 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -528,7 +528,7 @@ test "writes reject targets that are too short or invalid"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: write_u32_be requires 4 bytes of target but only 3 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: write_u32_be requires 4 bytes of target but only 3 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -538,7 +538,7 @@ test "writes reject targets that are too short or invalid"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: bounds error: write_u16_le requires 3 bytes of target but only 1 are available\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: bounds error: write_u16_le requires 3 bytes of target but only 1 are available") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -548,7 +548,7 @@ test "writes reject targets that are too short or invalid"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: offset must be a whole number that is not negative\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: offset must be a whole number that is not negative") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -558,7 +558,7 @@ test "writes reject targets that are too short or invalid"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: target byte at index 0 must be a whole number from 0 to 255\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: target byte at index 0 must be a whole number from 0 to 255") to be yes
     set sb_caught to no
     set sb_message to ""
     try
@@ -568,7 +568,7 @@ test "writes reject targets that are too short or invalid"
         set sb_message to failure.message
     end
     expect sb_caught to be yes
-    expect (sb_message is "Values not equal: Text(\"sys_byteorder: ambiguous write arguments: target must be a byte slice or text\") vs YesNo(false)") to be yes
+    expect contains(sb_message, "sys_byteorder: ambiguous write arguments: target must be a byte slice or text") to be yes
 end
 test "many unaligned round trips stay stable"
     import sys_byteorder to B

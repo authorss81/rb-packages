@@ -262,7 +262,7 @@ test "review4: independent host-order oracle agrees with native APIs"
         set sb_little_seen to no
         set sb_big_seen to no
         set sb_oracle_little to ["x86_64", "x86-64", "amd64", "i386", "i486", "i586", "i686", "aarch64", "arm64", "armv6l", "armv7l", "armv8l", "armv9l", "riscv32", "riscv64", "ppc64le", "powerpc64le", "mipsel", "mips64el", "loongarch32", "loongarch64", "alpha", "ia64", "sh4"]
-        set sb_oracle_big to ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "mips", "mips64", "ppc64", "powerpc", "powerpc64", "aarch64_be", "armeb", "sh4eb"]
+        set sb_oracle_big to ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "ppc64", "powerpc", "powerpc64", "aarch64_be", "armeb", "sh4eb"]
         for each sb_piece in text.split(sb_probe, " ")
             set sb_piece_clean to trim(sb_piece)
             if length(sb_piece_clean) > 0 then

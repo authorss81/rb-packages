@@ -49,10 +49,14 @@ test "golden: per-architecture native evidence vectors"
         ["aarch64", "little"], ["armv7l", "little"], ["riscv64", "little"],
         ["ppc64le", "little"], ["powerpc64le", "little"], ["mipsel", "little"],
         ["s390x", "big"], ["sparc64", "big"], ["ppc64", "big"],
-        ["powerpc64", "big"], ["m68k", "big"], ["mips", "big"], ["aarch64_be", "big"]
+        ["powerpc64", "big"], ["m68k", "big"], ["aarch64_be", "big"]
     ]
         expect B.native_order_from_evidence("Linux version 6.8 (" + sb_vec[0] + "-linux-gnu-gcc 13) #1", "", nothing) to be sb_vec[1]
     end
+    // Bare MIPS/MIPS64 is endianness-neutral (little-endian MIPS kernels also
+    // report bare mips/mips64 machine names); explicit el or board tokens decide.
+    expect B.native_order_from_evidence("Linux version 6.8 (mips-linux-gnu-gcc 13) #1", "", nothing) to be "unknown"
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64-linux-gnuabi64-gcc 13) #1", "", nothing) to be "unknown"
     // Cpuinfo golden vectors, including PowerPC and m68k positive rules.
     for each sb_vec in [
         ["vendor_id : AuthenticAMD\nmodel name : X\nflags : fpu", "little"],
@@ -142,7 +146,7 @@ test "golden: independent host oracle fixes native byte order"
                 set sbo_tho_little to yes
             end
         end
-        for each sbo_tho_arch in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "mips", "mips64", "ppc64", "powerpc", "powerpc64", "aarch64_be", "armeb", "sh4eb"]
+        for each sbo_tho_arch in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "ppc64", "powerpc", "powerpc64", "aarch64_be", "armeb", "sh4eb"]
             if sbo_test_token_match(sbo_tho_probe, sbo_tho_arch) then
                 set sbo_tho_big to yes
             end

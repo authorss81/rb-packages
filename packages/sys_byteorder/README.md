@@ -14,6 +14,11 @@ Pure Redblue endian read/write primitives for signed and unsigned integers.
   upper bound before any chunk scanning; text targets do the same before
   materializing output.
 - Unaligned offsets and text inputs (read as UTF-8 bytes) are supported.
+  Reads validate only the requested byte window `[offset, offset + width)`;
+  bytes outside that window are never inspected, so an out-of-range value in
+  an unread trailing/leading byte does not affect a valid slice read (writes,
+  by contrast, validate every target byte because they preserve the whole
+  target).
 - Writes always return byte lists (never text), and can replace bytes inside a
   target slice at a checked offset, returning a new list slice. A text target
   is converted to its UTF-8 bytes for splicing; the result is still a byte
@@ -61,6 +66,9 @@ are also exported for every width and order: `B.write_u16_le_into(value, target,
 `B.write_u16_le_at(value, offset)` returns a zero-padded slice at an offset;
 both reject `nothing` targets/offsets. No-target writes that pad with leading
 zero bytes are capped at 65,536 bytes of padding to keep huge offsets bounded.
+Target slices (lists or text, both character count and materialized UTF-8 byte
+count) are likewise capped at 65,536 units/bytes and fail closed with a
+`sys_byteorder:` error before any text-to-byte conversion or output copy.
 
 ## Native order
 
@@ -92,6 +100,20 @@ unreadable) is retried on the next call instead of permanently disabling
 native APIs. Darwin/BSD hosts without these
 kernel interfaces also fail closed at runtime instead of guessing from rootfs
 paths.
+
+**Formal emulation-unsafe scope:** `*_native` is emulation-unsafe by contract.
+Under user-mode emulation or binary translation, host kernel evidence can
+describe a different byte order from the guest process even when the host
+kernel files are genuine. Runtime detection rejects anchored emulator markers
+(qemu-user, Rosetta, box64/box86, FEX, wine) in `/proc/self/exe`,
+`/proc/self/comm`, and `/proc/self/maps` as negative evidence, but a renamed
+or otherwise undetectable emulator cannot be distinguished from a native
+process without a positively authenticated process-arch source; in that
+situation native detection is not guaranteed. Callers that must be correct
+under emulation should use the explicit `_le`/`_be` APIs instead of `_native`.
+MIPS/MIPS64 bare `mips`/`mips64` machine names are endianness-neutral (Linux
+also reports them for little-endian kernels) and fail closed unless an
+explicit `mipsel`/`mips64el` marker or validated board name is present.
 
 **Unsupported environments (explicit contract):** native-order detection
 requires at least one readable kernel evidence file, `/proc/version` or
@@ -161,7 +183,9 @@ conflicting kernel evidence and malformed/oversized maps fail closed as
   larger text an O(1) early reject reports the remaining byte upper bound
   (maximum 4 bytes per character minus offset) instead of scanning the input.
 - Non-finite numeric values (NaN, infinities) and values outside the exact
-  safe-integer range are rejected before arithmetic or conversion. Decimal
+  safe-integer range are rejected before arithmetic or conversion using
+  identity/value-self-comparison and finite-range checks (no locale- or
+  formatting-sensitive text sniffing). Decimal
   validation and every decimal range/modulo/division path is guarded so
   malformed or non-finite values fail with a `sys_byteorder:` error.
 - Failure paths use a message-prefixed assertion plus several independent

@@ -58,7 +58,10 @@ test "hardening: real-world ELF triplet formats are anchored and classified"
     expect B.native_order_from_evidence("Linux version 6.8 (aarch64-unknown-linux-gnu-gcc-13.2.0) #1", "", nothing) to be "little"
     expect B.native_order_from_evidence("Linux version 6.8 (arm-linux-gnueabihf-gcc) #1", "", nothing) to be "little"
     expect B.native_order_from_evidence("Linux version 6.8 (powerpc64le-unknown-linux-gnu-gcc) #1", "", nothing) to be "little"
-    expect B.native_order_from_evidence("Linux version 6.8 (mips64-linux-gnuabi64-gcc) #1", "", nothing) to be "big"
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64el-linux-gnuabi64-gcc) #1", "", nothing) to be "little"
+    // Bare mips64 in a compiler triplet is endianness-neutral (LE kernels
+    // also report it), so it fails closed instead of guessing big-endian.
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64-linux-gnuabi64-gcc) #1", "", nothing) to be "unknown"
     expect B.native_order_from_evidence("Linux version 6.8 (s390x-redhat-linux-gnu-gcc) #1", "", nothing) to be "big"
     expect B.native_order_from_evidence("Linux version 6.8 (x86_64-linux-gnu-gcc-13.2.0) #1", "", nothing) to be "little"
     // Unvalidated suffixes and malformed numeric version groups still reject.

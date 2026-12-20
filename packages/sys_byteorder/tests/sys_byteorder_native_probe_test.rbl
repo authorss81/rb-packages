@@ -64,9 +64,14 @@ test "native evidence: multi-architecture table distinguishes little, big, and u
     for each sb_arch in ["x86_64", "amd64", "i686", "i386", "aarch64", "armv6l", "armv7l", "armv8l", "arm", "ppc64le", "powerpc64le", "riscv32", "riscv64", "loongarch64", "mipsel", "mips64el", "sh4", "alpha", "ia64"]
         expect B.native_order_from_evidence("Linux version 6.8 (" + sb_arch + "-linux-gnu-gcc 13) #1", "", nothing) to be "little"
     end
-    for each sb_arch in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "sh4eb", "armeb", "aarch64_be", "mips", "mips64", "mips64n32", "ppc64", "powerpc", "powerpc64"]
+    for each sb_arch in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "sh4eb", "armeb", "aarch64_be", "mips64n32", "ppc64", "powerpc", "powerpc64"]
         expect B.native_order_from_evidence("Linux version 6.8 (" + sb_arch + "-linux-gnu-gcc 13) #1", "", nothing) to be "big"
     end
+    // Bare mips/mips64 is endianness-neutral on both version and cpuinfo fields.
+    expect B.native_order_from_evidence("Linux version 6.8 (mips-linux-gnu-gcc 13) #1", "", nothing) to be "unknown"
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64-linux-gnuabi64-gcc 13) #1", "", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "machine : mips", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "cpu : mips64", nothing) to be "unknown"
     // Cpuinfo-only signatures (version unavailable) still classify independently.
     expect B.native_order_from_evidence("", "vendor_id : AuthenticAMD\nmodel name : X\nflags : fpu", nothing) to be "little"
     expect B.native_order_from_evidence("", "vendor_id : GenuineIntel\nmodel name : X\nflags : fpu", nothing) to be "little"
@@ -200,7 +205,7 @@ test "native order contract: kernel evidence on the live host is deterministic a
                 set sb_little_seen to yes
             end
         end
-        for each sb_arch in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "mips", "mips64", "ppc64", "powerpc", "powerpc64", "aarch64_be", "armeb", "sh4eb"]
+        for each sb_arch in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "ppc64", "powerpc", "powerpc64", "aarch64_be", "armeb", "sh4eb"]
             if sb_probe_token_match(sb_probe, sb_arch) then
                 set sb_big_seen to yes
             end

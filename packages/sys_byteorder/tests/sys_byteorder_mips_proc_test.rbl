@@ -11,8 +11,10 @@ test "MIPS and MIPS64 big-endian cpuinfo fixtures resolve big"
     // Isolated MIPS64 board token must parse without other MIPS fields masking it.
     expect B.native_order_from_evidence("", "machine : mips64-loongson-3a", nothing) to be "big"
     expect B.native_order_from_evidence("", "machine : mips-malta", nothing) to be "big"
+    // Bare mips64 in a compiler triplet is neutral; explicit board evidence
+    // still resolves big-endian when present.
     set sb_mips_version to "Linux version 6.8.0 (mips64-linux-gnuabi64-gcc 13.2.0) #1 SMP"
-    expect B.native_order_from_evidence(sb_mips_version, "", nothing) to be "big"
+    expect B.native_order_from_evidence(sb_mips_version, "", nothing) to be "unknown"
     expect B.native_order_from_evidence(sb_mips_version, sb_mips64, nothing) to be "big"
 end
 
