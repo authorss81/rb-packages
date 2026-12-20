@@ -58,7 +58,9 @@ end
 test "lookup_var recursive expansion handles cycles and strict depth errors"
     import sys_shellexpand to S
     set d to "$"
-    expect S.lookup_var("A", {A: d + "A"}, {recursive: yes}) to be d + "A"
+    set nonstrict_cycle to S.lookup_var("A", {A: d + "A"}, {recursive: yes})
+    expect nonstrict_cycle.ok to be no
+    expect nonstrict_cycle.error_code to be "cyclic_variable"
     set cycle to S.lookup_var("A", {A: d + "A"}, {recursive: yes, strict: yes})
     expect cycle.ok to be no
     expect cycle.error_code to be "cyclic_variable"

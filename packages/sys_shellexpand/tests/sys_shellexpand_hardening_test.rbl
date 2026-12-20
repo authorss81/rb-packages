@@ -12,7 +12,9 @@ test "tilde expansion handles roots trailing slashes and embedded tildes"
     expect S.expand_tilde("~-/old", {OLDPWD: "/old"}) to be "/old/old"
     expect S.expand_tilde("~zoe", {homes: {zoe: "/srv/zoe"}}) to be "/srv/zoe"
     expect S.expand_tilde("~zoe/a", {HOME_zoe: "/home/zoe"}) to be "/home/zoe/a"
-    expect S.expand_tilde("~zoe/a", {user: "zoe", zoe: "/home/zoe"}) to be "/home/zoe/a"
+    set bare_only to S.expand_tilde("~zoe/a", {user: "zoe", zoe: "/home/zoe"})
+    expect bare_only.ok to be no
+    expect bare_only.error_code to be "user_not_found"
 end
 test "tilde errors carry stable codes names and users"
     import sys_shellexpand to S
@@ -35,11 +37,11 @@ test "tilde security rejects traversal invalid users and unsafe homes"
     expect S.expand_tilde("~../x", {HOME: "/home/a"}).error_code to be "invalid_user"
     expect S.expand_tilde("~..", {HOME: "/home/a"}).error_code to be "invalid_user"
     expect S.expand_tilde("~.", {HOME: "/home/a"}).error_code to be "invalid_user"
-    expect S.expand_tilde("~alice/../x", {alice: "/home/alice"}).error_code to be "path_traversal"
+    expect S.expand_tilde("~alice/../x", {HOME_alice: "/home/alice"}).error_code to be "path_traversal"
     expect S.expand_tilde("~/../../etc", {HOME: "/home/a"}).error_code to be "path_traversal"
-    expect S.expand_tilde("~alice", {alice: "home/alice"}).error_code to be "unsafe_home"
-    expect S.expand_tilde("~alice", {alice: ""}).error_code to be "unsafe_home"
-    expect S.expand_tilde("~alice", {alice: "/home/../alice"}).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice", {HOME_alice: "home/alice"}).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice", {HOME_alice: ""}).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice", {HOME_alice: "/home/../alice"}).error_code to be "unsafe_home"
     expect S.expand_tilde("~alice", {homes: {alice: "/home/alice/.."}}).error_code to be "unsafe_home"
     expect S.expand_tilde("~+", {PWD: "relative/tree"}).error_code to be "unsafe_home"
     expect S.expand_tilde("~-", {OLDPWD: "/old/../new"}).error_code to be "unsafe_home"
@@ -102,10 +104,18 @@ test "full expansion resolves nested values and protects introduced escapes"
     expect S.expand_full(d + "Q", environment) to be "'" + d + "B'"
     expect S.expand_full(d + "DQ", environment) to be "\"" + d + "B\""
     expect S.expand_full("~/" + d + "A", {HOME: "/home/a", A: d + "B", B: "bee"}) to be "/home/a/bee"
+    // Tildes arriving inside inserted environment values stay literal even
+    // under recursive expand_full; only the caller's original leading tilde
+    // expands.
+    expect S.expand_full(d + "A", {HOME: "/home/a", A: "~/docs"}) to be "~/docs"
+    expect S.expand_full("~/" + d + "A", {HOME: "/home/a", A: "~/docs"}) to be "/home/a/~/docs"
+    expect S.expand_full(d + "A", {HOME: "/home/a", A: "~+", PWD: "/work"}) to be "~+"
+    expect S.expand_full(d + "A", {HOME: "/home/a", A: "x~/y"}) to be "x~/y"
     expect S.expand_full("\\" + d + "HOME/" + d + "A", environment) to be d + "HOME/deep"
     expect S.expand_full("'" + d + "HOME'/" + d + "A", environment) to be "'" + d + "HOME'/deep"
     set cycle to S.expand_full(d + "A", {A: d + "B", B: d + "A"})
-    expect cycle to be d + "A"
+    expect cycle.ok to be no
+    expect cycle.error_code to be "cyclic_variable"
     set cycle_error to S.expand_full(d + "A", {A: d + "B", B: d + "A"}, "strict")
     expect cycle_error.ok to be no
     expect cycle_error.error_code to be "cyclic_variable"
@@ -124,8 +134,13 @@ test "lookup_var is literal and validates names without implicit expansion"
     set listed to ["A=first", "A=last", "EMPTY="]
     expect S.lookup_var("A", listed) to be "last"
     expect S.lookup_var("EMPTY", listed) to be ""
-    expect S.lookup_var("NOPE", listed) to be nothing
-    expect S.lookup_var("NOPE", {}) to be nothing
+    set missing_listed to S.lookup_var("NOPE", listed)
+    expect missing_listed.ok to be no
+    expect missing_listed.found to be no
+    expect missing_listed.error_code to be "undefined_variable"
+    set missing_empty to S.lookup_var("NOPE", {})
+    expect missing_empty.ok to be no
+    expect missing_empty.error_code to be "undefined_variable"
 end
 test "list environments support tilde and duplicate variable entries"
     import sys_shellexpand to S
@@ -293,7 +308,9 @@ test "users containers stay separate from scalar variables and list entries"
     expect S.expand_tilde("~alice", nested) to be "/home/alice"
     expect S.expand_env(d + "users", nested) to be d + "users"
     expect S.expand_env(d + "users", nested, "strict").error_code to be "undefined_variable"
-    expect S.lookup_var("users", nested) to be nothing
+    set users_missing to S.lookup_var("users", nested)
+    expect users_missing.ok to be no
+    expect users_missing.error_code to be "undefined_variable"
     set scalar to {users: "scalar-users", HOME: "/home/a"}
     expect S.expand_env(d + "users", scalar) to be "scalar-users"
     expect S.lookup_var("users", scalar) to be "scalar-users"

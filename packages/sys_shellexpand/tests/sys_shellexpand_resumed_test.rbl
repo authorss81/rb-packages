@@ -3,9 +3,9 @@ test "expand_tilde returns structured unsafe_home for control characters in home
     import sys_shellexpand to S
     expect S.expand_tilde("~", {HOME: "/home/a\nb"}).error_code to be "unsafe_home"
     expect S.expand_tilde("~", {HOME: "/home/a\tb"}).error_code to be "unsafe_home"
-    expect S.expand_tilde("~alice", {alice: "/home/a\u0007b"}).error_code to be "unsafe_home"
-    expect S.expand_tilde("~alice/", {alice: "/home/alice///"}) to be "/home/alice/"
-    expect S.expand_tilde("~alice//docs", {alice: "/home/alice/"}) to be "/home/alice//docs"
+    expect S.expand_tilde("~alice", {HOME_alice: "/home/a\u0007b"}).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice/", {HOME_alice: "/home/alice///"}) to be "/home/alice/"
+    expect S.expand_tilde("~alice//docs", {HOME_alice: "/home/alice/"}) to be "/home/alice//docs"
     expect S.expand_tilde("~", {}).error_code to be "home_not_found"
 end
 test "expand_env keeps control characters in values literal and handles escaped backslashes"
@@ -25,7 +25,7 @@ test "expand_full indirect cycles error and escaped dollars stay literal across 
     expect indirect.error_code to be "cyclic_variable"
     expect S.expand_full(d + "A", {A: "\\" + d + "B", B: "nope"}) to be d + "B"
     expect S.expand_full("'" + d + "A'", {A: d + "B", B: "bee"}, "full") to be "'" + d + "A'"
-    expect S.expand_full(d + "A", {A: "~/" + d + "B", B: "bee", HOME: "/home/a"}) to be "/home/a/bee"
+    expect S.expand_full(d + "A", {A: "~/" + d + "B", B: "bee", HOME: "/home/a"}) to be "~/bee"
     expect S.expand_full("x~/" + d + "B", {B: "bee", HOME: "/home/a"}) to be "x~/bee"
 end
 test "expand_str partial policies and guard_path honoring"

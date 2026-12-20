@@ -2,10 +2,10 @@
 // sys_shellexpand. Existing suites are preserved and untouched.
 test "expand_tilde rejects backslash usernames and trims trailing home slashes"
     import sys_shellexpand to S
-    set bad_user to S.expand_tilde("~alice\\evil", {alice: "/home/alice"})
+    set bad_user to S.expand_tilde("~alice\\evil", {HOME_alice: "/home/alice"})
     expect bad_user.ok to be no
     expect bad_user.error_code to be "invalid_user"
-    expect S.expand_tilde("~alice", {alice: "/home/alice///"}) to be "/home/alice"
+    expect S.expand_tilde("~alice", {HOME_alice: "/home/alice///"}) to be "/home/alice"
     expect S.expand_tilde("~bob/docs", {homes: {bob: "/srv/bob/"}}) to be "/srv/bob/docs"
     expect S.expand_tilde("~+", {PWD: "relative"}).error_code to be "unsafe_home"
 end
@@ -34,7 +34,9 @@ test "expand_full strict mode does not flag literal dollar forms as cycles"
     expect unclosed_strict.error_code to be "invalid_parameter_expansion"
     expect S.expand_full("'" + d + "HOME'", environment, "strict") to be "'" + d + "HOME'"
     expect S.expand_full("\\" + d + "HOME", environment, "strict") to be d + "HOME"
-    expect S.expand_full(d + "A", {A: d + "B", B: "bee"}, {max_depth: 1}) to be d + "B"
+    set truncated to S.expand_full(d + "A", {A: d + "B", B: "bee"}, {max_depth: 1})
+    expect truncated.ok to be no
+    expect truncated.error_code to be "partial_expansion"
 end
 test "expand_str combines tilde and env under strict and full policies"
     import sys_shellexpand to S

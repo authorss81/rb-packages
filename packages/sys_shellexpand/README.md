@@ -35,7 +35,7 @@ Expands a leading tilde only.
 | `~` | `HOME` |
 | `~+` | `PWD` |
 | `~-` | `OLDPWD` |
-| `~user` | `"~user"`, `user`, `home_user`, `HOME_user`, `user:user`, or `users.user` / `homes.user` in the supplied map |
+| `~user` | exact-case `"~user"`, `home_user`, `HOME_user`, `user:user`, or `users.user` / `USERS.user` / `homes.user` / `HOMES.user` in the supplied map (no bare variable or case-folded fallback) |
 
 By default tilde expansion is the only expansion performed. When
 `recursive`/`full` is requested, the tilde-expanded result is then rescanned
@@ -109,15 +109,18 @@ expect S.expand_str(d + "A", {A: d + "B", B: "bee"}, "full") to be "bee"
 
 ### `lookup_var(name, environment, options)`
 
-Returns the raw value as text, or `nothing` when the name is absent. It does not
-expand the returned value unless `recursive` is requested. `$NAME` and
-`${NAME}` spellings are accepted for convenience. In strict mode a missing name
-returns the same `undefined_variable` structured error record as `expand_env`
-instead of `nothing`.
+Returns the raw value as text. It does not expand the returned value unless
+`recursive` is requested. `$NAME` and `${NAME}` spellings are accepted for
+convenience. A missing name always returns a structured `undefined_variable`
+not-found record (in default, strict and recursive modes), never a bare
+`nothing`:
 
 ```redblue
 expect S.lookup_var("HOME", {HOME: "/home/a"}) to be "/home/a"
-expect S.lookup_var("MISSING", {}) to be nothing
+set missing to S.lookup_var("MISSING", {})
+expect missing.ok to be no
+expect missing.found to be no
+expect missing.error_code to be "undefined_variable"
 expect S.lookup_var("MISSING", {}, "strict").error_code to be "undefined_variable"
 ```
 
@@ -145,7 +148,8 @@ Error records contain:
 
 Codes include `undefined_variable`, `cyclic_variable`, `max_depth_exceeded`,
 `user_not_found`, `home_not_found`, `pwd_not_found`, `oldpwd_not_found`,
-`invalid_user`, `unsafe_home`, `path_traversal`, and `output_too_large`.
+`invalid_user`, `unsafe_home`, `path_traversal`, `partial_expansion`, and
+`output_too_large`.
 
 In recursive strict mode, reaching `max_depth` while any active reference
 remains returns `max_depth_exceeded` instead of silently reporting a partially
@@ -190,8 +194,13 @@ variables only.
   return `invalid_parameter_expansion`.
 - Full expansion is capped at 8 passes by default; `max_depth` must be a whole
   number from 1 through 8. Strict mode fails with `max_depth_exceeded` when
-  unresolved references remain after the pass budget; non-strict mode returns
-  the partial expansion.
+  unresolved references remain after the pass budget. Recursive/full
+  expansion fails closed by default on truncation or cycle breaks, returning a
+  structured `partial_expansion` (or `cyclic_variable`) error whose `value`
+  does not echo unresolved `$REF` text. Explicit `on_partial: "keep"` or
+  `report_partial: yes` opts into a structured record
+  `{ok: yes, found: yes, partial: yes, value, text, unresolved}` instead of a
+  bare unresolved string.
 - Path traversal checks normalize both `/` and `\` separators, so mixed-slash
   `..` segments in tilde homes, tilde remainders and environment values inserted
   into tilde paths are rejected with `path_traversal` (non-tilde environment
@@ -231,10 +240,13 @@ tilde error names, unsafe `PWD`/`OLDPWD`, adjacent/empty/numeric variable
 forms, precise strict-mode positions, cycles, quoted and escaped values
 introduced by the environment, duplicate list entries, eager environment
 validation, and proof that expansion never reads the real process environment.
-The fifth-round review suite covers 100k-entry indexed lookup timing, alternate
+The fifth-round review suite covers multi-thousand-entry indexed lookup structure, alternate
 data streams and reserved Windows names, explicit unknown error positions,
 `expand_tilde` recursive/partial options, strict missing `lookup_var` records,
-aligned `guard_path` defaults and fail-closed argument validation.
+aligned `guard_path` defaults and fail-closed argument validation. The final
+review-edge suite covers fail-closed recursive partial records, exact-case tilde
+user keys, structured `lookup_var` misses, exact unresolved-budget accounting,
+and linear guard/sanitize classifiers.
 
 ## Attribution
 

@@ -26,11 +26,14 @@ module sys_shellexpand
     constant SSE_MAX_PROVENANCE_CHARS to 8388608
     constant SSE_MAX_PROVENANCE_NODES to 1024
     constant SSE_MAX_KEY_CHARS to 1024
+    constant SSE_TRIM_CHUNK_CHARS to 4096
     constant SSE_MAX_KEY_TOTAL_CHARS to 8388608
     constant SSE_MAX_BULK_KEY_CHARS to 256
     constant SSE_BULK_ENV_THRESHOLD to 1024
+    constant SSE_MAX_ENCODED_LIST_FIELDS to 8192
     constant SSE_MAX_ERROR_DETAIL_CHARS to 4096
     constant SSE_MAX_OPTION_CHARS to 64
+    constant SSE_MAX_PREPARED_TOKENS to 128
     constant SSE_NAME_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
     constant SSE_NAME_CONTINUE to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
     constant SSE_USER_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
@@ -42,17 +45,116 @@ module sys_shellexpand
     constant SSE_SENT_DOUBLE to "\uE003"
     constant SSE_SENT_BACKTICK to "\uE004"
     constant SSE_SENT_TILDE to "\uE005"
-    constant SSE_SANITIZE_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F\u007F\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008A\u008B\u008C\u008D\u008E\u008F\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009A\u009B\u009C\u009D\u009E\u009F\u00AD\u061C\u180E\u200B\u200C\u200D\u200E\u200F\u2028\u2029\u202A\u202B\u202C\u202D\u202E\u2060\u2061\u2062\u2063\u2064\u2065\u2066\u2067\u2068\u2069\uFEFF"
-    constant SSE_SANITIZE_ESCAPES to "\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u0009\\u000A\\u000B\\u000C\\u000D\\u000E\\u000F\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001A\\u001B\\u001C\\u001D\\u001E\\u001F\\u007F\\u0080\\u0081\\u0082\\u0083\\u0084\\u0085\\u0086\\u0087\\u0088\\u0089\\u008A\\u008B\\u008C\\u008D\\u008E\\u008F\\u0090\\u0091\\u0092\\u0093\\u0094\\u0095\\u0096\\u0097\\u0098\\u0099\\u009A\\u009B\\u009C\\u009D\\u009E\\u009F\\u00AD\\u061C\\u180E\\u200B\\u200C\\u200D\\u200E\\u200F\\u2028\\u2029\\u202A\\u202B\\u202C\\u202D\\u202E\\u2060\\u2061\\u2062\\u2063\\u2064\\u2065\\u2066\\u2067\\u2068\\u2069\\uFEFF"
+    constant SSE_WHITESPACE_CHARS to " \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
+    constant SSE_ASCII_LETTERS to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    constant SSE_SANITIZE_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F\u007F\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008A\u008B\u008C\u008D\u008E\u008F\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009A\u009B\u009C\u009D\u009E\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B\u200C\u200D\u200E\u200F\u2028\u2029\u202A\u202B\u202C\u202D\u202E\u2060\u2061\u2062\u2063\u2064\u2065\u2066\u2067\u2068\u2069\uFEFF\u180B\u180C\u180D\u180F\u206A\u206B\u206C\u206D\u206E\u206F\u3164\uFE00\uFE01\uFE02\uFE03\uFE04\uFE05\uFE06\uFE07\uFE08\uFE09\uFE0A\uFE0B\uFE0C\uFE0D\uFE0E\uFE0F\uFFA0\uFFF0\uFFF1\uFFF2\uFFF3\uFFF4\uFFF5\uFFF6\uFFF7\uFFF8\uFFF9\uFFFA\uFFFB"
+    constant SSE_SANITIZE_ESCAPES to "\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u0009\\u000A\\u000B\\u000C\\u000D\\u000E\\u000F\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001A\\u001B\\u001C\\u001D\\u001E\\u001F\\u007F\\u0080\\u0081\\u0082\\u0083\\u0084\\u0085\\u0086\\u0087\\u0088\\u0089\\u008A\\u008B\\u008C\\u008D\\u008E\\u008F\\u0090\\u0091\\u0092\\u0093\\u0094\\u0095\\u0096\\u0097\\u0098\\u0099\\u009A\\u009B\\u009C\\u009D\\u009E\\u009F\\u00AD\\u034F\\u061C\\u115F\\u1160\\u17B4\\u17B5\\u180E\\u200B\\u200C\\u200D\\u200E\\u200F\\u2028\\u2029\\u202A\\u202B\\u202C\\u202D\\u202E\\u2060\\u2061\\u2062\\u2063\\u2064\\u2065\\u2066\\u2067\\u2068\\u2069\\uFEFF\\u180B\\u180C\\u180D\\u180F\\u206A\\u206B\\u206C\\u206D\\u206E\\u206F\\u3164\\uFE00\\uFE01\\uFE02\\uFE03\\uFE04\\uFE05\\uFE06\\uFE07\\uFE08\\uFE09\\uFE0A\\uFE0B\\uFE0C\\uFE0D\\uFE0E\\uFE0F\\uFFA0\\uFFF0\\uFFF1\\uFFF2\\uFFF3\\uFFF4\\uFFF5\\uFFF6\\uFFF7\\uFFF8\\uFFF9\\uFFFA\\uFFFB"
+    // Linear character class covering the same padding set as
+    // _sse_is_guard_padding_char (SSE_WHITESPACE_CHARS union SSE_SANITIZE_CHARS).
+    constant SSE_GUARD_PADDING_PATTERN to "[\\x00-\\x20\\x7F-\\xA0\\u00AD\\u034F\\u061C\\u115F-\\u1160\\u1680\\u17B4-\\u17B5\\u180E\\u2000-\\u200F\\u2028-\\u202E\\u202F\\u205F\\u2060-\\u2069\\u3000\\u3164\\uFEFF\\u180B-\\u180F\\u206A-\\u206F\\uFE00-\\uFE0F\\uFFA0\\uFFF0-\\uFFF8\\uFFF9-\\uFFFB]"
+    constant SSE_GUARD_PADDING_DOT_PATTERN to "[\\x00-\\x20.\\x7F-\\xA0\\u00AD\\u034F\\u061C\\u115F-\\u1160\\u1680\\u17B4-\\u17B5\\u180E\\u2000-\\u200F\\u2028-\\u202E\\u202F\\u205F\\u2060-\\u2069\\u3000\\u3164\\uFEFF\\u180B-\\u180F\\u206A-\\u206F\\uFE00-\\uFE0F\\uFFA0\\uFFF0-\\uFFF8\\uFFF9-\\uFFFB]"
+    // Central compatibility-normalization alias table (NFKC/NFKD and
+    // host-path equivalents that a host normalizer may fold onto ASCII
+    // separators, dots, ellipses, or colons).
+    constant SSE_PATH_ALIAS_FROM to ["\uFF0F", "\uFF3C", "\u2215", "\u2044", "\u29F8", "\uFE68", "\u2026", "\uFE19", "\uFE30", "\u2025", "\uFF0E", "\u2024", "\uFE52", "\uFE12", "\u3002", "\uFF61", "\u2A74", "\uFF1A", "\uFE55", "\uFE13"]
+    constant SSE_PATH_ALIAS_TO to ["/", "\\", "/", "/", "/", "\\", "...", "...", "..", "..", ".", ".", ".", ".", ".", ".", "::=", ":", ":", ":"]
+    constant SSE_PATH_ALIAS_PATTERN to "[\\uFF0F\\uFF3C\\u2215\\u2044\\u29F8\\uFE68\\u2026\\uFE19\\uFE30\\u2025\\uFF0E\\u2024\\uFE52\\uFE12\\u3002\\uFF61\\u2A74\\uFF1A\\uFE55\\uFE13]"
+    // Full Default_Ignorable_Code_Point astral members (TAG characters,
+    // shorthand format controls and musical symbol format controls) that
+    // host Unicode normalizers and log pipelines may silently drop.
+    constant SSE_ASTRAL_IGNORABLE_CHARS to "󠀁󠀠󠀡󠀢󠀣󠀤󠀥󠀦󠀧󠀨󠀩󠀪󠀫󠀬󠀭󠀮󠀯󠀰󠀱󠀲󠀳󠀴󠀵󠀶󠀷󠀸󠀹󠀺󠀻󠀼󠀽󠀾󠀿󠁀󠁁󠁂󠁃󠁄󠁅󠁆󠁇󠁈󠁉󠁊󠁋󠁌󠁍󠁎󠁏󠁐󠁑󠁒󠁓󠁔󠁕󠁖󠁗󠁘󠁙󠁚󠁛󠁜󠁝󠁞󠁟󠁠󠁡󠁢󠁣󠁤󠁥󠁦󠁧󠁨󠁩󠁪󠁫󠁬󠁭󠁮󠁯󠁰󠁱󠁲󠁳󠁴󠁵󠁶󠁷󠁸󠁹󠁺󠁻󠁼󠁽󠁾󠁿𛲠𛲡𛲢𛲣𝅳𝅴𝅵𝅶𝅷𝅸𝅹𝅺"
+    constant SSE_ASTRAL_IGNORABLE_PATTERN to "[󠀁󠀠-󠁿𛲠-𛲣𝅳-𝅺]"
+    // NFKC compatibility folds: fullwidth ASCII forms U+FF01-U+FF5E to ASCII.
+    constant SSE_FULLWIDTH_FROM to "\uFF01\uFF02\uFF03\uFF04\uFF05\uFF06\uFF07\uFF08\uFF09\uFF0A\uFF0B\uFF0C\uFF0D\uFF0E\uFF0F\uFF10\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19\uFF1A\uFF1B\uFF1C\uFF1D\uFF1E\uFF1F\uFF20\uFF21\uFF22\uFF23\uFF24\uFF25\uFF26\uFF27\uFF28\uFF29\uFF2A\uFF2B\uFF2C\uFF2D\uFF2E\uFF2F\uFF30\uFF31\uFF32\uFF33\uFF34\uFF35\uFF36\uFF37\uFF38\uFF39\uFF3A\uFF3B\uFF3C\uFF3D\uFF3E\uFF3F\uFF40\uFF41\uFF42\uFF43\uFF44\uFF45\uFF46\uFF47\uFF48\uFF49\uFF4A\uFF4B\uFF4C\uFF4D\uFF4E\uFF4F\uFF50\uFF51\uFF52\uFF53\uFF54\uFF55\uFF56\uFF57\uFF58\uFF59\uFF5A\uFF5B\uFF5C\uFF5D\uFF5E"
+    constant SSE_FULLWIDTH_TO to "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+    constant SSE_FULLWIDTH_PATTERN to "[\\uFF01-\\uFF5E]"
+
+    // Opaque capability secret: generated from host CSPRNG material when
+    // available, mixed with runtime randomness, and never serialized into a
+    // prepared-environment record. Prepared records carry only a closure
+    // capability that answers secret-probed requests.
+    set _sse_prepared_seed to ""
+    set _sse_prepared_seed_try to 0
+    while _sse_prepared_seed_try < 4
+        try
+            set _sse_prepared_uuid to uuid_generate()
+            if is_text(_sse_prepared_uuid) and length(_sse_prepared_uuid) > 0 then
+                set _sse_prepared_seed to _sse_prepared_seed + "|" + _sse_prepared_uuid
+            end
+        catch error of Runtime failure
+            set _sse_prepared_seed to _sse_prepared_seed
+        end
+        set _sse_prepared_seed to _sse_prepared_seed + "|" + to_text(random_number()) + ":" + to_text(_sse_prepared_seed_try)
+        set _sse_prepared_seed_try to _sse_prepared_seed_try + 1
+    end
+    set _sse_prepared_secret to hash_sha256("sys_shellexpand|prepared|" + _sse_prepared_seed)
+    set _sse_prepared_ids to []
+    set _sse_prepared_states to []
+    set _sse_prepared_counter to 0
+    set _sse_pending_failure to nothing
+
+    to _sse_fail_record_for(reason)
+        give back _sse_error("invalid_argument", reason, {})
+    end
+
+    to _sse_fail_code(code, reason)
+        set sse_fail_record to _sse_error(code, reason, {})
+        set _sse_pending_failure to sse_fail_record
+        assert(no, "sys_shellexpand: " + sse_fail_record.message)
+        // Defense in depth: assertions may be disabled or stripped by a host.
+        // Two structurally non-returning runtime faults are executed in
+        // sequence so validation helpers can never fail open and continue with
+        // a partially built value: an out-of-bounds list index (which is a
+        // catchable runtime failure in every Redblue profile) and division by
+        // zero. Both are independent of assertion settings and of the input.
+        set sse_fail_guard to []
+        set sse_fail_divisor to 0
+        set sse_fail_zero to 1 / sse_fail_divisor
+        give back sse_fail_guard[length(sse_fail_guard) + 1]
+    end
+
+    to _sse_fail_reset()
+        set _sse_pending_failure to nothing
+        give back nothing
+    end
+
+    to _sse_fail_capability()
+        // A record that claims to be a prepared environment but carries a
+        // forged, mutated or evicted capability fails closed with a distinct
+        // code instead of silently degrading into a plain record lookup.
+        _sse_fail_code("capability_invalid", "prepared environment capability is invalid")
+    end
+
+    to _sse_fail_recheck()
+        // A validation failure is recorded before the runtime fault aborts the
+        // helper. A surrounding catch must re-raise it instead of swallowing
+        // it into a not-found/empty result and continuing with bad state.
+        if _sse_pending_failure is not nothing then
+            set sse_fr_record to _sse_pending_failure
+            set _sse_pending_failure to nothing
+            _sse_fail_code(_sse_field_or(sse_fr_record, "code", "invalid_argument"), sse_fr_record.message)
+        end
+        give back nothing
+    end
 
     to _sse_fail(reason)
-        set sse_fail_record to _sse_error("invalid_argument", reason, {})
-        assert(no, "sys_shellexpand: " + sse_fail_record.message)
-        // Defense in depth: assertions can be disabled or stripped by a host.
-        // Indexing an empty list still raises a catchable runtime failure, so
-        // invalid arguments can never fail open and return a usable value.
-        set sse_fail_guard to []
-        give back sse_fail_guard[length(sse_fail_guard) + 1]
+        _sse_fail_code("invalid_argument", reason)
+    end
+
+    to _sse_require_source_text(value, label)
+        if not is_text(value) then
+            _sse_fail(label + " must be text")
+        end
+        if length(value) > SSE_MAX_TEXT then
+            _sse_fail(label + " must be at most " + to_text(SSE_MAX_TEXT) + " characters")
+        end
+        if text.index_of(value, SSE_NUL) is not nothing then
+            _sse_fail(label + " must not contain NUL")
+        end
+        if text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing or text.index_of(value, SSE_SENT_TILDE) is not nothing then
+            _sse_fail(label + " must not contain reserved private-use sentinel characters")
+        end
+        give back value
     end
 
     to _sse_require_text(value, label)
@@ -81,35 +183,117 @@ module sys_shellexpand
         give back text.slice(value, 0, SSE_MAX_ERROR_DETAIL_CHARS)
     end
 
+    to _sse_escape_piece(character)
+        if character is "\n" then
+            give back "\\n"
+        end
+        if character is "\r" then
+            give back "\\r"
+        end
+        if character is "\t" then
+            give back "\\t"
+        end
+        set sse_ep_index to text.index_of(SSE_SANITIZE_CHARS, character)
+        if sse_ep_index is not nothing then
+            give back text.slice(SSE_SANITIZE_ESCAPES, sse_ep_index * 6, 6)
+        end
+        if length(character) is 1 and _sse_is_astral_ignorable_char(character) then
+            give back "\\u" + _sse_hex_codepoint(_sse_character_codepoint(character))
+        end
+        give back character
+    end
+
+    to _sse_is_astral_ignorable_char(character)
+        if not is_text(character) or length(character) is not 1 then
+            give back no
+        end
+        if text.index_of(SSE_ASTRAL_IGNORABLE_CHARS, character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _sse_character_codepoint(character)
+        // Decode one character (1-4 UTF-8 bytes) to its Unicode scalar value.
+        if not is_text(character) or length(character) is not 1 then
+            give back -1
+        end
+        set sse_ccp_bytes to bytes.from_text(character)
+        set sse_ccp_len to length(sse_ccp_bytes)
+        if sse_ccp_len is 1 then
+            give back sse_ccp_bytes[0]
+        end
+        if sse_ccp_len is 2 then
+            give back (sse_ccp_bytes[0] - 192) * 64 + (sse_ccp_bytes[1] - 128)
+        end
+        if sse_ccp_len is 3 then
+            give back (sse_ccp_bytes[0] - 224) * 4096 + (sse_ccp_bytes[1] - 128) * 64 + (sse_ccp_bytes[2] - 128)
+        end
+        if sse_ccp_len is 4 then
+            give back (sse_ccp_bytes[0] - 240) * 262144 + (sse_ccp_bytes[1] - 128) * 4096 + (sse_ccp_bytes[2] - 128) * 64 + (sse_ccp_bytes[3] - 128)
+        end
+        give back -1
+    end
+
+    to _sse_hex_codepoint(codepoint)
+        if not is_number(codepoint) or codepoint < 0 then
+            give back "00000000"
+        end
+        set sse_hc_digits to "0123456789ABCDEF"
+        set sse_hc_value to codepoint
+        set sse_hc_out to ""
+        while sse_hc_value > 0
+            set sse_hc_digit to sse_hc_value % 16
+            set sse_hc_out to text.slice(sse_hc_digits, sse_hc_digit, 1) + sse_hc_out
+            set sse_hc_value to math.floor(sse_hc_value / 16)
+        end
+        if sse_hc_out is "" then
+            set sse_hc_out to "0"
+        end
+        give back sse_hc_out
+    end
+
+    to _sse_sanitize_text_limit(value, max_chars)
+        // Linear, length-counting builder. A multi-character escape is either
+        // emitted whole or not at all, so a capped detail never ends with a
+        // truncated "\\u00" sequence that log parsers cannot decode.
+        set sse_snl_chunks to []
+        set sse_snl_size to 0
+        set sse_snl_total to length(value)
+        set sse_snl_index to 0
+        while sse_snl_index < sse_snl_total
+            set sse_snl_character to text.slice(value, sse_snl_index, 1)
+            set sse_snl_piece to _sse_escape_piece(sse_snl_character)
+            set sse_snl_piece_len to length(sse_snl_piece)
+            if max_chars >= 0 and sse_snl_size + sse_snl_piece_len > max_chars then
+                break
+            end
+            append("sse_snl_chunks", sse_snl_piece)
+            set sse_snl_size to sse_snl_size + sse_snl_piece_len
+            set sse_snl_index to sse_snl_index + 1
+        end
+        give back {text: text.join(sse_snl_chunks, ""), length: sse_snl_size}
+    end
+
     to _sse_sanitize_text(value)
         if not is_text(value) then
             give back value
         end
-        set sse_sn_result to text.replace(value, "\n", "\\n")
-        set sse_sn_result to text.replace(sse_sn_result, "\r", "\\r")
-        set sse_sn_result to text.replace(sse_sn_result, "\t", "\\t")
-        set sse_sn_index to 0
-        while sse_sn_index < length(SSE_SANITIZE_CHARS)
-            set sse_sn_char to text.slice(SSE_SANITIZE_CHARS, sse_sn_index, 1)
-            if text.index_of(sse_sn_result, sse_sn_char) is not nothing then
-                set sse_sn_escape to text.slice(SSE_SANITIZE_ESCAPES, sse_sn_index * 6, 6)
-                set sse_sn_result to text.replace(sse_sn_result, sse_sn_char, sse_sn_escape)
-            end
-            set sse_sn_index to sse_sn_index + 1
+        give back _sse_sanitize_text_limit(value, -1).text
+    end
+
+    to _sse_clean_detail_limit(value, max_chars)
+        if not is_text(value) then
+            give back value
         end
-        give back sse_sn_result
+        give back _sse_sanitize_text_limit(value, max_chars).text
     end
 
     to _sse_clean_detail(value)
         if not is_text(value) then
             give back value
         end
-        set sse_cd_value to _sse_truncate_detail(value)
-        set sse_cd_result to _sse_sanitize_text(sse_cd_value)
-        if length(sse_cd_result) > SSE_MAX_ERROR_DETAIL_CHARS then
-            give back text.slice(sse_cd_result, 0, SSE_MAX_ERROR_DETAIL_CHARS)
-        end
-        give back sse_cd_result
+        give back _sse_sanitize_text_limit(value, SSE_MAX_ERROR_DETAIL_CHARS).text
     end
 
     to _sse_clean_list(items)
@@ -130,23 +314,29 @@ module sys_shellexpand
         if not is_list(value) then
             give back sse_bu_names
         end
+        // Budget the exact serialized comma-joined length after sanitization
+        // (each item is already clean and truncated on an escape boundary).
         set sse_bu_budget to 0
         for each sse_bu_item in value
             if is_text(sse_bu_item) then
-                if sse_bu_budget < SSE_MAX_ERROR_DETAIL_CHARS then
-                    set sse_bu_remaining to SSE_MAX_ERROR_DETAIL_CHARS - sse_bu_budget
-                    if sse_bu_remaining > 0 then
-                        set sse_bu_price to length(sse_bu_names)
-                        if sse_bu_remaining > sse_bu_price then
-                            set sse_bu_allowance to sse_bu_remaining - sse_bu_price
-                            set sse_bu_piece to sse_bu_item
-                            if length(sse_bu_piece) > sse_bu_allowance then
-                                set sse_bu_piece to text.slice(sse_bu_piece, 0, sse_bu_allowance)
-                            end
-                            append("sse_bu_names", sse_bu_piece)
-                            set sse_bu_budget to sse_bu_budget + sse_bu_price + length(sse_bu_piece)
-                        end
+                set sse_bu_separator to 0
+                if length(sse_bu_names) > 0 then
+                    set sse_bu_separator to 1
+                end
+                set sse_bu_remaining to SSE_MAX_ERROR_DETAIL_CHARS - sse_bu_budget
+                if sse_bu_remaining <= sse_bu_separator then
+                    break
+                end
+                set sse_bu_allowance to sse_bu_remaining - sse_bu_separator
+                set sse_bu_piece to _sse_clean_detail_limit(sse_bu_item, sse_bu_allowance)
+                if length(sse_bu_piece) is 0 then
+                    if length(sse_bu_item) > 0 then
+                        break
                     end
+                end
+                if sse_bu_piece is not "" or sse_bu_separator is 0 then
+                    append("sse_bu_names", sse_bu_piece)
+                    set sse_bu_budget to sse_bu_budget + sse_bu_separator + length(sse_bu_piece)
                 end
             end
         end
@@ -173,13 +363,54 @@ module sys_shellexpand
         give back name
     end
 
-    to _sse_require_value(value, label)
+    to _sse_require_value_basic(value, label)
         _sse_require_text(value, label)
         give back value
     end
 
+    to _sse_require_value(value, label, allow_controls)
+        _sse_require_value_basic(value, label)
+        if allow_controls is not yes and _sse_has_value_controls(value) then
+            _sse_fail(label + " must not contain control characters")
+        end
+        give back value
+    end
+
+    to _sse_has_reserved_sentinels(value)
+        if not is_text(value) then
+            give back no
+        end
+        if text.index_of(value, SSE_NUL) is not nothing or text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing or text.index_of(value, SSE_SENT_TILDE) is not nothing then
+            give back yes
+        end
+        give back no
+    end
+
     to _sse_has_unicode_controls(value)
-        give back regex.is_match(value, "[\\x00-\\x1F\\x7F-\\x9F\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2069\\uFEFF]")
+        if _sse_is_astral_ignorable_value(value) then
+            give back yes
+        end
+        give back regex.is_match(value, "[\\x00-\\x1F\\x7F-\\x9F\\u00AD\\u034F\\u061C\\u115F-\\u1160\\u17B4-\\u17B5\\u180B-\\u180F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u206F\\u3164\\uFE00-\\uFE0F\\uFEFF\\uFFA0\\uFFF0-\\uFFF8\\uFFF9-\\uFFFB]")
+    end
+
+    to _sse_require_environment_value(name, value, label, allow_controls)
+        _sse_require_value_basic(value, label)
+        if allow_controls is not yes and _sse_has_value_controls(value) then
+            _sse_fail(label + " must not contain control characters")
+        end
+        give back value
+    end
+
+    to _sse_has_value_controls(value)
+        // Environment values may contain literal line breaks, tabs and
+        // carriage returns, but all other C0/C1 and Unicode control,
+        // bidi and zero-width characters are rejected to block ANSI/terminal
+        // and log injection. Default_Ignorable format characters (including
+        // the astral TAG/shorthand/musical ranges) count as controls.
+        if _sse_is_astral_ignorable_value(value) then
+            give back yes
+        end
+        give back regex.is_match(value, "[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F-\\x9F\\u00AD\\u034F\\u061C\\u115F-\\u1160\\u17B4-\\u17B5\\u180B-\\u180F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u206F\\u3164\\uFEFF\\uFFA0\\uFFF0-\\uFFF8\\uFFF9-\\uFFFB]")
     end
 
     to _sse_field_or(source, name, fallback)
@@ -290,10 +521,33 @@ module sys_shellexpand
         give back yes
     end
 
-    to _sse_options_result(strict, recursive, full, depth, guard, on_partial, report_partial)
+    to _sse_options_result(strict, recursive, full, depth, guard, on_partial, report_partial, allow_controls)
         give back {strict: strict, recursive: recursive, full: full,
             max_depth: depth, guard_path: guard,
-            on_partial: on_partial, report_partial: report_partial}
+            on_partial: on_partial, report_partial: report_partial,
+            allow_controls: allow_controls,
+            protect_values: no, source_protected: no}
+    end
+
+    to _sse_internal_options(options, protect_values, source_protected)
+        give back {strict: options.strict, recursive: options.recursive,
+            full: options.full, max_depth: options.max_depth,
+            guard_path: options.guard_path, on_partial: options.on_partial,
+            report_partial: options.report_partial,
+            allow_controls: options.allow_controls,
+            protect_values: protect_values, source_protected: source_protected}
+    end
+
+    to _sse_internal_options_deferred(options, protect_values, source_protected)
+        // Recursive passes defer the final path guard until the whole output
+        // is known, so guard work is linear in the final value rather than
+        // repeated on every intermediate pass.
+        give back {strict: options.strict, recursive: options.recursive,
+            full: options.full, max_depth: options.max_depth,
+            guard_path: no, on_partial: options.on_partial,
+            report_partial: options.report_partial,
+            allow_controls: options.allow_controls,
+            protect_values: protect_values, source_protected: source_protected}
     end
 
     to _sse_options(value, default_recursive, default_full, default_guard)
@@ -303,13 +557,21 @@ module sys_shellexpand
         set sse_op_guard to default_guard
         set sse_op_depth to SSE_MAX_DEPTH
         set sse_op_on_partial to "keep"
+        set sse_op_on_partial_set to no
         set sse_op_report_partial to no
+        set sse_op_allow_controls to no
         if value is nothing then
-            give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial)
+            if sse_op_recursive is yes then
+                set sse_op_on_partial to "error"
+            end
+            give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial, sse_op_allow_controls)
         end
         if value is yes or value is no then
             set sse_op_strict to value
-            give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial)
+            if sse_op_recursive is yes then
+                set sse_op_on_partial to "error"
+            end
+            give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial, sse_op_allow_controls)
         end
         if is_text(value) then
             set sse_op_word to _sse_option_text(value, "options", "options must be a record, text, yes/no, or nothing")
@@ -326,17 +588,20 @@ module sys_shellexpand
             else
                 _sse_fail("unknown expansion policy '" + _sse_truncate_detail(value) + "'")
             end
-            give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial)
+            if sse_op_recursive is yes and sse_op_on_partial_set is not yes then
+                set sse_op_on_partial to "error"
+            end
+            give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial, sse_op_allow_controls)
         end
         if not is_record(value) then
             _sse_fail("options must be a record, text, yes/no, or nothing")
         end
         set sse_op_keys to keys(value)
-        set sse_op_allowed to ["strict", "error_on_missing", "recursive", "full", "mode", "policy", "on_missing", "max_depth", "guard_path", "guard", "traversal", "on_partial", "report_partial"]
+        set sse_op_allowed to ["strict", "error_on_missing", "recursive", "full", "mode", "policy", "on_missing", "max_depth", "guard_path", "guard", "traversal", "on_partial", "report_partial", "allow_controls", "allow_control_chars"]
         for each sse_op_key in sse_op_keys
             if not (sse_op_key is in sse_op_allowed) then
-                set sse_op_key_text to _sse_truncate_detail(to_text(sse_op_key))
-                if is_text(sse_op_key) and _sse_has_unicode_controls(sse_op_key) then
+                set sse_op_key_text to _sse_clean_detail(to_text(sse_op_key))
+                if _sse_has_unicode_controls(to_text(sse_op_key)) then
                     _sse_fail("unknown option name must not contain control characters")
                 end
                 _sse_fail("unknown option '" + sse_op_key_text + "'")
@@ -369,7 +634,14 @@ module sys_shellexpand
         if "report_partial" is in sse_op_keys then
             set sse_op_report_partial to _sse_yes_no(collections.field(value, "report_partial"), "report_partial", sse_op_report_partial)
         end
+        if "allow_controls" is in sse_op_keys then
+            set sse_op_allow_controls to _sse_yes_no(collections.field(value, "allow_controls"), "allow_controls", sse_op_allow_controls)
+        end
+        if "allow_control_chars" is in sse_op_keys then
+            set sse_op_allow_controls to _sse_yes_no(collections.field(value, "allow_control_chars"), "allow_control_chars", sse_op_allow_controls)
+        end
         if "on_partial" is in sse_op_keys then
+            set sse_op_on_partial_set to yes
             set sse_op_partial_raw to collections.field(value, "on_partial")
             set sse_op_partial to _sse_option_text(sse_op_partial_raw, "on_partial", "on_partial must be a recognized partial-expansion policy")
             if sse_op_partial is "keep" or sse_op_partial is "literal" or sse_op_partial is "default" then
@@ -432,12 +704,19 @@ module sys_shellexpand
             end
             set sse_op_depth to sse_op_raw_depth
         end
-        give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial)
+        // Recursive/full expansion fails closed on truncation or cycle breaks
+        // by default. Explicit on_partial: "keep" or report_partial: yes opts
+        // into a structured partial record; no bare string with unexpanded
+        // references is ever returned silently.
+        if sse_op_recursive is yes and sse_op_on_partial_set is not yes and sse_op_report_partial is not yes then
+            set sse_op_on_partial to "error"
+        end
+        give back _sse_options_result(sse_op_strict, sse_op_recursive, sse_op_full, sse_op_depth, sse_op_guard, sse_op_on_partial, sse_op_report_partial, sse_op_allow_controls)
     end
 
     to _sse_value_text(value, label)
         if is_text(value) then
-            _sse_require_value(value, label)
+            _sse_require_value_basic(value, label)
             give back value
         end
         if is_number(value) then
@@ -454,7 +733,37 @@ module sys_shellexpand
         give back to_text(value)
     end
 
-    to _sse_validate_environment_slow(environment)
+    to _sse_tilde_exempt_key(name)
+        // Tilde expansion only reads HOME, PWD, OLDPWD, and user-home keys.
+        // Only those keys may defer control-character rejection to the
+        // structured unsafe_home check; every other environment entry is
+        // still validated with the normal strict allowance.
+        if name is "HOME" or name is "PWD" or name is "OLDPWD" then
+            give back yes
+        end
+        if text.starts_with(name, "~") or text.starts_with(name, "home_") or text.starts_with(name, "HOME_") or text.starts_with(name, "user:") then
+            give back yes
+        end
+        give back no
+    end
+
+    to _sse_environment_allowance(name, allow_controls, tilde_exempt, nested)
+        if allow_controls is not yes then
+            give back no
+        end
+        if tilde_exempt is not yes then
+            give back yes
+        end
+        if nested then
+            give back yes
+        end
+        if _sse_tilde_exempt_key(name) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _sse_validate_environment_slow(environment, allow_controls, tilde_exempt)
         if environment is nothing then
             give back nothing
         end
@@ -472,12 +781,16 @@ module sys_shellexpand
                     _sse_fail("environment keys must contain at most " + to_text(SSE_MAX_KEY_TOTAL_CHARS) + " characters in total")
                 end
                 set sse_ve_raw to collections.field(environment, sse_ve_name)
+                set sse_ve_allow to _sse_environment_allowance(sse_ve_name, allow_controls, tilde_exempt, no)
                 if is_text(sse_ve_raw) then
                     set sse_ve_total_chars to sse_ve_total_chars + length(sse_ve_raw)
                     if sse_ve_total_chars > SSE_MAX_ENV_TOTAL_CHARS then
                         _sse_fail("environment must contain at most " + to_text(SSE_MAX_ENV_TOTAL_CHARS) + " characters in total")
                     end
-                    _sse_require_value(sse_ve_raw, "environment value for '" + sse_ve_name + "'")
+                    if length(sse_ve_raw) > SSE_MAX_TEXT then
+                        _sse_fail("environment value for '" + sse_ve_name + "' must be at most " + to_text(SSE_MAX_TEXT) + " characters")
+                    end
+                    _sse_require_environment_value(sse_ve_name, sse_ve_raw, "environment value for '" + sse_ve_name + "'", sse_ve_allow)
                 else if is_number(sse_ve_raw) then
                     if not _sse_is_finite_number(sse_ve_raw) then
                         _sse_fail("environment value for '" + sse_ve_name + "' must be a finite number")
@@ -495,12 +808,16 @@ module sys_shellexpand
                                 _sse_fail("environment keys must contain at most " + to_text(SSE_MAX_KEY_TOTAL_CHARS) + " characters in total")
                             end
                             set sse_ve_subraw to collections.field(sse_ve_raw, sse_ve_subname)
+                            set sse_ve_suballow to _sse_environment_allowance(sse_ve_subname, allow_controls, tilde_exempt, yes)
                             if is_text(sse_ve_subraw) then
                                 set sse_ve_total_chars to sse_ve_total_chars + length(sse_ve_subraw)
                                 if sse_ve_total_chars > SSE_MAX_ENV_TOTAL_CHARS then
                                     _sse_fail("environment must contain at most " + to_text(SSE_MAX_ENV_TOTAL_CHARS) + " characters in total")
                                 end
-                                _sse_require_value(sse_ve_subraw, "environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "'")
+                                if length(sse_ve_subraw) > SSE_MAX_TEXT then
+                                    _sse_fail("environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "' must be at most " + to_text(SSE_MAX_TEXT) + " characters")
+                                end
+                                _sse_require_environment_value(sse_ve_name + "." + to_text(sse_ve_subname), sse_ve_subraw, "environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "'", sse_ve_suballow)
                             else if is_number(sse_ve_subraw) then
                                 if not _sse_is_finite_number(sse_ve_subraw) then
                                     _sse_fail("environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "' must be a finite number")
@@ -545,12 +862,19 @@ module sys_shellexpand
                     _sse_fail("environment list entry name '" + sse_ve_list_name + "' is not a valid environment variable name")
                 end
                 _sse_validate_key(sse_ve_list_name, "environment key")
+                if length(environment) > SSE_BULK_ENV_THRESHOLD and length(sse_ve_list_name) > SSE_MAX_BULK_KEY_CHARS then
+                    _sse_fail("bulk environment list keys must be at most " + to_text(SSE_MAX_BULK_KEY_CHARS) + " characters")
+                end
                 set sse_ve_key_chars to sse_ve_key_chars + length(sse_ve_list_name)
                 if sse_ve_key_chars > SSE_MAX_KEY_TOTAL_CHARS then
                     _sse_fail("environment keys must contain at most " + to_text(SSE_MAX_KEY_TOTAL_CHARS) + " characters in total")
                 end
                 set sse_ve_list_value to text.slice(sse_ve_entry, sse_ve_equals + 1, length(sse_ve_entry) - sse_ve_equals - 1)
-                _sse_require_value(sse_ve_list_value, "environment value for '" + sse_ve_list_name + "'")
+                if length(sse_ve_list_value) > SSE_MAX_TEXT then
+                    _sse_fail("environment value for '" + sse_ve_list_name + "' must be at most " + to_text(SSE_MAX_TEXT) + " characters")
+                end
+                set sse_ve_list_allow to _sse_environment_allowance(sse_ve_list_name, allow_controls, tilde_exempt, no)
+                _sse_require_environment_value(sse_ve_list_name, sse_ve_list_value, "environment value for '" + sse_ve_list_name + "'", sse_ve_list_allow)
             end
             give back nothing
         end
@@ -558,7 +882,7 @@ module sys_shellexpand
         give back nothing
     end
 
-    to _sse_validate_environment(environment)
+    to _sse_validate_environment(environment, allow_controls, tilde_exempt)
         if environment is nothing then
             give back nothing
         end
@@ -601,24 +925,122 @@ module sys_shellexpand
                 set sse_ve_fast_index to sse_ve_fast_index + 1
             end
             if sse_ve_fast_ok then
-                set sse_ve_fast_names_text to text.join(sse_ve_fast_keys, "")
-                set sse_ve_fast_values_text to text.join(sse_ve_fast_values, "")
+                // Scan entries individually so no whole-environment joined
+                // copies (which would multiply transient memory by 2-3x on
+                // attacker-sized environments) are allocated.
                 set sse_ve_fast_clean to yes
-                if _sse_has_unicode_controls(sse_ve_fast_names_text) then
-                    set sse_ve_fast_clean to no
-                end
-                if text.index_of(sse_ve_fast_names_text, SSE_NUL) is not nothing or text.index_of(sse_ve_fast_names_text, SSE_SENT_DOLLAR) is not nothing or text.index_of(sse_ve_fast_names_text, SSE_SENT_BACKSLASH) is not nothing or text.index_of(sse_ve_fast_names_text, SSE_SENT_SINGLE) is not nothing or text.index_of(sse_ve_fast_names_text, SSE_SENT_DOUBLE) is not nothing or text.index_of(sse_ve_fast_names_text, SSE_SENT_BACKTICK) is not nothing or text.index_of(sse_ve_fast_names_text, SSE_SENT_TILDE) is not nothing then
-                    set sse_ve_fast_clean to no
-                end
-                if text.index_of(sse_ve_fast_values_text, SSE_NUL) is not nothing or text.index_of(sse_ve_fast_values_text, SSE_SENT_DOLLAR) is not nothing or text.index_of(sse_ve_fast_values_text, SSE_SENT_BACKSLASH) is not nothing or text.index_of(sse_ve_fast_values_text, SSE_SENT_SINGLE) is not nothing or text.index_of(sse_ve_fast_values_text, SSE_SENT_DOUBLE) is not nothing or text.index_of(sse_ve_fast_values_text, SSE_SENT_BACKTICK) is not nothing or text.index_of(sse_ve_fast_values_text, SSE_SENT_TILDE) is not nothing then
-                    set sse_ve_fast_clean to no
+                set sse_ve_fast_index to 0
+                while sse_ve_fast_index < length(sse_ve_fast_keys)
+                    set sse_ve_fast_name to sse_ve_fast_keys[sse_ve_fast_index]
+                    if _sse_has_unicode_controls(sse_ve_fast_name) or _sse_has_reserved_sentinels(sse_ve_fast_name) then
+                        set sse_ve_fast_clean to no
+                        break
+                    end
+                    set sse_ve_fast_value to sse_ve_fast_values[sse_ve_fast_index]
+                    if _sse_has_reserved_sentinels(sse_ve_fast_value) then
+                        set sse_ve_fast_clean to no
+                        break
+                    end
+                    if allow_controls is not yes and _sse_has_value_controls(sse_ve_fast_value) then
+                        set sse_ve_fast_clean to no
+                        break
+                    end
+                    if tilde_exempt is yes and _sse_has_value_controls(sse_ve_fast_value) then
+                        // Defer to the slow path so only tilde-read keys keep the
+                        // control-character exemption.
+                        set sse_ve_fast_clean to no
+                        break
+                    end
+                    set sse_ve_fast_index to sse_ve_fast_index + 1
                 end
                 if sse_ve_fast_clean then
                     give back nothing
                 end
             end
         end
-        _sse_validate_environment_slow(environment)
+        if is_list(environment) then
+            set sse_ve_lf_count to length(environment)
+            if sse_ve_lf_count > SSE_MAX_ENV_ENTRIES then
+                _sse_fail("environment must have at most " + to_text(SSE_MAX_ENV_ENTRIES) + " entries")
+            end
+            if sse_ve_lf_count is 0 then
+                give back nothing
+            end
+            set sse_ve_lf_total to 0
+            set sse_ve_lf_key_chars to 0
+            set sse_ve_lf_ok to yes
+            for each sse_ve_lf_entry in environment
+                if not is_text(sse_ve_lf_entry) then
+                    set sse_ve_lf_ok to no
+                    break
+                end
+                set sse_ve_lf_len to length(sse_ve_lf_entry)
+                if sse_ve_lf_len > SSE_MAX_TEXT then
+                    set sse_ve_lf_ok to no
+                    break
+                end
+                set sse_ve_lf_total to sse_ve_lf_total + sse_ve_lf_len
+                if sse_ve_lf_total > SSE_MAX_ENV_TOTAL_CHARS then
+                    _sse_fail("environment must contain at most " + to_text(SSE_MAX_ENV_TOTAL_CHARS) + " characters in total")
+                end
+                set sse_ve_lf_equals to text.index_of(sse_ve_lf_entry, "=")
+                if sse_ve_lf_equals is nothing or sse_ve_lf_equals is 0 then
+                    set sse_ve_lf_ok to no
+                    break
+                end
+                set sse_ve_lf_name to text.slice(sse_ve_lf_entry, 0, sse_ve_lf_equals)
+                set sse_ve_lf_name_len to length(sse_ve_lf_name)
+                if sse_ve_lf_name_len > SSE_MAX_KEY_CHARS or sse_ve_lf_name is "__sse_prepared" then
+                    set sse_ve_lf_ok to no
+                    break
+                end
+                if sse_ve_lf_count > SSE_BULK_ENV_THRESHOLD and sse_ve_lf_name_len > SSE_MAX_BULK_KEY_CHARS then
+                    set sse_ve_lf_ok to no
+                    break
+                end
+                if text.index_of(SSE_NAME_START, text.slice(sse_ve_lf_name, 0, 1)) is nothing then
+                    set sse_ve_lf_ok to no
+                    break
+                end
+                set sse_ve_lf_char_index to 1
+                while sse_ve_lf_char_index < sse_ve_lf_name_len
+                    if text.index_of(SSE_NAME_CONTINUE, text.slice(sse_ve_lf_name, sse_ve_lf_char_index, 1)) is nothing then
+                        set sse_ve_lf_ok to no
+                        break
+                    end
+                    set sse_ve_lf_char_index to sse_ve_lf_char_index + 1
+                end
+                if not sse_ve_lf_ok then
+                    break
+                end
+                set sse_ve_lf_key_chars to sse_ve_lf_key_chars + sse_ve_lf_name_len
+                if sse_ve_lf_key_chars > SSE_MAX_KEY_TOTAL_CHARS then
+                    set sse_ve_lf_ok to no
+                    break
+                end
+                if sse_ve_lf_len - sse_ve_lf_equals - 1 > SSE_MAX_TEXT then
+                    set sse_ve_lf_ok to no
+                    break
+                end
+            end
+            if sse_ve_lf_ok then
+                set sse_ve_lf_joined to text.join(environment, "")
+                set sse_ve_lf_clean to yes
+                if text.index_of(sse_ve_lf_joined, SSE_SENT_DOLLAR) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKSLASH) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_SINGLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_DOUBLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKTICK) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_TILDE) is not nothing then
+                    set sse_ve_lf_clean to no
+                end
+                if sse_ve_lf_clean and _sse_has_value_controls(sse_ve_lf_joined) then
+                    set sse_ve_lf_clean to no
+                end
+                if tilde_exempt is yes and _sse_has_value_controls(sse_ve_lf_joined) then
+                    set sse_ve_lf_clean to no
+                end
+                if sse_ve_lf_clean then
+                    give back nothing
+                end
+            end
+        end
+        _sse_validate_environment_slow(environment, allow_controls, tilde_exempt)
         give back nothing
     end
 
@@ -638,132 +1060,336 @@ module sys_shellexpand
         give back no
     end
 
+    to _sse_text_less(left, right)
+        // Sort-based two-element comparison: Redblue has no relational
+        // operator for text, and sort() orders text deterministically.
+        if left is right then
+            give back no
+        end
+        set sse_tl_pair to sort([left, right])
+        give back sse_tl_pair[0] is left
+    end
+
+    to _sse_prepared_list_lookup(table, name)
+        // Sorted parallel name/value arrays, searched in O(log n). This
+        // replaces namedtuple construction so arbitrary validated list key
+        // names and 100k-entry duplicate-bearing lists index without any
+        // field-count limit or quadratic rescan.
+        set sse_pll_names to collections.field(table, "names")
+        set sse_pll_values to collections.field(table, "values")
+        set sse_pll_low to 0
+        set sse_pll_high to length(sse_pll_names)
+        while sse_pll_low < sse_pll_high
+            set sse_pll_mid to math.floor((sse_pll_low + sse_pll_high) / 2)
+            set sse_pll_name to sse_pll_names[sse_pll_mid]
+            if sse_pll_name is name then
+                give back {found: yes, value: sse_pll_values[sse_pll_mid]}
+            end
+            if _sse_text_less(sse_pll_name, name) then
+                set sse_pll_low to sse_pll_mid + 1
+            else
+                set sse_pll_high to sse_pll_mid
+            end
+        end
+        give back {found: no, value: nothing}
+    end
+
+    to _sse_prepared_state_lookup(state, name)
+        // Record wrappers index exact validated record field names. List
+        // wrappers use a sorted parallel name/value table with a binary
+        // search, so keyword names, "~user", "user:user", hyphens, dots and
+        // 100k-entry duplicate-bearing environments all take O(log n) lookup
+        // without namedtuple field-name or field-count restrictions and
+        // without mutating the prepared table on misses.
+        if _sse_field_or(state, "list", no) is yes then
+            set sse_pl_state to collections.field(state, "index")
+            if _sse_field_or(state, "encoded", no) is yes and is_record(sse_pl_state) then
+                give back _sse_prepared_list_lookup(sse_pl_state, name)
+            end
+            set sse_pl_found to no
+            set sse_pl_value to nothing
+            try
+                set sse_pl_value to collections.field(sse_pl_state, name)
+                set sse_pl_found to yes
+            catch error of Runtime failure
+                _sse_fail_recheck()
+                set sse_pl_found to no
+            end
+            give back {found: sse_pl_found, value: sse_pl_value}
+        end
+        set sse_pl_found to no
+        set sse_pl_value to nothing
+        try
+            set sse_pl_value to collections.field(state.index, name)
+            set sse_pl_found to yes
+        catch error of Runtime failure
+            _sse_fail_recheck()
+            set sse_pl_found to no
+        end
+        give back {found: sse_pl_found, value: sse_pl_value}
+    end
+
+    to _sse_prepared_registry_state(token_id)
+        if not is_text(token_id) then
+            give back nothing
+        end
+        if not is_list(_sse_prepared_ids) or not is_list(_sse_prepared_states) then
+            give back nothing
+        end
+        // Bounded FIFO registry of at most SSE_MAX_PREPARED_TOKENS entries.
+        // A linear scan over this small bounded table never mutates state on
+        // forged/miss probes, so hostile capabilities cannot grow it.
+        set sse_prs_index to 0
+        set sse_prs_total to length(_sse_prepared_ids)
+        while sse_prs_index < sse_prs_total
+            if _sse_prepared_ids[sse_prs_index] is token_id then
+                if sse_prs_index < length(_sse_prepared_states) then
+                    set sse_prs_state to _sse_prepared_states[sse_prs_index]
+                    if is_record(sse_prs_state) then
+                        give back sse_prs_state
+                    end
+                end
+                give back nothing
+            end
+            set sse_prs_index to sse_prs_index + 1
+        end
+        give back nothing
+    end
+
     to _sse_prepared_valid(environment)
+        // A prepared record carries an opaque capability id backed by a
+        // module-private registry entry. Forged, mutated or evicted
+        // capabilities fail closed before any state operation.
         if not is_record(environment) then
             give back no
         end
         set sse_pv_keys to keys(environment)
-        if not ("__sse_prepared" is in sse_pv_keys) then
+        if length(sse_pv_keys) is not 5 then
+            give back no
+        end
+        if not ("__sse_prepared" is in sse_pv_keys) or not ("capability" is in sse_pv_keys) or not ("list" is in sse_pv_keys) or not ("encoded" is in sse_pv_keys) or not ("allow_controls" is in sse_pv_keys) then
             give back no
         end
         if collections.field(environment, "__sse_prepared") is not yes then
             give back no
         end
-        if not ("names" is in sse_pv_keys) or not ("values" is in sse_pv_keys) or not ("nested" is in sse_pv_keys) then
+        set sse_pv_capability to collections.field(environment, "capability")
+        if not is_text(sse_pv_capability) then
             give back no
         end
-        set sse_pv_names to collections.field(environment, "names")
-        set sse_pv_values to collections.field(environment, "values")
-        if not is_list(sse_pv_names) or not is_list(sse_pv_values) then
+        set sse_pv_list to collections.field(environment, "list")
+        if sse_pv_list is not yes and sse_pv_list is not no then
             give back no
         end
-        if length(sse_pv_names) is not length(sse_pv_values) then
+        set sse_pv_encoded to collections.field(environment, "encoded")
+        if sse_pv_encoded is not yes and sse_pv_encoded is not no then
             give back no
         end
-        if not is_record(collections.field(environment, "nested")) then
+        if sse_pv_list is no and sse_pv_encoded is yes then
+            give back no
+        end
+        set sse_pv_allow to collections.field(environment, "allow_controls")
+        if sse_pv_allow is not yes and sse_pv_allow is not no then
+            give back no
+        end
+        set sse_pv_state to _sse_prepared_registry_state(sse_pv_capability)
+        if not is_record(sse_pv_state) then
+            give back no
+        end
+        if _sse_field_or(sse_pv_state, "list", nothing) is not sse_pv_list then
+            give back no
+        end
+        if _sse_field_or(sse_pv_state, "encoded", nothing) is not sse_pv_encoded then
+            give back no
+        end
+        if _sse_field_or(sse_pv_state, "allow_controls", nothing) is not sse_pv_allow then
             give back no
         end
         give back yes
     end
 
     to _sse_env_is_prepared(environment)
-        give back _sse_prepared_valid(environment)
+        // Any record that claims to be a prepared environment is authenticated
+        // here. A forged, mutated or evicted capability raises a distinct
+        // capability_invalid failure instead of downgrading into plain record
+        // field access on attacker-controlled data.
+        if is_record(environment) then
+            if "__sse_prepared" is in keys(environment) then
+                if not _sse_prepared_valid(environment) then
+                    _sse_fail_capability()
+                end
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _sse_encode_list_field(name)
+        // Map a validated list name to a namedtuple-legal field. Common
+        // NAME-only keys (letters, digits, underscore) take the fn prefix
+        // directly. Names with ~, -, . or : use the fe prefix plus a
+        // lossless escape of every escape character, so the two namespaces
+        // cannot collide and duplicate-name fallback uses the same mapping.
+        if text.index_of(name, "~") is nothing and text.index_of(name, "-") is nothing and text.index_of(name, ".") is nothing and text.index_of(name, ":") is nothing then
+            give back "fn" + name
+        end
+        set sse_ef_result to text.replace(name, "_", "__")
+        set sse_ef_result to text.replace(sse_ef_result, "~", "_T")
+        set sse_ef_result to text.replace(sse_ef_result, "-", "_M")
+        set sse_ef_result to text.replace(sse_ef_result, ".", "_D")
+        set sse_ef_result to text.replace(sse_ef_result, ":", "_C")
+        give back "fe" + sse_ef_result
     end
 
     to _sse_prepared_lookup(container, name)
-        // The prepared wrapper keeps the already-validated source record, so a
-        // direct field lookup is O(1) instead of rescanning a parallel name
-        // list. The name-list scan remains only as a defensive fallback for a
-        // wrapper whose source is not a record.
-        set sse_pl_source to container.source
-        if is_record(sse_pl_source) then
-            set sse_pl_found to no
-            set sse_pl_raw to nothing
-            try
-                set sse_pl_raw to collections.field(sse_pl_source, name)
-                set sse_pl_found to yes
-            catch error of Runtime failure
-                set sse_pl_found to no
-            end
-            if sse_pl_found then
-                give back {found: yes, value: sse_pl_raw}
-            end
+        if not _sse_prepared_valid(container) then
             give back {found: no, value: nothing}
         end
-        set sse_pl_names to container.names
-        set sse_pl_values to container.values
-        set sse_pl_index to 0
-        while sse_pl_index < length(sse_pl_names)
-            if sse_pl_names[sse_pl_index] is name then
-                give back {found: yes, value: sse_pl_values[sse_pl_index]}
+        set sse_pl_state to _sse_prepared_registry_state(_sse_field_or(container, "capability", nothing))
+        if not is_record(sse_pl_state) then
+            give back {found: no, value: nothing}
+        end
+        give back _sse_prepared_state_lookup(sse_pl_state, name)
+    end
+
+    to _sse_prepared_nested_lookup(container, container_name, name)
+        if not _sse_prepared_valid(container) then
+            give back {found: no, value: ""}
+        end
+        set sse_pnl_state to _sse_prepared_registry_state(_sse_field_or(container, "capability", nothing))
+        if not is_record(sse_pnl_state) then
+            give back {found: no, value: ""}
+        end
+        set sse_pnl_nested to _sse_field_or(sse_pnl_state, "nested", nothing)
+        if not is_record(sse_pnl_nested) then
+            give back {found: no, value: ""}
+        end
+        set sse_pnl_value to collections.get(sse_pnl_nested, container_name).value
+        if sse_pnl_value is nothing then
+            give back {found: no, value: ""}
+        end
+        set sse_pnl_result to _sse_prepared_lookup(sse_pnl_value, name)
+        if not is_record(sse_pnl_result) then
+            give back {found: no, value: ""}
+        end
+        if _sse_field_or(sse_pnl_result, "found", no) is not yes then
+            give back {found: no, value: ""}
+        end
+        give back {found: yes, value: _sse_field_or(sse_pnl_result, "value", "")}
+    end
+
+    to _sse_make_prepared_capability(state)
+        set _sse_prepared_counter to _sse_prepared_counter + 1
+        set sse_mc_token_id to hash_sha256(_sse_prepared_secret + "|capability|" + to_text(_sse_prepared_counter) + "|" + to_text(random_number()))
+        set _sse_prepared_ids to push(_sse_prepared_ids, sse_mc_token_id)
+        set _sse_prepared_states to push(_sse_prepared_states, state)
+        // Evict the oldest capability when the bounded registry is full.
+        if length(_sse_prepared_ids) > SSE_MAX_PREPARED_TOKENS or length(_sse_prepared_states) > SSE_MAX_PREPARED_TOKENS then
+            set sse_mc_total to length(_sse_prepared_ids)
+            if length(_sse_prepared_states) < sse_mc_total then
+                set sse_mc_total to length(_sse_prepared_states)
             end
-            set sse_pl_index to sse_pl_index + 1
+            set sse_mc_keep_from to sse_mc_total - SSE_MAX_PREPARED_TOKENS
+            if sse_mc_keep_from < 0 then
+                set sse_mc_keep_from to 0
+            end
+            set sse_mc_ids_trimmed to []
+            set sse_mc_states_trimmed to []
+            set sse_mc_reg_index to 0
+            while sse_mc_reg_index < sse_mc_total
+                if sse_mc_reg_index >= sse_mc_keep_from then
+                    append("sse_mc_ids_trimmed", _sse_prepared_ids[sse_mc_reg_index])
+                    append("sse_mc_states_trimmed", _sse_prepared_states[sse_mc_reg_index])
+                end
+                set sse_mc_reg_index to sse_mc_reg_index + 1
+            end
+            set _sse_prepared_ids to sse_mc_ids_trimmed
+            set _sse_prepared_states to sse_mc_states_trimmed
         end
-        give back {found: no, value: nothing}
+        give back sse_mc_token_id
     end
 
-    to _sse_build_prepared_record(source, nested)
-        set sse_bp_names to keys(source)
-        set sse_bp_values to values(source)
-        give back {__sse_prepared: yes, names: sse_bp_names, values: sse_bp_values, source: source, nested: nested}
+    to _sse_build_prepared_state(list_flag, encoded_flag, index, nested, allow_controls)
+        give back {list: list_flag, encoded: encoded_flag, index: index, nested: nested, allow_controls: allow_controls}
     end
 
-    to _sse_env_prepare_container(container)
-        give back _sse_build_prepared_record(container, collections.defaultdict(nothing))
+    to _sse_build_prepared_record(state)
+        give back {__sse_prepared: yes, capability: _sse_make_prepared_capability(state), list: _sse_field_or(state, "list", no), encoded: _sse_field_or(state, "encoded", no), allow_controls: _sse_field_or(state, "allow_controls", no)}
     end
 
-    to _sse_env_prepare_list(environment)
-        set sse_lp_records to []
-        set sse_lp_index to 0
-        for each sse_lp_entry in environment
-            set sse_lp_equals to text.index_of(sse_lp_entry, "=")
-            set sse_lp_name to text.slice(sse_lp_entry, 0, sse_lp_equals)
-            set sse_lp_value to text.slice(sse_lp_entry, sse_lp_equals + 1, length(sse_lp_entry) - sse_lp_equals - 1)
-            set sse_lp_index_text to to_text(sse_lp_index)
-            set sse_lp_pad to text.slice("00000000", 0, 8 - length(sse_lp_index_text))
-            append("sse_lp_records", sse_lp_name + SSE_NUL + sse_lp_pad + sse_lp_index_text + SSE_NUL + sse_lp_value)
-            set sse_lp_index to sse_lp_index + 1
-        end
+    to _sse_env_prepare_container(container, allow_controls)
+        set sse_epc_state to _sse_build_prepared_state(no, no, container, collections.defaultdict(nothing), allow_controls)
+        give back _sse_build_prepared_record(sse_epc_state)
+    end
+
+    to _sse_env_prepare_list(environment, allow_controls)
         set sse_lp_names to []
         set sse_lp_values to []
-        if length(sse_lp_records) > 0 then
-            set sse_lp_sorted to sort(sse_lp_records)
-            set sse_lp_pending_name to nothing
-            set sse_lp_pending_value to ""
-            for each sse_lp_record in sse_lp_sorted
-                set sse_lp_first_nul to text.index_of(sse_lp_record, SSE_NUL)
-                set sse_lp_name to text.slice(sse_lp_record, 0, sse_lp_first_nul)
-                set sse_lp_after_name to text.slice(sse_lp_record, sse_lp_first_nul + 1, length(sse_lp_record) - sse_lp_first_nul - 1)
-                set sse_lp_second_nul to text.index_of(sse_lp_after_name, SSE_NUL)
-                set sse_lp_value to text.slice(sse_lp_after_name, sse_lp_second_nul + 1, length(sse_lp_after_name) - sse_lp_second_nul - 1)
-                if sse_lp_pending_name is nothing then
-                    set sse_lp_pending_name to sse_lp_name
-                    set sse_lp_pending_value to sse_lp_value
-                else if sse_lp_name is sse_lp_pending_name then
-                    set sse_lp_pending_value to sse_lp_value
-                else
-                    append("sse_lp_names", sse_lp_pending_name)
-                    append("sse_lp_values", sse_lp_pending_value)
-                    set sse_lp_pending_name to sse_lp_name
-                    set sse_lp_pending_value to sse_lp_value
-                end
-            end
-            if sse_lp_pending_name is not nothing then
-                append("sse_lp_names", sse_lp_pending_name)
-                append("sse_lp_values", sse_lp_pending_value)
+        for each sse_lp_entry in environment
+            set sse_lp_equals to text.index_of(sse_lp_entry, "=")
+            append("sse_lp_names", text.slice(sse_lp_entry, 0, sse_lp_equals))
+            append("sse_lp_values", text.slice(sse_lp_entry, sse_lp_equals + 1, length(sse_lp_entry) - sse_lp_equals - 1))
+        end
+        // Sort by (name, position) and keep the last entry for each name,
+        // producing sorted parallel name/value tables searched by binary
+        // search. No namedtuple is constructed here, so list width, keyword
+        // names and names with tilde/colon/hyphen/dot never hit field-count or
+        // field-name limits at the 100k entry cap and prep stays O(n log n).
+        set sse_lp_keys to []
+        set sse_lp_width to 8
+        set sse_lp_count_text to to_text(length(sse_lp_names))
+        if length(sse_lp_count_text) > sse_lp_width then
+            set sse_lp_width to length(sse_lp_count_text)
+        end
+        set sse_lp_zeros to "00000000"
+        while length(sse_lp_zeros) < sse_lp_width
+            set sse_lp_zeros to sse_lp_zeros + "00000000"
+        end
+        set sse_lp_index to 0
+        for each sse_lp_name in sse_lp_names
+            set sse_lp_index_text to to_text(sse_lp_index)
+            set sse_lp_pad to text.slice(sse_lp_zeros, 0, sse_lp_width - length(sse_lp_index_text))
+            append("sse_lp_keys", sse_lp_name + SSE_NUL + sse_lp_pad + sse_lp_index_text)
+            set sse_lp_index to sse_lp_index + 1
+        end
+        set sse_lp_sorted to sort(sse_lp_keys)
+        set sse_lp_final_names to []
+        set sse_lp_final_values to []
+        set sse_lp_pending_name to nothing
+        set sse_lp_pending_value to ""
+        for each sse_lp_record in sse_lp_sorted
+            set sse_lp_first_nul to text.index_of(sse_lp_record, SSE_NUL)
+            set sse_lp_name to text.slice(sse_lp_record, 0, sse_lp_first_nul)
+            set sse_lp_position to to_number(text.slice(sse_lp_record, sse_lp_first_nul + 1, length(sse_lp_record) - sse_lp_first_nul - 1))
+            set sse_lp_value to sse_lp_values[sse_lp_position]
+            if sse_lp_pending_name is nothing then
+                set sse_lp_pending_name to sse_lp_name
+                set sse_lp_pending_value to sse_lp_value
+            else if sse_lp_name is sse_lp_pending_name then
+                set sse_lp_pending_value to sse_lp_value
+            else
+                append("sse_lp_final_names", sse_lp_pending_name)
+                append("sse_lp_final_values", sse_lp_pending_value)
+                set sse_lp_pending_name to sse_lp_name
+                set sse_lp_pending_value to sse_lp_value
             end
         end
-        give back collections.namedtuple(sse_lp_names, sse_lp_values)
+        if sse_lp_pending_name is not nothing then
+            append("sse_lp_final_names", sse_lp_pending_name)
+            append("sse_lp_final_values", sse_lp_pending_value)
+        end
+        set sse_lp_table to {names: sse_lp_final_names, values: sse_lp_final_values}
+        set sse_lp_encoded_state to _sse_build_prepared_state(yes, yes, sse_lp_table, collections.defaultdict(nothing), allow_controls)
+        give back _sse_build_prepared_record(sse_lp_encoded_state)
     end
 
-    to _sse_env_prepare(environment)
+    to _sse_env_prepare_with_controls(environment, allow_controls)
         if environment is nothing then
             give back nothing
         end
         set sse_ep_nested to collections.defaultdict(nothing)
         if is_list(environment) then
-            set sse_ep_source to _sse_env_prepare_list(environment)
-            give back _sse_build_prepared_record(sse_ep_source, sse_ep_nested)
+            give back _sse_env_prepare_list(environment, allow_controls)
         end
         if is_record(environment) then
             for each sse_ep_container_name in ["users", "USERS", "homes", "HOMES"]
@@ -773,16 +1399,22 @@ module sys_shellexpand
                     set sse_ep_container_raw to collections.field(environment, sse_ep_container_name)
                     set sse_ep_container_found to yes
                 catch error of Runtime failure
+                    _sse_fail_recheck()
                     set sse_ep_container_found to no
                 end
                 if sse_ep_container_found and is_record(sse_ep_container_raw) then
-                    set sse_ep_nested to collections.put(sse_ep_nested, sse_ep_container_name, _sse_env_prepare_container(sse_ep_container_raw))
+                    set sse_ep_nested to collections.put(sse_ep_nested, sse_ep_container_name, _sse_env_prepare_container(sse_ep_container_raw, allow_controls))
                 end
             end
-            give back _sse_build_prepared_record(environment, sse_ep_nested)
+            set sse_ep_state to _sse_build_prepared_state(no, no, environment, sse_ep_nested, allow_controls)
+            give back _sse_build_prepared_record(sse_ep_state)
         end
         _sse_fail("environment must be a record, a list, or nothing")
         give back nothing
+    end
+
+    to _sse_env_prepare(environment)
+        give back _sse_env_prepare_with_controls(environment, no)
     end
 
     to _sse_env_lookup(environment, name)
@@ -792,17 +1424,22 @@ module sys_shellexpand
         if not is_record(environment) then
             _sse_fail("environment must be a record, a list, or nothing")
         end
-        set sse_el_source to environment.source
-        if is_record(sse_el_source) then
-            set sse_el_found to no
-            set sse_el_raw to nothing
-            try
-                set sse_el_raw to collections.field(sse_el_source, name)
-                set sse_el_found to yes
-            catch error of Runtime failure
-                set sse_el_found to no
+        if _sse_env_is_prepared(environment) then
+            set sse_el_hit to _sse_prepared_lookup(environment, name)
+            if not sse_el_hit.found then
+                give back {found: no, value: ""}
             end
-            if not sse_el_found then
+            if is_text(sse_el_hit.value) then
+                give back {found: yes, value: _sse_value_text(sse_el_hit.value, "environment value for '" + name + "'")}
+            end
+            if is_number(sse_el_hit.value) then
+                give back {found: yes, value: _sse_value_text(sse_el_hit.value, "environment value for '" + name + "'")}
+            end
+            give back {found: no, value: ""}
+        end
+        if name is in keys(environment) then
+            set sse_el_raw to collections.field(environment, name)
+            if sse_el_raw is nothing then
                 give back {found: no, value: ""}
             end
             if is_text(sse_el_raw) then
@@ -812,23 +1449,6 @@ module sys_shellexpand
                 give back {found: yes, value: _sse_value_text(sse_el_raw, "environment value for '" + name + "'")}
             end
             give back {found: no, value: ""}
-        end
-        if _sse_env_is_prepared(environment) then
-            set sse_el_hit to _sse_prepared_lookup(environment, name)
-            if not sse_el_hit.found then
-                give back {found: no, value: ""}
-            end
-            if not is_text(sse_el_hit.value) then
-                give back {found: no, value: ""}
-            end
-            give back {found: yes, value: _sse_value_text(sse_el_hit.value, "environment value for '" + name + "'")}
-        end
-        if name is in keys(environment) then
-            set sse_el_raw to collections.field(environment, name)
-            if sse_el_raw is nothing then
-                give back {found: no, value: ""}
-            end
-            give back {found: yes, value: _sse_value_text(sse_el_raw, "environment value for '" + name + "'")}
         end
         give back {found: no, value: ""}
     end
@@ -841,11 +1461,7 @@ module sys_shellexpand
             give back {found: no, value: ""}
         end
         if _sse_env_is_prepared(environment) then
-            set sse_nl_container to collections.get(environment.nested, container_name).value
-            if sse_nl_container is nothing then
-                give back {found: no, value: ""}
-            end
-            give back _sse_env_lookup(sse_nl_container, name)
+            give back _sse_prepared_nested_lookup(environment, container_name, name)
         end
         if not (container_name is in keys(environment)) then
             give back {found: no, value: ""}
@@ -864,7 +1480,10 @@ module sys_shellexpand
                 give back sse_uh_nested
             end
         end
-        set sse_uh_candidates to ["~" + user, user, "home_" + user, "HOME_" + user, "home_" + text.lowercase(user), "HOME_" + text.lowercase(user), "user:" + user]
+        // Exact-case, tilde/container-prefixed candidates only. A bare variable
+        // name or case-folded fallback would let ~HOME/~PATH read arbitrary
+        // environment variables or cross-map ~Alice onto another user's home.
+        set sse_uh_candidates to ["~" + user, "home_" + user, "HOME_" + user, "user:" + user]
         for each sse_uh_name in sse_uh_candidates
             set sse_uh_result to _sse_env_lookup(environment, sse_uh_name)
             if sse_uh_result.found then
@@ -874,12 +1493,352 @@ module sys_shellexpand
         give back {found: no, value: ""}
     end
 
-    to _sse_is_drive_path(path)
-        set sse_idp_norm to regex.replace(text.replace(path, "\\", "/"), "/+", "/")
-        set sse_idp_segments to text.split(sse_idp_norm, "/")
-        for each sse_idp_segment in sse_idp_segments
-            if length(sse_idp_segment) >= 2 then
-                if text.slice(sse_idp_segment, 1, 1) is ":" and regex.is_match(text.slice(sse_idp_segment, 0, 1), "[A-Za-z]") then
+    to _sse_is_unicode_whitespace(character)
+        if not is_text(character) or character is "" then
+            give back no
+        end
+        if text.index_of(SSE_WHITESPACE_CHARS, character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _sse_is_unicode_control_char(character)
+        if not is_text(character) or character is "" then
+            give back no
+        end
+        if text.index_of(SSE_SANITIZE_CHARS, character) is not nothing then
+            give back yes
+        end
+        if _sse_is_astral_ignorable_char(character) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _sse_is_astral_ignorable_value(value)
+        if not is_text(value) or value is "" then
+            give back no
+        end
+        give back regex.is_match(value, SSE_ASTRAL_IGNORABLE_PATTERN)
+    end
+
+    to _sse_is_guard_padding_char(character)
+        // Match the union of Unicode White_Space and Unicode format/control
+        // characters that host trim/path normalizers may drop. Guard checks
+        // use the same classification as trimming helpers.
+        if _sse_is_unicode_whitespace(character) then
+            give back yes
+        end
+        if _sse_is_unicode_control_char(character) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _sse_is_ascii_letter(character)
+        if not is_text(character) or character is "" then
+            give back no
+        end
+        if text.index_of(SSE_ASCII_LETTERS, character) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    to _sse_guard_chunk_all_padding(chunk, allow_dot)
+        // Anchored character-class match: a single linear scan in the regex
+        // engine, with no per-character replace loop and no backtracking.
+        if allow_dot then
+            if regex.is_match(chunk, "^" + SSE_GUARD_PADDING_DOT_PATTERN + "*$") then
+                give back yes
+            end
+        else
+            if regex.is_match(chunk, "^" + SSE_GUARD_PADDING_PATTERN + "*$") then
+                give back yes
+            end
+        end
+        // Astral Default_Ignorable members are not in the BMP character
+        // class; scan per character only when the chunk actually contains one.
+        if not regex.is_match(chunk, SSE_ASTRAL_IGNORABLE_PATTERN) then
+            give back no
+        end
+        set sse_gcap_index to 0
+        set sse_gcap_total to length(chunk)
+        while sse_gcap_index < sse_gcap_total
+            set sse_gcap_char to text.slice(chunk, sse_gcap_index, 1)
+            if allow_dot and sse_gcap_char is "." then
+                set sse_gcap_index to sse_gcap_index + 1
+                skip
+            end
+            if not _sse_is_guard_padding_char(sse_gcap_char) then
+                give back no
+            end
+            set sse_gcap_index to sse_gcap_index + 1
+        end
+        give back yes
+    end
+
+    to _sse_strip_guard_padding(value)
+        // Remove every character a host trim/path normalizer may drop, in one
+        // linear character-class pass, so guarded components cannot hide
+        // "..", "//", or reserved device names behind embedded padding.
+        set sse_sgp_result to value
+        if regex.is_match(value, SSE_GUARD_PADDING_PATTERN) then
+            set sse_sgp_result to regex.replace(value, SSE_GUARD_PADDING_PATTERN, "")
+        end
+        if not regex.is_match(sse_sgp_result, SSE_ASTRAL_IGNORABLE_PATTERN) then
+            give back sse_sgp_result
+        end
+        set sse_sgp_chunks to []
+        set sse_sgp_total to length(sse_sgp_result)
+        set sse_sgp_index to 0
+        while sse_sgp_index < sse_sgp_total
+            set sse_sgp_char to text.slice(sse_sgp_result, sse_sgp_index, 1)
+            if not _sse_is_astral_ignorable_char(sse_sgp_char) then
+                append("sse_sgp_chunks", sse_sgp_char)
+            end
+            set sse_sgp_index to sse_sgp_index + 1
+        end
+        give back text.join(sse_sgp_chunks, "")
+    end
+
+    to _sse_collapse_repeated_slashes(path)
+        // Collapsing "//" -> "/" repeatedly is logarithmic in the longest
+        // slash run (<= 21 passes for SSE_MAX_TEXT), linear per pass, and
+        // uses literal replace rather than any backtracking regex.
+        set sse_crs_result to text.replace(path, "\\", "/")
+        while text.index_of(sse_crs_result, "//") is not nothing
+            set sse_crs_result to text.replace(sse_crs_result, "//", "/")
+        end
+        give back sse_crs_result
+    end
+
+    to _sse_hex_byte(byte)
+        if byte >= 48 and byte <= 57 then
+            give back byte - 48
+        end
+        if byte >= 65 and byte <= 70 then
+            give back byte - 55
+        end
+        if byte >= 97 and byte <= 102 then
+            give back byte - 87
+        end
+        give back -1
+    end
+
+    to _sse_percent_decode(path)
+        // Decode %XX octets one round. Returns {ok: no} when the decoded byte
+        // stream is not valid UTF-8 (overlong encodings such as %C0%AE for "."
+        // or lone continuation bytes), so callers can fail closed.
+        if not is_text(path) or text.index_of(path, "%") is nothing then
+            give back {ok: yes, changed: no, text: path}
+        end
+        set sse_pd_source to bytes.from_text(path)
+        set sse_pd_total to length(sse_pd_source)
+        set sse_pd_bytes to []
+        set sse_pd_changed to no
+        set sse_pd_index to 0
+        while sse_pd_index < sse_pd_total
+            if sse_pd_source[sse_pd_index] is 37 and sse_pd_index + 2 < sse_pd_total then
+                set sse_pd_hi to _sse_hex_byte(sse_pd_source[sse_pd_index + 1])
+                set sse_pd_lo to _sse_hex_byte(sse_pd_source[sse_pd_index + 2])
+                if sse_pd_hi >= 0 and sse_pd_lo >= 0 then
+                    append("sse_pd_bytes", sse_pd_hi * 16 + sse_pd_lo)
+                    set sse_pd_index to sse_pd_index + 3
+                    set sse_pd_changed to yes
+                    skip
+                end
+            end
+            append("sse_pd_bytes", sse_pd_source[sse_pd_index])
+            set sse_pd_index to sse_pd_index + 1
+        end
+        if not sse_pd_changed then
+            give back {ok: yes, changed: no, text: path}
+        end
+        try
+            set sse_pd_text to bytes.text(sse_pd_bytes)
+        catch error of Runtime failure
+            give back {ok: no, changed: yes, text: ""}
+        end
+        give back {ok: yes, changed: yes, text: sse_pd_text}
+    end
+
+    to _sse_percent_guard_problem(path, source, value_text)
+        // Percent-encoded and overlong-UTF-8 traversal forms ("%2e%2e%2f",
+        // "%c0%ae") bypass ASCII path checks on hosts that decode before use.
+        // Decode bounded rounds and re-run every structural path check on the
+        // decoded text; non-UTF-8 octets fail closed as invalid_encoding.
+        if not is_text(path) or text.index_of(path, "%") is nothing then
+            give back nothing
+        end
+        set sse_pg_round to 0
+        set sse_pg_current to path
+        while sse_pg_round < 3
+            set sse_pg_decode to _sse_percent_decode(sse_pg_current)
+            if not sse_pg_decode.ok then
+                give back _sse_error("invalid_encoding", "expanded path must not contain invalid percent-encoded bytes", {input: source, value: value_text})
+            end
+            if not sse_pg_decode.changed then
+                give back nothing
+            end
+            set sse_pg_current to sse_pg_decode.text
+            if _sse_is_unc_path(sse_pg_current) then
+                give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: value_text})
+            end
+            if _sse_is_device_path(sse_pg_current) then
+                give back _sse_error("unsafe_home", "expanded path must not be a device path", {input: source, value: value_text})
+            end
+            if _sse_has_parent_segment(sse_pg_current) then
+                give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: value_text})
+            end
+            if _sse_is_ads_path(sse_pg_current) then
+                give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, value: value_text})
+            end
+            if _sse_is_reserved_windows_name(sse_pg_current) then
+                give back _sse_error("unsafe_home", "expanded path must not use a reserved Windows device name", {input: source, value: value_text})
+            end
+            if _sse_is_drive_path(sse_pg_current) then
+                give back _sse_error("unsafe_home", "expanded path must not use a drive prefix", {input: source, value: value_text})
+            end
+            if text.index_of(sse_pg_current, "%") is nothing then
+                give back nothing
+            end
+            set sse_pg_round to sse_pg_round + 1
+        end
+        // Still percent-encoded after three rounds: nested encoding depth is
+        // not legitimate in a path operand, so fail closed.
+        give back _sse_error("invalid_encoding", "expanded path must not contain nested percent-encoding", {input: source, value: value_text})
+    end
+
+    to _sse_fold_fullwidth(path)
+        // NFKC folds fullwidth ASCII forms U+FF01-U+FF5E (including fullwidth
+        // letters, digits, slash, backslash, colon, question mark and dot) to
+        // their ASCII equivalents so "ＣＯＮ", "／？？／x" and fullwidth dots
+        // reach the structural path checks.
+        if not is_text(path) then
+            give back path
+        end
+        if not regex.is_match(path, SSE_FULLWIDTH_PATTERN) then
+            give back path
+        end
+        set sse_ff_chunks to []
+        set sse_ff_total to length(path)
+        set sse_ff_index to 0
+        while sse_ff_index < sse_ff_total
+            set sse_ff_char to text.slice(path, sse_ff_index, 1)
+            set sse_ff_pos to text.index_of(SSE_FULLWIDTH_FROM, sse_ff_char)
+            if sse_ff_pos is nothing then
+                append("sse_ff_chunks", sse_ff_char)
+            else
+                append("sse_ff_chunks", text.slice(SSE_FULLWIDTH_TO, sse_ff_pos, 1))
+            end
+            set sse_ff_index to sse_ff_index + 1
+        end
+        give back text.join(sse_ff_chunks, "")
+    end
+
+    to _sse_fold_path_aliases(path)
+        // Fold compatibility equivalents of "/", "\", ".", and ":" that
+        // Unicode NFKC/NFKD (or a host path normalizer) may collapse onto the
+        // ASCII path metacharacters. Left unhandled they smuggle "..", UNC
+        // prefixes, drive references, or ADS colons past the ASCII checks.
+        set sse_fpa_path to _sse_fold_fullwidth(path)
+        if not regex.is_match(sse_fpa_path, SSE_PATH_ALIAS_PATTERN) then
+            give back sse_fpa_path
+        end
+        set sse_fpa_result to sse_fpa_path
+        set sse_fpa_index to 0
+        while sse_fpa_index < length(SSE_PATH_ALIAS_FROM)
+            set sse_fpa_from to SSE_PATH_ALIAS_FROM[sse_fpa_index]
+            if text.index_of(sse_fpa_result, sse_fpa_from) is not nothing then
+                set sse_fpa_result to text.replace(sse_fpa_result, sse_fpa_from, SSE_PATH_ALIAS_TO[sse_fpa_index])
+            end
+            set sse_fpa_index to sse_fpa_index + 1
+        end
+        give back sse_fpa_result
+    end
+
+    to _sse_normalize_path_slashes(path)
+        // Linear replacement for regex.replace(text.replace(path, "\\", "/"),
+        // "/+", "/"). Never backtrack: each character is visited once.
+        set sse_nps_folded to _sse_fold_path_aliases(path)
+        set sse_nps_slashes to text.replace(sse_nps_folded, "\\", "/")
+        give back _sse_collapse_repeated_slashes(sse_nps_slashes)
+    end
+
+    to _sse_trim_trailing_guard_chars(value)
+        set sse_ttg_end to length(value)
+        while sse_ttg_end > 0
+            if not _sse_is_guard_padding_char(text.slice(value, sse_ttg_end - 1, 1)) then
+                break
+            end
+            set sse_ttg_chunk_len to SSE_TRIM_CHUNK_CHARS
+            if sse_ttg_end < sse_ttg_chunk_len then
+                set sse_ttg_chunk_len to sse_ttg_end
+            end
+            set sse_ttg_chunk to text.slice(value, sse_ttg_end - sse_ttg_chunk_len, sse_ttg_chunk_len)
+            if _sse_guard_chunk_all_padding(sse_ttg_chunk, no) then
+                set sse_ttg_end to sse_ttg_end - sse_ttg_chunk_len
+            else
+                set sse_ttg_index to sse_ttg_end
+                while sse_ttg_index > sse_ttg_end - sse_ttg_chunk_len
+                    if _sse_is_guard_padding_char(text.slice(value, sse_ttg_index - 1, 1)) then
+                        set sse_ttg_index to sse_ttg_index - 1
+                    else
+                        break
+                    end
+                end
+                set sse_ttg_end to sse_ttg_index
+                break
+            end
+        end
+        if sse_ttg_end is length(value) then
+            give back value
+        end
+        give back text.slice(value, 0, sse_ttg_end)
+    end
+
+    to _sse_trim_trailing_reserved_padding(value)
+        set sse_trp_end to length(value)
+        while sse_trp_end > 0
+            set sse_trp_last to text.slice(value, sse_trp_end - 1, 1)
+            if sse_trp_last is not "." and not _sse_is_guard_padding_char(sse_trp_last) then
+                break
+            end
+            set sse_trp_chunk_len to SSE_TRIM_CHUNK_CHARS
+            if sse_trp_end < sse_trp_chunk_len then
+                set sse_trp_chunk_len to sse_trp_end
+            end
+            set sse_trp_chunk to text.slice(value, sse_trp_end - sse_trp_chunk_len, sse_trp_chunk_len)
+            if _sse_guard_chunk_all_padding(sse_trp_chunk, yes) then
+                set sse_trp_end to sse_trp_end - sse_trp_chunk_len
+            else
+                set sse_trp_index to sse_trp_end
+                while sse_trp_index > sse_trp_end - sse_trp_chunk_len
+                    set sse_trp_char to text.slice(value, sse_trp_index - 1, 1)
+                    if sse_trp_char is "." or _sse_is_guard_padding_char(sse_trp_char) then
+                        set sse_trp_index to sse_trp_index - 1
+                    else
+                        break
+                    end
+                end
+                set sse_trp_end to sse_trp_index
+                break
+            end
+        end
+        if sse_trp_end is length(value) then
+            give back value
+        end
+        give back text.slice(value, 0, sse_trp_end)
+    end
+
+    to _sse_has_drive_prefix(path)
+        set sse_hdp_norm to _sse_normalize_path_slashes(path)
+        set sse_hdp_segments to text.split(sse_hdp_norm, "/")
+        for each sse_hdp_segment in sse_hdp_segments
+            if length(sse_hdp_segment) >= 2 then
+                if text.slice(sse_hdp_segment, 1, 1) is ":" and _sse_is_ascii_letter(text.slice(sse_hdp_segment, 0, 1)) then
                     give back yes
                 end
             end
@@ -887,33 +1846,218 @@ module sys_shellexpand
         give back no
     end
 
+    to _sse_is_drive_path(path)
+        if _sse_is_time_like(path) then
+            give back no
+        end
+        if _sse_is_url_like(path) then
+            // A scheme prefix exempts only the scheme colon itself; drive
+            // references after the authority (file:///C:/Windows, or any
+            // scheme whose remainder carries a drive) are still rejected.
+            set sse_idp_rest to _sse_url_remainder(path)
+            if _sse_has_drive_prefix(sse_idp_rest) then
+                give back yes
+            end
+            if text.lowercase(text.slice(text.trim(path), 0, 5)) is "file:" then
+                give back _sse_has_drive_prefix(path)
+            end
+            give back no
+        end
+        give back _sse_has_drive_prefix(path)
+    end
+
+    to _sse_url_remainder(value)
+        set sse_ur_trimmed to text.trim(value)
+        set sse_ur_sep to text.index_of(sse_ur_trimmed, "://")
+        if sse_ur_sep is nothing then
+            give back sse_ur_trimmed
+        end
+        give back text.slice(sse_ur_trimmed, sse_ur_sep + 3, length(sse_ur_trimmed) - sse_ur_sep - 3)
+    end
+
+    to _sse_is_url_like(value)
+        set sse_iul_trimmed to text.trim(value)
+        if length(sse_iul_trimmed) < 4 or length(sse_iul_trimmed) > 2048 then
+            give back no
+        end
+        if not regex.is_match(sse_iul_trimmed, "^[A-Za-z][A-Za-z0-9+.-]*://") then
+            give back no
+        end
+        // "file://" URLs address local paths (file:///C:/Windows,
+        // file:///etc/passwd), so they never earn the URL exemption.
+        if text.lowercase(text.slice(sse_iul_trimmed, 0, 5)) is "file:" then
+            give back no
+        end
+        give back yes
+    end
+
+    to _sse_is_time_like(value)
+        set sse_itl_trimmed to text.trim(value)
+        if length(sse_itl_trimmed) > 64 or text.index_of(sse_itl_trimmed, ":") is nothing then
+            give back no
+        end
+        give back regex.is_match(sse_itl_trimmed, "^[0-9]{1,4}([-/.][0-9]{1,2}){0,2}([T ]?[0-9]{1,2}:[0-9]{1,2}(:[0-9]{1,2})?([.][0-9]+)?)?(Z|[+-][0-9]{1,2}:?[0-9]{1,2})?$")
+    end
+
+    to _sse_path_list_entries(value)
+        // A POSIX PATH list uses colons only as entry separators, normally
+        // before "/" or "." (or at the end for an empty entry). ADS colons
+        // inside a filename ("file:secret") and drive prefixes ("C:/x") are
+        // deliberately rejected so the security checks still see them.
+        // Returns the folded entry list, or nothing when not a PATH list.
+        // A URL's scheme colon is not a POSIX PATH-list separator.
+        if _sse_is_url_like(value) then
+            give back nothing
+        end
+        set sse_ple_folded to _sse_fold_path_aliases(value)
+        if text.index_of(sse_ple_folded, ":") is nothing then
+            give back nothing
+        end
+        if _sse_has_drive_prefix(sse_ple_folded) then
+            give back nothing
+        end
+        set sse_ple_total to length(sse_ple_folded)
+        set sse_ple_entries to []
+        set sse_ple_start to 0
+        set sse_ple_index to 0
+        while sse_ple_index < sse_ple_total
+            if text.slice(sse_ple_folded, sse_ple_index, 1) is ":" then
+                set sse_ple_next_pos to sse_ple_index + 1
+                set sse_ple_is_sep to no
+                if sse_ple_next_pos >= sse_ple_total then
+                    set sse_ple_is_sep to yes
+                else
+                    set sse_ple_next to text.slice(sse_ple_folded, sse_ple_next_pos, 1)
+                    if sse_ple_next is "/" or sse_ple_next is "\\" then
+                        set sse_ple_is_sep to yes
+                    else if sse_ple_next is "." then
+                        set sse_ple_after_dot to sse_ple_next_pos + 1
+                        if sse_ple_after_dot >= sse_ple_total then
+                            set sse_ple_is_sep to yes
+                        else
+                            set sse_ple_dot_next to text.slice(sse_ple_folded, sse_ple_after_dot, 1)
+                            if sse_ple_dot_next is "/" or sse_ple_dot_next is "\\" then
+                                set sse_ple_is_sep to yes
+                            else if sse_ple_dot_next is "." then
+                                set sse_ple_after_dots to sse_ple_after_dot + 1
+                                if sse_ple_after_dots >= sse_ple_total then
+                                    set sse_ple_is_sep to yes
+                                else
+                                    set sse_ple_dots_next to text.slice(sse_ple_folded, sse_ple_after_dots, 1)
+                                    if sse_ple_dots_next is "/" or sse_ple_dots_next is "\\" then
+                                        set sse_ple_is_sep to yes
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                if not sse_ple_is_sep then
+                    give back nothing
+                end
+                append("sse_ple_entries", text.slice(sse_ple_folded, sse_ple_start, sse_ple_index - sse_ple_start))
+                set sse_ple_start to sse_ple_index + 1
+            end
+            set sse_ple_index to sse_ple_index + 1
+        end
+        append("sse_ple_entries", text.slice(sse_ple_folded, sse_ple_start, sse_ple_total - sse_ple_start))
+        give back sse_ple_entries
+    end
+
+    to _sse_is_path_list_like(value)
+        give back _sse_path_list_entries(value) is not nothing
+    end
+
     to _sse_is_ads_path(path)
         // Any colon inside a path segment is a Windows alternate data stream
         // marker ("file:secret") or a drive reference, including forms such as
         // "/home/a/file:secret" that the single-letter drive check misses.
-        set sse_ia_norm to regex.replace(text.replace(path, "\\", "/"), "/+", "/")
+        // URLs, timestamps and PATH-list separators keep colons literal, and
+        // bare tokens without a path separator ("hello:world", "mailto:x")
+        // are benign instead of being rejected as streams.
+        if _sse_is_time_like(path) then
+            give back no
+        end
+        set sse_ia_subject to path
+        if _sse_is_url_like(path) then
+            // Only the scheme colon is exempt; ADS colons in the remainder
+            // (http://host/a/file:secret) still count, and file:// URLs are
+            // not URL-like at all.
+            set sse_ia_subject to _sse_url_remainder(path)
+        end
+        set sse_ia_norm to _sse_normalize_path_slashes(sse_ia_subject)
+        if text.index_of(sse_ia_norm, ":") is nothing then
+            give back no
+        end
+        if text.index_of(sse_ia_norm, "/") is nothing then
+            give back no
+        end
+        if _sse_is_path_list_like(sse_ia_subject) then
+            give back no
+        end
         for each sse_ia_segment in text.split(sse_ia_norm, "/")
-            if text.index_of(sse_ia_segment, ":") is not nothing then
+            set sse_ia_check to sse_ia_segment
+            if _sse_ends_with(sse_ia_check, ":") then
+                set sse_ia_check to text.slice(sse_ia_check, 0, length(sse_ia_check) - 1)
+            end
+            if text.index_of(sse_ia_check, ":") is not nothing then
                 give back yes
             end
         end
         give back no
     end
 
+    to _sse_trim_path_guard_chars(path)
+        set sse_tpg_path to _sse_fold_path_aliases(path)
+        set sse_tpg_index to 0
+        set sse_tpg_total to length(sse_tpg_path)
+        while sse_tpg_index < sse_tpg_total
+            if not _sse_is_guard_padding_char(text.slice(sse_tpg_path, sse_tpg_index, 1)) then
+                break
+            end
+            set sse_tpg_chunk_len to SSE_TRIM_CHUNK_CHARS
+            if sse_tpg_total - sse_tpg_index < sse_tpg_chunk_len then
+                set sse_tpg_chunk_len to sse_tpg_total - sse_tpg_index
+            end
+            set sse_tpg_chunk to text.slice(sse_tpg_path, sse_tpg_index, sse_tpg_chunk_len)
+            if _sse_guard_chunk_all_padding(sse_tpg_chunk, no) then
+                set sse_tpg_index to sse_tpg_index + sse_tpg_chunk_len
+            else
+                set sse_tpg_scan to sse_tpg_index
+                while sse_tpg_scan < sse_tpg_index + sse_tpg_chunk_len
+                    if _sse_is_guard_padding_char(text.slice(sse_tpg_path, sse_tpg_scan, 1)) then
+                        set sse_tpg_scan to sse_tpg_scan + 1
+                    else
+                        break
+                    end
+                end
+                set sse_tpg_index to sse_tpg_scan
+                break
+            end
+        end
+        if sse_tpg_index is 0 then
+            give back sse_tpg_path
+        end
+        give back text.slice(sse_tpg_path, sse_tpg_index, sse_tpg_total - sse_tpg_index)
+    end
+
     to _sse_is_reserved_windows_name(path)
         // Reject Windows reserved device names (CON, PRN, AUX, NUL, COM1-9,
         // LPT1-9, CONIN$, CONOUT$, superscript COM/LPT variants), including
-        // case variants, trailing dots/spaces and "CON.txt" style names, in
-        // any path segment.
-        set sse_rn_norm to regex.replace(text.replace(path, "\\", "/"), "/+", "/")
+        // case variants, trailing dots/spaces/Unicode padding and "CON.txt"
+        // style names, in any path segment.
+        set sse_rn_norm to _sse_normalize_path_slashes(path)
         set sse_rn_reserved to ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "conin$", "conout$", "com\u00B9", "com\u00B2", "com\u00B3", "lpt\u00B9", "lpt\u00B2", "lpt\u00B3"]
         for each sse_rn_segment in text.split(sse_rn_norm, "/")
-            set sse_rn_trimmed to regex.replace(sse_rn_segment, "[ .]+$", "")
-            set sse_rn_name to text.lowercase(sse_rn_trimmed)
+            set sse_rn_segment to _sse_trim_path_guard_chars(sse_rn_segment)
+            set sse_rn_segment to _sse_trim_trailing_reserved_padding(sse_rn_segment)
+            set sse_rn_segment to _sse_strip_guard_padding(sse_rn_segment)
+            set sse_rn_name to text.lowercase(sse_rn_segment)
             set sse_rn_dot to text.index_of(sse_rn_name, ".")
             if sse_rn_dot is not nothing then
                 set sse_rn_name to text.slice(sse_rn_name, 0, sse_rn_dot)
             end
+            set sse_rn_name to _sse_trim_trailing_reserved_padding(sse_rn_name)
             if sse_rn_name is in sse_rn_reserved then
                 give back yes
             end
@@ -925,7 +2069,13 @@ module sys_shellexpand
         if length(path) < 2 then
             give back no
         end
-        set sse_idv_norm to text.lowercase(text.replace(path, "\\", "/"))
+        set sse_idv_trimmed to _sse_trim_path_guard_chars(path)
+        set sse_idv_prefix_text to sse_idv_trimmed
+        if length(sse_idv_prefix_text) > 512 then
+            set sse_idv_prefix_text to text.slice(sse_idv_prefix_text, 0, 512)
+        end
+        set sse_idv_prefix_text to _sse_fold_path_aliases(sse_idv_prefix_text)
+        set sse_idv_norm to text.lowercase(text.replace(_sse_strip_guard_padding(sse_idv_prefix_text), "\\", "/"))
         set sse_idv_prefixes to ["/??/", "//./", "//?/", "/device/", "/device", "/global??/", "/global??", "/dosdevices/", "/dosdevices"]
         for each sse_idv_prefix in sse_idv_prefixes
             if sse_idv_norm is sse_idv_prefix or text.starts_with(sse_idv_norm, sse_idv_prefix) then
@@ -936,30 +2086,39 @@ module sys_shellexpand
     end
 
     to _sse_component_is_parent(segment)
+        // Trim leading padding before drive detection, then require that every
+        // remaining character is either a dot or guard padding. This catches
+        // "..", ".. .", ". .", "\u200B..", "....", and embedded control
+        // padding, all of which a host normalizer may collapse to "..".
+        set sse_cip_trimmed to _sse_trim_path_guard_chars(segment)
         set sse_cip_start to 0
-        if length(segment) >= 2 then
-            if text.slice(segment, 1, 1) is ":" and regex.is_match(text.slice(segment, 0, 1), "[A-Za-z]") then
+        if length(sse_cip_trimmed) >= 2 then
+            if text.slice(sse_cip_trimmed, 1, 1) is ":" and _sse_is_ascii_letter(text.slice(sse_cip_trimmed, 0, 1)) then
                 set sse_cip_start to 2
             end
         end
-        set sse_cip_len to length(segment)
-        set sse_cip_trimmed to regex.replace(segment, "[ .]+$", "")
-        set sse_cip_end to length(sse_cip_trimmed)
-        set sse_cip_core_len to sse_cip_end - sse_cip_start
-        if sse_cip_core_len < 0 then
-            set sse_cip_core_len to 0
+        set sse_cip_core to text.slice(sse_cip_trimmed, sse_cip_start, length(sse_cip_trimmed) - sse_cip_start)
+        // A trailing colon on "..:" is an empty ADS marker on a parent
+        // component; strip trailing colons before classifying it.
+        while _sse_ends_with(sse_cip_core, ":")
+            set sse_cip_core to text.slice(sse_cip_core, 0, length(sse_cip_core) - 1)
         end
-        if sse_cip_core_len is 2 then
-            if text.slice(segment, sse_cip_start, 2) is ".." then
-                give back yes
-            end
+        if length(sse_cip_core) < 2 then
+            give back no
         end
-        if sse_cip_core_len is 0 then
-            if sse_cip_len - sse_cip_start >= 2 then
-                if text.slice(segment, sse_cip_start, 1) is "." then
-                    give back yes
-                end
-            end
+        if text.index_of(sse_cip_core, ".") is nothing then
+            give back no
+        end
+        set sse_cip_rest to text.replace(sse_cip_core, ".", "")
+        set sse_cip_dots to length(sse_cip_core) - length(sse_cip_rest)
+        if sse_cip_dots < 2 then
+            give back no
+        end
+        if sse_cip_rest is "" then
+            give back yes
+        end
+        if _sse_guard_chunk_all_padding(sse_cip_rest, no) then
+            give back yes
         end
         give back no
     end
@@ -968,7 +2127,7 @@ module sys_shellexpand
         if length(path) < 2 then
             give back no
         end
-        set sse_hps_norm to regex.replace(text.replace(path, "\\", "/"), "/+", "/")
+        set sse_hps_norm to _sse_normalize_path_slashes(path)
         set sse_hps_segments to text.split(sse_hps_norm, "/")
         for each sse_hps_segment in sse_hps_segments
             if _sse_component_is_parent(sse_hps_segment) then
@@ -1003,37 +2162,99 @@ module sys_shellexpand
         if length(path) < 2 then
             give back no
         end
-        set sse_iu_first to text.slice(path, 0, 1)
-        set sse_iu_second to text.slice(path, 1, 1)
-        if (sse_iu_first is "/" or sse_iu_first is "\\") and (sse_iu_second is "/" or sse_iu_second is "\\") then
+        set sse_iu_trimmed to _sse_trim_path_guard_chars(path)
+        if length(sse_iu_trimmed) < 2 then
+            give back no
+        end
+        set sse_iu_first to text.slice(sse_iu_trimmed, 0, 1)
+        if sse_iu_first is not "/" and sse_iu_first is not "\\" then
+            give back no
+        end
+        // Skip padding between the two separators so "/\u200B/evil" cannot
+        // become a UNC path when a host drops the zero-width character.
+        set sse_iu_rest to _sse_trim_path_guard_chars(text.slice(sse_iu_trimmed, 1, length(sse_iu_trimmed) - 1))
+        if length(sse_iu_rest) < 1 then
+            give back no
+        end
+        set sse_iu_second to text.slice(sse_iu_rest, 0, 1)
+        if sse_iu_second is "/" or sse_iu_second is "\\" then
             give back yes
         end
         give back no
     end
 
-    to _sse_path_guard_check(path, source, value_text)
-        if _sse_is_unc_path(path) then
+    to _sse_path_guard_entry(entry, source, value_text)
+        set sse_pge_entry to _sse_trim_path_guard_chars(entry)
+        set sse_pge_percent to _sse_percent_guard_problem(sse_pge_entry, source, value_text)
+        if sse_pge_percent is not nothing then
+            give back sse_pge_percent
+        end
+        if _sse_is_unc_path(sse_pge_entry) then
             give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: value_text})
         end
-        if _sse_is_device_path(path) then
+        if _sse_is_device_path(sse_pge_entry) then
             give back _sse_error("unsafe_home", "expanded path must not be a device path", {input: source, value: value_text})
         end
-        if _sse_has_parent_segment(path) then
+        if _sse_has_parent_segment(sse_pge_entry) then
             give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: value_text})
         end
-        if _sse_is_ads_path(path) then
+        if _sse_is_ads_path(sse_pge_entry) then
             give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, value: value_text})
         end
-        if _sse_is_reserved_windows_name(path) then
+        if _sse_is_reserved_windows_name(sse_pge_entry) then
             give back _sse_error("unsafe_home", "expanded path must not use a reserved Windows device name", {input: source, value: value_text})
         end
-        if _sse_is_drive_path(path) then
+        if _sse_is_drive_path(sse_pge_entry) then
             give back _sse_error("unsafe_home", "expanded path must not use a drive prefix", {input: source, value: value_text})
         end
         give back nothing
     end
 
-    to _sse_safe_home(home, guard_path)
+    to _sse_path_guard_check(path, source, value_text)
+        // Inspect the path after leading whitespace/control characters so a
+        // consumer that trims the value cannot turn "\n//host" into a UNC
+        // path or "\t/device/x" into a device path. Full Unicode White_Space
+        // and format/control characters are classified consistently.
+        set sse_pg_path to _sse_trim_path_guard_chars(path)
+        set sse_pg_percent to _sse_percent_guard_problem(sse_pg_path, source, value_text)
+        if sse_pg_percent is not nothing then
+            give back sse_pg_percent
+        end
+        if _sse_is_unc_path(sse_pg_path) then
+            give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: value_text})
+        end
+        if _sse_is_device_path(sse_pg_path) then
+            give back _sse_error("unsafe_home", "expanded path must not be a device path", {input: source, value: value_text})
+        end
+        // PATH-list values are validated entry by entry so a benign colon
+        // separator cannot hide traversal ("/bin:../x") or a stream colon in
+        // an individual entry ("/bin:/home/a/file:secret").
+        set sse_pg_entries to _sse_path_list_entries(sse_pg_path)
+        if sse_pg_entries is not nothing then
+            for each sse_pg_entry in sse_pg_entries
+                set sse_pg_entry_error to _sse_path_guard_entry(sse_pg_entry, source, value_text)
+                if sse_pg_entry_error is not nothing then
+                    give back sse_pg_entry_error
+                end
+            end
+            give back nothing
+        end
+        if _sse_has_parent_segment(sse_pg_path) then
+            give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: value_text})
+        end
+        if _sse_is_ads_path(sse_pg_path) then
+            give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, value: value_text})
+        end
+        if _sse_is_reserved_windows_name(sse_pg_path) then
+            give back _sse_error("unsafe_home", "expanded path must not use a reserved Windows device name", {input: source, value: value_text})
+        end
+        if _sse_is_drive_path(sse_pg_path) then
+            give back _sse_error("unsafe_home", "expanded path must not use a drive prefix", {input: source, value: value_text})
+        end
+        give back nothing
+    end
+
+    to _sse_safe_home(home, guard_path, allow_controls)
         if not is_text(home) then
             give back "home must be text"
         end
@@ -1049,22 +2270,22 @@ module sys_shellexpand
         if text.index_of(home, SSE_SENT_DOLLAR) is not nothing or text.index_of(home, SSE_SENT_BACKSLASH) is not nothing or text.index_of(home, SSE_SENT_SINGLE) is not nothing or text.index_of(home, SSE_SENT_DOUBLE) is not nothing or text.index_of(home, SSE_SENT_BACKTICK) is not nothing or text.index_of(home, SSE_SENT_TILDE) is not nothing then
             give back "home must not contain reserved private-use sentinel characters"
         end
-        if _sse_has_unicode_controls(home) then
+        if allow_controls is not yes and _sse_has_unicode_controls(home) then
             give back "home must not contain control characters"
         end
-        if _sse_is_unc_path(home) then
+        if guard_path and _sse_is_unc_path(home) then
             give back "home must not be a UNC path"
         end
-        if _sse_is_device_path(home) then
+        if guard_path and _sse_is_device_path(home) then
             give back "home must not be a device path"
         end
-        if _sse_is_ads_path(home) then
+        if guard_path and _sse_is_ads_path(home) then
             give back "home must not contain an alternate data stream"
         end
         if guard_path and _sse_is_reserved_windows_name(home) then
             give back "home must not use a reserved Windows device name"
         end
-        if _sse_is_drive_path(home) then
+        if guard_path and _sse_is_drive_path(home) then
             give back "home must not use a drive prefix"
         end
         if not text.starts_with(home, "/") then
@@ -1090,23 +2311,53 @@ module sys_shellexpand
         if length(home) <= 1 then
             give back home
         end
-        if not _sse_ends_with(home, "/") then
-            give back home
+        // Normalize Windows separators before trimming so a home of
+        // "/home/a\" (or "C:\Users\a\") joins with a single separator instead
+        // of producing mixed "/home/a\\/x" paths.
+        set sse_th_home to text.replace(home, "\\", "/")
+        if not _sse_ends_with(sse_th_home, "/") then
+            give back sse_th_home
         end
-        set sse_th_trimmed to regex.replace(home, "/+$", "")
-        if sse_th_trimmed is "" then
+        set home to sse_th_home
+        set sse_th_end to length(home)
+        while sse_th_end > 0
+            set sse_th_chunk_len to SSE_TRIM_CHUNK_CHARS
+            if sse_th_end < sse_th_chunk_len then
+                set sse_th_chunk_len to sse_th_end
+            end
+            set sse_th_chunk to text.slice(home, sse_th_end - sse_th_chunk_len, sse_th_chunk_len)
+            if text.replace(sse_th_chunk, "/", "") is "" then
+                set sse_th_end to sse_th_end - sse_th_chunk_len
+            else
+                set sse_th_scan to sse_th_end
+                while sse_th_scan > sse_th_end - sse_th_chunk_len
+                    if text.slice(home, sse_th_scan - 1, 1) is "/" then
+                        set sse_th_scan to sse_th_scan - 1
+                    else
+                        break
+                    end
+                end
+                set sse_th_end to sse_th_scan
+                break
+            end
+        end
+        if sse_th_end is 0 then
             give back "/"
         end
-        give back sse_th_trimmed
+        give back text.slice(home, 0, sse_th_end)
     end
 
     to _sse_join_home(home, remainder)
         if remainder is "" then
             give back home
         end
-        if text.starts_with(remainder, "/") then
+        set sse_jh_first to text.slice(remainder, 0, 1)
+        if sse_jh_first is "/" or sse_jh_first is "\\" then
             if home is "/" then
                 give back remainder
+            end
+            if _sse_ends_with(home, "/") then
+                give back home + text.slice(remainder, 1, length(remainder) - 1)
             end
             give back home + remainder
         end
@@ -1169,9 +2420,15 @@ module sys_shellexpand
             end
             set sse_et_home to sse_et_entry.value
         end
-        set sse_et_problem to _sse_safe_home(sse_et_home, options.guard_path)
+        set sse_et_problem to _sse_safe_home(sse_et_home, options.guard_path, options.allow_controls)
         if sse_et_problem is not "" then
             give back _sse_error("unsafe_home", sse_et_problem, {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_home})
+        end
+        if options.guard_path and text.index_of(sse_et_home, "%") is not nothing then
+            set sse_et_percent_problem to _sse_percent_guard_problem(sse_et_home, source, sse_et_home)
+            if sse_et_percent_problem is not nothing then
+                give back sse_et_percent_problem
+            end
         end
         set sse_et_home to _sse_trim_home(sse_et_home)
         set sse_et_projected to length(sse_et_home) + length(sse_et_remainder)
@@ -1181,21 +2438,29 @@ module sys_shellexpand
         if sse_et_projected > SSE_MAX_TEXT then
             give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_home})
         end
+        if options.protect_values then
+            set sse_et_home to _sse_protect_inserted_value(sse_et_home)
+        end
         set sse_et_result to _sse_join_home(sse_et_home, sse_et_remainder)
-        if _sse_is_unc_path(sse_et_result) then
+        set sse_et_check to sse_et_result
+        if options.protect_values then
+            set sse_et_check to _sse_restore(sse_et_result)
+        end
+        set sse_et_check_guard to _sse_trim_path_guard_chars(sse_et_check)
+        if _sse_is_unc_path(sse_et_check_guard) then
             give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
         end
-        if options.guard_path and _sse_has_parent_segment(sse_et_result) then
+        if options.guard_path and _sse_has_parent_segment(sse_et_check_guard) then
             give back _sse_error("path_traversal", "tilde expansion must not traverse to a parent directory", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
         end
-        if options.guard_path and _sse_is_ads_path(sse_et_result) then
+        if options.guard_path and _sse_is_ads_path(sse_et_check_guard) then
             give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
         end
-        if options.guard_path and _sse_is_reserved_windows_name(sse_et_result) is yes then
+        if options.guard_path and _sse_is_reserved_windows_name(sse_et_check_guard) is yes then
             give back _sse_error("unsafe_home", "expanded path must not use a reserved Windows device name", {input: source, user: sse_et_user, name: sse_et_user, value: sse_et_result})
         end
         if options.guard_path then
-            set sse_et_result_guard to _sse_path_guard_check(sse_et_result, source, sse_et_result)
+            set sse_et_result_guard to _sse_path_guard_check(sse_et_check, source, sse_et_check)
             if sse_et_result_guard is not nothing then
                 give back sse_et_result_guard
             end
@@ -1352,6 +2617,7 @@ module sys_shellexpand
         set sse_ss_total to length(source)
         set sse_ss_index to 0
         set sse_ss_state to "plain"
+        set sse_ss_quote_start to 0
         set sse_ss_no_brace to no
         while sse_ss_index < sse_ss_total
             set sse_ss_character to text.slice(source, sse_ss_index, 1)
@@ -1363,9 +2629,12 @@ module sys_shellexpand
                 skip
             end
             if sse_ss_state is "double" then
-                if sse_ss_character is "\\" and sse_ss_index + 1 < sse_ss_total then
-                    set sse_ss_index to sse_ss_index + 2
-                    skip
+                if sse_ss_character is "\\" then
+                    if sse_ss_index + 1 < sse_ss_total then
+                        set sse_ss_index to sse_ss_index + 2
+                        skip
+                    end
+                    give back _sse_error("invalid_syntax", "trailing backslash in strict or full mode", {position: sse_ss_index, input: original})
                 end
                 if sse_ss_character is "\"" then
                     set sse_ss_state to "plain"
@@ -1401,17 +2670,19 @@ module sys_shellexpand
                 if sse_ss_index + 1 < sse_ss_total then
                     set sse_ss_index to sse_ss_index + 2
                 else
-                    set sse_ss_index to sse_ss_index + 1
+                    give back _sse_error("invalid_syntax", "trailing backslash in strict or full mode", {position: sse_ss_index, input: original})
                 end
                 skip
             end
             if sse_ss_character is "'" then
                 set sse_ss_state to "single"
+                set sse_ss_quote_start to sse_ss_index
                 set sse_ss_index to sse_ss_index + 1
                 skip
             end
             if sse_ss_character is "\"" then
                 set sse_ss_state to "double"
+                set sse_ss_quote_start to sse_ss_index
                 set sse_ss_index to sse_ss_index + 1
                 skip
             end
@@ -1456,6 +2727,12 @@ module sys_shellexpand
                 skip
             end
             set sse_ss_index to sse_ss_index + 1
+        end
+        if sse_ss_state is "single" then
+            give back _sse_error("invalid_syntax", "unterminated single quote in strict or full mode", {position: sse_ss_quote_start, input: original})
+        end
+        if sse_ss_state is "double" then
+            give back _sse_error("invalid_syntax", "unterminated double quote in strict or full mode", {position: sse_ss_quote_start, input: original})
         end
         give back nothing
     end
@@ -1503,8 +2780,18 @@ module sys_shellexpand
                         append("sse_es_chunks", sse_es_name)
                         set sse_es_size to sse_es_size + 1 + length(sse_es_name)
                     else
-                        append("sse_es_chunks", sse_es_entry.value)
-                        set sse_es_size to sse_es_size + length(sse_es_entry.value)
+                        set sse_es_insert to _sse_require_value(sse_es_entry.value, "environment value for '" + sse_es_name + "'", options.allow_controls)
+                        if options.strict and options.protect_values then
+                            set sse_es_value_syntax to _sse_shell_syntax_problem(sse_es_insert, options)
+                            if sse_es_value_syntax is not nothing then
+                                give back sse_es_value_syntax
+                            end
+                        end
+                        if options.protect_values then
+                            set sse_es_insert to _sse_protect_inserted_value(sse_es_insert)
+                        end
+                        append("sse_es_chunks", sse_es_insert)
+                        set sse_es_size to sse_es_size + length(sse_es_insert)
                     end
                     if sse_es_rest is not "" then
                         append("sse_es_chunks", sse_es_rest)
@@ -1725,8 +3012,18 @@ module sys_shellexpand
                 set sse_ee_index to sse_ee_after
                 skip
             end
-            append("sse_ee_chunks", sse_ee_entry.value)
-            set sse_ee_size to sse_ee_size + length(sse_ee_entry.value)
+            set sse_ee_insert to _sse_require_value(sse_ee_entry.value, "environment value for '" + sse_ee_name + "'", options.allow_controls)
+            if options.strict and options.protect_values then
+                set sse_ee_value_syntax to _sse_shell_syntax_problem(sse_ee_insert, options)
+                if sse_ee_value_syntax is not nothing then
+                    give back sse_ee_value_syntax
+                end
+            end
+            if options.protect_values then
+                set sse_ee_insert to _sse_protect_inserted_value(sse_ee_insert)
+            end
+            append("sse_ee_chunks", sse_ee_insert)
+            set sse_ee_size to sse_ee_size + length(sse_ee_insert)
             if sse_ee_size > SSE_MAX_TEXT then
                 give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
             end
@@ -1740,6 +3037,154 @@ module sys_shellexpand
             give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
         end
         give back sse_ee_result
+    end
+
+    to _sse_protect_value(value)
+        // Protect literal characters coming from an inserted environment or
+        // home value while leaving dollar references active for recursive
+        // resolution. Quotes, backslashes and backticks in values are literal
+        // text, not shell escapes or quote delimiters; a backslash-escaped
+        // dollar becomes a literal dollar (matching the package's documented
+        // double-quote and escape rules) without being rescanned.
+        if not is_text(value) then
+            give back value
+        end
+        // Fast path: without quotes, backslashes or backticks the plain-state
+        // machine emits every character byte-for-byte.
+        if text.index_of(value, "'") is nothing and text.index_of(value, "\"") is nothing and text.index_of(value, "\\") is nothing and text.index_of(value, "`") is nothing then
+            give back value
+        end
+        set sse_pv_total to length(value)
+        set sse_pv_index to 0
+        set sse_pv_state to "plain"
+        set sse_pv_chunks to []
+        while sse_pv_index < sse_pv_total
+            set sse_pv_character to text.slice(value, sse_pv_index, 1)
+            if sse_pv_state is "single" then
+                if sse_pv_character is "'" then
+                    append("sse_pv_chunks", SSE_SENT_SINGLE)
+                    set sse_pv_state to "plain"
+                else if sse_pv_character is "~" then
+                    append("sse_pv_chunks", SSE_SENT_TILDE)
+                else if sse_pv_character is "$" then
+                    append("sse_pv_chunks", SSE_SENT_DOLLAR)
+                else if sse_pv_character is "\\" then
+                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                else if sse_pv_character is "\"" then
+                    append("sse_pv_chunks", SSE_SENT_DOUBLE)
+                else if sse_pv_character is "`" then
+                    append("sse_pv_chunks", SSE_SENT_BACKTICK)
+                else
+                    append("sse_pv_chunks", sse_pv_character)
+                end
+                set sse_pv_index to sse_pv_index + 1
+                skip
+            end
+            if sse_pv_state is "double" then
+                if sse_pv_character is "\\" and sse_pv_index + 1 < sse_pv_total then
+                    set sse_pv_escaped to text.slice(value, sse_pv_index + 1, 1)
+                    if sse_pv_escaped is "\n" then
+                        set sse_pv_index to sse_pv_index + 2
+                        skip
+                    end
+                    if sse_pv_escaped is "$" then
+                        append("sse_pv_chunks", SSE_SENT_DOLLAR)
+                    else if sse_pv_escaped is "\"" then
+                        append("sse_pv_chunks", SSE_SENT_DOUBLE)
+                    else if sse_pv_escaped is "\\" then
+                        append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                    else if sse_pv_escaped is "`" then
+                        append("sse_pv_chunks", SSE_SENT_BACKTICK)
+                    else if sse_pv_escaped is "~" then
+                        append("sse_pv_chunks", SSE_SENT_TILDE)
+                    else
+                        append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                        append("sse_pv_chunks", sse_pv_escaped)
+                    end
+                    set sse_pv_index to sse_pv_index + 2
+                    skip
+                end
+                if sse_pv_character is "$" then
+                    append("sse_pv_chunks", SSE_SENT_DOLLAR)
+                else if sse_pv_character is "\"" then
+                    append("sse_pv_chunks", SSE_SENT_DOUBLE)
+                    set sse_pv_state to "plain"
+                else if sse_pv_character is "'" then
+                    append("sse_pv_chunks", SSE_SENT_SINGLE)
+                else if sse_pv_character is "\\" then
+                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                else if sse_pv_character is "`" then
+                    append("sse_pv_chunks", SSE_SENT_BACKTICK)
+                else if sse_pv_character is "~" then
+                    append("sse_pv_chunks", SSE_SENT_TILDE)
+                else
+                    append("sse_pv_chunks", sse_pv_character)
+                end
+                set sse_pv_index to sse_pv_index + 1
+                skip
+            end
+            if sse_pv_character is "\\" and sse_pv_index + 1 < sse_pv_total then
+                set sse_pv_next to text.slice(value, sse_pv_index + 1, 1)
+                if sse_pv_next is "$" then
+                    append("sse_pv_chunks", SSE_SENT_DOLLAR)
+                else if sse_pv_next is "\"" then
+                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                    append("sse_pv_chunks", SSE_SENT_DOUBLE)
+                else if sse_pv_next is "'" then
+                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                    append("sse_pv_chunks", SSE_SENT_SINGLE)
+                else if sse_pv_next is "\\" then
+                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                else if sse_pv_next is "`" then
+                    append("sse_pv_chunks", SSE_SENT_BACKTICK)
+                else if sse_pv_next is "~" then
+                    append("sse_pv_chunks", SSE_SENT_TILDE)
+                else if sse_pv_next is "." then
+                    // Preserve historical shell-style "\." collapsing so a
+                    // value like "\.\./etc" becomes "../etc" and is caught by
+                    // the traversal guard instead of bypassing it.
+                    append("sse_pv_chunks", ".")
+                else
+                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                    append("sse_pv_chunks", sse_pv_next)
+                end
+                set sse_pv_index to sse_pv_index + 2
+                skip
+            end
+            if sse_pv_character is "'" then
+                append("sse_pv_chunks", SSE_SENT_SINGLE)
+                set sse_pv_state to "single"
+            else if sse_pv_character is "\"" then
+                append("sse_pv_chunks", SSE_SENT_DOUBLE)
+                set sse_pv_state to "double"
+            else if sse_pv_character is "`" then
+                append("sse_pv_chunks", SSE_SENT_BACKTICK)
+            else if sse_pv_character is "\\" then
+                append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+            else if sse_pv_character is "~" then
+                append("sse_pv_chunks", SSE_SENT_TILDE)
+            else
+                append("sse_pv_chunks", sse_pv_character)
+            end
+            set sse_pv_index to sse_pv_index + 1
+        end
+        give back text.join(sse_pv_chunks, "")
+    end
+
+    to _sse_protect_inserted_value(value)
+        // A value inserted from the environment (or a home) must never gain
+        // tilde expansion in a later recursive pass: only a tilde present in
+        // the caller's original word expands. Protect literal tildes with the
+        // restore sentinel while leaving dollar references active for the
+        // normal protected-value rules.
+        set sse_piv_result to _sse_protect_value(value)
+        if is_text(sse_piv_result) then
+            if text.index_of(sse_piv_result, "~") is not nothing then
+                set sse_piv_result to text.replace(sse_piv_result, "~", SSE_SENT_TILDE)
+            end
+        end
+        give back sse_piv_result
     end
 
     to _sse_protect(source)
@@ -1902,7 +3347,11 @@ module sys_shellexpand
                     end
                 end
                 if options.guard_path then
-                    set sse_eo_guard to _sse_path_guard_check(sse_eo_tilde, source, sse_eo_tilde)
+                    set sse_eo_check to sse_eo_tilde
+                    if options.protect_values and is_text(sse_eo_tilde) then
+                        set sse_eo_check to _sse_restore(sse_eo_tilde)
+                    end
+                    set sse_eo_guard to _sse_path_guard_check(sse_eo_check, source, sse_eo_check)
                     if sse_eo_guard is not nothing then
                         give back sse_eo_guard
                     end
@@ -1925,8 +3374,15 @@ module sys_shellexpand
                 give back sse_eo_result
             end
             set sse_eo_joined to _sse_join_home(sse_eo_home, sse_eo_result)
+            if length(sse_eo_joined) > SSE_MAX_TEXT then
+                give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+            end
+            set sse_eo_check to sse_eo_joined
+            if options.protect_values then
+                set sse_eo_check to _sse_restore(sse_eo_joined)
+            end
             if options.guard_path then
-                set sse_eo_guard to _sse_path_guard_check(sse_eo_joined, source, sse_eo_joined)
+                set sse_eo_guard to _sse_path_guard_check(sse_eo_check, source, sse_eo_check)
                 if sse_eo_guard is not nothing then
                     give back sse_eo_guard
                 end
@@ -1935,7 +3391,11 @@ module sys_shellexpand
         end
         set sse_eo_result to _sse_expand_env_impl(source, environment, options)
         if options.guard_path and is_text(sse_eo_result) then
-            set sse_eo_guard to _sse_path_guard_check(sse_eo_result, source, sse_eo_result)
+            set sse_eo_check to sse_eo_result
+            if options.protect_values then
+                set sse_eo_check to _sse_restore(sse_eo_result)
+            end
+            set sse_eo_guard to _sse_path_guard_check(sse_eo_check, source, sse_eo_check)
             if sse_eo_guard is not nothing then
                 give back sse_eo_guard
             end
@@ -2134,9 +3594,19 @@ module sys_shellexpand
     to _sse_unresolved_names(source, max_names)
         set sse_un_names to []
         set sse_un_scan to _sse_scan_references(source, max_names)
+        if length(sse_un_scan.refs) is 0 then
+            give back sse_un_names
+        end
+        set sse_un_raw to []
         for each sse_un_ref in sse_un_scan.refs
-            if not (sse_un_ref.name is in sse_un_names) then
-                append("sse_un_names", sse_un_ref.name)
+            append("sse_un_raw", sse_un_ref.name)
+        end
+        set sse_un_sorted to sort(sse_un_raw)
+        set sse_un_previous to nothing
+        for each sse_un_name in sse_un_sorted
+            if sse_un_previous is nothing or sse_un_name is not sse_un_previous then
+                append("sse_un_names", sse_un_name)
+                set sse_un_previous to sse_un_name
             end
         end
         give back sse_un_names
@@ -2330,12 +3800,16 @@ module sys_shellexpand
         while sse_up_index < sse_up_total
             set sse_up_character to text.slice(original, sse_up_index, 1)
             if sse_up_out >= target then
-                if sse_up_state is "double" and sse_up_character is "\\" and sse_up_index + 1 < sse_up_total and text.slice(original, sse_up_index + 1, 1) is "\n" then
-                    set sse_up_index to sse_up_index + 2
-                    skip
+            if sse_up_state is not "single" and sse_up_character is "\\" then
+                if sse_up_index + 1 < sse_up_total then
+                    if text.slice(original, sse_up_index + 1, 1) is "\n" then
+                        set sse_up_index to sse_up_index + 2
+                        skip
+                    end
                 end
-                give back sse_up_index
             end
+            give back sse_up_index
+        end
             set sse_up_start to sse_up_index
             set sse_up_emitted to 1
             if sse_up_state is "single" then
@@ -2362,6 +3836,9 @@ module sys_shellexpand
                 end
             else if sse_up_character is "\\" then
                 if sse_up_index + 1 < sse_up_total then
+                    if text.slice(original, sse_up_index + 1, 1) is "\n" then
+                        set sse_up_emitted to 0
+                    end
                     set sse_up_index to sse_up_index + 2
                 else
                     set sse_up_index to sse_up_index + 1
@@ -2450,15 +3927,17 @@ module sys_shellexpand
             if is_record(sse_ei_single) then
                 give back _sse_error_with_origin(sse_ei_single, source, environment, options)
             end
-            if options.guard_path then
-                set sse_ei_single_guard to _sse_path_guard_check(sse_ei_single, source, sse_ei_single)
-                if sse_ei_single_guard is not nothing then
-                    give back _sse_error_with_origin(sse_ei_single_guard, source, environment, options)
-                end
+            if length(sse_ei_single) > SSE_MAX_TEXT then
+                give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
             end
             give back sse_ei_single
         end
-        set sse_ei_original to _sse_protect(source)
+        set sse_ei_options to _sse_internal_options_deferred(options, yes, yes)
+        if options.source_protected then
+            set sse_ei_original to source
+        else
+            set sse_ei_original to _sse_protect(source)
+        end
         set sse_ei_current to sse_ei_original
         set sse_ei_seen to []
         set sse_ei_pass to 0
@@ -2468,28 +3947,14 @@ module sys_shellexpand
             set sse_ei_tilde_origin to yes
         end
         while sse_ei_pass < options.max_depth
-            set sse_ei_next to _sse_expand_once(sse_ei_current, environment, options, with_tilde)
+            set sse_ei_next to _sse_expand_once(sse_ei_current, environment, sse_ei_options, with_tilde)
             if is_record(sse_ei_next) then
                 if sse_ei_next.ok is no then
                     give back _sse_error_with_origin(sse_ei_next, source, environment, options)
                 end
             end
-            if options.guard_path and is_text(sse_ei_next) then
-                set sse_ei_next_guard to _sse_path_guard_check(sse_ei_next, source, _sse_restore(sse_ei_next))
-                if sse_ei_next_guard is not nothing then
-                    give back _sse_error_with_origin(sse_ei_next_guard, source, environment, options)
-                end
-            end
-            set sse_ei_next to _sse_protect(sse_ei_next)
-            if options.guard_path and is_text(sse_ei_next) then
-                set sse_ei_protected_text to _sse_restore(sse_ei_next)
-                set sse_ei_protected_guard to _sse_path_guard_check(sse_ei_protected_text, source, sse_ei_protected_text)
-                if sse_ei_protected_guard is not nothing then
-                    give back _sse_error_with_origin(sse_ei_protected_guard, source, environment, options)
-                end
-            end
             if sse_ei_next is sse_ei_current then
-                if options.strict and _sse_has_defined_ref(sse_ei_current, environment) then
+                if _sse_has_defined_ref(sse_ei_current, environment) and (options.strict or options.on_partial is "error") then
                     give back _sse_error("cyclic_variable", "environment expansion cycle detected", {input: source})
                 end
                 if _sse_has_defined_ref(sse_ei_current, environment) then
@@ -2504,7 +3969,7 @@ module sys_shellexpand
                 end
             end
             if sse_ei_repeated then
-                if options.strict and _sse_has_defined_ref(sse_ei_current, environment) then
+                if _sse_has_defined_ref(sse_ei_current, environment) and (options.strict or options.on_partial is "error") then
                     give back _sse_error("cyclic_variable", "environment expansion cycle detected", {input: source})
                 end
                 set sse_ei_partial to yes
@@ -2518,6 +3983,9 @@ module sys_shellexpand
             set sse_ei_pass to sse_ei_pass + 1
         end
         set sse_ei_output to _sse_restore(sse_ei_current)
+        if length(sse_ei_output) > SSE_MAX_TEXT then
+            give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+        end
         if options.guard_path then
             set sse_ei_output_guard to _sse_path_guard_check(sse_ei_output, source, sse_ei_output)
             if sse_ei_output_guard is not nothing then
@@ -2525,6 +3993,9 @@ module sys_shellexpand
             end
         end
         if sse_ei_pass >= options.max_depth and length(_sse_scan_references(sse_ei_current, 1).refs) > 0 then
+            // Strict mode reports the hard depth budget. A non-strict caller
+            // that explicitly chose on_partial: "error" gets the generic
+            // partial_expansion record from the block below instead.
             if options.strict then
                 give back _sse_error("max_depth_exceeded", "environment expansion exceeded max_depth with unresolved references", {input: source, partial: yes, unresolved: _sse_unresolved_names(sse_ei_current, SSE_MAX_PROVENANCE_NODES)})
             end
@@ -2533,75 +4004,94 @@ module sys_shellexpand
         if sse_ei_partial then
             set sse_ei_unresolved to _sse_unresolved_names(sse_ei_current, SSE_MAX_PROVENANCE_NODES)
             if options.on_partial is "error" then
-                set sse_ei_partial_error to _sse_error("partial_expansion", "expansion is incomplete: unresolved references remain", {input: source, value: sse_ei_output, partial: yes, unresolved: sse_ei_unresolved})
+                // Fail closed: do not echo unresolved "$REF" text in the error
+                // record's value field; callers that opt into keep mode get
+                // the structured partial record below instead.
+                set sse_ei_partial_error to _sse_error("partial_expansion", "expansion is incomplete: unresolved references remain", {input: source, partial: yes, unresolved: sse_ei_unresolved})
                 give back _sse_error_with_origin(sse_ei_partial_error, source, environment, options)
             end
-            if options.report_partial then
-                give back {ok: yes, found: yes, value: sse_ei_output, text: sse_ei_output, partial: yes, unresolved: sse_ei_unresolved}
-            end
+            // Explicit on_partial: "keep" still never returns a silent bare
+            // string containing unresolved references; the partial flag and
+            // unresolved list are always present in a structured record.
+            give back {ok: yes, found: yes, value: sse_ei_output, text: sse_ei_output, partial: yes, unresolved: sse_ei_unresolved}
         end
         give back sse_ei_output
     end
 
     to expand_tilde(value, environment, options)
-        set sse_pt_value to _sse_require_text(value, "value")
-        _sse_validate_environment(environment)
+        _sse_fail_reset()
+        set sse_pt_value to _sse_require_source_text(value, "value")
         set sse_pt_options to _sse_options(options, no, no, yes)
-        set sse_pt_env to _sse_env_prepare(environment)
-        set sse_pt_result to _sse_expand_tilde_impl(sse_pt_value, sse_pt_env, sse_pt_options)
-        if is_record(sse_pt_result) then
-            give back sse_pt_result
-        end
+        // Tilde expansion only reads HOME/PWD/OLDPWD/user homes. Validate the
+        // map structure here; only those keys keep the control-character
+        // exemption so _sse_safe_home can report a structured unsafe_home
+        // record for the selected home. Every other entry is rejected eagerly
+        // with the normal strict control-character validation.
+        _sse_validate_environment(environment, yes, yes)
+        set sse_pt_env to _sse_env_prepare_with_controls(environment, sse_pt_options.allow_controls)
         // Tilde-only expansion ignores environment references by default, but
         // recursive/full options (and the partial-reporting policies that
         // depend on a rescan) must be honored instead of silently ignored.
         if sse_pt_options.recursive then
-            give back _sse_expand_iterative(sse_pt_result, sse_pt_env, sse_pt_options, no)
-        end
-        if sse_pt_options.guard_path then
-            set sse_pt_guard to _sse_path_guard_check(sse_pt_result, sse_pt_value, sse_pt_result)
-            if sse_pt_guard is not nothing then
-                give back sse_pt_guard
+            set sse_pt_protected_value to _sse_protect(sse_pt_value)
+            set sse_pt_recursive_options to _sse_internal_options(sse_pt_options, yes, yes)
+            set sse_pt_result to _sse_expand_tilde_impl(sse_pt_protected_value, sse_pt_env, sse_pt_recursive_options)
+            if is_record(sse_pt_result) then
+                if _sse_field_or(sse_pt_result, "ok", yes) is no then
+                    // Report the caller's original input, not the protected
+                    // intermediate whose escapes/sentinels were rewritten.
+                    give back _sse_error_with_origin(sse_pt_result, sse_pt_value, sse_pt_env, sse_pt_options)
+                end
+                give back sse_pt_result
             end
+            set sse_pt_expanded to _sse_expand_iterative(sse_pt_result, sse_pt_env, sse_pt_recursive_options, no)
+            if is_record(sse_pt_expanded) then
+                if _sse_field_or(sse_pt_expanded, "ok", yes) is no then
+                    give back _sse_error_with_origin(sse_pt_expanded, sse_pt_value, sse_pt_env, sse_pt_options)
+                end
+            end
+            give back sse_pt_expanded
+        end
+        set sse_pt_result to _sse_expand_tilde_impl(sse_pt_value, sse_pt_env, sse_pt_options)
+        if is_record(sse_pt_result) then
+            give back sse_pt_result
+        end
+        if length(sse_pt_result) > SSE_MAX_TEXT then
+            give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: sse_pt_value})
         end
         give back sse_pt_result
     end
 
     to expand_env(value, environment, options)
-        set sse_pe_value to _sse_require_text(value, "value")
-        _sse_validate_environment(environment)
+        _sse_fail_reset()
+        set sse_pe_value to _sse_require_source_text(value, "value")
         set sse_pe_options to _sse_options(options, no, no, yes)
-        set sse_pe_env to _sse_env_prepare(environment)
+        _sse_validate_environment(environment, sse_pe_options.allow_controls)
+        set sse_pe_env to _sse_env_prepare_with_controls(environment, sse_pe_options.allow_controls)
         give back _sse_expand_iterative(sse_pe_value, sse_pe_env, sse_pe_options, no)
     end
 
     to expand_full(value, environment, options)
-        set sse_pf_value to _sse_require_text(value, "value")
-        _sse_validate_environment(environment)
+        _sse_fail_reset()
+        set sse_pf_value to _sse_require_source_text(value, "value")
         set sse_pf_options to _sse_options(options, yes, yes, yes)
-        set sse_pf_env to _sse_env_prepare(environment)
+        _sse_validate_environment(environment, sse_pf_options.allow_controls)
+        set sse_pf_env to _sse_env_prepare_with_controls(environment, sse_pf_options.allow_controls)
         give back _sse_expand_iterative(sse_pf_value, sse_pf_env, sse_pf_options, yes)
     end
 
     to expand_str(value, environment, options)
-        set sse_ps_value to _sse_require_text(value, "value")
-        _sse_validate_environment(environment)
+        _sse_fail_reset()
+        set sse_ps_value to _sse_require_source_text(value, "value")
         set sse_ps_options to _sse_options(options, no, no, yes)
-        set sse_ps_env to _sse_env_prepare(environment)
+        _sse_validate_environment(environment, sse_ps_options.allow_controls)
+        set sse_ps_env to _sse_env_prepare_with_controls(environment, sse_ps_options.allow_controls)
         set sse_ps_result to _sse_expand_iterative(sse_ps_value, sse_ps_env, sse_ps_options, yes)
-        if is_record(sse_ps_result) then
-            give back sse_ps_result
-        end
-        if sse_ps_options.guard_path then
-            set sse_ps_guard to _sse_path_guard_check(sse_ps_result, sse_ps_value, sse_ps_result)
-            if sse_ps_guard is not nothing then
-                give back _sse_error_with_origin(sse_ps_guard, sse_ps_value, sse_ps_env, sse_ps_options)
-            end
-        end
         give back sse_ps_result
     end
 
     to lookup_var(name, environment, options)
+        _sse_fail_reset()
         set sse_lv_name to _sse_require_text(name, "name")
         if text.starts_with(sse_lv_name, "${") and _sse_ends_with(sse_lv_name, "}") then
             set sse_lv_name to text.slice(sse_lv_name, 2, length(sse_lv_name) - 3)
@@ -2611,20 +4101,29 @@ module sys_shellexpand
         if not _sse_valid_name(sse_lv_name) then
             _sse_fail("name must be a valid environment variable name")
         end
-        _sse_validate_environment(environment)
         set sse_lv_options to _sse_options(options, no, no, yes)
-        set sse_lv_env to _sse_env_prepare(environment)
+        _sse_validate_environment(environment, sse_lv_options.allow_controls)
+        set sse_lv_env to _sse_env_prepare_with_controls(environment, sse_lv_options.allow_controls)
         set sse_lv_entry to _sse_env_lookup(sse_lv_env, sse_lv_name)
         if sse_lv_entry.found then
+            _sse_require_value(sse_lv_entry.value, "environment value for '" + sse_lv_name + "'", sse_lv_options.allow_controls)
             if sse_lv_options.recursive then
-                give back _sse_expand_iterative(sse_lv_entry.value, sse_lv_env, sse_lv_options, no)
+                set sse_lv_protected_value to _sse_protect_inserted_value(sse_lv_entry.value)
+                set sse_lv_recursive_options to _sse_internal_options(sse_lv_options, yes, yes)
+                give back _sse_expand_iterative(sse_lv_protected_value, sse_lv_env, sse_lv_recursive_options, no)
+            end
+            if sse_lv_options.guard_path then
+                set sse_lv_guard to _sse_path_guard_check(sse_lv_entry.value, sse_lv_name, sse_lv_entry.value)
+                if sse_lv_guard is not nothing then
+                    give back sse_lv_guard
+                end
             end
             give back sse_lv_entry.value
         end
-        if sse_lv_options.strict then
-            give back _sse_error("undefined_variable", "environment variable '" + sse_lv_name + "' is not defined", {name: sse_lv_name, input: sse_lv_name})
-        end
-        give back nothing
+        // Missing variables always return the same structured not-found record
+        // as the other APIs, so callers never need to special-case nothing vs
+        // an {ok: no} error record.
+        give back _sse_error("undefined_variable", "environment variable '" + sse_lv_name + "' is not defined", {name: sse_lv_name, input: sse_lv_name})
     end
 
     to version()

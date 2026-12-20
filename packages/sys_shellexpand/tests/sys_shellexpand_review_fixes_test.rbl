@@ -98,7 +98,7 @@ test "strict and full reject line-continuation token smuggling"
     set dq_tick to S.expand_env("\"" + d + "\\\n`cmd`\"", env, "strict")
     expect dq_tick.ok to be no
     expect dq_tick.error_code to be "command_substitution"
-    set tilde_sub to S.expand_tilde("~alice/" + d + "\\\n(cmd)", {alice: "/home/alice"}, "strict")
+    set tilde_sub to S.expand_tilde("~alice/" + d + "\\\n(cmd)", {HOME_alice: "/home/alice"}, "strict")
     expect tilde_sub.ok to be no
     expect tilde_sub.error_code to be "command_substitution"
     expect tilde_sub.position to be 7
@@ -144,7 +144,7 @@ test "tilde homes reject UNC paths and control characters"
     expect S.expand_tilde("~", {HOME: "/home/a\tb"}).error_code to be "unsafe_home"
     expect S.expand_tilde("~", {HOME: "/home/a\u0007b"}).error_code to be "unsafe_home"
     expect S.expand_tilde("~", {HOME: "/home/a\u007fb"}).error_code to be "unsafe_home"
-    expect S.expand_tilde("~alice", {alice: "\\\\server\\share"}).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice", {HOME_alice: "\\\\server\\share"}).error_code to be "unsafe_home"
     expect S.expand_tilde("~", {HOME: "//"}).error_code to be "unsafe_home"
     expect S.expand_tilde("~", {HOME: "/home/a"}) to be "/home/a"
 end
@@ -164,7 +164,7 @@ end
 test "lookup_var recursive expansion keeps tilde values literal"
     import sys_shellexpand to S
     set d to "$"
-    set env to {A: "~/x", B: "~alice/y", C: d + "D", D: "~", alice: "/home/alice", HOME: "/home/a"}
+    set env to {A: "~/x", B: "~alice/y", C: d + "D", D: "~", HOME_alice: "/home/alice", HOME: "/home/a"}
     expect S.lookup_var("A", env, {recursive: yes}) to be "~/x"
     expect S.lookup_var("A", env, "full") to be "~/x"
     expect S.lookup_var("B", env, "full") to be "~alice/y"

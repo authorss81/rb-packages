@@ -20,7 +20,7 @@ test "expand_tilde handles home, plus, minus and named users"
     expect S.expand_tilde("~bob", {users: {bob: "/home/bob"}}) to be "/home/bob"
     expect S.expand_tilde("~carol", {homes: {carol: "/srv/carol"}}) to be "/srv/carol"
     expect S.expand_tilde("~dave", {HOME_dave: "/home/dave"}) to be "/home/dave"
-    expect S.expand_tilde("~erin", {erin: "/home/erin"}) to be "/home/erin"
+    expect S.expand_tilde("~erin", {HOME_erin: "/home/erin"}) to be "/home/erin"
     expect S.expand_tilde("~frank", ["USER=frank", "~frank=/home/frank"]) to be "/home/frank"
     expect S.expand_tilde("not~a~tilde", {HOME: "/home/a"}) to be "not~a~tilde"
 end
@@ -33,7 +33,9 @@ test "unknown tilde users return structured not-found errors without panicking"
     expect missing.code to be "user_not_found"
     expect contains(missing.message, "nosuchuser") to be yes
     expect missing.user to be "nosuchuser"
-    expect S.expand_str("~nosuchuser/docs", {HOME: "/home/a"}).ok to be no
+    set missing_user to S.expand_str("~nosuchuser/docs", {HOME: "/home/a"})
+    expect missing_user.ok to be no
+    expect missing_user.error_code to be "user_not_found"
     set no_home to S.expand_tilde("~", {USER: "alice"})
     expect no_home.ok to be no
     expect no_home.error_code to be "home_not_found"
@@ -88,7 +90,9 @@ test "single pass insertion is literal while full mode resolves nested reference
     expect S.expand_env(d + "A", environment, {recursive: yes}) to be "bee"
     expect S.expand_full(d + "A-" + d + "C", environment) to be "bee-dee"
     set cycle to {A: d + "A"}
-    expect S.expand_full(d + "A", cycle) to be d + "A"
+    set full_cycle to S.expand_full(d + "A", cycle)
+    expect full_cycle.ok to be no
+    expect full_cycle.error_code to be "cyclic_variable"
     set cycle_error to S.expand_full(d + "A", cycle, "strict")
     expect cycle_error.ok to be no
     expect cycle_error.error_code to be "cyclic_variable"
@@ -123,6 +127,7 @@ test "strict mode reports structured errors for missing variables"
     expect strict_text.position to be 0
     set strict_flag to S.expand_env("x" + d + o + "MISSING" + c + "y", environment, yes)
     expect strict_flag.ok to be no
+    expect strict_flag.error_code to be "undefined_variable"
     expect strict_flag.name to be "MISSING"
     expect strict_flag.position to be 1
     set strict_record to S.expand_env(d + "MISSING", environment, {strict: yes})
@@ -135,6 +140,7 @@ test "strict mode reports structured errors for missing variables"
     expect S.expand_env(d + "HOME", environment, "strict") to be "/home/a"
     set full_strict to S.expand_full(d + "A", environment, "strict")
     expect full_strict.ok to be no
+    expect full_strict.error_code to be "undefined_variable"
     expect full_strict.name to be "MISSING"
 end
 test "lookup_var resolves records and lists without implicit expansion"
@@ -148,14 +154,21 @@ test "lookup_var resolves records and lists without implicit expansion"
     expect S.lookup_var(d + o + "HOME" + c, environment) to be "/home/a"
     expect S.lookup_var("EMPTY", environment) to be ""
     expect S.lookup_var("PORT", environment) to be "8080"
-    expect S.lookup_var("MISSING", environment) to be nothing
+    set missing_record to S.lookup_var("MISSING", environment)
+    expect missing_record.ok to be no
+    expect missing_record.found to be no
+    expect missing_record.error_code to be "undefined_variable"
     expect S.lookup_var("A", environment) to be d + "B"
     set listed to ["HOME=/home/list", "NAME=first", "NAME=last", "EMPTY="]
     expect S.lookup_var("HOME", listed) to be "/home/list"
     expect S.lookup_var("NAME", listed) to be "last"
     expect S.lookup_var("EMPTY", listed) to be ""
-    expect S.lookup_var("MISSING", listed) to be nothing
-    expect S.lookup_var("A", nothing) to be nothing
+    set missing_list to S.lookup_var("MISSING", listed)
+    expect missing_list.ok to be no
+    expect missing_list.error_code to be "undefined_variable"
+    set missing_nil to S.lookup_var("A", nothing)
+    expect missing_nil.ok to be no
+    expect missing_nil.error_code to be "undefined_variable"
 end
 test "environment list expansion uses the last duplicate entry"
     import sys_shellexpand to S
@@ -211,5 +224,112 @@ test "metadata and supplied-environment isolation"
     expect S.expand_env(d + "PATH", {}) to be d + "PATH"
     expect S.expand_env(d + "HOME", {}) to be d + "HOME"
     expect S.expand_env(d + "USER", {}) to be d + "USER"
-    expect S.expand_full("~/real", {}).ok to be no
+    set missing_home to S.expand_full("~/real", {})
+    expect missing_home.ok to be no
+    expect missing_home.error_code to be "home_not_found"
+end
+// Final edge and failure coverage for every public function in
+// sys_shellexpand, focusing on compatibility-folded path aliases, username
+// length boundaries, UTF-8 adjacency, escaped leading tildes, braced cycles,
+// malformed variable spellings, and reserved prepared-map keys.
+test "expand_tilde rejects compatibility-folded UNC homes and bounds usernames"
+    import sys_shellexpand to S
+    set fwslash to "\uFF0F"
+    set folded_unc to S.expand_tilde("~", {HOME: "/" + fwslash + "server/share"})
+    expect folded_unc.ok to be no
+    expect folded_unc.error_code to be "unsafe_home"
+    set max_user to "u"
+    while length(max_user) < 255
+        set max_user to max_user + "a"
+    end
+    expect length(max_user) to be 255
+    expect S.expand_tilde("~" + max_user, ["~" + max_user + "=/home/limit"]) to be "/home/limit"
+    set too_long to max_user + "b"
+    set rejected to S.expand_tilde("~" + too_long, {})
+    expect rejected.ok to be no
+    expect rejected.error_code to be "invalid_user"
+end
+test "expand_env rejects folded UNC values, preserves UTF-8 neighbors, and does not mutate lists"
+    import sys_shellexpand to S
+    set d to "$"
+    set fwslash to "\uFF0F"
+    set folded_unc to S.expand_env(d + "X", {X: fwslash + fwslash + "server/share"})
+    expect folded_unc.ok to be no
+    expect folded_unc.error_code to be "unsafe_home"
+    expect S.expand_env(d + "A" + "\u4F60\u597D", {A: "x"}) to be "x\u4F60\u597D"
+    expect S.expand_env(d + "A", ["A=first", "A=last"]) to be "last"
+    set listed to ["A=first", "A=last"]
+    expect S.expand_env(d + "A", listed) to be "last"
+    expect listed[0] to be "A=first"
+    expect length(listed) to be 2
+    expect S.expand_str("\\~/" + d + "A", {HOME: "/home/a", A: "x"}) to be "~/x"
+end
+test "expand_full resolves braced references, detects braced cycles, and folds alias traversal"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    set fwslash to "\uFF0F"
+    set env to {A: d + o + "B" + c, B: "done"}
+    expect S.expand_full(d + o + "A" + c, env) to be "done"
+    set cycle to S.expand_full(d + o + "A" + c, {A: d + o + "A" + c}, "strict")
+    expect cycle.ok to be no
+    expect cycle.error_code to be "cyclic_variable"
+    set traversal to S.expand_full(d + "A", {A: fwslash + ".." + fwslash + "etc"})
+    expect traversal.ok to be no
+    expect traversal.error_code to be "path_traversal"
+end
+test "expand_str keeps escaped leading tildes literal and validates environment entries"
+    import sys_shellexpand to S
+    set d to "$"
+    expect S.expand_str("\\~/" + d + "A", {HOME: "/home/a", A: "docs"}) to be "~/docs"
+    set escaped_full to S.expand_str("\\~/" + d + "A", {HOME: "/home/a", A: "docs"}, "full")
+    expect escaped_full to be "~/docs"
+    to sse_str_env_message(environment)
+        try
+            S.expand_str("~/x", environment)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    expect contains(sse_str_env_message(["BAD-NAME=x"]), "not a valid environment variable name") to be yes
+    to sse_str_bad_env(environment)
+        try
+            S.expand_str("~/x", environment)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    expect contains(sse_str_bad_env(42), "environment must be") to be yes
+end
+test "lookup_var rejects malformed spellings and reserved keys and detects braced cycles"
+    import sys_shellexpand to S
+    set d to "$"
+    set o to "{"
+    set c to "}"
+    to sse_lookup_bad(name)
+        try
+            S.lookup_var(name, {})
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    expect contains(sse_lookup_bad(d + o + "HOME"), "valid environment variable name") to be yes
+    expect contains(sse_lookup_bad("HOME "), "valid environment variable name") to be yes
+    expect contains(sse_lookup_bad(d), "valid environment variable name") to be yes
+    to sse_lookup_reserved(environment)
+        try
+            S.lookup_var("A", environment)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    expect contains(sse_lookup_reserved(collections.namedtuple(["__sse_prepared"], ["x"])), "__sse_prepared") to be yes
+    set cycle to S.lookup_var("A", {A: d + o + "B" + c, B: d + o + "A" + c}, "full")
+    expect cycle.ok to be no
+    expect cycle.error_code to be "cyclic_variable"
 end
