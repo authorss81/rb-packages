@@ -8,7 +8,7 @@ test "split_pattern accepts end anchors and rejects misplaced or quantified ones
     expect T.split_pattern("ab", "a", {mode: "match"}) to be ["a"]
     expect T.split_pattern("a$b", "\\$") to be ["a", "b"]
     set quantified_anchor to "a{" + "2}$"
-    for each bad in ["a$b", "$a", "a+$", "a*$", "a?$", quantified_anchor]
+    for each bad in ["a$b", "$a", "a+$", "a*$", "a?$", quantified_anchor, "(a+)\\b", "(a+)\\B", "(a+)\\z", "(a+)\\Z"]
         set rejected to no
         try
             T.split_pattern("ab", bad, {mode: "match"})
@@ -16,6 +16,24 @@ test "split_pattern accepts end anchors and rejects misplaced or quantified ones
             set rejected to yes
         end
         expect rejected to be yes
+    end
+    // Grouped quantified anchors accepted by validation must still fail closed
+    // on long input through the ReDoS guard.
+    set parts to []
+    set i to 0
+    while i < 300
+        append("parts", "a")
+        set i to i + 1
+    end
+    set long_body to join(parts, "") + "b"
+    for each guarded in ["(a+)$", "(?:a+)$"]
+        set long_rejected to no
+        try
+            T.split_pattern(long_body, guarded, {mode: "match"})
+        catch problem
+            set long_rejected to yes
+        end
+        expect long_rejected to be yes
     end
 end
 

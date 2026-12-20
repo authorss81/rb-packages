@@ -271,9 +271,18 @@ Run the package tests from this directory:
 for f in tests/*.rbl; do rb test "$f" || exit 1; done
 ```
 
-The suite includes 170 canonical `.rbl` tests across 25 files: the
+The suite includes 222 canonical `.rbl` tests across 34 files: the
 pre-tokenization contract, hardening, stress, edge-case, spec-compliance,
 extended contract, invalid-input, BPE-algorithm, final gap-coverage, requeue,
-adversarial, review-hardening, and review-followup harness tests. The dead
-duplicate `tests/ai_tiktoken_test.rb` file was removed because it was not
-executed by `rb test` and duplicated the `.rbl` suite.
+adversarial, review-hardening, review-followup, final-sweep, regex-fuzz, and
+pkg-ai-167 review-fix harness tests. The final sweep adds astral literal
+delimiters, pair-list byte-level auto-detection, empty-token byte-level
+decoding, list-input byte-level counting, and input-immutability checks. The
+review-fix suite covers sentinel fallback, ambiguous numeric vocabularies,
+reserved and prototype-shadowing keys, bounded non-terminal quantifiers,
+capture-group-aware split capping, and package-prefixed failure messages. The
+resumed Slice 3 suite covers Python-compatible zero-width split boundaries
+after consuming matches, safe single wildcard quantifiers such as `a.*b`,
+astral custom-vocabulary merges, and count/encode parity. The dead duplicate
+`tests/ai_tiktoken_test.rb` file was removed because it was not executed by
+`rb test` and duplicated the `.rbl` suite.
