@@ -51,18 +51,18 @@ test "slice4: parse_rfc5424 validates RFC 3339 calendar ranges"
 end
 test "slice4: parse_rfc3164 rejects out-of-range BSD calendar days"
     import sys_syslog_parse to S
-    set ssp4_bad to S.parse_rfc3164("<34>Oct 32 22:14:15 host app: hi")
+    set ssp4_bad to S.parse_rfc3164("<34> Oct 32 22:14:15 host app: hi")
     expect ssp4_bad.ok to be no
     expect ssp4_bad.error is nothing to be no
     expect ssp4_bad.timestamp to be nothing
     expect ssp4_bad.confidence_label to be "low"
-    set ssp4_zero to S.parse_rfc3164("<34>Oct 00 22:14:15 host app: hi")
+    set ssp4_zero to S.parse_rfc3164("<34> Oct 00 22:14:15 host app: hi")
     expect ssp4_zero.ok to be no
     expect ssp4_zero.error is nothing to be no
-    set ssp4_short_zero to S.parse_rfc3164("<34>Oct 0 22:14:15 host app: hi")
+    set ssp4_short_zero to S.parse_rfc3164("<34> Oct 0 22:14:15 host app: hi")
     expect ssp4_short_zero.ok to be no
     expect ssp4_short_zero.error is nothing to be no
-    set ssp4_good to S.parse_rfc3164("<34>Oct 31 23:59:60 host app: ok")
+    set ssp4_good to S.parse_rfc3164("<34> Oct 31 23:59:60 host app: ok")
     expect ssp4_good.ok to be yes
     expect ssp4_good.timestamp to be "Oct 31 23:59:60"
 end
@@ -87,4 +87,89 @@ test "slice4: facility_of rejects invalid record values"
     expect S.facility_of({pri: 33.5}) to be nothing
     expect S.facility_of({facility: 23}) to be 23
     expect S.facility_of({priority: 191}) to be 23
+end
+test "slice4: max-size invalid and multibyte byte lists convert safely"
+    import sys_syslog_parse to S
+    set ssp4_unit to "255,"
+    set ssp4_target to 262140 * length(ssp4_unit) - 1
+    set ssp4_tail to ssp4_unit
+    while length(ssp4_tail) < ssp4_target
+        set ssp4_tail to ssp4_tail + ssp4_tail
+    end
+    set ssp4_tail to text.slice(ssp4_tail, 0, ssp4_target)
+    set ssp4_bytes to json.parse("[32,195,169,32," + ssp4_tail + "]")
+    expect length(ssp4_bytes) to be 262144
+    set ssp4_parsed to S.parse_syslog(ssp4_bytes)
+    expect ssp4_parsed.ok to be no
+    expect ssp4_parsed.error is nothing to be no
+    expect ssp4_parsed.oversized_input to be no
+    expect ssp4_parsed.input_length to be 262144
+end
+test "slice4: oversized byte-list input sets oversized_input"
+    import sys_syslog_parse to S
+    set ssp4_unit to "65,"
+    set ssp4_target to 262145 * length(ssp4_unit) - 1
+    set ssp4_json to ssp4_unit
+    while length(ssp4_json) < ssp4_target
+        set ssp4_json to ssp4_json + ssp4_json
+    end
+    set ssp4_json to text.slice(ssp4_json, 0, ssp4_target)
+    set ssp4_over to json.parse("[" + ssp4_json + "]")
+    expect length(ssp4_over) to be 262145
+    set ssp4_parsed to S.parse_syslog(ssp4_over)
+    expect ssp4_parsed.ok to be no
+    expect ssp4_parsed.error is nothing to be no
+    expect ssp4_parsed.oversized_input to be yes
+    expect ssp4_parsed.input_length to be 262145
+    set ssp4_rfc5424 to S.parse_rfc5424(ssp4_over)
+    expect ssp4_rfc5424.ok to be no
+    expect ssp4_rfc5424.oversized_input to be yes
+    set ssp4_rfc3164 to S.parse_rfc3164(ssp4_over)
+    expect ssp4_rfc3164.ok to be no
+    expect ssp4_rfc3164.oversized_input to be yes
+end
+test "slice4: priority digit caps agree between parse_syslog and parse_priority"
+    import sys_syslog_parse to S
+    set ssp4_nine to "<000000034>"
+    expect S.parse_priority(ssp4_nine).ok to be no
+    expect S.parse_syslog(ssp4_nine + " Oct 11 22:14:15 host app: hi").ok to be no
+    expect S.parse_syslog(ssp4_nine + " Oct 11 22:14:15 host app: hi").priority to be nothing
+    set ssp4_eight to S.parse_syslog("<00000034> Oct 11 22:14:15 host app: hi")
+    expect ssp4_eight.ok to be yes
+    expect ssp4_eight.priority to be 34
+end
+test "slice4: BOM stripping happens before truncation boundary"
+    import sys_syslog_parse to S
+    set ssp4_prefix to "<34> Oct 11 22:14:15 host app: "
+    set ssp4_blob to "x"
+    while length(ssp4_blob) < 262144
+        set ssp4_blob to ssp4_blob + ssp4_blob
+    end
+    set ssp4_blob to text.slice(ssp4_blob, 0, 262144 - length(ssp4_prefix))
+    set ssp4_payload to ssp4_prefix + ssp4_blob
+    expect length(ssp4_payload) to be 262144
+    set ssp4_bom to "﻿"
+    set ssp4_fits to S.parse_syslog(ssp4_bom + ssp4_payload)
+    expect ssp4_fits.ok to be yes
+    expect ssp4_fits.oversized_input to be no
+    expect ssp4_fits.input_length to be 262145
+    expect length(ssp4_fits.message) to be 262144 - length(ssp4_prefix)
+    set ssp4_over to S.parse_syslog(ssp4_bom + ssp4_payload + "y")
+    expect ssp4_over.ok to be no
+    expect ssp4_over.oversized_input to be yes
+    expect ssp4_over.error is nothing to be no
+    expect ssp4_over.input_length to be 262146
+end
+test "slice4: control detection covers all UTF-8 lengths and fails closed"
+    import sys_syslog_parse to S
+    set ssp4_controls to [bytes.text([0]), bytes.text([27]), bytes.text([127]), bytes.text([194, 133]), bytes.text([194, 160]), bytes.text([194, 173]), bytes.text([226, 128, 139]), bytes.text([226, 128, 174])]
+    for each ssp4_control in ssp4_controls
+        set ssp4_parsed to S.parse_syslog("<34> Oct 11 22:14:15 host app: a" + ssp4_control + "b")
+        expect ssp4_parsed.ok to be no
+        expect ssp4_parsed.has_control to be yes
+        expect "message" is in ssp4_parsed.control_fields to be yes
+        expect contains(ssp4_parsed.safe_message, ssp4_control) to be no
+    end
+    set ssp4_clean to S.parse_syslog("<34> Oct 11 22:14:15 host app: plain")
+    expect ssp4_clean.has_control to be no
 end
