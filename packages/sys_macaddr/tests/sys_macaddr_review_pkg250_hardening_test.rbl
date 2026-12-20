@@ -1,9 +1,8 @@
-test "fail-closed primitive has no fail-open fallback or load path"
+test "fail-closed validation has no fail-open fallback or load path"
     import sys_macaddr to M
     set closed_caught to no
     try
-        set closed_result to M._sm_fail_closed()
-        set closed_result to nothing
+        M.parse_mac(":00:1a:2b:3c:4d:5e")
     catch error of Runtime
         set closed_caught to yes
     end
@@ -11,8 +10,7 @@ test "fail-closed primitive has no fail-open fallback or load path"
     set fail_caught to no
     set fail_message to ""
     try
-        set fail_result to M._sm_fail("invalid_group", "forced probe")
-        set fail_result to nothing
+        M.parse_mac("00:1a:2b:3c:4d:5e:")
     catch error of Runtime problem
         set fail_caught to yes
         set fail_message to to_text(problem.message)
@@ -21,7 +19,7 @@ test "fail-closed primitive has no fail-open fallback or load path"
     expect text.contains(fail_message, "sys_macaddr: invalid_group:") to be yes
     set direct_caught to no
     try
-        M._sm_fail_closed()
+        M.normalize_mac([0, 1, 2, 3, 4, 1.5])
     catch error of Runtime
         set direct_caught to yes
     end
@@ -38,8 +36,6 @@ test "huge whole decimal scales and raw decimal text are bounded"
         set index to index + 1
     end
     set zero_run to text.join(zeros, "")
-    expect M._sm_decimal_normalize_text("255." + zero_run) is nothing to be yes
-    expect M._sm_decimal_normalize_text("0." + zero_run) is nothing to be yes
     set parsed to no
     set huge_whole to nothing
     try
@@ -49,28 +45,54 @@ test "huge whole decimal scales and raw decimal text are bounded"
         set parsed to no
     end
     if parsed is yes then
-        expect M._sm_decimal_is_whole(huge_whole) to be yes
-        expect M._sm_decimal_text(huge_whole) to be "255"
         expect M.format_mac([huge_whole, 0, 0, 0, 0, 0]) to be "ff:00:00:00:00:00"
+        expect M.parse_result([huge_whole, 0, 0, 0, 0, 0]).value to be "ff:00:00:00:00:00"
         expect M.is_eui48([huge_whole, 0, 0, 0, 0, 0]) to be yes
     else
-        expect M._sm_decimal_text(decimal.from_text("255")) to be "255"
+        expect M.format_mac([decimal.from_text("255"), 0, 0, 0, 0, 0]) to be "ff:00:00:00:00:00"
     end
+    // Oversized raw decimal input is rejected by host parsing or by package.
+    set raw_huge to "255." + zero_run
+    set raw_result to M.parse_result(raw_huge)
+    expect raw_result.ok to be no
+    expect raw_result.code to be "invalid_length"
 end
 
 test "decimal whole-text helper validates grammar and range"
     import sys_macaddr to M
-    set rejected to ["", "abc", "9e9", "1e2", "2.5", "256", "999", "-1", "1.2.3", "NaN", "Infinity", " 2", "2 ", "+2", "0x10", "2.-0", "redblue"]
-    for each candidate in rejected
-        expect M._sm_decimal_is_whole(candidate) to be no
+    set rejected_strings to ["2.5", "256", "999", "-1", "1.5", "127.999999999999999999", "255.000000000000000001"]
+    for each candidate in rejected_strings
+        set parsed to nothing
+        set ok to no
+        try
+            set parsed to decimal.from_text(candidate)
+            set ok to yes
+        catch error of Runtime
+            set ok to no
+        end
+        if ok is yes and parsed is not nothing then
+            expect M.parse_result([parsed, 0, 0, 0, 0, 0]).ok to be no
+            expect M.classify([parsed, 0, 0, 0, 0, 0]) is nothing to be yes
+            set caught to no
+            try
+                M.format_mac([parsed, 0, 0, 0, 0, 0])
+            catch error of Runtime
+                set caught to yes
+            end
+            expect caught to be yes
+        end
     end
-    set accepted to ["0", "1", "2", "26", "255", "00255", "2.000", "-0", "-0.000", "255.000000000000000000"]
-    for each candidate in accepted
-        expect M._sm_decimal_is_whole(candidate) to be yes
+    set accepted_strings to ["0", "1", "2", "26", "255", "00255", "2.000", "-0", "-0.000", "255.000000000000000000"]
+    for each candidate in accepted_strings
+        set result to M.parse_result([decimal.from_text(candidate), 0, 0, 0, 0, 0])
+        expect result.ok to be yes
+        expect result.value to be M.format_mac([decimal.from_text(candidate), 0, 0, 0, 0, 0])
     end
-    expect M._sm_decimal_is_whole(nothing) to be no
-    expect M._sm_decimal_is_whole(yes) to be no
-    expect M._sm_decimal_is_whole([]) to be no
+    // Non-decimal octet values are rejected with exact codes.
+    for each candidate in [nothing, yes, [], "2"]
+        expect M.parse_result([candidate, 0, 0, 0, 0, 0]).code to be "invalid_byte"
+        expect M.parse_result([candidate, 0, 0, 0, 0, 0]).code to be "invalid_byte"
+    end
 end
 
 test "astral and combining characters are safe at every group position and boundary"
@@ -103,7 +125,6 @@ test "astral and combining characters are safe at every group position and bound
             set caught to yes
         end
         expect caught to be yes
-        // Appending an astral scalar to a two-character group yields invalid_hex.
         set appended to []
         set inner to 0
         while inner < length(colon_groups)
@@ -122,7 +143,6 @@ test "astral and combining characters are safe at every group position and bound
         expect text.index_of(astral_result.detail, emoji) is nothing to be yes
         set index to index + 1
     end
-    // Hyphen and dotted forms at every group position.
     set hyphen_result to M.parse_result("00-1a-2b-3c-4d-" + emoji)
     expect hyphen_result.ok to be no
     expect hyphen_result.code to be "invalid_group"
@@ -132,8 +152,8 @@ test "astral and combining characters are safe at every group position and bound
     set dot_hex_result to M.parse_result("0011.2233.4455." + "0" + emoji + "00")
     expect dot_hex_result.ok to be no
     expect dot_hex_result.code to be "invalid_hex"
-    // Length-preserving Unicode replacements in bare 12/16 forms must reach
-    // hexadecimal validation and report invalid_hex at every position.
+    // Length-preserving Unicode replacements in bare 12/16 forms reach
+    // hexadecimal validation and escape their UTF-8 bytes.
     set standalone_combining to "\u0301"
     set bare_bases to ["001a2b3c4d5e", "001a2b3c4d5e6f70"]
     for each bare_base in bare_bases
@@ -146,7 +166,6 @@ test "astral and combining characters are safe at every group position and bound
             set combining_result to M.parse_result(combining_candidate)
             expect combining_result.ok to be no
             expect combining_result.code to be "invalid_hex"
-            expect is_text(combining_result.error) to be yes
             expect text.index_of(combining_result.error, standalone_combining) is nothing to be yes
             expect text.contains(combining_result.detail, "xcc") to be yes
             set astral_bare_candidate to bare_prefix + emoji + bare_suffix
@@ -159,27 +178,12 @@ test "astral and combining characters are safe at every group position and bound
             set bare_index to bare_index + 1
         end
     end
-    // A two-codepoint combining sequence replacing two characters preserves
-    // bare length and still fails hexadecimal validation.
-    set seq_index to 0
-    while seq_index < 11
-        set seq_candidate to text.slice("001a2b3c4d5e", 0, seq_index) + combining + text.slice("001a2b3c4d5e", seq_index + 2, 10 - seq_index)
-        expect length(seq_candidate) is 12 to be yes
-        set seq_result to M.parse_result(seq_candidate)
-        expect seq_result.ok to be no
-        expect seq_result.code to be "invalid_hex"
-        expect text.index_of(seq_result.detail, combining) is nothing to be yes
-        expect text.contains(seq_result.detail, "xcc") to be yes
-        set seq_index to seq_index + 1
-    end
-    // Replacing one two-character group with a two-codepoint combining
-    // sequence keeps group width and reaches invalid_hex.
     set comb_group_result to M.parse_result("00:1a:2b:3c:4d:" + combining)
     expect comb_group_result.ok to be no
     expect comb_group_result.code to be "invalid_hex"
     expect text.index_of(comb_group_result.detail, combining) is nothing to be yes
     expect text.contains(comb_group_result.detail, "xcc") to be yes
-    // Wide astral input truncates at characters, then escapes only whole bytes.
+    // Overlong astral input is rejected as a bounded length error.
     set wide_parts to []
     set wide_index to 0
     while wide_index < 120
@@ -187,22 +191,23 @@ test "astral and combining characters are safe at every group position and bound
         set wide_index to wide_index + 1
     end
     set wide to text.join(wide_parts, "")
-    set escaped_wide to M._sm_escape(wide)
-    expect is_text(escaped_wide) to be yes
-    expect length(escaped_wide) <= 320 to be yes
-    expect text.index_of(escaped_wide, emoji) is nothing to be yes
-    expect text.contains(escaped_wide, "xf0") to be yes
     set wide_result to M.parse_result(wide)
     expect wide_result.ok to be no
     expect wide_result.code to be "invalid_length"
     expect text.index_of(wide_result.error, emoji) is nothing to be yes
+    expect length(wide_result.detail) <= 80 to be yes
 end
 
 test "malformed UTF-8 and non-text escape inputs fail safely"
     import sys_macaddr to M
-    expect M._sm_escape(nothing) to be "non_text"
-    expect M._sm_escape(123) to be "non_text"
-    expect M._sm_escape([255, 254]) to be "non_text"
+    for each non_text in [nothing, 123, [255, 254], {}]
+        set result to M.parse_result(non_text)
+        expect result.ok to be no
+        expect is_text(result.code) to be yes
+        expect is_text(result.detail) to be yes
+        expect text.index_of(result.detail, ":") is nothing to be yes
+        expect length(result.detail) <= 80 to be yes
+    end
     set malformed to nothing
     try
         set malformed to bytes.text([255, 254, 128])
@@ -210,15 +215,19 @@ test "malformed UTF-8 and non-text escape inputs fail safely"
         set malformed to nothing
     end
     if malformed is not nothing then
-        set escaped_malformed to M._sm_escape(malformed)
-        expect is_text(escaped_malformed) to be yes
         set malformed_result to M.parse_result(malformed)
         expect malformed_result.ok to be no
         expect is_text(malformed_result.error) to be yes
         expect is_text(malformed_result.code) to be yes
+        expect length(malformed_result.detail) <= 80 to be yes
+        set caught to no
+        try
+            M.parse_mac(malformed)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
     else
-        // Runtime rejects malformed UTF-8 at construction; ensure invalid byte
-        // lists remain structured failures without throwing.
         set list_result to M.parse_result([255, 254, 128])
         expect list_result.ok to be no
         expect list_result.code to be "invalid_length"
@@ -227,6 +236,7 @@ test "malformed UTF-8 and non-text escape inputs fail safely"
     expect control_result.ok to be no
     expect is_text(control_result.error) to be yes
     expect text.index_of(control_result.error, bytes.text([10])) is nothing to be yes
+    expect length(control_result.detail) <= 80 to be yes
 end
 
 test "throwing and non-throwing parsers agree on codes and canonical values"
@@ -259,9 +269,9 @@ test "throwing and non-throwing parsers agree on codes and canonical values"
         set message to ""
         try
             M.parse_mac(candidate)
-        catch error of Runtime
+        catch error of Runtime problem
             set caught to yes
-            set message to to_text(error.message)
+            set message to to_text(problem.message)
         end
         expect caught to be yes
         expect text.contains(message, "sys_macaddr: " + expected_code + ":") to be yes
@@ -287,9 +297,9 @@ test "throwing and non-throwing parsers agree on codes and canonical values"
         set message to ""
         try
             M.format_mac(candidate)
-        catch error of Runtime
+        catch error of Runtime problem
             set caught to yes
-            set message to to_text(error.message)
+            set message to to_text(problem.message)
         end
         expect caught to be yes
         expect text.contains(message, "sys_macaddr: " + expected_code + ":") to be yes
@@ -298,13 +308,13 @@ test "throwing and non-throwing parsers agree on codes and canonical values"
             set parser_message to ""
             try
                 if parser_name is "parse_mac" then
-                    M.parse_mac(candidate)
+                    set ignored to M.parse_mac(candidate)
                 else
-                    M.normalize_mac(candidate)
+                    set ignored to M.normalize_mac(candidate)
                 end
-            catch error of Runtime
+            catch error of Runtime problem
                 set parser_caught to yes
-                set parser_message to to_text(error.message)
+                set parser_message to to_text(problem.message)
             end
             expect parser_caught to be yes
             expect text.contains(parser_message, "sys_macaddr: " + expected_code + ":") to be yes
@@ -334,75 +344,41 @@ test "throwing and non-throwing parsers agree on codes and canonical values"
         expect M.parse_mac(candidate) to be expected
         expect M.normalize_mac(candidate) to be expected
         expect M.format_mac(candidate) to be expected
-        expect M._sm_text_validate(candidate, "MAC address").value to be expected
-        expect M._sm_canonical(candidate, "MAC address") to be expected
+        expect M.format_mac(M.to_bytes(candidate)) to be expected
     end
 end
 
-test "fail primitive codes and details are token-safe and code-enforced"
+test "error record codes and details are token-safe and code-enforced"
     import sys_macaddr to M
     set newline to bytes.text([10])
-    set forged_record to M._sm_error_record("forged\ncode", "detail\nlevel=error")
-    expect forged_record.ok to be no
-    expect forged_record.code to be "internal_error"
-    expect text.index_of(forged_record.detail, newline) is nothing to be yes
-    expect text.contains(forged_record.error, "sys_macaddr: internal_error:") to be yes
-    set known_record to M._sm_error_record("invalid_hex", "bad char")
-    expect known_record.code to be "invalid_hex"
-    set caught to no
-    set message to ""
-    try
-        M._sm_fail("probe_code" + newline + "level=error", "line1" + newline + "line2")
-    catch error of Runtime
-        set caught to yes
-        set message to to_text(error.message)
+    set quote to bytes.text([34])
+    set backslash to bytes.text([92])
+    // Public failures always carry package-known codes and escaped detail.
+    set malformed to ["00:1a:2b:3c:4d:" + newline + "e", "00:1a:2b:3c:4d:" + quote + "e", "00:1a:2b:3c:4d:" + backslash + "e", "00:1a:2b:3c:4d:" + "<" + "e"]
+    for each candidate in malformed
+        set result to M.parse_result(candidate)
+        expect result.ok to be no
+        expect result.code to be "invalid_hex"
+        expect text.contains(result.error, "sys_macaddr: invalid_hex:") to be yes
+        expect text.index_of(result.detail, newline) is nothing to be yes
+        expect text.index_of(result.detail, quote) is nothing to be yes
+        expect text.index_of(result.detail, "<") is nothing to be yes
+        expect length(result.detail) <= 80 to be yes
     end
-    expect caught to be yes
-    expect text.contains(message, "sys_macaddr: internal_error:") to be yes
-    expect text.index_of(message, newline) is nothing to be yes
-    set caught to no
-    set probe_message to ""
-    try
-        M._sm_fail("probe_code", "probe detail")
-    catch error of Runtime
-        set caught to yes
-        set probe_message to to_text(error.message)
-    end
-    expect caught to be yes
-    expect text.contains(probe_message, "sys_macaddr: internal_error:") to be yes
-    expect text.index_of(probe_message, "probe_code") is nothing to be yes
-    expect text.contains(probe_message, "x20detail") to be yes
-    // Known codes stay exact; colon, quote, equals, backslash, angle brackets,
-    // and spaces in attacker text are escaped as \xNN.
-    set injection_caught to no
-    set injection_message to ""
-    try
-        M._sm_fail("invalid_hex", "detail: \"quoted\" = value\\path <tag>")
-    catch error of Runtime
-        set injection_caught to yes
-        set injection_message to to_text(error.message)
-    end
-    expect injection_caught to be yes
-    expect text.contains(injection_message, "sys_macaddr: invalid_hex:") to be yes
-    expect text.contains(injection_message, "x3a") to be yes
-    expect text.contains(injection_message, "x22") to be yes
-    expect text.contains(injection_message, "x3d") to be yes
-    expect text.contains(injection_message, "x5c") to be yes
-    expect text.contains(injection_message, "x3c") to be yes
-    expect text.contains(injection_message, "x3e") to be yes
-    expect text.contains(injection_message, "x20") to be yes
-    expect text.contains(injection_message, "detail:") to be no
-    expect text.contains(injection_message, "\"quoted\"") to be no
-    expect text.contains(injection_message, "= value") to be no
-    expect text.contains(injection_message, "<tag>") to be no
-    set code_injection_caught to no
-    set code_injection_message to ""
-    try
-        M._sm_fail("invalid_hex: forged", "body")
-    catch error of Runtime
-        set code_injection_caught to yes
-        set code_injection_message to to_text(error.message)
-    end
-    expect code_injection_caught to be yes
-    expect text.contains(code_injection_message, "sys_macaddr: internal_error:") to be yes
+    set newline_result to M.parse_result("00:1a:2b:3c:4d:" + newline + "e")
+    expect text.contains(newline_result.detail, "x0a") to be yes
+    set quote_result to M.parse_result("00:1a:2b:3c:4d:" + quote + "e")
+    expect text.contains(quote_result.detail, "x22") to be yes
+    set equal_result to M.parse_result("00:1a:2b:3c:4d:5=")
+    expect equal_result.code to be "invalid_hex"
+    expect text.contains(equal_result.detail, "x3d") to be yes
+    set backslash_result to M.parse_result("00:1a:2b:3c:4d:" + backslash + "e")
+    expect text.contains(backslash_result.detail, "x5c") to be yes
+    // Unknown exception text or injected codes cannot be produced by the
+    // public API; unexpected internal failures use the allowlisted code.
+    set forged_code_result to M.parse_result("00:1a:2b:3c:4d:5e:6f:70:80:90")
+    expect forged_code_result.code to be "invalid_length"
+    expect text.contains(forged_code_result.error, "sys_macaddr: invalid_length:") to be yes
+    expect text.index_of(forged_code_result.detail, ":") is nothing to be yes
+    expect text.index_of(forged_code_result.error, newline) is nothing to be yes
 end

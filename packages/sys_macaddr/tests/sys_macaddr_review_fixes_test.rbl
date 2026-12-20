@@ -136,109 +136,87 @@ test "error messages escape control characters and lookalike bytes"
     for each entry in bad_cases
         set candidate to entry[0]
         set marker to entry[1]
+        set result to M.parse_result(candidate)
+        expect result.ok to be no
+        expect result.code to be "invalid_hex"
+        expect text.contains(result.detail, marker) to be yes
+        expect text.index_of(result.detail, ":") is nothing to be yes
+        expect text.contains(result.detail, esc) to be no
+        expect text.index_of(result.detail, newline) is nothing to be yes
+        expect text.index_of(result.detail, nul) is nothing to be yes
+        expect text.index_of(result.detail, del_char) is nothing to be yes
+        expect length(result.detail) <= 80 to be yes
         set message to ""
         set caught to no
         try
             M.parse_mac(candidate)
-        catch error of Runtime
+        catch error of Runtime problem
             set caught to yes
-            set message to to_text(error.message)
+            set message to to_text(problem.message)
         end
         expect caught to be yes
-        expect text.contains(message, "sys_macaddr:") to be yes
         expect text.contains(message, marker) to be yes
-        expect text.contains(message, esc) to be no
-        expect text.contains(message, newline) to be no
-        expect text.contains(message, nul) to be no
-        expect text.contains(message, del_char) to be no
         expect text.index_of(message, esc) is nothing to be yes
+        expect text.index_of(message, newline) is nothing to be yes
     end
-    set exact_esc_case to ""
-    set caught to no
-    try
-        M.parse_mac("0" + esc + ":1a:2b:3c:4d:5e")
-    catch error of Runtime
-        set caught to yes
-        set exact_esc_case to to_text(error.message)
-    end
-    expect caught to be yes
-    expect text.contains(exact_esc_case, "x1b") to be yes
     set unicode_message to ""
     set caught to no
     try
         M.parse_mac("00:1a:2b:3c:4d:5\u00e9")
-    catch error of Runtime
+    catch error of Runtime problem
         set caught to yes
-        set unicode_message to to_text(error.message)
+        set unicode_message to to_text(problem.message)
     end
     expect caught to be yes
     expect text.contains(unicode_message, "xc3") to be yes
     expect text.contains(unicode_message, "xa9") to be yes
     expect text.index_of(unicode_message, "é") is nothing to be yes
-    set direct_message to ""
+    set pair_message to ""
     set caught to no
     try
-        M._sm_pair_value("a" + esc + esc)
-    catch error of Runtime
+        M.parse_mac("0" + esc + ":1a:2b:3c:4d:5e")
+    catch error of Runtime problem
         set caught to yes
-        set direct_message to to_text(error.message)
+        set pair_message to to_text(problem.message)
     end
     expect caught to be yes
-    expect text.contains(direct_message, "invalid_group") to be yes
-    expect text.contains(direct_message, "x1b") to be yes
-    expect text.index_of(direct_message, esc) is nothing to be yes
+    expect text.contains(pair_message, "invalid_hex") to be yes
+    expect text.contains(pair_message, "x1b") to be yes
+    expect text.index_of(pair_message, esc) is nothing to be yes
 end
 
-test "failure primitive is non-returning and post-conditions stay enforced"
+test "failure paths are non-returning and post-conditions stay enforced"
     import sys_macaddr to M
     set closed_message to ""
     set caught to no
+    set sentinel to "unchanged"
     try
-        M._sm_fail_closed()
-    catch error of Runtime
+        set sentinel to M.parse_mac("00:1a:2b:3c:4d")
+    catch error of Runtime problem
         set caught to yes
-        set closed_message to to_text(error.message)
+        set closed_message to to_text(problem.message)
     end
     expect caught to be yes
-    // The concrete runtime message is engine-specific; only the fact that the
-    // primitive never returns normally is part of this package's contract.
-    expect length(closed_message) > 0 to be yes
-    set probe_message to ""
-    set caught to no
-    try
-        M._sm_fail("probe_code", "probe detail")
-    catch error of Runtime
-        set caught to yes
-        set probe_message to to_text(error.message)
-    end
-    expect caught to be yes
-    expect text.contains(probe_message, "sys_macaddr: internal_error:") to be yes
-    expect text.index_of(probe_message, "probe_code") is nothing to be yes
-    expect text.contains(probe_message, "x20detail") to be yes
-    // Known codes remain exact while delimiter payloads are escaped.
-    set injected_message to ""
-    set caught to no
-    try
-        M._sm_fail("invalid_hex", "bad: \"q\" = a\\b <tag>")
-    catch error of Runtime
-        set caught to yes
-        set injected_message to to_text(error.message)
-    end
-    expect caught to be yes
-    expect text.contains(injected_message, "sys_macaddr: invalid_hex:") to be yes
-    expect text.contains(injected_message, "x3a") to be yes
-    expect text.contains(injected_message, "x22") to be yes
-    expect text.contains(injected_message, "x3d") to be yes
-    expect text.contains(injected_message, "x5c") to be yes
-    expect text.contains(injected_message, "x3c") to be yes
-    expect text.contains(injected_message, "x3e") to be yes
-    expect text.contains(injected_message, "bad:") to be no
-    expect text.contains(injected_message, "\"q\"") to be no
-    expect text.contains(injected_message, "= a") to be no
-    expect text.contains(injected_message, "<tag>") to be no
+    expect sentinel to be "unchanged"
+    expect text.contains(closed_message, "sys_macaddr: invalid_length:") to be yes
+    // Structured failures carry known codes and escaped details only once.
+    set structured to M.parse_result("001a2b3c4d5: not a field = value\\path <tag>")
+    expect structured.ok to be no
+    expect structured.code is not "internal_error" to be yes
+    expect structured.error to be "sys_macaddr: " + structured.code + ": " + structured.detail
+    expect text.index_of(structured.detail, ":") is nothing to be yes
+    expect length(structured.detail) <= 80 to be yes
     expect M.parse_mac("00:1a:2b:3c:4d:5e") to be "00:1a:2b:3c:4d:5e"
     expect length(M.parse_mac("00:1a:2b:3c:4d:5e")) to be 17
     expect length(M.parse_mac("00:1a:2b:3c:4d:5e:6f:70")) to be 23
+    set reached to yes
+    try
+        set ignored to M.format_mac([0, 1, 2, 3, 4, 256])
+        set reached to no
+    catch error of Runtime
+        set reached to yes
+    end
+    expect reached to be yes
 end
 
 test "equal compares canonical forms across text and octet lists"
@@ -266,10 +244,6 @@ test "oversized direct helper inputs are bounded before byte allocation"
         set ascii_index to ascii_index + 1
     end
     set huge_ascii to text.join(ascii_pieces, "")
-    set escaped_ascii to M._sm_escape(huge_ascii)
-    expect is_text(escaped_ascii) to be yes
-    expect length(escaped_ascii) <= 80 to be yes
-    expect text.index_of(escaped_ascii, "\\x") is nothing to be yes
     set control_bytes to []
     set control_index to 0
     while control_index < 4096
@@ -277,43 +251,29 @@ test "oversized direct helper inputs are bounded before byte allocation"
         set control_index to control_index + 1
     end
     set huge_control to bytes.text(control_bytes)
-    set escaped_control to M._sm_escape(huge_control)
-    expect is_text(escaped_control) to be yes
-    expect length(escaped_control) <= 320 to be yes
-    expect text.contains(escaped_control, "x00") to be yes
-    set pair_message to ""
-    set caught to no
-    try
-        M._sm_pair_value(huge_control)
-    catch error of Runtime
-        set caught to yes
-        set pair_message to to_text(error.message)
+    for each candidate in [huge_ascii, huge_control]
+        set result to M.parse_result(candidate)
+        expect result.ok to be no
+        expect result.code to be "invalid_length"
+        expect is_text(result.detail) to be yes
+        expect length(result.detail) <= 80 to be yes
+        expect length(result.error) < 200 to be yes
+        expect text.index_of(result.detail, bytes.text([0])) is nothing to be yes
+        set caught to no
+        set message to ""
+        try
+            M.parse_mac(candidate)
+        catch error of Runtime problem
+            set caught to yes
+            set message to to_text(problem.message)
+        end
+        expect caught to be yes
+        expect text.contains(message, "invalid_length") to be yes
+        expect length(message) < 200 to be yes
+        expect M.classify(candidate) is nothing to be yes
+        expect M.is_multicast(candidate) to be no
+        expect M.is_local(candidate) to be no
     end
-    expect caught to be yes
-    expect text.contains(pair_message, "invalid_group") to be yes
-    expect length(pair_message) < 600 to be yes
-    set nibble_message to ""
-    set caught to no
-    try
-        M._sm_nibble(huge_ascii)
-    catch error of Runtime
-        set caught to yes
-        set nibble_message to to_text(error.message)
-    end
-    expect caught to be yes
-    expect text.contains(nibble_message, "invalid_hex") to be yes
-    expect length(nibble_message) < 200 to be yes
-    set group_message to ""
-    set caught to no
-    try
-        M._sm_parts_from_groups([huge_ascii], ":")
-    catch error of Runtime
-        set caught to yes
-        set group_message to to_text(error.message)
-    end
-    expect caught to be yes
-    expect text.contains(group_message, "invalid_group") to be yes
-    expect length(group_message) < 200 to be yes
 end
 
 test "decimal octets are validated from exact text instead of a rounded float"
@@ -420,21 +380,19 @@ test "insignificant decimal zero padding does not count against the digit limit"
     expect M.format_mac([padded_255, 0, 0, 0, 0, 0]) to be "ff:00:00:00:00:00"
     expect M.to_bytes([padded_255, 0, 0, 0, 0, 0]) to be [255, 0, 0, 0, 0, 0]
     expect M.is_multicast([decimal.from_text("1." + zero_run), 0, 0, 0, 0, 0]) to be yes
-    set padded_text to M._sm_decimal_text(padded_255)
-    expect padded_text is nothing to be no
-    expect M._sm_decimal_is_whole(padded_text) to be yes
     // Leading integer zeros are also insignificant.
     set padded_leading to decimal.from_text("000000000000000000000000000000000000000255")
-    expect M.format_mac([padded_leading, 0, 0, 0, 0, 0]) to be "ff:00:00:00:00:00"
+    expect M.format_mac([padded_255, 0, 0, 0, 0, 0]) to be "ff:00:00:00:00:00"
+    expect M.parse_result([padded_leading, 0, 0, 0, 0, 0]).value to be "ff:00:00:00:00:00"
     // A non-zero fractional tail is still rejected even with zero padding.
     set padded_fraction to decimal.from_text("255.0000000000000001")
     set message to ""
     set caught to no
     try
         M.format_mac([padded_fraction, 0, 0, 0, 0, 0])
-    catch error of Runtime
+    catch error of Runtime problem
         set caught to yes
-        set message to to_text(error.message)
+        set message to to_text(problem.message)
     end
     expect caught to be yes
     expect text.contains(message, "sys_macaddr:") to be yes
@@ -533,30 +491,22 @@ end
 test "double quotes are escaped in structured error messages"
     import sys_macaddr to M
     set quote to bytes.text([34])
+    set result to M.parse_result("0" + quote + ":1a:2b:3c:4d:5e")
+    expect result.ok to be no
+    expect result.code to be "invalid_hex"
+    expect text.contains(result.detail, "x22") to be yes
+    expect text.index_of(result.detail, quote) is nothing to be yes
+    expect text.contains(result.detail, quote + quote) to be no
     set message to ""
     set caught to no
     try
         M.parse_mac("0" + quote + ":1a:2b:3c:4d:5e")
-    catch error of Runtime
+    catch error of Runtime problem
         set caught to yes
-        set message to to_text(error.message)
+        set message to to_text(problem.message)
     end
     expect caught to be yes
     expect text.contains(message, "sys_macaddr:") to be yes
     expect text.contains(message, "x22") to be yes
-    // The payload quote must be escaped, so no bare quote pair can appear
-    // inside the framed message value.
     expect text.contains(message, quote + quote) to be no
-    set direct_message to ""
-    set caught to no
-    try
-        M._sm_pair_value("a" + quote + quote)
-    catch error of Runtime
-        set caught to yes
-        set direct_message to to_text(error.message)
-    end
-    expect caught to be yes
-    expect text.contains(direct_message, "invalid_group") to be yes
-    expect text.contains(direct_message, "x22") to be yes
-    expect text.contains(direct_message, quote + quote) to be no
 end

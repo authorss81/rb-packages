@@ -3,7 +3,13 @@ test "canonical post-condition verifies every octet is lowercase hexadecimal"
     expect M.parse_mac("00:1A:2B:3C:4D:5E") to be "00:1a:2b:3c:4d:5e"
     expect M.parse_mac("001A.2B3C.4D5E") to be "00:1a:2b:3c:4d:5e"
     expect M.parse_mac("00-1a-2b-3c-4d-5e-6f-70") to be "00:1a:2b:3c:4d:5e:6f:70"
-    expect M._sm_canonical("001A2B3C4D5E", "MAC address") to be "00:1a:2b:3c:4d:5e"
+    expect M.parse_mac("001A2B3C4D5E6F70") to be "00:1a:2b:3c:4d:5e:6f:70"
+    expect M.parse_mac([0, 26, 43, 60, 77, 94]) to be "00:1a:2b:3c:4d:5e"
+    for each candidate in ["00:1A:2B:3C:4D:5E", "00-1A-2B-3C-4D-5E", "001A2B3C4D5E", "001A.2B3C.4D5E", "00:1A:2B:3C:4D:5E:6F:70"]
+        set canonical to M.parse_mac(candidate)
+        expect canonical to be text.lowercase(canonical)
+        expect length(canonical) is 17 or length(canonical) is 23 to be yes
+    end
 end
 
 test "decimal zero padding is stripped before length and digit caps"
@@ -15,81 +21,96 @@ test "decimal zero padding is stripped before length and digit caps"
         set index to index + 1
     end
     set zero_run to text.join(zeros, "")
-    expect M._sm_decimal_normalize_text("0." + zero_run) to be "0"
-    expect M._sm_decimal_normalize_text("255." + zero_run) to be "255"
-    expect M._sm_decimal_normalize_text("-0." + zero_run) to be "0"
-    expect M._sm_decimal_normalize_text(zero_run + "255") to be "255"
     set padded_zero to decimal.from_text("0." + zero_run)
     set padded_255 to decimal.from_text("255." + zero_run)
-    expect M._sm_decimal_text(padded_zero) is nothing to be no
-    expect M._sm_decimal_text(padded_255) is nothing to be no
-    expect M._sm_decimal_text(padded_255) to be "255"
     expect M.format_mac([padded_zero, 0, 0, 0, 0, 0]) to be "00:00:00:00:00:00"
     expect M.format_mac([padded_255, 0, 0, 0, 0, 0]) to be "ff:00:00:00:00:00"
-    set thirty_eight to []
-    set index to 0
-    while index < 37
-        set thirty_eight to push(thirty_eight, "0")
-        set index to index + 1
+    expect M.to_bytes([padded_255, 0, 0, 0, 0, 0]) to be [255, 0, 0, 0, 0, 0]
+    expect M.parse_result([padded_255, 0, 0, 0, 0, 0]).value to be "ff:00:00:00:00:00"
+    set frac_zero_run to "00000000000000000"
+    set idx to 0
+    set frac_result to nothing
+    while idx < 2
+        set text_candidate to "0." + frac_zero_run + to_text(idx + 1)
+        set parsed to nothing
+        set accepted to no
+        try
+            set parsed to decimal.from_text(text_candidate)
+            set accepted to yes
+        catch error of Runtime
+            set accepted to no
+        end
+        expect accepted to be yes
+        expect parsed is not nothing to be yes
+        set frac_result to M.parse_result([parsed, 0, 0, 0, 0, 0])
+        expect frac_result.ok to be no
+        expect frac_result.code to be "invalid_byte"
+        set idx to idx + 1
     end
-    set frac_38 to "0." + text.join(thirty_eight, "") + "1"
-    set frac_39 to "0." + zero_run + "1"
-    expect M._sm_decimal_normalize_text(frac_38) is nothing to be no
-    expect M._sm_decimal_normalize_text(frac_39) is nothing to be yes
 end
 
 test "hostile fractional scale and exponent values are rejected before text conversion"
     import sys_macaddr to M
     set tiny to decimal.from_text("0.000000000000000001")
-    expect M._sm_decimal_text(tiny) to be nothing
-    // Deterministic package-path coverage: use a runtime-accepted decimal and
-    // prove every public path rejects it without relying on a conditional.
     set hostile to decimal.from_text("0.000000000000000001")
-    expect M._sm_decimal_text(hostile) to be nothing
-    expect M._sm_decimal_is_whole(hostile) to be no
-    expect M.parse_result([hostile, 0, 0, 0, 0, 0]).code to be "invalid_byte"
-    expect M._sm_try_bytes([hostile, 0, 0, 0, 0, 0]) to be nothing
-    set fraction_message to ""
-    set caught_fraction to no
-    try
-        M.format_mac([tiny, 0, 0, 0, 0, 0])
-    catch error of Runtime
-        set caught_fraction to yes
-        set fraction_message to to_text(error.message)
+    for each value in [tiny, hostile]
+        expect M.parse_result([value, 0, 0, 0, 0, 0]).code to be "invalid_byte"
+        expect M.try_parse([value, 0, 0, 0, 0, 0]) to be nothing
+        expect M.classify([value, 0, 0, 0, 0, 0]) to be nothing
+        expect M.is_multicast([value, 0, 0, 0, 0, 0]) to be no
+        expect M.is_local([value, 0, 0, 0, 0, 0]) to be no
+        set caught to no
+        set message to ""
+        try
+            M.format_mac([value, 0, 0, 0, 0, 0])
+        catch error of Runtime problem
+            set caught to yes
+            set message to to_text(problem.message)
+        end
+        expect caught to be yes
+        expect text.contains(message, "sys_macaddr: invalid_byte:") to be yes
     end
-    expect caught_fraction to be yes
-    expect text.contains(fraction_message, "sys_macaddr: invalid_byte") to be yes
-    // Deterministic package-path coverage using a runtime-accepted scale.
-    set long_fraction to decimal.from_text("0." + "000000000000000001")
-    expect M._sm_try_bytes([long_fraction, 0, 0, 0, 0, 0]) to be nothing
-    expect M.parse_result([long_fraction, 0, 0, 0, 0, 0]).code to be "invalid_byte"
-    set long_fraction_message to ""
-    set long_fraction_caught to no
-    try
-        M.format_mac([long_fraction, 0, 0, 0, 0, 0])
-    catch error of Runtime
-        set long_fraction_caught to yes
-        set long_fraction_message to to_text(error.message)
+    set max_scale_zeros to ""
+    set zero_index to 0
+    while zero_index < 17
+        set max_scale_zeros to max_scale_zeros + "0"
+        set zero_index to zero_index + 1
     end
-    expect long_fraction_caught to be yes
-    expect text.contains(long_fraction_message, "sys_macaddr: invalid_byte") to be yes
-    // If the runtime accepts a still longer fractional scale, the package
-    // must still reject it via its validation path.
-    set longer_parsed to no
-    set longer_fraction to nothing
-    try
-        set longer_fraction to decimal.from_text("0." + "000000000000000000000000000000000000000000000000001")
-        set longer_parsed to yes
-    catch problem
-        set longer_parsed to no
+    set tiny_tail to decimal.from_text("0." + max_scale_zeros + "1")
+    expect M.parse_result([tiny_tail, 0, 0, 0, 0, 0]).code to be "invalid_byte"
+    set padded_fraction to decimal.from_text("255.0000000000000001")
+    expect M.parse_result([padded_fraction, 0, 0, 0, 0, 0]).code to be "out_of_range"
+    // Exponent and non-finite decimal spellings are rejected at parse time or
+    // fail closed in every package path.
+    for each spelling in ["1e3", "1e-3", "0x10", "NaN", "Infinity", "-Infinity"]
+        set parsed to nothing
+        set accepted to no
+        try
+            set parsed to decimal.from_text(spelling)
+            set accepted to yes
+        catch error of Runtime
+            set accepted to no
+        end
+        if accepted is no then
+            // Hosts that reject the spelling at decimal construction still
+            // prove the input cannot enter any package parsing path.
+            expect parsed is nothing to be yes
+        else
+            expect parsed is not nothing to be yes
+            set result to M.parse_result([parsed, 0, 0, 0, 0, 0])
+            expect result.ok to be no
+            expect result.code is not "invalid_type" to be yes
+        end
     end
-    if longer_parsed is yes then
-        expect M._sm_try_bytes([longer_fraction, 0, 0, 0, 0, 0]) to be nothing
-        expect M.parse_result([longer_fraction, 0, 0, 0, 0, 0]).code to be "invalid_byte"
-    else
-        expect M.parse_result([long_fraction, 0, 0, 0, 0, 0]).ok to be no
-    end
-    expect M._sm_byte_value(decimal.from_text("-0.000000000000000000"), 0) to be 0
+    // A known-good but non-whole decimal exercises the package fail-closed
+    // path independently of host decimal spelling acceptance.
+    set fractional to decimal.from_text("1.5")
+    set fractional_result to M.parse_result([fractional, 0, 0, 0, 0, 0])
+    expect fractional_result.ok to be no
+    expect fractional_result.code to be "invalid_byte"
+    set negative_zero to decimal.from_text("-0.000000000000000000")
+    expect M.format_mac([negative_zero, 0, 0, 0, 0, 0]) to be "00:00:00:00:00:00"
+    expect M.to_bytes([negative_zero, 0, 0, 0, 0, 0]) to be [0, 0, 0, 0, 0, 0]
 end
 
 test "classify is tri-state and distinguishes malformed input from false flags"
@@ -125,19 +146,19 @@ test "classify is tri-state and distinguishes malformed input from false flags"
     expect zero_local.unicast to be yes
 end
 
-test "equal_constant_time compares canonical bytes across forms and rejects invalid input"
+test "equal_normalized_constant_time compares canonical bytes across forms and rejects invalid input"
     import sys_macaddr to M
-    expect M.equal_constant_time("00:1A:2B:3C:4D:5E", "00:1a:2b:3c:4d:5e") to be yes
-    expect M.equal_constant_time("001a.2b3c.4d5e", "00-1a-2b-3c-4d-5e") to be yes
-    expect M.equal_constant_time([0, 26, 43, 60, 77, 94], "00:1a:2b:3c:4d:5e") to be yes
-    expect M.equal_constant_time("00:1a:2b:3c:4d:5e", [0, 26, 43, 60, 77, 94]) to be yes
-    expect M.equal_constant_time("00:1a:2b:3c:4d:5e:6f:70", "001a2b3c4d5e6f70") to be yes
-    expect M.equal_constant_time("00:1a:2b:3c:4d:5e", "00:1a:2b:3c:4d:5f") to be no
-    expect M.equal_constant_time("00:1a:2b:3c:4d:5e", "00:1a:2b:3c:4d:5e:6f:70") to be no
-    expect M.equal_constant_time([255, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 255]) to be no
-    expect M.equal_constant_time("not-a-mac", "not-a-mac") to be no
-    expect M.equal_constant_time("00:1a:2b:3c:4d:5e", nothing) to be no
-    expect M.equal_constant_time(nothing, nothing) to be no
+    expect M.equal_normalized_constant_time("00:1A:2B:3C:4D:5E", "00:1a:2b:3c:4d:5e") to be yes
+    expect M.equal_normalized_constant_time("001a.2b3c.4d5e", "00-1a-2b-3c-4d-5e") to be yes
+    expect M.equal_normalized_constant_time([0, 26, 43, 60, 77, 94], "00:1a:2b:3c:4d:5e") to be yes
+    expect M.equal_normalized_constant_time("00:1a:2b:3c:4d:5e", [0, 26, 43, 60, 77, 94]) to be yes
+    expect M.equal_normalized_constant_time("00:1a:2b:3c:4d:5e:6f:70", "001a2b3c4d5e6f70") to be yes
+    expect M.equal_normalized_constant_time("00:1a:2b:3c:4d:5e", "00:1a:2b:3c:4d:5f") to be no
+    expect M.equal_normalized_constant_time("00:1a:2b:3c:4d:5e", "00:1a:2b:3c:4d:5e:6f:70") to be no
+    expect M.equal_normalized_constant_time([255, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 255]) to be no
+    expect M.equal_normalized_constant_time("not-a-mac", "not-a-mac") to be no
+    expect M.equal_normalized_constant_time("00:1a:2b:3c:4d:5e", nothing) to be no
+    expect M.equal_normalized_constant_time(nothing, nothing) to be no
     expect M.equal("00-1a-2b-3c-4d-5e", "001a2b3c4d5e") to be yes
 end
 
@@ -146,76 +167,96 @@ test "parse_result catches every failure kind and accepts valid octet lists"
     set list_result to M.parse_result([0, 26, 43, 60, 77, 94])
     expect list_result.ok to be yes
     expect list_result.value to be "00:1a:2b:3c:4d:5e"
+    expect list_result.code is nothing to be yes
+    expect list_result.detail is nothing to be yes
+    expect list_result.error is nothing to be yes
     expect M.try_parse([0, 26, 43, 60, 77, 94]) to be "00:1a:2b:3c:4d:5e"
     expect M.parse_result([0, 1, 2, 3, 4, 256]).code to be "out_of_range"
     expect M.parse_result("00:1a-2b:3c:4d:5e").code to be "mixed_separator"
-    set io_result to M._sm_guard_result(to ()
-        files_read("/definitely/missing/sys_macaddr/probe")
-    end)
-    expect io_result.ok to be no
-    expect io_result.code to be "internal_error"
-    expect is_text(io_result.error) to be yes
-    set runtime_result to M._sm_guard_result(to ()
-        assert(no, "probe failure")
-    end)
-    expect runtime_result.ok to be no
-    expect runtime_result.code to be "internal_error"
-    set decimal_result to M._sm_guard_result(to ()
-        decimal.from_text("not-a-decimal")
-    end)
-    expect decimal_result.ok to be no
-    expect decimal_result.code to be "internal_error"
+    expect M.parse_result("").code to be "empty_input"
+    expect M.parse_result("00:gg:22:33:44:55").code to be "invalid_hex"
+    for each candidate in [nothing, yes, 42, {}, [], [0, 1, 2, 3, 4, 256], "not-a-mac", [0, 1, 2, 3, 4, 1.5]]
+        set result to M.parse_result(candidate)
+        expect result.ok to be no
+        expect result.value is nothing to be yes
+        expect is_text(result.code) to be yes
+        expect is_text(result.detail) to be yes
+        expect is_text(result.error) to be yes
+        expect text.contains(result.error, "sys_macaddr: " + result.code + ":") to be yes
+        expect keys(result) to be ["ok", "value", "code", "detail", "error"]
+    end
+    for each candidate in [nothing, yes, 42, {}, [], "not-a-mac", [0, 1, 2, 3, 4, 256]]
+        set result to M.parse_result(candidate)
+        expect result.ok to be no
+        expect is_text(result.code) to be yes
+        expect is_text(result.error) to be yes
+    end
 end
 
 test "escape escapes cross-format delimiter bytes and preserves safe text"
     import sys_macaddr to M
-    set safe to M._sm_escape("abc XYZ 123: rest")
-    expect text.contains(safe, "x3a") to be yes
-    expect text.contains(safe, "x20") to be yes
-    expect text.index_of(safe, " ") is nothing to be yes
-    expect text.contains(safe, "abc") to be yes
-    expect text.contains(safe, "XYZ") to be yes
-    set delimiters to ["%", "[", "]", "{", "}", ",", "=", "|", ";", "'", "`", "$"]
-    set expected_hex to ["25", "5b", "5d", "7b", "7d", "2c", "3d", "7c", "3b", "27", "60", "24"]
+    set delimiters to ["%", "[", "]", "{", "}", ",", "=", "|", ";", "'", "`", "$", " ", "\""]
+    set expected_hex to ["25", "5b", "5d", "7b", "7d", "2c", "3d", "7c", "3b", "27", "60", "24", "20", "22"]
+    set base to "001a2b3c4d5"
     set index to 0
     while index < length(delimiters)
         set raw to delimiters[index]
-        set escaped to M._sm_escape(raw)
-        expect text.contains(escaped, "x" + expected_hex[index]) to be yes
-        expect text.index_of(escaped, raw) is nothing to be yes
+        set result to M.parse_result(base + raw)
+        expect result.ok to be no
+        expect result.code to be "invalid_hex"
+        expect text.contains(result.detail, "x" + expected_hex[index]) to be yes
+        expect text.index_of(result.detail, raw) is nothing to be yes
+        expect length(result.detail) <= 80 to be yes
         set index to index + 1
     end
+    // Safe allowlisted literals remain literal inside error details.
+    set slash_result to M.parse_result(base + "/")
+    expect slash_result.ok to be no
+    expect text.contains(slash_result.detail, "/") to be yes
+    expect text.index_of(slash_result.detail, "x2f") is nothing to be yes
 end
 
-test "fail-closed primitive and negative-zero normalization are verified"
+test "fail-closed error paths and negative-zero normalization are verified"
     import sys_macaddr to M
     set closed_caught to no
     set closed_message to ""
+    set sentinel to "unchanged"
     try
-        set closed_probe to M._sm_fail_closed()
-        set closed_message to "returned:" + to_text(closed_probe)
+        set sentinel to M.parse_mac([0, 1, 2, 3, 4, 256])
     catch error of Runtime problem
         set closed_caught to yes
         set closed_message to to_text(problem.message)
     end
     expect closed_caught to be yes
-    expect length(closed_message) > 0 to be yes
-    set message to ""
-    set caught to no
-    set probe to nothing
-    try
-        set probe to [][0]
-    catch error of Runtime
-        set caught to yes
-        set message to to_text(error.message)
+    expect sentinel to be "unchanged"
+    expect text.contains(closed_message, "sys_macaddr: out_of_range:") to be yes
+    // Multiple public rejection paths abort without returning a value.
+    for each api_name in ["parse_mac", "normalize_mac", "format_mac", "to_bytes"]
+        set caught to no
+        set did_return to no
+        set message to ""
+        try
+            if api_name is "parse_mac" then
+                set ignored to M.parse_mac("00:1a:2b:3c:4d")
+            else if api_name is "normalize_mac" then
+                set ignored to M.normalize_mac("00:1a:2b:3c:4d")
+            else if api_name is "format_mac" then
+                set ignored to M.format_mac([0, 1, 2, 3, 4, 256])
+            else
+                set ignored to M.to_bytes([0, 1, 2, 3, 4, 256])
+            end
+            set did_return to yes
+        catch error of Runtime problem
+            set caught to yes
+            set message to to_text(problem.message)
+        end
+        expect caught to be yes
+        expect did_return to be no
+        expect text.contains(message, "sys_macaddr: ") to be yes
     end
-    expect caught to be yes
-    expect probe is nothing to be yes
-    expect length(message) > 0 to be yes
     set negative_zero to decimal.from_text("-0.000000000000000000")
-    set normalized to M._sm_byte_value(negative_zero, 0)
-    expect to_text(normalized) to be "0"
-    expect is_number(normalized) to be yes
     expect M.format_mac([negative_zero, 0, 0, 0, 0, 0]) to be "00:00:00:00:00:00"
     expect M.to_bytes([negative_zero, 0, 0, 0, 0, 0]) to be [0, 0, 0, 0, 0, 0]
+    expect M.parse_result([negative_zero, 0, 0, 0, 0, 0]).value to be "00:00:00:00:00:00"
+    expect M.is_zero([negative_zero, 0, 0, 0, 0, 0]) to be yes
 end

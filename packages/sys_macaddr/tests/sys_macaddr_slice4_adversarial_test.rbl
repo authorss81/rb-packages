@@ -1,7 +1,15 @@
 test "parse_mac rejects unicode lookalikes and non-text containers with structured errors"
     import sys_macaddr to M
-    set invalid to ["００:1a:2b:3c:4d:5e", "éé:11:22:33:44:55", "+0:1a:2b:3c:4d:5e", "00:1a:2b:3c:4d:5e\n00", "001A 2B3C4D5E"]
-    for each candidate in invalid
+    set invalid to [
+        ["００:1a:2b:3c:4d:5e", "invalid_hex"],
+        ["éé:11:22:33:44:55", "invalid_hex"],
+        ["+0:1a:2b:3c:4d:5e", "invalid_hex"],
+        ["00:1a:2b:3c:4d:5e\n00", "invalid_group"],
+        ["001A 2B3C4D5E", "invalid_length"]
+    ]
+    for each entry in invalid
+        set candidate to entry[0]
+        set expected_code to entry[1]
         set message to ""
         set caught to no
         try
@@ -11,8 +19,8 @@ test "parse_mac rejects unicode lookalikes and non-text containers with structur
             set message to to_text(error.message)
         end
         expect caught to be yes
-        expect text.contains(message, "sys_macaddr: ") to be yes
-        expect text.contains(message, "invalid_") to be yes
+        expect M.parse_result(candidate).code to be expected_code
+        expect text.contains(message, "sys_macaddr: " + expected_code + ":") to be yes
     end
     expect M.parse_mac([0, 26, 43, 60, 77, 94]) to be "00:1a:2b:3c:4d:5e"
     expect M.parse_mac([0, 26, 43, 60, 77, 94, 111, 112]) to be "00:1a:2b:3c:4d:5e:6f:70"
@@ -34,8 +42,17 @@ end
 test "format_mac rejects fractional and huge octets without mutating input"
     import sys_macaddr to M
     set huge_value to 1000000.0
-    set invalid to [[huge_value, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, huge_value], [255.5, 0, 0, 0, 0, 0], [255.000001, 0, 0, 0, 0, 0], [0 - 0.000001, 0, 0, 0, 0, 0], [1000000.0, 0, 0, 0, 0, 0]]
-    for each candidate in invalid
+    set invalid to [
+        [[huge_value, 0, 0, 0, 0, 0], "out_of_range"],
+        [[0, 0, 0, 0, 0, huge_value], "out_of_range"],
+        [[255.5, 0, 0, 0, 0, 0], "out_of_range"],
+        [[255.000001, 0, 0, 0, 0, 0], "out_of_range"],
+        [[0 - 0.000001, 0, 0, 0, 0, 0], "out_of_range"],
+        [[1000000.0, 0, 0, 0, 0, 0], "out_of_range"]
+    ]
+    for each entry in invalid
+        set candidate to entry[0]
+        set expected_code to entry[1]
         set message to ""
         set caught to no
         try
@@ -45,8 +62,8 @@ test "format_mac rejects fractional and huge octets without mutating input"
             set message to to_text(error.message)
         end
         expect caught to be yes
-        set structured to text.contains(message, "invalid_byte") or text.contains(message, "out_of_range")
-        expect structured to be yes
+        expect M.parse_result(candidate).code to be expected_code
+        expect text.contains(message, "sys_macaddr: " + expected_code + ":") to be yes
     end
     set source to [0, 26, 43, 60, 77, 94]
     expect M.format_mac(source) to be "00:1a:2b:3c:4d:5e"
@@ -106,8 +123,15 @@ test "to_bytes returns independent lists and rejects out-of-range and fractional
     set bytes to M.to_bytes(source)
     set bytes to push(bytes, 7)
     expect source to be [0, 26, 43, 60, 77, 94]
-    set invalid to [[0, 0, 0, 0, 0, 256], [0, 0, 0, 0, 0, 0 - 1], [0, 0, 0, 0, 0, 1.5], [0, 0, 0, 0, 0, 1000.0]]
-    for each candidate in invalid
+    set invalid to [
+        [[0, 0, 0, 0, 0, 256], "out_of_range"],
+        [[0, 0, 0, 0, 0, 0 - 1], "out_of_range"],
+        [[0, 0, 0, 0, 0, 1.5], "invalid_byte"],
+        [[0, 0, 0, 0, 0, 1000.0], "out_of_range"]
+    ]
+    for each entry in invalid
+        set candidate to entry[0]
+        set expected_code to entry[1]
         set message to ""
         set caught to no
         try
@@ -117,8 +141,8 @@ test "to_bytes returns independent lists and rejects out-of-range and fractional
             set message to to_text(error.message)
         end
         expect caught to be yes
-        set structured to text.contains(message, "invalid_byte") or text.contains(message, "out_of_range")
-        expect structured to be yes
+        expect M.parse_result(candidate).code to be expected_code
+        expect text.contains(message, "sys_macaddr: " + expected_code + ":") to be yes
     end
     set message to ""
     set caught to no

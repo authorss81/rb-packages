@@ -18,6 +18,29 @@ test "colon hyphen dotted and bare forms parse to the same bytes"
     expect M.parse_mac("001A2B3C4D5E") to be "00:1a:2b:3c:4d:5e"
 end
 
+test "separator and group-width pairing rejects cross-notation bypasses"
+    import sys_macaddr to M
+    set bypasses to ["001a:2b3c:4d5e", "001a-2b3c-4d5e", "00.1a.2b.3c.4d.5e", "00.1A.2B.3C.4D.5E", "001a:2b3c:4d5e:6f70", "00.1a.2b.3c.4d.5e.6f.70"]
+    for each bypass in bypasses
+        set message to ""
+        set caught to no
+        try
+            M.parse_mac(bypass)
+        catch error of Runtime problem
+            set caught to yes
+            set message to to_text(problem.message)
+        end
+        expect caught to be yes
+        expect text.contains(message, "sys_macaddr: invalid_group:") to be yes
+        set result to M.parse_result(bypass)
+        expect result.ok to be no
+        expect result.code to be "invalid_group"
+        expect M.try_parse(bypass) to be nothing
+    end
+    expect M.parse_result("001a:2b3c:4d5e").code to be "invalid_group"
+    expect M.parse_result("00.1a.2b.3c.4d.5e").code to be "invalid_group"
+end
+
 test "64-bit EUI identifiers parse and format in every notation"
     import sys_macaddr to M
     set expected to [0, 26, 43, 60, 77, 94, 111, 112]
