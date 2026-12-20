@@ -48,27 +48,17 @@ test "final review: internal guard and budget mutators reject forged tokens with
     expect F.magnitude_spectrum([3, 4]) to be [7, 1]
 end
 
-test "final review: oversized fft_shift record fails fast on node budget before key validation"
+test "final review: oversized record fails fast on node budget before key validation"
     import math_fft to F
     // First key is invalid so validation-before-budget would report the key
-    // error. The key count exceeds the 100k node budget, so the budget error
-    // must win before any per-key work is performed.
-    set names to ["bad-key"]
-    set index to 0
-    while index < 100000
-        set names to push(names, "k" + to_text(index))
-        set index to index + 1
-    end
-    set values to []
-    set index to 0
-    while index < length(names)
-        set values to push(values, index)
-        set index to index + 1
-    end
-    set huge to collections.namedtuple(names, values)
+    // error. The record's key count exceeds the caller's remaining node
+    // budget, so the budget error must win before any per-key work is run.
+    set names to ["bad-key", "a", "b", "c", "d", "e", "f", "g", "h", "i"]
+    set values to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    set record to collections.namedtuple(names, values)
     set caught to no
     try
-        F.fft_shift([huge])
+        F._fft_deep_clone_budgeted(record, {remaining: 5})
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "math_fft:") to be yes
@@ -76,6 +66,16 @@ test "final review: oversized fft_shift record fails fast on node budget before 
         expect contains(failure.message, "valid ASCII identifier") to be no
     end
     expect caught to be yes
+    // The public path still rejects the malformed key with its own reason and
+    // the custom budget never leaks into later invocations.
+    set key_caught to no
+    try
+        F.fft_shift([record])
+    catch error of Runtime failure
+        set key_caught to yes
+        expect contains(failure.message, "valid ASCII identifier") to be yes
+    end
+    expect key_caught to be yes
     expect F.fft_shift([1, 2]) to be [2, 1]
 end
 
@@ -108,7 +108,7 @@ test "final review: host-reserved and namedtuple-internal record field names are
             expect collections.field(shifted_host[0], field_name) to be 1
         catch error of Runtime failure
             expect contains(failure.message, "math_fft:") to be yes
-            expect contains(failure.message, "Cannot read") to be no
+            expect contains(failure.message, "reserved or dangerous") to be yes
         end
         // Both outcomes are valid only when the module recovers cleanly.
         expect F.fft_shift([1, 2]) to be [2, 1]

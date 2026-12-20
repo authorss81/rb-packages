@@ -153,6 +153,10 @@ rb test tests/math_fft_slice3_resumed_completion_test.rbl
 rb test tests/math_fft_review_round4_hardening_test.rbl
 rb test tests/math_fft_review_round5_hardening_test.rbl
 rb test tests/math_fft_review_round6_hardening_test.rbl
+rb test tests/math_fft_slice3_resume_gapfill_test.rbl
+rb test tests/math_fft_slice4_adversarial_guard_test.rbl
+rb test tests/math_fft_slice4_edge_completion_test.rbl
+rb test tests/math_fft_review_final_hardening_test.rbl
 ```
 
 The original suite covers nominal transforms, hand-computed values, error
@@ -250,3 +254,12 @@ valid and over-wide record acceptance, covers non-identifier record keys and
 boolean/`nothing`/text/numeric leaves through `fft_shift`, exercises the direct
 helper key-budget scope, and verifies that `ifft` overflow retries do not
 double-charge the key budget.
+
+The resumed Slice 3 gap-fill suite adds one boundary case per public entry
+point: a malformed sample named at the final index of a maximum-length (4096)
+`fft` signal, `ifft` normalization of a maximum-length flat spectrum to a unit
+delta, an exact modular `fft_shift` roll at the largest odd supported length
+(4095) plus rejection at 4097, and closed-form `magnitude_spectrum` checks for
+an alternating 512-sample signal and a final-index nine-sample impulse.
+
+The Slice 4 adversarial suite adds capability-token guard checks, clock failure/regression rejection, lease expiry recovery, empty-record cloning, and exact clone depth/node-budget boundaries. The Slice 4 edge-completion suite adds maximum direct-length malformed-index checks for `fft`, final-index deque rejection for `ifft`, DEL control-character key rejection in nested `fft_shift` records, and maximum-length boolean rejection for `magnitude_spectrum`.

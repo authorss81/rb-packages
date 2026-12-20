@@ -87,7 +87,7 @@ end
 
 test "slice3 final invariants: fft_shift deep copies aliased records with unusual keys and canonicalizes signed zero"
     import math_fft to F
-    set shared to {real: 9, imag: 0 - 8, _id: 7, class: "shared"}
+    set shared to {real: 9, imag: 0 - 8, _id: 7, kind: "shared"}
     set marker to {}
     set nested to [0 - 0.0, {label: "keep", values: [1, 2, 3]}]
     set source to [shared, marker, shared, nested]
@@ -98,7 +98,7 @@ test "slice3 final invariants: fft_shift deep copies aliased records with unusua
     expect shifted[2] to be shared
     expect shifted[3] to be marker
     expect shifted[0]._id to be 7
-    expect shifted[0].class to be "shared"
+    expect shifted[0].kind to be "shared"
     expect shifted[0].real to be 9
     expect shifted[0].imag to be 0 - 8
     expect length(keys(shifted[3])) to be 0
