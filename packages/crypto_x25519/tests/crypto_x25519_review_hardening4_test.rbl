@@ -157,8 +157,8 @@ test "hardening4: every reachable limb helper returns bounded integer limbs"
         X._x_fold_255_core(field12_max),
         X._x_fold_255(field12_max),
         X._x_cond_sub_p(field12_zero_pad),
-        X._x_reduce_round_core(field12_max, 1, 11),
-        X._x_reduce_round(field12_max, 1, 11),
+        X._x_reduce_round_core(field12_max, 1, 12),
+        X._x_reduce_round(field12_max, 1, 12),
         X._x_reduce_round_core(field12_max, 1, 12),
         X._x_mul(field_max, field_max),
         X._x_sq(field_max),
@@ -210,7 +210,7 @@ test "hardening4: every reachable limb helper returns bounded integer limbs"
         end
     end
     try
-        X._x_reduce_round_core(out_of_range12, 1, 11)
+        X._x_reduce_round_core(out_of_range12, 1, 12)
     catch problem
         if problem is "error" then
             set rejected to rejected + 1
@@ -265,7 +265,23 @@ test "hardening4: every reachable limb helper returns bounded integer limbs"
             set rejected to rejected + 1
         end
     end
-    expect rejected to be 12
+    // Contradictory wide_width declarations below the fixed 12-limb carry
+    // width or above the scaled limb width must be rejected, not ignored.
+    try
+        X._x_reduce_round_core(field12_max, 1, 11)
+    catch problem
+        if problem is "error" then
+            set rejected to rejected + 1
+        end
+    end
+    try
+        X._x_reduce_round(field12_max, 1, 13)
+    catch problem
+        if problem is "error" then
+            set rejected to rejected + 1
+        end
+    end
+    expect rejected to be 14
 end
 
 test "hardening4: is_all_zero rejects explicit records by documented contract"

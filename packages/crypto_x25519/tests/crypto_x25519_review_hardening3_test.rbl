@@ -27,8 +27,14 @@ test "hardening3: scale and scalar helpers reject unbounded or non-exact factors
     // Every factor is rejected by both helpers: exact error kind, no silent
     // overflow into inf/NaN inside carry normalization.
     expect rejected to be 2 * length(bad_factors)
-    // The documented exactness bound itself remains accepted.
-    expect length(X._x_scale_limbs(one, 536870912)) to be 12
+    // The documented exactness bound itself remains accepted at the fixed
+    // N + 2 output width (13 limbs for an 11-limb input), independent of the
+    // factor or limb values so the output shape cannot leak secrets.
+    expect length(X._x_scale_limbs(one, 536870912)) to be 13
+    expect length(X._x_scale_limbs(one, 0)) to be 13
+    set max_limbs to [16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215]
+    expect length(X._x_scale_limbs(max_limbs, 1)) to be 13
+    expect length(X._x_scale_limbs_core(max_limbs, 536870912)) to be 13
     // Scalar reduction folds back to the canonical 11-limb width.
     expect length(X._x_mul_scalar(one, 536870912)) to be 11
     // Non-list and wrong-width inputs still fail closed as before.
