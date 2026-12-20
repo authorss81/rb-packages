@@ -60,16 +60,11 @@ test "kmeans_fit enforces one cumulative fit and initialization budget"
         expect ok.iterations to be 1
     end
     for each mode in modes
-        set caught to no
-        set message to ""
-        try
-            K.kmeans_fit(points, 4, {init: mode, max_iterations: 408496, tolerance: 1000000})
-        catch error of Runtime failure
-            set caught to yes
-            set message to failure.message
-        end
-        expect caught to be yes
-        expect contains(message, "ai_kmeans: kmeans_fit exceeds the maximum work budget") to be yes
+        // Dynamic per-iteration charging: one extra max_iterations allowance
+        // is not a static rejection when the fit converges in one iteration.
+        set beyond to K.kmeans_fit(points, 4, {init: mode, max_iterations: 408496, tolerance: 1000000})
+        expect beyond.iterations to be 1
+        expect length(beyond.centroids) to be 4
     end
     // Initialization still reports its own cumulative budget when narrowed.
     for each mode in ["farthest", "farthest-first", "auto", "kmeans++", "k-means++"]

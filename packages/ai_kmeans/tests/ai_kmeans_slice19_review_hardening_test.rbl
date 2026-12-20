@@ -118,7 +118,7 @@ test "alias comparison failures are reported as conflicts without raw runtime le
         set capped_message to failure.message
     end
     expect capped_caught to be yes
-    expect contains(capped_message, "ai_kmeans: options 'centroids' and 'initial_centroids' conflict") to be yes
+    expect contains(capped_message, "ai_kmeans: options 'centroids' and 'initial_centroids' values must contain at most 64 keys") to be yes
     expect length(capped_message) < 160 to be yes
     set deep_a to [1]
     set deep_b to [1]
@@ -137,7 +137,8 @@ test "alias comparison failures are reported as conflicts without raw runtime le
         set depth_message to failure.message
     end
     expect depth_caught to be yes
-    expect contains(depth_message, "options 'centroids' and 'initial_centroids' conflict") to be yes
+    expect contains(depth_message, "options 'centroids' and 'initial_centroids' alias comparison exceeds the maximum work budget") to be yes
+    expect contains(depth_message, "conflict") to be no
     expect length(depth_message) < 160 to be yes
 end
 
@@ -174,13 +175,17 @@ test "inertia enforces one cumulative assignment and distance budget"
     expect caught to be yes
     expect contains(message, "ai_kmeans: inertia exceeds the maximum work budget") to be yes
     expect length(message) < 200 to be yes
-    // The explicit-assignment path stays consistent and still computes inertia.
+    // The explicit-assignment path stays consistent, computes the same value
+    // for each equivalent call form, and does not mutate its nested inputs.
     set small_points to [[0, 0], [2, 0], [10, 0]]
     set small_centroids to [[0, 0], [10, 0]]
+    set small_labels to [0, 0, 1]
     expect K.inertia(small_points, small_centroids) to be 4
-    expect K.inertia(small_points, [0, 0, 1], small_centroids) to be 4
-    expect K.inertia(small_points, [0, 0, 1]) to be 2
-    expect K.inertia(small_points, small_centroids) to be K.inertia(small_points, [0, 0, 1], small_centroids)
+    expect K.inertia(small_points, small_labels, small_centroids) to be 4
+    expect K.inertia(small_points, small_labels) to be 2
+    expect small_points to be [[0, 0], [2, 0], [10, 0]]
+    expect small_labels to be [0, 0, 1]
+    expect small_centroids to be [[0, 0], [10, 0]]
 end
 
 test "compute_centroids validates previous centroids once and preserves fallbacks"

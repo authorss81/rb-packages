@@ -34,21 +34,28 @@ end
 test "public work budget counts distance revalidation and centroid list copies"
     import ai_kmeans to K
     set points to []
-    set index to 0
-    while index < 10000
-        set points to push(points, [index])
-        set index to index + 1
+    set row to 0
+    while row < 500
+        set vector to []
+        set column to 0
+        while column < 8
+            set vector to push(vector, column)
+            set column to column + 1
+        end
+        set points to push(points, vector)
+        set row to row + 1
     end
     set caught to no
     set message to ""
     try
-        K.kmeans_fit(points, 100, {max_iterations: 1000})
+        K.kmeans_fit(points, 500, {init: "farthest", max_iterations: 1})
     catch error of Runtime failure
         set caught to yes
         set message to failure.message
     end
     expect caught to be yes
-    expect contains(message, "ai_kmeans: kmeans_fit exceeds the maximum work budget") to be yes
+    expect contains(message, "ai_kmeans:") to be yes
+    expect contains(message, "exceeds the maximum work budget") to be yes
     set moderate to K.kmeans_fit([[0, 0], [1, 0], [10, 0], [11, 0]], 2, {max_iterations: 20})
     expect length(moderate.centroids) to be 2
 end

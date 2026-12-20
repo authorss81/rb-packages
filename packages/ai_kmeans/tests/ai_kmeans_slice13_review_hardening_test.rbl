@@ -24,7 +24,7 @@ test "inertia skips tiny terms that underflow alongside large distances"
     expect contains(message, "ai_kmeans: inertia underflows the finite numeric range") to be yes
 end
 
-test "fit work budget charges overflow-fallback mean updates near the ceiling"
+test "fit work budget is dynamic and overflow-fallback means stay finite"
     import ai_kmeans to K
     set big to 1.0e308
     set row_values to []
@@ -39,18 +39,21 @@ test "fit work budget charges overflow-fallback mean updates near the ceiling"
         set points to push(points, row_values)
         set row to row + 1
     end
-    // Old 5*dim charging left this near-ceiling fit under 1e9 even though
-    // the overflow-fallback path adds 2*dim per point per iteration.
-    set caught to no
-    set message to ""
-    try
-        K.kmeans_fit(points, 2, {init: "first", max_iterations: 100000, tolerance: 1000000})
-    catch error of Runtime failure
-        set caught to yes
-        set message to failure.message
+    // A converging fit is not rejected by a static reservation for the
+    // unexecuted iterations.
+    set model to K.kmeans_fit(points, 2, {init: "first", max_iterations: 100000, tolerance: 1000000})
+    expect model.converged to be yes
+    expect model.iterations to be 1
+    expect length(model.centroids) to be 2
+    set finite_all to yes
+    for each centroid in model.centroids
+        for each coordinate in centroid
+            if K._akm_is_finite_number(coordinate) is not yes then
+                set finite_all to no
+            end
+        end
     end
-    expect caught to be yes
-    expect contains(message, "ai_kmeans: kmeans_fit exceeds the maximum work budget") to be yes
+    expect finite_all to be yes
     // The same overflow fallback still produces a finite mean when executed.
     expect K.compute_centroids([[big, 0], [big, 2]], [0, 0], 1) to be [[big, 1]]
 end

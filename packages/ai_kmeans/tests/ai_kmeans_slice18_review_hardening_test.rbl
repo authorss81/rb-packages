@@ -3,10 +3,8 @@
 // charging, compensated mean-overflow transitions, oversized centroid
 // candidate error quality, and the explicit silhouette distance alias.
 
-test "kmeans_fit cumulative fit and init budget meets the exact work ceiling without double charging"
+test "kmeans_fit dynamic cumulative fit and init budget avoids a static ceiling cliff"
     import ai_kmeans to K
-    // n=11, k=9, dim=19, random init with max_iterations=53849 charges exactly
-    // within 1,000,000,000 work units when points validation is charged once.
     set points to []
     set row to 0
     while row < 11
@@ -23,16 +21,13 @@ test "kmeans_fit cumulative fit and init budget meets the exact work ceiling wit
     expect length(within.centroids) to be 9
     expect within.iterations to be 1
     expect within.converged to be yes
-    set caught to no
-    set message to ""
-    try
-        K.kmeans_fit(points, 9, {init: "random", max_iterations: 53850, tolerance: 1000000})
-    catch error of Runtime failure
-        set caught to yes
-        set message to failure.message
-    end
-    expect caught to be yes
-    expect contains(message, "ai_kmeans: kmeans_fit exceeds the maximum work budget") to be yes
+    // Dynamic charging executes one iteration and succeeds instead of
+    // rejecting based on a worst-case max_iterations reservation.
+    set beyond to K.kmeans_fit(points, 9, {init: "random", max_iterations: 53850, tolerance: 1000000})
+    expect length(beyond.centroids) to be 9
+    expect beyond.iterations to be 1
+    expect beyond.converged to be yes
+    expect beyond.centroids to be within.centroids
 end
 
 test "weighted mean update stays finite across same-sign and opposite-sign overflow transitions"

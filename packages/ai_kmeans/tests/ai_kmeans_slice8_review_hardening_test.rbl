@@ -34,7 +34,7 @@ test "linear first initialization charges copy work instead of quadratic overcha
     expect contains(too_many_message, "ai_kmeans: k must not exceed") to be yes
 end
 
-test "fit work budget accounts for compute, final assignment, and inertia at the 1e9 boundary"
+test "fit work budget charges executed iterations instead of a static maximum cliff"
     import ai_kmeans to K
     set points to []
     set index to 0
@@ -45,16 +45,15 @@ test "fit work budget accounts for compute, final assignment, and inertia at the
     set within to K.kmeans_fit(points, 2, {init: "first", max_iterations: 164527, tolerance: 1000000})
     expect length(within.centroids) to be 2
     expect within.iterations to be 1
-    set caught to no
-    set message to ""
-    try
-        K.kmeans_fit(points, 2, {init: "first", max_iterations: 164528, tolerance: 1000000})
-    catch error of Runtime failure
-        set caught to yes
-        set message to failure.message
-    end
-    expect caught to be yes
-    expect contains(message, "ai_kmeans: kmeans_fit exceeds the maximum work budget") to be yes
+    // A larger max_iterations that converges immediately is not rejected up
+    // front for unexecuted iterations.
+    set beyond to K.kmeans_fit(points, 2, {init: "first", max_iterations: 164528, tolerance: 1000000})
+    expect beyond.iterations to be 1
+    expect beyond.centroids to be within.centroids
+    // Zero tolerance with a bounded iteration count still stops at the cap.
+    set capped to K.kmeans_fit([[0], [3], [10], [12], [20]], 2, {init: "first", max_iterations: 2, tolerance: 0})
+    expect capped.iterations <= 2 to be yes
+    expect length(capped.centroids) to be 2
 end
 
 test "exported initialization helpers reject malformed points, k, and options"

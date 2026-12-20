@@ -23,26 +23,35 @@ end
 test "euclidean_dist rejects mismatched, empty, and non-numeric vectors"
     import ai_kmeans to K
     set length_caught to no
+    set length_message to ""
     set empty_caught to no
+    set empty_message to ""
     set text_caught to no
+    set text_message to ""
     try
         K.euclidean_dist([1, 2], [1, 2, 3])
-    catch problem
+    catch error of Runtime failure
         set length_caught to yes
+        set length_message to failure.message
     end
     try
         K.euclidean_dist([], [])
-    catch problem
+    catch error of Runtime failure
         set empty_caught to yes
+        set empty_message to failure.message
     end
     try
         K.euclidean_dist([1, "2"], [1, 2])
-    catch problem
+    catch error of Runtime failure
         set text_caught to yes
+        set text_message to failure.message
     end
     expect length_caught to be yes
+    expect contains(length_message, "ai_kmeans: vectors must have equal length") to be yes
     expect empty_caught to be yes
+    expect contains(empty_message, "ai_kmeans: first vector must be a non-empty list of numbers") to be yes
     expect text_caught to be yes
+    expect contains(text_message, "ai_kmeans: first vector must be a non-empty list of numbers") to be yes
 end
 test "assign_cluster picks the nearest centroid"
     import ai_kmeans to K
@@ -72,26 +81,35 @@ end
 test "assign_cluster rejects bad points and centroids"
     import ai_kmeans to K
     set point_caught to no
+    set point_message to ""
     set centroid_caught to no
+    set centroid_message to ""
     set dimension_caught to no
+    set dimension_message to ""
     try
         K.assign_cluster([], [[0, 0]])
-    catch problem
+    catch error of Runtime failure
         set point_caught to yes
+        set point_message to failure.message
     end
     try
         K.assign_cluster([0, 0], [])
-    catch problem
+    catch error of Runtime failure
         set centroid_caught to yes
+        set centroid_message to failure.message
     end
     try
         K.assign_cluster([0, 0], [[0, 0, 0]])
-    catch problem
+    catch error of Runtime failure
         set dimension_caught to yes
+        set dimension_message to failure.message
     end
     expect point_caught to be yes
+    expect contains(point_message, "ai_kmeans: point must be a non-empty list of numbers") to be yes
     expect centroid_caught to be yes
+    expect contains(centroid_message, "ai_kmeans: centroids must be a non-empty list of vectors") to be yes
     expect dimension_caught to be yes
+    expect contains(dimension_message, "ai_kmeans: centroids must use the same dimension as the points") to be yes
 end
 test "compute_centroids averages each cluster"
     import ai_kmeans to K

@@ -49,10 +49,10 @@ test "linear init modes reject joint work boundaries with the budget reason"
     import ai_kmeans to K
     set points to []
     set row to 0
-    while row < 1000
+    while row < 1024
         set vector to []
         set column to 0
-        while column < 11
+        while column < 160
             set vector to push(vector, column)
             set column to column + 1
         end
@@ -63,7 +63,7 @@ test "linear init modes reject joint work boundaries with the budget reason"
         set caught to no
         set message to ""
         try
-            K.kmeans_fit(points, 1000, {init: mode, max_iterations: 100})
+            K.kmeans_fit(points, 1024, {init: mode, max_iterations: 100})
         catch error of Runtime failure
             set caught to yes
             set message to failure.message

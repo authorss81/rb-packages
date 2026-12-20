@@ -70,27 +70,41 @@ budget (`count * dimension <= 500,000`) and fitting enforces one cumulative
 `distance = 6 * dimension + 12`,
 `assign = points_validation + centroids_validation + n * k * distance`,
 `compute = points_validation + (6 * n + 4) + centroids_validation + n * (7 * dimension + 3 * k + 24) + k * (4 * dimension + 16)`,
-and `shift = k * distance`. One fit iteration charges
-`assign + compute + shift`; the budget reserves
-`setup + iterations * (assign + compute + shift) + assign + inertia`
-where `setup = points_validation + 640` and `inertia = n * (distance + 4)`.
-Initialization shares the remaining work of that same cumulative budget
-without recharging points validation already paid by `kmeans_fit`:
+and `shift = k * distance`. Each executed fit iteration charges
+`assign + compute + shift` against the cumulative budget instead of
+reserving a static worst-case total for `max_iterations`: a fit that
+converges in one iteration is not rejected for a large `max_iterations`, and
+`tolerance: 0` still stops at `max_iterations` or when the executed work
+reaches the ceiling. Before initialization, one iteration plus the final
+`inertia = n * (distance + 4)` pass is reserved so initialization cannot
+starve the loop. Initialization shares the same cumulative budget without
+recharging points validation already paid by `kmeans_fit`:
 validated first/sample seeding charges `k * (2 * dimension + 6) + 8`,
 validated farthest-first/k-means++ seeding charges
 `k * (dimension + 6) + (n * k * (k - 1) / 2) * distance + n * k * 8`, and
 validated random seeding charges `n + n * k + k * (n + dimension + 16)`
 while the standalone exported init helpers also charge `points_validation`.
-Initialization may only use the work remaining after the fit/iteration budget
-is reserved. `inertia` charges its assignment/computation path together with
-validation and distance work under one cumulative budget.
+`inertia` charges its assignment/computation path together with validation and
+distance work under one cumulative budget. Its underflow strictness is unified
+with the exported `_akm_inertia_value` helper: a dataset whose nonzero squared
+distances all underflow to zero fails catchably instead of silently returning
+zero.
+Degenerate farthest-first and k-means++ seeding advance to the first
+unselected input index instead of reusing an already chosen index, so
+duplicate centroid values are emitted only when `k` exceeds the number of
+distinct point values. Record key scans distinguish a non-record/invalid key
+scan from a record above the 64-key cap, so oversized option/alias values are
+reported as exceeding the key cap rather than as conflicts, and all alias
+value comparisons share one bounded comparison budget per call.
 Text length and slicing in Redblue count Unicode code points, not bytes or
 grapheme clusters. Init mode text longer than 256 characters is rejected
 before normalization or error formatting, option keys longer than 64
 characters are rejected before sanitization, and reflected mode/key text is
 bounded and sanitized to printable ASCII before formatting.
 `src/ai_kmeans.rbl` is the single shipped implementation; the file under
-`modules/` is a symlink to it, so the two can never drift.
+`modules/` is a symlink to it, so the two can never drift, and the package
+test suite asserts that `modules/ai_kmeans.rbl` resolves to the canonical
+source.
 
 ## Example
 

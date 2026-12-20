@@ -1,31 +1,25 @@
 // Slice 5 joint resource budgets and hoisted validation for ai_kmeans (pkg-ai-158).
 
-test "joint work budget rejects pathological point cluster dimension iteration products"
+test "joint work budget charges executed iterations instead of rejecting a static maximum"
     import ai_kmeans to K
     set vector to []
     set column to 0
-    while column < 100
+    while column < 20
         set vector to push(vector, column)
         set column to column + 1
     end
     set points to []
     set row to 0
-    while row < 200
+    while row < 40
         set points to push(points, vector)
         set row to row + 1
     end
-    set caught to no
-    set message to ""
-    try
-        K.kmeans_fit(points, 10, {max_iterations: 500000})
-    catch error of Runtime failure
-        set caught to yes
-        set message to failure.message
-    end
-    expect caught to be yes
-    expect contains(message, "ai_kmeans: kmeans_fit exceeds the maximum work budget") to be yes
-    set model to K.kmeans_fit(points, 2, {max_iterations: 1})
-    expect length(model.centroids) to be 2
+    set model to K.kmeans_fit(points, 10, {max_iterations: 500000, tolerance: 1000000})
+    expect model.converged to be yes
+    expect model.iterations to be 1
+    expect length(model.centroids) to be 10
+    set moderate to K.kmeans_fit(points, 2, {max_iterations: 1})
+    expect length(moderate.centroids) to be 2
 end
 test "point cell budget rejects oversized dimension times point count"
     import ai_kmeans to K
