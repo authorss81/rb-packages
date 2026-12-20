@@ -203,7 +203,7 @@ test "slice3.8 ASCII padding is trimmed only by normalize"
 end
 test "slice3.8 confusable separators never split labels"
     import net_hostname_validate
-    set markers to ["․", "‥", "﹒", "．", "。", "｡", "⁃", "˗", "−", "·", "‧", "・", "･", "·", "׃", "٫", "٬"]
+    set markers to ["․", "‥", "﹒", "⁃", "˗", "−", "·", "‧", "・", "･", "·", "׃", "٫", "٬"]
     for each marker in markers
         set bad_names to [marker, marker + "a", "a" + marker, "a" + marker + "b", marker + ".example", "example." + marker, "a" + marker + "b.example", "a." + marker + "b"]
         for each bad_name in bad_names
@@ -212,6 +212,26 @@ test "slice3.8 confusable separators never split labels"
             expect net_hostname_validate.hostname_split_labels(bad_name) to be nothing
             expect net_hostname_validate.hostname_normalize(bad_name) to be nothing
         end
+    end
+    // UTS46 maps the three Unicode full-stop variants to ASCII "." before
+    // label splitting, so they act as separators in valid positions and fail
+    // only where the resulting ASCII dot placement is invalid.
+    set mapped_dots to ["．", "。", "｡"]
+    for each marker in mapped_dots
+        expect net_hostname_validate.hostname_to_ascii(marker) to be nothing
+        expect net_hostname_validate.hostname_to_ascii(marker + "a") to be nothing
+        expect net_hostname_validate.hostname_to_ascii("a" + marker) to be "a."
+        expect net_hostname_validate.hostname_to_ascii("a" + marker + "b") to be "a.b"
+        expect net_hostname_validate.hostname_to_ascii(marker + ".example") to be nothing
+        expect net_hostname_validate.hostname_to_ascii("example." + marker) to be nothing
+        expect net_hostname_validate.hostname_to_ascii("a" + marker + "b.example") to be "a.b.example"
+        expect net_hostname_validate.hostname_to_ascii("a." + marker + "b") to be nothing
+        expect net_hostname_validate.hostname_is_valid("a" + marker + "b") to be yes
+        expect net_hostname_validate.hostname_is_valid(marker + "a") to be no
+        expect net_hostname_validate.hostname_split_labels("a" + marker + "b") to be ["a", "b"]
+        expect net_hostname_validate.hostname_normalize("a" + marker + "b") to be "a.b"
+        expect net_hostname_validate.hostname_normalize("a" + marker) to be "a"
+        expect net_hostname_validate.hostname_normalize(marker + "a") to be nothing
     end
     set mapped_dashes to ["﹣", "－"]
     for each marker in mapped_dashes

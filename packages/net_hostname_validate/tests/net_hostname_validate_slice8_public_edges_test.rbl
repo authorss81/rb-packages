@@ -53,9 +53,11 @@ end
 
 test "slice8 hostname_is_fqdn pins hex-tail and mapped-empty-label boundaries"
     import net_hostname_validate
-    // A trailing "0X" label has no hex digits after the prefix, so it is not
-    // a numeric-host label and the multi-label name remains a FQDN.
-    expect net_hostname_validate.hostname_is_fqdn("example.0X") to be yes
+    // A bare "0X" prefix is a numeric-host label (WHATWG treats the empty
+    // hex remainder as zero), so the multi-label name is not a FQDN.
+    expect net_hostname_validate.hostname_is_fqdn("example.0X") to be no
+    expect net_hostname_validate.hostname_is_numeric_host("example.0X") to be no
+    expect net_hostname_validate.hostname_is_fqdn("example.0x") to be no
     // A real hex tail is classified as numeric-host and excluded from FQDN.
     expect net_hostname_validate.hostname_is_fqdn("example.0x7f") to be no
     expect net_hostname_validate.hostname_is_fqdn("A.\u212A.") to be yes

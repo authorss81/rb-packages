@@ -3751,6 +3751,33 @@ module net_hostname_validate
         give back ul_output
     end
 
+    // UTS46 mapping lowercases simple-style: capital sigma always maps to
+    // small sigma (U+03C3), never contextually to final sigma (U+03C2).
+    // Final-sigma selection is a language-aware operation and must not leak
+    // into IDNA mapping; otherwise "ΣΣ" would encode differently from "σσ".
+    to nhv_uts46_lower_codes(ulc_codes)
+        set ulc_output to []
+        set ulc_index to 0
+        while ulc_index < length(ulc_codes)
+            set ulc_code to ulc_codes[ulc_index]
+            if ulc_code < 0 then
+                give back nothing
+            end
+            if ulc_code is 304 then
+                set ulc_output to push(ulc_output, 105)
+                set ulc_output to push(ulc_output, 775)
+            else
+                if ulc_code is 931 then
+                    set ulc_output to push(ulc_output, 963)
+                else
+                    set ulc_output to push(ulc_output, nhv_find_lower_range(ulc_code))
+                end
+            end
+            set ulc_index to ulc_index + 1
+        end
+        give back ulc_output
+    end
+
     to nhv_unicode_lowercase_text(ult_text)
         if not is_text(ult_text) then
             give back nothing
@@ -3786,7 +3813,7 @@ module net_hostname_validate
         if length(umt_text) > NHV_MAX_LABEL_INPUT_CODEPOINTS then
             give back nothing
         end
-        set umt_codes to nhv_unicode_lower_codes(nhv_codepoints(umt_text))
+        set umt_codes to nhv_uts46_lower_codes(nhv_codepoints(umt_text))
         if umt_codes is nothing then
             give back nothing
         end
@@ -4476,6 +4503,31 @@ module net_hostname_validate
         give back lta_ascii
     end
 
+    // UTS46 maps the three Unicode full-stop variants (ideographic U+3002,
+    // fullwidth U+FF0E, halfwidth U+FF61) to ASCII ".". They are label
+    // separators, so they must be folded before label splitting; leaving them
+    // inside a label would map to an embedded dot and reject valid names.
+    to nhv_map_dot_separators(mds_text)
+        set mds_codes to nhv_codepoints(mds_text)
+        if mds_codes is nothing then
+            give back nothing
+        end
+        set mds_changed to no
+        set mds_out to []
+        for each mds_code in mds_codes
+            if mds_code is 12290 or mds_code is 65294 or mds_code is 65377 then
+                set mds_changed to yes
+                set mds_out to push(mds_out, 46)
+            else
+                set mds_out to push(mds_out, mds_code)
+            end
+        end
+        if not mds_changed then
+            give back mds_text
+        end
+        give back nhv_utf8_encode(mds_out)
+    end
+
     to nhv_split_hostname(sh_name)
         if not is_text(sh_name) then
             give back {ok: no, body: "", trailing: no, labels: []}
@@ -4492,11 +4544,18 @@ module net_hostname_validate
         if length(sh_name) is 0 then
             give back {ok: no, body: "", trailing: no, labels: []}
         end
+        set sh_text to nhv_map_dot_separators(sh_name)
+        if sh_text is nothing then
+            give back {ok: no, body: "", trailing: no, labels: []}
+        end
+        if length(sh_text) is 0 then
+            give back {ok: no, body: "", trailing: no, labels: []}
+        end
         set sh_trailing to no
-        set sh_body to sh_name
-        if ends_with(sh_name, ".") then
+        set sh_body to sh_text
+        if ends_with(sh_text, ".") then
             set sh_trailing to yes
-            set sh_body to text.slice(sh_name, 0, length(sh_name) - 1)
+            set sh_body to text.slice(sh_text, 0, length(sh_text) - 1)
         end
         // Empty and root forms ("", ".", and padded/empty-label variants) are
         // rejected: a connectable hostname must have at least one label.
@@ -4670,9 +4729,12 @@ module net_hostname_validate
         if nhv_ascii_digits_only(label) then
             give back yes
         end
-        if length(label) > 2 then
+        if length(label) >= 2 then
             if starts_with(label, "0x") or starts_with(label, "0X") then
                 set nhl_rest to text.slice(label, 2, length(label) - 2)
+                if length(nhl_rest) is 0 then
+                    give back yes
+                end
                 if nhv_ascii_hex_digits_only(nhl_rest) then
                     give back yes
                 end

@@ -167,7 +167,7 @@ end
 test "slice3 mixed-script letters and Greek sigma canonicalization"
     import net_hostname_validate
     expect net_hostname_validate.hostname_to_ascii("aα.example") to be "xn--a-zlb.example"
-    expect net_hostname_validate.hostname_to_ascii("ΣΣ.example") to be "xn--3xab.example"
+    expect net_hostname_validate.hostname_to_ascii("ΣΣ.example") to be "xn--4xaa.example"
     expect net_hostname_validate.hostname_to_ascii("ς.example") to be "xn--3xa.example"
     expect net_hostname_validate.hostname_to_ascii("σ.example") to be "xn--4xa.example"
     set names to ["aα.example", "ΣΣ.example", "ς.example", "σ.example"]
