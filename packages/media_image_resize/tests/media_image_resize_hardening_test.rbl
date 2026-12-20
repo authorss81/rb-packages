@@ -218,14 +218,23 @@ test "rotate_image keeps constants constant inside the rotated area"
         set index to index + 1
     end
 end
-test "rotate_image without expansion clips corners to the background"
+test "rotate_image without expansion keeps pixel-area coverage at 45 degrees"
     import media_image_resize to R
     set source to {width: 3, height: 3, pixels: [7, 7, 7, 7, 7, 7, 7, 7, 7]}
     set result to R.rotate_image(source, 45, no)
     expect result.width to be 3
     expect result.height to be 3
-    expect result.pixels[0] to be 0
+    // Every pixel area of the 3x3 canvas overlaps the rotated square, so no
+    // sample is lost to the old pixel-center-only bounds check.
+    expect result.pixels[0] to be 7
     expect result.pixels[4] to be 7
+    expect result.pixels[8] to be 7
+    // A genuinely exposed corner still uses the background color.
+    set exposed to R.rotate_image({width: 4, height: 4, pixels: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]}, 45, yes, 9)
+    expect exposed.width to be 6
+    expect exposed.height to be 6
+    expect exposed.pixels[0] to be 9
+    expect exposed.pixels[14] to be 1
 end
 test "rotate_image uses a scalar background for grayscale images"
     import media_image_resize to R
@@ -246,15 +255,9 @@ test "rotate_image handles a single pixel"
     expect clipped.height to be 1
     expect clipped.pixels to be [3]
     set expanded to R.rotate_image(source, 30)
-    expect expanded.width >= 1 to be yes
-    expect expanded.height >= 1 to be yes
-    set index to 0
-    while index < length(expanded.pixels)
-        if expanded.pixels[index] is not 3 then
-            expect expanded.pixels[index] to be 0
-        end
-        set index to index + 1
-    end
+    expect expanded.width to be 2
+    expect expanded.height to be 2
+    expect expanded.pixels to be [3, 3, 3, 3]
 end
 test "resize functions reject malformed image containers"
     import media_image_resize to R
@@ -263,14 +266,18 @@ test "resize functions reject malformed image containers"
         set nearest_caught to no
         try
             R.resize_nearest(bad, 1, 1)
-        catch problem
-            set nearest_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set nearest_caught to yes
+            end
         end
         set bilinear_caught to no
         try
             R.resize_bilinear(bad, 1, 1)
-        catch problem
-            set bilinear_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set bilinear_caught to yes
+            end
         end
         expect nearest_caught to be yes
         expect bilinear_caught to be yes
@@ -291,14 +298,18 @@ test "resize functions reject incomplete image records"
         set nearest_caught to no
         try
             R.resize_nearest(bad, 1, 1)
-        catch problem
-            set nearest_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set nearest_caught to yes
+            end
         end
         set bilinear_caught to no
         try
             R.resize_bilinear(bad, 1, 1)
-        catch problem
-            set bilinear_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set bilinear_caught to yes
+            end
         end
         expect nearest_caught to be yes
         expect bilinear_caught to be yes
@@ -323,14 +334,18 @@ test "resize functions reject invalid dimensions"
         set nearest_caught to no
         try
             R.resize_nearest(bad, 1, 1)
-        catch problem
-            set nearest_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set nearest_caught to yes
+            end
         end
         set bilinear_caught to no
         try
             R.resize_bilinear(bad, 1, 1)
-        catch problem
-            set bilinear_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set bilinear_caught to yes
+            end
         end
         expect nearest_caught to be yes
         expect bilinear_caught to be yes
@@ -352,14 +367,18 @@ test "resize functions reject ragged and malformed row images"
         set nearest_caught to no
         try
             R.resize_nearest(bad, 1, 1)
-        catch problem
-            set nearest_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set nearest_caught to yes
+            end
         end
         set bilinear_caught to no
         try
             R.resize_bilinear(bad, 1, 1)
-        catch problem
-            set bilinear_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set bilinear_caught to yes
+            end
         end
         expect nearest_caught to be yes
         expect bilinear_caught to be yes
@@ -378,14 +397,18 @@ test "resize functions reject pixel counts that do not match dimensions"
         set nearest_caught to no
         try
             R.resize_nearest(bad, 1, 1)
-        catch problem
-            set nearest_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set nearest_caught to yes
+            end
         end
         set bilinear_caught to no
         try
             R.resize_bilinear(bad, 1, 1)
-        catch problem
-            set bilinear_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set bilinear_caught to yes
+            end
         end
         expect nearest_caught to be yes
         expect bilinear_caught to be yes
@@ -404,14 +427,18 @@ test "resize functions reject invalid pixel shapes and channel values"
         set nearest_caught to no
         try
             R.resize_nearest(bad, 1, 1)
-        catch problem
-            set nearest_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set nearest_caught to yes
+            end
         end
         set bilinear_caught to no
         try
             R.resize_bilinear(bad, 1, 1)
-        catch problem
-            set bilinear_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set bilinear_caught to yes
+            end
         end
         expect nearest_caught to be yes
         expect bilinear_caught to be yes
@@ -421,15 +448,19 @@ test "resize functions reject invalid pixel shapes and channel values"
         set caught to no
         try
             R.resize_nearest({width: 1, height: 1, pixels: [bad]}, 1, 1)
-        catch problem
-            set caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
         set channel_caught to no
         try
             R.resize_bilinear({width: 1, height: 1, pixels: [[bad]]}, 1, 1)
-        catch problem
-            set channel_caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set channel_caught to yes
+            end
         end
         expect channel_caught to be yes
     end
@@ -510,8 +541,10 @@ test "resize and crop reject dimensions above the safety caps"
     set tall_caught to no
     try
         R.resize_bilinear(source, 1, 1000001)
-    catch problem
-        set tall_caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error), "media_image_resize:") then
+            set tall_caught to yes
+        end
     end
     expect tall_caught to be yes
     set area_caught to no
@@ -537,8 +570,10 @@ test "resize and crop reject dimensions above the safety caps"
     set source_width_caught to no
     try
         R.crop_image({width: 1000001, height: 1, pixels: []}, 0, 0, 1, 1)
-    catch problem
-        set source_width_caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error), "media_image_resize:") then
+            set source_width_caught to yes
+        end
     end
     expect source_width_caught to be yes
 end
@@ -560,23 +595,29 @@ test "crop_image rejects malformed rectangles and oversized offsets"
         set caught to no
         try
             R.crop_image(source, rect[0], rect[1], rect[2], rect[3])
-        catch problem
-            set caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
     end
     set offset_caught to no
     try
         R.crop_image(source, 1000001, 0, 1, 1)
-    catch problem
-        set offset_caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error), "media_image_resize:") then
+            set offset_caught to yes
+        end
     end
     expect offset_caught to be yes
     set size_caught to no
     try
         R.crop_image(source, 0, 0, 1000001, 1)
-    catch problem
-        set size_caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error), "media_image_resize:") then
+            set size_caught to yes
+        end
     end
     expect size_caught to be yes
 end
@@ -587,8 +628,10 @@ test "rotate_image rejects malformed angles, expansion flags, and backgrounds"
         set caught to no
         try
             R.rotate_image(source, bad)
-        catch problem
-            set caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
     end
@@ -596,8 +639,10 @@ test "rotate_image rejects malformed angles, expansion flags, and backgrounds"
         set caught to no
         try
             R.rotate_image(source, 45, bad)
-        catch problem
-            set caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
     end
@@ -605,8 +650,10 @@ test "rotate_image rejects malformed angles, expansion flags, and backgrounds"
         set caught to no
         try
             R.rotate_image(source, 45, yes, bad)
-        catch problem
-            set caught to yes
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
     end

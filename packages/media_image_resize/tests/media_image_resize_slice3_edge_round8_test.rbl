@@ -110,12 +110,16 @@ end
 test "slice3 round8: rotate_image owns its background list and rejects an empty background"
     import media_image_resize to R
     set shared to [1, 2, 3]
-    set source to {width: 3, height: 3, pixels: [shared, shared, shared, shared, shared, shared, shared, shared, shared]}
+    set source to {
+        width: 7,
+        height: 7,
+        pixels: [shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared]
+    }
     set background to [9, 8, 7]
     set baseline to R.rotate_image(source, 45, no, [9, 8, 7])
     set result to R.rotate_image(source, 45, no, background)
-    expect result.width to be 3
-    expect result.height to be 3
+    expect result.width to be 7
+    expect result.height to be 7
     expect result.pixels to be baseline.pixels
     expect result.pixels[0] to be [9, 8, 7]
     append("background", 111)

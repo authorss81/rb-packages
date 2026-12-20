@@ -39,7 +39,7 @@ test "slice3 round4: crop_image clips width and height at the same corner"
     expect corner.pixels to be [5]
 end
 
-test "slice3 round4: right-angle rotation ignores an otherwise valid background"
+test "slice3 round4: right-angle rotation honors expand and ignores backgrounds only when expanded"
     import media_image_resize to R
     set source to {width: 3, height: 2, pixels: [0, 1, 2, 3, 4, 5]}
     set plain to R.rotate_image(source, 90)
@@ -56,8 +56,14 @@ test "slice3 round4: right-angle rotation ignores an otherwise valid background"
     expect saw_background to be no
     set rgb to {width: 2, height: 1, pixels: [[1, 2, 3], [4, 5, 6]]}
     set rgb_plain to R.rotate_image(rgb, 270)
-    set rgb_padded to R.rotate_image(rgb, 270, no, [9, 8, 7])
-    expect rgb_padded.pixels to be rgb_plain.pixels
-    expect rgb_padded.width to be rgb_plain.width
-    expect rgb_padded.height to be rgb_plain.height
+    set rgb_expanded to R.rotate_image(rgb, 270, yes, [9, 8, 7])
+    expect rgb_expanded.pixels to be rgb_plain.pixels
+    expect rgb_expanded.width to be rgb_plain.width
+    expect rgb_expanded.height to be rgb_plain.height
+    // expand=no keeps the source canvas, cropping and filling exposed samples.
+    set rgb_clipped to R.rotate_image(rgb, 270, no, [9, 8, 7])
+    set rgb_free to R._mir_rotate_free(rgb, 270, no, [9, 8, 7])
+    expect rgb_clipped.width to be 2
+    expect rgb_clipped.height to be 1
+    expect rgb_clipped.pixels to be rgb_free.pixels
 end

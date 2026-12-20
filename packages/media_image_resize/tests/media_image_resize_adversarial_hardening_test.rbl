@@ -69,15 +69,15 @@ test "adversarial hardening: free rotation snaps quadrants without canvas growth
     expect neg_tiny.pixels to be [1, 2, 3, 4, 5, 6]
 end
 
-test "adversarial hardening: free rotation never clamps out-of-bounds samples"
+test "adversarial hardening: free rotation uses pixel-area coverage and backgrounds"
     import media_image_resize to R
     set uniform to {width: 2, height: 2, pixels: [5, 5, 5, 5]}
     set tilted to R._mir_rotate_free(uniform, 60, yes, 9)
     expect tilted.width to be 3
     expect tilted.height to be 3
-    // The top-middle destination center maps to source y = -1.11e-16,
-    // which must be background rather than being tolerance-clamped to row 0.
-    expect tilted.pixels[1] to be 9
+    // The top-middle destination footprint overlaps the rotated source
+    // rectangle, so it carries the source color instead of a blank sample.
+    expect tilted.pixels[1] to be 5
     set diamond to R.rotate_image({width: 3, height: 3, pixels: [5, 5, 5, 5, 5, 5, 5, 5, 5]}, 45, yes, 9)
     expect diamond.width to be 5
     expect diamond.height to be 5

@@ -216,7 +216,7 @@ test "slice3 hardening: empty and non-list rows fail with package prefixes"
     expect failures to be 0
 end
 
-test "slice3 hardening: right-angle rotations ignore malformed backgrounds"
+test "slice3 hardening: right-angle rotations validate backgrounds uniformly"
     import media_image_resize to R
     set scalar to {width: 3, height: 2, pixels: [0, 1, 2, 3, 4, 5]}
     set rgb to {width: 2, height: 2, pixels: [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]]}
@@ -229,11 +229,25 @@ test "slice3 hardening: right-angle rotations ignore malformed backgrounds"
     set scalar_background to R.rotate_image(scalar, 270, yes, 42)
     expect scalar_background.pixels to be scalar_base.pixels
     for each bad in [[9, 8], [], [1.7e308, 0, 0], "red", yes]
-        set ignored to R.rotate_image(rgb, 90, yes, bad)
-        expect ignored.width to be rgb_base.width
-        expect ignored.height to be rgb_base.height
-        expect ignored.pixels to be rgb_base.pixels
+        set caught to no
+        try
+            R.rotate_image(rgb, 90, yes, bad)
+        catch error of Runtime
+            if text.contains(to_text(error), "media_image_resize:") then
+                set caught to yes
+            end
+        end
+        expect caught to be yes
     end
-    set scalar_ignored to R.rotate_image(scalar, 0, no, [1, 2, 3])
-    expect scalar_ignored.pixels to be scalar.pixels
+    set scalar_caught to no
+    try
+        R.rotate_image(scalar, 0, no, [1, 2, 3])
+    catch error of Runtime
+        if text.contains(to_text(error), "media_image_resize:") then
+            set scalar_caught to yes
+        end
+    end
+    expect scalar_caught to be yes
+    set scalar_ok to R.rotate_image(scalar, 0, no, [7])
+    expect scalar_ok.pixels to be [0, 1, 2, 3, 4, 5]
 end

@@ -74,12 +74,17 @@ end
 
 test "slice3 hardening2: rotate_image exposes a custom background on a fixed canvas"
     import media_image_resize to R
-    set source to {width: 3, height: 3, pixels: [[1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3]]}
+    set shared to [1, 2, 3]
+    set source to {
+        width: 7,
+        height: 7,
+        pixels: [shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared, shared]
+    }
     set result to R.rotate_image(source, 45, no, [9, 8, 7])
-    expect result.width to be 3
-    expect result.height to be 3
+    expect result.width to be 7
+    expect result.height to be 7
     expect result.pixels[0] to be [9, 8, 7]
-    expect result.pixels[4] to be [1, 2, 3]
+    expect result.pixels[24] to be [1, 2, 3]
     set caught to no
     try
         R.rotate_image(source, [45])

@@ -116,10 +116,16 @@ expect clipped.height to be 2
 Rotates clockwise by `degrees`. Angles are normalized modulo 360, so negative
 angles rotate counter-clockwise. Multiples of 90 degrees use exact pixel
 remapping; other angles use inverse bilinear sampling around the image center.
+Non-quadrant rotations test destination pixel-area overlap against the
+continuous source rectangle, so tiny images keep deterministic samples instead
+of losing every destination center between source pixel centers.
 
-`expand` is optional and defaults to `yes` for non-right-angle rotations. When
-`yes`, the output canvas grows to fit the rotated image. When `no`, the output
-keeps the input dimensions and corners may be clipped.
+`expand` is optional and defaults to `yes`. When `yes`, the output canvas
+grows to fit the rotated image (a 90 or 270 degree turn swaps width and
+height). When `no`, the output keeps the input dimensions: arbitrary rotations
+use the background where destination pixels do not overlap the rotated source,
+and exact right-angle turns keep the source canvas, filling exposed samples
+from the background.
 
 `background` is optional and supplies the pixel used where the rotated image
 does not cover the canvas. It defaults to zero for each channel (black, or
@@ -171,13 +177,19 @@ enforces the following limits before allocating output:
 - Rotation angles must be finite and are normalized modulo 360 degrees.
 - Internal exact-rotation helpers require `turns` to be an integer in `0..3`,
   normalize/validate images defensively, and charge exact/zero-turn copy work.
-- Right-angle and zero-degree rotations ignore an unused `background` argument;
-  backgrounds are validated only on the free-rotation path.
+- Right-angle and zero-degree rotations validate the supplied `background`
+  argument against the normalized image channel count and magnitude limits
+  uniformly, even though an expanded right-angle canvas has no exposed samples.
+- Normalized metadata (`channels`, `all_whole`) carried on a record is checked
+  for valid flag types and consistency with the pixels, including row-shaped
+  records.
 - Validation failures use an unconditional fail-closed guard so package errors
   still raise even if a host strips assertions.
 - Row-list and record inputs are validated before flattened payload lists are
-  allocated, and free rotation treats out-of-bounds samples as background
-  instead of tolerance-clamping them to image edges.
+  allocated. Non-quadrant free rotation checks destination pixel-footprint
+  overlap against the continuous source rectangle and uses the background
+  where there is no overlap instead of tolerance-clamping outside samples to
+  image edges. Image and limits records reject more than 16 fields.
 
 Every public function accepts an optional trailing `limits` record, for
 example `{max_pixels: 100000, max_samples: 400000, max_work: 1000000}`.
@@ -199,18 +211,21 @@ upstream source code.
 Run the package tests from this directory:
 
 ```bash
-rb test tests/media_image_resize_test.rbl
+rb test tests/media_image_resize_adversarial_hardening_test.rbl
 rb test tests/media_image_resize_hardening_test.rbl
-rb test tests/media_image_resize_stress_test.rbl
-rb test tests/media_image_resize_slice3_edge_cases_test.rbl
-rb test tests/media_image_resize_slice3_spec_test.rbl
-rb test tests/media_image_resize_slice3_stress_test.rbl
+rb test tests/media_image_resize_internal_helpers_test.rbl
+rb test tests/media_image_resize_public_final_edge_test.rbl
+rb test tests/media_image_resize_review_edge_test.rbl
+rb test tests/media_image_resize_review_round2_edge_test.rbl
+rb test tests/media_image_resize_review_round3_edge_test.rbl
+rb test tests/media_image_resize_review_round4_edge_test.rbl
+rb test tests/media_image_resize_review_round5_test.rbl
+rb test tests/media_image_resize_rotation_hardening_test.rbl
 rb test tests/media_image_resize_slice3_adversarial_test.rbl
 rb test tests/media_image_resize_slice3_contract_test.rbl
-rb test tests/media_image_resize_slice3_regression_test.rbl
-rb test tests/media_image_resize_slice3_hardening_test.rbl
-rb test tests/media_image_resize_slice3_final_edge_test.rbl
-rb test tests/media_image_resize_slice3_hardening2_test.rbl
+rb test tests/media_image_resize_slice3_edge_cases_test.rbl
+rb test tests/media_image_resize_slice3_edge_round10_test.rbl
+rb test tests/media_image_resize_slice3_edge_round11_test.rbl
 rb test tests/media_image_resize_slice3_edge_round2_test.rbl
 rb test tests/media_image_resize_slice3_edge_round3_test.rbl
 rb test tests/media_image_resize_slice3_edge_round4_test.rbl
@@ -219,8 +234,15 @@ rb test tests/media_image_resize_slice3_edge_round6_test.rbl
 rb test tests/media_image_resize_slice3_edge_round7_test.rbl
 rb test tests/media_image_resize_slice3_edge_round8_test.rbl
 rb test tests/media_image_resize_slice3_edge_round9_test.rbl
-rb test tests/media_image_resize_slice3_edge_round10_test.rbl
-rb test tests/media_image_resize_public_final_edge_test.rbl
+rb test tests/media_image_resize_slice3_final_edge_test.rbl
+rb test tests/media_image_resize_slice3_hardening2_test.rbl
+rb test tests/media_image_resize_slice3_hardening_test.rbl
+rb test tests/media_image_resize_slice3_regression_test.rbl
+rb test tests/media_image_resize_slice3_resume_edge_test.rbl
+rb test tests/media_image_resize_slice3_spec_test.rbl
+rb test tests/media_image_resize_slice3_stress_test.rbl
+rb test tests/media_image_resize_stress_test.rbl
+rb test tests/media_image_resize_test.rbl
 ```
 
 The `.rbl` suites are the single canonical test suite; duplicate `.rb` test

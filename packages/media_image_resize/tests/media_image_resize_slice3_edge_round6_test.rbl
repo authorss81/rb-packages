@@ -115,9 +115,11 @@ test "slice3 round6: rotate_image snaps expanded bounds and boundary samples for
         expect result.height to be 2
         expect result.pixels to be [1, 2, 3, 4, 5, 6]
     end
-    set clipped to R.rotate_image({width: 3, height: 3, pixels: [7, 7, 7, 7, 7, 7, 7, 7, 7]}, 45, no, 9)
+    set clipped to R.rotate_image({width: 7, height: 7, pixels: [7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]}, 45, no, 9)
+    expect clipped.width to be 7
+    expect clipped.height to be 7
     expect clipped.pixels[0] to be 9
-    expect clipped.pixels[4] to be 7
+    expect clipped.pixels[24] to be 7
 end
 
 test "slice3 round6: rotate_image rejects expanded outputs above the sample budget"

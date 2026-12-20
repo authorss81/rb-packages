@@ -30,15 +30,26 @@ test "slice3 contract: whole-number float dimensions and offsets match integer c
     expect rotate_float.pixels to be rotate_int.pixels
 end
 
-test "slice3 contract: right-angle rotations ignore the expand flag"
+test "slice3 contract: right-angle rotations honor the expand flag"
     import media_image_resize to R
     set source to {width: 4, height: 3, pixels: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}
     for each angle in [0, 90, 180, 270, 360, 0 - 90, 0 - 180]
         set expanded to R.rotate_image(source, angle, yes)
         set clipped to R.rotate_image(source, angle, no)
-        expect clipped.width to be expanded.width
-        expect clipped.height to be expanded.height
-        expect clipped.pixels to be expanded.pixels
+        set free to R._mir_rotate_free(source, angle, no)
+        expect clipped.width to be 4
+        expect clipped.height to be 3
+        expect free.width to be 4
+        expect free.height to be 3
+        expect clipped.pixels to be free.pixels
+        if angle is 90 or angle is 270 or angle is 0 - 90 then
+            expect expanded.width to be 3
+            expect expanded.height to be 4
+        else
+            expect expanded.width to be 4
+            expect expanded.height to be 3
+            expect clipped.pixels to be expanded.pixels
+        end
     end
 end
 
@@ -52,7 +63,7 @@ test "slice3 contract: extreme finite angles stay finite and bounded"
         expect result.width <= 1000000 to be yes
         expect result.height <= 1000000 to be yes
         for each pixel in result.pixels
-            expect pixel is pixel to be yes
+            expect R._mir_is_finite(pixel) to be yes
             expect math.abs(pixel) <= 1e300 to be yes
         end
     end

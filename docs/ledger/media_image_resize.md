@@ -333,3 +333,67 @@ test:
 - `bash ops-core/verify.sh media_image_resize target-repo`: exit 0 with all 39
   test files passing.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 resumption: exact-quadrant expand contract and forged metadata
+
+Finished the interrupted review-fix pass and added one new edge/failure suite:
+
+- `src/media_image_resize.rbl` (the preserved `.rb` mirror shares the same
+  content) now validates optional normalized metadata (`channels`,
+  `all_whole`) when present on record inputs, including row-shaped records:
+  invalid flag types, inconsistent channel counts when both fields are
+  supplied, and `all_whole` mismatches against actual pixels fail with
+  package-prefixed errors. Records without normalized metadata and the
+  documented data-alias behavior are unchanged.
+- `tests/media_image_resize_slice3_resume_edge_test.rbl` — 5 tests covering
+  one new edge/failure path per public function plus helper row metadata:
+  `resize_nearest` negative-zero and oversized targets; `resize_bilinear`
+  forged normalized metadata on row-shaped records; `crop_image` forged
+  `all_whole` metadata and out-of-range origins; `rotate_image` forged row
+  metadata plus fractional exact-quadrant clipped backgrounds that stay
+  unrounded and unaliased; and `_mir_helper_validate_image` row-shaped
+  metadata consistency.
+- Reconciled stale assertions with the reviewed contract: exact right-angle
+  rotations honor `expand` (keep the source canvas and use the validated
+  background when `expand=no`), all rotation paths validate backgrounds
+  uniformly, and test fixtures no longer construct `0 / 0` outside a `try`
+  block or compare mismatched backgrounds.
+- `bash ops-core/verify.sh media_image_resize .` (from `target-repo`): exit 0,
+  all 31 `.rbl` suite files passing.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 continuation: review round 5 coverage and helper hardening
+
+Addressed the follow-up review findings without changing public signatures:
+
+- Arbitrary-angle rotation now uses a separating-axis destination pixel-area
+  coverage test against the continuous source rectangle before bilinear
+  sampling. This fixes the data-loss bug where 1x1 and thin images rotated to
+  non-quadrant angles produced all-background output because destination pixel
+  centers fell between source pixel centers. Exact quadrant turns keep their
+  documented center-mapped cropped canvas behavior, and genuinely uncovered
+  canvas corners still use the background pixel.
+- Replaced every copy-on-push `push(list, value)` output builder in the source
+  with in-place `append("name", value)` construction so large image operations
+  stay linear instead of quadratic in output pixel count.
+- Hardened `_mir_ceil_extent` against non-numeric, non-finite, negative, and
+  non-finite-result inputs; `_mir_fail` keeps the package prefix and a text
+  reason even for malformed direct arguments; `_mir_limit_value` validates its
+  ceiling and label defensively; limits records reject more than 16 fields;
+  and `_mir_source_coord` requires `index < target_size` in addition to its
+  existing finite/whole/positive/dimension bounds.
+- Corrected the rotation extent arithmetic comment (`100000 * sin(5.7e-6
+  degrees) = 0.00995`).
+- Tightened all negative `catch problem` assertions in
+  `media_image_resize_hardening_test.rbl` to require a `Runtime` error whose
+  message contains the `media_image_resize:` prefix.
+- Reconciled existing arbitrary-angle rotation expectations that assumed
+  center-only coverage (tiny-image corners and clipped square canvases) with
+  the reviewed area-coverage contract.
+- Added `tests/media_image_resize_review_round5_test.rbl` (7 tests) with exact
+  value tables for 1x1, 1x3, 2x2, and 3x3 images at 30/45/60 degrees, exposed
+  corner checks, direct helper hardening checks, record key-count caps,
+  source-coordinate bounds, and large-image builder coverage.
+- `bash ../ops-core/verify.sh media_image_resize .` from `target-repo` returned
+  exit 0 with all 32 `.rbl` test files passing.
+- No `[BLOCKED_BY_CORE]` condition was encountered.

@@ -22,21 +22,31 @@ test "slice3 round7: rotate_image snaps near quarter turns to exact pixel paths"
         expect near.height to be exact.height
         expect near.pixels to be exact.pixels
         set expanded to R.rotate_image(source, pair[0], yes, nothing)
-        expect expanded.width to be exact.width
-        expect expanded.height to be exact.height
-        expect expanded.pixels to be exact.pixels
+        set exact_expanded to R.rotate_image(source, pair[1], yes, nothing)
+        expect expanded.width to be exact_expanded.width
+        expect expanded.height to be exact_expanded.height
+        expect expanded.pixels to be exact_expanded.pixels
     end
     // Just outside the tolerance the free fixed-canvas path is preserved.
     set free_clipped to R.rotate_image(source, 90.001, no, [0, 0])
     expect free_clipped.width to be 3
     expect free_clipped.height to be 2
     expect length(free_clipped.pixels) to be 6
-    // Exact and snapped right-angle paths ignore the unused background value.
-    set ignored to R.rotate_image(source, 90.0000004, no, [1])
-    set exact_90 to R.rotate_image(source, 90, no)
+    // Exact and snapped right-angle paths validate the background uniformly.
+    set ignored to R.rotate_image(source, 90.0000004, no, [1, 2])
+    set exact_90 to R.rotate_image(source, 90, no, [1, 2])
     expect ignored.width to be exact_90.width
     expect ignored.height to be exact_90.height
     expect ignored.pixels to be exact_90.pixels
+    set malformed_caught to no
+    try
+        R.rotate_image(source, 90.0000004, no, [1])
+    catch error of Runtime
+        if text.contains(to_text(error), "media_image_resize:") then
+            set malformed_caught to yes
+        end
+    end
+    expect malformed_caught to be yes
     // The free path still validates its background argument.
     set caught to no
     try
