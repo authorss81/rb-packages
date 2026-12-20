@@ -57,7 +57,15 @@ test "review: parse_file enforces path policy and sanitized errors"
         end
         give back text.slice(osr_rp_piece, 0, count)
     end
-    set osr_dir_error to osr_file_error("/tmp")
+    to osr_trusted_error(path, root)
+        try
+            O.parse_file_trusted(path, root)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set osr_dir_error to osr_trusted_error("/tmp", "/tmp")
     expect contains(osr_dir_error, "sys_os_release:") to be yes
     expect contains(osr_dir_error, "cannot read file") to be yes
     expect contains(osr_dir_error, "directory") to be yes
@@ -76,7 +84,7 @@ test "review: parse_file enforces path policy and sanitized errors"
     set osr_long_error to osr_file_error(osr_long_path)
     expect contains(osr_long_error, "at most 4096") to be yes
     set osr_missing_path to "/tmp/review_missing_marker_249_" + to_text(random_number())
-    set osr_missing_error to osr_file_error(osr_missing_path)
+    set osr_missing_error to osr_trusted_error(osr_missing_path, "/tmp")
     expect contains(osr_missing_error, "cannot read file") to be yes
     expect contains(osr_missing_error, "review_missing_marker_249") to be no
 end
@@ -541,7 +549,15 @@ test "review: parse_file rejects special files and bounds size before reading"
         end
         give back ""
     end
-    set osr_dir_error to osr_file_error("/tmp")
+    to osr_trusted_error(path, root)
+        try
+            O.parse_file_trusted(path, root)
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    set osr_dir_error to osr_trusted_error("/tmp", "/tmp")
     expect contains(osr_dir_error, "directory") to be yes
     set osr_dev_error to osr_file_error("/dev/null")
     expect contains(osr_dev_error, "not an allowed regular file location") to be yes
@@ -552,5 +568,5 @@ test "review: parse_file rejects special files and bounds size before reading"
     if not files_exists(osr_link) then
         set osr_link to "packages/sys_os_release/tests/fixtures/os_release_link"
     end
-    expect O.get_value(O.parse_file(osr_link), "NAME") to be "Ubuntu"
+    expect O.get_value(O.parse_file_trusted(osr_link, "."), "NAME") to be "Ubuntu"
 end

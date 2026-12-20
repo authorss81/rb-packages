@@ -93,6 +93,14 @@ test "os-release parse_file rejects NUL paths and reports malformed file lines"
         end
         give back ""
     end
+    to osr_trusted_error(path)
+        try
+            O.parse_file_trusted(path, "/tmp")
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
     set osr_nul_path to "/tmp/sys_os_release_249_bad" + bytes.text([0]) + "path"
     set osr_nul_error to osr_file_error(osr_nul_path)
     expect contains(osr_nul_error, "sys_os_release:") to be yes
@@ -100,7 +108,7 @@ test "os-release parse_file rejects NUL paths and reports malformed file lines"
     set osr_path to "/tmp/sys_os_release_parse_file_bad_249_" + to_text(random_number()) + ".txt"
     try
         files_write(osr_path, "ID=ok\nVERSION=\"broken\n")
-        set osr_malformed_error to osr_file_error(osr_path)
+        set osr_malformed_error to osr_trusted_error(osr_path)
         expect contains(osr_malformed_error, "line 2") to be yes
         expect contains(osr_malformed_error, "unterminated double quote") to be yes
     finally

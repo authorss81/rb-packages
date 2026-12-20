@@ -239,10 +239,18 @@ test "adversarial: parse_file uses unique private temp paths with cleanup"
         end
         give back ""
     end
+    to osr_trusted_error(path)
+        try
+            O.parse_file_trusted(path, "/tmp")
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
     set osr_path to "/tmp/sys_os_release_249_adv_" + to_text(random_number()) + ".txt"
     try
         files_write(osr_path, "ID=ok\nNAME=\"ok\"\n")
-        set osr_parsed to O.parse_file(osr_path)
+        set osr_parsed to O.parse_file_trusted(osr_path, "/tmp")
         expect O.get_value(osr_parsed, "ID") to be "ok"
         expect O.get_value(osr_parsed, "NAME") to be "ok"
     finally
@@ -253,7 +261,7 @@ test "adversarial: parse_file uses unique private temp paths with cleanup"
     set osr_bad_path to "/tmp/sys_os_release_249_adv_bad_" + to_text(random_number()) + ".txt"
     try
         files_write(osr_bad_path, "ID=ok\nNAME=\"broken\n")
-        set osr_bad_msg to osr_file_error(osr_bad_path)
+        set osr_bad_msg to osr_trusted_error(osr_bad_path)
         expect contains(osr_bad_msg, "sys_os_release:") to be yes
         expect contains(osr_bad_msg, "line 2") to be yes
         expect contains(osr_bad_msg, "unterminated double quote") to be yes

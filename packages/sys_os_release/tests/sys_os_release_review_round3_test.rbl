@@ -114,16 +114,16 @@ test "review3: list APIs enforce MAX_KEYS and MAX_ENTRIES bounds"
     expect O.get_value(osr_small, "K", "fallback") to be "v"
     expect length(O.ordered_keys(osr_small)) to be 100000
     // MAX_ENTRIES takes precedence for oversized raw lists.
-    set osr_huge to text.split(osr_repeat(",", 1000000), ",")
-    expect length(osr_huge) to be 1000001
+    set osr_huge to text.split(osr_repeat(",", 200000), ",")
+    expect length(osr_huge) to be 200001
     set osr_huge_get_msg to osr_get_error(osr_huge)
     expect contains(osr_huge_get_msg, "sys_os_release:") to be yes
     expect contains(osr_huge_get_msg, "too many entries") to be yes
-    expect contains(osr_huge_get_msg, "maximum 1000000") to be yes
+    expect contains(osr_huge_get_msg, "maximum 200000") to be yes
     set osr_huge_keys_msg to osr_keys_error(osr_huge)
     expect contains(osr_huge_keys_msg, "sys_os_release:") to be yes
     expect contains(osr_huge_keys_msg, "too many entries") to be yes
-    expect contains(osr_huge_keys_msg, "maximum 1000000") to be yes
+    expect contains(osr_huge_keys_msg, "maximum 200000") to be yes
 end
 
 test "review3: UTF-8 validation invariant holds on fast paths"

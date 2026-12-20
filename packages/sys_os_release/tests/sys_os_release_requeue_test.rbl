@@ -134,6 +134,14 @@ test "requeue: parse_file rejects newline and carriage return in paths"
         end
         give back ""
     end
+    to osr_trusted_error(path)
+        try
+            O.parse_file_trusted(path, ".")
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
     set osr_nl_msg to osr_file_error("/tmp/sys_os_release_249" + bytes.text([10]) + "marker")
     expect contains(osr_nl_msg, "sys_os_release:") to be yes
     expect contains(osr_nl_msg, "control characters") to be yes
@@ -144,7 +152,7 @@ test "requeue: parse_file rejects newline and carriage return in paths"
     expect contains(osr_cr_msg, "control characters") to be yes
     expect contains(osr_cr_msg, "marker") to be no
     // Broken symlinks fail closed without echoing the supplied path.
-    set osr_broken_msg to osr_file_error("tests/fixtures/os_release_broken_link")
+    set osr_broken_msg to osr_trusted_error("tests/fixtures/os_release_broken_link")
     expect contains(osr_broken_msg, "sys_os_release:") to be yes
     expect contains(osr_broken_msg, "cannot read file") to be yes
     expect contains(osr_broken_msg, "os_release_broken_link") to be no

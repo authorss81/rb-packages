@@ -90,12 +90,20 @@ test "uncovered: parse_file rejects non-text, empty, separator paths and NUL con
         end
         give back ""
     end
+    to osr_trusted_error(path)
+        try
+            O.parse_file_trusted(path, "/tmp")
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
     set osr_type_msg to osr_file_error(9)
     expect contains(osr_type_msg, "sys_os_release:") to be yes
     expect contains(osr_type_msg, "path must be text") to be yes
     set osr_empty_msg to osr_file_error("")
     expect contains(osr_empty_msg, "sys_os_release:") to be yes
-    expect contains(osr_empty_msg, "cannot read file") to be yes
+    expect contains(osr_empty_msg, "not an allowed regular file location") to be yes
     set osr_line_sep to bytes.text([226, 128, 168])
     set osr_sep_msg to osr_file_error("/tmp/sys_os_release_ue" + osr_line_sep + "path")
     expect contains(osr_sep_msg, "sys_os_release:") to be yes
@@ -103,7 +111,7 @@ test "uncovered: parse_file rejects non-text, empty, separator paths and NUL con
     set osr_path to "/tmp/sys_os_release_249_ue_" + to_text(random_number()) + ".txt"
     try
         files_write(osr_path, "ID=ok\nNAME=bad" + bytes.text([0]) + "tail\n")
-        set osr_nul_msg to osr_file_error(osr_path)
+        set osr_nul_msg to osr_trusted_error(osr_path)
         expect contains(osr_nul_msg, "sys_os_release:") to be yes
         expect contains(osr_nul_msg, "line 2") to be yes
         expect contains(osr_nul_msg, "NUL") to be yes

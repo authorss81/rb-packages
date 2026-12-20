@@ -140,6 +140,14 @@ test "os-release hardening rejects oversized parse_file content"
         end
         give back ""
     end
+    to osr_trusted_error(path)
+        try
+            O.parse_file_trusted(path, "/tmp")
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
     set osr_piece to "ID=" + "a"
     while length(osr_piece) < 1048576
         set osr_piece to osr_piece + osr_piece
@@ -151,7 +159,7 @@ test "os-release hardening rejects oversized parse_file content"
     set osr_path to "/tmp/sys_os_release_oversized_file_249_" + to_text(random_number()) + ".txt"
     try
         files_write(osr_path, osr_content)
-        set osr_error to osr_file_error(osr_path)
+        set osr_error to osr_trusted_error(osr_path)
         expect contains(osr_error, "sys_os_release:") to be yes
         expect contains(osr_error, "at most 8388608") to be yes
     finally
@@ -161,7 +169,7 @@ test "os-release hardening rejects oversized parse_file content"
     end
 end
 
-test "hardening: million-entry duplicate path stays bounded at MAX_KEYS"
+test "hardening: near-MAX_ENTRIES duplicate path stays bounded at MAX_KEYS"
     import sys_os_release as O
     set osr_key_items to []
     set osr_val_items to []
@@ -176,14 +184,14 @@ test "hardening: million-entry duplicate path stays bounded at MAX_KEYS"
     set osr_key_blocks to []
     set osr_val_blocks to []
     set osr_i to 0
-    while osr_i < 3334
+    while osr_i < 666
         append("osr_key_blocks", osr_key_block)
         append("osr_val_blocks", osr_val_block)
         set osr_i to osr_i + 1
     end
     set osr_keys to text.split(join(osr_key_blocks, ","), ",")
     set osr_vals to text.split(join(osr_val_blocks, ","), ",")
-    expect length(osr_keys) to be 1000200
+    expect length(osr_keys) to be 199800
     set osr_merged to O._osr_merge_duplicate_records(osr_keys, osr_vals, osr_keys)
     expect length(osr_merged) to be 300
     set osr_ordered to sort(osr_merged, "index")

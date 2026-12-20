@@ -75,12 +75,12 @@ test "review2: MAX_ENTRIES line-count rejection happens before splitting"
         end
         give back ""
     end
-    // 1,000,000 newlines produce 1,000,001 lines, one over MAX_ENTRIES.
-    set osr_content to osr_repeat("\n", 1000000)
+    // 200,000 newlines produce 200,001 lines, one over MAX_ENTRIES.
+    set osr_content to osr_repeat("\n", 200000)
     set osr_msg to osr_parse_error(osr_content)
     expect contains(osr_msg, "sys_os_release:") to be yes
     expect contains(osr_msg, "too many lines or entries") to be yes
-    expect contains(osr_msg, "maximum 1000000") to be yes
+    expect contains(osr_msg, "maximum 200000") to be yes
 end
 
 test "review2: parse_file allowlist rejects arbitrary non-os-release paths"

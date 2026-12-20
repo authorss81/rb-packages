@@ -91,28 +91,46 @@ expect osr.unquote_value("a\\ b") to be "a b"
 
 ### `parse_file(path)`
 
-Reads a plain file with the Redblue `files_read` builtin and parses its content.
-The path is resolved with `path_resolve`/`path.realpath`, must not contain
-NUL/control characters, Unicode line separators, or `..` segments, and both the
-resolved and canonical paths must pass an allowlist policy: exact standard
-os-release paths (`/etc/os-release`, `/usr/lib/os-release`,
-`/usr/local/lib/os-release`, `/run/os-release`, `/etc/initrd-release`), the
-current working directory tree (relative fixtures), or `/tmp`. Paths outside
-those roots (including `/proc`, `/sys`, `/dev` and arbitrary `/etc` files) are
-rejected. Before reading, `path.lstat` requires the canonical target to be a
-regular file and bounds its size by the 8 MiB content limit, so directories,
+Reads a standard OS release file with the Redblue `files_read` builtin and
+parses its content. The path is resolved with `path_resolve`/`path.realpath`,
+must not contain NUL/control characters, Unicode line separators, or `..`
+segments, and both the resolved and canonical paths below must be exactly one
+of the standard locations: `/etc/os-release`, `/usr/lib/os-release`,
+`/usr/local/lib/os-release`, `/run/os-release`, `/etc/initrd-release`.
+World-writable `/tmp` paths, the current working directory and arbitrary
+`/etc`, `/proc`, `/sys` or `/dev` paths are not implicitly trusted.
+
+The canonical target is validated with `path.lstat` as a regular file and its
+size is bounded by the 8 MiB content limit before reading, so directories,
 FIFOs, sockets and devices are rejected without blocking or loading bytes.
-After the first read, byte length is checked against the stat size and
-`path.realpath`/`path.same_file`/`path.lstat` checks detect target replacement;
-an independent second read requires identical content, followed by final
-identity/type/size checks. The runtime exposes no fd-pinned open/fstat/read
-primitive, so a concurrent path-swap race cannot be completely eliminated;
-callers must still only pass paths in trusted directories. Missing paths,
+After accounting for the single trailing CR that CRLF handling strips, the
+8 MiB/1 MiB limits apply to CR-stripped content. After the first read, byte
+length is checked against the stat size and `path.realpath`/`path.same_file`/
+`path.lstat` checks detect target replacement; an independent second read
+requires identical content, followed by final identity/type/size checks.
+The runtime exposes no fd-pinned open/fstat/read primitive, so a concurrent
+path-swap race cannot be completely eliminated at the language level; the
+public API limits exposure to root-owned standard os-release locations and
+callers must not place attacker-writable symlinks there. Missing paths,
 non-regular files and read failures return sanitized errors that do not echo
 the supplied path.
 
 ```redblue
 set release to osr.parse_file("/etc/os-release")
+```
+
+### `parse_file_trusted(path, trusted_root)`
+
+Opt-in variant for private fixtures and test files. `trusted_root` is an
+explicit caller-supplied directory (resolved with `path.realpath`, must not be
+empty, the filesystem root, or contain `..` segments). Both the resolved and
+canonical file paths must stay under `trusted_root`, so symlinks escaping the
+root are rejected. The same bounded regular-file read checks as `parse_file`
+apply. Callers are responsible for choosing a root that untrusted users
+cannot write to.
+
+```redblue
+set release to osr.parse_file_trusted("tests/fixtures/release", ".")
 ```
 
 ### `ordered_keys(release)` and `version()`
@@ -138,8 +156,8 @@ sys_os_release: line 2: unterminated double quote
 list, and list-entry duplicate lookup follows the same last-wins semantics as
 parsed records while requiring text values. List inputs to `get_value` and
 `ordered_keys` are bounded to at most 100,000 entries (`MAX_KEYS`); raw lists
-larger than 1,000,000 entries (`MAX_ENTRIES`) report the entry limit first.
-Both reject with package-prefixed errors.
+larger than 200,000 entries (`MAX_ENTRIES`, also the parser line/entry cap)
+report the entry limit first. Both reject with package-prefixed errors.
 
 ## Attribution
 
