@@ -137,9 +137,19 @@ expect IP.overlaps_result(block, "10.0.0.0/16", 16, nothing).code to be "prefix_
   oversized decimal work capped before scanning.
 - Text prefixes accept an optional leading `+` sign, reject leading zeros and
   signed negative zero (`-0`), and reject internal whitespace including `\r`,
-  `\t`, and `\n`; leading and trailing whitespace is trimmed.
+  `\t`, and `\n`; only ordinary spaces at the edges are trimmed. CR, LF, tab,
+  and every other control character at an edge are rejected with
+  `invalid_character` in permissive parsing and with `strict_whitespace` or
+  `strict_character` in strict mode.
 - Record metadata is validated across all supplied address, network, CIDR, and
-  prefix aliases; malformed or conflicting metadata is rejected.
+  prefix aliases; malformed or conflicting metadata is rejected. Wrapper and
+  structured-alias recursion is capped at 16 nested levels, so deeply nested or
+  cyclic alias graphs fail with `nesting_too_deep` instead of exhausting the
+  host stack.
+- Calls are serialized by a single-flight guard and validation state is reset
+  on entry and after failures, so interleaved or reentrant calls cannot corrupt
+  budgets, caches, or error state; concurrent/reentrant parse calls raise or
+  return a structured `invalid_argument` failure rather than racing.
 - The `_si_*` helpers are formally published for diagnostics and adversarial
   tests; they validate their direct inputs and bounds before looping.
 

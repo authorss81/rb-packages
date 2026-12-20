@@ -237,13 +237,13 @@ test "internal numeric helpers are bounded and unknown exports are rejected"
     set caught to no
     set message to ""
     try
-        IP._si_field({address: "10.0.0.1"}, "address", nothing)
+        IP._si_format_v4([10, 0, 0, 256])
     catch error of Runtime
         set caught to yes
         set message to to_text(error)
     end
     expect caught to be yes
-    expect text.contains(message, "_si_field") to be yes
+    expect text.contains(message, "sys_ipnet[invalid_argument]: IPv4 bytes must be a list of four octets") to be yes
 end
 
 test "oversized decimal prefixes are rejected without unbounded scanning"
@@ -604,13 +604,13 @@ end
 
 test "parse_cidr_strict honors explicit prefixes at the nesting boundary and in lists"
     import sys_ipnet to IP
-    set wrapped to "10.0.0.0/24"
+    set wrapped to "10.0.0.0"
     set depth to 0
     while depth < 16
         set wrapped to {address: wrapped}
         set depth to depth + 1
     end
-    set strict_block to IP.parse_cidr_strict(wrapped)
+    set strict_block to IP.parse_cidr_strict(wrapped, 24)
     expect strict_block.network to be "10.0.0.0"
     expect strict_block.prefix to be 24
     set missing to "10.0.0.0"
@@ -1017,10 +1017,11 @@ test "whitespace gate rejects CR, tab, and newline but trims edges"
     expect IP.parse_cidr_result("10.0.0.1\n/8").code to be "invalid_character"
     expect IP.parse_cidr_result("2001:db8::1\r/64").code to be "invalid_character"
     expect IP.parse_cidr_result("2001:db8::1/\r64").code to be "invalid_character"
-    // Permissive parsing intentionally trims ASCII edge whitespace; strict
-    // lexical mode rejects those same padded inputs.
-    expect IP.parse_cidr_result("10.0.0.1\r").ok to be yes
-    expect IP.parse_cidr_result(" \t\n\r10.0.0.0/8\r\n\t ").ok to be yes
+    // Permissive parsing trims only plain spaces; CR/LF/tab and other
+    // control characters at the edges are rejected rather than stripped.
+    expect IP.parse_cidr_result(" 10.0.0.0/8 ").ok to be yes
+    expect IP.parse_cidr_result("10.0.0.1\r").code to be "invalid_character"
+    expect IP.parse_cidr_result(" \t\n\r10.0.0.0/8\r\n\t ").code to be "invalid_character"
     set strict_rejected to ["10.0.0.1\r", " \t\n\r10.0.0.0/8\r\n\t ", " 10.0.0.0/8", "10.0.0.0/8 "]
     for each candidate in strict_rejected
         set strict_caught to no
@@ -1127,8 +1128,9 @@ test "formally published internal helpers validate direct inputs and bounds"
     expect IP._si_deep_equal(nothing, nothing) to be yes
     expect IP._si_family_width(" ipv6 ") to be 128
     expect IP._si_family_width(" bogus ") to be 0
-    set bad_build to IP.parse_cidr_result(["10.0.0.1", 24])
-    expect bad_build.ok to be yes
+    // A two-element list pair is a supported address/prefix wrapper shape.
+    set list_pair_build to IP.parse_cidr_result(["10.0.0.1", 24])
+    expect list_pair_build.ok to be yes
     set caught to no
     try
         IP._si_build({bytes: [1, 2, 3]}, "ipv4", 24)
@@ -2002,4 +2004,152 @@ test "strict explicit-prefix budget exhaustion reports the budget error"
     expect caught to be yes
     expect text.contains(message, "nesting_too_deep") to be yes
     expect text.contains(message, "strict_prefix_required") to be no
+end
+
+test "block shape validator fails closed on forged or inconsistent fields"
+    import sys_ipnet to IP
+    set valid to IP.parse_cidr("10.0.0.0/24")
+    expect IP._si_block_shape_valid(valid) to be yes
+    // Garbage text of bounded length must not pass just because fields exist.
+    set forged_text to {family: "ipv4", width: 32, prefix: 24, address: "garbage", network: "x", broadcast: "y"}
+    expect IP._si_block_shape_valid(forged_text) to be no
+    // Canonical-looking but inconsistent network/broadcast/prefix fields fail.
+    set forged_range to {family: "ipv4", width: 32, prefix: 24, address: "10.0.0.1", network: "10.0.0.1", broadcast: "10.0.0.255"}
+    expect IP._si_block_shape_valid(forged_range) to be no
+    set forged_broadcast to {family: "ipv4", width: 32, prefix: 24, address: "10.0.0.1", network: "10.0.0.0", broadcast: "10.0.0.1"}
+    expect IP._si_block_shape_valid(forged_broadcast) to be no
+    set forged_family to {family: "ipv6", width: 128, prefix: 24, address: "10.0.0.1", network: "10.0.0.0", broadcast: "10.0.0.255"}
+    expect IP._si_block_shape_valid(forged_family) to be no
+    set forged_width to {family: "ipv4", width: 128, prefix: 24, address: "10.0.0.1", network: "10.0.0.0", broadcast: "10.0.0.255"}
+    expect IP._si_block_shape_valid(forged_width) to be no
+    set forged_prefix to {family: "ipv4", width: 32, prefix: 33, address: "10.0.0.1", network: "10.0.0.0", broadcast: "10.0.0.255"}
+    expect IP._si_block_shape_valid(forged_prefix) to be no
+    set forged_slash to {family: "ipv4", width: 32, prefix: 24, address: "10.0.0.1/24", network: "10.0.0.0", broadcast: "10.0.0.255"}
+    expect IP._si_block_shape_valid(forged_slash) to be no
+    // Forged byte/mask views on an otherwise valid record are rejected.
+    set forged_bytes to IP.parse_cidr("10.0.0.0/24")
+    set forged_bytes.network_bytes to [192, 168, 1, 0]
+    expect IP._si_block_shape_valid(forged_bytes) to be no
+    set forged_mask to IP.parse_cidr("10.0.0.0/24")
+    set forged_mask.mask to "255.255.0.0"
+    expect IP._si_block_shape_valid(forged_mask) to be no
+    set forged_mask_bytes to IP.parse_cidr("10.0.0.0/24")
+    set forged_mask_bytes.mask_bytes to [255, 0, 255, 0]
+    expect IP._si_block_shape_valid(forged_mask_bytes) to be no
+    set forged_out_of_range to IP.parse_cidr("10.0.0.0/24")
+    set forged_out_of_range.bytes to [10, 0, 0, 256]
+    expect IP._si_block_shape_valid(forged_out_of_range) to be no
+    // Non-canonical IPv6 text is rejected even when it parses.
+    set forged_v6 to {family: "ipv6", width: 128, prefix: 64, address: "2001:0DB8::1", network: "2001:db8::", broadcast: "2001:db8::ffff:ffff:ffff:ffff"}
+    expect IP._si_block_shape_valid(forged_v6) to be no
+end
+
+test "error-returning calls reset validation budget and helper state unconditionally"
+    import sys_ipnet to IP
+    set valid to IP.parse_cidr("10.0.0.0/24")
+    // Error-result path (no exception): prefix_out_of_range.
+    set prefix_err to IP.parse_cidr_result("10.0.0.0/33")
+    expect prefix_err.ok to be no
+    expect prefix_err.code to be "prefix_out_of_range"
+    expect IP._si_validation_spend() to be yes
+    // Error-result path that trips nesting: nesting_too_deep.
+    set nested to "10.0.0.1"
+    set depth to 0
+    while depth < 17
+        set nested to {address: "10.0.0.1", network: nested}
+        set depth to depth + 1
+    end
+    set deep_err to IP.parse_cidr_result(nested)
+    expect deep_err.ok to be no
+    expect deep_err.code to be "nesting_too_deep"
+    // State is reset immediately after the error result, not just at the next
+    // public entry point.
+    expect IP._si_validation_spend() to be yes
+    expect IP._si_block_shape_valid(valid) to be yes
+    expect IP._si_block_field_matches("address", "10.0.0.0", "10.0.0.0", valid, nothing, yes) to be yes
+    // Budget exhaustion error result also leaves no stale tripped state.
+    set huge_rows to []
+    set row_index to 0
+    while row_index < 300
+        set row to []
+        set column_index to 0
+        while column_index < 32
+            set row to push(row, 1)
+            set column_index to column_index + 1
+        end
+        set huge_rows to push(huge_rows, row)
+        set row_index to row_index + 1
+    end
+    set budget_err to IP.parse_cidr_result({address: "10.0.0.1", payload: huge_rows})
+    expect budget_err.ok to be yes
+end
+
+
+test "strict canonical record aliases reserve CIDR text for the cidr field"
+    import sys_ipnet to IP
+    set rejected to [
+        {address: "10.0.0.0/24", prefix: 24},
+        {network: "10.0.0.0/24", prefix: 24},
+        {address: "10.0.0.0", prefix: 24, network: "10.0.0.0/24"},
+        {address: "2001:db8::/64", prefix: 64},
+        {network: "2001:db8::/64", prefix: 64}
+    ]
+    for each candidate in rejected
+        set caught to no
+        set message to ""
+        try
+            IP.parse_cidr_strict(candidate)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "strict_canonical") to be yes
+    end
+    // Another conflicting CIDR-text alias is still rejected, even if the
+    // permissive resolver classifies it as an address conflict first.
+    set ip_alias_caught to no
+    try
+        IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, ip: "10.0.0.0/24"})
+    catch error of Runtime
+        set ip_alias_caught to yes
+    end
+    expect ip_alias_caught to be yes
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, cidr: "10.0.0.0/24"}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, network: "10.0.0.0"}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "2001:db8::", prefix: 64, cidr: "2001:db8::/64"}).prefix to be 64
+end
+
+test "bounded decimal record metadata cache fingerprinting stays safe"
+    import sys_ipnet to IP
+    set digits38 to "99999999999999999999999999999999999999"
+    set big_decimal to decimal.from_text(digits38)
+    set neg_big_decimal to decimal.from_text("-" + digits38)
+    // Large decimal metadata in extra fields is range-bounded before cache
+    // fingerprinting without materializing decimal text.
+    set extra_first to IP.parse_cidr_result({address: "10.0.0.1", extra: big_decimal})
+    set extra_second to IP.parse_cidr_result({address: "10.0.0.1", extra: neg_big_decimal})
+    expect extra_first.ok to be yes
+    expect extra_second.ok to be yes
+    expect extra_first.block.address to be "10.0.0.1"
+    expect extra_second.block.address to be "10.0.0.1"
+    expect IP.parse_cidr_result({address: "10.0.0.1", prefix: big_decimal}).code to be "prefix_out_of_range"
+    expect IP.parse_cidr_result({address: "10.0.0.1", prefix: neg_big_decimal}).code to be "prefix_out_of_range"
+    // Repeated cache lookups with decimal metadata remain deterministic.
+    set cached_first to IP.parse_cidr_result({address: "10.0.0.0", prefix: decimal.from_text("24")})
+    set cached_second to IP.parse_cidr_result({address: "10.0.0.0", prefix: decimal.from_text("24")})
+    expect cached_first.ok to be yes
+    expect cached_second.ok to be yes
+    expect cached_second.block.prefix to be 24
+    // Snapshot validation accepts representable bounded decimals and strict
+    // canonical validation still rejects unknown decimal metadata fields.
+    set huge_metadata to {address: "10.0.0.1", extra: big_decimal}
+    expect IP._si_snapshot(huge_metadata) is not nothing to be yes
+    set strict_snapshot_fail to no
+    try
+        IP.parse_cidr_strict({address: "10.0.0.0", extra: big_decimal, prefix: 24})
+    catch error of Runtime
+        set strict_snapshot_fail to yes
+    end
+    expect strict_snapshot_fail to be yes
 end

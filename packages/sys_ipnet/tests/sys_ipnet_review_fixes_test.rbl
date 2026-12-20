@@ -86,11 +86,23 @@ test "strict lexical mode rejects NUL, CRLF, and Unicode inside the literal"
     end
 end
 
-test "permissive parsing still trims ASCII edges but rejects other controls"
+test "permissive parsing trims plain spaces but rejects edge and embedded controls"
     import sys_ipnet to IP
-    expect IP.parse_cidr_result(" \t\n\r10.0.0.0/8\r\n\t ").ok to be yes
-    expect IP.parse_cidr_result("10.0.0.1\r").ok to be yes
+    expect IP.parse_cidr_result(" 10.0.0.0/8 ").ok to be yes
+    expect IP.parse_cidr_result(" \t\n\r10.0.0.0/8\r\n\t ").ok to be no
+    expect IP.parse_cidr_result(" \t\n\r10.0.0.0/8\r\n\t ").code to be "invalid_character"
+    expect IP.parse_cidr_result("10.0.0.1\r").ok to be no
+    expect IP.parse_cidr_result("10.0.0.1\r").code to be "invalid_character"
     set rejected to [
+        "10.0.0.1\r",
+        "\r10.0.0.1",
+        "10.0.0.1\n",
+        "\n10.0.0.1",
+        "10.0.0.1\t",
+        "\t10.0.0.1",
+        "10.0.0.1\u000B",
+        "\u000C10.0.0.1",
+        "\u008510.0.0.1",
         "10.0.0.0/8\u0000",
         "10.0.0.0/\u00008",
         "\u000010.0.0.0/8",
@@ -304,7 +316,25 @@ test "strict mode rejects inconsistent wrapped network and host aliases"
         expect text.contains(message, "invalid_record") to be yes
     end
     expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, network: {address: "10.0.0.0"}}).network to be "10.0.0.0"
-    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, network: "10.0.0.0/24"}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, network: "10.0.0.0"}).prefix to be 24
+    expect IP.parse_cidr_strict({address: "10.0.0.0", prefix: 24, cidr: "10.0.0.0/24"}).prefix to be 24
+    set cidr_alias_bad to [
+        {address: "10.0.0.0", prefix: 24, network: "10.0.0.0/24"},
+        {address: "10.0.0.0/24", prefix: 24},
+        {address: "2001:db8::", prefix: 64, network: "2001:db8::/64"}
+    ]
+    for each candidate in cidr_alias_bad
+        set caught to no
+        set message to ""
+        try
+            IP.parse_cidr_strict(candidate)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "strict_canonical") to be yes
+    end
 end
 
 test "IPv4-mapped IPv6 and IPv4 queries signal family mismatch"
@@ -384,7 +414,18 @@ test "list-wrapped nested records carry explicit prefixes without bypassing host
     // explicit prefix or CIDR text.
     expect IP.parse_cidr_strict([{address: "10.0.0.0", prefix: 24}, nothing]).network to be "10.0.0.0"
     expect IP.parse_cidr_strict([{address: "10.0.0.0", prefix: 24}, nothing]).prefix to be 24
-    expect IP.parse_cidr_strict([{address: "10.0.0.0/24"}, nothing]).prefix to be 24
+    // A record host alias containing CIDR text is rejected; use the cidr
+    // field for CIDR text or the canonical bare host text for address.
+    set alias_text_caught to no
+    set alias_text_message to ""
+    try
+        IP.parse_cidr_strict([{address: "10.0.0.0/24"}, nothing])
+    catch error of Runtime
+        set alias_text_caught to yes
+        set alias_text_message to to_text(error)
+    end
+    expect alias_text_caught to be yes
+    expect text.contains(alias_text_message, "strict_canonical") to be yes
     expect IP.parse_cidr_strict([{address: "10.0.0.0", cidr: "10.0.0.0/24"}, nothing]).prefix to be 24
     expect IP.parse_cidr_strict([{address: "10.0.0.0"}, 24]).prefix to be 24
     expect IP.parse_cidr_strict([{address: "2001:db8::", prefix: 64}, nothing]).network to be "2001:db8::"
