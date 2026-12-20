@@ -1,0 +1,195 @@
+// Adversarial regression suite for Windows strict validation, odd leading slash
+// runs, linear ASCII folding, structured error reporting without assertions,
+// and degenerate-component containment.
+test "adversarial: extended Windows reserved names and illegal characters fail strictly"
+    import sys_path_clean as P
+    set strict to {windows: yes, strict_windows: yes}
+    set hostile to [
+        "C:\\base\\COM\u00B9",
+        "C:\\base\\com\u00B9.txt",
+        "C:\\base\\COM\u00B2",
+        "C:\\base\\COM\u00B3.log",
+        "C:\\base\\LPT\u00B9",
+        "C:\\base\\lpt\u00B2.txt",
+        "C:\\base\\LPT\u00B3",
+        "C:\\base\\CONIN$",
+        "C:\\base\\conin$.txt",
+        "C:\\base\\CONOUT$",
+        "C:\\base\\Clock$",
+        "C:\\base\\bad*name",
+        "C:\\base\\bad?name",
+        "C:\\base\\bad<name",
+        "C:\\base\\bad>name",
+        "C:\\base\\bad|name",
+        "C:\\base\\bad\"name",
+        "C:\\base\\bad\u0001name",
+        "C:\\base\\bad\u001fname",
+        "C:\\base\\.\u0009name"
+    ]
+    for each candidate in hostile
+        set safe to P.clean_path_safe(candidate, strict)
+        expect safe.ok to be no
+        expect safe.value to be nothing
+        expect safe.error.code to be "unsafe_component"
+        set checked to P.windows_path_check(candidate, yes)
+        expect checked.ok to be no
+        expect checked.value to be nothing
+        expect checked.error.code to be "unsafe_component"
+    end
+    expect P.clean_path_safe("C:\\base\\a\u0000b", strict).error.code to be "nul_byte"
+    // Safe names that merely contain reserved words as prefixes stay valid.
+    expect P.clean_path_safe("C:\\base\\console\\column1\\com10", strict).ok to be yes
+end
+
+test "adversarial: Windows namespace device prefixes are validated"
+    import sys_path_clean as P
+    set strict to {windows: yes, strict_windows: yes}
+    set hostile to [
+        "\\\\?\\CON",
+        "\\\\?\\CON\\payload",
+        "\\\\.\\CON",
+        "\\\\.\\NUL\\file",
+        "\\\\.\\COM\u00B9\\x",
+        "\\\\.\\CONIN$",
+        "\\\\.\\CONOUT$",
+        "\\\\.\\LPT\u00B3.log"
+    ]
+    for each candidate in hostile
+        set safe to P.clean_path_safe(candidate, strict)
+        expect safe.ok to be no
+        expect safe.value to be nothing
+        expect safe.error.code to be "unsafe_component"
+        set checked to P.windows_path_check(candidate, yes)
+        expect checked.ok to be no
+        expect checked.error.code to be "unsafe_component"
+    end
+    expect P.clean_path("\\\\?\\C:\\a\\..\\b", strict) to be "\\\\?\\C:\\b"
+    expect P.clean_path("\\\\.\\pipe\\name", strict) to be "\\\\.\\pipe\\name"
+    expect P.windows_path_check("\\\\?\\UNC\\server\\share\\a\\..\\b", yes) to be {ok: yes, value: "\\\\?\\UNC\\server\\share\\b", error: nothing}
+end
+
+test "adversarial: odd leading slash runs use integer binary search"
+    import sys_path_clean as P
+    for each count in [1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 15, 17]
+        set slashes to ""
+        repeat count times
+            set slashes to slashes + "/"
+        end
+        expect P.clean_path(slashes + "a") to be "/a"
+        expect P.is_absolute(slashes + "a") to be yes
+        expect P.split_path(slashes + "a") to be ["a"]
+        expect P._spc_leading_slashes(slashes + "a") to be count
+        expect P._spc_leading_slashes(slashes) to be count
+        // Windows UNC head scanning uses _spc_head_nonempty on the remaining
+        // slash run after the leading pair.
+        expect P.clean_path("//" + slashes + "server/share", yes) to be "\\\\server\\share"
+    end
+    expect P._spc_leading_slashes("") to be 0
+    expect P._spc_leading_slashes("a///") to be 0
+end
+
+test "adversarial: ASCII folding is linear, chunked, and leaves Unicode intact"
+    import sys_path_clean as P
+    expect P._spc_ascii_fold("") to be ""
+    expect P._spc_ascii_fold("AbCzZ") to be "abczz"
+    expect P._spc_ascii_fold("\u00C9ABC\u212A\u0130") to be "\u00C9abc\u212A\u0130"
+    set block to "A"
+    repeat 16 times
+        set block to block + block
+    end
+    expect length(block) to be 65536
+    set lower_block to "a"
+    repeat 16 times
+        set lower_block to lower_block + lower_block
+    end
+    set mixed to block + "\u00C9Z" + block
+    expect P._spc_ascii_fold(mixed) to be lower_block + "\u00C9z" + lower_block
+    set huge_component to "C:\\base\\" + block + "Z"
+    set safe_huge to P.clean_path_safe(huge_component, {windows: yes, strict_windows: yes})
+    expect safe_huge.ok to be yes
+    expect safe_huge.value to be huge_component
+    set root_path to "C:\\" + block
+    expect P.within_root(root_path + "\\z", root_path, yes) to be yes
+    expect P.within_root(root_path + "\\\u212A", root_path + "\\K", yes) to be no
+end
+
+test "adversarial: structured failures survive without assertion machinery"
+    import sys_path_clean as P
+    set caught to ""
+    try
+        P._spc_fail("dotdot_limit", "limit reached")
+    catch error of Runtime
+        set caught to to_text(error.message)
+    end
+    expect contains(caught, "[dotdot_limit]") to be yes
+    expect contains(caught, "limit reached") to be yes
+    set rejected to no
+    try
+        P.clean_path("../..")
+    catch error of Runtime
+        set rejected to yes
+    end
+    expect rejected to be no
+    set deep_parts to []
+    repeat 100001 times
+        append("deep_parts", "..")
+    end
+    set deep to text.join(deep_parts, "/")
+    set safe_deep to P.clean_path_safe(deep)
+    expect safe_deep.ok to be no
+    expect safe_deep.value to be nothing
+    expect safe_deep.error.code to be "dotdot_limit"
+    expect contains(to_text(safe_deep.error.message), "[dotdot_limit]") to be yes
+end
+
+test "adversarial: Windows degenerate components are rejected in containment"
+    import sys_path_clean as P
+    set strict to {windows: yes, strict_windows: yes}
+    set bad_components to [
+        "file:stream",
+        "foo.",
+        "foo ",
+        "CON",
+        "CON.txt",
+        "COM\u00B9",
+        "bad*name",
+        "bad?name",
+        "bad\"name",
+        "bad\u0001name"
+    ]
+    for each bad in bad_components
+        set within to P.clean_path_within(bad, "C:\\base", strict)
+        expect within.ok to be no
+        expect within.value to be nothing
+        expect within.error.code to be "unsafe_component"
+        expect P.within_root(bad, "C:\\base", strict) to be no
+    end
+    set bad_roots to [
+        "C:\\base.",
+        "C:\\base ",
+        "C:\\CON",
+        "C:\\bad*dir",
+        "\\\\.\\CON"
+    ]
+    for each bad_root in bad_roots
+        set within to P.clean_path_within("a", bad_root, strict)
+        expect within.ok to be no
+        expect within.value to be nothing
+        expect within.error.code to be "invalid_root"
+    end
+    set device_path to P.clean_path_within("\\\\.\\CON", "C:\\base", strict)
+    expect device_path.ok to be no
+    expect device_path.error.code to be "unsafe_component"
+    set nested_escape to P.clean_path_within("a\\..\\bad*name", "C:\\base", strict)
+    expect nested_escape.ok to be no
+    expect nested_escape.error.code to be "unsafe_component"
+    // Unsafe components cancelled by .. are still rejected in strict mode.
+    set cancelled to P.clean_path_safe("C:\\base\\bad*name\\..\\safe", strict)
+    expect cancelled.ok to be no
+    expect cancelled.error.code to be "unsafe_component"
+    set cancelled_dot to P.clean_path_safe("C:\\base\\CON.txt\\..\\safe", strict)
+    expect cancelled_dot.ok to be no
+    expect cancelled_dot.error.code to be "unsafe_component"
+    expect P.clean_path_safe("C:\\base\\a\\..\\b", strict).ok to be yes
+    expect P.clean_path_within("a\\..\\b", "C:\\base", strict) to be {ok: yes, value: "C:\\base\\b", error: nothing}
+end

@@ -321,10 +321,13 @@ end
 
 test "review: join_paths enforces list-length and text-size boundaries"
     import sys_path_clean as P
-    set at_limit to []
-    repeat 1000000 times
-        append("at_limit", "")
+    set separators to "/"
+    repeat 21 times
+        set separators to separators + separators
     end
+    // Native split builds the million empty entries without quadratic appends.
+    set at_limit to text.split(text.slice(separators, 0, 999999), "/")
+    expect length(at_limit) to be 1000000
     expect P.join_paths(at_limit) to be ""
     append("at_limit", "")
     set rejected to no
@@ -355,10 +358,13 @@ end
 
 test "review: clean_path_within maps joined Runtime error codes consistently"
     import sys_path_clean as P
-    set parts to []
-    repeat 1000000 times
-        append("parts", "a")
+    set separators to "/"
+    repeat 21 times
+        set separators to separators + separators
     end
+    set part_source to text.replace(text.slice(separators, 0, 999999), "/", "a/") + "a"
+    set parts to text.split(part_source, "/")
+    expect length(parts) to be 1000000
     set huge_relative to text.join(parts, "/")
     set safe_relative to P.clean_path_safe(huge_relative)
     expect safe_relative.ok to be yes

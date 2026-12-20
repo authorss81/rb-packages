@@ -10,17 +10,10 @@ module sys_path_clean
         if length(spc_f_message) > SPC_MAX_ERROR_LENGTH then
             set spc_f_message to text.slice(spc_f_message, 0, SPC_MAX_ERROR_LENGTH)
         end
-        assert(no, spc_f_message)
-        // Defense in depth: abort unconditionally even if assertions are
-        // compiled out in an optimized host.
-        set spc_f_guard to [][0]
-        if spc_f_guard is nothing then
-            set spc_f_guard to to_number(spc_f_message)
-        end
-        if spc_f_guard is nothing then
-            set spc_f_guard to decimal.from_text(spc_f_message)
-        end
-        give back spc_f_guard
+        // Force a deterministic, catchable Runtime failure whose message always
+        // retains the structured [code] marker. to_number rejects this prefixed
+        // text and names it in the error, independent of any assertion support.
+        give back to_number(spc_f_message)
     end
 
     to _spc_text(value, label)
@@ -162,21 +155,42 @@ module sys_path_clean
         give back 0
     end
 
-    // Deterministic ASCII-only lowercase fold. Unlike text.lowercase this never
-    // folds distinct non-ASCII code points together, so it cannot manufacture
-    // false containment matches for Unicode lookalikes.
+    // Singleton-safe linear ASCII-only fold. ASCII chunks use the native
+    // lowercase pass; chunks containing non-ASCII bytes map only byte values
+    // 65..90 so distinct Unicode code points can never be folded together.
     to _spc_ascii_fold(value)
-        set spc_af_folded to value
-        set spc_af_index to 0
-        while spc_af_index < 26
-            set spc_af_folded to text.replace(spc_af_folded, text.slice(SPC_LETTERS, 26 + spc_af_index, 1), text.slice(SPC_LETTERS, spc_af_index, 1))
-            set spc_af_index to spc_af_index + 1
+        set spc_af_length to length(value)
+        if spc_af_length is 0 then
+            give back ""
         end
-        give back spc_af_folded
+        set spc_af_parts to []
+        set spc_af_start to 0
+        while spc_af_start < spc_af_length
+            set spc_af_end to spc_af_start + 65536
+            if spc_af_end > spc_af_length then
+                set spc_af_end to spc_af_length
+            end
+            set spc_af_chunk to text.slice(value, spc_af_start, spc_af_end - spc_af_start)
+            if regex_is_match(spc_af_chunk, "[^\\x00-\\x7F]") then
+                set spc_af_bytes to bytes.from_text(spc_af_chunk)
+                set spc_af_folded_bytes to []
+                for each spc_af_byte in spc_af_bytes
+                    if spc_af_byte >= 65 and spc_af_byte <= 90 then
+                        set spc_af_byte to spc_af_byte + 32
+                    end
+                    append("spc_af_folded_bytes", spc_af_byte)
+                end
+                append("spc_af_parts", bytes.text(spc_af_folded_bytes))
+            else
+                append("spc_af_parts", text.lowercase(spc_af_chunk))
+            end
+            set spc_af_start to spc_af_end
+        end
+        give back text.join(spc_af_parts, "")
     end
 
     to _spc_windows_reserved(base)
-        for each spc_wr_name in ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"]
+        for each spc_wr_name in ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "com¹", "com²", "com³", "lpt¹", "lpt²", "lpt³", "conin$", "conout$", "clock$"]
             if base is spc_wr_name then
                 give back yes
             end
@@ -189,17 +203,50 @@ module sys_path_clean
         if text.index_of(component, ":") is not nothing then
             give back "alternate_data_stream"
         end
+        if regex_is_match(component, "[\\x00-\\x1f*?<>|\"]") then
+            give back "illegal_character"
+        end
         if text.ends_with(component, ".") or text.ends_with(component, " ") then
             give back "trailing_dot_or_space"
         end
-        set spc_wcp_folded to _spc_ascii_fold(component)
-        set spc_wcp_base to spc_wcp_folded
-        set spc_wcp_dot to text.index_of(spc_wcp_folded, ".")
-        if spc_wcp_dot is not nothing then
-            set spc_wcp_base to text.slice(spc_wcp_folded, 0, spc_wcp_dot)
+        if component is "." or component is ".." then
+            give back "degenerate_component"
         end
-        if _spc_windows_reserved(spc_wcp_base) then
-            give back "reserved_device_name"
+        set spc_wcp_base to component
+        set spc_wcp_dot to text.index_of(component, ".")
+        if spc_wcp_dot is not nothing then
+            set spc_wcp_base to text.slice(component, 0, spc_wcp_dot)
+        end
+        // No reserved device name is longer than 7 characters; skip folding
+        // arbitrarily large ordinary components.
+        if length(spc_wcp_base) <= 7 then
+            if _spc_windows_reserved(_spc_ascii_fold(spc_wcp_base)) then
+                give back "reserved_device_name"
+            end
+        end
+        give back ""
+    end
+
+    to _spc_windows_problem(parsed, resolved)
+        set spc_wp_component_problem to _spc_first_component_problem(resolved.components)
+        if spc_wp_component_problem is not "" then
+            give back spc_wp_component_problem
+        end
+        if parsed.device is not "" then
+            set spc_wp_device_problem to _spc_windows_component_problem(parsed.device)
+            if spc_wp_device_problem is not "" then
+                give back spc_wp_device_problem
+            end
+        end
+        set spc_wp_index to 0
+        for each spc_wp_segment in resolved.segments
+            if spc_wp_index < parsed.locked or (spc_wp_segment is not "" and spc_wp_segment is not "." and spc_wp_segment is not "..") then
+                set spc_wp_segment_problem to _spc_windows_component_problem(spc_wp_segment)
+                if spc_wp_segment_problem is not "" then
+                    give back spc_wp_segment_problem
+                end
+            end
+            set spc_wp_index to spc_wp_index + 1
         end
         give back ""
     end
@@ -250,7 +297,7 @@ module sys_path_clean
         end
         set spc_ls_low to spc_ls_power
         while spc_ls_low + 1 < spc_ls_high
-            set spc_ls_mid to (spc_ls_low + spc_ls_high) / 2
+            set spc_ls_mid to floor((spc_ls_low + spc_ls_high) / 2)
             set spc_ls_probe to text.slice(spc_ls_run, 0, spc_ls_mid)
             if text.starts_with(value, spc_ls_probe) then
                 set spc_ls_low to spc_ls_mid
@@ -291,7 +338,7 @@ module sys_path_clean
             if spc_p_absolute then
                 set spc_p_prefix to "/"
             end
-            give back {windows: no, absolute: spc_p_absolute, drive: no, unc: no, rooted: spc_p_absolute, prefix: spc_p_prefix, body: source, separator: "/", locked: 0, root: [], malformed: no, prefix_ends_separator: spc_p_absolute}
+            give back {windows: no, absolute: spc_p_absolute, drive: no, unc: no, device: "", rooted: spc_p_absolute, prefix: spc_p_prefix, body: source, separator: "/", locked: 0, root: [], malformed: no, prefix_ends_separator: spc_p_absolute}
         end
         set spc_p_work to text.replace(source, "\\", "/")
         if length(spc_p_work) >= 2 then
@@ -304,7 +351,7 @@ module sys_path_clean
                         set spc_p_rest to text.slice(spc_p_rest, 2, length(spc_p_rest) - 2)
                         if length(spc_p_rest) is 3 then
                             if _spc_ascii_fold(spc_p_rest) is "unc" then
-                                give back {windows: yes, absolute: yes, drive: no, unc: yes, rooted: no, prefix: spc_p_ns_prefix + spc_p_separator + "UNC" + spc_p_separator, body: "", separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: yes}
+                                give back {windows: yes, absolute: yes, drive: no, unc: yes, device: "", rooted: no, prefix: spc_p_ns_prefix + spc_p_separator + "UNC" + spc_p_separator, body: "", separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: yes}
                             end
                         end
                         if length(spc_p_rest) >= 4 then
@@ -318,9 +365,9 @@ module sys_path_clean
                                     set spc_p_share to {found: no, head: "", rest: ""}
                                 end
                                 if not spc_p_server.found or not spc_p_share.found then
-                                    give back {windows: yes, absolute: yes, drive: no, unc: yes, rooted: no, prefix: spc_p_ns_prefix + spc_p_separator, body: spc_p_rest, separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: yes}
+                                    give back {windows: yes, absolute: yes, drive: no, unc: yes, device: "", rooted: no, prefix: spc_p_ns_prefix + spc_p_separator, body: spc_p_rest, separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: yes}
                                 end
-                                give back {windows: yes, absolute: yes, drive: no, unc: yes, rooted: no, prefix: spc_p_ns_prefix + spc_p_separator, body: spc_p_share.rest, separator: spc_p_separator, locked: 2, root: [spc_p_server.head, spc_p_share.head], malformed: no, prefix_ends_separator: yes}
+                                give back {windows: yes, absolute: yes, drive: no, unc: yes, device: "", rooted: no, prefix: spc_p_ns_prefix + spc_p_separator, body: spc_p_share.rest, separator: spc_p_separator, locked: 2, root: [spc_p_server.head, spc_p_share.head], malformed: no, prefix_ends_separator: yes}
                             end
                         end
                         if _spc_drive_length(spc_p_rest) is 2 then
@@ -333,13 +380,13 @@ module sys_path_clean
                                     set spc_p_drive_body to text.slice(spc_p_drive_body, 1, length(spc_p_drive_body) - 1)
                                 end
                             end
-                            give back {windows: yes, absolute: spc_p_drive_abs, drive: yes, unc: no, rooted: no, prefix: spc_p_drive_prefix, body: spc_p_drive_body, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no}
+                            give back {windows: yes, absolute: spc_p_drive_abs, drive: yes, unc: no, device: "", rooted: no, prefix: spc_p_drive_prefix, body: spc_p_drive_body, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no}
                         end
                         set spc_p_device to _spc_head_nonempty(spc_p_rest)
                         if not spc_p_device.found then
-                            give back {windows: yes, absolute: yes, drive: no, unc: no, rooted: yes, prefix: spc_p_ns_prefix, body: spc_p_rest, separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: no}
+                            give back {windows: yes, absolute: yes, drive: no, unc: no, device: "", rooted: yes, prefix: spc_p_ns_prefix, body: spc_p_rest, separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: no}
                         end
-                        give back {windows: yes, absolute: yes, drive: no, unc: no, rooted: yes, prefix: spc_p_ns_prefix + spc_p_separator + spc_p_device.head, body: spc_p_device.rest, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no}
+                        give back {windows: yes, absolute: yes, drive: no, unc: no, rooted: yes, device: spc_p_device.head, prefix: spc_p_ns_prefix + spc_p_separator + spc_p_device.head, body: spc_p_device.rest, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no}
                     end
                 end
                 set spc_p_server to _spc_head_nonempty(spc_p_rest)
@@ -349,9 +396,9 @@ module sys_path_clean
                     set spc_p_share to {found: no, head: "", rest: ""}
                 end
                 if not spc_p_server.found or not spc_p_share.found then
-                    give back {windows: yes, absolute: yes, drive: no, unc: yes, rooted: no, prefix: spc_p_separator + spc_p_separator, body: spc_p_rest, separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: yes}
+                    give back {windows: yes, absolute: yes, drive: no, unc: yes, device: "", rooted: no, prefix: spc_p_separator + spc_p_separator, body: spc_p_rest, separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: yes}
                 end
-                give back {windows: yes, absolute: yes, drive: no, unc: yes, rooted: no, prefix: spc_p_separator + spc_p_separator, body: spc_p_share.rest, separator: spc_p_separator, locked: 2, root: [spc_p_server.head, spc_p_share.head], malformed: no, prefix_ends_separator: yes}
+                give back {windows: yes, absolute: yes, drive: no, unc: yes, device: "", rooted: no, prefix: spc_p_separator + spc_p_separator, body: spc_p_share.rest, separator: spc_p_separator, locked: 2, root: [spc_p_server.head, spc_p_share.head], malformed: no, prefix_ends_separator: yes}
             end
         end
         if _spc_drive_length(spc_p_work) is 2 then
@@ -364,14 +411,14 @@ module sys_path_clean
                     set spc_p_drive_body to text.slice(spc_p_drive_body, 1, length(spc_p_drive_body) - 1)
                 end
             end
-            give back {windows: yes, absolute: spc_p_drive_abs, drive: yes, unc: no, rooted: no, prefix: spc_p_drive_prefix, body: spc_p_drive_body, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no}
+            give back {windows: yes, absolute: spc_p_drive_abs, drive: yes, unc: no, device: "", rooted: no, prefix: spc_p_drive_prefix, body: spc_p_drive_body, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no}
         end
         if length(spc_p_work) > 0 then
             if text.slice(spc_p_work, 0, 1) is "/" then
-                give back {windows: yes, absolute: yes, drive: no, unc: no, rooted: yes, prefix: spc_p_separator, body: text.slice(spc_p_work, 1, length(spc_p_work) - 1), separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: yes}
+                give back {windows: yes, absolute: yes, drive: no, unc: no, device: "", rooted: yes, prefix: spc_p_separator, body: text.slice(spc_p_work, 1, length(spc_p_work) - 1), separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: yes}
             end
         end
-        give back {windows: yes, absolute: no, drive: no, unc: no, rooted: no, prefix: "", body: spc_p_work, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no}
+        give back {windows: yes, absolute: no, drive: no, unc: no, device: "", rooted: no, prefix: "", body: spc_p_work, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no}
     end
 
     to _spc_segments(parsed)
@@ -452,7 +499,7 @@ module sys_path_clean
             set spc_r_stack to spc_r_popped.deque
             append("spc_r_components", spc_r_popped.value)
         end
-        give back {components: spc_r_components, dotdot: spc_r_dotdot}
+        give back {components: spc_r_components, dotdot: spc_r_dotdot, segments: spc_r_segments}
     end
 
     to _spc_build(parsed, components)
@@ -490,7 +537,7 @@ module sys_path_clean
         set spc_c_parsed to _spc_parse(spc_c_source, spc_c_options)
         set spc_c_resolved to _spc_resolve(spc_c_parsed)
         if spc_c_options.strict_windows and spc_c_parsed.windows then
-            set spc_c_problem to _spc_first_component_problem(spc_c_resolved.components)
+            set spc_c_problem to _spc_windows_problem(spc_c_parsed, spc_c_resolved)
             if spc_c_problem is not "" then
                 _spc_fail("unsafe_component", "Windows path contains an unsafe component (" + spc_c_problem + ")")
             end
@@ -715,17 +762,8 @@ module sys_path_clean
         if not spc_wpc_options.windows then
             give back _spc_result_error("invalid_option", "windows_path_check requires Windows mode")
         end
-        set spc_wpc_safe to clean_path_safe(path, spc_wpc_options)
-        if not spc_wpc_safe.ok then
-            give back spc_wpc_safe
-        end
-        set spc_wpc_parsed to _spc_parse(spc_wpc_safe.value, spc_wpc_options)
-        set spc_wpc_resolved to _spc_resolve(spc_wpc_parsed)
-        set spc_wpc_problem to _spc_first_component_problem(spc_wpc_resolved.components)
-        if spc_wpc_problem is not "" then
-            give back _spc_result_error("unsafe_component", "Windows path contains an unsafe component (" + spc_wpc_problem + ")")
-        end
-        give back {ok: yes, value: spc_wpc_safe.value, error: nothing}
+        set spc_wpc_strict_options to {windows: spc_wpc_options.windows, separator: spc_wpc_options.separator, strict_windows: yes}
+        give back clean_path_safe(path, spc_wpc_strict_options)
     end
 
     to within_root(path, root, options)

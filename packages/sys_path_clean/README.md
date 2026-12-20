@@ -45,9 +45,12 @@ Options:
 - `{windows: yes, separator: "/"}`: Windows parsing with `/` in the output.
 - `{separator: "\\"}`: enables Windows parsing and selects `\` output.
 - `{strict_windows: yes}`: implies Windows mode and additionally rejects
-  NTFS-hostile components (alternate data stream colons, trailing dots or
-  spaces, and reserved device names such as `CON`, `NUL`, or `COM1`) with
-  `unsafe_component`.
+  NTFS-hostile components with `unsafe_component`: alternate data stream
+  colons, illegal characters (`* ? < > | "` and C0 controls), trailing dots or
+  spaces, degenerate `.`/`..` components, reserved device names (including
+  `COM¹`/`LPT¹` variants, `CONIN$`, `CONOUT$`, and `CLOCK$`), and namespace
+  device targets such as `\\.\CON` or `\\?\CON`. Unsafe components are
+  rejected even when a later `..` would cancel them.
 
 Windows mode recognizes drive-relative (`C:foo`), drive-absolute (`C:\foo`),
 rooted (`\foo`), UNC (`\\server\share`), extended-length (`\\?\C:\...`,
@@ -149,9 +152,9 @@ P.join_paths([])                // ""
 
 ## Errors and limits
 
-Errors are raised through Redblue's catchable assertion path with stable
+Errors are raised through Redblue's catchable runtime path with stable
 `[code]` prefixes: `invalid_type`, `invalid_option`, `nul_byte`, `text_limit`,
-`component_limit`, `dotdot_limit`, and `invalid_path`.
+`component_limit`, `dotdot_limit`, `invalid_path`, and `unsafe_component`.
 
 - NUL bytes are rejected before any normalization.
 - Text is limited to 8,388,608 characters.
