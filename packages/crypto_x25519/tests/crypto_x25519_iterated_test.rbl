@@ -1,10 +1,11 @@
-// RFC 7748 iterated vector beyond the existing two-iteration check. These
-// extra checkpoints catch ladder drift that the 1- and 2-iteration vectors
+// RFC 7748 section 5.2 iterated vector checkpoints. This file runs inside the
+// ops-core/verify.sh delta gate (tests/*.rbl) and executes the real iterative
+// ladder recurrence, catching ladder/state drift that single-vector checks
 // could miss. The full 1,000-iteration checkpoint is kept in tests/long/
-// because the interpreter's per-test step budget cannot run 1,000 ladders in
-// one test process.
+// because the interpreter's 32,000,000-step per-test budget cannot run 1,000
+// ladders in one test process.
 
-test "rfc 7748 iterated vector after three and four iterations"
+test "rfc 7748 iterated vector after eight iterations"
     import crypto_x25519 to X
     set k0 to hex.decode("0900000000000000000000000000000000000000000000000000000000000000")
     set k1 to X.x25519(k0, k0)
@@ -15,4 +16,12 @@ test "rfc 7748 iterated vector after three and four iterations"
     expect hex.encode(k3) to be "e23a733b38e6854d15786063159a98765511ec440f477fece4aead30609c6b1b"
     set k4 to X.x25519(k3, k2)
     expect hex.encode(k4) to be "b711ab2d8a9dff6e2042849d048d7cb53aefa52e407b26fe92f10b557c76374c"
+    set k5 to X.x25519(k4, k3)
+    expect hex.encode(k5) to be "405aa64a7484a86b8d23ee856bd94798108c7946c02db9a3712073a06ca18905"
+    set k6 to X.x25519(k5, k4)
+    expect hex.encode(k6) to be "fb07fd870751291b2c75d4c02b168ea321b93dfc06728bcba0c00dc5d35c4e25"
+    set k7 to X.x25519(k6, k5)
+    expect hex.encode(k7) to be "0c52c6f9d5fe1965e86335fa18817dc33918413d5ba201dbc8289b1245218e68"
+    set k8 to X.x25519(k7, k6)
+    expect hex.encode(k8) to be "9f27d5e444cf921b555070201d50d8b116151eacbcadd42acef486195fecd60f"
 end

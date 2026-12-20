@@ -1,8 +1,11 @@
-// Manual long-run RFC 7748 checkpoint, intentionally outside tests/*.rbl so
-// ops-core/verify.sh does not execute it. Redblue's per-test step budget
-// (32,000,000 steps) is exhausted after roughly ten ladder evaluations, so the
-// 1,000-iteration vector cannot run inside the delta gate. Run it manually
-// when the interpreter gains a configurable step budget:
+// Manual long-run RFC 7748 section 5.2 checkpoint, intentionally outside
+// tests/*.rbl so ops-core/verify.sh does not execute it. The runnable
+// shorter iterated checkpoints (iterations 1 through 8) are enforced by the
+// gate in tests/crypto_x25519_iterated_test.rbl. Redblue's per-test step
+// budget (32,000,000 steps) is exhausted after roughly ten ladder
+// evaluations, so the 1,000-iteration vector cannot run inside the delta
+// gate. Run it manually when the interpreter gains a configurable step
+// budget:
 //
 //     rb test tests/long/crypto_x25519_rfc7748_1000_iterations_test.rbl
 //

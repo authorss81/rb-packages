@@ -144,8 +144,9 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   them. Scalar multiplication uses a fail-closed internal companion instead, so
   a malformed ladder result is rejected exactly like a low-order all-zero
   shared secret.
-- Secret alias equality uses a fixed-length, branchless accumulator comparison;
-  keypair records are rejected unless all aliases agree and the public key
+- Secret alias equality uses a fixed-length accumulator comparison with
+  per-byte validation and an aggregate equality check; keypair records are
+  rejected unless all aliases agree and the public key
   matches the Curve25519 base-point multiplication of the clamped scalar.
   Record arguments are resolved once per call, so validation adds at most one
   base-point ladder before the requested operation.
@@ -157,15 +158,28 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   Keypair construction from raw bytes is exposed as `_x_keypair_from_raw` for
   deterministic tests; it and `_x_keypair_record_parts` are documented
   internal seams because Redblue has no module privacy modifier.
-- Module-visible arithmetic cores (`_x_fold_255_fixed`, `_x_reduce_*_fixed`,
-  `_x_mul_scalar_fast_core`, `_x_cond_sub_p_11`, `_x_encode_limbs`) enforce
-  their exact shapes and coefficient/factor bounds directly, not only in the
-  convenience wrappers. `_x_encode_limbs` rejects non-canonical limbs instead
-  of truncating them. `_x_ladder` canonicalizes its `u` input at the boundary.
+- Module-visible arithmetic cores and raw loop helpers (`_x_fold_255_fixed`,
+  `_x_reduce_*_fixed`, `_x_mul_scalar_fast_core`, `_x_cond_sub_p_11` and
+  `_x_cond_sub_p_11_fast*`, `_x_encode_limbs` and `_x_encode_limbs_ladder`,
+  `_x_sq_n_loop`, `_x_fold_255_fixed_loop`, `_x_mul_scalar_loop`, and the other
+  `*_loop`/`*_core` helpers) enforce their exact shapes, finite/integer limb
+  bounds, canonicality where promised, and bounded loop counts directly, not
+  only in convenience wrappers. `_x_encode_limbs` and
+  `_x_encode_limbs_ladder` reject non-canonical limbs instead of truncating
+  them. `_x_cond_sub_p_11_fast`/`_x_cond_sub_p_11_fast_core` route through the
+  canonicalizing fold so bounded inputs at or above `2p` cannot escape
+  non-canonical. `_x_ladder` canonicalizes its `u` input at the boundary.
   Byte outputs normalize IEEE-754 negative zero to positive zero. The
   `*_fast_core` hot-path functions are documented non-production seams: they
-  assume inputs validated at `_x_ladder` or by the matching `_x_*_fast`
-  wrapper and intentionally skip per-limb validation in the 255-step loop.
+  validate inputs at every module-visible entry and intentionally skip repeated
+  per-limb validation only inside internal ladder steps.
+- Hex validation/decoding (`_x_hex_nibble`, `_x_hex_parse`,
+  `_x_is_hex_text`) and byte-mask helpers (`_x_ge0_mask`, `_x_le0_mask`,
+  `_x_between_mask`) are implemented with explicit Redblue comparisons. They
+  scan every character/byte and return aggregate validity, but they are not
+  branchless at the bytecode level and are not advertised as constant-time
+  secret decoding. Callers requiring timing guarantees should account for the
+  interpreter itself; the package makes no formal constant-time claim.
 - Only the five public functions are exported; implementation constants are
   module-level immutable `constant` values.
 

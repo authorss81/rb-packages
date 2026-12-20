@@ -196,20 +196,15 @@ test "hardening5: add/sub preserve full-width carry and reject underflow"
         expect folded_add[j] < base to be yes
         set j to j + 1
     end
-    // Raw subtraction reports the borrow bit; _x_sub fails closed instead of
-    // returning a wrapped negative value when the subtrahend exceeds the
-    // minuend plus p (possible only for non-canonical direct inputs).
+    // Raw subtraction reports the borrow bit; _x_sub reduces non-canonical
+    // operands modulo p consistently instead of wrapping or spuriously
+    // rejecting a bounded right operand.
     set raw_diff to X._x_sub_raw(one11, one11)
     expect raw_diff.borrow to be 0
     set raw_underflow to X._x_sub_raw(zero11, one11)
     expect raw_underflow.borrow to be 1
-    set caught_underflow to no
-    try
-        X._x_sub(zero11, max11)
-    catch problem
-        set caught_underflow to problem
-    end
-    expect caught_underflow to be "error"
+    set p_minus_9727 to [16767470, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, max_limb, 32767]
+    expect X._x_sub(zero11, max11) to be p_minus_9727
     // Canonical subtraction still works.
     expect X._x_sub(one11, one11) to be zero11
     expect X._x_add(one11, zero11) to be one11
