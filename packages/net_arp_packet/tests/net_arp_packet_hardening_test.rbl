@@ -612,7 +612,7 @@ test "big-endian fields round-trip at zero and maximum boundaries"
         else if ethertype is 34525 then
             set probe_payload to [96, 0, 0, 0, 0, 0, 59, 64, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
         end
-        set frame_wire to net_arp_packet.build_ethernet([0, 1, 2, 3, 8, 0], [6, 7, 8, 9, 10, 11], ethertype, probe_payload)
+        set frame_wire to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 8, 0], source_mac: [6, 7, 8, 9, 10, 11], ethertype: ethertype, payload: probe_payload, allow_malformed: yes})
         set frame to net_arp_packet.parse_ethernet(frame_wire)
         expect frame.ethertype to be ethertype
         expect frame.header_length to be 14

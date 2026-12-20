@@ -101,13 +101,37 @@ EtherType defaults to ARP.
 
 A record may request padding with `padding` (a pad-byte count or explicit
 bytes), `min_length`/`pad_to`, or `pad: yes` to reach the 60-byte Ethernet
-minimum without the frame check sequence. For ARP/RARP EtherTypes the builder
-validates the full payload structure, declared lengths, EtherType/opcode
-consistency, and zero padding so it never emits a frame `parse_ethernet` marks
-invalid. For IPv4/IPv6 EtherTypes the builder contract only requires the
-minimum header size (20/40 bytes); malformed or truncated IPv4/IPv6 payloads
-are intentionally emittable for diagnostics and negative fixtures, and
-`parse_ethernet` reports them with `valid: no` / `truncated: yes`.
+minimum without the frame check sequence.
+
+By default the builder closes the builder/parser validity invariant for modeled
+non-ARP framing so it does not silently emit frames `parse_ethernet` marks
+invalid:
+
+- ARP/RARP EtherTypes always validate the full payload structure, declared
+  lengths, EtherType/opcode consistency, and final zero padding. ARP/RARP
+  frames are never emitted with nonzero padding, even with `allow_malformed`.
+- IPv4/IPv6 require at least the minimum header size (20/40 bytes). For an
+  otherwise valid header, bytes after the declared IPv4 total length or IPv6
+  payload length must be zero; explicit nonzero padding or trailing garbage is
+  rejected. Payloads at or above the minimum size whose internal header fields
+  are malformed, or whose declared IPv4/IPv6 payload length exceeds the
+  available bytes, remain an intentional diagnostic carve-out and are still
+  emittable; `parse_ethernet` reports those with `valid: no` /
+  `payload_valid: no` / `truncated: yes`.
+- IEEE 802.3 length framing (type field `0..1500`) requires a declared length
+  in `1..1500` that fits the payload, with only zero bytes after it. Reserved
+  type values `1501..1535` are rejected.
+- Known standard non-IP EtherTypes are accepted at short lengths and parse as
+  valid opaque frames. Other unknown/opaque EtherTypes must produce a frame of
+  at least 42 bytes (Ethernet header plus ARP minimum) to be structurally
+  valid; shorter unknown frames are rejected by default.
+
+For malformed negative fixtures, record-form callers may explicitly opt in with
+`allow_malformed: yes` (or `no`, the default). That bypasses the non-ARP
+padding/framing/short-opaque checks above and preserves the raw emitted bytes.
+It does not bypass the IPv4/IPv6 minimum header sizes or ARP/RARP structural
+validation, which always remain strict. The value must be the boolean `yes` or
+`no`; other values raise a builder error.
 
 ```redblue
 set frame_wire to net_arp_packet.build_ethernet({
@@ -128,11 +152,15 @@ IPv4 values directly. Invalid input returns `no`.
 ### `checksum_valid(value)`
 
 ARP and Ethernet II frames have no checksum field, so a structurally valid ARP
-packet or ARP frame returns `yes`. If the Ethernet payload is IPv4 (`0x0800`),
-the IPv4 header checksum is validated. IPv6 (`0x86DD`) requires a complete
-40-byte IPv6 header with version 6 and a payload length that fits the frame.
-Invalid byte lists, malformed records, and oversized inputs return `no` rather
-than raising. A two-argument form accepts an expected 16-bit IPv4 header
+packet or ARP frame returns `yes`. Record-form ARP field records (including
+padded or non-classic records returned by `parse_arp(..., "bare")`) are
+validated against their own fields and declared raw bytes with explicit
+bare-ARP rules instead of being re-sniffed as Ethernet; records mixing ARP and
+Ethernet framing fields still fail closed. If the Ethernet payload is IPv4
+(`0x0800`), the IPv4 header checksum is validated. IPv6 (`0x86DD`) requires a
+complete 40-byte IPv6 header with version 6 and a payload length that fits the
+frame. Invalid byte lists, malformed records, and oversized inputs return `no`
+rather than raising. A two-argument form accepts an expected 16-bit IPv4 header
 checksum and validates that it matches the stored IPv4 header checksum field;
 ARP/RARP, IPv6, unknown EtherTypes, and arbitrary short raw blocks have no such
 field and return `no` even when generic one's-complement arithmetic matches.
@@ -295,6 +323,20 @@ done
 - `parse_ethernet` may accept an unknown EtherType frame as parseable framing,
   while `checksum_valid` intentionally returns `no` because there is no known
   protocol checksum contract for it.
+
+### Slice 46 review fixes
+
+- Record-form `checksum_valid` validates padded/non-classic ARP field records
+  with explicit bare-ARP rules instead of auto-sniffing their raw bytes, so
+  `checksum_valid(parse_arp(padded, "bare"))` agrees with the record's `valid`
+  field while raw >=42-byte padded buffers remain fail-closed in auto mode.
+- Builder/parser validity is enforced by default for non-ARP modeled framing
+  (IPv4/IPv6 zero-padding after valid headers, IEEE 802.3 length framing,
+  reserved EtherTypes, short unknown EtherTypes), with `allow_malformed: yes`
+  as the explicit diagnostic opt-in for non-ARP negative fixtures.
+- Public-API differential tests cover padded ARP records across every byte
+  alias spelling, builder/parser round-trips for modeled and opaque frames,
+  and malformed diagnostic opt-in behavior.
 
 ## Attribution
 

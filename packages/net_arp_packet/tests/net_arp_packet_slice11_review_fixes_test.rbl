@@ -43,7 +43,7 @@ test "slice11 negative zero is canonicalized in every serializer"
     expect parsed.sender_ip_text to be "0.0.0.0"
     expect parsed.opcode_name to be "OPCODE_0"
 
-    set frame to net_arp_packet.build_ethernet(mac_t, mac_s, neg_zero, [])
+    set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: neg_zero, payload: [], allow_malformed: yes})
     expect frame[12] to be 0
     expect frame[13] to be 0
 end

@@ -73,7 +73,7 @@ test "slice9 IPv6 trailing bytes are zero-padding only"
         set index to index + 1
     end
     set underclaim_garbage to push(underclaim_garbage, 7)
-    set bad_frame to net_arp_packet.build_ethernet(mac_a, mac_b, 34525, underclaim_garbage)
+    set bad_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 34525, payload: underclaim_garbage, allow_malformed: yes})
     expect net_arp_packet.checksum_valid(bad_frame) to be no
 
     // Underclaimed payload followed by zero Ethernet padding remains valid.
@@ -94,7 +94,7 @@ test "slice9 IPv6 trailing bytes are zero-padding only"
         set index to index + 1
     end
     set trailing_garbage to push(trailing_garbage, 9)
-    set garbage_frame to net_arp_packet.build_ethernet(mac_a, mac_b, 34525, trailing_garbage)
+    set garbage_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 34525, payload: trailing_garbage, allow_malformed: yes})
     expect net_arp_packet.checksum_valid(garbage_frame) to be no
 
     // Truncated relative to declared payload still rejected.
@@ -104,7 +104,7 @@ test "slice9 IPv6 trailing bytes are zero-padding only"
         set truncated to push(truncated, 0)
         set index to index + 1
     end
-    set truncated_frame to net_arp_packet.build_ethernet(mac_a, mac_b, 34525, truncated)
+    set truncated_frame to net_arp_packet.build_ethernet({destination_mac: mac_a, source_mac: mac_b, ethertype: 34525, payload: truncated, allow_malformed: yes})
     expect net_arp_packet.checksum_valid(truncated_frame) to be no
 end
 

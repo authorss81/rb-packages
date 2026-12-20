@@ -38,7 +38,7 @@ test "edge malformed short ARP frames stay invalid and total"
     expect net_arp_packet.checksum_valid(truncated_frame) to be no
     expect net_arp_packet.is_gratuitous_arp(truncated_frame) to be no
 
-    set non_arp to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 8, 0], 12345, [1, 2, 3, 4])
+    set non_arp to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 8, 0], ethertype: 12345, payload: [1, 2, 3, 4], allow_malformed: yes})
     expect net_arp_packet.checksum_valid(non_arp) to be no
     expect net_arp_packet.is_gratuitous_arp(non_arp) to be no
 end

@@ -284,7 +284,7 @@ test "slice15 auto plus expected checksum is structurally fail-closed"
     expect net_arp_packet.checksum_valid(bad_frame, b_expected, "frame") to be no
 
     // Unknown EtherType frame with matching expected checksum fails auto too.
-    set unknown to net_arp_packet.build_ethernet(mac_t, mac_s, 35000, [1, 2, 3, 4])
+    set unknown to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 35000, payload: [1, 2, 3, 4], allow_malformed: yes})
     set u_sum to 0
     set i to 0
     while i + 1 < length(unknown)

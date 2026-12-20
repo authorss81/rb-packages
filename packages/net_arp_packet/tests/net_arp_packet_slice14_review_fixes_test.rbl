@@ -13,7 +13,7 @@ test "slice14 expected-checksum Ethernet format rejects malformed payloads"
 
     // 14-byte frame with unknown EtherType 0xffff has matching arithmetic
     // but is rejected on both explicit Ethernet formats.
-    set unknown to net_arp_packet.build_ethernet(mac_t, mac_s, 65535, [])
+    set unknown to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 65535, payload: [], allow_malformed: yes})
     expect length(unknown) to be 14
     set unknown_sum to 0
     set index to 0
@@ -32,7 +32,7 @@ test "slice14 expected-checksum Ethernet format rejects malformed payloads"
     set bad_arp_structure to [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 8, 6, 0, 1, 8, 0, 200, 4, 0, 1]
     set truncated_ipv4 to [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 8, 0, 69, 0, 0, 20, 0, 0, 0, 0, 64, 6]
     set truncated_ipv6 to [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 134, 221, 96, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    set unknown_payload to net_arp_packet.build_ethernet(mac_t, mac_s, 35000, [1, 2, 3, 4])
+    set unknown_payload to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 35000, payload: [1, 2, 3, 4], allow_malformed: yes})
     set malformed to [unknown_payload, truncated_arp, bad_arp_structure, truncated_ipv4, truncated_ipv6]
     for each candidate in malformed
         set c_sum to 0
