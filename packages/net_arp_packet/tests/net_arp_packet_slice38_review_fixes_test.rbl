@@ -1,0 +1,154 @@
+// Slice 38 review fixes for net_arp_packet (pkg-fix-331).
+// Covers structural truncation of declared Ethernet payload metadata,
+// partial Ethernet alias validation around nested ARP wrappers, and auto
+// detection for wide non-classic bare ARP packets >= 42 bytes.
+
+test "slice38 truncated payload metadata cannot omit ARP or IPv4 structure"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_s to [10, 0, 0, 2]
+    set ip_t to [0, 0, 0, 0]
+    set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
+    set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp})
+    expect length(frame) to be 42
+    expect net_arp_packet.checksum_valid(frame) to be yes
+    set good_rec to {raw: frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp}
+    expect net_arp_packet.checksum_valid(good_rec) to be yes
+    // The omitted 4 zero bytes are the target protocol address (structure),
+    // not trailing padding, so a shorter declared payload must be rejected.
+    set truncated to []
+    set index to 0
+    while index < 24
+        set truncated to push(truncated, arp[index])
+        set index to index + 1
+    end
+    set bad_rec to {raw: frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: truncated}
+    expect net_arp_packet.checksum_valid(bad_rec) to be no
+    expect net_arp_packet.checksum_valid({raw: frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: truncated, padding: 4}) to be no
+    expect net_arp_packet.checksum_valid({raw: frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: truncated, padding: [0, 0, 0, 0]}) to be no
+    expect net_arp_packet.is_gratuitous_arp(bad_rec) to be no
+    // A shorter payload that only omits real trailing padding stays valid.
+    set padded to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, min_length: 60})
+    set pad_gap to length(padded) - 14 - length(arp)
+    expect pad_gap to be 18
+    set declared to []
+    set index to 14
+    while index < 14 + length(arp) + 10
+        set declared to push(declared, padded[index])
+        set index to index + 1
+    end
+    expect net_arp_packet.checksum_valid({raw: padded, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: declared}) to be yes
+
+    // Same structural boundary for IPv4: a zero target address suffix cannot
+    // be reclassified as omitted padding.
+    set ipv4 to [69, 0, 0, 20, 0, 1, 0, 0, 64, 6, 175, 57, 192, 168, 1, 2, 10, 0, 0, 0]
+    set v4frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4})
+    expect net_arp_packet.checksum_valid(v4frame) to be yes
+    expect net_arp_packet.checksum_valid({raw: v4frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: ipv4}) to be yes
+    set short_v4 to []
+    set index to 0
+    while index < 16
+        set short_v4 to push(short_v4, ipv4[index])
+        set index to index + 1
+    end
+    expect net_arp_packet.checksum_valid({raw: v4frame, destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: short_v4}) to be no
+end
+
+test "slice38 partial Ethernet aliases around nested ARP validate MAC values"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same to [10, 0, 0, 2]
+    set garp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})
+    set parsed_arp to net_arp_packet.parse_arp(garp)
+    expect net_arp_packet.is_gratuitous_arp({arp: garp}) to be yes
+    expect net_arp_packet.is_gratuitous_arp({arp: garp, ethertype: 2054}) to be yes
+    expect net_arp_packet.is_gratuitous_arp({arp: garp, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054}) to be yes
+    expect net_arp_packet.is_gratuitous_arp({arp: parsed_arp}) to be yes
+    expect net_arp_packet.is_gratuitous_arp({arp: parsed_arp, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054}) to be yes
+
+    set bad_wrappers to [
+        {arp: garp, dst: "garbage", ethertype: 2054},
+        {arp: garp, destination: "garbage", ethertype: 2054},
+        {arp: garp, dst: [1, 2, 3], ethertype: 2054},
+        {arp: garp, source: "garbage", ethertype: 2054},
+        {arp: garp, src: [1, 2, 3, 4, 5], ethertype: 2054},
+        {arp: garp, sender_mac: "garbage", ethertype: 2054},
+        {arp: garp, dst: {}, ethertype: 2054},
+        {arp: parsed_arp, dst: "garbage", ethertype: 2054},
+        {arp: parsed_arp, destination: "garbage"},
+        {arp: parsed_arp, source: "garbage", ethertype: 2054},
+        {arp: parsed_arp, src: [1, 2, 3, 4, 5], ethertype: 2054},
+        {arp: parsed_arp, sender_mac: "garbage", ethertype: 2054},
+        {arp: parsed_arp, dst: {}}
+    ]
+    for each bad in bad_wrappers
+        expect net_arp_packet.is_gratuitous_arp(bad) to be no
+        expect net_arp_packet.checksum_valid(bad) to be no
+    end
+end
+
+test "slice38 auto parse accepts wide non-classic bare ARP packets"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 0, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_s to [32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2]
+    set ip_t to [32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    set wide to net_arp_packet.build_arp({
+        opcode: 1,
+        protocol_type: 34525,
+        protocol_length: 16,
+        sender_mac: mac_s,
+        sender_ip: ip_s,
+        target_mac: mac_t,
+        target_ip: ip_t
+    })
+    expect length(wide) to be 52
+    set parsed to net_arp_packet.parse_arp(wide)
+    expect parsed.valid to be yes
+    expect parsed.hardware_length to be 6
+    expect parsed.protocol_length to be 16
+    expect parsed.sender_ip to be ip_s
+    expect parsed.packet_length to be 52
+
+    // Padded wide bare ARP remains auto-parseable when padding is zero.
+    set padded to []
+    for each b in wide
+        set padded to push(padded, b)
+    end
+    set index to 0
+    while length(padded) < 60
+        set padded to push(padded, 0)
+    end
+    set parsed_padded to net_arp_packet.parse_arp(padded)
+    expect parsed_padded.valid to be yes
+    expect parsed_padded.padding_length to be 8
+
+    // The same wide ARP wrapped in Ethernet framing still fails closed in
+    // auto mode, while explicit parse_ethernet decodes it.
+    set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: wide})
+    set caught to no
+    try
+        net_arp_packet.parse_arp(frame)
+    catch frame_error
+        set caught to yes
+    end
+    expect caught to be yes
+    set decoded to net_arp_packet.parse_ethernet(frame)
+    expect decoded.valid to be yes
+    expect decoded.arp.protocol_length to be 16
+
+    // Classic padded bare ARP keeps the existing fail-closed cutoff.
+    set classic to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 8, 6], sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 1]})
+    while length(classic) < 48
+        set classic to push(classic, 0)
+    end
+    set caught_classic to no
+    try
+        net_arp_packet.parse_arp(classic)
+    catch classic_error
+        set caught_classic to yes
+    end
+    expect caught_classic to be yes
+end

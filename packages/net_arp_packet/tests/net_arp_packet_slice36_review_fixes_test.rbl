@@ -228,5 +228,106 @@ test "slice36 nested resolver rejects conflicting raw aliases"
     for each bad in eth_bad
         expect net_arp_packet.checksum_valid(bad) to be no
         expect net_arp_packet.is_gratuitous_arp(bad) to be no
+        // Do not let the catch-all public helpers mask the error path: the
+        // builder itself must reject these records through the package
+        // diagnostic instead of leaking a raw runtime exception.
+        set eth_caught to no
+        set eth_message to ""
+        try
+            net_arp_packet.build_ethernet(bad)
+        catch error of Runtime
+            set eth_caught to yes
+            set eth_message to to_text(error.message)
+        end
+        expect eth_caught to be yes
+        expect contains(eth_message, "net_arp_packet:") to be yes
+        expect contains(eth_message, "Cannot get length") to be no
+        expect contains(eth_message, "Cannot compare") to be no
     end
+end
+
+test "slice36 raw-less Ethernet wrappers enforce canonical metadata"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_a to [10, 0, 0, 2]
+    set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a})
+    set arp_rec to net_arp_packet.parse_arp(arp_bytes)
+    set good to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec}
+    expect net_arp_packet.is_gratuitous_arp(good) to be yes
+    expect length(net_arp_packet.build_ethernet(good)) to be 42
+    set padded_good to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec, padding: 18}
+    expect length(net_arp_packet.build_ethernet(padded_good)) to be 60
+    expect net_arp_packet.is_gratuitous_arp(padded_good) to be yes
+
+    set bad_wrappers to [
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec, valid: no},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec, truncated: yes},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec, padding: [9, 9]},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec, padding_length: 18},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec, length: 1},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec, has_padding: yes},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec, frame_length: 1},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: arp_rec, valid: no},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: arp_rec, truncated: yes, padding: [9, 9], frame_length: 1}
+    ]
+    for each bad in bad_wrappers
+        expect net_arp_packet.checksum_valid(bad) to be no
+        expect net_arp_packet.is_gratuitous_arp(bad) to be no
+        set caught to no
+        try
+            net_arp_packet.build_ethernet(bad)
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+end
+
+test "slice36 forged nested payload and twin ARP records reject everywhere"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 4, 5]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_a to [10, 0, 0, 2]
+    set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a})
+    set forged_raw to []
+    set idx to 0
+    while idx < length(arp_bytes)
+        set b to arp_bytes[idx]
+        if idx is 20 then
+            set b to (b + 1) % 256
+        end
+        set forged_raw to push(forged_raw, b)
+        set idx to idx + 1
+    end
+    set base to {hardware_type: 1, protocol_type: 2048, hardware_length: 6, protocol_length: 4, opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a}
+    set bad_valid to {hardware_type: 1, protocol_type: 2048, hardware_length: 6, protocol_length: 4, opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a, valid: no}
+    set bad_raw to {hardware_type: 1, protocol_type: 2048, hardware_length: 6, protocol_length: 4, opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a, raw: forged_raw}
+    set bad_alias to {hardware_type: 1, protocol_type: 2048, hardware_length: 6, protocol_length: 4, opcode: 1, sender_mac: "not-a-mac", sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a}
+    set forged_records to [bad_valid, bad_raw, bad_alias]
+    for each forged in forged_records
+        expect net_arp_packet.checksum_valid(forged) to be no
+        expect net_arp_packet.is_gratuitous_arp(forged) to be no
+        set wrappers to [
+            {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: forged},
+            {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: forged, payload: forged},
+            {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: forged},
+            {raw: net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_bytes}), destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: forged},
+            {raw: net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_bytes}), destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: forged, payload: forged}
+        ]
+        for each wrapper in wrappers
+            expect net_arp_packet.checksum_valid(wrapper) to be no
+            expect net_arp_packet.is_gratuitous_arp(wrapper) to be no
+            set caught to no
+            try
+                net_arp_packet.build_ethernet(wrapper)
+            catch error of Runtime
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+    end
+    // The unmodified base record remains valid and resolvable.
+    expect net_arp_packet.build_arp(base) to be arp_bytes
+    expect net_arp_packet.is_gratuitous_arp({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: base}) to be yes
 end

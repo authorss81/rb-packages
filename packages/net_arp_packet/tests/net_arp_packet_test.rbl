@@ -162,6 +162,77 @@ test "canonical checksum accepts validated expected operands and IPv4 options"
     expect net_arp_packet.checksum_valid(truncated_options) to be no
 end
 
+test "canonical malformed 802.3 framing never falls through to bare IPv4 checksums"
+    import net_arp_packet
+    // 42-byte buffer: bytes 12-13 declare an IEEE 802.3 length of 100, which
+    // exceeds the 28 available payload bytes, while the full buffer is also a
+    // checksum-valid bare IPv4 packet (total length 42, stored checksum 31339).
+    set malformed_8023 to [69, 0, 0, 42, 0, 0, 0, 0, 64, 6, 122, 107, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect length(malformed_8023) to be 42
+    set parsed to net_arp_packet.parse_ethernet(malformed_8023)
+    expect parsed.valid to be no
+    expect parsed.truncated to be yes
+    expect net_arp_packet.checksum_valid(malformed_8023) to be no
+    expect net_arp_packet.checksum_valid(malformed_8023, 31339) to be no
+    // Explicit bare-IPv4 contract still validates the same IPv4 header bytes.
+    expect net_arp_packet.checksum_valid(malformed_8023, nothing, "ipv4") to be yes
+    expect net_arp_packet.checksum_valid(malformed_8023, 31339, "ipv4") to be yes
+    // Zero declared length and reserved unknown EtherType complete frames also
+    // stay fail-closed in auto mode.
+    set zero_length to [69, 0, 0, 42, 0, 0, 0, 0, 64, 6, 122, 107, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect net_arp_packet.checksum_valid(zero_length) to be no
+    set unknown_type to [69, 0, 0, 42, 0, 0, 0, 0, 64, 6, 122, 107, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect net_arp_packet.checksum_valid(unknown_type) to be no
+end
+
+test "canonical large aliased payload lists compare linearly and agree"
+    import net_arp_packet
+    set payload to []
+    set index to 0
+    while index < 4096
+        set payload to push(payload, index % 256)
+        set index to index + 1
+    end
+    set frame to net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: payload, data: payload})
+    expect length(frame) to be 14 + 4096
+    expect payload[4095] to be 255
+    // Make the final element differ so alias agreement must reject.
+    set last_diff to []
+    set index to 0
+    while index < 4096
+        if index is 4095 then
+            set last_diff to push(last_diff, 0)
+        else
+            set last_diff to push(last_diff, index % 256)
+        end
+        set index to index + 1
+    end
+    expect last_diff[4095] to be 0
+    expect payload[4094] to be 254
+    set caught to no
+    try
+        net_arp_packet.build_ethernet({destination_mac: [0, 1, 2, 3, 4, 5], source_mac: [6, 7, 8, 9, 10, 11], ethertype: 34915, payload: payload, data: last_diff})
+    catch alias_conflict
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "canonical parse_ethernet ARP aliases are independent clones"
+    import net_arp_packet
+    set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: "00:1a:2b:3c:4d:5e", sender_ip: "192.168.1.10", target_mac: "00:00:00:00:00:00", target_ip: "192.168.1.1"})
+    set frame_wire to net_arp_packet.build_ethernet({destination_mac: "ff:ff:ff:ff:ff:ff", source_mac: "00:1a:2b:3c:4d:5e", payload: arp})
+    set frame to net_arp_packet.parse_ethernet(frame_wire)
+    expect frame.arp.valid to be yes
+    expect frame.arp_packet.valid to be yes
+    expect frame.decoded_payload.valid to be yes
+    set arp_alias to frame.arp
+    set arp_alias.valid to no
+    expect arp_alias.valid to be no
+    expect frame.arp_packet.valid to be yes
+    expect frame.decoded_payload.valid to be yes
+end
+
 test "canonical gratuitous ARP and text boundaries stay total"
     import net_arp_packet
     expect net_arp_packet.is_gratuitous_arp("192.168.001.050", [192, 168, 1, 50]) to be no

@@ -41,6 +41,7 @@ test "slice35 non-number opcode slots fail closed with controlled diagnostics"
         expect caught to be yes
         expect contains(message, "net_arp_packet:") to be yes
         expect contains(message, "Cannot compare") to be no
+        expect contains(message, "Cannot get length") to be no
     end
     expect net_arp_packet.checksum_valid(base_arp) to be yes
 end
@@ -76,6 +77,7 @@ test "slice35 non-number Ethernet control metadata fails closed cleanly"
         expect caught to be yes
         expect contains(message, "net_arp_packet:") to be yes
         expect contains(message, "Cannot compare") to be no
+        expect contains(message, "Cannot get length") to be no
     end
 end
 
