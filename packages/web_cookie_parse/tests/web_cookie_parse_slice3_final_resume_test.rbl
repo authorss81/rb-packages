@@ -36,8 +36,8 @@ test "final resume parse_set_cookie: key alias merges direct and nested attribut
     set parsed to W.parse_set_cookie({key: " a ", value: "v", path: "/top", attributes: ["Path=/nested", ["SameSite", "bogus"], ["Secure", "off"]]})
     expect parsed.name to be "a"
     expect parsed.value to be "v"
-    expect parsed.path to be "/nested"
-    expect parsed.attributes.path to be "/nested"
+    expect parsed.path to be "/top"
+    expect parsed.attributes.path to be "/top"
     expect parsed.same_site is nothing to be yes
     expect parsed.secure to be no
     expect length(keys(parsed.attributes)) to be 2

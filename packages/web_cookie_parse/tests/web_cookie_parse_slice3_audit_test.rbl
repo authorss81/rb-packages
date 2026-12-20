@@ -136,7 +136,7 @@ test "slice3 audit: list attribute sources normalise aliases and values"
     expect attrs.priority to be "high"
     expect keys(attrs) to be ["same_site", "http_only", "priority"]
     set labeled to W.cookie_attributes(["Set-Cookie: a=b; Path=/one; Secure", "Path=/two; HttpOnly"])
-    expect labeled.path to be "/two"
+    expect labeled.path to be "/one"
     expect labeled.secure to be yes
     expect labeled.http_only to be yes
 end

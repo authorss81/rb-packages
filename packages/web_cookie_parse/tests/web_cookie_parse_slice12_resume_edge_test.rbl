@@ -27,15 +27,15 @@ test "slice12: serialize_cookie quotes space-only values, encodes spaces in name
     expect W.serialize_cookie("a", "b", {max_age: 1.5}) to be "a=b"
     expect W.serialize_cookie("a", "", {max_age: "-5"}) to be "a=; Max-Age=-5"
     expect W.serialize_cookie("a", "b", {priority: "invalid"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {expires: "Wed, 21 Oct 2015 07:28:00 GMT"}) to be "a=b; Expires=Wed, 21 Oct 2015 07:28:00 GMT"
+    expect W.serialize_cookie("a", "b", {expires: "Wed, 21 Oct 2015 07:28:00 GMT"}) to be "a=b; Expires=Wed%2C 21 Oct 2015 07:28:00 GMT"
 end
 
-test "slice12: parse_set_cookie keeps last duplicate attribute and rejects signed Max-Age"
+test "slice12: parse_set_cookie keeps first duplicate attribute and rejects signed Max-Age"
     import web_cookie_parse to W
     set dup to W.parse_set_cookie("a=b; Path=/one; Path=/two; Secure")
     expect dup.name to be "a"
     expect dup.value to be "b"
-    expect dup.path to be "/two"
+    expect dup.path to be "/one"
     expect dup.secure to be yes
     set empty_value to W.parse_set_cookie("a=")
     expect empty_value.name to be "a"

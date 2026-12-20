@@ -137,7 +137,7 @@ end
 test "edge: structured flags become booleans in every attribute source"
     import web_cookie_parse to W
     set listed to W.cookie_attributes([["Secure", "yes"], ["HttpOnly", "true"], ["Partitioned", 1], ["Secure", "off"]])
-    expect listed.secure to be no
+    expect listed.secure to be yes
     expect listed.http_only to be yes
     expect listed.partitioned to be yes
     set records to W.cookie_attributes([{name: "Secure", value: "no"}, {key: "HttpOnly", value: "on"}, {name: "Partitioned", value: yes}])

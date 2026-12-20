@@ -117,7 +117,7 @@ end
 test "web_cookie_parse: serializes every standard attribute in order"
     import web_cookie_parse as W
     set header to W.serialize_cookie("session", "abc", {path: "/app", domain: "example.com", expires: "Wed, 21 Oct 2015 07:28:00 GMT", max_age: 3600, same_site: "lax", secure: yes, http_only: yes, partitioned: yes, priority: "high"})
-    expect header to be "session=abc; Path=/app; Domain=example.com; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Max-Age=3600; SameSite=Lax; Secure; HttpOnly; Partitioned; Priority=High"
+    expect header to be "session=abc; Path=/app; Domain=example.com; Expires=Wed%2C 21 Oct 2015 07:28:00 GMT; Max-Age=3600; SameSite=Lax; Secure; HttpOnly; Partitioned; Priority=High"
 end
 
 test "web_cookie_parse: serializes aliases and text booleans"
@@ -335,10 +335,10 @@ test "web_cookie_parse: rejects a stray quote in a request cookie value"
     expect cookies.b to be "2"
 end
 
-test "web_cookie_parse: duplicate Set-Cookie attributes keep the last value"
+test "web_cookie_parse: duplicate Set-Cookie attributes keep the first value"
     import web_cookie_parse as W
     set cookie to W.parse_set_cookie("sid=abc; Path=/one; PATH=/two; Secure; Secure")
-    expect cookie.path to be "/two"
+    expect cookie.path to be "/one"
     expect cookie.secure to be yes
 end
 

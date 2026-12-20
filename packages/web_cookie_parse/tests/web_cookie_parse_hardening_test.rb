@@ -174,10 +174,10 @@ test "web_cookie_parse hardening: stray quotes in attributes cannot hide later a
     expect attrs.y to be "2\""
 end
 
-test "web_cookie_parse hardening: unknown attribute keys are normalised and last value wins"
+test "web_cookie_parse hardening: unknown attribute keys are normalised and first value wins"
     import web_cookie_parse as W
     set cookie to W.parse_set_cookie("a=b; X-Custom=1; x custom = 2; X_CUSTOM=3; Secure; secure=no")
-    expect cookie.attributes.x_custom to be "3"
+    expect cookie.attributes.x_custom to be "1"
     expect cookie.secure to be yes
     expect length(keys(cookie.attributes)) to be 2
 end
@@ -310,7 +310,7 @@ test "web_cookie_parse hardening: cookie_attributes handles junk and mixed lists
     expect length(keys(W.cookie_attributes(yes))) to be 0
     expect length(keys(W.cookie_attributes([]))) to be 0
     set attrs to W.cookie_attributes(["Path=/one", {name: "Path", value: "/two"}, ["Secure", yes], "Cookie: a=1", "HttpOnly"])
-    expect attrs.path to be "/two"
+    expect attrs.path to be "/one"
     expect attrs.secure to be yes
     expect attrs.http_only to be yes
     expect length(keys(attrs)) to be 3

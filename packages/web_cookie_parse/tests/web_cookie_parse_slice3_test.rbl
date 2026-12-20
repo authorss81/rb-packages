@@ -188,7 +188,7 @@ test "slice3: pair and record extras cannot inject header structure"
     expect contains(header, "\r\nSet-Cookie:") to be no
     expect contains(header, "; Set-Cookie") to be no
     expect contains(header, "X%0D%0AY=1") to be yes
-    expect contains(header, "Z=2%0D%0ASet-Cookie: evil=1") to be yes
+    expect contains(header, "Z=2%0D%0ASet-Cookie: evil%3D1") to be yes
     expect contains(header, "P%0D%0AQ=3") to be yes
     set name_header to W.serialize_cookie("n\r\nX", "v", {})
     expect contains(name_header, "\r") to be no
@@ -244,17 +244,17 @@ test "slice3: reserved request entries and case-sensitive names stay distinct"
     expect dollars.plain to be "$Version"
     expect dollars.other to be "$Path=/x"
 end
-test "slice3: duplicate attribute aliases keep the last valid value"
+test "slice3: duplicate attribute aliases keep the first valid value"
     import web_cookie_parse to W
     set cookie to W.parse_set_cookie("a=b; MAX-age=60; max_age=30; Max-Age=45")
-    expect cookie.max_age to be "45"
+    expect cookie.max_age to be "60"
     set same_site to W.parse_set_cookie("a=b; same-site=Lax; samesite=Strict; SAME_SITE=None")
-    expect same_site.same_site to be "None"
-    expect same_site.attributes.same_site to be "None"
+    expect same_site.same_site to be "Lax"
+    expect same_site.attributes.same_site to be "Lax"
     set http_only to W.parse_set_cookie("a=b; HTTP-ONLY; http_only=no")
     expect http_only.http_only to be yes
     set priority to W.parse_set_cookie("a=b; priority=low; PRIORITY=high")
-    expect priority.priority to be "High"
+    expect priority.priority to be "Low"
 end
 test "slice3: unknown attributes keep token punctuation and empty values"
     import web_cookie_parse to W

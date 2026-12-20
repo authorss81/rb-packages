@@ -119,9 +119,11 @@ test "slice7 review: cookie prefixes are enforced after all attributes merge"
     expect length(keys(bad_parse.attributes)) to be 0
     set domain_parse to W.parse_set_cookie("__Host-id=v; Path=/; Domain=evil.com; Secure")
     expect domain_parse.name to be ""
-    set path_parse to W.parse_set_cookie("__Host-id=v; Path=/sub; Path=/; Secure")
+    set path_parse to W.parse_set_cookie("__Host-id=v; Path=/; Path=/sub; Secure")
     expect path_parse.name to be "__Host-id"
     expect path_parse.path to be "/"
+    set bad_path_parse to W.parse_set_cookie("__Host-id=v; Path=/sub; Path=/; Secure")
+    expect bad_path_parse.name to be ""
     set secure_parse to W.parse_set_cookie("__Secure-id=v")
     expect secure_parse.name to be ""
     set secure_ok to W.parse_set_cookie("__Secure-id=v; Secure")

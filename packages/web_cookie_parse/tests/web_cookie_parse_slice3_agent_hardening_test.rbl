@@ -89,13 +89,13 @@ test "agent hardening: parse_cookie_header ignores overlong names and values saf
     expect W.get_cookie_value(c2, "big") is nothing to be yes
 end
 
-test "agent hardening: duplicate attributes in text keep last valid normalized value"
+test "agent hardening: duplicate attributes in text keep first valid normalized value"
     import web_cookie_parse to W
     set c to W.parse_set_cookie("a=b; Path=/one; Path=/two; Domain=old.example; Domain=new.example")
-    expect c.path to be "/two"
-    expect c.domain to be "new.example"
-    expect c.attributes.path to be "/two"
-    expect c.attributes.domain to be "new.example"
+    expect c.path to be "/one"
+    expect c.domain to be "old.example"
+    expect c.attributes.path to be "/one"
+    expect c.attributes.domain to be "old.example"
 end
 
 test "agent hardening: unknown attribute names are normalized but values preserved"
