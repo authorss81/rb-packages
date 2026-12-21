@@ -81,15 +81,15 @@ test "web_html_escape: unescape_html replaces invalid numeric code points"
     expect H.unescape_html("&#99999999999999999999;") to be "\uFFFD"
 end
 
-test "web_html_escape: unescape_html drops invalid controls and noncharacters"
+test "web_html_escape: unescape_html preserves controls and noncharacters per WHATWG"
     import web_html_escape as H
-    expect H.unescape_html("a&#1;b&#11;c&#14;d&#127;e") to be "abcde"
-    expect H.unescape_html("a&#xFDD0;b&#xFFFE;c&#x1FFFE;d&#x10FFFF;e") to be "abcde"
-    expect H.unescape_html("&#xFDDF;") to be ""
-    expect H.unescape_html("&#xFDE0;") to be ""
-    expect H.unescape_html("&#xFDEF;") to be ""
+    expect H.unescape_html("a&#1;b&#11;c&#14;d&#127;e") to be "a\u0001b\u000Bc\u000Ed\u007Fe"
+    expect H.unescape_html("a&#xFDD0;b&#xFFFE;c&#x1FFFE;d&#x10FFFF;e") to be "a\uFDD0b\uFFFEc" + bytes.text([240, 159, 191, 190]) + "d" + bytes.text([244, 143, 191, 191]) + "e"
+    expect H.unescape_html("&#xFDDF;") to be "\uFDDF"
+    expect H.unescape_html("&#xFDE0;") to be "\uFDE0"
+    expect H.unescape_html("&#xFDEF;") to be "\uFDEF"
     expect H.unescape_html("&#xFDF0;") to be "\uFDF0"
-    expect H.unescape_html("a&#xFDDF;b&#xFDE0;c&#xFDEF;d") to be "abcd"
+    expect H.unescape_html("a&#xFDDF;b&#xFDE0;c&#xFDEF;d") to be "a\uFDDFb\uFDE0c\uFDEFd"
     expect H.unescape_html("a&#9;b&#10;c&#13;d") to be "a\tb\nc\rd"
 end
 
@@ -192,12 +192,25 @@ test "web_html_escape: render_tag handles void and self-closing elements"
     expect H.render_tag("br") to be "<br>"
     expect H.render_tag("img", {src: "a\"b", alt: nothing}) to be "<img src=\"a&quot;b\">"
     expect H.render_tag("br", nothing, nothing, {self_closing: yes}) to be "<br />"
-    expect H.render_tag("span", nothing, nothing, {self_closing: yes}) to be "<span />"
+    set web_self_close_caught to no
+    try
+        H.render_tag("span", nothing, nothing, {self_closing: yes})
+    catch web_self_close_problem
+        set web_self_close_caught to yes
+    end
+    expect web_self_close_caught to be yes
 end
 
-test "web_html_escape: render_tag supports raw content options"
+test "web_html_escape: render_tag rejects content records and supports explicit raw options"
     import web_html_escape as H
-    expect H.render_tag("div", {id: "x"}, {content: "<b>raw</b>", raw: yes}) to be "<div id=\"x\"><b>raw</b></div>"
+    set web_raw_record_caught to no
+    try
+        H.render_tag("div", {id: "x"}, {content: "<b>raw</b>", raw: yes})
+    catch web_raw_record_problem
+        set web_raw_record_caught to yes
+    end
+    expect web_raw_record_caught to be yes
+    expect H.render_tag("div", {id: "x"}, "<b>raw</b>", {raw: yes}) to be "<div id=\"x\"><b>raw</b></div>"
     expect H.render_tag("div", nothing, "1 < 2", {escape_content: no}) to be "<div>1 < 2</div>"
     expect H.render_tag("div", nothing, "1 < 2", {raw: no}) to be "<div>1 &lt; 2</div>"
 end

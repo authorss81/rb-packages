@@ -4,7 +4,7 @@
 // attribute values. unescape_html resolves HTML5 named and numeric character
 // references in one pass. render_tag builds a small, safe element and
 // strip_tags extracts visible text while discarding comments, declarations and
-// raw script/style bodies.
+// raw script/style/noscript bodies, following HTML5 script and raw-text states.
 //
 // The named character reference table is the WHATWG HTML5 table as shipped in
 // Python's html.entities (PSF-2.0). Every local carries a function-specific
@@ -2355,8 +2355,13 @@ module web_html_escape
     constant WHE_MAX_ENTITY_NAME to 32
     constant WHE_MAX_ATTRS to 1024
     constant WHE_MAX_ATTR_NAME to 256
+    constant WHE_MAX_ATTR_LIST_ITEMS to 1024
     constant WHE_VOID_TAGS to ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
-    constant WHE_OPTION_KEYS to ["self_closing", "self_close", "selfclosing", "void", "escape_content", "escape", "escaped", "raw", "content", "body", "text", "quote", "decode_entities", "decode", "unescape"]
+    constant WHE_RAW_DISCARD_TAGS to ["script", "style", "noscript"]
+    constant WHE_RAW_LITERAL_TAGS to ["xmp", "iframe", "noembed", "noframes"]
+    constant WHE_URL_ATTRS to ["href", "src", "action", "formaction", "poster", "cite", "data", "background", "xlink:href", "usemap", "longdesc", "profile", "manifest", "codebase", "classid", "dynsrc", "lowsrc"]
+    constant WHE_DANGEROUS_SCHEMES to ["javascript", "vbscript", "data", "livescript", "mocha"]
+    constant WHE_OPTION_KEYS to ["self_closing", "self_close", "selfclosing", "void", "escape_content", "escape", "escaped", "raw", "content", "body", "text"]
     constant WHE_CP1252 to ["€", nothing, "‚", "ƒ", "„", "…", "†", "‡", "ˆ", "‰", "Š", "‹", "Œ", nothing, "Ž", nothing, nothing, "‘", "’", "“", "”", "•", "–", "—", "˜", "™", "š", "›", "œ", nothing, "ž", "Ÿ"]
 
     set _whe_entity_lookup to collections.defaultdict(nothing)
@@ -2377,7 +2382,10 @@ module web_html_escape
 
     to _whe_fail(reason)
         assert(no, "web_html_escape: " + reason)
-        give back nothing
+        // Unconditional guard: even if assertions are disabled or swallowed by
+        // a host, indexing an empty list aborts instead of returning.
+        set whe_fail_impossible to [][0]
+        give back whe_fail_impossible
     end
 
     to _whe_text_bounded(value, label, limit)
@@ -2387,6 +2395,7 @@ module web_html_escape
         if is_text(value) then
             if length(value) > limit then
                 _whe_fail(label + " exceeds the maximum text length of " + to_text(limit))
+                give back ""
             end
             give back value
         end
@@ -2421,10 +2430,77 @@ module web_html_escape
         end
         for each whe_option_name in names
             if _whe_has_field(options, whe_option_name) then
-                give back collections.field(options, whe_option_name)
+                set whe_option_value to collections.field(options, whe_option_name)
+                if whe_option_value is not nothing then
+                    give back whe_option_value
+                end
             end
         end
         give back fallback
+    end
+
+    to _whe_strict_bool(value, label)
+        if value is yes then
+            give back yes
+        end
+        if value is no then
+            give back no
+        end
+        if is_text(value) then
+            set whe_sb_word to lowercase(trim(value))
+            if whe_sb_word is "yes" or whe_sb_word is "true" then
+                give back yes
+            end
+            if whe_sb_word is "no" or whe_sb_word is "false" then
+                give back no
+            end
+        end
+        _whe_fail(label + " must be yes or no")
+        give back no
+    end
+
+    to _whe_validate_option_keys(options, allowed, label)
+        if not is_record(options) then
+            give back yes
+        end
+        for each whe_vok_key in keys(options)
+            if not is_text(whe_vok_key) then
+                _whe_fail(label + " option keys must be text")
+                give back no
+            end
+            set whe_vok_known to no
+            for each whe_vok_allowed in allowed
+                if whe_vok_key is whe_vok_allowed then
+                    set whe_vok_known to yes
+                end
+            end
+            if not whe_vok_known then
+                _whe_fail(label + " has unknown option '" + whe_vok_key + "'")
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _whe_option_flag(options, names, fallback, label)
+        if not is_record(options) then
+            give back fallback
+        end
+        set whe_of_value to fallback
+        set whe_of_assigned to no
+        for each whe_of_name in names
+            if _whe_has_field(options, whe_of_name) then
+                set whe_of_raw to collections.field(options, whe_of_name)
+                if whe_of_raw is not nothing then
+                    set whe_of_parsed to _whe_strict_bool(whe_of_raw, label + "." + whe_of_name)
+                    if not whe_of_assigned then
+                        set whe_of_value to whe_of_parsed
+                        set whe_of_assigned to yes
+                    end
+                end
+            end
+        end
+        give back whe_of_value
     end
 
     to _whe_is_yes(value)
@@ -2527,10 +2603,13 @@ module web_html_escape
     end
 
     to escape_html(value, options)
-        if _whe_has_field(options, "quote") then
-            if not _whe_is_yes(collections.field(options, "quote")) then
-                give back _whe_escape(value, no, no)
-            end
+        set whe_escape_options_ok to _whe_validate_option_keys(options, ["quote"], "escape_html")
+        if not whe_escape_options_ok then
+            give back ""
+        end
+        set whe_escape_quote_enabled to _whe_option_flag(options, ["quote"], yes, "escape_html options")
+        if not whe_escape_quote_enabled then
+            give back _whe_escape(value, no, no)
         end
         give back _whe_escape(value, no, yes)
     end
@@ -2639,18 +2718,14 @@ module web_html_escape
         if codepoint >= 55296 and codepoint <= 57343 then
             give back WHE_REPLACEMENT
         end
-        if _whe_is_noncharacter(codepoint) then
-            give back ""
-        end
-        if _whe_is_dropped_control(codepoint) then
-            give back ""
-        end
         if codepoint >= 128 and codepoint <= 159 then
             set whe_cp1252_value to WHE_CP1252[codepoint - 128]
             if whe_cp1252_value is not nothing then
                 give back whe_cp1252_value
             end
         end
+        // WHATWG HTML5 preserves control and noncharacter references as-is
+        // (after parse errors) instead of deleting them.
         give back _whe_utf8_text(codepoint)
     end
 
@@ -2877,6 +2952,7 @@ module web_html_escape
     to _whe_attr_add(items, entry)
         if length(items) >= WHE_MAX_ATTRS then
             _whe_fail("attribute count exceeds the maximum of " + to_text(WHE_MAX_ATTRS))
+            give back items
         end
         append("items", entry)
         give back items
@@ -2918,12 +2994,57 @@ module web_html_escape
         give back whe_attrs_result
     end
 
+    to _whe_forbidden_attr_name(lower_name)
+        if lower_name is "srcdoc" then
+            give back yes
+        end
+        if length(lower_name) >= 2 then
+            if text.slice(lower_name, 0, 2) is "on" then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _whe_is_url_attr(lower_name)
+        for each whe_url_attr in WHE_URL_ATTRS
+            if lower_name is whe_url_attr then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _whe_dangerous_url_value(value)
+        set whe_url_bytes to bytes.from_text(lowercase(value))
+        set whe_url_norm_parts to []
+        for each whe_url_byte in whe_url_bytes
+            if whe_url_byte > 32 and whe_url_byte is not 127 then
+                append("whe_url_norm_parts", whe_url_byte)
+            end
+        end
+        set whe_url_norm to bytes.text(whe_url_norm_parts)
+        set whe_url_colon to text.index_of(whe_url_norm, ":")
+        if whe_url_colon is nothing then
+            give back no
+        end
+        set whe_url_scheme to text.slice(whe_url_norm, 0, whe_url_colon)
+        if text.index_of(whe_url_scheme, "/") is not nothing or text.index_of(whe_url_scheme, "?") is not nothing or text.index_of(whe_url_scheme, "#") is not nothing then
+            give back no
+        end
+        for each whe_url_bad_scheme in WHE_DANGEROUS_SCHEMES
+            if whe_url_scheme is whe_url_bad_scheme then
+                give back yes
+            end
+        end
+        give back no
+    end
+
     to _whe_attr_key(name)
         if not is_text(name) then
-            set whe_attr_key_name to to_text(name)
-        else
-            set whe_attr_key_name to trim(name)
+            give back nothing
         end
+        set whe_attr_key_name to trim(name)
         if length(whe_attr_key_name) > WHE_MAX_ATTR_NAME then
             give back nothing
         end
@@ -2931,20 +3052,27 @@ module web_html_escape
         if not _whe_valid_attr_name(whe_attr_key_name) then
             give back nothing
         end
-        give back lowercase(whe_attr_key_name)
+        set whe_attr_key_lower to lowercase(whe_attr_key_name)
+        if _whe_forbidden_attr_name(whe_attr_key_lower) then
+            give back nothing
+        end
+        give back whe_attr_key_lower
     end
 
     to _whe_attr_text(name, value)
         if not is_text(name) then
-            set whe_attr_name to to_text(name)
-        else
-            set whe_attr_name to trim(name)
+            give back ""
         end
+        set whe_attr_name to trim(name)
         if length(whe_attr_name) > WHE_MAX_ATTR_NAME then
             give back ""
         end
         set whe_attr_name to text.replace(whe_attr_name, "_", "-")
         if not _whe_valid_attr_name(whe_attr_name) then
+            give back ""
+        end
+        set whe_attr_lower_name to lowercase(whe_attr_name)
+        if _whe_forbidden_attr_name(whe_attr_lower_name) then
             give back ""
         end
         if value is nothing or value is no then
@@ -2955,12 +3083,33 @@ module web_html_escape
         end
         if is_list(value) then
             set whe_attr_parts to []
+            set whe_attr_total to 0
+            set whe_attr_count to 0
             for each whe_attr_item in value
-                set whe_attr_parts to push(whe_attr_parts, _whe_text(whe_attr_item, "attribute item"))
+                set whe_attr_count to whe_attr_count + 1
+                if whe_attr_count > WHE_MAX_ATTR_LIST_ITEMS then
+                    _whe_fail("attribute value list exceeds the maximum of " + to_text(WHE_MAX_ATTR_LIST_ITEMS) + " items")
+                    give back ""
+                end
+                set whe_attr_item_text to _whe_text(whe_attr_item, "attribute item")
+                set whe_attr_total to whe_attr_total + length(whe_attr_item_text)
+                if whe_attr_count > 1 then
+                    set whe_attr_total to whe_attr_total + 1
+                end
+                if whe_attr_total > WHE_MAX_TEXT then
+                    _whe_fail("attribute value list exceeds the maximum text length of " + to_text(WHE_MAX_TEXT))
+                    give back ""
+                end
+                set whe_attr_parts to push(whe_attr_parts, whe_attr_item_text)
             end
             set whe_attr_value to text.join(whe_attr_parts, " ")
         else
             set whe_attr_value to _whe_text(value, "attribute value")
+        end
+        if _whe_is_url_attr(whe_attr_lower_name) then
+            if _whe_dangerous_url_value(whe_attr_value) then
+                give back ""
+            end
         end
         give back " " + whe_attr_name + "=\"" + _whe_escape(whe_attr_value, yes, yes) + "\""
     end
@@ -3256,16 +3405,34 @@ module web_html_escape
         set whe_render_name to trim(_whe_text(name, "tag name"))
         if not _whe_valid_tag_name(whe_render_name) then
             _whe_fail("invalid tag name '" + whe_render_name + "'")
+            give back ""
         end
         set whe_render_options to options
-        if _whe_looks_like_options(content) then
-            if whe_render_options is nothing then
-                set whe_render_options to content
-            end
-            set content to _whe_field(content, "content", _whe_field(content, "body", _whe_field(content, "text", nothing)))
+        set whe_render_options_ok to _whe_validate_option_keys(whe_render_options, WHE_OPTION_KEYS, "render_tag")
+        if not whe_render_options_ok then
+            give back ""
         end
         if content is nothing then
-            set content to _whe_option(whe_render_options, ["content", "body", "text"], nothing)
+            if is_record(whe_render_options) then
+                set whe_render_option_content_found to no
+                for each whe_render_content_key in ["content", "body", "text"]
+                    if _whe_has_field(whe_render_options, whe_render_content_key) then
+                        set whe_render_option_content_raw to collections.field(whe_render_options, whe_render_content_key)
+                        if whe_render_option_content_raw is not nothing then
+                            set whe_render_option_content_checked to _whe_text(whe_render_option_content_raw, "tag content")
+                            if not whe_render_option_content_found then
+                                set content to whe_render_option_content_checked
+                                set whe_render_option_content_found to yes
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if content is not nothing then
+            set whe_render_content to _whe_text(content, "tag content")
+        else
+            set whe_render_content to nothing
         end
         set whe_render_attrs to ""
         set whe_render_seen_attrs to collections.defaultdict(no)
@@ -3279,7 +3446,7 @@ module web_html_escape
                 end
             end
         end
-        set whe_render_self_close to _whe_is_yes(_whe_option(whe_render_options, ["self_closing", "self_close", "selfclosing", "void"], no))
+        set whe_render_self_close to _whe_option_flag(whe_render_options, ["self_closing", "self_close", "selfclosing", "void"], no, "render_tag options")
         if _whe_is_void(whe_render_name) then
             if whe_render_self_close then
                 give back "<" + whe_render_name + whe_render_attrs + " />"
@@ -3287,25 +3454,256 @@ module web_html_escape
             give back "<" + whe_render_name + whe_render_attrs + ">"
         end
         if whe_render_self_close then
-            give back "<" + whe_render_name + whe_render_attrs + " />"
+            _whe_fail("self_closing is only valid for void elements, not '" + whe_render_name + "'")
+            give back ""
         end
-        if content is nothing then
+        if whe_render_content is nothing then
             give back "<" + whe_render_name + whe_render_attrs + "></" + whe_render_name + ">"
         end
-        set whe_render_escape to _whe_option(whe_render_options, ["escape_content", "escape", "escaped"], yes)
+        set whe_render_escape to _whe_option_flag(whe_render_options, ["escape_content", "escape", "escaped"], yes, "render_tag options")
         if _whe_has_field(whe_render_options, "raw") then
-            if _whe_is_yes(collections.field(whe_render_options, "raw")) then
-                set whe_render_escape to no
-            else
-                set whe_render_escape to yes
+            set whe_render_raw_option to collections.field(whe_render_options, "raw")
+            if whe_render_raw_option is not nothing then
+                set whe_render_raw_flag to _whe_strict_bool(whe_render_raw_option, "render_tag options.raw")
+                if whe_render_raw_flag then
+                    set whe_render_escape to no
+                else
+                    set whe_render_escape to yes
+                end
             end
         end
-        if _whe_is_yes(whe_render_escape) then
-            set whe_render_body to _whe_escape(content, no, yes)
+        if whe_render_escape then
+            set whe_render_body to _whe_escape(whe_render_content, no, yes)
         else
-            set whe_render_body to _whe_text(content, "tag content")
+            set whe_render_body to whe_render_content
         end
         give back "<" + whe_render_name + whe_render_attrs + ">" + whe_render_body + "</" + whe_render_name + ">"
+    end
+
+    to _whe_copy_text_range(source_bytes, start, stop)
+        set whe_ctr_parts to []
+        set whe_ctr_total to length(source_bytes)
+        set whe_ctr_index to start
+        while whe_ctr_index < stop and whe_ctr_index < whe_ctr_total
+            append("whe_ctr_parts", source_bytes[whe_ctr_index])
+            set whe_ctr_index to whe_ctr_index + 1
+        end
+        give back bytes.text(whe_ctr_parts)
+    end
+
+    to _whe_script_find_close_start(source_bytes, start)
+        set whe_sc_total to length(source_bytes)
+        set whe_sc_index to start
+        set whe_sc_state to 0
+        set whe_sc_name to []
+        set whe_sc_name_bad to no
+        set whe_sc_temp to []
+        set whe_sc_temp_bad to no
+        set whe_sc_mark to 0
+        while whe_sc_index < whe_sc_total
+            set whe_sc_byte to source_bytes[whe_sc_index]
+            set whe_sc_reconsume to no
+            if whe_sc_state is 0 then
+                if whe_sc_byte is 60 then
+                    set whe_sc_mark to whe_sc_index
+                    set whe_sc_state to 1
+                end
+            else if whe_sc_state is 1 then
+                if whe_sc_byte is 47 then
+                    set whe_sc_name to []
+                    set whe_sc_name_bad to no
+                    set whe_sc_state to 2
+                else if whe_sc_byte is 33 then
+                    set whe_sc_state to 4
+                else
+                    set whe_sc_state to 0
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 2 then
+                if _whe_is_ascii_letter_byte(whe_sc_byte) then
+                    set whe_sc_name to []
+                    set whe_sc_name_bad to no
+                    append("whe_sc_name", _whe_lower_ascii_byte(whe_sc_byte))
+                    set whe_sc_state to 3
+                else
+                    set whe_sc_state to 0
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 3 then
+                if _whe_is_ascii_letter_byte(whe_sc_byte) then
+                    if whe_sc_name_bad or length(whe_sc_name) >= 6 then
+                        set whe_sc_name_bad to yes
+                    else
+                        append("whe_sc_name", _whe_lower_ascii_byte(whe_sc_byte))
+                    end
+                else if _whe_is_space_byte(whe_sc_byte) or whe_sc_byte is 47 or whe_sc_byte is 62 then
+                    if not whe_sc_name_bad and bytes.text(whe_sc_name) is "script" then
+                        give back whe_sc_mark
+                    end
+                    set whe_sc_state to 0
+                    set whe_sc_reconsume to yes
+                else
+                    set whe_sc_state to 0
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 4 then
+                if whe_sc_byte is 45 then
+                    set whe_sc_state to 5
+                else
+                    set whe_sc_state to 0
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 5 then
+                if whe_sc_byte is 45 then
+                    set whe_sc_state to 8
+                else
+                    set whe_sc_state to 0
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 6 then
+                if whe_sc_byte is 45 then
+                    set whe_sc_state to 7
+                else if whe_sc_byte is 60 then
+                    set whe_sc_mark to whe_sc_index
+                    set whe_sc_state to 9
+                end
+            else if whe_sc_state is 7 then
+                if whe_sc_byte is 45 then
+                    set whe_sc_state to 8
+                else if whe_sc_byte is 60 then
+                    set whe_sc_mark to whe_sc_index
+                    set whe_sc_state to 9
+                else
+                    set whe_sc_state to 6
+                end
+            else if whe_sc_state is 8 then
+                if whe_sc_byte is 45 then
+                    set whe_sc_state to 8
+                else if whe_sc_byte is 60 then
+                    set whe_sc_mark to whe_sc_index
+                    set whe_sc_state to 9
+                else if whe_sc_byte is 62 then
+                    set whe_sc_state to 0
+                else
+                    set whe_sc_state to 6
+                end
+            else if whe_sc_state is 9 then
+                if whe_sc_byte is 47 then
+                    set whe_sc_name to []
+                    set whe_sc_name_bad to no
+                    set whe_sc_state to 10
+                else if _whe_is_ascii_letter_byte(whe_sc_byte) then
+                    set whe_sc_temp to []
+                    set whe_sc_temp_bad to no
+                    append("whe_sc_temp", _whe_lower_ascii_byte(whe_sc_byte))
+                    set whe_sc_state to 12
+                else
+                    set whe_sc_state to 6
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 10 then
+                if _whe_is_ascii_letter_byte(whe_sc_byte) then
+                    set whe_sc_name to []
+                    set whe_sc_name_bad to no
+                    append("whe_sc_name", _whe_lower_ascii_byte(whe_sc_byte))
+                    set whe_sc_state to 11
+                else
+                    set whe_sc_state to 6
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 11 then
+                if _whe_is_ascii_letter_byte(whe_sc_byte) then
+                    if whe_sc_name_bad or length(whe_sc_name) >= 6 then
+                        set whe_sc_name_bad to yes
+                    else
+                        append("whe_sc_name", _whe_lower_ascii_byte(whe_sc_byte))
+                    end
+                else if _whe_is_space_byte(whe_sc_byte) or whe_sc_byte is 47 or whe_sc_byte is 62 then
+                    if not whe_sc_name_bad and bytes.text(whe_sc_name) is "script" then
+                        give back whe_sc_mark
+                    end
+                    set whe_sc_state to 6
+                    set whe_sc_reconsume to yes
+                else
+                    set whe_sc_state to 6
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 12 then
+                if _whe_is_space_byte(whe_sc_byte) or whe_sc_byte is 47 or whe_sc_byte is 62 then
+                    if not whe_sc_temp_bad and bytes.text(whe_sc_temp) is "script" then
+                        set whe_sc_state to 13
+                    else
+                        set whe_sc_state to 6
+                    end
+                else if _whe_is_ascii_letter_byte(whe_sc_byte) then
+                    if whe_sc_temp_bad or length(whe_sc_temp) >= 6 then
+                        set whe_sc_temp_bad to yes
+                    else
+                        append("whe_sc_temp", _whe_lower_ascii_byte(whe_sc_byte))
+                    end
+                else
+                    set whe_sc_state to 6
+                    set whe_sc_reconsume to yes
+                end
+            else if whe_sc_state is 13 then
+                if whe_sc_byte is 45 then
+                    set whe_sc_state to 14
+                else if whe_sc_byte is 60 then
+                    set whe_sc_mark to whe_sc_index
+                    set whe_sc_state to 16
+                end
+            else if whe_sc_state is 14 then
+                if whe_sc_byte is 45 then
+                    set whe_sc_state to 15
+                else if whe_sc_byte is 60 then
+                    set whe_sc_mark to whe_sc_index
+                    set whe_sc_state to 16
+                else
+                    set whe_sc_state to 13
+                end
+            else if whe_sc_state is 15 then
+                if whe_sc_byte is 45 then
+                    set whe_sc_state to 15
+                else if whe_sc_byte is 60 then
+                    set whe_sc_mark to whe_sc_index
+                    set whe_sc_state to 16
+                else if whe_sc_byte is 62 then
+                    set whe_sc_state to 0
+                else
+                    set whe_sc_state to 13
+                end
+            else if whe_sc_state is 16 then
+                if whe_sc_byte is 47 then
+                    set whe_sc_temp to []
+                    set whe_sc_temp_bad to no
+                    set whe_sc_state to 17
+                else
+                    set whe_sc_state to 13
+                    set whe_sc_reconsume to yes
+                end
+            else
+                if _whe_is_space_byte(whe_sc_byte) or whe_sc_byte is 47 or whe_sc_byte is 62 then
+                    if not whe_sc_temp_bad and bytes.text(whe_sc_temp) is "script" then
+                        set whe_sc_state to 6
+                    else
+                        set whe_sc_state to 13
+                    end
+                else if _whe_is_ascii_letter_byte(whe_sc_byte) then
+                    if whe_sc_temp_bad or length(whe_sc_temp) >= 6 then
+                        set whe_sc_temp_bad to yes
+                    else
+                        append("whe_sc_temp", _whe_lower_ascii_byte(whe_sc_byte))
+                    end
+                else
+                    set whe_sc_state to 13
+                    set whe_sc_reconsume to yes
+                end
+            end
+            if not whe_sc_reconsume then
+                set whe_sc_index to whe_sc_index + 1
+            end
+        end
+        give back nothing
     end
 
     to _whe_strip_segment_text(parts, decode)
@@ -3318,11 +3716,15 @@ module web_html_escape
 
     to strip_tags(value, options)
         set whe_strip_text to _whe_text(value, "strip_tags input")
+        set whe_strip_options_ok to _whe_validate_option_keys(options, ["decode_entities", "decode", "unescape"], "strip_tags")
+        if not whe_strip_options_ok then
+            give back ""
+        end
         set whe_strip_source to bytes.from_text(whe_strip_text)
         set whe_strip_total to length(whe_strip_source)
         set whe_strip_outputs to []
         set whe_strip_segment to []
-        set whe_strip_decode to _whe_is_yes(_whe_option(options, ["decode_entities", "decode", "unescape"], yes))
+        set whe_strip_decode to _whe_option_flag(options, ["decode_entities", "decode", "unescape"], yes, "strip_tags options")
         set whe_strip_index to 0
         while whe_strip_index < whe_strip_total
             set whe_strip_byte to whe_strip_source[whe_strip_index]
@@ -3383,13 +3785,51 @@ module web_html_escape
                         set whe_strip_index to whe_strip_close + 1
                         set whe_strip_lower_name to lowercase(whe_strip_tag_name)
                         if whe_strip_is_closing is no then
-                            if whe_strip_lower_name is "script" or whe_strip_lower_name is "style" then
+                            if whe_strip_lower_name is "script" then
+                                set whe_strip_raw_start to _whe_script_find_close_start(whe_strip_source, whe_strip_index)
+                                if whe_strip_raw_start is nothing then
+                                    set whe_strip_index to whe_strip_total
+                                else
+                                    set whe_strip_raw_end to _whe_find_tag_end(whe_strip_source, whe_strip_raw_start)
+                                    if whe_strip_raw_end is nothing then
+                                        set whe_strip_index to whe_strip_total
+                                    else
+                                        set whe_strip_index to whe_strip_raw_end + 1
+                                    end
+                                end
+                            else if whe_strip_lower_name is "style" or whe_strip_lower_name is "noscript" then
                                 set whe_strip_raw_end to _whe_find_raw_close(whe_strip_source, whe_strip_index, whe_strip_tag_name)
                                 if whe_strip_raw_end is nothing then
                                     set whe_strip_index to whe_strip_total
                                 else
                                     set whe_strip_index to whe_strip_raw_end
                                 end
+                            else if whe_strip_lower_name is "xmp" or whe_strip_lower_name is "iframe" or whe_strip_lower_name is "noembed" or whe_strip_lower_name is "noframes" then
+                                set whe_strip_raw_start to _whe_find_raw_close_start(whe_strip_source, whe_strip_index, whe_strip_tag_name)
+                                if whe_strip_raw_start is nothing then
+                                    set whe_strip_raw_literal to _whe_copy_text_range(whe_strip_source, whe_strip_index, whe_strip_total)
+                                    if length(whe_strip_raw_literal) > 0 then
+                                        set whe_strip_outputs to push(whe_strip_outputs, whe_strip_raw_literal)
+                                    end
+                                    set whe_strip_index to whe_strip_total
+                                else
+                                    set whe_strip_raw_literal to _whe_copy_text_range(whe_strip_source, whe_strip_index, whe_strip_raw_start)
+                                    if length(whe_strip_raw_literal) > 0 then
+                                        set whe_strip_outputs to push(whe_strip_outputs, whe_strip_raw_literal)
+                                    end
+                                    set whe_strip_raw_end to _whe_find_tag_end(whe_strip_source, whe_strip_raw_start)
+                                    if whe_strip_raw_end is nothing then
+                                        set whe_strip_index to whe_strip_total
+                                    else
+                                        set whe_strip_index to whe_strip_raw_end + 1
+                                    end
+                                end
+                            else if whe_strip_lower_name is "plaintext" then
+                                set whe_strip_raw_literal to _whe_copy_text_range(whe_strip_source, whe_strip_index, whe_strip_total)
+                                if length(whe_strip_raw_literal) > 0 then
+                                    set whe_strip_outputs to push(whe_strip_outputs, whe_strip_raw_literal)
+                                end
+                                set whe_strip_index to whe_strip_total
                             else if whe_strip_lower_name is "textarea" or whe_strip_lower_name is "title" then
                                 set whe_strip_raw_start to _whe_find_raw_close_start(whe_strip_source, whe_strip_index, whe_strip_tag_name)
                                 if whe_strip_raw_start is nothing then

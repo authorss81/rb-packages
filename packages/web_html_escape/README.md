@@ -43,9 +43,8 @@ Decodes HTML5 character references in a single pass:
   `&#X41;`) are recognized, with or without a trailing semicolon.
 - Null, surrogate, and out-of-range code points become U+FFFD.
 - Numeric references in the C1 range use the HTML5 Windows-1252 replacements.
-- Invalid controls and noncharacters are dropped, matching Python
-  `html.unescape` behavior. This is stricter than the HTML5 numeric-reference
-  algorithm, which emits them after reporting a parse error.
+- Control characters and noncharacters are preserved as-is per WHATWG HTML5
+  (parse errors are not character deletion).
 - Unknown references are left unchanged.
 
 Decoding is one pass only: `&amp;lt;` becomes `&lt;`, never `<`.
@@ -82,25 +81,37 @@ which are written as hyphens. A `yes` value emits a bare boolean attribute; a
 `class` are joined with spaces. Attribute values are always passed through
 `escape_attr`.
 
-`content` is escaped by default. A void element ignores content and is written
-without a closing tag. A non-void element with no content is written as an empty
-pair of tags. Pass `{self_closing: yes}` to force `<name ... />`. The `options`
-record also accepts `content`/`body`/`text`, `escape_content`/`escape`, `raw`,
-and a third argument that is an options record when it contains one of those
-keys.
+`content` is escaped by default and must be scalar text, a number, a boolean, or
+`nothing`; content records are rejected so they cannot be mistaken for options.
+A void element ignores content and is written without a closing tag. A
+non-void element with no content is written as an empty pair of tags. Pass
+`{self_closing: yes}` only for void elements; requesting it for a non-void
+element raises a catchable error rather than emitting invalid HTML. The
+explicit fourth-argument `options` record accepts `content`/`body`/`text`,
+`escape_content`/`escape`/`escaped`, and `raw`. Raw content is opt-in only
+through that explicit options argument, never through the third argument.
 
-Attribute names are trusted input: `render_tag` does not treat them as a
-sanitizer and does not restrict event-handler names. Names that are not valid
-attribute names, or that exceed 256 characters, are dropped. At most 1,024
-attributes may be supplied; extra entries raise a catchable error. When
-duplicate names appear in a list, the first one wins, matching browser parsing.
+Option values are validated strictly: only `yes`/`no` booleans (or the
+equivalent `"yes"`/`"no"` text) are accepted, `nothing` keeps the safe default,
+and malformed values or unknown option keys raise a catchable error.
+`escape_html` accepts the same strict `{quote: ...}` values.
+
+Attribute names that match event handlers (`on*`), `srcdoc`, or invalid
+attribute syntax are dropped, as are URL attributes (`href`, `src`, `action`,
+`formaction`, `poster`, `cite`, `data`, `background`, `xlink:href`, and related
+attributes) whose value uses a dangerous scheme such as `javascript:`,
+`vbscript:`, or `data:`. Names that exceed 256 characters are dropped. At most
+1,024 attributes may be supplied and attribute-value lists are capped at 1,024
+items and 200,000 joined characters during iteration; overflow raises a
+catchable error. When duplicate names appear in a list, the first one wins,
+matching browser parsing.
 
 ```redblue
 web_html_escape.render_tag("a", {href: "/x?a=1&b=2", class: ["a", "b"]}, "1 < 2")
 // "<a href=\"/x?a=1&amp;b=2\" class=\"a b\">1 &lt; 2</a>"
 web_html_escape.render_tag("img", {src: "a\"b"})
 // "<img src=\"a&quot;b\">"
-web_html_escape.render_tag("div", {id: "x"}, {content: "<b>raw</b>", raw: yes})
+web_html_escape.render_tag("div", {id: "x"}, "<b>raw</b>", {raw: yes})
 // "<div id=\"x\"><b>raw</b></div>"
 ```
 
@@ -113,11 +124,16 @@ and unclosed comments still run to the end of the input. Tags are tokenized with
 HTML attribute rules: a quote starts an attribute value only after `=`
 (optionally followed by whitespace), so quotes inside unquoted values do not
 hide the rest of the document, while quoted `>` bytes in attribute values do
-not end the tag. Raw text inside `script` and `style` elements is removed
-together with the closing tag. The RCDATA elements `textarea` and `title` keep
-their contents as literal text, so tags inside them are not stripped. A `<`
-that does not begin a plausible tag is kept as literal text, so expressions
-such as `a < b` survive. Character references are decoded within each remaining
+not end the tag. Script contents are removed using the WHATWG script-data
+escaped and double-escaped tokenizer states, so nested `<!--<script>` comment
+sequences cannot leak script text. Raw text inside `style` and scripting-enabled
+`noscript` elements is removed together with the closing tag. The RCDATA
+elements `textarea` and `title` keep their contents as literal text with
+character references decoded, while the RAWTEXT elements `xmp`, `iframe`,
+`noembed`, and `noframes` keep their contents as literal text without entity
+decoding; `plaintext` consumes the rest of the input literally. A `<` that does
+not begin a plausible tag is kept as literal text, so expressions such as
+`a < b` survive. Character references are decoded within each remaining normal
 text segment by default, so removing markup cannot join text into a reference
 that never existed in the source; pass `{decode_entities: no}` to keep them
 encoded.
@@ -137,9 +153,11 @@ web_html_escape.strip_tags("<script>alert(1)</script>safe")
 
 ## Errors
 
-Invalid tag names, invalid attribute containers, and unescapable values raise a
-catchable Redblue runtime error. Untrusted attribute names that contain spaces,
-quotes, or other unsafe punctuation are dropped rather than emitted.
+Invalid tag names, invalid attribute containers, malformed option values,
+oversized attribute-value lists, and unescapable values raise a catchable
+Redblue runtime error. Validation failures include an unconditional host guard
+so they still abort if assertions are disabled. Unsafe attribute names and
+dangerous URL schemes are dropped rather than emitted.
 
 Text inputs longer than 200,000 characters are rejected by `escape_html`,
 `escape_attr`, `render_tag`, and `strip_tags` with a catchable error.
