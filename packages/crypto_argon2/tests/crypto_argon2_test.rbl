@@ -62,9 +62,12 @@ test "parameter validation rejects undersized memory, zero iterations, bad lanes
     set max_output to A.argon2_params_validate(32, 1, 1, "saltsalt", 4096)
     expect max_output.ok to be yes
     expect max_output.hash_length to be 4096
-    set max_memory to A.argon2_params_validate(65536, 1, 1, "saltsalt", 32)
+    set max_memory to A.argon2_params_validate(64, 1, 1, "saltsalt", 32)
     expect max_memory.ok to be yes
-    expect max_memory.memory_blocks to be 65536
+    expect max_memory.memory_blocks to be 64
+    set over_memory to A.argon2_params_validate(65, 1, 1, "saltsalt", 32)
+    expect over_memory.ok to be no
+    expect over_memory.error_code to be "memory_limit"
     set max_memory_overflow to A.argon2_params_validate(4294967295, 1, 1, "saltsalt", 32)
     expect max_memory_overflow.ok to be no
     expect max_memory_overflow.error_code to be "memory_limit"

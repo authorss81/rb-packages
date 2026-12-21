@@ -2,27 +2,30 @@ test "parameter validation covers defaults, budget-limited parallelism, and bad 
     import crypto_argon2 to A
     set defaults to A.argon2_params_validate(nothing, nothing, nothing, "saltsalt", nothing)
     expect defaults.ok to be yes
-    expect defaults.m_cost to be 19456
+    expect defaults.m_cost to be 32
     expect defaults.t_cost to be 2
     expect defaults.parallelism to be 1
     expect defaults.hash_length to be 32
-    // Modern 19 MiB Argon2id baseline and 64 MiB ceiling validate.
-    set modern to A.argon2_params_validate(19456, 2, 1, "saltsalt", 32)
+    // Calibrated pure-VM baseline and ceiling validate; legacy high costs fail.
+    set modern to A.argon2_params_validate(32, 2, 1, "saltsalt", 32)
     expect modern.ok to be yes
-    set modern_ceiling to A.argon2_params_validate(65536, 1, 1, "saltsalt", 32)
+    set modern_ceiling to A.argon2_params_validate(64, 1, 1, "saltsalt", 32)
     expect modern_ceiling.ok to be yes
-    expect modern_ceiling.memory_blocks to be 65536
-    // The implementation caps lanes at 64 regardless of memory.
-    set max_parallel to A.argon2_params_validate(512, 1, 64, "saltsalt", 32)
+    expect modern_ceiling.memory_blocks to be 64
+    set over_memory to A.argon2_params_validate(65536, 1, 1, "saltsalt", 32)
+    expect over_memory.ok to be no
+    expect over_memory.error_code to be "memory_limit"
+    // The implementation caps lanes at 8 regardless of memory.
+    set max_parallel to A.argon2_params_validate(32, 1, 4, "saltsalt", 32)
     expect max_parallel.ok to be yes
-    expect max_parallel.parallelism to be 64
+    expect max_parallel.parallelism to be 4
     expect max_parallel.lane_length to be 8
     expect max_parallel.segment_length to be 2
     // Parallelism above the ceiling is rejected before allocation.
-    set over_budget_parallel to A.argon2_params_validate(32768, 1, 4096, "saltsalt", 32)
+    set over_budget_parallel to A.argon2_params_validate(64, 1, 9, "saltsalt", 32)
     expect over_budget_parallel.ok to be no
     expect over_budget_parallel.error_code to be "work_limit"
-    set too_many to A.argon2_params_validate(8192, 1, 65, "saltsalt", 32)
+    set too_many to A.argon2_params_validate(64, 1, 65, "saltsalt", 32)
     expect too_many.ok to be no
     expect too_many.error_code to be "work_limit"
     set bad_secret to A.argon2_params_validate(32, 1, 1, "saltsalt", 32, [1, 2, 999])

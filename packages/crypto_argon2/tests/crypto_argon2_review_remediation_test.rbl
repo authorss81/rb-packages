@@ -25,18 +25,18 @@ test "integral float cost parameters are normalized across all public APIs"
     expect decoded.parallelism is math.floor(decoded.parallelism) to be yes
     expect A.argon2_verify("password", float_hash, nothing, nothing, nothing, nothing, 8.0, 1.0) to be yes
 
-    // 64.0 path: parallelism 64 with 512 KiB memory is valid.
-    set p64_params to A.argon2_params_validate(512.0, 1.0, 64.0, "saltsalt", 16)
+    // 4.0 path: parallelism 4 with 64 KiB memory is valid at the budget cap.
+    set p64_params to A.argon2_params_validate(64.0, 1.0, 4.0, "saltsalt", 16)
     expect p64_params.ok to be yes
-    expect p64_params.m_cost to be 512
-    expect p64_params.parallelism to be 64
+    expect p64_params.m_cost to be 64
+    expect p64_params.parallelism to be 4
     expect p64_params.parallelism is math.floor(p64_params.parallelism) to be yes
-    set p64_encoded to A.argon2_encode("argon2id", 512.0, 1.0, 64.0, "saltsalt", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
-    expect starts_with(p64_encoded, "$argon2id$v=19$m=512,t=1,p=64$") to be yes
+    set p64_encoded to A.argon2_encode("argon2id", 64.0, 1.0, 4.0, "saltsalt", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    expect starts_with(p64_encoded, "$argon2id$v=19$m=64,t=1,p=4$") to be yes
     expect contains(p64_encoded, ".0") to be no
     set p64_decoded to A.argon2_decode(p64_encoded)
-    expect p64_decoded.m_cost to be 512
-    expect p64_decoded.parallelism to be 64
+    expect p64_decoded.m_cost to be 64
+    expect p64_decoded.parallelism to be 4
     // Integral float byte-list entries remain accepted alongside float costs.
     set float_salt to [115.0, 97.0, 108.0, 116.0, 115.0, 97.0, 108.0, 116.0]
     set float_salt_hash to A.argon2id_hash("password", float_salt, 8.0, 1.0, 1.0, 16.0)
@@ -98,27 +98,28 @@ test "verification policy defaults to modern floors and allows explicit legacy o
     import crypto_argon2 to A
     set policy to A.argon2_verify_policy()
     expect policy.ok to be yes
-    expect policy.min_memory_kib to be 19456
+    expect policy.min_memory_kib to be 32
     expect policy.min_time_cost to be 2
     expect policy.min_tag_length to be 16
-    expect policy.max_memory_kib to be 65536
-    expect policy.max_parallelism to be 64
+    expect policy.max_memory_kib to be 64
+    expect policy.max_parallelism to be 8
     expect policy.default_type to be "argon2id"
-    expect policy.max_work_units to be 131072
-    expect policy.max_total_work_units to be 262144
-    expect policy.default_memory_kib to be 19456
+    expect policy.max_work_units to be 96
+    expect policy.max_total_work_units to be 20600
+    expect policy.default_memory_kib to be 32
     expect policy.default_time_cost to be 2
-    // Modern configurations validate, encode, and decode up to the raised cap.
-    expect A.argon2_params_validate(19456, 2, 1, "saltsalt", 32).ok to be yes
-    set modern_encoded to A.argon2_encode("argon2id", 19456, 2, 1, "saltsalt", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+    // Calibrated default configurations validate, encode, and decode up to the
+    // pure-VM ceiling.
+    expect A.argon2_params_validate(32, 2, 1, "saltsalt", 32).ok to be yes
+    set modern_encoded to A.argon2_encode("argon2id", 32, 2, 1, "saltsalt", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
     set modern_decoded to A.argon2_decode(modern_encoded)
-    expect modern_decoded.m_cost to be 19456
+    expect modern_decoded.m_cost to be 32
     expect modern_decoded.t_cost to be 2
-    expect A.argon2_params_validate(65536, 2, 1, "saltsalt", 16).ok to be yes
+    expect A.argon2_params_validate(64, 1, 1, "saltsalt", 16).ok to be yes
     set over_memory to A.argon2_params_validate(65537, 1, 1, "saltsalt", 16)
     expect over_memory.ok to be no
     expect over_memory.error_code to be "memory_limit"
-    set over_work to A.argon2_params_validate(32768, 5, 1, "saltsalt", 16)
+    set over_work to A.argon2_params_validate(32, 4, 1, "saltsalt", 16)
     expect over_work.ok to be no
     expect over_work.error_code to be "work_limit"
 

@@ -1,9 +1,9 @@
 test "time cost is hard capped before hashing or decoding"
     import crypto_argon2 to A
-    set max_time to A.argon2_params_validate(8, 64, 1, "saltsalt", 32)
+    set max_time to A.argon2_params_validate(8, 12, 1, "saltsalt", 32)
     expect max_time.ok to be yes
-    expect max_time.t_cost to be 64
-    set too_much_time to A.argon2_params_validate(8, 65, 1, "saltsalt", 32)
+    expect max_time.t_cost to be 12
+    set too_much_time to A.argon2_params_validate(8, 13, 1, "saltsalt", 32)
     expect too_much_time.ok to be no
     expect too_much_time.error_code to be "time_limit"
     set huge_time to A.argon2_params_validate(8, 4294967295, 1, "saltsalt", 32)
@@ -11,16 +11,16 @@ test "time cost is hard capped before hashing or decoding"
     expect huge_time.error_code to be "time_limit"
     set raised to 0
     try
-        set ignored to A.argon2id_hash_raw("password", "saltsalt", 8, 65, 1, 16)
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 8, 13, 1, 16)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: time_limit:") to be yes
         set raised to raised + 1
     end
     expect raised to be 1
-    set max_encoded to "$argon2id$v=19$m=8,t=64,p=1$c2FsdHNhbHQ$YWJjZA"
+    set max_encoded to "$argon2id$v=19$m=8,t=12,p=1$c2FsdHNhbHQ$YWJjZA"
     set decoded to A.argon2_decode(max_encoded)
-    expect decoded.t_cost to be 64
-    set too_slow to "$argon2id$v=19$m=8,t=65,p=1$c2FsdHNhbHQ$YWJjZA"
+    expect decoded.t_cost to be 12
+    set too_slow to "$argon2id$v=19$m=8,t=13,p=1$c2FsdHNhbHQ$YWJjZA"
     expect A.argon2_verify("password", too_slow) to be no
     set huge_encoded to "$argon2id$v=19$m=8,t=4294967295,p=1$c2FsdHNhbHQ$YWJjZA"
     expect A.argon2_verify("password", huge_encoded) to be no

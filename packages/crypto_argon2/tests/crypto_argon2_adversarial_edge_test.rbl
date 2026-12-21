@@ -112,14 +112,14 @@ test "verification enforces minimum tag floor and combined work accounting"
     expect A.argon2_verify("password", ok_encoded, nothing, nothing, nothing, nothing, 8, 1) to be yes
 
     // Maximum memory and a budget-supported parallelism encode/decode at the
-    // modern 64 MiB ceiling.
+    // calibrated pure-VM ceiling.
     set max_tag to [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-    set max_encoded to A.argon2_encode("argon2id", 65536, 1, 64, "saltsalt", max_tag)
+    set max_encoded to A.argon2_encode("argon2id", 64, 1, 4, "saltsalt", max_tag)
     set max_decoded to A.argon2_decode(max_encoded)
-    expect max_decoded.m_cost to be 65536
-    expect max_decoded.parallelism to be 64
+    expect max_decoded.m_cost to be 64
+    expect max_decoded.parallelism to be 4
     expect length(max_decoded.tag) to be 16
-    expect A.argon2_verify("password", max_encoded, nothing, nothing, 65535, 1, 8, 1) to be no
+    expect A.argon2_verify("password", max_encoded, nothing, nothing, 63, 1, 8, 1) to be no
 
     // Extreme parallelism is rejected before any setup work, both as raw
     // parameters and in attacker-supplied PHC input.
@@ -183,11 +183,18 @@ test "verification enforces minimum tag floor and combined work accounting"
         set raised to raised + 1
     end
     expect raised to be 1
-    expect A.argon2_params_validate(65536, 2, 1, "saltsalt", 16).ok to be yes
+    // High memory-time product is rejected at the calibrated ceiling.
+    set ceiling_result to A.argon2_params_validate(65536, 2, 1, "saltsalt", 16)
+    expect ceiling_result.ok to be no
+    expect ceiling_result.error_code to be "memory_limit"
+    set memory_work_over to A.argon2_params_validate(64, 2, 1, "saltsalt", 16)
+    expect memory_work_over.ok to be no
+    expect memory_work_over.error_code to be "work_limit"
+    set work_boundary to A.argon2_params_validate(32, 3, 1, "saltsalt", 16)
+    expect work_boundary.ok to be yes
 
-    // A parallel configuration within the accepted budget validates and
-    // produces a well-formed encoded hash (the expensive hashing itself lives
-    // in its own test file to stay inside the VM step budget).
+    // A parallel configuration within the accepted budget validates.
+    // Real hashing/verify at admitted worst cases is covered by dedicated tests.
     set parallel_params to A.argon2_params_validate(16, 1, 2, "saltsalt", 16)
     expect parallel_params.ok to be yes
     expect parallel_params.parallelism to be 2
@@ -240,30 +247,40 @@ end
 
 test "work-budget accounting is consistent across validate, encode, decode, hash, and verify"
     import crypto_argon2 to A
-    // The maximum admitted parallelism is 64. With m=65536,t=1,p=64 the
-    // combined transcript/lane/block accounting fits the total budget.
-    set max_lanes to A.argon2_params_validate(65536, 1, 64, "saltsalt", 16)
+    // The maximum admitted budget configuration is m=64,t=1,p=4 (64 fills,
+    // 64 block allocations, 4 lane setups) just under the total budget.
+    set max_lanes to A.argon2_params_validate(64, 1, 4, "saltsalt", 16)
     expect max_lanes.ok to be yes
-    expect max_lanes.parallelism to be 64
+    expect max_lanes.parallelism to be 4
     set tag to []
     set index to 0
     while index < 16
         set tag to push(tag, index + 1)
         set index to index + 1
     end
-    set encoded to A.argon2_encode("argon2id", 65536, 1, 64, "saltsalt", tag)
-    expect starts_with(encoded, "$argon2id$v=19$m=65536,t=1,p=64$") to be yes
+    set encoded to A.argon2_encode("argon2id", 64, 1, 4, "saltsalt", tag)
+    expect starts_with(encoded, "$argon2id$v=19$m=64,t=1,p=4$") to be yes
     set decoded to A.argon2_decode(encoded)
-    expect decoded.m_cost to be 65536
+    expect decoded.m_cost to be 64
     expect decoded.t_cost to be 1
-    expect decoded.parallelism to be 64
+    expect decoded.parallelism to be 4
     // One lane over the hard ceiling is rejected uniformly before allocation.
-    set over_lanes to A.argon2_params_validate(65536, 1, 65, "saltsalt", 16)
+    set over_lanes to A.argon2_params_validate(64, 1, 9, "saltsalt", 16)
     expect over_lanes.ok to be no
     expect over_lanes.error_code to be "work_limit"
     set raised to 0
     try
-        set ignored to A.argon2id_hash_raw("password", "saltsalt", 65536, 1, 65, 16)
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 64, 1, 9, 16)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
+        set raised to raised + 1
+    end
+    expect raised to be 1
+    // Adding a 4096-byte output tag to the same near-boundary configuration
+    // charges ceil(hash_length/32)=128 units and exceeds the total budget.
+    set raised to 0
+    try
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 64, 1, 4, 4096)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
         set raised to raised + 1

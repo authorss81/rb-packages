@@ -29,16 +29,16 @@ before validation, PHC formatting, and arithmetic.
 
 Hashes `password` with the selected Argon2 type. `type` may be `"argon2d"`,
 `"argon2i"`, `"argon2id"`, `"d"`, `"i"`, `"id"`, or `0`, `1`, `2`. Omitted or
-`nothing` cost, parallelism, and hash-length arguments use modern defaults:
-19456 KiB memory, 2 iterations, parallelism 1, and a 32-byte hash. The default
+`nothing` cost, parallelism, and hash-length arguments use pure-VM calibrated
+defaults: 32 KiB memory, 2 iterations, parallelism 1, and a 32-byte hash. The default
 mode returns the PHC-encoded string. Pass `"raw"` (or boolean `yes`) to receive
 the raw tag as a byte list, boolean `no` for the encoded string, or `"record"`
 for a record containing `tag`, `hash`, `encoded`, `type`, `m_cost`, `t_cost`,
 `parallelism`, `hash_length`, and `salt`.
 
 ```redblue
-set encoded to A.argon2_hash("password", "saltsalt", "argon2id", 19456, 2, 1, 32)
-set tag to A.argon2_hash("password", "saltsalt", "argon2id", 19456, 2, 1, 32, nothing, nothing, "raw")
+set encoded to A.argon2_hash("password", "saltsalt", "argon2id", 32, 2, 1, 32)
+set tag to A.argon2_hash("password", "saltsalt", "argon2id", 32, 2, 1, 32, nothing, nothing, "raw")
 ```
 
 ### `argon2id_hash`, `argon2i_hash`, `argon2d_hash`
@@ -47,7 +47,7 @@ Convenience wrappers with the same cost, output-length, secret, associated-data,
 and mode arguments but a fixed Argon2 type.
 
 ```redblue
-set encoded to A.argon2id_hash("password", "saltsalt", 19456, 2, 1, 32)
+set encoded to A.argon2id_hash("password", "saltsalt", 32, 2, 1, 32)
 ```
 
 ### `argon2_hash_raw`, `argon2id_hash_raw`, `argon2i_hash_raw`, `argon2d_hash_raw`
@@ -57,19 +57,21 @@ Return the raw tag as a list of bytes from `0` to `255`.
 ### `argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length, expected_type)`
 
 Recomputes the tag from a PHC-encoded hash and compares it with the encoded tag
-in constant time. Returns `yes` when the password matches and `no` for a wrong
+using a fixed-budget comparison loop with a length-mismatch flag and a small
+XOR accumulator (Redblue VM timing is not a hardware constant-time guarantee).
+It returns `yes` when the password matches and `no` for a wrong
 password or any malformed, weak, or invalid encoded hash. It never raises on
 malformed input. An optional `expected_type` pins the accepted PHC variant
 (`"argon2id"`, `"argon2i"`, `"argon2d"`, or their numeric equivalents) so a
 stored hash cannot be downgraded to a different variant; invalid pin values
 return `no`.
 
-By default, verification enforces modern OWASP/RFC minimums of 19456 KiB
+By default, verification enforces calibrated pure-VM minimums of 32 KiB
 memory, 2 iterations, and a 16-byte tag, and rejects stored hashes downgraded
 below those floors. Callers with legacy or interoperability requirements can
 opt in to lower floors by passing explicit `min_m_cost`, `min_t_cost`, and
 `min_tag_length` values. Optional `max_m_cost` and `max_t_cost` ceilings default
-to the package limits of 65536 KiB and 64 iterations. Floors and ceilings are
+to the package limits of 64 KiB and 12 iterations. Floors and ceilings are
 applied exactly; non-integral or out-of-range values are rejected with `no`
 rather than silently clamped, and integral floats are normalized.
 
@@ -83,10 +85,10 @@ expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 
 ### `argon2_verify_policy()`
 
 Returns a record describing the verification and default hashing policy:
-`ok`, `min_memory_kib` (19456), `min_time_cost` (2), `min_tag_length` (16),
-`max_memory_kib` (65536), `max_time_cost` (64), `default_memory_kib` (19456),
+`ok`, `min_memory_kib` (32), `min_time_cost` (2), `min_tag_length` (16),
+`max_memory_kib` (64), `max_time_cost` (12), `default_memory_kib` (32),
 `default_time_cost` (2), `default_parallelism` (1), `default_hash_length` (32),
-`max_work_units` (131072), and `max_total_work_units` (262144).
+`max_work_units` (96), and `max_total_work_units` (20600).
 
 ### `argon2_params_validate(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)`
 
@@ -100,11 +102,11 @@ with structured `error_code` and `error` detail fields such as
 `memory_limit`, `time_limit`, `work_limit`, `bad_type`, or `bad_parameter`.
 
 ```redblue
-set params to A.argon2_params_validate(19456, 2, 4, "saltsalt", 32)
+set params to A.argon2_params_validate(32, 2, 4, "saltsalt", 32)
 expect params.ok to be yes
-expect params.memory_blocks to be 19456
+expect params.memory_blocks to be 32
 
-set bad to A.argon2_params_validate(19456, 0, 1, "saltsalt", 32)
+set bad to A.argon2_params_validate(32, 0, 1, "saltsalt", 32)
 expect bad.error_code to be "time_too_small"
 ```
 
@@ -119,24 +121,28 @@ whose runtime messages contain `crypto_argon2: <error_code>: <detail>`.
 ## Behaviour and edge cases
 
 - Memory cost must be at least 8 KiB, provide at least 8 KiB per lane, and
-  partition into at least two blocks per segment. The default is 19456 KiB and
-  the supported ceiling is 65536 KiB (64 MiB), covering modern RFC 9106 and
-  OWASP Argon2id configurations instead of a legacy 4 MiB cap.
-- Time cost must be between 1 and 64 (default 2); parallelism must be between
-  1 and 16777215 (default 1); hash output must be between 16 and 4096 bytes
-  (default 32). Salts must be between 8 and 1024 bytes, password, secret, and
+  partition into at least two blocks per segment. The pure-VM default is
+  32 KiB and the supported ceiling is 64 KiB; this is intentionally
+  calibrated to the Redblue interpreter cost of allocating and copying
+  256-limb blocks rather than native Argon2 throughput.
+- Time cost must be between 1 and 12 (default 2); parallelism must be between
+  1 and 16777215 nominally, with a hard package ceiling of 8 lanes (default 1);
+  hash output must be between 16 and 4096 bytes (default 32). Salts must be between 8 and 1024 bytes, password, secret, and
   associated data are each limited to 65536 UTF-8 bytes, and encoded PHC
   inputs are limited to 16384 characters. Historical PHC strings with 4-15
   byte tags can still be decoded for inspection, but hashing and encoding
   reject them and verification refuses them, including when a caller passes a
   `min_tag_length` below 16 (which is rejected with `no`).
-- Hashing, decoding, and validation enforce a combined memory-time work budget
-  of `m_cost * t_cost <= 131072` in addition to the individual ceilings, so
-  values such as `m=65536,t=5` are rejected with `work_limit` before any
-  allocation. A second total work budget limits per-lane H'1024 setup and H0
-  input work: `m_cost * t_cost + 64 * parallelism + floor(H0_input_bytes / 128)
-  <= 262144`, where `H0_input_bytes` is the password, salt, secret, and
-  associated-data byte lengths plus fixed framing. Every API charges the
+- Hashing, decoding, and validation enforce a combined memory-time fill budget
+  of `m_cost * t_cost <= 96` in addition to the individual ceilings (the
+  RFC 9106 32 KiB x 3-pass vector sits at this bound). A second total work
+  budget limits actual VM allocation/copy, per-lane H'1024 setup, H0 input
+  work, and H' output derivation:
+  `m*t + 256*m + 1024*parallelism + (ceil(H0_input_bytes/128)+1) +
+  ceil(hash_length/32) <= 20600`, where `H0_input_bytes` is the password, salt,
+  secret, and associated-data byte lengths plus fixed framing. Every API path
+  (validate, encode, decode, hash, verify) charges `ceil(hash_length/32)` so a
+  4096-byte tag cannot amplify BLAKE2b work outside the budget. Every API charges the
   actual supplied input bytes it has (validation/encoding without a password
   charge zero password bytes, while hashing and verification charge the real
   password provided), so cross-API work accounting stays consistent and an
@@ -150,16 +156,17 @@ whose runtime messages contain `crypto_argon2: <error_code>: <detail>`.
 - Caller-supplied verification ceilings are applied exactly; values above the
   package ceilings are rejected (returning `no` from `argon2_verify`) rather
   than silently clamped. Verification enforces caller-configurable minimum
-  floors whose defaults are modern OWASP/RFC guidance: 19456 KiB memory, 2
-  iterations, and a 16-byte tag, so stored PHC hashes cannot be silently
-  downgraded to cheap parameters. Explicit floors allow legacy callers to opt
+  floors whose defaults are calibrated to the same pure-VM budget: 32 KiB
+  memory, 2 iterations, and a 16-byte tag, so stored PHC hashes cannot be
+  silently downgraded to cheap parameters. Explicit floors allow legacy callers to opt
   in while still refusing non-integral or out-of-range values.
 - Rejected hash/decode/validation/encode paths raise catchable runtime errors
   carrying a stable `error_code` and detail in the message prefix
   `crypto_argon2: <error_code>: <detail>`, with a fail-closed fallback so
   assertions cannot be disabled to bypass validation. Parameter validation
-  returns the same structured codes and details in its result record.
-- The pure-Redblue implementation supports up to 65536 KiB of memory with
+  returns the same structured codes and details in its result record without
+  parsing exception text.
+- The pure-Redblue implementation supports up to 64 KiB of memory with
   explicit `memory_limit` errors for larger requests. Values beyond 2^32-1 and
   side lengths that would overflow block indices are rejected with typed errors
   before hashing.

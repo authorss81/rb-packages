@@ -1,38 +1,38 @@
 test "combined memory-time work budget rejects the worst case before allocation"
     import crypto_argon2 to A
-    set worst to A.argon2_params_validate(65536, 64, 1, "saltsalt", 32)
+    set worst to A.argon2_params_validate(64, 2, 1, "saltsalt", 32)
     expect worst.ok to be no
     expect worst.error_code to be "work_limit"
-    set over to A.argon2_params_validate(32768, 5, 1, "saltsalt", 16)
+    set over to A.argon2_params_validate(32, 4, 1, "saltsalt", 16)
     expect over.ok to be no
     expect over.error_code to be "work_limit"
-    set over_wide to A.argon2_params_validate(65536, 3, 1, "saltsalt", 16)
+    set over_wide to A.argon2_params_validate(64, 4, 1, "saltsalt", 16)
     expect over_wide.ok to be no
     expect over_wide.error_code to be "work_limit"
-    // m*t = 131072 sits exactly on the combined work ceiling.
-    set max_work to A.argon2_params_validate(65536, 2, 1, "saltsalt", 16)
+    // m*t = 96 sits exactly on the combined work ceiling (RFC vector cost).
+    set max_work to A.argon2_params_validate(32, 3, 1, "saltsalt", 16)
     expect max_work.ok to be yes
-    expect max_work.m_cost to be 65536
-    expect max_work.t_cost to be 2
-    set max_memory_boundary to A.argon2_params_validate(65536, 1, 1, "saltsalt", 16)
+    expect max_work.m_cost to be 32
+    expect max_work.t_cost to be 3
+    set max_memory_boundary to A.argon2_params_validate(64, 1, 1, "saltsalt", 16)
     expect max_memory_boundary.ok to be yes
-    set max_time_boundary to A.argon2_params_validate(8, 64, 1, "saltsalt", 16)
+    set max_time_boundary to A.argon2_params_validate(8, 12, 1, "saltsalt", 16)
     expect max_time_boundary.ok to be yes
     set raised to 0
     try
-        set ignored to A.argon2id_hash_raw("password", "saltsalt", 32768, 5, 1, 16)
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 32, 4, 1, 16)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
         set raised to raised + 1
     end
     try
-        set ignored to A.argon2id_hash_raw("password", "saltsalt", 65536, 3, 1, 16)
+        set ignored to A.argon2id_hash_raw("password", "saltsalt", 64, 2, 1, 16)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
         set raised to raised + 1
     end
     expect raised to be 2
-    set encoded_over to "$argon2id$v=19$m=32768,t=5,p=1$c2FsdHNhbHQ$YWJjZA"
+    set encoded_over to "$argon2id$v=19$m=32,t=4,p=1$c2FsdHNhbHQ$YWJjZA"
     expect A.argon2_verify("password", encoded_over) to be no
     set raised to 0
     try
@@ -104,7 +104,7 @@ test "invalid configuration raises a catchable runtime failure while verify retu
         set raised to raised + 1
     end
     try
-        set ignored to A.argon2_decode("$argon2id$v=19$m=4096,t=64,p=1$c2FsdHNhbHQ$YWJjZA")
+        set ignored to A.argon2_decode("$argon2id$v=19$m=32,t=4,p=1$c2FsdHNhbHQ$YWJjZA")
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: work_limit:") to be yes
         set raised to raised + 1
@@ -116,6 +116,6 @@ test "invalid configuration raises a catchable runtime failure while verify retu
         set raised to raised + 1
     end
     expect raised to be 3
-    expect A.argon2_verify("password", "$argon2id$v=19$m=4096,t=64,p=1$c2FsdHNhbHQ$YWJjZA") to be no
+    expect A.argon2_verify("password", "$argon2id$v=19$m=32,t=4,p=1$c2FsdHNhbHQ$YWJjZA") to be no
     expect A.argon2_verify("wrong", A.argon2id_hash("password", "saltsalt", 8, 1, 1, 16), nothing, nothing, nothing, nothing, 8, 1) to be no
 end
