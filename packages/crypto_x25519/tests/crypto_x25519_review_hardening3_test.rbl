@@ -11,16 +11,18 @@ test "hardening3: scale and scalar helpers reject unbounded or non-exact factors
     for each factor in bad_factors
         try
             X._x_scale_limbs(one, factor)
-        catch problem
-            if problem is "error" then
+        catch error of Runtime problem
+            if text.contains(to_text(problem.message), "crypto_x25519:") then
                 set rejected to rejected + 1
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
         end
         try
             X._x_mul_scalar(one, factor)
-        catch problem
-            if problem is "error" then
+        catch error of Runtime problem
+            if text.contains(to_text(problem.message), "crypto_x25519:") then
                 set rejected to rejected + 1
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
         end
     end
@@ -41,16 +43,18 @@ test "hardening3: scale and scalar helpers reject unbounded or non-exact factors
     set shape_rejected to 0
     try
         X._x_scale_limbs("not limbs", 1)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set shape_rejected to shape_rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_mul_scalar([1, 2], 1)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set shape_rejected to shape_rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     expect shape_rejected to be 2
@@ -58,16 +62,18 @@ test "hardening3: scale and scalar helpers reject unbounded or non-exact factors
     set core_rejected to 0
     try
         X._x_scale_limbs_core(one, 536870913)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set core_rejected to core_rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_mul_scalar_core(one, 536870913)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set core_rejected to core_rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     expect core_rejected to be 2
@@ -148,9 +154,10 @@ test "hardening3: CSPRNG seam exposes exact failure reasons and bounded retry"
     set raised to 0
     try
         X._x_secure_random_from([u1, u2])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set raised to raised + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     expect raised to be 1

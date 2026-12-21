@@ -156,20 +156,45 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   the interpreter does not promise data-independent execution timing, so fixed
   loop counts and fixed list widths reduce algorithmic leakage but do not prove
   timing invariance of the interpreter itself.
-- The Montgomery ladder hot path (`_x_ladder_core`) delegates every
+- The Montgomery ladder hot path (`_x_ladder_core_unchecked`) delegates every
   secret-derived operation to fixed-width unchecked cores
   (`_x_add_canonical_loop_unchecked`, `_x_sub_canonical_loop_unchecked`,
   `_x_mul_loop_unchecked`, `_x_sq_loop_unchecked`,
   `_x_sq_n_loop_unchecked`, `_x_mul_scalar_loop_unchecked`,
   `_x_inv_loop_unchecked`, `_x_cswap_loop_unchecked`,
   `_x_fold_255_fixed_unchecked`, `_x_cond_sub_p_11_raw_unchecked`, and
-  `_x_encode_limbs_ladder_unchecked`). These have no value-dependent validation
-  early-exits, canonicality branches, list-shape branches, or swap-bit checks;
-  input validation and canonicalization happen once in the `_x_ladder` boundary
-  wrapper before the core is called. `_x_ladder_hot_path_contract()` reports
-  this structural contract (including that no native constant-time binding and
-  no interpreter timing guarantee is claimed). The existing module-visible
-  checked wrappers (`_x_mul_loop`, `_x_sq_loop`, `_x_cswap_loop`,
+  `_x_encode_limbs_ladder_unchecked`). Because Redblue has no module privacy,
+  every module-visible `*_unchecked` core enforces its own public-shape
+  precondition guard before its fixed schedule: list width, whole-number limb
+  or coefficient range (limbs strictly below `2^24`, coefficients at or below
+  the exactness bound, bounded counts/factors/swap bits), and fixed-width
+  carry/fold/canonicality invariants where the core truncates or folds. These
+  guards depend only on public structure/range and fail closed on malformed
+  direct calls instead of indexing out of bounds or emitting silently wrong
+  arithmetic; valid ladder inputs keep the fixed 255-step schedule and
+  arithmetic conditional swaps. Input clamping and canonicalization still
+  happen at the `_x_ladder` boundary wrapper, and the module-visible
+  `_x_ladder_core` remains a validated wrapper that checks the clamped scalar
+  and canonical u-coordinate before calling `_x_ladder_core_unchecked` (which
+  repeats a public-shape guard for direct callers). `_x_ladder_hot_path_contract()`
+  reports this structural contract (`unchecked_helper_guards: yes`,
+  `guard_model: "fixed_shape_public_only"`, and that no native constant-time
+  binding, no interpreter timing guarantee, and no formal verification is
+  claimed; `constant_time_verified` is explicitly `no`), and
+  `_x_constant_time_limitations()` enumerates the residual risks
+  (`interpreter_statement_dispatch_timing`, `allocator_and_gc_timing`,
+  `no_native_constant_time_primitive`, `not_formally_verified`). Callers that
+  require a verified constant-time primitive must wrap this package in a native
+  implementation; the enforceable properties here are fixed schedules,
+  fixed-width reductions, arithmetic conditional swaps, and no secret-value
+  branches once inputs pass the public-shape guards. `_x_copy` rejects
+  non-lists and widths above 4096. Caller-controlled record field names in
+  diagnostics are rendered through `_x_diag_text`, which bounds the input
+  length before UTF-8 encoding, caps output at 32 printable-ASCII characters,
+  and replaces control characters, quotes, and backslashes, so megabyte-scale
+  or hostile key names cannot inflate or inject into error messages. The
+  existing module-visible checked wrappers (`_x_mul_loop`, `_x_sq_loop`,
+  `_x_cswap_loop`, `_x_add_canonical_loop`, `_x_sub_canonical_loop`,
   `_x_encode_limbs_ladder`, etc.) remain as validating entry points and still
   fail closed on malformed direct calls. `_x_between_mask` compares validated
   finite operands directly instead of subtracting them, so wide finite ranges
@@ -199,7 +224,10 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   reads only the
   kernel CSPRNG source `/proc/sys/kernel/random/uuid`, retries malformed,
   non-v4, or duplicate host samples a bounded four times, and fails closed.
-  Keypair construction from raw bytes is exposed as `_x_keypair_from_raw` for
+  Candidate UUID text passed to `_x_os_random_uuid_from` is length-bounded to
+  128 characters before `trim()` so an oversized caller-controlled whitespace
+  string cannot force an unbounded trim/copy. Keypair construction from raw
+  bytes is exposed as `_x_keypair_from_raw` for
   deterministic tests; it and `_x_keypair_record_parts` are documented
   internal seams because Redblue has no module privacy modifier.
 - Module-visible arithmetic cores and raw loop helpers (`_x_fold_255_fixed`,
@@ -208,12 +236,21 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   `_x_sq_n_loop`, `_x_fold_255_fixed_loop`, `_x_mul_scalar_loop`, and the other
   `*_loop`/`*_core` helpers) enforce their exact shapes, finite/integer limb
   bounds, canonicality where promised, and bounded loop counts directly, not
-  only in convenience wrappers. `_x_encode_limbs` and
-  `_x_encode_limbs_ladder` reject non-canonical limbs instead of truncating
-  them. `_x_cond_sub_p_11_fast`/`_x_cond_sub_p_11_fast_core` route through the
-  canonicalizing fold so bounded inputs at or above `2p` cannot escape
-  non-canonical. `_x_ladder` canonicalizes its `u` input at the boundary and
-  copies its `_x_one`/`_x_zero` constants instead of aliasing module constants.
+  only in convenience wrappers. The `*_unchecked` primitives are ladder-only
+  fixed-schedule cores; each one still enforces its public-shape precondition
+  guard (list width, whole-number limb/coefficient range, bounded count/factor/
+  swap bit) and fixed-width carry/fold/canonicality invariants before emitting a
+  result, and fails closed on malformed direct calls instead of relying on
+  index/type errors or silently truncating. `_x_fold_255_fixed_unchecked` and
+  the shared 21-coefficient product reduction enforce zero residual carry, the
+  fixed 12-limb width with zero top limb, and canonical output; scalar
+  reduction shares its checked body with `_x_reduce_scalar_loop`.
+  `_x_encode_limbs` and `_x_encode_limbs_ladder` reject non-canonical limbs
+  instead of truncating them. `_x_cond_sub_p_11_fast`/`_x_cond_sub_p_11_fast_core`
+  route through the canonicalizing fold so bounded inputs at or above `2p`
+  cannot escape non-canonical. `_x_ladder` canonicalizes its `u` input at the
+  boundary and copies its `_x_one`/`_x_zero` constants instead of aliasing
+  module constants.
   `_x_mul_loop`, `_x_sq_loop`, `_x_add_raw_loop`, `_x_sub_raw_loop`,
   `_x_cond_sub_loop`, `_x_carry_fixed_loop`, `_x_reduce_product_loop`,
   `_x_reduce_scalar_loop`, `_x_cswap_loop`, `_x_data_bit_fast_core`, and every

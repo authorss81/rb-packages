@@ -18,15 +18,17 @@ test "final: clamp_scalar rejects non-byte values at the final byte and clamps t
         set caught to no
         try
             X.x25519_clamp_scalar(raw)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
         set record_caught to no
         try
             X.x25519_clamp_scalar({bytes: raw})
-        catch problem
-            set record_caught to problem
+        catch error of Runtime problem
+            set record_caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect record_caught to be "error"
     end
@@ -73,8 +75,9 @@ test "final: x25519 handles unclamped all-0xFF scalar over canonical and p+9 non
     set caught to no
     try
         X.x25519(ff_scalar, hex.decode("e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"))
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
 end

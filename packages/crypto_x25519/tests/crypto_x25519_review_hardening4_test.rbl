@@ -32,38 +32,43 @@ test "hardening4: carry normalization has fixed width and bounded integer limbs"
     set over to [max_coeff + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     try
         X._x_carry_normalize_core(over)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set bad_tests to bad_tests + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_carry_normalize_core([-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set bad_tests to bad_tests + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_carry_normalize_core([1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set bad_tests to bad_tests + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_carry_normalize_core("not limbs")
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set bad_tests to bad_tests + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     // Fixed carry width must reject overflow instead of truncating.
     try
         X._x_carry_fixed_core([max_coeff, max_coeff, max_coeff, max_coeff, max_coeff, max_coeff, max_coeff, max_coeff, max_coeff, max_coeff, max_coeff], 0)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set bad_tests to bad_tests + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     expect bad_tests to be 5
@@ -116,9 +121,10 @@ test "hardening4: scalar and product reductions are fixed-round and exact"
     for each bad in bad_lists
         try
             X._x_reduce_scalar_coeffs_core(bad)
-        catch problem
-            if problem is "error" then
+        catch error of Runtime problem
+            if text.contains(to_text(problem.message), "crypto_x25519:") then
                 set rejected to rejected + 1
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
         end
     end
@@ -133,9 +139,10 @@ test "hardening4: scalar and product reductions are fixed-round and exact"
     for each bad in bad_products
         try
             X._x_reduce_coeffs_core(bad)
-        catch problem
-            if problem is "error" then
+        catch error of Runtime problem
+            if text.contains(to_text(problem.message), "crypto_x25519:") then
                 set rejected to rejected + 1
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
         end
     end
@@ -183,102 +190,116 @@ test "hardening4: every reachable limb helper returns bounded integer limbs"
     set rejected to 0
     try
         X._x_scale_limbs_core(out_of_range, 1)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_scale_limbs(out_of_range, 1)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_mul_scalar_core(out_of_range, 1)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_fold_255_core(out_of_range)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_reduce_round_core(out_of_range12, 1, 12)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_cond_sub_p(out_of_range)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_cond_sub_p(out_of_range12)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_mul(out_of_range, field_max)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sq(out_of_range)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_add_raw(out_of_range, field_max)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sub_raw(field_max, out_of_range)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_cond_sub_p(field12_max)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     // Contradictory wide_width declarations below the fixed 12-limb carry
     // width or above the scaled limb width must be rejected, not ignored.
     try
         X._x_reduce_round_core(field12_max, 1, 11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_reduce_round(field12_max, 1, 13)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     expect rejected to be 14

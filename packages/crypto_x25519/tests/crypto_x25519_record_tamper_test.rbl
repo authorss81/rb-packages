@@ -18,9 +18,10 @@ test "record path: tampered keypair public alias is rejected"
     set rejected to 0
     try
         X.x25519_base(tampered)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     expect rejected to be 1

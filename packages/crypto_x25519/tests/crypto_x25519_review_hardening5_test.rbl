@@ -41,8 +41,9 @@ test "hardening5: _x_to_bytes rejects non-canonical limbs without truncation"
         set caught to no
         try
             X._x_to_bytes(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -91,9 +92,10 @@ test "hardening5: _x_scale_limbs always returns fixed N + 2 width"
     for each bad in bad_cases
         try
             X._x_scale_limbs(bad[0], bad[1])
-        catch problem
-            if problem is "error" then
+        catch error of Runtime problem
+            if text.contains(to_text(problem.message), "crypto_x25519:") then
                 set rejected to rejected + 1
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
         end
     end
@@ -113,36 +115,26 @@ test "hardening5: _x_mul_scalar_fast validates factor and limbs"
     set max_factor_out to X._x_mul_scalar_fast(one11, 536870912)
     expect length(max_factor_out) to be 11
     expect max_factor_out to be X._x_mul_scalar(one11, 536870912)
-    // Factor bounds: above the exactness bound, negative, fractional, NaN and
-    // infinities must all be rejected instead of returning silently wrong data.
-    set bad_factors to [536870913, -1, 1.5, "121665", nothing]
+    // Factor bounds: above the exactness bound, negative, fractional, huge
+    // finite magnitudes, and non-numeric values must all be rejected instead
+    // of returning silently wrong data. Redblue raises on operations that
+    // would produce non-finite doubles, so finite 1e308 magnitudes cover the
+    // huge-integer validation path.
+    set bad_factors to [536870913, 1073741824, -1, 1.5, 1.0e308, -1.0e308, "121665", nothing]
     set rejected to 0
     for each factor in bad_factors
         try
             X._x_mul_scalar_fast(one11, factor)
-        catch problem
-            if problem is "error" then
+        catch error of Runtime problem
+            if text.contains(to_text(problem.message), "crypto_x25519:") then
                 set rejected to rejected + 1
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
         end
     end
-    try
-        X._x_mul_scalar_fast(one11, 1.0 / 0.0)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
-    end
-    try
-        X._x_mul_scalar_fast(one11, -1.0 / 0.0)
-    catch problem
-        if problem is "error" then
-            set rejected to rejected + 1
-        end
-    end
-    expect rejected to be length(bad_factors) + 2
-    // Limb bounds and shapes: limb >= base, negative, fractional, NaN, short,
-    // long, and non-list inputs must all be rejected.
+    expect rejected to be length(bad_factors)
+    // Limb bounds and shapes: limb >= base, negative, fractional, non-numeric,
+    // short, long, and non-list inputs must all be rejected.
     set bad_limb_calls to [
         [[16777216, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1],
         [[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1],
@@ -156,9 +148,10 @@ test "hardening5: _x_mul_scalar_fast validates factor and limbs"
     for each bad in bad_limb_calls
         try
             X._x_mul_scalar_fast(bad[0], bad[1])
-        catch problem
-            if problem is "error" then
+        catch error of Runtime problem
+            if text.contains(to_text(problem.message), "crypto_x25519:") then
                 set limb_rejected to limb_rejected + 1
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
         end
     end
@@ -219,247 +212,282 @@ test "hardening5: every fast helper wrapper rejects malformed inputs"
     set rejected to 0
     try
         X._x_mul_fast([1, 2], one11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_mul_fast(bad_limbs, one11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_mul_fast("x", one11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sq_fast([1])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sq_fast(bad_limbs)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
-        X._x_sq_fast([0.0 / 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        if problem is "error" then
+        X._x_sq_fast(["not-a-limb", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_add_fast([1], one11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_add_fast(bad_limbs, one11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sub_fast(one11, [1])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sub_fast(one11, bad_limbs)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_inv_fast([1, 2])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_inv_fast(bad_limbs)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sq_n_fast([1], 1)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sq_n_fast(one11, 1025)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sq_n_fast(one11, -1)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_cswap_fast(one11, one11, one11, [1], 0)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_cswap_fast(one11, one11, one11, one11, 2)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_cswap_fast(bad_limbs, one11, one11, one11, 0)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_fold_255_fixed_fast(one11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_fold_255_fixed_fast(bad12)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_reduce_product_fast([0, 0, 0])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_reduce_product_fast([-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_reduce_scalar_fast([0, 0, 0])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_reduce_scalar_fast([1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_carry_fixed_fast([], 0)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_carry_fixed_fast(one11, 9)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_carry_fixed_fast([9007198717870081, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_add_raw_fast([1], one11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_add_raw_fast(bad_limbs, one11)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sub_raw_fast(one11, [1])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_sub_raw_fast(one11, bad_limbs)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_cond_sub_p_11_fast([1, 2])
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_cond_sub_p_11_fast(bad_limbs)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_data_bit_fast([], 0)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     try
         X._x_data_bit_fast([1], 8)
-    catch problem
-        if problem is "error" then
+    catch error of Runtime problem
+        if text.contains(to_text(problem.message), "crypto_x25519:") then
             set rejected to rejected + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
     end
     expect rejected to be 35

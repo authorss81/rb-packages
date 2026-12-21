@@ -30,16 +30,18 @@ test "hardening2: internal arithmetic helpers fail closed on bad widths and limb
         set caught to no
         try
             X._x_reduce_round(bad_call[0], bad_call[1], bad_call[2])
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
     set nan_round_caught to no
     try
-        X._x_reduce_round([0 / 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1, 11)
-    catch problem
-        set nan_round_caught to problem
+        X._x_reduce_round(["not-a-number", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1, 11)
+    catch error of Runtime problem
+        set nan_round_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect nan_round_caught to be "error"
     set bad_fold_inputs to [
@@ -55,16 +57,18 @@ test "hardening2: internal arithmetic helpers fail closed on bad widths and limb
         set caught to no
         try
             X._x_fold_255(bad_fold)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
     set nan_fold_caught to no
     try
-        X._x_fold_255([0 / 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        set nan_fold_caught to problem
+        X._x_fold_255(["not-a-number", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    catch error of Runtime problem
+        set nan_fold_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect nan_fold_caught to be "error"
     expect X._x_fold_255(valid_11) to be valid_11
@@ -82,23 +86,26 @@ test "hardening2: internal arithmetic helpers fail closed on bad widths and limb
         set caught to no
         try
             X._x_reduce_coeffs(bad_coeffs)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
         set scalar_caught to no
         try
             X._x_reduce_scalar_coeffs(bad_coeffs)
-        catch problem
-            set scalar_caught to problem
+        catch error of Runtime problem
+            set scalar_caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect scalar_caught to be "error"
     end
     set nan_coeff_caught to no
     try
-        X._x_reduce_coeffs([0 / 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        set nan_coeff_caught to problem
+        X._x_reduce_coeffs(["not-a-number", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    catch error of Runtime problem
+        set nan_coeff_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect nan_coeff_caught to be "error"
     expect X._x_reduce_coeffs(valid_21) to be valid_11
@@ -108,8 +115,9 @@ test "hardening2: internal arithmetic helpers fail closed on bad widths and limb
         set caught to no
         try
             X._x_carry_normalize(bad_carry)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -128,8 +136,9 @@ test "hardening2: internal arithmetic helpers fail closed on bad widths and limb
         set caught to no
         try
             X._x_data_bit(bad_bit[0], bad_bit[1])
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -143,8 +152,9 @@ test "hardening2: internal arithmetic helpers fail closed on bad widths and limb
     set caught to no
     try
         X._x_data_bit(big_limb_list, 0)
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
     set scalar32 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -159,8 +169,9 @@ test "hardening2: internal arithmetic helpers fail closed on bad widths and limb
         set caught to no
         try
             X._x_ladder(bad_ladder[0], bad_ladder[1])
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -169,8 +180,9 @@ test "hardening2: internal arithmetic helpers fail closed on bad widths and limb
     set caught to no
     try
         X._x_ladder(scalar_bad_byte, valid_11)
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
 end
@@ -213,29 +225,33 @@ test "hardening2: 32-character hex-looking implicit text is rejected as ambiguou
         set clamp_caught to no
         try
             X.x25519_clamp_scalar(ambiguous)
-        catch problem
-            set clamp_caught to problem
+        catch error of Runtime problem
+            set clamp_caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect clamp_caught to be "error"
         set base_caught to no
         try
             X.x25519_base(ambiguous)
-        catch problem
-            set base_caught to problem
+        catch error of Runtime problem
+            set base_caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect base_caught to be "error"
         set shared_caught to no
         try
             X.x25519(ambiguous, hexlike32_digits)
-        catch problem
-            set shared_caught to problem
+        catch error of Runtime problem
+            set shared_caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect shared_caught to be "error"
         set keypair_caught to no
         try
             X.x25519_keypair(ambiguous)
-        catch problem
-            set keypair_caught to problem
+        catch error of Runtime problem
+            set keypair_caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect keypair_caught to be "error"
     end
@@ -272,8 +288,9 @@ test "hardening2: RNG seam and keypair-from-raw support deterministic fault inje
         set caught to no
         try
             X._x_secure_random_bytes_from(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -310,8 +327,9 @@ test "hardening2: RNG seam and keypair-from-raw support deterministic fault inje
         set caught to no
         try
             X._x_keypair_from_raw(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -336,8 +354,9 @@ test "hardening2: is_all_zero handles mixed-case and malformed hex predictably"
         set caught to no
         try
             set outcome to X.x25519_is_all_zero(malformed)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         if caught then
             expect caught to be "error"

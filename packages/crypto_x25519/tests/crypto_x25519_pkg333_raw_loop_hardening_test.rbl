@@ -31,38 +31,45 @@ test "pkg333 raw loops: mul, sq, raw add/sub validate operands"
         set caught to 0
         try
             X._x_mul_loop(bad, one11)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_mul_loop(one11, bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_sq_loop(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_add_raw_loop(bad, one11)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_add_raw_loop(one11, bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_sub_raw_loop(bad, one11)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_sub_raw_loop(one11, bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be 7
     end
@@ -105,8 +112,9 @@ test "pkg333 raw loops: carry, reduce loops, and cswap validate inputs"
         set caught to no
         try
             X._x_carry_fixed_loop(bad[0], bad[1])
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -114,8 +122,9 @@ test "pkg333 raw loops: carry, reduce loops, and cswap validate inputs"
     set overflow_caught to no
     try
         X._x_carry_fixed_loop([max_coeff, max_coeff], 0)
-    catch problem
-        set overflow_caught to problem
+    catch error of Runtime problem
+        set overflow_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect overflow_caught to be "error"
 
@@ -133,8 +142,9 @@ test "pkg333 raw loops: carry, reduce loops, and cswap validate inputs"
         set caught to no
         try
             X._x_reduce_product_loop(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -152,8 +162,9 @@ test "pkg333 raw loops: carry, reduce loops, and cswap validate inputs"
         set caught to no
         try
             X._x_reduce_scalar_loop(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -169,8 +180,9 @@ test "pkg333 raw loops: carry, reduce loops, and cswap validate inputs"
         set caught to no
         try
             X._x_cswap_loop(one11, zeros11, zeros11, one11, bad_bit)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -184,8 +196,9 @@ test "pkg333 raw loops: carry, reduce loops, and cswap validate inputs"
         set caught to no
         try
             X._x_cswap_loop(bad[0], bad[1], bad[2], bad[3], 0)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -220,8 +233,9 @@ test "pkg333 raw loops: cond_sub, canonical add/sub enforce bounds and canonical
         set caught to no
         try
             X._x_cond_sub_loop(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -240,23 +254,27 @@ test "pkg333 raw loops: cond_sub, canonical add/sub enforce bounds and canonical
         set caught to 0
         try
             X._x_add_canonical_loop(bad, one11)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_add_canonical_loop(one11, bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_sub_canonical_loop(bad, one11)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_sub_canonical_loop(one11, bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be 4
     end
@@ -295,8 +313,9 @@ test "pkg333 raw loops: data bit and all reduction helpers validate malformed in
         set caught to no
         try
             X._x_data_bit_fast_core(bad[0], bad[1])
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -309,8 +328,9 @@ test "pkg333 raw loops: data bit and all reduction helpers validate malformed in
     set big_caught to no
     try
         X._x_data_bit_fast_core(too_many, 0)
-    catch problem
-        set big_caught to problem
+    catch error of Runtime problem
+        set big_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect big_caught to be "error"
 
@@ -331,18 +351,21 @@ test "pkg333 raw loops: data bit and all reduction helpers validate malformed in
         set caught to 0
         try
             X._x_reduce_round_validate(bad[0], bad[1], bad[2])
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_reduce_round_core(bad[0], bad[1], bad[2])
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_reduce_round(bad[0], bad[1], bad[2])
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be 3
     end
@@ -358,8 +381,9 @@ test "pkg333 raw loops: data bit and all reduction helpers validate malformed in
         set caught to no
         try
             X._x_reduce_width_fixed(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -376,18 +400,21 @@ test "pkg333 raw loops: data bit and all reduction helpers validate malformed in
         set caught to 0
         try
             X._x_reduce_scalar_fixed(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_reduce_scalar_coeffs_core(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_reduce_scalar_coeffs(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be 3
     end
@@ -404,18 +431,21 @@ test "pkg333 raw loops: data bit and all reduction helpers validate malformed in
         set caught to 0
         try
             X._x_reduce_product_fixed(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_reduce_coeffs_core(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_reduce_coeffs(bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be 3
     end
@@ -435,18 +465,21 @@ test "pkg333 raw loops: expected widths and zero-byte scans fail closed"
         set caught to 0
         try
             X._x_hex_parse(good_hex, bad)
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_hex_bytes(good_hex, bad, "key")
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         try
             X._x_material_bytes(hex.decode(good_hex), bad, "key")
-        catch problem
+        catch error of Runtime problem
             set caught to caught + 1
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be 3
     end
@@ -502,8 +535,9 @@ test "pkg333 raw loops: expected widths and zero-byte scans fail closed"
     set caught to no
     try
         X.x25519_keypair([1, 2, 3])
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
 end

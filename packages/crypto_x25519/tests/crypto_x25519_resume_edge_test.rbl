@@ -4,8 +4,9 @@ test "x25519_clamp_scalar rejects fractional byte values"
     set caught to no
     try
         X.x25519_clamp_scalar(bad)
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
 end
@@ -22,8 +23,9 @@ test "x25519 rejects scalar record with unsupported field"
     set caught to no
     try
         X.x25519({bogus: "0000000000000000000000000000000000000000000000000000000000000000"}, peer)
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
 end
@@ -33,8 +35,9 @@ test "x25519_base rejects empty list scalar"
     set caught to no
     try
         X.x25519_base([])
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
 end
@@ -50,8 +53,9 @@ test "x25519_keypair rejects oversized seed list"
     set caught to no
     try
         X.x25519_keypair(long_seed)
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
 end

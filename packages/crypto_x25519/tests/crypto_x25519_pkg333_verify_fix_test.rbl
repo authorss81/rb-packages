@@ -27,8 +27,9 @@ test "verify fix: _x_is_hex_text bounds oversized input before byte allocation"
     set caught to no
     try
         X.x25519(huge, huge)
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
     set parsed to X._x_hex_parse(at_bound + "a", 32)
@@ -96,8 +97,9 @@ test "verify fix: entropy seam accepts only literal yes or no"
         set caught to no
         try
             X._x_secure_random_bytes_mode(argument)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end

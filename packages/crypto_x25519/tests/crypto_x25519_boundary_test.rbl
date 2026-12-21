@@ -16,8 +16,9 @@ test "canonical coordinate equal to p reduces to zero and is rejected"
     set caught to no
     try
         X.x25519(scalar, u_p)
-    catch problem
-        set caught to problem
+    catch error of Runtime problem
+        set caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect caught to be "error"
 end

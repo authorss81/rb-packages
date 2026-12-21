@@ -72,8 +72,9 @@ test "review: explicit hex text and bytes records disambiguate encoding"
     set hexlike_text_caught to no
     try
         X.x25519_clamp_scalar(raw_ascii)
-    catch problem
-        set hexlike_text_caught to problem
+    catch error of Runtime problem
+        set hexlike_text_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect hexlike_text_caught to be "error"
     set utf8_text to "世界世界世界世界世界ab"
@@ -83,65 +84,62 @@ test "review: explicit hex text and bytes records disambiguate encoding"
     set implicit_utf8_caught to no
     try
         X.x25519_clamp_scalar(utf8_text)
-    catch problem
-        set implicit_utf8_caught to problem
+    catch error of Runtime problem
+        set implicit_utf8_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect implicit_utf8_caught to be "error"
     set ambiguous_raw_caught to no
     try
         X.x25519_clamp_scalar({text: lower})
-    catch problem
-        set ambiguous_raw_caught to problem
+    catch error of Runtime problem
+        set ambiguous_raw_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect ambiguous_raw_caught to be "error"
     set bad_hex_caught to no
     try
         X.x25519_clamp_scalar({hex: "zz076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"})
-    catch problem
-        set bad_hex_caught to problem
+    catch error of Runtime problem
+        set bad_hex_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect bad_hex_caught to be "error"
     set bad_bytes_type_caught to no
     try
         X.x25519_clamp_scalar({bytes: "not a list"})
-    catch problem
-        set bad_bytes_type_caught to problem
+    catch error of Runtime problem
+        set bad_bytes_type_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect bad_bytes_type_caught to be "error"
 end
 
-test "review: NaN infinity nil bool unicode and nested values are rejected"
+test "review: malformed byte values nil bool unicode and nested values are rejected"
     import crypto_x25519 to X
     set scalar to hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    // Redblue raises on operations that would produce non-finite doubles, so
+    // non-byte values here cover malformed finite types and out-of-range values.
     set bad_byte_lists to [
         [nothing, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         [yes, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         [no, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        [[0], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        [[0], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ["0", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     ]
     for each bad in bad_byte_lists
         set caught to no
         try
             X.x25519_clamp_scalar(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "scalar byte at index 0") to be yes
         end
         expect caught to be "error"
     end
-    set nan_caught to no
-    try
-        X.x25519_clamp_scalar([0 / 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        set nan_caught to problem
-    end
-    expect nan_caught to be "error"
-    set inf_caught to no
-    try
-        X.x25519_clamp_scalar([1.0 / 0.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-    catch problem
-        set inf_caught to problem
-    end
-    expect inf_caught to be "error"
     set bad_scalars to [
         nothing,
         yes,
@@ -155,8 +153,9 @@ test "review: NaN infinity nil bool unicode and nested values are rejected"
         set caught to no
         try
             X.x25519_base(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -187,22 +186,25 @@ test "review: oversized containers are rejected before full scanning"
     set list_caught to no
     try
         X.x25519_clamp_scalar(huge_list)
-    catch problem
-        set list_caught to problem
+    catch error of Runtime problem
+        set list_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect list_caught to be "error"
     set text_caught to no
     try
         X.x25519_clamp_scalar(huge_text)
-    catch problem
-        set text_caught to problem
+    catch error of Runtime problem
+        set text_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect text_caught to be "error"
     set non_hex_caught to no
     try
         X.x25519_clamp_scalar("z" + "000000000000000000000000000000000000000000000000000000000000000")
-    catch problem
-        set non_hex_caught to problem
+    catch error of Runtime problem
+        set non_hex_caught to "error"
+        expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
     end
     expect non_hex_caught to be "error"
     expect X.x25519_is_all_zero([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be no
@@ -258,23 +260,26 @@ test "review: malformed public inputs remain catchable and module stays usable a
         set peer_caught to no
         try
             X.x25519(scalar, bad)
-        catch problem
-            set peer_caught to problem
+        catch error of Runtime problem
+            set peer_caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect peer_caught to be "error"
         set scalar_caught to no
         try
             X.x25519(bad, peer)
-        catch problem
-            set scalar_caught to problem
+        catch error of Runtime problem
+            set scalar_caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect scalar_caught to be "error"
         if bad is not nothing then
             set keypair_caught to no
             try
                 X.x25519_keypair(bad)
-            catch problem
-                set keypair_caught to problem
+            catch error of Runtime problem
+                set keypair_caught to "error"
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
             expect keypair_caught to be "error"
         end

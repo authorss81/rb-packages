@@ -257,9 +257,10 @@ test "hardening7: direct fast cores reject malformed and unbounded inputs"
             if name is "cswap5" then
                 X._x_cswap_fast_core(one11, one11, one11, one11, 1.5)
             end
-        catch problem
-            if problem is "error" then
+        catch error of Runtime problem
+            if text.contains(to_text(problem.message), "crypto_x25519:") then
                 set rejected to rejected + 1
+                expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
             end
         end
     end

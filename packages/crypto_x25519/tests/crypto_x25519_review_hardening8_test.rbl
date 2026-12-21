@@ -78,7 +78,7 @@ test "hardening8: ladder hot-path unchecked cores match validated helpers"
     end
 end
 
-test "hardening8: ladder core parity and structural constant-time contract"
+test "hardening8: ladder structural constant-time contract"
     import crypto_x25519 to X
     set contract to X._x_ladder_hot_path_contract()
     expect contract.iteration_bits to be 255
@@ -93,11 +93,21 @@ test "hardening8: ladder core parity and structural constant-time contract"
     for each name in contract.arithmetic
         expect text.contains(name, "unchecked") to be yes
     end
+    set limitations to X._x_constant_time_limitations()
+    expect limitations.native_binding to be no
+    expect limitations.interpreter_timing to be no
+    expect text.contains(limitations.residual_risks[0], "interpreter_statement_dispatch_timing") to be yes
+    expect text.contains(limitations.mitigated[0], "fixed_255_step_ladder") to be yes
+end
+
+// The per-test step budget covers a fixed number of ladder evaluations, so
+// the ladder parity cases are split across focused tests.
+test "hardening8: ladder core parity on zero and all-ones edge scalars"
+    import crypto_x25519 to X
     set base_u to X._x_from_bytes([9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     set base_canonical to X._x_cond_sub_p_11(base_u)
     set secrets to [
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128],
         [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 127]
     ]
     for each secret in secrets
@@ -106,8 +116,20 @@ test "hardening8: ladder core parity and structural constant-time contract"
         set wrapper_out to X._x_ladder(secret, base_u)
         expect length(core_out) to be 32
         expect core_out to be wrapper_out
-        expect X._x_ladder_core(clamped, base_canonical) to be core_out
     end
+end
+
+test "hardening8: ladder core parity for scalar one and RFC base point"
+    import crypto_x25519 to X
+    set base_u to X._x_from_bytes([9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    set base_canonical to X._x_cond_sub_p_11(base_u)
+    set one_secret to [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128]
+    set clamped to X._x_clamp_bytes(one_secret)
+    set core_out to X._x_ladder_core(clamped, base_canonical)
+    set wrapper_out to X._x_ladder(one_secret, base_u)
+    expect length(core_out) to be 32
+    expect core_out to be wrapper_out
+    expect X._x_ladder_core(clamped, base_canonical) to be core_out
     // RFC 7748 known base-point result is unchanged.
     set alice to hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
     expect hex.encode(X.x25519_base(alice)) to be "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"

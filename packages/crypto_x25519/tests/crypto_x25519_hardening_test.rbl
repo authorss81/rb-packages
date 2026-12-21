@@ -21,8 +21,9 @@ test "hardening clamp accepts uppercase and ascii text and rejects bad bytes"
         set caught to no
         try
             X.x25519_clamp_scalar(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -46,8 +47,9 @@ test "hardening base accepts text scalars and rejects malformed scalars"
         set caught to no
         try
             X.x25519_base(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -94,8 +96,9 @@ test "hardening masked 2^255 and 2^255 plus one reduce to low-order keys"
         set caught to no
         try
             X.x25519(scalar, peer)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -118,8 +121,9 @@ test "hardening x25519 rejects malformed lengths and byte values"
         set caught to no
         try
             X.x25519(scalar, bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -128,8 +132,9 @@ test "hardening x25519 rejects malformed lengths and byte values"
         set caught to no
         try
             X.x25519(bad, peer)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -172,8 +177,9 @@ test "hardening keypair rejects malformed seeds"
         set caught to no
         try
             X.x25519_keypair(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end

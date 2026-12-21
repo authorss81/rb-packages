@@ -39,15 +39,17 @@ test "pkg333 raw hardening: fast conditional subtraction canonicalizes large bou
         set caught_fast to no
         try
             X._x_cond_sub_p_11_fast(bad)
-        catch problem
-            set caught_fast to problem
+        catch error of Runtime problem
+            set caught_fast to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught_fast to be "error"
         set caught_core to no
         try
             X._x_cond_sub_p_11_fast_core(bad)
-        catch problem
-            set caught_core to problem
+        catch error of Runtime problem
+            set caught_core to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught_core to be "error"
     end
@@ -73,8 +75,9 @@ test "pkg333 raw hardening: _x_sq_n_loop validates operand and bounds count"
         set caught to no
         try
             X._x_sq_n_loop(one11, bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -92,8 +95,9 @@ test "pkg333 raw hardening: _x_sq_n_loop validates operand and bounds count"
         set caught to no
         try
             X._x_sq_n_loop(bad, 1)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -121,8 +125,9 @@ test "pkg333 raw hardening: fold, scalar, and other raw loops enforce bounds"
         set caught to no
         try
             X._x_fold_255_fixed_loop(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -143,8 +148,9 @@ test "pkg333 raw hardening: fold, scalar, and other raw loops enforce bounds"
         set caught to no
         try
             X._x_mul_scalar_loop(bad[0], bad[1])
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -166,8 +172,9 @@ test "pkg333 raw hardening: fold, scalar, and other raw loops enforce bounds"
             if kind is "sub" then
                 X._x_sub_loop(one11, [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
             end
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end
@@ -199,8 +206,9 @@ test "pkg333 raw hardening: _x_encode_limbs_ladder enforces canonical output bou
         set caught to no
         try
             X._x_encode_limbs_ladder(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
         end
         expect caught to be "error"
     end

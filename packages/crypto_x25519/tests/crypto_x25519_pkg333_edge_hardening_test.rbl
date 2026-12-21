@@ -4,6 +4,10 @@
 // normalized, and both the live entropy path and deterministic seam require
 // strictly canonical CSPRNG/random-v4 UUIDs, failing closed on predictable
 // time/MAC-based UUIDv1 or other non-v4 formats.
+//
+// Every rejection below uses a typed catch and asserts the specific reason
+// substring, so an unrelated index/type crash cannot masquerade as the
+// intended validation.
 
 test "pkg333 edge: module-visible cores reject malformed shapes and unbounded factors"
     import crypto_x25519 to X
@@ -23,12 +27,16 @@ test "pkg333 edge: module-visible cores reject malformed shapes and unbounded fa
     ]
     for each bad in bad_folds
         set caught to no
+        set caught_message to ""
         try
             X._x_fold_255_fixed(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            set caught_message to to_text(problem.message)
         end
         expect caught to be "error"
+        expect text.contains(caught_message, "crypto_x25519:") to be yes
+        expect text.contains(caught_message, "folded limbs") to be yes
     end
     expect X._x_is_canonical_ok(X._x_fold_255_fixed(max12)) to be 1
 
@@ -43,12 +51,16 @@ test "pkg333 edge: module-visible cores reject malformed shapes and unbounded fa
     ]
     for each bad in bad_floats
         set caught to no
+        set caught_message to ""
         try
             X._x_reduce_scalar_fixed(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            set caught_message to to_text(problem.message)
         end
         expect caught to be "error"
+        expect text.contains(caught_message, "crypto_x25519:") to be yes
+        expect text.contains(caught_message, "scalar coefficients") to be yes
     end
     expect X._x_is_canonical_ok(X._x_reduce_scalar_fixed(one11)) to be 1
 
@@ -63,12 +75,16 @@ test "pkg333 edge: module-visible cores reject malformed shapes and unbounded fa
     ]
     for each bad in bad_products
         set caught to no
+        set caught_message to ""
         try
             X._x_reduce_product_fixed(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            set caught_message to to_text(problem.message)
         end
         expect caught to be "error"
+        expect text.contains(caught_message, "crypto_x25519:") to be yes
+        expect text.contains(caught_message, "product coefficients") to be yes
     end
     set product21 to []
     set product_i to 0
@@ -80,35 +96,47 @@ test "pkg333 edge: module-visible cores reject malformed shapes and unbounded fa
 
     // _x_mul_scalar_fast_core enforces the exact 2^53 product bound directly.
     set bad_scalars to [
-        [one11, 536870913],
-        [one11, -1],
-        [one11, 1.5],
-        [one11, nothing],
-        [one11, "121665"],
-        [[1, 0, 0, 0, 0, 0, 0, 0, 0, 0], 121665],
-        [[16777216, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 121665],
-        [[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 121665],
-        [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 121665]
+        [one11, 536870913, "scalar field multiplier"],
+        [one11, -1, "scalar field multiplier"],
+        [one11, 1.5, "scalar field multiplier"],
+        [one11, nothing, "scalar field multiplier"],
+        [one11, "121665", "scalar field multiplier"],
+        [[1, 0, 0, 0, 0, 0, 0, 0, 0, 0], 121665, "fast scalar field limbs"],
+        [[16777216, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 121665, "fast scalar field limbs"],
+        [[-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 121665, "fast scalar field limbs"],
+        [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 121665, "fast scalar field limbs"]
     ]
     for each bad in bad_scalars
         set caught to no
+        set caught_message to ""
         try
             X._x_mul_scalar_fast_core(bad[0], bad[1])
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            set caught_message to to_text(problem.message)
         end
         expect caught to be "error"
+        expect text.contains(caught_message, "crypto_x25519:") to be yes
+        expect text.contains(caught_message, bad[2]) to be yes
     end
-    expect X._x_mul_scalar_fast_core(one11, 121665) to be X._x_mul_scalar(one11, 121665)
-    expect X._x_mul_scalar_fast_core(one11, 536870912) to be X._x_mul_scalar(one11, 536870912)
+    // Independent oracle: 121665 = 121665 * 1 and 2^29 = 32 * 2^24 in base
+    // 2^24, so the canonical limb form is fixed by definition rather than
+    // borrowed from the checked helper's shared implementation.
+    expect X._x_mul_scalar_fast_core(one11, 121665) to be [121665, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect X._x_mul_scalar_fast_core(one11, 536870912) to be [0, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect X._x_mul_scalar_fast_core(zero11, 536870912) to be zero11
     expect X._x_cond_sub_p_11(zero11) to be zero11
     set caught_bad_cond to no
+    set message_bad_cond to ""
     try
         X._x_cond_sub_p_11([0, 0])
-    catch problem
-        set caught_bad_cond to problem
+    catch error of Runtime problem_cond
+        set caught_bad_cond to "error"
+        set message_bad_cond to to_text(problem_cond.message)
     end
     expect caught_bad_cond to be "error"
+    expect text.contains(message_bad_cond, "crypto_x25519:") to be yes
+    expect text.contains(message_bad_cond, "conditional subtraction limbs") to be yes
 end
 
 test "pkg333 edge: _x_encode_limbs refuses non-canonical limbs without truncation"
@@ -134,12 +162,16 @@ test "pkg333 edge: _x_encode_limbs refuses non-canonical limbs without truncatio
     ]
     for each bad in bad_outputs
         set caught to no
+        set caught_message to ""
         try
             X._x_encode_limbs(bad)
-        catch problem
-            set caught to problem
+        catch error of Runtime problem
+            set caught to "error"
+            set caught_message to to_text(problem.message)
         end
         expect caught to be "error"
+        expect text.contains(caught_message, "crypto_x25519:") to be yes
+        expect text.contains(caught_message, "canonical field limbs") to be yes
     end
 end
 
@@ -224,12 +256,16 @@ test "pkg333 edge: live entropy fails closed on non-v4 UUID versions and accepts
     expect X._x_secure_random_check([v4a, v4b, v4c]).bytes to be live_v4_check.bytes
     // A v1 sample cannot produce key material through the asserting seam.
     set caught to no
+    set caught_message to ""
     try
         X._x_secure_random_from([v1a, v1b, v1c])
-    catch problem
+    catch error of Runtime problem
         set caught to "error"
+        set caught_message to to_text(problem.message)
     end
     expect caught to be "error"
+    expect text.contains(caught_message, "crypto_x25519:") to be yes
+    expect text.contains(caught_message, "malformed or non-v4 UUID") to be yes
     // Live OS source (explicit uuid.generate binding backed by getrandom)
     // returns strict canonical v4 or fails closed.
     set os_uuid to X._x_os_random_uuid()
@@ -237,12 +273,16 @@ test "pkg333 edge: live entropy fails closed on non-v4 UUID versions and accepts
         // The host CSPRNG binding is unavailable: key generation must raise
         // closed rather than fall back to predictable material.
         set unavailable_caught to no
+        set unavailable_message to ""
         try
             X.x25519_keypair(nothing)
-        catch problem
-            set unavailable_caught to problem
+        catch error of Runtime problem
+            set unavailable_caught to "error"
+            set unavailable_message to to_text(problem.message)
         end
         expect unavailable_caught to be "error"
+        expect text.contains(unavailable_message, "crypto_x25519:") to be yes
+        expect text.contains(unavailable_message, "operating system random source is unavailable") to be yes
     else
         expect is_text(os_uuid) to be yes
         expect X._x_is_uuid_v4_text(os_uuid) to be yes
@@ -275,18 +315,26 @@ test "pkg333 edge: OS CSPRNG binding validates candidates and fails closed when 
     expect unavailable_result.ok to be 0
     expect unavailable_result.reason to be "operating system random source is unavailable"
     set unavailable_caught to no
+    set unavailable_message to ""
     try
         X._x_secure_random_bytes_mode(yes)
-    catch problem
-        set unavailable_caught to problem
+    catch error of Runtime problem
+        set unavailable_caught to "error"
+        set unavailable_message to to_text(problem.message)
     end
     expect unavailable_caught to be "error"
+    expect text.contains(unavailable_message, "crypto_x25519:") to be yes
+    expect text.contains(unavailable_message, "operating system random source is unavailable") to be yes
     // The public keypair entry point also fails closed on malformed seeds.
     set bad_seed_caught to no
+    set bad_seed_message to ""
     try
         X.x25519_keypair([1, 2, 3])
-    catch problem
-        set bad_seed_caught to problem
+    catch error of Runtime problem
+        set bad_seed_caught to "error"
+        set bad_seed_message to to_text(problem.message)
     end
     expect bad_seed_caught to be "error"
+    expect text.contains(bad_seed_message, "crypto_x25519:") to be yes
+    expect text.contains(bad_seed_message, "must be exactly 32 bytes") to be yes
 end
