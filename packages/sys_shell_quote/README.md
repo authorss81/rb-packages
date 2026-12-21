@@ -126,9 +126,10 @@ expect shell.is_shell_safe("FOO=bar") to be no
 ### `unescape_shell_word(word)`
 
 Removes shell quoting from a single already-split word, the inverse of
-`quote_shell_arg`. Unquoted whitespace inside the word is kept because the
-function does not split words; quotes and backslash escapes are processed with
-the same rules as `split_shell_words`.
+`quote_shell_arg`. Unquoted whitespace and unquoted shell metacharacters inside
+the word are rejected just as in `split_shell_words`; escaped whitespace is
+literal. Quotes and backslash escapes are processed with the same rules as
+`split_shell_words`.
 
 ```redblue
 expect shell.unescape_shell_word("'hello world'") to be "hello world"

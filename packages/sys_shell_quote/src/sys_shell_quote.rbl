@@ -616,7 +616,7 @@ module sys_shell_quote
                             set ssq_sw_index to ssq_sw_index + 2
                         end
                     else if _ssq_is_unquoted_operator_byte(ssq_sw_byte) then
-                        if length(ssq_sw_words) is 0 and not ssq_sw_started then
+                        if length(ssq_sw_words) is 0 and (not ssq_sw_started or not ssq_sw_word_emitted_any) then
                             if ssq_sw_byte is 123 or ssq_sw_byte is 125 or ssq_sw_byte is 33 then
                                 give back _ssq_fail("command must not start with an unquoted assignment word, reserved word or equals-expansion token")
                             end
