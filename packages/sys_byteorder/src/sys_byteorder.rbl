@@ -1160,7 +1160,9 @@ module sys_byteorder
         // such as "-evil" never match a real machine field. Tokenized linear
         // checks replace per-character digit scanning.
         if length(suffix) is 0 then
-            give back yes
+            // A dangling hyphen ("mips-", "mipsel-") leaves an empty suffix:
+            // reject it so malformed machine tokens fail closed.
+            give back no
         end
         if text.starts_with(suffix, "-") then
             set sbo_msv_groups to text.split(text.slice(suffix, 1, length(suffix) - 1), "-")
@@ -1825,36 +1827,25 @@ module sys_byteorder
         set sbo_rt_lower to lowercase(raw)
         // Tokenize on ANY non-alphanumeric boundary so unlisted separators such
         // as "~", "@", "#", "%", or "!" cannot hide a prefixed emulator token.
-        set sbo_rt_alnum to "abcdefghijklmnopqrstuvwxyz0123456789"
-        set sbo_rt_tokens to []
-        set sbo_rt_current to ""
-        set sbo_rt_index to 0
-        while sbo_rt_index < length(sbo_rt_lower)
-            set sbo_rt_ch to text.slice(sbo_rt_lower, sbo_rt_index, 1)
-            if text.contains(sbo_rt_alnum, sbo_rt_ch) then
-                set sbo_rt_current to sbo_rt_current + sbo_rt_ch
-            else if length(sbo_rt_current) > 0 then
-                append("sbo_rt_tokens", sbo_rt_current)
-                set sbo_rt_current to ""
-                if length(sbo_rt_tokens) > _sbo_max_runtime_marker_tokens then
+        // Tokenize with the native regex splitter so the whole input is
+        // scanned in one linear pass. A manual character-by-character scan
+        // would be slow and could exceed the runtime loop-iteration cap on a
+        // max-size single token within the maps limit.
+        set sbo_rt_tokens to regex.split(sbo_rt_lower, "[^a-z0-9]+")
+        set sbo_rt_count to 0
+        for each sbo_rt_token in sbo_rt_tokens
+            if length(sbo_rt_token) > 0 then
+                set sbo_rt_count to sbo_rt_count + 1
+                if sbo_rt_count > _sbo_max_runtime_marker_tokens then
                     give back yes
                 end
-            end
-            set sbo_rt_index to sbo_rt_index + 1
-        end
-        if length(sbo_rt_current) > 0 then
-            append("sbo_rt_tokens", sbo_rt_current)
-        end
-        if length(sbo_rt_tokens) > _sbo_max_runtime_marker_tokens then
-            give back yes
-        end
-        for each sbo_rt_token in sbo_rt_tokens
-            for each sbo_rt_emu in ["qemu", "rosetta", "oahd", "box64", "box86", "fex", "wine"]
-                // Prefix matching is intentional over-matching: an `fex`-prefixed
-                // user binary is negative-only evidence, so a false positive degrades
-                // native detection to fail-closed unknown rather than guessing wrong.
-                if sbo_rt_token is sbo_rt_emu or text.starts_with(sbo_rt_token, sbo_rt_emu) then
-                    give back yes
+                for each sbo_rt_emu in ["qemu", "rosetta", "oahd", "box64", "box86", "fex", "wine"]
+                    // Prefix matching is intentional over-matching: an `fex`-prefixed
+                    // user binary is negative-only evidence, so a false positive degrades
+                    // native detection to fail-closed unknown rather than guessing wrong.
+                    if sbo_rt_token is sbo_rt_emu or text.starts_with(sbo_rt_token, sbo_rt_emu) then
+                        give back yes
+                    end
                 end
             end
         end
