@@ -270,10 +270,11 @@ say data_uuid_parse.uuid_format_urn("00112233-4455-6677-8899-aabbccddeeff")
   `uuid_parse_canonical` and `uuid_equal_strict` are the recommended strict
   trust-boundary helpers; the lenient family is legacy interoperability only.
 - Uppercase hex digits and an uppercase `URN:UUID:` prefix are accepted.
-- Decimal byte elements are bounded to the finite 0..255 range and checked for
-  exact integrality with numeric arithmetic. Decimal text is never materialized,
-  so adversarial decimal scale or precision cannot force unbounded string
-  allocation; huge values, non-finite distributions, and fractional decimals
+- Decimal byte elements are inspected through their canonical decimal text,
+  which the runtime already bounds to at most 18 fractional places and about
+  39 significant digits. That text is length-capped at three characters before
+  digit parsing, so only canonical whole numbers `0`..`255` are accepted;
+  fractional, negative, oversized, exponent/scale, and non-decimal values
   return the documented `nothing`/`no` sentinels.
 - Parsing is strict-first: raw text is rejected when longer than 64 characters
   before any trimming, and every raw byte must be printable ASCII (32-126) or
