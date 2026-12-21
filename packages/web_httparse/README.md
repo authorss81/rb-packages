@@ -133,11 +133,43 @@ otherwise. Spaces, tabs, colons, separators, NUL, DEL, and non-token control
 bytes are rejected. Byte lists with fractional, out-of-range, or non-byte
 elements are rejected with `no`. The function never raises.
 
+### Framing and smuggling helpers
+
+- `parse_content_length(value)` parses a single decimal Content-Length value
+  (text or byte list, optional surrounding OWS). Non-digits, commas, signs, and
+  malformed containers return `invalid_content_length`; values above
+  `9007199254740991` return `content_length_overflow`.
+- `content_length(headers)` resolves duplicate headers and comma-separated lists,
+  accepts a parse-result record, skips malformed non-text records, and reports
+  `conflicting_content_length` when values disagree.
+- `has_transfer_encoding(headers)` reports `yes` only for non-empty text
+  Transfer-Encoding fields.
+- `smuggling_conflicts(headers)` reports framing ambiguities:
+  `transfer_encoding_and_content_length`, `conflicting_content_length`,
+  `invalid_content_length`, `content_length_overflow`,
+  `invalid_transfer_encoding`, `duplicate_chunked`, and `chunked_not_final`.
+- `validate_framing_headers(headers)` and its alias `validate_framing(headers)`
+  summarize `content_length`, `has_content_length`, `has_transfer_encoding`,
+  `chunked`, `transfer_encoding`, and `conflicts` with an `ok`/`status` result.
+
+`parse_headers` can enforce these rules with `{reject_smuggling: yes}`,
+`{strict_framing: yes}`, `{reject_framing_conflicts: yes}`, or `{strict: yes}`,
+and can reject obs-fold with `{reject_obs_fold: yes}`,
+`{strict_obs_fold: yes}`, `{allow_obs_fold: no}`, `{obs_fold: no}`, or
+`{obs_fold: "reject"}` (returning `obs_fold_rejected`).
+
 ## Limits
 
 - `MAX_HEADERS`: default header count limit, 1024.
 - `MAX_HEADER_COUNT`: hard header count limit, 65536.
 - `MAX_INPUT_LENGTH`: header-block input limit, 16 MiB.
+- `MAX_LINE_LENGTH`: per-line limit, 65536 bytes (`line_too_large`).
+- `MAX_HEADER_NAME_LENGTH`: header name limit, 16384 bytes
+  (`header_name_too_long`).
+- `MAX_HEADER_VALUE_LENGTH`: folded header value limit, 262144 bytes
+  (`header_value_too_long`).
+- `MAX_CONTINUATION_COUNT`: obs-fold continuations per header, 1024
+  (`too_many_continuations`).
 
 ## Attribution
 
