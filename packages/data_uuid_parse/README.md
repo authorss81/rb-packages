@@ -247,6 +247,16 @@ say data_uuid_parse.uuid_format_urn("00112233-4455-6677-8899-aabbccddeeff")
 // urn:uuid:00112233-4455-6677-8899-aabbccddeeff
 ```
 
+These rendering helpers use the lenient input dialect (compact, braces,
+`urn:uuid:`, surrounding ASCII whitespace, and decimal byte lists). When
+rendering across a trust boundary, use the strict counterparts
+`uuid_hex_strict`, `uuid_format_upper_strict`, `uuid_format_compact_strict`,
+`uuid_format_braced_strict`, and `uuid_format_urn_strict`; they accept only
+canonical text, one `urn:uuid:` prefix, or a plain sixteen-byte whole-number
+list and reject lenient wrappers and decimal elements with `nothing`.
+`uuid_format_braced_strict` renders braces around strict input but does not
+accept braced input.
+
 ## Behaviour and edge cases
 
 - Exactly sixteen bytes are required; short and long lists are rejected.
@@ -356,6 +366,7 @@ rb test tests/data_uuid_parse_slice3_gap_hardening_test.rbl
 rb test tests/data_uuid_parse_slice3_numeric_hardening_test.rbl
 rb test tests/data_uuid_parse_slice3_decimal_precision_test.rbl
 rb test tests/data_uuid_parse_slice3_spec_test.rbl
+rb test tests/data_uuid_parse_slice3_requeue_edge_hardening_test.rbl
 rb test tests/data_uuid_parse_slice4_hardening_test.rbl
 rb test tests/data_uuid_parse_slice5_edge_test.rbl
 rb test tests/data_uuid_parse_slice6_strict_test.rbl

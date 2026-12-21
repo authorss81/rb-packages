@@ -9,9 +9,9 @@
 // interoperability: "urn:uuid:{...}" and compact values are accepted and
 // normalized to canonical output. Callers crossing a trust boundary must use
 // uuid_parse_strict / uuid_parse_bytes_strict / uuid_normalize_strict, which
-// accept only exact canonical 8-4-4-4-12 text or that same text behind one
-// "urn:uuid:" prefix and reject braces, compact text, duplicate prefixes, and
-// all outer whitespace. uuid_version reads the 4-bit version field,
+// accept only 8-4-4-4-12 text (ASCII hex digits in any case) or that same text
+// behind one "urn:uuid:" prefix and reject braces, compact text, duplicate
+// prefixes, and all outer whitespace. uuid_version reads the 4-bit version field,
 // uuid_variant classifies byte 8, uuid_is_nil / uuid_is_max distinguish the
 // RFC 9562 special UUIDs, uuid_is_valid reports whether a value is any accepted
 // text form or a valid sixteen-byte list, and uuid_equal compares two values
@@ -39,15 +39,25 @@
 // printable ASCII only, and rejects any input whose lowercase mapping changes
 // the character count (so overlong Unicode lookalikes cannot smuggle bytes
 // into the hex scanner).
+// The lenient render helpers uuid_format_upper / uuid_format_compact /
+// uuid_format_braced / uuid_format_urn must not gate security decisions; use
+// their strict counterparts uuid_format_upper_strict /
+// uuid_format_compact_strict / uuid_format_braced_strict /
+// uuid_format_urn_strict (plus uuid_hex_strict) instead. The strict byte path
+// emits canonical whole numbers only (whole floats such as 255.0 are floored to
+// 255, matching the lenient path), and the hex renderer rejects non-integral
+// values.
 // uuid_constant_time_equal compares two already-parsed canonical byte lists
-// (sixteen plain whole numbers in 0..255) with a fixed iteration count and
-// branchless difference accumulation, and rejects text, decimals, and other
-// shapes with `no` instead of parsing them. It does not promise constant-time
+// (sixteen plain runtime numbers in 0..255, normalized to plain integers) with
+// a fixed iteration count and branchless difference accumulation, and rejects
+// text, decimal-typed values, non-integral or non-finite numbers, nested
+// lists, and other shapes with `no` instead of parsing them. It accepts plain
+// runtime numbers that are whole floats such as -0.0 and 255.0 (normalizing
+// both to 0 and 255) because the runtime represents them as plain numbers;
+// strict parsing remains the canonical gate. It does not promise constant-time
 // behavior for malformed, non-finite, or non-canonical operand shapes: callers
 // must pre-validate both operands with uuid_parse_bytes_strict (or use
-// uuid_equal_strict) before treating the comparison as constant-time. It also
-// accepts whole-number floats such as -0.0 and 255.0 because the runtime
-// represents them as plain numbers; strict parsing is the canonical gate.
+// uuid_equal_strict) before treating the comparison as constant-time.
 // uuid_equal_bytes compares two values after lenient normalization.
 // Only ASCII text is accepted, and parsing is strict-first:
 // raw text is capped at DUP_MAX_RAW_TEXT characters before any trimming, and
@@ -78,10 +88,12 @@
 // with the strict path first and then call uuid_constant_time_equal on the
 // resulting canonical byte lists, which never parses inside the comparison.
 // Decimal byte elements in the lenient list path are accepted only when their
-// bounded canonical decimal text is 1..3 ASCII digits representing 0..255;
-// runtime decimals are already capped at 18 fractional places and about 39
-// significant digits, and the text is length-capped before digit parsing, so
-// adversarial exponent/scale forms cannot force unbounded work.
+// bounded canonical decimal text is exactly 1..3 ASCII digits representing
+// 0..255 (so any fractional, signed, or exponent form, and any near-byte
+// decimal rounded or truncated by the runtime, is rejected); runtime decimals
+// are already capped at 18 fractional places and about 39 significant digits,
+// and the text is length-capped before digit parsing, so adversarial
+// exponent/scale forms cannot force unbounded work.
 //
 // The layout follows RFC 9562 (which obsoletes RFC 4122) and the parsing
 // behaviour is informed by Python's uuid module, Go's google/uuid package,
@@ -125,10 +137,15 @@ module data_uuid_parse
         if not is_text(dup_dbn_text) then
             give back nothing
         end
-        if length(dup_dbn_text) < 1 then
+        // Exactness gate: decimal.to_text is the canonical exact spelling, so
+        // only a bare 1..3 digit integer can pass. Fractional, signed, or
+        // exponent spellings (including runtime-rounded near-byte values) are
+        // rejected before digit parsing.
+        set dup_dbn_text_length to length(dup_dbn_text)
+        if dup_dbn_text_length < 1 then
             give back nothing
         end
-        if length(dup_dbn_text) > 3 then
+        if dup_dbn_text_length > 3 then
             give back nothing
         end
         set dup_dbn_value to 0
@@ -157,24 +174,35 @@ module data_uuid_parse
         if not is_number(value) then
             give back nothing
         end
-        // Range checks reject out-of-range and non-finite values before any
-        // arithmetic; self-inequality rejects NaN without a blanket catch.
-        if value < 0 then
+        // All comparisons and math.floor run under try/catch: exotic runtime
+        // numbers (out-of-range doubles, non-finite spellings, or values whose
+        // numeric operators raise) are clean `nothing` rejections.
+        set dup_tn_whole to nothing
+        try
+            // Self-inequality rejects NaN before any range comparison without
+            // relying on NaN comparison semantics.
+            if value is value then
+                if value >= 0 then
+                    if value <= 255 then
+                        if value is math.floor(value) then
+                            // Floor whole floats so callers always receive a
+                            // plain integer byte.
+                            set dup_tn_whole to math.floor(value)
+                        end
+                    end
+                end
+            end
+        catch dup_tn_problem
             give back nothing
         end
-        if value > 255 then
+        if dup_tn_whole is nothing then
             give back nothing
         end
-        if value is not value then
-            give back nothing
+        // Normalize negative zero so lenient byte lists never carry -0.0.
+        if dup_tn_whole is 0 then
+            set dup_tn_whole to 0
         end
-        if value is not math.floor(value) then
-            give back nothing
-        end
-        if value is 0 then
-            give back 0
-        end
-        give back math.floor(value)
+        give back dup_tn_whole
     end
 
     to _dup_is_ascii_space(byte_value)
@@ -306,7 +334,18 @@ module data_uuid_parse
         if dup_body is nothing then
             give back nothing
         end
-        set dup_lower to lowercase(dup_body)
+        set dup_lower to nothing
+        try
+            set dup_lower to lowercase(dup_body)
+        catch dup_lower_problem
+            give back nothing
+        end
+        if not is_text(dup_lower) then
+            give back nothing
+        end
+        if length(dup_lower) is not length(dup_body) then
+            give back nothing
+        end
         // Accepted wrappers are a lenient input dialect, not RFC 8141 URN
         // syntax: "urn:uuid:{...}" and "urn:uuid:compact" are normalized to
         // canonical output by uuid_format before crossing trust boundaries.
@@ -458,7 +497,10 @@ module data_uuid_parse
         try
             if value is value then
                 if value is math.floor(value) then
-                    set dup_sbn_whole to value
+                    // Floor whole floats so strict byte lists always carry
+                    // plain integers (for example 255.0 -> 255), matching
+                    // the lenient path at _dup_try_number.
+                    set dup_sbn_whole to math.floor(value)
                 end
             end
         catch dup_sbn_problem
@@ -467,10 +509,17 @@ module data_uuid_parse
         if dup_sbn_whole is nothing then
             give back nothing
         end
-        if dup_sbn_whole < 0 then
+        set dup_sbn_in_range to no
+        try
+            if dup_sbn_whole >= 0 then
+                if dup_sbn_whole <= 255 then
+                    set dup_sbn_in_range to yes
+                end
+            end
+        catch dup_sbn_range_problem
             give back nothing
         end
-        if dup_sbn_whole > 255 then
+        if dup_sbn_in_range is no then
             give back nothing
         end
         // Normalize negative zero so strict byte lists never carry -0.0.
@@ -521,6 +570,14 @@ module data_uuid_parse
     end
 
     to _dup_bytes_from_hex(hex_text)
+        // Defense in depth: only a 32-character hex string may be decoded.
+        // All public callers already guarantee this through the scanners.
+        if not is_text(hex_text) then
+            give back nothing
+        end
+        if length(hex_text) is not DUP_COMPACT_HEX_LEN then
+            give back nothing
+        end
         set dup_bytes to []
         set dup_index to 0
         while dup_index < DUP_COMPACT_HEX_LEN
@@ -568,21 +625,116 @@ module data_uuid_parse
     end
 
     to _dup_byte_to_hex(value)
-        set dup_high to math.floor(value / 16)
-        set dup_low to value % 16
+        // Defense in depth: every caller already validates a canonical byte,
+        // but normalize whole floats (including -0.0) and reject non-integral,
+        // out-of-range, or non-finite values before using them as text.slice
+        // indices or % operands.
+        if type_of(value) is not "number" then
+            give back nothing
+        end
+        if not is_number(value) then
+            give back nothing
+        end
+        set dup_bth_whole to nothing
+        try
+            if value is value then
+                if math.floor(value) is value then
+                    set dup_bth_whole to math.floor(value)
+                end
+            end
+        catch dup_bth_problem
+            give back nothing
+        end
+        if dup_bth_whole is nothing then
+            give back nothing
+        end
+        set dup_bth_in_range to no
+        try
+            if dup_bth_whole >= 0 then
+                if dup_bth_whole <= 255 then
+                    set dup_bth_in_range to yes
+                end
+            end
+        catch dup_bth_range_problem
+            give back nothing
+        end
+        if dup_bth_in_range is no then
+            give back nothing
+        end
+        if dup_bth_whole is 0 then
+            set dup_bth_whole to 0
+        end
+        set dup_high to math.floor(dup_bth_whole / 16)
+        set dup_low to dup_bth_whole % 16
         give back text.slice(DUP_HEX, dup_high, 1) + text.slice(DUP_HEX, dup_low, 1)
     end
 
     to _dup_hex_from_bytes(dup_hfb_bytes)
+        // Defense in depth: renderers only ever receive sixteen validated bytes.
+        if not is_list(dup_hfb_bytes) then
+            give back nothing
+        end
+        if length(dup_hfb_bytes) is not 16 then
+            give back nothing
+        end
         set dup_hfb_parts to []
         for each dup_hfb_byte in dup_hfb_bytes
-            set dup_hfb_parts to push(dup_hfb_parts, _dup_byte_to_hex(dup_hfb_byte))
+            if type_of(dup_hfb_byte) is not "number" then
+                give back nothing
+            end
+            if not is_number(dup_hfb_byte) then
+                give back nothing
+            end
+            // Reject NaN/Infinity and non-integral numbers: _dup_byte_to_hex
+            // relies on whole-number indices into DUP_HEX, so floats such as
+            // 1.5 or 255.5 must never reach it.
+            set dup_hfb_whole to nothing
+            try
+                if dup_hfb_byte is dup_hfb_byte then
+                    if math.floor(dup_hfb_byte) is dup_hfb_byte then
+                        set dup_hfb_whole to math.floor(dup_hfb_byte)
+                    end
+                end
+            catch dup_hfb_problem
+                give back nothing
+            end
+            if dup_hfb_whole is nothing then
+                give back nothing
+            end
+            set dup_hfb_in_range to no
+            try
+                if dup_hfb_whole >= 0 then
+                    if dup_hfb_whole <= 255 then
+                        set dup_hfb_in_range to yes
+                    end
+                end
+            catch dup_hfb_range_problem
+                give back nothing
+            end
+            if dup_hfb_in_range is no then
+                give back nothing
+            end
+            // Normalize negative zero before indexing DUP_HEX via _byte_to_hex.
+            if dup_hfb_whole is 0 then
+                set dup_hfb_whole to 0
+            end
+            set dup_hfb_part to _dup_byte_to_hex(dup_hfb_whole)
+            if not is_text(dup_hfb_part) then
+                give back nothing
+            end
+            set dup_hfb_parts to push(dup_hfb_parts, dup_hfb_part)
         end
         give back text.join(dup_hfb_parts, "")
     end
 
     to _dup_canonical_from_bytes(dup_cfb_bytes)
         set dup_cfb_hex to _dup_hex_from_bytes(dup_cfb_bytes)
+        if not is_text(dup_cfb_hex) then
+            give back nothing
+        end
+        if length(dup_cfb_hex) is not DUP_COMPACT_HEX_LEN then
+            give back nothing
+        end
         give back text.slice(dup_cfb_hex, 0, 8) + "-" + text.slice(dup_cfb_hex, 8, 4) + "-" + text.slice(dup_cfb_hex, 12, 4) + "-" + text.slice(dup_cfb_hex, 16, 4) + "-" + text.slice(dup_cfb_hex, 20, 12)
     end
 
@@ -685,18 +837,77 @@ module data_uuid_parse
     end
 
     to uuid_format_upper(value)
+        // Lenient dialect only (compact, braces, urn:uuid:, surrounding ASCII
+        // whitespace, and decimal byte lists). For trust-boundary rendering use
+        // uuid_format_upper_strict or uuid_normalize_strict.
         set dup_upper_text to uuid_format(value)
         if dup_upper_text is nothing then
             give back nothing
         end
-        give back uppercase(dup_upper_text)
+        set dup_upper_rendered to nothing
+        try
+            set dup_upper_rendered to uppercase(dup_upper_text)
+        catch dup_upper_problem
+            give back nothing
+        end
+        if not is_text(dup_upper_rendered) then
+            give back nothing
+        end
+        if length(dup_upper_rendered) is not DUP_CANONICAL_TEXT_LEN then
+            give back nothing
+        end
+        give back dup_upper_rendered
+    end
+
+    to uuid_format_upper_strict(value)
+        // Strict counterpart of uuid_format_upper: canonical or one urn:uuid:
+        // prefix (any ASCII case) or a plain sixteen-byte list, rendered as
+        // uppercase canonical text. Lenient wrappers and decimals are rejected.
+        set dup_us_text to uuid_normalize_strict(value)
+        if dup_us_text is nothing then
+            give back nothing
+        end
+        set dup_us_rendered to nothing
+        try
+            set dup_us_rendered to uppercase(dup_us_text)
+        catch dup_us_problem
+            give back nothing
+        end
+        if not is_text(dup_us_rendered) then
+            give back nothing
+        end
+        if length(dup_us_rendered) is not DUP_CANONICAL_TEXT_LEN then
+            give back nothing
+        end
+        give back dup_us_rendered
+    end
+
+    to uuid_hex_strict(value)
+        // Strict counterpart of uuid_hex: canonical or one urn:uuid: prefix
+        // (any ASCII case) or a plain sixteen-byte list, rendered as 32
+        // lowercase hex digits. Lenient wrappers and decimals are rejected.
+        set dup_hs_bytes to _dup_strict_bytes(value)
+        if dup_hs_bytes is nothing then
+            give back nothing
+        end
+        give back _dup_hex_from_bytes(dup_hs_bytes)
     end
 
     to uuid_format_compact(value)
+        // Lenient dialect only; see uuid_hex and uuid_hex_strict.
         give back uuid_hex(value)
     end
 
+    to uuid_format_compact_strict(value)
+        // Strict counterpart of uuid_format_compact.
+        give back uuid_hex_strict(value)
+    end
+
     to uuid_format_braced(value)
+        // Lenient dialect only (compact, braces, urn:uuid:, surrounding ASCII
+        // whitespace, and decimal byte lists). For trust-boundary rendering use
+        // uuid_format_braced_strict (note that strict input never carries
+        // braces; this renders braces around strict canonical/list input).
         set dup_braced_text to uuid_format(value)
         if dup_braced_text is nothing then
             give back nothing
@@ -704,12 +915,35 @@ module data_uuid_parse
         give back "{" + dup_braced_text + "}"
     end
 
+    to uuid_format_braced_strict(value)
+        // Strict counterpart of uuid_format_braced: renders braces around the
+        // strict canonical form. Braced input itself is rejected by design.
+        set dup_bs_text to uuid_normalize_strict(value)
+        if dup_bs_text is nothing then
+            give back nothing
+        end
+        give back "{" + dup_bs_text + "}"
+    end
+
     to uuid_format_urn(value)
+        // Lenient dialect only (compact, braces, urn:uuid:, surrounding ASCII
+        // whitespace, and decimal byte lists). For trust-boundary rendering use
+        // uuid_format_urn_strict.
         set dup_urn_text to uuid_format(value)
         if dup_urn_text is nothing then
             give back nothing
         end
         give back "urn:uuid:" + dup_urn_text
+    end
+
+    to uuid_format_urn_strict(value)
+        // Strict counterpart of uuid_format_urn: renders a single lowercase
+        // "urn:uuid:" prefix over the strict canonical form.
+        set dup_urns_text to uuid_normalize_strict(value)
+        if dup_urns_text is nothing then
+            give back nothing
+        end
+        give back "urn:uuid:" + dup_urns_text
     end
 
     to uuid_version(value)
@@ -926,6 +1160,7 @@ module data_uuid_parse
 
     export uuid_parse, uuid_format, uuid_version, uuid_is_nil
     export uuid_hex, uuid_format_upper, uuid_format_compact, uuid_format_braced, uuid_format_urn
+    export uuid_hex_strict, uuid_format_upper_strict, uuid_format_compact_strict, uuid_format_braced_strict, uuid_format_urn_strict
     export uuid_variant, uuid_is_valid, uuid_equal, uuid_is_max
     export uuid_parse_bytes, uuid_normalize, uuid_is_canonical, uuid_equal_bytes
     export uuid_parse_strict, uuid_parse_bytes_strict, uuid_normalize_strict

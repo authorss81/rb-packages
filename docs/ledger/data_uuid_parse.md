@@ -354,3 +354,53 @@ module (PSF-2.0), Go's `github.com/google/uuid` (BSD-3-Clause), and the Rust
 `uuid` crate (Apache-2.0 OR MIT). This package remains an original pure
 Redblue implementation with no copied upstream source, FFI shims, native
 extensions, placeholders, or external processes.
+
+## Slice 3 Requeue (pkg-data-179)
+
+Scope: requeued hardening pass after retirement. All existing public functions,
+tests, sentinels, and lenient/strict dialect boundaries remain unchanged.
+
+### Source changes
+
+- `_dup_try_number` now rejects NaN before any numeric comparison, so the
+  non-finite check cannot depend on runtime NaN comparison semantics.
+- `_dup_hex_text` wraps `lowercase` in a clean failure path and rejects any
+  case-mapping that changes the character count, mirroring the strict scanner.
+- `_dup_bytes_from_hex` now enforces an exact 32-character hex input and
+  `_dup_hex_from_bytes` / `_dup_canonical_from_bytes` enforce a sixteen-byte
+  list of numbers in `0..255` before indexing or slicing. These are internal
+  defense-in-depth guards; public callers already validate through the
+  scanners and normalizers.
+
+### Tests
+
+- Added `tests/data_uuid_parse_slice3_requeue_edge_hardening_test.rbl` (28
+  tests), one new edge or failure case per public function:
+  - 64/65-character padded canonical, URN, and URN-plus-braced forms for
+    `uuid_parse`, `uuid_normalize`, `uuid_format`, `uuid_format_upper`,
+    `uuid_format_compact`, `uuid_format_braced`, `uuid_format_urn`,
+    `uuid_version`, `uuid_variant`, `uuid_is_valid`, `uuid_equal_bytes`, and
+    `uuid_equal`.
+  - 45-character uppercase URNs on `uuid_parse_strict`,
+    `uuid_parse_bytes_strict`, `uuid_normalize_strict`, `uuid_parse_canonical`,
+    `uuid_version_strict`, `uuid_variant_strict`, `uuid_is_valid_strict`,
+    `uuid_equal_strict`, `uuid_is_nil_strict`, and `uuid_is_max_strict`.
+  - All-negative-zero decimal lists rejected by strict paths and normalized
+    by lenient paths for `uuid_parse_bytes`, `uuid_format`, `uuid_hex`,
+    `uuid_is_valid`, `uuid_is_nil`, `uuid_is_max`, and `uuid_equal_bytes`.
+  - Whole-float exponent (`1.0e2`) decoding for version, variant, strict list,
+    and canonical formatting paths.
+  - 36-character canonical text with NUL, VT, FF, and DEL bytes in each hyphen
+    position rejected by `uuid_is_canonical`.
+  - Aliased list identity, one-byte differences, 15/17-element operands, and
+    decimal-element rejection for `uuid_constant_time_equal`.
+
+### Verification
+
+- `bash ops-core/verify.sh data_uuid_parse target-repo`: exit 0,
+  `[PASS] Package 'data_uuid_parse' passed delta verification (30 test file(s)).`
+- `rb test tests/data_uuid_parse_slice3_requeue_edge_hardening_test.rbl`:
+  28/28 passing.
+- `rb lint` passes for `src/data_uuid_parse.rb` and the new test file.
+
+No `[BLOCKED_BY_CORE]` items were encountered.
