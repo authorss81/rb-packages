@@ -4,8 +4,7 @@ Pure Redblue CRC-32 IEEE 802.3 and CRC-32C Castagnoli checksums. Both CRC
 families are table-driven, streaming-capable, and use exact modulo 2^32
 arithmetic. The package also exposes Adler-32 and FNV-1a 64-bit helpers. There
 are no FFI shims, native extensions, external processes, or generated code.
-The canonical source is `src/crypto_crc32_checksum.rbl`; the compatibility
-source `src/crypto_crc32_checksum.rb` is kept in sync with it.
+The single canonical source is `src/crypto_crc32_checksum.rbl`.
 
 ## Install and import
 
@@ -66,9 +65,10 @@ expect value to be C.crc32_ieee("The quick brown fox jumps over the lazy dog")
 state record, and `crc32_final(state)` returns its checksum. A third argument
 to `crc32_update(state, data, algorithm)` validates and overrides the record's
 algorithm for that update; an override that changes the algorithm is rejected
-when the state already contains data. `crc32_final` validates only the `value`
-field and deliberately ignores the record's `algorithm` and `length` metadata,
-so callers that build records by hand should treat those fields as advisory.
+when the state already contains data. Both `crc32_update` and `crc32_final`
+reject state records that are missing any of `algorithm`, `value`, or `length`,
+and validate all three fields before use, so forged or truncated records fail
+closed with a catchable error.
 
 ### `crc32_hex(data, option, extra)`
 
@@ -91,10 +91,11 @@ expect C.crc32_hex("") to be "00000000"
 
 Compares a checksum with `expected` and answers `yes` or `no`. `expected` may be
 a whole number, decimal text, hexadecimal text, or `0x`-prefixed hexadecimal
-text. Bare all-digit text is always parsed as decimal; bare text containing
-`a` through `f` is parsed as hexadecimal; use the `0x` prefix to force
-hexadecimal parsing when a hexadecimal checksum contains only digits. Leading
-zeros are accepted before the numeric range check. For convenience the
+text. Bare all-digit text is ambiguous and is accepted as either a decimal or
+a hexadecimal checksum when both interpretations fit in 32 bits; use the `0x`
+prefix to force hexadecimal parsing or make the intent explicit. Bare text
+containing `a` through `f` is parsed as hexadecimal. Leading zeros are accepted
+before the numeric range check. For convenience the
 arguments may be reversed when unambiguous: a numeric or `decimal` expected
 checksum may precede text or byte-list data, and an expected-checksum text may
 precede byte-list data. A mismatch returns `no` without raising. Corrupted or unparseable checksums are also reported as `no`.
@@ -115,12 +116,16 @@ Algorithm-dispatching verifier. It accepts all CRC aliases listed below
 (including `crc32`/`ieee` and `crc32c`/`castagnoli`), plus `adler32`/`adler`
 and `fnv1a_64`/`fnv1a`/`fnv`; the default is `crc32`. FNV-1a 64 expectations
 may be exact `decimal` values, decimal text, or `0x`-prefixed hexadecimal text.
-Bare all-digit text is always decimal for FNV-1a 64 as well, so a
-hexadecimal checksum containing only digits must use the `0x` prefix.
-FNV-1a 64 expectations above `18446744073709551615` (including long decimal
-text and large finite numbers) are treated as an unparseable checksum and
-return `no` without raising. The data is still validated first, so invalid or
-over-limit input raises even when the expectation is unparseable.
+Bare all-digit text is ambiguous and accepted as either decimal or hexadecimal
+when both interpretations fit in 64 bits; use the `0x` prefix to force
+hexadecimal parsing. Binary `number` expectations for FNV-1a 64 must be exact
+whole numbers no larger than `9007199254740991` (2^53 - 1); larger numbers are
+already rounded by the interpreter and are rejected as ambiguous, so use
+`decimal` or text for full 64-bit values. FNV-1a 64 expectations above
+`18446744073709551615` (including long decimal text and large finite numbers)
+are treated as an unparseable checksum and return `no` without raising. The
+data is still validated first, so invalid or over-limit input raises even when
+the expectation is unparseable.
 
 ```redblue
 expect C.verify_checksum("abc", 891568578) to be yes
@@ -138,7 +143,9 @@ empty input hashes to `1`.
 
 Return the 64-bit FNV-1a hash as an exact Redblue `decimal` value or as sixteen
 lowercase hexadecimal digits. A 64-bit result is larger than an f64 can
-represent exactly, so the decimal type preserves every bit.
+represent exactly, so the decimal type preserves every bit; the decimal return
+type is an intentional exactness exception to the 32-bit CRC/Adler helpers,
+which return `number`.
 
 ```redblue
 expect decimal.to_text(C.fnv1a_64("")) to be "14695981039346656037"
@@ -164,10 +171,12 @@ expect C.fnv1a_64_hex("abc") to be "e71fa2190541574b"
   after conversion. Byte lists are refused before scanning. Stream large
   payloads in bounded chunks with `crc32_update` when needed.
 - Running checksums must be whole numbers from `0` to `4294967295`. A
-  streaming state record whose `length` field is not a whole number from `0` to
-  `9007199254740991` is refused with a catchable error, and an update that
-  would make the length exceed that limit is also refused. A state may reach
-  exactly `9007199254740991`, but adding another byte to that state is rejected.
+  streaming state record must contain valid `algorithm`, `value`, and `length`
+  fields; missing or malformed metadata is refused with a catchable error by
+  both `crc32_update` and `crc32_final`. A `length` field that is not a whole
+  number from `0` to `9007199254740991` is refused, and an update that would
+  make the length exceed that limit is also refused. A state may reach exactly
+  `9007199254740991`, but adding another byte to that state is rejected.
 - Unknown algorithm names are rejected without echoing untrusted caller text,
   and over-long algorithm names are rejected before matching. Algorithm
   matching is case-insensitive and accepts catalogue-style spellings such as
@@ -182,8 +191,11 @@ expect C.fnv1a_64_hex("abc") to be "e71fa2190541574b"
   is modeled on zlib `crc32`, Python `binascii.crc32`, Go `hash/crc32`, and the
   Rust `crc` and `crc32fast` crates; the implementation is original pure
   Redblue.
-- CRC-32, Adler-32, and FNV-1a are non-cryptographic checksums, not
-  authentication tags or MACs. They detect accidental corruption only and must
-  not be used to authenticate data or resist deliberate tampering. Both
-  `crc32_verify` and `verify_checksum` compare with ordinary equality, which is
-  not constant-time; do not use them for secret or adversarial verification.
+- **Security warning:** CRC-32, CRC-32C, Adler-32, and FNV-1a are
+  non-cryptographic checksums, not authentication tags or MACs. They detect
+  accidental corruption only and must not be used to authenticate data, derive
+  keys, or resist deliberate tampering; an adversary can forge a matching
+  checksum trivially. Both `crc32_verify` and `verify_checksum` use a
+  best-effort fixed-width comparison that scans every checksum digit without
+  early exit, but this is not a cryptographic constant-time guarantee and these
+  helpers must never be used for secrets or adversarial authentication.

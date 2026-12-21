@@ -230,9 +230,8 @@ test "slice3 edge: crc32_final rejects damaged records without raising unexpecte
     expect C.crc32_final(nothing) to be 0
     expect C.crc32_final(0) to be 0
     expect C.crc32_final(decimal.from_number(4294967295)) to be 4294967295
-    expect C.crc32_final({value: 0}) to be 0
-    expect C.crc32_final({algorithm: "sha999", value: 4294967295, length: -1}) to be 4294967295
-    set bad to [{value: -1}, {value: 1.5}, {value: "0"}, {value: yes}, {value: nothing}, {value: [0]}, {value: {a: 1}}, {value: decimal.from_text("4294967296")}, {algorithm: "ieee"}, {}, {value: 4294967296}]
+    expect C.crc32_final({algorithm: "ieee", value: 0, length: 0}) to be 0
+    set bad to [{value: -1}, {value: 1.5}, {value: "0"}, {value: yes}, {value: nothing}, {value: [0]}, {value: {a: 1}}, {value: decimal.from_text("4294967296")}, {algorithm: "ieee"}, {}, {value: 4294967296}, {value: 0}, {algorithm: "sha999", value: 4294967295, length: -1}, {algorithm: "ieee", value: 0, length: -1}]
     for each value in bad
         set caught to no
         try

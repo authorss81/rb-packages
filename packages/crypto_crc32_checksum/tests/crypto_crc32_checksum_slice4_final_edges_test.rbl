@@ -63,8 +63,8 @@ test "slice3 final: explicit state round-trips empty chunks and exact maximum va
     expect max_empty.value to be 4294967295
     expect max_empty.length to be 0
     expect C.crc32_final(max_empty) to be 4294967295
-    expect C.crc32_final({algorithm: "ieee", value: decimal.from_text("4294967295"), length: "ignored"}) to be 4294967295
-    expect C.crc32_final({algorithm: "castagnoli", value: decimal.from_text("0"), length: -1, extra: yes}) to be 0
+    expect C.crc32_final({algorithm: "ieee", value: decimal.from_text("4294967295"), length: 0}) to be 4294967295
+    expect C.crc32_final({algorithm: "castagnoli", value: decimal.from_text("0"), length: 0, extra: yes}) to be 0
     set one to C.crc32_update(C.crc32_init("crc32c"), [97])
     expect one.length to be 1
     expect C.crc32_final(one) to be C.crc32_castagnoli([97])
@@ -97,7 +97,17 @@ test "slice3 final: explicit state round-trips empty chunks and exact maximum va
     catch problem
         set caught to caught + 1
     end
-    expect caught to be 4
+    try
+        C.crc32_final({algorithm: "ieee", value: 0})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        C.crc32_final({algorithm: "ieee", value: 0, length: "ignored"})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 6
 end
 test "slice3 final: crc32_update permutations agree for mixed chunk sizes"
     import crypto_crc32_checksum to C

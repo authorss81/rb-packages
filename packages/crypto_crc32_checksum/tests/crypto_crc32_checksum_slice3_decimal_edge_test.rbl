@@ -159,6 +159,6 @@ test "slice3 decimal edge: decimal streaming metadata and algorithm overrides ar
         expect rejected to be yes
     end
 
-    expect C.crc32_final({value: decimal.from_number(4294967295)}) to be 4294967295
+    expect C.crc32_final({algorithm: "ieee", value: decimal.from_number(4294967295), length: 0}) to be 4294967295
     expect C.crc32_ieee("abc") to be 891568578
 end

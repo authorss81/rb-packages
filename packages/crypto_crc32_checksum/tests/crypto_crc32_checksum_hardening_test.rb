@@ -1,7 +1,7 @@
 // Hardening coverage for crypto_crc32_checksum: ambiguous expected-text
 // parsing, leading-zero widths, decimal byte values, state algorithm
 // overrides, argument-order normalization, and sanitized errors.
-test "crc32_verify parses all-digit expected text as decimal only"
+test "crc32_verify accepts all-digit expected text as decimal or hex"
     import crypto_crc32_checksum to C
     set data to [120, 120, 29, 240, 161]
     expect C.crc32_ieee(data) to be 10000000
@@ -9,17 +9,17 @@ test "crc32_verify parses all-digit expected text as decimal only"
     expect C.crc32_verify(data, to_text(C.crc32_ieee(data))) to be yes
     set other to [120, 188, 204, 209, 167]
     expect C.crc32_ieee(other) to be 268435456
-    expect C.crc32_verify(other, "10000000") to be no
+    expect C.crc32_verify(other, "10000000") to be yes
     expect C.crc32_verify(other, 10000000) to be no
     expect C.crc32_verify(other, "0x10000000") to be yes
     expect C.crc32_verify(other, 268435456) to be yes
     expect C.crc32_verify("😀", "88978756") to be yes
     expect C.crc32_verify("😀", to_text(C.crc32_ieee("😀"))) to be yes
 end
-test "crc32_verify requires explicit hex for all-digit hexadecimal output"
+test "crc32_verify accepts unprefixed all-digit hexadecimal output"
     import crypto_crc32_checksum to C
     expect C.crc32_hex("an") to be "97350446"
-    expect C.crc32_verify("an", "97350446") to be no
+    expect C.crc32_verify("an", "97350446") to be yes
     expect C.crc32_verify("an", "0x97350446") to be yes
     expect C.crc32_verify("an", 2536834118) to be yes
     expect C.crc32_verify("an", "97350447") to be no
@@ -395,8 +395,17 @@ test "over-long algorithm text is capped before trimming and lowercasing"
     end
     expect caught to be yes
 end
-test "crc32_final trusts only the record value field"
+test "crc32_final rejects forged or malformed state records"
     import crypto_crc32_checksum to C
-    expect C.crc32_final({algorithm: "sha999", value: 0, length: -1}) to be 0
-    expect C.crc32_final({algorithm: "ieee", value: 891568578, length: -1}) to be 891568578
+    set bad_states to [{algorithm: "sha999", value: 0, length: -1}, {algorithm: "ieee", value: 891568578, length: -1}, {value: 0}, {algorithm: "ieee", length: 0}, {algorithm: "ieee", value: 0}]
+    set caught to 0
+    for each state in bad_states
+        try
+            C.crc32_final(state)
+        catch problem
+            set caught to caught + 1
+        end
+    end
+    expect caught to be 5
+    expect C.crc32_final({algorithm: "ieee", value: 891568578, length: 3}) to be 891568578
 end

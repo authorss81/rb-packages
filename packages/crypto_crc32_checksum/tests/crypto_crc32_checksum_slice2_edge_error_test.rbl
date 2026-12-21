@@ -77,15 +77,15 @@ test "slice2 addendum: duplicate optional arguments and bad option types fail"
     expect caught to be yes
     expect C.crc32_hex("abc", "upper", "upper") to be "352441C2"
 end
-test "slice2 addendum: crc32_final accepts raw values and ignores advisory keys"
+test "slice2 addendum: crc32_final accepts raw values and validates record keys"
     import crypto_crc32_checksum to C
     expect C.crc32_final(nothing) to be 0
     expect C.crc32_final(0) to be 0
     expect C.crc32_final(4294967295) to be 4294967295
     expect C.crc32_final(decimal.from_number(4294967295)) to be 4294967295
-    expect C.crc32_final({value: 123, algorithm: "not-checked", length: 999}) to be 123
+    expect C.crc32_final({value: 123, algorithm: "ieee", length: 0}) to be 123
     set caught to 0
-    set damaged_states to [{value: 4294967296}, {value: -1}, {value: "1"}, {value: 1.5}, {algorithm: "ieee"}, [0]]
+    set damaged_states to [{value: 4294967296}, {value: -1}, {value: "1"}, {value: 1.5}, {algorithm: "ieee"}, [0], {value: 123}, {value: 123, algorithm: "not-checked", length: 999}, {value: 123, algorithm: "ieee", length: "bad"}]
     for each damaged in damaged_states
         try
             C.crc32_final(damaged)
@@ -93,7 +93,7 @@ test "slice2 addendum: crc32_final accepts raw values and ignores advisory keys"
             set caught to caught + 1
         end
     end
-    expect caught to be 6
+    expect caught to be 9
 end
 test "slice2 addendum: unsupported expectation shapes answer no without raising"
     import crypto_crc32_checksum to C

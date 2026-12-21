@@ -85,22 +85,32 @@ test "requeue public api: crc32_init separator-mixed aliases and empty names"
     expect caught to be 2
 end
 
-test "requeue public api: crc32_final ignores advisory metadata but validates value"
+test "requeue public api: crc32_final validates all state metadata"
     import crypto_crc32_checksum to C
-    expect C.crc32_final({algorithm: nothing, value: 4294967295, length: "bad"}) to be 4294967295
-    expect C.crc32_final({value: decimal.from_text("4294967295")}) to be 4294967295
+    expect C.crc32_final({algorithm: "ieee", value: 4294967295, length: 0}) to be 4294967295
+    expect C.crc32_final({algorithm: "castagnoli", value: decimal.from_text("4294967295"), length: 12}) to be 4294967295
     set caught to 0
+    try
+        C.crc32_final({algorithm: nothing, value: 4294967295, length: "bad"})
+    catch problem
+        set caught to caught + 1
+    end
+    try
+        C.crc32_final({value: decimal.from_text("4294967295")})
+    catch problem
+        set caught to caught + 1
+    end
     try
         C.crc32_final({algorithm: "ieee", length: 0})
     catch problem
         set caught to caught + 1
     end
     try
-        C.crc32_final({value: decimal.from_text("4294967296")})
+        C.crc32_final({algorithm: "ieee", value: decimal.from_text("4294967296"), length: 0})
     catch problem
         set caught to caught + 1
     end
-    expect caught to be 2
+    expect caught to be 4
 end
 
 test "requeue public api: crc32_hex separator-mixed aliases and style order"

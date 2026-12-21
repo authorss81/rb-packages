@@ -248,10 +248,10 @@ test "slice2 remaining: verifier numeric boundaries and FNV text widths are exac
     expect C.crc32_verify("", 4294967296) to be no
     expect C.crc32_verify("", -1) to be no
     expect C.crc32_verify("", 1.5) to be no
-    expect C.verify_checksum("171", "4565301818197840", "fnv") to be no
+    expect C.verify_checksum("171", "4565301818197840", "fnv") to be yes
     expect C.verify_checksum("171", "5000455841306474560", "fnv") to be yes
     expect C.verify_checksum("171", "0x4565301818197840", "fnv") to be yes
-    expect C.verify_checksum("171", "04565301818197840", "fnv") to be no
+    expect C.verify_checksum("171", "04565301818197840", "fnv") to be yes
     expect C.verify_checksum("171", "0x04565301818197840", "fnv") to be yes
     expect C.verify_checksum("abc", "891568578", "fnv") to be no
     expect C.crc32_verify("352441c2", [97, 98, 99]) to be yes
@@ -397,7 +397,19 @@ test "slice2 remaining: streaming metadata accepts exact decimals and rejects da
         end
     end
     expect caught to be 7
-    expect C.crc32_final({value: 123, algorithm: 7, length: "advisory"}) to be 123
+    set forged_caught to 0
+    try
+        C.crc32_final({value: 123, algorithm: 7, length: "advisory"})
+    catch problem
+        set forged_caught to forged_caught + 1
+    end
+    try
+        C.crc32_final({value: 123, algorithm: "ieee"})
+    catch problem
+        set forged_caught to forged_caught + 1
+    end
+    expect forged_caught to be 2
+    expect C.crc32_final({value: 123, algorithm: "ieee", length: 1}) to be 123
 end
 test "slice2 remaining: independent reference vectors for every hash family"
     import crypto_crc32_checksum to C

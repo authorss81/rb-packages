@@ -139,7 +139,7 @@ test "requeue edge: crc32_final rejects fractionally padded decimal values"
     end
     expect caught to be 2
     expect C.crc32_final(decimal.from_text("4294967295.000000000000000000")) to be 4294967295
-    expect C.crc32_final({value: decimal.from_text("0.000000000000000000")}) to be 0
+    expect C.crc32_final({algorithm: "ieee", value: decimal.from_text("0.000000000000000000"), length: 0}) to be 0
 end
 test "requeue edge: crc32_hex rejects fractionally padded decimal initials"
     import crypto_crc32_checksum to C
