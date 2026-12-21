@@ -121,15 +121,13 @@ test "slice3 stress: five hundred quoted request values reject escaped delimiter
         set line_index to line_index + 1
     end
     set set_cookies to W.parse_set_cookie(lines)
-    expect length(set_cookies) to be 300
-    expect set_cookies[0].value to be "p;q"
-    expect set_cookies[0].path is nothing to be yes
-    expect set_cookies[0].attributes.x is nothing to be yes
-    expect set_cookies[0].secure to be yes
-    expect set_cookies[299].value to be "p;q"
-    expect set_cookies[299].path is nothing to be yes
-    expect set_cookies[299].attributes.x is nothing to be yes
-    expect set_cookies[299].secure to be yes
+    expect length(set_cookies) to be 0
+    set rejected to W.parse_set_cookie(lines[0])
+    expect rejected.name to be ""
+    expect rejected.value to be ""
+    expect rejected.path is nothing to be yes
+    expect rejected.attributes.x is nothing to be yes
+    expect rejected.secure to be no
 end
 test "slice3 stress: six hundred full Set-Cookie lines parse in order"
     import web_cookie_parse to W

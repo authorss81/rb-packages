@@ -49,10 +49,11 @@ test "slice11: parse_set_cookie rejects ambiguous record aliases and Cookie-labe
     expect request_labeled.name to be ""
     expect length(keys(request_labeled.attributes)) to be 0
     set quotes to W.parse_set_cookie("a=\"x\\\";y\"; Path=\"/p;q\"; Max-Age=\"1 0\"; Secure")
-    expect quotes.name to be "a"
+    expect quotes.name to be ""
+    expect quotes.value to be ""
     expect quotes.path is nothing to be yes
     expect quotes.max_age is nothing to be yes
-    expect quotes.secure to be yes
+    expect quotes.secure to be no
 end
 
 test "slice11: cookie_attributes handles quoted delimiters, nested precedence, and malformed labels"

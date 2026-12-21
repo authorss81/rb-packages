@@ -412,10 +412,11 @@ test "web_cookie_parse hardening: an unterminated quote cannot keep unsafe reque
     expect cookies.b is nothing to be yes
     expect cookies.c to be "3"
     set cookie to W.parse_set_cookie("a=\"x;y\"; Path=\"p;q\"; Z=\"unterminated; Secure")
-    expect cookie.value to be "x;y"
+    expect cookie.name to be ""
+    expect cookie.value to be ""
     expect cookie.path is nothing to be yes
     expect cookie.attributes.z is nothing to be yes
-    expect cookie.secure to be yes
+    expect cookie.secure to be no
 end
 
 test "web_cookie_parse hardening: duplicate extra attributes keep the first valid value"

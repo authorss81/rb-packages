@@ -23,11 +23,11 @@ test "slice10: parse_set_cookie rejects unquoted commas in cookie values"
     expect W.parse_set_cookie("a=x,y; Path=/").name to be ""
     expect W.parse_set_cookie("a=x,y; Secure").name to be ""
     expect W.parse_set_cookie("a=hello world; Path=/").name to be "a"
-    // Quoted Set-Cookie values keep their documented compatibility behaviour.
+    // Quoted delimiter-bearing Set-Cookie values fail closed after unquoting.
     set quoted to W.parse_set_cookie("a=\"x;y\"; Path=\"/p\"")
-    expect quoted.name to be "a"
-    expect quoted.value to be "x;y"
-    expect quoted.path to be "/p"
+    expect quoted.name to be ""
+    expect quoted.value to be ""
+    expect quoted.path is nothing to be yes
     // A valid unquoted value with a space still parses.
     set spaced to W.parse_set_cookie("a=hello world; Path=/")
     expect spaced.name to be "a"

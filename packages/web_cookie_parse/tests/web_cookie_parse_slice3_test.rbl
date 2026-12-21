@@ -44,8 +44,9 @@ test "slice3: quote and escape boundaries unquoted once or rejected in request c
     expect cookies.semi is nothing to be yes
     expect cookies.bs is nothing to be yes
     set set_cookie to W.parse_set_cookie("q=\"a=b;c\\\"d\\\\\"; Path=/; X=\"1;2\"")
-    expect set_cookie.value to be "a=b;c\"d\\"
-    expect set_cookie.path to be "/"
+    expect set_cookie.name to be ""
+    expect set_cookie.value to be ""
+    expect set_cookie.path is nothing to be yes
     expect set_cookie.attributes.x is nothing to be yes
     set blank to W.parse_set_cookie("a=\"\"; Path=/")
     expect blank.value to be ""
@@ -59,11 +60,11 @@ test "slice3: quote boundaries inside unquoted request values are rejected"
     expect cookies.b is nothing to be yes
     expect cookies.c is nothing to be yes
     set cookie to W.parse_set_cookie("a=x\"y; Path=\"/p;q\"; X=z\"w; Secure")
-    expect cookie.name to be "a"
-    expect cookie.value to be "x\"y"
+    expect cookie.name to be ""
+    expect cookie.value to be ""
     expect cookie.path is nothing to be yes
     expect cookie.attributes.x is nothing to be yes
-    expect cookie.secure to be yes
+    expect cookie.secure to be no
 end
 test "slice3: control bytes never survive serialization in any field"
     import web_cookie_parse to W
