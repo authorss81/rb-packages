@@ -36,6 +36,12 @@ module ai_tiktoken
     constant MAX_OPTION_TEXT_LENGTH to 1024
     constant MAX_OPTION_LIST_ENTRIES to 4096
     constant MAX_OPTION_RECORD_KEYS to 64
+    // Deep option-value guards: every option tree is bounded by depth, total
+    // nodes/keys, and aggregate text size so nested containers cannot bypass
+    // the top-level option budget.
+    constant MAX_OPTION_NESTING_DEPTH to 8
+    constant MAX_OPTION_TOTAL_NODES to 16384
+    constant MAX_OPTION_TOTAL_TEXT_CHARS to 65536
     constant MAX_REGEX_MATCH_CHARS to 100000
     // Bound the distinct-character classification work in the non-ASCII
     // splitter. Every distinct character up to the budget is memoized so
@@ -307,6 +313,82 @@ module ai_tiktoken
         give back no
     end
 
+    to _tk_option_tree_check(value, label, state)
+        set tk_otc_nodes to state[0]
+        set tk_otc_chars to state[1]
+        set tk_otc_work to [[value, label, 0]]
+        set tk_otc_index to 0
+        while tk_otc_index < length(tk_otc_work)
+            set tk_otc_task to tk_otc_work[tk_otc_index]
+            set tk_otc_index to tk_otc_index + 1
+            set tk_otc_value to tk_otc_task[0]
+            set tk_otc_label to tk_otc_task[1]
+            set tk_otc_depth to tk_otc_task[2]
+            if tk_otc_depth > MAX_OPTION_NESTING_DEPTH then
+                _tk_fail(tk_otc_label + " exceeds the maximum option nesting depth of " + to_text(MAX_OPTION_NESTING_DEPTH))
+            end
+            set tk_otc_nodes to tk_otc_nodes + 1
+            if tk_otc_nodes > MAX_OPTION_TOTAL_NODES then
+                _tk_fail(tk_otc_label + " exceeds the maximum option value budget of " + to_text(MAX_OPTION_TOTAL_NODES) + " entries")
+            end
+            if is_text(tk_otc_value) then
+                _tk_check_text_utf8(tk_otc_value, tk_otc_label)
+                if length(tk_otc_value) > MAX_OPTION_TEXT_LENGTH then
+                    _tk_fail(tk_otc_label + " exceeds the maximum length of " + to_text(MAX_OPTION_TEXT_LENGTH))
+                end
+                set tk_otc_chars to tk_otc_chars + length(tk_otc_value)
+                if tk_otc_chars > MAX_OPTION_TOTAL_TEXT_CHARS then
+                    _tk_fail(tk_otc_label + " exceeds the maximum aggregate option text budget of " + to_text(MAX_OPTION_TOTAL_TEXT_CHARS) + " characters")
+                end
+            else if is_list(tk_otc_value) then
+                if length(tk_otc_value) > MAX_OPTION_LIST_ENTRIES then
+                    _tk_fail(tk_otc_label + " exceeds the maximum of " + to_text(MAX_OPTION_LIST_ENTRIES) + " entries")
+                end
+                set tk_otc_j to 0
+                while tk_otc_j < length(tk_otc_value)
+                    append("tk_otc_work", [tk_otc_value[tk_otc_j], tk_otc_label, tk_otc_depth + 1])
+                    if length(tk_otc_work) > MAX_OPTION_TOTAL_NODES then
+                        _tk_fail(tk_otc_label + " exceeds the maximum option value budget of " + to_text(MAX_OPTION_TOTAL_NODES) + " entries")
+                    end
+                    set tk_otc_j to tk_otc_j + 1
+                end
+            else if is_record(tk_otc_value) then
+                set tk_otc_keys to keys(tk_otc_value)
+                if length(tk_otc_keys) > MAX_OPTION_RECORD_KEYS then
+                    _tk_fail(tk_otc_label + " exceeds the maximum of " + to_text(MAX_OPTION_RECORD_KEYS) + " keys")
+                end
+                for each tk_otc_key in tk_otc_keys
+                    if not is_text(tk_otc_key) then
+                        _tk_fail(tk_otc_label + " keys must be text")
+                    end
+                    _tk_check_text_utf8(tk_otc_key, tk_otc_label + " key")
+                    if length(tk_otc_key) > MAX_OPTION_KEY_LENGTH then
+                        _tk_fail(tk_otc_label + " keys exceed the maximum length of " + to_text(MAX_OPTION_KEY_LENGTH))
+                    end
+                    if _tk_has_control_char(tk_otc_key, tk_otc_label + " keys") then
+                        _tk_fail(tk_otc_label + " keys must not contain control characters")
+                    end
+                    if _tk_is_reserved_record_key(tk_otc_key) then
+                        _tk_fail(tk_otc_label + " key uses a reserved or dangerous name")
+                    end
+                    set tk_otc_nodes to tk_otc_nodes + 1
+                    if tk_otc_nodes > MAX_OPTION_TOTAL_NODES then
+                        _tk_fail(tk_otc_label + " exceeds the maximum option value budget of " + to_text(MAX_OPTION_TOTAL_NODES) + " entries")
+                    end
+                    append("tk_otc_work", [collections.field(tk_otc_value, tk_otc_key), tk_otc_label + " option " + tk_otc_key, tk_otc_depth + 1])
+                    if length(tk_otc_work) > MAX_OPTION_TOTAL_NODES then
+                        _tk_fail(tk_otc_label + " exceeds the maximum option value budget of " + to_text(MAX_OPTION_TOTAL_NODES) + " entries")
+                    end
+                end
+            else if is_number(tk_otc_value) or tk_otc_value is yes or tk_otc_value is no or tk_otc_value is nothing then
+                // Scalar option flags/values are bounded in place.
+            else
+                _tk_fail(tk_otc_label + " has an unsupported option value")
+            end
+        end
+        give back [tk_otc_nodes, tk_otc_chars]
+    end
+
     to _tk_options_check(options, label, allowed, allow_text)
         if options is nothing then
             give back nothing
@@ -324,6 +406,7 @@ module ai_tiktoken
         if not is_record(options) then
             _tk_fail(label + " must be a record of options or nothing")
         end
+        set tk_oc_state to [0, 0]
         for each tk_oc_key in keys(options)
             if not is_text(tk_oc_key) then
                 _tk_fail(label + " keys must be text")
@@ -342,20 +425,7 @@ module ai_tiktoken
                 _tk_fail(label + " does not support option: " + tk_oc_key)
             end
             set tk_oc_value to collections.field(options, tk_oc_key)
-            if is_text(tk_oc_value) then
-                _tk_check_text_utf8(tk_oc_value, label + " option " + tk_oc_key)
-                if length(tk_oc_value) > MAX_OPTION_TEXT_LENGTH then
-                    _tk_fail(label + " option " + tk_oc_key + " exceeds the maximum length of " + to_text(MAX_OPTION_TEXT_LENGTH))
-                end
-            else if is_list(tk_oc_value) then
-                if length(tk_oc_value) > MAX_OPTION_LIST_ENTRIES then
-                    _tk_fail(label + " option " + tk_oc_key + " exceeds the maximum of " + to_text(MAX_OPTION_LIST_ENTRIES) + " entries")
-                end
-            else if is_record(tk_oc_value) then
-                if length(keys(tk_oc_value)) > MAX_OPTION_RECORD_KEYS then
-                    _tk_fail(label + " option " + tk_oc_key + " exceeds the maximum of " + to_text(MAX_OPTION_RECORD_KEYS) + " keys")
-                end
-            end
+            set tk_oc_state to _tk_option_tree_check(tk_oc_value, label + " option " + tk_oc_key, tk_oc_state)
         end
         give back options
     end
@@ -1449,6 +1519,13 @@ module ai_tiktoken
         give back items
     end
 
+    to _tk_split_budget_guard(items, cap)
+        if length(items) > cap then
+            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+        end
+        give back items
+    end
+
     to _tk_pattern_is_anchored(pattern)
         if text.slice(pattern, 0, 1) is "^" then
             give back yes
@@ -1525,6 +1602,51 @@ module ai_tiktoken
         give back {seen: tk_pc_seen, count: tk_pc_count, overflow: no}
     end
 
+    to _tk_hex_codepoint_escape(code)
+        set tk_hce_digits to "0123456789ABCDEF"
+        set tk_hce_out to ""
+        set tk_hce_n to code
+        if tk_hce_n is 0 then
+            give back "0"
+        end
+        while tk_hce_n > 0
+            set tk_hce_rem to tk_hce_n - floor(tk_hce_n / 16) * 16
+            set tk_hce_out to text.slice(tk_hce_digits, tk_hce_rem, 1) + tk_hce_out
+            set tk_hce_n to floor(tk_hce_n / 16)
+        end
+        give back tk_hce_out
+    end
+
+    to _tk_codepoint_range_pattern(lo, hi)
+        if lo is hi then
+            give back "\\x{" + _tk_hex_codepoint_escape(lo) + "}"
+        end
+        give back "[\\x{" + _tk_hex_codepoint_escape(lo) + "}-\\x{" + _tk_hex_codepoint_escape(hi) + "}]"
+    end
+
+    // Find a codepoint in [lo, hi] absent from value, given that the number
+    // of input characters in that range is known to be less than its size.
+    // Each split counts occurrences in the left half with one native regex
+    // replacement, so the search is O(log(universe) * input length) with
+    // O(1) persistent state and never materializes a per-character map/list.
+    to _tk_find_absent_codepoint_range(value, value_chars, lo, hi, occurrences)
+        while lo < hi
+            set tk_facr_mid to floor((lo + hi) / 2)
+            set tk_facr_pattern to _tk_codepoint_range_pattern(lo, tk_facr_mid)
+            set tk_facr_stripped to regex.replace(value, tk_facr_pattern, "")
+            set tk_facr_left to value_chars - length(tk_facr_stripped)
+            set tk_facr_left_size to tk_facr_mid - lo + 1
+            if tk_facr_left < tk_facr_left_size then
+                set hi to tk_facr_mid
+                set occurrences to tk_facr_left
+            else
+                set lo to tk_facr_mid + 1
+                set occurrences to occurrences - tk_facr_left
+            end
+        end
+        give back lo
+    end
+
     // A sentinel is embedded in a regex replacement string as
     // SENTINEL + "$0" + SENTINEL. If the sentinel were an ASCII identifier
     // character, engines that parse "$0A" as the named group "0A" (and "$00"
@@ -1549,13 +1671,15 @@ module ai_tiktoken
 
     to _tk_absent_sentinel(value)
         // Bounded, targeted sentinel selection. The preferred probes are
-        // checked first. If hostile text contains every fixed probe, collect
-        // the present codepoints once and pick an absent scalar from the safe
-        // ranges, excluding '$' (36), '\\' (92), and every ASCII identifier
-        // character ([0-9A-Za-z_] and '_') so the "$0" replacement is
-        // unambiguous. The chosen codepoint is re-verified with an independent
-        // text search before use, so a colliding sentinel can never corrupt
-        // the marked scan.
+        // checked first. If hostile text contains every fixed probe, binary
+        // search the valid Unicode scalar range using occurrence counts from
+        // native regex replacement passes: since value has at most
+        // MAX_INPUT_LENGTH characters and there are more valid scalars than
+        // that, some scalar in a half is always absent. This uses bounded
+        // memory and O(log(Unicode) * input length) work rather than building
+        // a map/list/sort with one entry per distinct input character. The
+        // chosen codepoint is re-verified with an independent text search
+        // before use, so a colliding sentinel can never corrupt the scan.
         set tk_as_candidates to ["\uFDD0", "\uFDD1", "\uFDD2", "\uFDE0", "\uE000", "\uE001", "\uF8FF", "\uFFFD", "\u0080", "\u0081", "\u0082", "\u0083", "\u0084", "\u0086", "\u0087", "\u0088", "\u0089", "\u008A", "\u008B", "\u008C", "\u008D", "\u008E", "\u008F", "\u0090", "\u0091", "\u0092", "\u0093", "\u0094", "\u0095", "\u0096", "\u0097", "\u0098", "\u0099", "\u009A", "\u009B", "\u009C", "\u009D", "\u009E", "\u009F", "\u00AD", "\u034F", "\u061C", "\u0700", "\u180E", "\u200B", "\u2060", "\uFEFF", "\uFFF9", "\uFFFA", "\uFFFB"]
         for each tk_as_candidate in tk_as_candidates
             if text.index_of(value, tk_as_candidate) is nothing then
@@ -1564,21 +1688,24 @@ module ai_tiktoken
         end
         set tk_as_chars to length(value)
         if tk_as_chars <= MAX_INPUT_LENGTH then
-            set tk_as_present to _tk_present_codepoints(value, MAX_SENTINEL_DISTINCT_CODEPOINTS)
-            if tk_as_present.overflow is no then
-                set tk_as_ranges to [[0, 35], [37, 47], [58, 64], [91, 91], [93, 94], [96, 96], [123, 55295], [57344, 1114111]]
-                for each tk_as_range in tk_as_ranges
-                    set tk_as_code to tk_as_range[0]
-                    while tk_as_code <= tk_as_range[1]
-                        if collections.get(tk_as_present.seen, to_text(tk_as_code)).value is nothing then
-                            if _tk_sentinel_code_safe(tk_as_code) is yes then
-                                set tk_as_candidate to _tk_utf8_from_codepoint(tk_as_code)
-                                if text.index_of(value, tk_as_candidate) is nothing then
-                                    give back tk_as_candidate
-                                end
-                            end
+            // Search only safe scalar ranges: exclude '$' (36) and '\\' (92),
+            // which have special meaning in replacement strings, and exclude
+            // ASCII identifiers [0-9A-Za-z_] so a sentinel followed by "$0"
+            // can never be parsed as a named group reference.
+            set tk_as_ranges to [[0, 35], [37, 47], [58, 64], [91, 91], [93, 94], [96, 96], [123, 55295], [57344, 1114111]]
+            for each tk_as_range in tk_as_ranges
+                set tk_as_lo to tk_as_range[0]
+                set tk_as_hi to tk_as_range[1]
+                set tk_as_size to tk_as_hi - tk_as_lo + 1
+                set tk_as_stripped to regex.replace(value, _tk_codepoint_range_pattern(tk_as_lo, tk_as_hi), "")
+                set tk_as_occ to tk_as_chars - length(tk_as_stripped)
+                if tk_as_occ < tk_as_size then
+                    set tk_as_code to _tk_find_absent_codepoint_range(value, tk_as_chars, tk_as_lo, tk_as_hi, tk_as_occ)
+                    if _tk_sentinel_code_safe(tk_as_code) is yes then
+                        set tk_as_candidate to _tk_utf8_from_codepoint(tk_as_code)
+                        if text.index_of(value, tk_as_candidate) is nothing then
+                            give back tk_as_candidate
                         end
-                        set tk_as_code to tk_as_code + 1
                     end
                 end
             end
@@ -1762,7 +1889,10 @@ module ai_tiktoken
         try
             set tk_bem_match to regex.match(tk_bem_ctx, tk_bem_wrapped)
         catch problem
-            give back no
+            // The pattern already passed validation, so a probe failure is an
+            // unexpected engine/runtime fault. Fail closed instead of silently
+            // dropping a boundary-empty separator and corrupting split output.
+            _tk_fail("boundary probe failed: " + to_text(problem))
         end
         if tk_bem_match is nothing then
             give back no
@@ -2067,6 +2197,10 @@ module ai_tiktoken
     end
 
     to _tk_regex_split_alt_compat(value, pattern, nonempty_pattern)
+        give back _tk_regex_split_alt_compat_capped(value, pattern, nonempty_pattern, MAX_TOKENS)
+    end
+
+    to _tk_regex_split_alt_compat_capped(value, pattern, nonempty_pattern, cap)
         set tk_rsa_sentinel to _tk_absent_sentinel(value)
         set tk_rsa_marked_orig to regex.replace(value, pattern, tk_rsa_sentinel + "$0" + tk_rsa_sentinel)
         set tk_rsa_orig to _tk_marked_match_ranges(tk_rsa_marked_orig, tk_rsa_sentinel)
@@ -2105,6 +2239,7 @@ module ai_tiktoken
             if tk_rsa_os >= 0 and (tk_rsa_es < 0 or tk_rsa_os < tk_rsa_es) then
                 set tk_rsa_o to tk_rsa_orig[tk_rsa_oi]
                 append("tk_rsa_merged", tk_rsa_o)
+                _tk_split_budget_guard(tk_rsa_merged, cap)
                 if tk_rsa_o[1] > tk_rsa_o[0] then
                     set tk_rsa_cursor to tk_rsa_o[1]
                 end
@@ -2112,6 +2247,7 @@ module ai_tiktoken
             else if tk_rsa_es >= 0 and (tk_rsa_os < 0 or tk_rsa_es < tk_rsa_os) then
                 set tk_rsa_e to tk_rsa_ne[tk_rsa_ni]
                 append("tk_rsa_merged", tk_rsa_e)
+                _tk_split_budget_guard(tk_rsa_merged, cap)
                 set tk_rsa_cursor to tk_rsa_e[1]
                 set tk_rsa_ni to tk_rsa_ni + 1
             else
@@ -2119,10 +2255,12 @@ module ai_tiktoken
                 set tk_rsa_e to tk_rsa_ne[tk_rsa_ni]
                 if tk_rsa_o[1] > tk_rsa_o[0] then
                     append("tk_rsa_merged", tk_rsa_o)
+                    _tk_split_budget_guard(tk_rsa_merged, cap)
                     set tk_rsa_cursor to tk_rsa_o[1]
                 else
                     append("tk_rsa_merged", tk_rsa_o)
                     append("tk_rsa_merged", tk_rsa_e)
+                    _tk_split_budget_guard(tk_rsa_merged, cap)
                     set tk_rsa_cursor to tk_rsa_e[1]
                 end
                 set tk_rsa_oi to tk_rsa_oi + 1
@@ -2149,16 +2287,12 @@ module ai_tiktoken
                 if tk_rsa_need_boundary is yes then
                     if _tk_boundary_empty_match(value, tk_rsa_prev_end, tk_rsa_n, pattern) is yes then
                         append("tk_rsa_parts", "")
-                        if length(tk_rsa_parts) > MAX_TOKENS then
-                            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
-                        end
+                        _tk_split_budget_guard(tk_rsa_parts, cap)
                     end
                 end
             end
             append("tk_rsa_parts", tk_rsa_gap)
-            if length(tk_rsa_parts) > MAX_TOKENS then
-                _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
-            end
+            _tk_split_budget_guard(tk_rsa_parts, cap)
             if tk_rsa_end > tk_rsa_s then
                 set tk_rsa_prev_end to tk_rsa_end
                 set tk_rsa_prev_nonempty to yes
@@ -2175,16 +2309,16 @@ module ai_tiktoken
         if tk_rsa_prev_nonempty is yes then
             if _tk_boundary_empty_match(value, tk_rsa_prev_end, tk_rsa_n, pattern) is yes then
                 append("tk_rsa_parts", "")
-                if length(tk_rsa_parts) > MAX_TOKENS then
-                    _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
-                end
+                _tk_split_budget_guard(tk_rsa_parts, cap)
             end
         end
         append("tk_rsa_parts", tk_rsa_gap)
-        if length(tk_rsa_parts) > MAX_TOKENS + 1 then
-            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
-        end
+        _tk_split_budget_guard(tk_rsa_parts, cap)
         give back tk_rsa_parts
+    end
+
+    to _tk_regex_split_alt_compat(value, pattern, nonempty_pattern)
+        give back _tk_regex_split_alt_compat_capped(value, pattern, nonempty_pattern, MAX_TOKENS)
     end
 
     to _tk_regex_split_compat(value, pattern)
@@ -2196,8 +2330,12 @@ module ai_tiktoken
         // boundary probe. No full-input suffix is ever sliced per match.
         set tk_rsc_alt to _tk_alt_python_variant(pattern)
         if tk_rsc_alt.ok is yes then
-            give back _tk_regex_split_alt_compat(value, pattern, tk_rsc_alt.pattern)
+            give back _tk_regex_split_alt_compat_capped(value, pattern, tk_rsc_alt.pattern, MAX_TOKENS)
         end
+        give back _tk_regex_split_compat_plain(value, pattern, MAX_TOKENS)
+    end
+
+    to _tk_regex_split_compat_plain(value, pattern, cap)
         set tk_rsc_n to length(value)
         set tk_rsc_sentinel to _tk_absent_sentinel(value)
         set tk_rsc_marked to regex.replace(value, pattern, tk_rsc_sentinel + "$0" + tk_rsc_sentinel)
@@ -2250,11 +2388,15 @@ module ai_tiktoken
                             set tk_rsc_candidate to yes
                         end
                         if tk_rsc_candidate is yes then
-                            if tk_rsc_unconditional is yes or _tk_boundary_empty_match(value, tk_rsc_prev_end, tk_rsc_n, pattern) is yes then
-                                append("tk_rsc_parts", "")
-                                if length(tk_rsc_parts) > MAX_TOKENS then
-                                    _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+                            set tk_rsc_insert_empty to tk_rsc_unconditional
+                            if tk_rsc_insert_empty is no then
+                                if _tk_boundary_empty_match(value, tk_rsc_prev_end, tk_rsc_n, pattern) is yes then
+                                    set tk_rsc_insert_empty to yes
                                 end
+                            end
+                            if tk_rsc_insert_empty is yes then
+                                append("tk_rsc_parts", "")
+                                _tk_split_budget_guard(tk_rsc_parts, cap)
                             end
                         end
                         set tk_rsc_gap_text to ""
@@ -2264,9 +2406,7 @@ module ai_tiktoken
                             set tk_rsc_gap_text to join(tk_rsc_gap_chunks, "")
                         end
                         append("tk_rsc_parts", tk_rsc_gap_text)
-                        if length(tk_rsc_parts) > MAX_TOKENS then
-                            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
-                        end
+                        _tk_split_budget_guard(tk_rsc_parts, cap)
                         set tk_rsc_next_pos to tk_rsc_next_pos + tk_rsc_seg_len
                         set tk_rsc_prev_nonempty to no
                     else
@@ -2288,7 +2428,13 @@ module ai_tiktoken
         // Finalize the trailing segment (gap after the last match).
         if tk_rsc_seg % 2 is 0 then
             if tk_rsc_seg > 0 and tk_rsc_prev_nonempty is yes then
-                if tk_rsc_unconditional is yes or _tk_boundary_empty_match(value, tk_rsc_prev_end, tk_rsc_n, pattern) is yes then
+                set tk_rsc_insert_empty to tk_rsc_unconditional
+                if tk_rsc_insert_empty is no then
+                    if _tk_boundary_empty_match(value, tk_rsc_prev_end, tk_rsc_n, pattern) is yes then
+                        set tk_rsc_insert_empty to yes
+                    end
+                end
+                if tk_rsc_insert_empty is yes then
                     append("tk_rsc_parts", "")
                 end
             end
@@ -2300,9 +2446,7 @@ module ai_tiktoken
             end
             append("tk_rsc_parts", tk_rsc_gap_text)
         end
-        if length(tk_rsc_parts) > MAX_TOKENS + 1 then
-            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
-        end
+        _tk_split_budget_guard(tk_rsc_parts, cap)
         give back tk_rsc_parts
     end
 
@@ -2419,9 +2563,11 @@ module ai_tiktoken
 
     to _tk_count_pattern_matches_capped(value, pattern, cap, message)
         _tk_guard_pattern_input(value, pattern)
-        if length(value) is 0 then
-            give back 0
-        end
+        // Do not special-case empty input here: the selected split path still
+        // runs its regex pass over "" and a zero-width pattern produces a
+        // separator boundary there. Counting through the same marked scan
+        // keeps the pre-scan budget/semantics in parity with split mode; any
+        // empty edge pieces are trimmed only after this guard pass.
         set tk_cpm_sentinel to _tk_absent_sentinel(value)
         set tk_cpm_marked to regex.replace(value, pattern, tk_cpm_sentinel + "$0" + tk_cpm_sentinel)
         // split output does not emit capture groups, so each match counts as
@@ -5012,6 +5158,13 @@ module ai_tiktoken
                 give back ""
             end
             give back _tk_utf8_lossy(tk_de_bytes)
+        end
+        set tk_de_chars to 0
+        for each tk_de_out_piece in tk_de_pieces
+            set tk_de_chars to tk_de_chars + length(tk_de_out_piece)
+            if tk_de_chars > MAX_DECODE_OUTPUT_CHARS then
+                _tk_fail("decoded text exceeds the maximum output budget of " + to_text(MAX_DECODE_OUTPUT_CHARS) + " characters")
+            end
         end
         give back join(tk_de_pieces, "")
     end

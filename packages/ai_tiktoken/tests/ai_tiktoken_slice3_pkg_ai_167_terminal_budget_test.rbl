@@ -1,0 +1,46 @@
+// pkg-ai-167 terminal compat-split budget hardening:
+// 1. Pin the exact result-count boundary on the regular and
+//    nullable-alternation compat split terminal trailing-gap paths,
+//    including rejection of the first over-budget trailing part.
+// 2. Assert nullable-alternation merged orig+nonempty match ranges fail
+//    closed during bounded merge construction instead of materializing an
+//    over-budget part list.
+
+test "compat split terminal trailing-gap enforces the exact budget boundary"
+    import ai_tiktoken to T
+    // Three non-empty matches over "ababab" produce four parts, the last of
+    // which is the terminal trailing gap. Exactly four must be admitted.
+    expect T._tk_regex_split_compat_plain("ababab", "a", 4) to be ["", "b", "b", "b"]
+    set regular_message to ""
+    try
+        T._tk_regex_split_compat_plain("ababab", "a", 3)
+    catch error of Runtime failure
+        set regular_message to failure.message
+    end
+    expect contains(regular_message, "ai_tiktoken: split_pattern result exceeds the maximum token budget of 250000") to be yes
+    // Same terminal trailing-gap boundary on the nullable-alternation compat
+    // path (original pattern has no matches; non-empty variant matches each
+    // "a", and the fourth part is the final trailing gap).
+    expect T._tk_regex_split_alt_compat_capped("ababab", "z", "a", 4) to be ["", "b", "b", "b"]
+    set alt_message to ""
+    try
+        T._tk_regex_split_alt_compat_capped("ababab", "z", "a", 3)
+    catch error of Runtime failure
+        set alt_message to failure.message
+    end
+    expect contains(alt_message, "ai_tiktoken: split_pattern result exceeds the maximum token budget of 250000") to be yes
+end
+
+test "nullable alternation merged ranges fail closed during bounded merge"
+    import ai_tiktoken to T
+    // Orig zero-width matches at every position plus non-empty matches on
+    // every "a" would exceed a budget of four entries while merging; the
+    // merged-range guard must fail closed before constructing the full list.
+    set merged_message to ""
+    try
+        T._tk_regex_split_alt_compat_capped("ababab", "x?", "a", 4)
+    catch error of Runtime failure
+        set merged_message to failure.message
+    end
+    expect contains(merged_message, "ai_tiktoken: split_pattern result exceeds the maximum token budget of 250000") to be yes
+end
