@@ -72,6 +72,14 @@ An alias-hardening pass added separator-mixed catalogue spellings that combine
 remain pure alias additions: every previously accepted name keeps its mapping,
 and unknown names still use the package-prefixed catchable error path.
 
+A requeue pass added a separator-free fallback key so every `-`, `_`, and `/`
+combination of the documented catalogue names resolves to the same family
+without accepting unrelated names such as `crc-32/bzip2`. It also rejects a
+streaming record whose `algorithm` field is `nothing` instead of silently
+treating the malformed record as IEEE; `crc32_init(nothing)` still defaults to
+IEEE. `_ccc_hex32` now floors its divisor step so no non-integer divisor can
+enter the formatting loop.
+
 These are internal changes only; every public return value, error condition,
 and existing test remains compatible.
 
@@ -187,16 +195,23 @@ New Slice 3 suites (canonical `.rbl`, 45 tests):
   and explicit `bytes.from_text` conversion; plus per-character streaming
   through both running checksums and explicit state records, including empty
   chunks and byte-length metadata.
+- `tests/crypto_crc32_checksum_slice3_requeue_public_api_test.rbl` — 12 tests,
+  one new edge/failure case for every public function: boundary and fractional
+  initial checksums, byte-list references, alias parity, null-algorithm state
+  rejection, separator-mixed aliases in `crc32_init`, `crc32_hex`,
+  `crc32_verify`, and `verify_checksum`, advisory metadata handling in
+  `crc32_final`, embedded-NUL and `0x` expectation text, boundary-byte Adler-32
+  and FNV-1a 64 vectors, decimal byte lists, and malformed decimal bytes.
 
 The cap-sized hashing stress cases live in separate files so each one stays
 inside the fixed interpreter step budget.
 
 ## Verification
 
-- `rb test` for all 21 test files: 147/147 passing, exit 0.
+- `rb test` for all 27 test files: 159/159 passing, exit 0.
 - `rb lint` passes for the source and the new Slice 3 test files.
 - `bash ops-core/verify.sh crypto_crc32_checksum ./target-repo` (run from the
-  ops workspace) exits 0 for all 21 test files.
+  ops workspace) exits 0 for all 27 test files.
 
 ## Known limitation (non-blocking)
 

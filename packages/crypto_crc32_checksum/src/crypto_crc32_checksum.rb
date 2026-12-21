@@ -174,6 +174,21 @@ module crypto_crc32_checksum
         give back ccc_b_result
     end
 
+    to _ccc_alias_key(value)
+        // Catalogue spellings mix '-', '_' and '/' freely. Build a separator
+        // free key so every separator combination reaches the same family.
+        set ccc_ak_key to ""
+        set ccc_ak_index to 0
+        while ccc_ak_index < length(value)
+            set ccc_ak_char to text.slice(value, ccc_ak_index, 1)
+            if ccc_ak_char is not "-" and ccc_ak_char is not "_" and ccc_ak_char is not "/" then
+                set ccc_ak_key to ccc_ak_key + ccc_ak_char
+            end
+            set ccc_ak_index to ccc_ak_index + 1
+        end
+        give back ccc_ak_key
+    end
+
     to _ccc_algorithm(value)
         if value is nothing then
             give back "ieee"
@@ -210,6 +225,21 @@ module crypto_crc32_checksum
             give back "castagnoli"
         end
         if ccc_a_name is "crc_32c/iscsi" or ccc_a_name is "crc32_c/iscsi" or ccc_a_name is "crc-32_c/iscsi" or ccc_a_name is "crc32_c_iscsi" or ccc_a_name is "crc32-c_iscsi" or ccc_a_name is "crc_32c_iscsi" or ccc_a_name is "crc32_c-iscsi" or ccc_a_name is "crc_32c-iscsi" then
+            give back "castagnoli"
+        end
+        // Separator-mixed fallback: accept any mix of '-', '_' and '/' for
+        // the catalogue names above, but never guess an unknown family.
+        set ccc_a_key to _ccc_alias_key(ccc_a_name)
+        if ccc_a_key is "ieee" or ccc_a_key is "crc32" or ccc_a_key is "crc32ieee" or ccc_a_key is "ieee8023" or ccc_a_key is "8023" then
+            give back "ieee"
+        end
+        if ccc_a_key is "isohdlc" or ccc_a_key is "hdlc" or ccc_a_key is "crc32isohdlc" or ccc_a_key is "crc32hdlc" then
+            give back "ieee"
+        end
+        if ccc_a_key is "castagnoli" or ccc_a_key is "castagnoli32" or ccc_a_key is "crc32c" then
+            give back "castagnoli"
+        end
+        if ccc_a_key is "crc32castagnoli" or ccc_a_key is "crc32ccastagnoli" or ccc_a_key is "iscsi" or ccc_a_key is "crc32iscsi" or ccc_a_key is "crc32ciscsi" then
             give back "castagnoli"
         end
         _ccc_fail("unknown CRC algorithm")
@@ -258,7 +288,7 @@ module crypto_crc32_checksum
         while ccc_h32_divisor >= 1
             set ccc_h32_nibble to math.floor(value / ccc_h32_divisor) % 16
             set ccc_h32_hex to ccc_h32_hex + text.slice(ccc_h32_digits, ccc_h32_nibble, 1)
-            set ccc_h32_divisor to ccc_h32_divisor / 16
+            set ccc_h32_divisor to math.floor(ccc_h32_divisor / 16)
         end
         give back ccc_h32_hex
     end
@@ -641,6 +671,9 @@ module crypto_crc32_checksum
         if is_record(first) then
             if not ("algorithm" is in keys(first)) or not ("value" is in keys(first)) then
                 _ccc_fail("state must be a record returned by crc32_init or crc32_update")
+            end
+            if first.algorithm is nothing then
+                _ccc_fail("state algorithm must be text")
             end
             set ccc_u_state_algorithm to _ccc_algorithm(first.algorithm)
             set ccc_u_algorithm to ccc_u_state_algorithm
