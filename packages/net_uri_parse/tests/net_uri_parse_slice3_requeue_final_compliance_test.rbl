@@ -582,7 +582,8 @@ test "net_uri_parse slice3 requeue final: format_uri input port and guard valida
         {scheme: "http", host: "", path: "/"},
         {host: "[::1]x", path: "/"},
         {host: "a..b", path: "/"},
-        {host: "[fe80::1%25eth0]", path: "/"}
+        {host: "[fe80::1%25eth0]", path: "/"},
+        {scheme: "http", host: "h", path: "/", fragment: "%60"}
     ]
     for each bad_record in bad_records
         set caught to no
@@ -594,7 +595,7 @@ test "net_uri_parse slice3 requeue final: format_uri input port and guard valida
         expect caught to be yes
     end
 
-    expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "%60"}) to be "http://h/#%60"
+    expect U.format_uri({scheme: "http", host: "h", path: "/", fragment: "%2F"}) to be "http://h/#%2F"
     expect U.format_uri({host: "EXAMPLE.COM", path: "/"}) to be "//example.com/"
     expect U.format_uri({host: "[::1]", path: "/"}) to be "//[::1]/"
     set fmt_guard_caught to no

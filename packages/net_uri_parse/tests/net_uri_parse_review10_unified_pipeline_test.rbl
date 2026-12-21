@@ -456,3 +456,41 @@ test "net_uri_parse review10: every exported function namespaces errors through 
         expect result to be "NAMESPACED"
     end
 end
+
+test "net_uri_parse review10: query key sanitizer fast path rejects >256-byte control suffixes"
+    import net_uri_parse as U
+
+    set long_alnum to "1"
+    while length(long_alnum) is less than 301
+        set long_alnum to long_alnum + "a"
+    end
+    expect length(long_alnum) to be 301
+    expect U.sanitize_query_record_key(long_alnum) to be long_alnum
+    expect text.contains(U.sanitize_query_record_key_strict(long_alnum), "%31") to be yes
+
+    set long_cases to [
+        [long_alnum + "\n", long_alnum + "%0A"],
+        [long_alnum + "\r", long_alnum + "%0D"],
+        [long_alnum + "\t", long_alnum + "%09"],
+        [long_alnum + "\u0000", long_alnum + "%00"],
+        [long_alnum + " ", long_alnum + "%20"],
+        [long_alnum + "%", long_alnum + "%25"]
+    ]
+    for each long_case in long_cases
+        set raw_key to long_case[0]
+        set expected_key to long_case[1]
+        set sanitized to U.sanitize_query_record_key(raw_key)
+        expect sanitized to be expected_key
+        expect sanitized is not raw_key to be yes
+        expect text.index_of(sanitized, "\n") is nothing to be yes
+        expect text.index_of(sanitized, "\r") is nothing to be yes
+        expect text.index_of(sanitized, "\t") is nothing to be yes
+        expect text.index_of(sanitized, "\u0000") is nothing to be yes
+        set strict_key to U.sanitize_query_record_key_strict(raw_key)
+        expect strict_key is not raw_key to be yes
+        expect text.index_of(strict_key, "\n") is nothing to be yes
+        expect text.index_of(strict_key, "\r") is nothing to be yes
+        expect text.index_of(strict_key, "\t") is nothing to be yes
+        expect text.index_of(strict_key, "\u0000") is nothing to be yes
+    end
+end

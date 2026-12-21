@@ -50,11 +50,18 @@ test "net_uri_parse review6: structural allowlist rejects U+FE68 and strict ASCI
     end
     expect encoded_ascii_caught to be yes
 
-    set ascii_parsed to U.parse_uri_ascii("http://h/a%2Fb?x=%2B#%60")
+    set ascii_parsed to U.parse_uri_ascii("http://h/a%2Fb?x=%2B#%2F")
     expect ascii_parsed.path to be "/a%2Fb"
     expect ascii_parsed.query to be "x=%2B"
-    expect ascii_parsed.fragment to be "%60"
-    expect ascii_parsed.href to be "http://h/a%2Fb?x=%2B#%60"
+    expect ascii_parsed.fragment to be "%2F"
+    expect ascii_parsed.href to be "http://h/a%2Fb?x=%2B#%2F"
+    set ascii_fragment_caught to no
+    try
+        U.parse_uri_ascii("http://h/#%60")
+    catch error of Runtime
+        set ascii_fragment_caught to yes
+    end
+    expect ascii_fragment_caught to be yes
 
     expect U.validate_uri_ascii_component("/a-b._~!$&'()*+,;=:@", "path") to be "/a-b._~!$&'()*+,;=:@"
     expect U.validate_uri_ascii_component("a/b?c=1&d=2", "query") to be "a/b?c=1&d=2"

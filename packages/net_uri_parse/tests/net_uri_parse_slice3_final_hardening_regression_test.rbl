@@ -413,6 +413,40 @@ test "net_uri_parse slice3 final hardening: sanitize_query_record_key escapes an
     expect text.contains(caught_message, "net_uri_parse: ") to be yes
 end
 
+test "net_uri_parse slice3 final hardening: exported fragment validator rejects encoded delimiters"
+    import net_uri_parse as U
+    expect U.validate_uri_ascii_component("a?b", "fragment") to be "a?b"
+    expect U.validate_uri_ascii_component("a%3Fb", "fragment") to be "a%3Fb"
+    expect U.parse_uri_strict("http://h/#a%3Fb").fragment to be "a%3Fb"
+
+    for each bad in ["a%23b", "a%2523b", "a%252523b", "a" + "b" + "%23"]
+        set caught to no
+        set caught_message to ""
+        try
+            U.validate_uri_ascii_component(bad, "fragment")
+        catch error of Runtime
+            set caught to yes
+            set caught_message to error.message
+        end
+        expect caught to be yes
+        expect text.contains(caught_message, "net_uri_parse: ") to be yes
+        expect text.contains(caught_message, "unsafe decoded delimiter in fragment") to be yes
+    end
+
+    set long_prefix to ""
+    while length(long_prefix) is less than 300
+        set long_prefix to long_prefix + "a"
+    end
+    set long_caught to no
+    try
+        U.validate_uri_ascii_component(long_prefix + "%23", "fragment")
+    catch error of Runtime
+        set long_caught to yes
+    end
+    expect long_caught to be yes
+    expect U.validate_uri_ascii_component(long_prefix + "%3F", "fragment") to be long_prefix + "%3F"
+end
+
 test "net_uri_parse slice3 final hardening: sanitize_query_record_key_strict escapes everything"
     import net_uri_parse as U
     expect U.sanitize_query_record_key_strict("tag") to be "%74%61%67"

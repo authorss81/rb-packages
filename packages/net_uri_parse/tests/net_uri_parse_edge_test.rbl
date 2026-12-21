@@ -192,7 +192,7 @@ test "net_uri_parse edge: raw delimiters and controls are rejected where spec fo
         set encoded_user_at_caught to yes
     end
     expect encoded_user_at_caught to be yes
-    expect U.parse_uri("http://user@example.com/a?x=%5B%5D#%60").href to be "http://user@example.com/a?x=%5B%5D#%60"
+    expect U.parse_uri("http://user@example.com/a?x=%5B%5D#%2F").href to be "http://user@example.com/a?x=%5B%5D#%2F"
     expect U.parse_uri("http://example.com/%5B%5D").path to be "/%5B%5D"
 end
 

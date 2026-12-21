@@ -194,7 +194,16 @@ test "net_uri_parse review9: encoded query and fragment delimiters fail closed"
         expect caught to be yes
         expect text.contains(message, "unsafe decoded delimiter in fragment") to be yes
     end
-    expect U.parse_uri_strict("http://h/#a%60b").fragment to be "a%60b"
+    set fragment_caught to no
+    set message to ""
+    try
+        U.parse_uri_strict("http://h/#a%60b")
+    catch error of Runtime
+        set fragment_caught to yes
+        set message to error.message
+    end
+    expect fragment_caught to be yes
+    expect text.contains(message, "unsafe decoded delimiter in fragment") to be yes
 end
 
 test "net_uri_parse review9: strict and default component grammars disagree explicitly"

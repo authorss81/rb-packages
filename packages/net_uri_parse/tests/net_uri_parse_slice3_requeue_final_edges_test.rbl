@@ -1,10 +1,10 @@
 test "net_uri_parse slice3 requeue final: parse_uri decodes separators and rejects U+10FFFF"
     import net_uri_parse as U
 
-    set parsed to U.parse_uri("http://h/a%2Fb?x=%2B#%60")
+    set parsed to U.parse_uri("http://h/a%2Fb?x=%2B#%2F")
     expect parsed.path to be "/a%2Fb"
     expect parsed.query to be "x=%2B"
-    expect parsed.fragment to be "%60"
+    expect parsed.fragment to be "%2F"
     expect parsed.query_pairs to be [["x", "+"]]
 
     set bads to [
@@ -187,11 +187,12 @@ end
 test "net_uri_parse slice3 requeue final: format_uri preserves encoded fragments and rejects whitespace ports"
     import net_uri_parse as U
 
-    expect U.format_uri({scheme: "http", host: "h", path: "/a%2Fb", query: "k=%2B", fragment: "%60"}) to be "http://h/a%2Fb?k=%2B#%60"
+    expect U.format_uri({scheme: "http", host: "h", path: "/a%2Fb", query: "k=%2B", fragment: "%2F"}) to be "http://h/a%2Fb?k=%2B#%2F"
 
     set bads to [
         {host: "h", port: " 80", path: "/"},
-        {scheme: "http", host: "h", path: "/", fragment: "%25F4%258F%25BF%25BF"}
+        {scheme: "http", host: "h", path: "/", fragment: "%25F4%258F%25BF%25BF"},
+        {scheme: "http", host: "h", path: "/", fragment: "%60"}
     ]
     for each bad in bads
         set caught to no
