@@ -99,9 +99,9 @@ test "slice5 cap: oversized input is rejected before byte allocation"
     expect W.is_text_mime("text/plain;" + huge) to be no
     expect W.is_registered_mime("text/plain;" + huge) to be no
     expect W.is_safe_to_inline("text/plain;" + huge) to be no
-    // Wide characters are over the byte cap even below the character cap.
-    set wide to wms5_repeat("文", 5000)
-    expect length(wide) to be 5000
+    // Wide characters are over the byte cap while still under the character cap.
+    set wide to wms5_repeat("文", 2000)
+    expect length(wide) to be 2000
     expect W.mime_from_extension(wide + ".txt") to be nothing
     expect W.extension_from_mime("text/plain;" + wide) to be nothing
     expect W.is_safe_to_inline("text/plain;" + wide) to be no
@@ -140,7 +140,24 @@ test "slice5 controls: tag and variation-selector ranges fail closed"
         bytes.text([240, 157, 133, 179]),
         bytes.text([240, 157, 133, 186]),
         bytes.text([239, 191, 176]),
-        bytes.text([239, 191, 184])
+        bytes.text([239, 191, 184]),
+        // Egyptian Hieroglyph Format Controls U+13430..U+1343F.
+        bytes.text([240, 147, 144, 176]),
+        bytes.text([240, 147, 144, 191]),
+        // Tag block / variation selector gaps U+E0000 and U+E01F0..U+E0FFF.
+        bytes.text([243, 160, 128, 128]),
+        bytes.text([243, 160, 135, 176]),
+        bytes.text([243, 160, 191, 191]),
+        // Unicode Cf controls outside earlier ranges.
+        bytes.text([216, 128]),
+        bytes.text([216, 133]),
+        bytes.text([219, 157]),
+        bytes.text([220, 143]),
+        bytes.text([224, 162, 144]),
+        bytes.text([224, 162, 145]),
+        bytes.text([224, 163, 162]),
+        bytes.text([240, 145, 130, 189]),
+        bytes.text([240, 145, 131, 141])
     ]
     set failures to 0
     for each control in controls
@@ -230,6 +247,64 @@ test "slice5 media: non-ASCII case folding cannot smuggle ASCII MIME tokens"
     expect W.is_registered_mime("video/quicktime" + kelvin) to be no
     expect W.extension_from_mime("text/pl\u212Ain") to be nothing
     expect W.is_registered_mime("TEXT/PLAIN; charset=utf-8") to be yes
+end
+
+test "slice5 extensions: non-ASCII case folding cannot smuggle ASCII extensions"
+    import web_mime_sniff as W
+    set kelvin to bytes.text([226, 132, 170])
+    expect W.mime_from_extension("file.m" + kelvin + "v") to be nothing
+    expect W.mime_from_extension("file.ap" + kelvin) to be nothing
+    expect W.mime_from_extension("m" + kelvin + "v") to be nothing
+    expect W.mime_from_extension("file.m\u212Av") to be nothing
+    expect W.mime_from_extension("file.ap\u212A") to be nothing
+    expect W.mime_from_path("/x/file.m\u212Av") to be nothing
+    expect W.mime_from_path("/x/file.ap\u212A") to be nothing
+    expect W.extension_from_path("/x/file.m\u212Av") to be nothing
+    expect W.extension_from_path("/x/file.ap\u212A") to be nothing
+    // Ordinary ASCII extension case folding keeps resolving.
+    expect W.mime_from_extension("file.MKV") to be "video/x-matroska"
+    expect W.mime_from_path("/x/file.APK") to be "application/vnd.android.package-archive"
+end
+
+test "slice5 paths: percent-encoded controls and delimiters fail closed"
+    import web_mime_sniff as W
+    set rejected to [
+        "https://host/a.html%00.txt",
+        "https://host/a.html%0d%0a.txt",
+        "https://host/a.html%2f.txt",
+        "https://host/a.html%2F.txt",
+        "https://host/a.html%5c.txt",
+        "https://host/a.html%5C.txt",
+        "https://host/a.html%3f.txt",
+        "https://host/a.html%23.txt",
+        "https://host/a%3F/b/file.txt",
+        "https://host/a%23/b/file.txt",
+        "https://host/a%00/b/file.txt",
+        "https://host/a%2500/b/file.txt",
+        "https://host/a.html%252f.txt",
+        "/tmp/a.html%00.txt",
+        "/tmp/a.html%0d%0a.txt",
+        "/tmp/a.html%2f.txt",
+        "/tmp/a.html%2F.txt",
+        "/tmp/a.html%5c.txt",
+        "/tmp/a.html%5C.txt",
+        "/tmp/a.html%3f.txt",
+        "/tmp/a.html%23.txt",
+        "/tmp/a%3F/b/file.txt",
+        "/tmp/a%23/b/file.txt",
+        "/tmp/a%00/b/file.txt",
+        "/tmp/a%2500/b/file.txt",
+        "/tmp/a.html%252f.txt"
+    ]
+    for each value in rejected
+        expect W.mime_from_path(value) to be nothing
+        expect W.mime_from_extension(value) to be nothing
+        expect W.extension_from_path(value) to be nothing
+    end
+    // Encoded delimiters that decode to the same final extension stay valid.
+    expect W.mime_from_path("https://host/a%2Fb/file.css") to be "text/css"
+    expect W.mime_from_path("https://host/a%5Cb/file.css") to be "text/css"
+    expect W.mime_from_path("https://host/a%2Fb.css") to be "text/css"
 end
 
 test "slice5 inline: PDF active content is never safe to inline"

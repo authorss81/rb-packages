@@ -465,8 +465,34 @@ module web_mime_sniff
                 end
             end
             if wms_b0 is 216 then
+                // U+0600..U+0605 Arabic number signs (Unicode Cf).
+                if wms_b1 is greater than or equal to 128 and wms_b1 is less than or equal to 133 then
+                    give back yes
+                end
                 // U+061C ARABIC LETTER MARK.
                 if wms_b1 is 156 then
+                    give back yes
+                end
+            end
+            if wms_b0 is 219 then
+                // U+06DD ARABIC END OF AYAH (Unicode Cf).
+                if wms_b1 is 157 then
+                    give back yes
+                end
+            end
+            if wms_b0 is 220 then
+                // U+070F SYRIAC ABBREVIATION MARK (Unicode Cf).
+                if wms_b1 is 143 then
+                    give back yes
+                end
+            end
+            if wms_b0 is 224 then
+                // U+0890..U+0891 Arabic pound/piastre marks (Unicode Cf).
+                if wms_b1 is 162 and wms_b2 is greater than or equal to 144 and wms_b2 is less than or equal to 145 then
+                    give back yes
+                end
+                // U+08E2 ARABIC DISPUTED END OF AYAH (Unicode Cf).
+                if wms_b1 is 163 and wms_b2 is 162 then
                     give back yes
                 end
             end
@@ -547,8 +573,25 @@ module web_mime_sniff
                 if wms_b1 is 157 and wms_b2 is 133 and wms_b3 is greater than or equal to 179 and wms_b3 is less than or equal to 186 then
                     give back yes
                 end
+                // U+13430..U+1343F Egyptian hieroglyph format controls (Unicode Cf).
+                if wms_b1 is 147 and wms_b2 is 144 and wms_b3 is greater than or equal to 176 and wms_b3 is less than or equal to 191 then
+                    give back yes
+                end
+                // U+110BD and U+110CD Kaithi number signs (Unicode Cf).
+                if wms_b1 is 145 and wms_b2 is 130 and wms_b3 is 189 then
+                    give back yes
+                end
+                if wms_b1 is 145 and wms_b2 is 131 and wms_b3 is 141 then
+                    give back yes
+                end
             end
             if wms_b0 is 243 then
+                // U+E0000..U+E0FFF covers U+E0001 LANGUAGE TAG, the tag
+                // characters, the variation selectors supplement, and the
+                // unassigned default-ignorable gaps around them.
+                if wms_b1 is 160 and wms_b2 is greater than or equal to 128 and wms_b2 is less than or equal to 191 then
+                    give back yes
+                end
                 // U+E0001 LANGUAGE TAG.
                 if wms_b1 is 160 and wms_b2 is 128 and wms_b3 is 129 then
                     give back yes
@@ -639,7 +682,7 @@ module web_mime_sniff
         set wms_device_prefix to ""
         if starts_with(wms_v, "\\\\?\\") then
             set wms_device_prefix to "\\\\?\\"
-            set wms_v to text.slice(wms_v, 3, length(wms_v) - 3)
+            set wms_v to text.slice(wms_v, 4, length(wms_v) - 4)
         end
         set wms_question to text.index_of(wms_v, "?")
         set wms_hash to text.index_of(wms_v, "#")
@@ -676,6 +719,370 @@ module web_mime_sniff
             end
             set wms_index to wms_index + 1
         end
+        // A decimal port must fit in the unsigned 16-bit range (0..65535).
+        if length(value) is 5 then
+            set wms_limit to "65535"
+            set wms_index to 0
+            while wms_index < 5
+                set wms_actual to text.index_of(wms_digits, text.slice(value, wms_index, 1))
+                set wms_bound to text.index_of(wms_digits, text.slice(wms_limit, wms_index, 1))
+                if wms_actual > wms_bound then
+                    give back no
+                end
+                if wms_actual < wms_bound then
+                    give back yes
+                end
+                set wms_index to wms_index + 1
+            end
+        end
+        give back yes
+    end
+
+    to ipv4_segment_units(segment)
+        set wms_digits to "0123456789"
+        set wms_dots to 0
+        set wms_start to 0
+        set wms_i to 0
+        set wms_len to length(segment)
+        while wms_i < wms_len + 1
+            set wms_boundary to no
+            if wms_i is wms_len then
+                set wms_boundary to yes
+            else if text.slice(segment, wms_i, 1) is "." then
+                set wms_boundary to yes
+            end
+            if wms_boundary then
+                set wms_octet to text.slice(segment, wms_start, wms_i - wms_start)
+                set wms_octet_len to length(wms_octet)
+                if wms_octet_len < 1 or wms_octet_len > 3 then
+                    give back -1
+                end
+                if wms_octet_len > 1 and text.slice(wms_octet, 0, 1) is "0" then
+                    give back -1
+                end
+                set wms_j to 0
+                while wms_j < wms_octet_len
+                    if text.index_of(wms_digits, text.slice(wms_octet, wms_j, 1)) is nothing then
+                        give back -1
+                    end
+                    set wms_j to wms_j + 1
+                end
+                if wms_octet_len is 3 then
+                    set wms_first to text.index_of(wms_digits, text.slice(wms_octet, 0, 1))
+                    if wms_first > 2 then
+                        give back -1
+                    end
+                    if wms_first is 2 then
+                        set wms_second to text.index_of(wms_digits, text.slice(wms_octet, 1, 1))
+                        if wms_second > 5 then
+                            give back -1
+                        end
+                        if wms_second is 5 then
+                            set wms_third to text.index_of(wms_digits, text.slice(wms_octet, 2, 1))
+                            if wms_third > 5 then
+                                give back -1
+                            end
+                        end
+                    end
+                end
+                set wms_dots to wms_dots + 1
+                set wms_start to wms_i + 1
+            end
+            set wms_i to wms_i + 1
+        end
+        if wms_dots is not 4 then
+            give back -1
+        end
+        give back 2
+    end
+
+    to ipv6_segment_units(segment, allow_ipv4)
+        set wms_len to length(segment)
+        if wms_len < 1 then
+            give back -1
+        end
+        if text.index_of(segment, ".") is not nothing then
+            if not allow_ipv4 then
+                give back -1
+            end
+            give back ipv4_segment_units(segment)
+        end
+        if wms_len > 4 then
+            give back -1
+        end
+        set wms_hex to "0123456789abcdefABCDEF"
+        set wms_i to 0
+        while wms_i < wms_len
+            if text.index_of(wms_hex, text.slice(segment, wms_i, 1)) is nothing then
+                give back -1
+            end
+            set wms_i to wms_i + 1
+        end
+        give back 1
+    end
+
+    to ipv6_part_units(part, allow_ipv4)
+        if part is "" then
+            give back 0
+        end
+        if starts_with(part, ":") or ends_with(part, ":") then
+            give back -1
+        end
+        set wms_pv_total to 0
+        set wms_pv_start to 0
+        set wms_pv_i to 0
+        set wms_pv_len to length(part)
+        while wms_pv_i < wms_pv_len + 1
+            set wms_pv_boundary to no
+            if wms_pv_i is wms_pv_len then
+                set wms_pv_boundary to yes
+            else if text.slice(part, wms_pv_i, 1) is ":" then
+                set wms_pv_boundary to yes
+            end
+            if wms_pv_boundary then
+                set wms_pv_segment to text.slice(part, wms_pv_start, wms_pv_i - wms_pv_start)
+                if wms_pv_segment is "" then
+                    give back -1
+                end
+                set wms_pv_can_ipv4 to no
+                if allow_ipv4 and wms_pv_i is wms_pv_len then
+                    set wms_pv_can_ipv4 to yes
+                end
+                set wms_pv_units to ipv6_segment_units(wms_pv_segment, wms_pv_can_ipv4)
+                if wms_pv_units < 0 then
+                    give back -1
+                end
+                set wms_pv_total to wms_pv_total + wms_pv_units
+                set wms_pv_start to wms_pv_i + 1
+            end
+            set wms_pv_i to wms_pv_i + 1
+        end
+        give back wms_pv_total
+    end
+
+    to ipv6_base_is_valid(base)
+        if base is "" then
+            give back no
+        end
+        if text.index_of(base, ":::") is not nothing then
+            give back no
+        end
+        set wms_double to text.index_of(base, "::")
+        if wms_double is nothing then
+            set wms_units to ipv6_part_units(base, yes)
+            if wms_units is 8 then
+                give back yes
+            end
+            give back no
+        end
+        set wms_after to text.slice(base, wms_double + 2, length(base) - wms_double - 2)
+        if text.index_of(wms_after, "::") is not nothing then
+            give back no
+        end
+        set wms_left to text.slice(base, 0, wms_double)
+        set wms_left_units to ipv6_part_units(wms_left, no)
+        if wms_left_units < 0 then
+            give back no
+        end
+        set wms_right_units to ipv6_part_units(wms_after, yes)
+        if wms_right_units < 0 then
+            give back no
+        end
+        if wms_left_units + wms_right_units > 7 then
+            give back no
+        end
+        give back yes
+    end
+
+    to ipv6_literal_is_valid(inner)
+        if inner is "" then
+            give back no
+        end
+        set wms_base to inner
+        set wms_zone_cut to text.index_of(inner, "%25")
+        if wms_zone_cut is not nothing then
+            if wms_zone_cut is 0 then
+                give back no
+            end
+            set wms_zone to text.slice(inner, wms_zone_cut + 3, length(inner) - wms_zone_cut - 3)
+            if wms_zone is "" then
+                give back no
+            end
+            set wms_zone_chars to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+            set wms_zi to 0
+            while wms_zi < length(wms_zone)
+                if text.index_of(wms_zone_chars, text.slice(wms_zone, wms_zi, 1)) is nothing then
+                    give back no
+                end
+                set wms_zi to wms_zi + 1
+            end
+            set wms_base to text.slice(inner, 0, wms_zone_cut)
+        end
+        if wms_base is "" then
+            give back no
+        end
+        if text.index_of(wms_base, "%") is not nothing then
+            give back no
+        end
+        give back ipv6_base_is_valid(wms_base)
+    end
+
+    to hex_pair_is_valid(value)
+        if length(value) is not 2 then
+            give back no
+        end
+        set wms_hex to "0123456789abcdef"
+        set wms_hex_i to 0
+        while wms_hex_i < 2
+            if text.index_of(wms_hex, text.slice(value, wms_hex_i, 1)) is nothing then
+                give back no
+            end
+            set wms_hex_i to wms_hex_i + 1
+        end
+        give back yes
+    end
+
+    to hex_pair_to_byte(pair)
+        set wms_hpb_hi to text.index_of("0123456789abcdef", text.slice(pair, 0, 1))
+        set wms_hpb_lo to text.index_of("0123456789abcdef", text.slice(pair, 1, 1))
+        give back wms_hpb_hi * 16 + wms_hpb_lo
+    end
+
+    to utf8_bytes_are_valid(byte_values)
+        // Strict WHATWG/Unicode UTF-8: rejects overlong encodings, surrogates,
+        // truncated sequences, stray continuations, and codepoints above
+        // U+10FFFF.
+        set wms_u8_count to length(byte_values)
+        set wms_u8_i to 0
+        while wms_u8_i < wms_u8_count
+            set wms_u8_b0 to byte_values[wms_u8_i]
+            if wms_u8_b0 < 128 then
+                set wms_u8_i to wms_u8_i + 1
+            else if wms_u8_b0 is greater than or equal to 194 and wms_u8_b0 is less than or equal to 223 then
+                if wms_u8_i + 1 is greater than or equal to wms_u8_count then
+                    give back no
+                end
+                set wms_u8_b1 to byte_values[wms_u8_i + 1]
+                if wms_u8_b1 < 128 or wms_u8_b1 > 191 then
+                    give back no
+                end
+                set wms_u8_i to wms_u8_i + 2
+            else if wms_u8_b0 is greater than or equal to 224 and wms_u8_b0 is less than or equal to 239 then
+                if wms_u8_i + 2 is greater than or equal to wms_u8_count then
+                    give back no
+                end
+                set wms_u8_b1 to byte_values[wms_u8_i + 1]
+                set wms_u8_b2 to byte_values[wms_u8_i + 2]
+                if wms_u8_b2 < 128 or wms_u8_b2 > 191 then
+                    give back no
+                end
+                if wms_u8_b0 is 224 then
+                    if wms_u8_b1 < 160 or wms_u8_b1 > 191 then
+                        give back no
+                    end
+                else if wms_u8_b0 is 237 then
+                    // Exclude UTF-16 surrogate halves U+D800..U+DFFF.
+                    if wms_u8_b1 < 128 or wms_u8_b1 > 159 then
+                        give back no
+                    end
+                else
+                    if wms_u8_b1 < 128 or wms_u8_b1 > 191 then
+                        give back no
+                    end
+                end
+                set wms_u8_i to wms_u8_i + 3
+            else if wms_u8_b0 is greater than or equal to 240 and wms_u8_b0 is less than or equal to 244 then
+                if wms_u8_i + 3 is greater than or equal to wms_u8_count then
+                    give back no
+                end
+                set wms_u8_b1 to byte_values[wms_u8_i + 1]
+                set wms_u8_b2 to byte_values[wms_u8_i + 2]
+                set wms_u8_b3 to byte_values[wms_u8_i + 3]
+                if wms_u8_b2 < 128 or wms_u8_b2 > 191 then
+                    give back no
+                end
+                if wms_u8_b3 < 128 or wms_u8_b3 > 191 then
+                    give back no
+                end
+                if wms_u8_b0 is 240 then
+                    if wms_u8_b1 < 144 or wms_u8_b1 > 191 then
+                        give back no
+                    end
+                else if wms_u8_b0 is 244 then
+                    if wms_u8_b1 < 128 or wms_u8_b1 > 143 then
+                        give back no
+                    end
+                else
+                    if wms_u8_b1 < 128 or wms_u8_b1 > 191 then
+                        give back no
+                    end
+                end
+                set wms_u8_i to wms_u8_i + 4
+            else
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to authority_percent_is_valid(value)
+        set wms_percent_i to 0
+        set wms_len to length(value)
+        set wms_decoded_bytes to []
+        while wms_percent_i < wms_len
+            set wms_ch to text.slice(value, wms_percent_i, 1)
+            if wms_ch is "%" then
+                if wms_percent_i + 2 is greater than or equal to wms_len then
+                    give back no
+                end
+                set wms_pair to lowercase(text.slice(value, wms_percent_i + 1, 2))
+                if not hex_pair_is_valid(wms_pair) then
+                    give back no
+                end
+                set wms_byte to hex_pair_to_byte(wms_pair)
+                // Percent-encoded ASCII (encoded delimiters, alphanumerics and
+                // other non-normalized host forms) is forbidden; bytes 0x80
+                // and above must form strict UTF-8 below.
+                if wms_byte < 128 then
+                    give back no
+                end
+                set wms_decoded_bytes to push(wms_decoded_bytes, wms_byte)
+                set wms_percent_i to wms_percent_i + 3
+            else
+                // Literal authority characters participate in the same byte
+                // stream as percent-decoded octets, so split UTF-8 sequences
+                // such as "%C3a%A4" cannot hide behind skipped literals.
+                for each wms_literal_byte in bytes.from_text(wms_ch)
+                    if wms_literal_byte < 33 or wms_literal_byte > 126 then
+                        give back no
+                    end
+                    set wms_decoded_bytes to push(wms_decoded_bytes, wms_literal_byte)
+                end
+                set wms_percent_i to wms_percent_i + 1
+            end
+        end
+        if not utf8_bytes_are_valid(wms_decoded_bytes) then
+            give back no
+        end
+        // U+0800 (E0 A0 80) is the first 3-byte sequence and is normalized
+        // inconsistently by host parsers; fail closed on that boundary form.
+        set wms_u8_j to 0
+        while wms_u8_j + 2 < length(wms_decoded_bytes)
+            if wms_decoded_bytes[wms_u8_j] is 224 and wms_decoded_bytes[wms_u8_j + 1] is 160 and wms_decoded_bytes[wms_u8_j + 2] is 128 then
+                give back no
+            end
+            set wms_u8_j to wms_u8_j + 1
+        end
+        if length(wms_decoded_bytes) is 0 then
+            give back yes
+        end
+        set wms_decoded_text to bytes.text(wms_decoded_bytes)
+        if has_control_character(wms_decoded_text) then
+            give back no
+        end
+        if has_extended_control_character(wms_decoded_text) then
+            give back no
+        end
         give back yes
     end
 
@@ -706,7 +1113,21 @@ module web_mime_sniff
                 give back no
             end
         end
+        // Characters that RFC 3986 forbids in a reg-name or userinfo and
+        // that URL parsers disagree about fail closed.
+        set wms_forbidden to "\"<>{}|^`"
+        set wms_fi to 0
+        while wms_fi < length(wms_forbidden)
+            if text.index_of(authority, text.slice(wms_forbidden, wms_fi, 1)) is not nothing then
+                give back no
+            end
+            set wms_fi to wms_fi + 1
+        end
         set wms_at to text.last_index_of(authority, "@")
+        set wms_first_at to text.index_of(authority, "@")
+        if wms_first_at is not nothing and wms_first_at is not wms_at then
+            give back no
+        end
         set wms_hostport to authority
         if wms_at is not nothing then
             // Empty userinfo ("@host") or a dangling "@" ("user@") is invalid.
@@ -714,6 +1135,16 @@ module web_mime_sniff
                 give back no
             end
             if wms_at is length(authority) - 1 then
+                give back no
+            end
+            set wms_userinfo to text.slice(authority, 0, wms_at)
+            if not authority_percent_is_valid(wms_userinfo) then
+                give back no
+            end
+            if text.index_of(wms_userinfo, "[") is not nothing then
+                give back no
+            end
+            if text.index_of(wms_userinfo, "]") is not nothing then
                 give back no
             end
             set wms_hostport to text.slice(authority, wms_at + 1, length(authority) - wms_at - 1)
@@ -731,10 +1162,7 @@ module web_mime_sniff
                 give back no
             end
             set wms_inner to text.slice(wms_hostport, 1, wms_close - 1)
-            if text.index_of(wms_inner, "[") is not nothing then
-                give back no
-            end
-            if text.index_of(wms_inner, "]") is not nothing then
+            if not ipv6_literal_is_valid(wms_inner) then
                 give back no
             end
             set wms_tail_start to wms_close + 1
@@ -749,6 +1177,13 @@ module web_mime_sniff
                 give back no
             end
             give back yes
+        end
+        // Percent-encoded reg-name hosts must use valid, normalized triplets:
+        // encoded delimiters/controls and non-normalized ASCII forms are a
+        // parser-differential (host confusion) hazard. Bracketed IPv6
+        // literals are handled above so RFC 6874 "%25" zone IDs still work.
+        if not authority_percent_is_valid(wms_hostport) then
+            give back no
         end
         // Unbracketed brackets are always malformed in an authority.
         if text.index_of(wms_hostport, "[") is not nothing then
@@ -882,20 +1317,9 @@ module web_mime_sniff
                 give back no
             end
             // Decode %25 one layer so recursively encoded delimiters (%252f,
-            // %25252f, ...) are exposed on later rounds.
-            set wms_next to ""
-            set wms_i to 0
-            set wms_len to length(wms_probe)
-            while wms_i < wms_len
-                if wms_i + 2 < wms_len and text.slice(wms_probe, wms_i, 3) is "%25" then
-                    set wms_next to wms_next + "%"
-                    set wms_i to wms_i + 3
-                else
-                    set wms_next to wms_next + text.slice(wms_probe, wms_i, 1)
-                    set wms_i to wms_i + 1
-                end
-            end
-            set wms_probe to wms_next
+            // %25252f, ...) are exposed on later rounds. split/join is linear
+            // and bounded by the 4 KiB input cap.
+            set wms_probe to text.join(text.split(wms_probe, "%25"), "%")
             set wms_round to wms_round + 1
         end
         // Excessive recursive encoding is suspicious; fail closed.
@@ -998,28 +1422,89 @@ module web_mime_sniff
     end
 
     to strip_path_parameters(value)
-        set wms_v to value
-        while yes
-            set wms_semi to text.last_index_of(wms_v, ";")
-            if wms_semi is nothing then
-                give back wms_v
-            end
-            set wms_head to text.slice(wms_v, 0, wms_semi)
-            set wms_tail to text.slice(wms_v, wms_semi + 1, length(wms_v) - wms_semi - 1)
-            set wms_has_equals to no
-            if text.index_of(wms_tail, "=") is not nothing then
-                set wms_has_equals to yes
-            end
-            set wms_head_has_dot to no
-            if text.index_of(wms_head, ".") is not nothing then
-                set wms_head_has_dot to yes
-            end
-            if wms_has_equals is no and wms_head_has_dot is no then
-                give back wms_v
-            end
-            set wms_v to wms_head
+        if text.index_of(value, ";") is nothing then
+            give back value
         end
-        give back wms_v
+        set wms_spp_parts to text.split(value, ";")
+        set wms_spp_count to length(wms_spp_parts)
+        set wms_spp_first_dot to -1
+        set wms_spp_scan to 0
+        while wms_spp_scan < wms_spp_count
+            if wms_spp_first_dot is -1 and text.index_of(wms_spp_parts[wms_spp_scan], ".") is not nothing then
+                set wms_spp_first_dot to wms_spp_scan
+            end
+            set wms_spp_scan to wms_spp_scan + 1
+        end
+        set wms_spp_j to wms_spp_count - 1
+        while wms_spp_j > 0
+            set wms_spp_strip to no
+            if text.index_of(wms_spp_parts[wms_spp_j], "=") is not nothing then
+                set wms_spp_strip to yes
+            end
+            if wms_spp_first_dot is not -1 and wms_spp_first_dot < wms_spp_j then
+                set wms_spp_strip to yes
+            end
+            if not wms_spp_strip then
+                set wms_spp_out to []
+                set wms_spp_i to 0
+                while wms_spp_i <= wms_spp_j
+                    set wms_spp_out to push(wms_spp_out, wms_spp_parts[wms_spp_i])
+                    set wms_spp_i to wms_spp_i + 1
+                end
+                give back text.join(wms_spp_out, ";")
+            end
+            set wms_spp_j to wms_spp_j - 1
+        end
+        give back wms_spp_parts[0]
+    end
+
+    to strip_backslash_authority(value)
+        if not starts_with(value, "\\\\") then
+            give back value
+        end
+        // Extended-length / device paths (\\?\..., \\.\...) are local
+        // filesystem paths, not network authorities.
+        if starts_with(value, "\\\\?\\") then
+            give back value
+        end
+        if starts_with(value, "\\\\.\\") then
+            give back value
+        end
+        // A UNC path is \\host\share\file...: URL parsers and Windows
+        // disagree about \\host\file forms, so require a non-empty host, a
+        // non-empty share, and at least one path component before sniffing an
+        // extension. This rejects \\example.html and \\cdn.js, which other
+        // parsers treat as an authority/host rather than a filename.
+        set wms_rest to text.slice(value, 2, length(value) - 2)
+        set wms_components to 0
+        set wms_component_start to 0
+        set wms_i to 0
+        set wms_len to length(wms_rest)
+        while wms_i <= wms_len
+            set wms_is_separator to no
+            if wms_i < wms_len then
+                set wms_char to text.slice(wms_rest, wms_i, 1)
+                if wms_char is "\\" or wms_char is "/" then
+                    set wms_is_separator to yes
+                end
+            else
+                set wms_is_separator to yes
+            end
+            if wms_is_separator then
+                if wms_i is wms_component_start then
+                    // Empty component: "\\", "\\host\\share", or a trailing
+                    // separator fail closed.
+                    give back ""
+                end
+                set wms_components to wms_components + 1
+                set wms_component_start to wms_i + 1
+            end
+            set wms_i to wms_i + 1
+        end
+        if wms_components < 3 then
+            give back ""
+        end
+        give back value
     end
 
     to basename(value)
@@ -1053,6 +1538,245 @@ module web_mime_sniff
         give back yes
     end
 
+    to is_ascii_extension(value)
+        if value is "" then
+            give back no
+        end
+        set wms_ascii_bytes to bytes.from_text(value)
+        for each wms_ascii_byte in wms_ascii_bytes
+            if wms_ascii_byte is greater than or equal to 48 and wms_ascii_byte is less than or equal to 57 then
+                // ASCII digits.
+            else if wms_ascii_byte is greater than or equal to 65 and wms_ascii_byte is less than or equal to 90 then
+                // ASCII uppercase letters.
+            else if wms_ascii_byte is greater than or equal to 97 and wms_ascii_byte is less than or equal to 122 then
+                // ASCII lowercase letters.
+            else
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to percent_pair_is_control(pair)
+        if pair is "7f" then
+            give back yes
+        end
+        set wms_ppc_lead to text.slice(pair, 0, 1)
+        if wms_ppc_lead is "0" or wms_ppc_lead is "1" then
+            give back yes
+        end
+        give back no
+    end
+
+    to has_percent_encoded_control(value)
+        set wms_pec_probe to lowercase(value)
+        set wms_pec_round to 0
+        while wms_pec_round < 8
+            set wms_pec_i to 0
+            set wms_pec_len to length(wms_pec_probe)
+            while wms_pec_i < wms_pec_len
+                if text.slice(wms_pec_probe, wms_pec_i, 1) is "%" then
+                    if wms_pec_i + 2 < wms_pec_len then
+                        set wms_pec_pair to text.slice(wms_pec_probe, wms_pec_i + 1, 2)
+                        if hex_pair_is_valid(wms_pec_pair) then
+                            if percent_pair_is_control(wms_pec_pair) then
+                                give back yes
+                            end
+                        end
+                    end
+                end
+                set wms_pec_i to wms_pec_i + 1
+            end
+            if text.index_of(wms_pec_probe, "%25") is nothing then
+                give back no
+            end
+            set wms_pec_probe to text.join(text.split(wms_pec_probe, "%25"), "%")
+            set wms_pec_round to wms_pec_round + 1
+        end
+        // Check the final decoded layer and fail closed on deeper recursion.
+        set wms_pec_i to 0
+        set wms_pec_len to length(wms_pec_probe)
+        while wms_pec_i < wms_pec_len
+            if text.slice(wms_pec_probe, wms_pec_i, 1) is "%" then
+                if wms_pec_i + 2 < wms_pec_len then
+                    set wms_pec_pair to text.slice(wms_pec_probe, wms_pec_i + 1, 2)
+                    if hex_pair_is_valid(wms_pec_pair) then
+                        if percent_pair_is_control(wms_pec_pair) then
+                            give back yes
+                        end
+                    end
+                end
+            end
+            set wms_pec_i to wms_pec_i + 1
+        end
+        if text.index_of(wms_pec_probe, "%25") is not nothing then
+            give back yes
+        end
+        give back no
+    end
+
+    to percent_decode_once(value)
+        set wms_pd_parts to []
+        set wms_pd_i to 0
+        set wms_pd_len to length(value)
+        while wms_pd_i < wms_pd_len
+            set wms_pd_ch to text.slice(value, wms_pd_i, 1)
+            if wms_pd_ch is "%" then
+                if wms_pd_i + 2 is greater than or equal to wms_pd_len then
+                    give back nothing
+                end
+                set wms_pd_pair to lowercase(text.slice(value, wms_pd_i + 1, 2))
+                if not hex_pair_is_valid(wms_pd_pair) then
+                    give back nothing
+                end
+                if percent_pair_is_control(wms_pd_pair) then
+                    give back nothing
+                end
+                set wms_pd_hi to text.index_of("0123456789abcdef", text.slice(wms_pd_pair, 0, 1))
+                set wms_pd_lo to text.index_of("0123456789abcdef", text.slice(wms_pd_pair, 1, 1))
+                set wms_pd_code to wms_pd_hi * 16 + wms_pd_lo
+                if wms_pd_code < 128 then
+                    set wms_pd_parts to push(wms_pd_parts, bytes.text([wms_pd_code]))
+                else
+                    // Preserve non-ASCII bytes as normalized triplets; paths are
+                    // only inspected for ASCII delimiters and controls here.
+                    set wms_pd_parts to push(wms_pd_parts, "%" + wms_pd_pair)
+                end
+                set wms_pd_i to wms_pd_i + 3
+            else
+                set wms_pd_parts to push(wms_pd_parts, wms_pd_ch)
+                set wms_pd_i to wms_pd_i + 1
+            end
+        end
+        give back text.join(wms_pd_parts, "")
+    end
+
+    to percent_decode_deep(value)
+        set wms_pdd_current to value
+        set wms_pdd_round to 0
+        while wms_pdd_round < 8
+            if text.index_of(wms_pdd_current, "%") is nothing then
+                give back wms_pdd_current
+            end
+            set wms_pdd_next to percent_decode_once(wms_pdd_current)
+            if wms_pdd_next is nothing then
+                give back nothing
+            end
+            if wms_pdd_next is wms_pdd_current then
+                // Only preserved non-ASCII (%C3%A9 style) triplets remain;
+                // they are already normalized and decode no further here.
+                give back wms_pdd_current
+            end
+            set wms_pdd_current to wms_pdd_next
+            set wms_pdd_round to wms_pdd_round + 1
+        end
+        if text.index_of(wms_pdd_current, "%") is not nothing then
+            give back nothing
+        end
+        give back wms_pdd_current
+    end
+
+    to decoded_path_text_is_valid(value)
+        // `value` comes from percent_decode_deep: remaining "%XX" triplets are
+        // normalized non-ASCII bytes. Decode them alongside literal UTF-8 text
+        // so malformed UTF-8, overlong encodings, surrogates, and percent-
+        // encoded C1/format/bidi controls cannot hide in path segments.
+        set wms_dpt_bytes to []
+        set wms_dpt_i to 0
+        set wms_dpt_len to length(value)
+        while wms_dpt_i < wms_dpt_len
+            if text.slice(value, wms_dpt_i, 1) is "%" then
+                if wms_dpt_i + 2 is greater than or equal to wms_dpt_len then
+                    give back no
+                end
+                set wms_dpt_pair to lowercase(text.slice(value, wms_dpt_i + 1, 2))
+                if not hex_pair_is_valid(wms_dpt_pair) then
+                    give back no
+                end
+                set wms_dpt_bytes to push(wms_dpt_bytes, hex_pair_to_byte(wms_dpt_pair))
+                set wms_dpt_i to wms_dpt_i + 3
+            else
+                set wms_dpt_ch to text.slice(value, wms_dpt_i, 1)
+                for each wms_dpt_byte in bytes.from_text(wms_dpt_ch)
+                    set wms_dpt_bytes to push(wms_dpt_bytes, wms_dpt_byte)
+                end
+                set wms_dpt_i to wms_dpt_i + 1
+            end
+        end
+        if not utf8_bytes_are_valid(wms_dpt_bytes) then
+            give back no
+        end
+        if length(wms_dpt_bytes) is 0 then
+            give back yes
+        end
+        set wms_dpt_text to bytes.text(wms_dpt_bytes)
+        if has_control_character(wms_dpt_text) then
+            give back no
+        end
+        if has_extended_control_character(wms_dpt_text) then
+            give back no
+        end
+        give back yes
+    end
+
+    to decoded_path_is_valid(value)
+        set wms_dpv_path to percent_decode_deep(value)
+        if wms_dpv_path is nothing then
+            give back nothing
+        end
+        if text.index_of(wms_dpv_path, "?") is not nothing then
+            give back nothing
+        end
+        if text.index_of(wms_dpv_path, "#") is not nothing then
+            give back nothing
+        end
+        if not decoded_path_text_is_valid(wms_dpv_path) then
+            give back nothing
+        end
+        give back wms_dpv_path
+    end
+
+    to extension_from_decoded_path(decoded_path, allow_leading_dot)
+        set wms_edp_base to basename(decoded_path)
+        set wms_edp_base to trim(strip_path_parameters(wms_edp_base))
+        if wms_edp_base is "" or wms_edp_base is "." or wms_edp_base is ".." then
+            give back ""
+        end
+        set wms_edp_dot to text.last_index_of(wms_edp_base, ".")
+        if wms_edp_dot is nothing then
+            give back ""
+        end
+        if wms_edp_dot is 0 then
+            // Leading-dot-only names are extension-style dotfiles for the
+            // extension helper (".env" -> "env") but stay rejected for path
+            // inputs. Callers only allow this when the raw basename itself
+            // was dot-prefixed, so encoded separators cannot create hidden
+            // files from names like "a.html%2f.txt".
+            if not allow_leading_dot then
+                give back ""
+            end
+            if length(wms_edp_base) is 1 then
+                give back ""
+            end
+            set wms_edp_ext to text.slice(wms_edp_base, 1, length(wms_edp_base) - 1)
+            if not is_ascii_extension(wms_edp_ext) then
+                give back ""
+            end
+            give back lowercase(wms_edp_ext)
+        end
+        if wms_edp_dot is length(wms_edp_base) - 1 then
+            give back ""
+        end
+        if is_all_dots(text.slice(wms_edp_base, 0, wms_edp_dot)) then
+            give back ""
+        end
+        set wms_edp_ext to text.slice(wms_edp_base, wms_edp_dot + 1, length(wms_edp_base) - wms_edp_dot - 1)
+        if not is_ascii_extension(wms_edp_ext) then
+            give back ""
+        end
+        give back lowercase(wms_edp_ext)
+    end
+
     to normalize_extension(value)
         if type_of(value) is not "text" then
             give back ""
@@ -1070,11 +1794,18 @@ module web_mime_sniff
         if has_control_character(wms_v) then
             give back ""
         end
+        if has_percent_encoded_control(wms_v) then
+            give back ""
+        end
         set wms_v to strip_query_and_fragment(wms_v)
         if has_malformed_authority_marker(wms_v) then
             give back ""
         end
         if has_non_path_scheme(wms_v) then
+            give back ""
+        end
+        set wms_v to strip_backslash_authority(wms_v)
+        if wms_v is "" then
             give back ""
         end
         set wms_has_authority to no
@@ -1092,6 +1823,13 @@ module web_mime_sniff
             set wms_has_separator to yes
         end
         set wms_v to strip_url_authority(wms_v)
+        set wms_decoded_path to nothing
+        if text.index_of(wms_v, "%") is not nothing then
+            set wms_decoded_path to decoded_path_is_valid(wms_v)
+            if wms_decoded_path is nothing then
+                give back ""
+            end
+        end
         set wms_base to basename(wms_v)
         set wms_base_raw to wms_base
         set wms_base to trim(strip_path_parameters(wms_base))
@@ -1104,27 +1842,49 @@ module web_mime_sniff
             give back ""
         end
         set wms_dot to text.last_index_of(wms_base, ".")
+        set wms_result to ""
         if wms_dot is nothing then
             if wms_has_authority or wms_has_separator then
                 give back ""
             end
-            give back lowercase(wms_base)
-        end
-        if wms_dot is 0 then
+            if not is_ascii_extension(wms_base) then
+                give back ""
+            end
+            set wms_result to lowercase(wms_base)
+        else if wms_dot is 0 then
             if length(wms_base) is 1 then
                 give back ""
             end
-            give back lowercase(text.slice(wms_base, 1, length(wms_base) - 1))
-        end
-        if wms_dot is length(wms_base) - 1 then
+            set wms_raw_ext to text.slice(wms_base, 1, length(wms_base) - 1)
+            if not is_ascii_extension(wms_raw_ext) then
+                give back ""
+            end
+            set wms_result to lowercase(wms_raw_ext)
+        else if wms_dot is length(wms_base) - 1 then
             give back ""
+        else
+            // Reject names whose stem is only dots ("..txt", "...txt") while
+            // preserving a single leading dot ("..hidden.txt", "...tar.gz").
+            if is_all_dots(text.slice(wms_base, 0, wms_dot)) then
+                give back ""
+            end
+            set wms_raw_ext to text.slice(wms_base, wms_dot + 1, length(wms_base) - wms_dot - 1)
+            if not is_ascii_extension(wms_raw_ext) then
+                give back ""
+            end
+            set wms_result to lowercase(wms_raw_ext)
         end
-        // Reject names whose stem is only dots ("..txt", "...txt") while
-        // preserving a single leading dot ("..hidden.txt", "...tar.gz").
-        if is_all_dots(text.slice(wms_base, 0, wms_dot)) then
-            give back ""
+        if wms_decoded_path is not nothing then
+            set wms_allow_dot0 to no
+            if starts_with(wms_base, ".") then
+                set wms_allow_dot0 to yes
+            end
+            set wms_decoded_ext to extension_from_decoded_path(wms_decoded_path, wms_allow_dot0)
+            if wms_decoded_ext is not wms_result then
+                give back ""
+            end
         end
-        give back lowercase(text.slice(wms_base, wms_dot + 1, length(wms_base) - wms_dot - 1))
+        give back wms_result
     end
 
     to extension_from_path(value)
@@ -1144,6 +1904,9 @@ module web_mime_sniff
         if has_control_character(wms_v) then
             give back nothing
         end
+        if has_percent_encoded_control(wms_v) then
+            give back nothing
+        end
         set wms_v to strip_query_and_fragment(wms_v)
         if has_malformed_authority_marker(wms_v) then
             give back nothing
@@ -1151,7 +1914,18 @@ module web_mime_sniff
         if has_non_path_scheme(wms_v) then
             give back nothing
         end
+        set wms_v to strip_backslash_authority(wms_v)
+        if wms_v is "" then
+            give back nothing
+        end
         set wms_v to strip_url_authority(wms_v)
+        set wms_decoded_path to nothing
+        if text.index_of(wms_v, "%") is not nothing then
+            set wms_decoded_path to decoded_path_is_valid(wms_v)
+            if wms_decoded_path is nothing then
+                give back nothing
+            end
+        end
         set wms_base to basename(wms_v)
         set wms_base to trim(strip_path_parameters(wms_base))
         if wms_base is "" or wms_base is "." or wms_base is ".." then
@@ -1170,7 +1944,22 @@ module web_mime_sniff
         if is_all_dots(text.slice(wms_base, 0, wms_dot)) then
             give back nothing
         end
-        give back lowercase(text.slice(wms_base, wms_dot + 1, length(wms_base) - wms_dot - 1))
+        set wms_raw_ext to text.slice(wms_base, wms_dot + 1, length(wms_base) - wms_dot - 1)
+        if not is_ascii_extension(wms_raw_ext) then
+            give back nothing
+        end
+        set wms_result to lowercase(wms_raw_ext)
+        if wms_decoded_path is not nothing then
+            set wms_allow_dot0 to no
+            if starts_with(wms_base, ".") then
+                set wms_allow_dot0 to yes
+            end
+            set wms_decoded_ext to extension_from_decoded_path(wms_decoded_path, wms_allow_dot0)
+            if wms_decoded_ext is not wms_result then
+                give back nothing
+            end
+        end
+        give back wms_result
     end
 
     to media_for_extension(extension)
@@ -1330,6 +2119,11 @@ module web_mime_sniff
         set wms_kind to text.slice(media_type, 0, wms_slash)
         set wms_subtype to text.slice(media_type, wms_slash + 1, length(media_type) - wms_slash - 1)
         if wms_kind is "text" then
+            // Unregistered text/*+zip containers follow the binary +zip
+            // fallback consistently instead of being textual and zip at once.
+            if ends_with(wms_subtype, "+zip") then
+                give back no
+            end
             give back yes
         end
         if media_type is "application/json" then
@@ -1420,6 +2214,24 @@ module web_mime_sniff
             give back yes
         end
         if media_type is "application/x-json5" then
+            give back yes
+        end
+        if media_type is "application/x-hjson" then
+            give back yes
+        end
+        if media_type is "application/x-plist" then
+            give back yes
+        end
+        if media_type is "application/x-desktop" then
+            give back yes
+        end
+        if media_type is "application/x-registry" then
+            give back yes
+        end
+        if media_type is "application/x-pem-file" then
+            give back yes
+        end
+        if media_type is "application/pgp-signature" then
             give back yes
         end
         if media_type is "model/obj" then

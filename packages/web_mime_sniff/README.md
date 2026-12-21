@@ -49,14 +49,21 @@ mime_from_path("./dir.with.dot/file")                  // nothing
 mime_from_path(".gitignore")                           // nothing
 ```
 
+Leading `\\` UNC paths require a host, a share, and a file component
+(`\\server\share\file.txt`). Ambiguous authority-shaped forms such as
+`\\example.html` and `\\cdn.js`, and incomplete shares such as `\\host\share`,
+return `nothing`. Extended-length device prefixes (`\\?\...`, `\\.\...`) are
+treated as local paths.
+
 ### `extension_from_mime(value)`
 
 Returns the canonical extension, without a dot, for a media type or full
 `Content-Type` header. Parameters, quoted parameter values, whitespace, and
-letter case are ignored. Structured `+json`, `+xml`, `+yaml`, and `+toml` media
-types fall back to their suffix extension. Malformed media types, including
-wildcards such as `application/*+json`, return `nothing`; unknown media types
-also return `nothing`.
+letter case are ignored. Structured `+json`, `+xml`, `+yaml`, `+toml`, and
+`+zip` media types fall back to their suffix extension (`+zip` resolves to
+`zip`, matching `is_text_mime`'s binary classification). Malformed media types,
+including wildcards such as `application/*+json`, return `nothing`; unknown
+media types also return `nothing`.
 
 ```redblue
 extension_from_mime("text/html")                    // "html"
@@ -165,15 +172,21 @@ is_safe_to_inline("image/svg+xml")   // no
   extensionless paths, and trailing separators are handled without treating the
   authority as a filename. Authorities must be ASCII (raw controls, spaces,
   NBSP, and non-ASCII bytes are rejected; IDNA hosts must be punycode or
-  percent-encoded), userinfo cannot be empty, ports must be 1-5 decimal digits,
-  and bracketed IPv6 literals must close cleanly with no trailing junk.
+  percent-encoded), userinfo cannot be empty or contain raw brackets, multiple
+  raw `@` separators are rejected, RFC-forbidden authority characters
+  (`"`, `<`, `>`, `{`, `}`, `|`, `^`, backtick) fail closed, ports must be
+  1-5 decimal digits within 0-65535, and bracketed IPv6 literals must close
+  cleanly with no trailing junk and carry valid hex groups, optional embedded
+  IPv4, and an optional `%25`-encoded zone identifier.
 - Windows extended-length device paths keep their `\\?\` prefix instead of
   being truncated at the question mark, so `\\?\C:\dir\file.txt` and UNC
   variants still resolve. A real query or fragment after the path is stripped.
 - Unicode filenames keep ASCII extension semantics; case folding is ASCII-only,
   so fullwidth or homoglyph suffixes such as `file.ＨＴＭＬ` intentionally resolve
   to `nothing` rather than being normalized to `html`. Percent-encoded dots,
-  extensions, and schemes are intentionally not decoded.
+  extensions, and schemes are intentionally not decoded. Percent-encoded path
+  segments are validated as strict UTF-8: malformed or overlong encodings,
+  surrogates, and encoded C1/format/bidi controls fail closed.
 
 ## Ambiguous extensions
 
@@ -238,6 +251,9 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice4_review_hardening_tes
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice5_review_fixes_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_authority_hardening_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_type_safety_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_resume_hardening_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice6_authority_percent_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice7_edge_hardening_test.rbl
 ```
 
 All suites use the canonical `.rbl` extension with no `.rb` mirror. Slice 3

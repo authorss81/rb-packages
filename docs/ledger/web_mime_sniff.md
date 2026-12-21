@@ -29,6 +29,24 @@
 - Documented ambiguous extensions (`ts`, `r`, `map`, `db`, `sig`), ASCII-only case folding/fullwidth behavior, and canonical duplicate-row ordering in README.
 - Added `tests/web_mime_sniff_slice4_review_hardening_test.rbl`.
 
+## Slice 3 resumed authority and media hardening (pkg-web-177)
+
+- Ports are now bounded to 0-65535 (`65536`, `99999`, and six-digit ports fail closed) and IPv6 literals require valid hex groups, correct compression counts, a valid optional embedded IPv4 tail, and optional `%25` zone identifiers (`[zzzz]`, `[:::]`, `[1::2::3]`, five-digit groups, `999` octets, and empty zones are rejected).
+- Authority validation rejects duplicate raw `@` credentials, raw brackets in userinfo, and the RFC 3986 forbidden characters `" < > { } | ^` and backtick.
+- Fixed the Windows `\\?\` prefix slice off-by-one in query/fragment stripping so the device prefix is preserved exactly.
+- Added `tests/web_mime_sniff_slice3_resume_hardening_test.rbl` with new edge/failure tests for all six public helpers: port bounds, IPv6 syntax, credential/authority characters, unterminated later media parameters, exact structured-suffix endings, quoted parameter registration, and codec-parameter inline safety.
+- Verified: `ops-core/verify.sh web_mime_sniff target-repo` → PASS (18 test files).
+
+## Slice 8 review fixes (pkg-web-177)
+
+- Replaced quadratic one-character string rebuilding in `percent_decode_once`, `payload_has_encoded_path_delimiter`, and `strip_path_parameters` with bounded list/join and linear right-to-left parameter stripping.
+- Fixed authority UTF-8 validation to combine literal and percent-decoded bytes in order, rejecting interleaved split sequences such as `https://host%C3a%A4/a/file.txt`.
+- Extended nested percent-control rejection to query and fragment inputs (`%2500`, `%252500`, `%257f`) while keeping non-control nested escapes such as `%252f` inert.
+- Unified leading-dot dotfile semantics between raw and percent-decoded extension paths, preserving hidden-file rejection in path helpers and percent-encoded separator rejection.
+- Made unregistered `text/*+zip` classify as non-textual consistently with its `zip` extension fallback; added registered textual coverage for `application/x-hjson`, `application/x-plist`, `application/x-desktop`, `application/x-registry`, `application/x-pem-file`, and `application/pgp-signature`; removed the dead `percent_pair_is_forbidden` helper.
+- Added `tests/web_mime_sniff_slice8_review_fixes_test.rbl` covering all fixes and near-cap adversarial inputs.
+- Verified: `ops-core/verify.sh web_mime_sniff target-repo` → PASS (21 test files).
+
 ## Status
 
 - No `[BLOCKED_BY_CORE]` items.
