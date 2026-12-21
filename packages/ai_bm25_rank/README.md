@@ -306,6 +306,13 @@ rb test tests/ai_bm25_rank_slice18_review_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice19_review_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice20_final_edge_test.rbl
 rb test tests/ai_bm25_rank_slice21_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice22_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice23_resume_edge_test.rbl
+rb test tests/ai_bm25_rank_slice24_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice25_resume_edge_test.rbl
+rb test tests/ai_bm25_rank_slice26_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice27_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice28_edge_matrix_test.rbl
 ```
 
 ## Attribution
