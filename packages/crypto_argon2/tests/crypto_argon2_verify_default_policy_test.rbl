@@ -12,7 +12,7 @@ test "verification defaults to Argon2id and supports explicit legacy pinning"
     expect A.argon2_verify("password", i, nothing, nothing, nothing, nothing, 8, 1, 16, "argon2id") to be no
     set policy to A.argon2_verify_policy()
     expect policy.default_type to be "argon2id"
-    expect policy.max_parallelism to be 8
+    expect policy.max_parallelism to be 6
 end
 
 test "verification enforces default and caller parallelism ceilings before allocation"

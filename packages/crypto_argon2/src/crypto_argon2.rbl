@@ -36,16 +36,21 @@ module crypto_argon2
     set _a2_max_verify_time_cost to 12
     // Additional setup budget accounts for actual VM allocation/copy of each
     // 256-limb block list (256 units per block), per-lane H'1024 block
-    // derivation and lane-list construction (1024 units per lane), H0 input
-    // hashing, and H' output derivation ceil(hash_length / 32). The combined
-    // cap admits the RFC 9106 32 KiB, 3-pass, 4-lane vector while rejecting
-    // 64 KiB x 2 passes and maximum-tag amplification at the lane boundary.
+    // derivation and lane-list construction (650 units per lane), H0 input
+    // hashing, and H' output derivation (13 units per 32-byte output chunk).
+    // The combined cap of 20600 admits the RFC 9106 32 KiB, 3-pass, 4-lane
+    // vector and the m=64,t=1,p=4 ceiling while rejecting 64 KiB x 2 passes,
+    // maximum-tag amplification at the lane boundary, and every 7+ lane
+    // configuration. The per-lane and output coefficients are calibrated so
+    // worst-case 64 KiB password/secret/AD H0 hashing fits for every admitted
+    // parameter set under the same total cap.
     set _a2_block_alloc_cost to 256
-    set _a2_parallelism_work_cost to 1024
+    set _a2_parallelism_work_cost to 650
     set _a2_max_total_work_units to 20600
     // Hard lane ceiling for hashing, decoding, and verification. A caller may
-    // lower verification parallelism further via max_parallelism.
-    set _a2_max_parallelism to 8
+    // lower verification parallelism further via max_parallelism. Six lanes is
+    // the highest parallelism actually admitted by the calibrated budget.
+    set _a2_max_parallelism to 6
     // Verification policy defaults calibrated to the same pure-VM budget:
     // reject stored hashes below 32 KiB and 2 iterations or a 16-byte tag,
     // require Argon2id unless the caller passes expected_type explicitly for
@@ -137,11 +142,39 @@ module crypto_argon2
             if length(value) > maximum then
                 give back _a2_fail(_a2_too_long_code(label), label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
             end
-            set a2_cbs_text_bytes to bytes.from_text(value)
-            if length(a2_cbs_text_bytes) > maximum then
-                give back _a2_fail(_a2_too_long_code(label), label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
+            // Fast path when even the worst-case 4-byte UTF-8 expansion fits
+            // inside the cap. Near the cap, convert in bounded chunks so an
+            // oversized multi-byte input cannot transiently allocate 4x the cap.
+            if length(value) * 4 <= maximum then
+                give back bytes.from_text(value)
             end
-            give back a2_cbs_text_bytes
+            set a2_cbs_chunk_limit to 8192
+            if math.floor(maximum / 4) < a2_cbs_chunk_limit then
+                set a2_cbs_chunk_limit to math.floor(maximum / 4)
+            end
+            if a2_cbs_chunk_limit < 1 then
+                set a2_cbs_chunk_limit to 1
+            end
+            set a2_cbs_text_out to []
+            set a2_cbs_text_i to 0
+            while a2_cbs_text_i < length(value)
+                set a2_cbs_chunk_len to length(value) - a2_cbs_text_i
+                if a2_cbs_chunk_len > a2_cbs_chunk_limit then
+                    set a2_cbs_chunk_len to a2_cbs_chunk_limit
+                end
+                set a2_cbs_chunk to text.slice(value, a2_cbs_text_i, a2_cbs_chunk_len)
+                set a2_cbs_chunk_bytes to bytes.from_text(a2_cbs_chunk)
+                if length(a2_cbs_text_out) + length(a2_cbs_chunk_bytes) > maximum then
+                    give back _a2_fail(_a2_too_long_code(label), label + " exceeds the maximum length of " + to_text(maximum) + " bytes")
+                end
+                set a2_cbs_chunk_i to 0
+                while a2_cbs_chunk_i < length(a2_cbs_chunk_bytes)
+                    append("a2_cbs_text_out", a2_cbs_chunk_bytes[a2_cbs_chunk_i])
+                    set a2_cbs_chunk_i to a2_cbs_chunk_i + 1
+                end
+                set a2_cbs_text_i to a2_cbs_text_i + a2_cbs_chunk_len
+            end
+            give back a2_cbs_text_out
         end
         if not is_list(value) then
             give back _a2_fail("bad_type", label + " must be text or a list of byte values")
@@ -162,7 +195,7 @@ module crypto_argon2
             // Normalize integral numeric values (e.g. 255.0) to exact
             // integers so downstream bitwise indexing never depends on
             // implicit numeric coercion.
-            set a2_cbs_out to push(a2_cbs_out, math.floor(a2_cbs_item))
+            append("a2_cbs_out", math.floor(a2_cbs_item))
             set a2_cbs_i to a2_cbs_i + 1
         end
         give back a2_cbs_out
@@ -173,10 +206,34 @@ module crypto_argon2
             if length(value) > maximum then
                 give back yes
             end
-            if length(bytes.from_text(value)) > maximum then
-                give back yes
+            if length(value) * 4 <= maximum then
+                give back no
+            end
+            set a2_se_chunk_limit to 8192
+            if math.floor(maximum / 4) < a2_se_chunk_limit then
+                set a2_se_chunk_limit to math.floor(maximum / 4)
+            end
+            if a2_se_chunk_limit < 1 then
+                set a2_se_chunk_limit to 1
+            end
+            set a2_se_total_bytes to 0
+            set a2_se_text_i to 0
+            while a2_se_text_i < length(value)
+                set a2_se_chunk_len to length(value) - a2_se_text_i
+                if a2_se_chunk_len > a2_se_chunk_limit then
+                    set a2_se_chunk_len to a2_se_chunk_limit
+                end
+                set a2_se_chunk to text.slice(value, a2_se_text_i, a2_se_chunk_len)
+                set a2_se_total_bytes to a2_se_total_bytes + length(bytes.from_text(a2_se_chunk))
+                if a2_se_total_bytes > maximum then
+                    give back yes
+                end
+                set a2_se_text_i to a2_se_text_i + a2_se_chunk_len
             end
             give back no
+        end
+        if not is_list(value) then
+            give back yes
         end
         give back length(value) > maximum
     end
@@ -186,18 +243,28 @@ module crypto_argon2
     end
 
     to _a2_xor32(left, right)
-        set a2_x32_left to left
-        set a2_x32_right to right
-        set a2_x32_result to 0
-        set a2_x32_place to 1
-        set a2_x32_step to 0
-        while a2_x32_step < 8
-            set a2_x32_result to a2_x32_result + _a2_xor4_table_cache[(a2_x32_left % 16) * 16 + a2_x32_right % 16] * a2_x32_place
-            set a2_x32_left to math.floor(a2_x32_left / 16)
-            set a2_x32_right to math.floor(a2_x32_right / 16)
-            set a2_x32_place to a2_x32_place * 16
-            set a2_x32_step to a2_x32_step + 1
-        end
+        set a2_x32_result to _a2_xor4_table_cache[(left % 16) * 16 + right % 16]
+        set left to (left - left % 16) / 16
+        set right to (right - right % 16) / 16
+        set a2_x32_result to a2_x32_result + _a2_xor4_table_cache[(left % 16) * 16 + right % 16] * 16
+        set left to (left - left % 16) / 16
+        set right to (right - right % 16) / 16
+        set a2_x32_result to a2_x32_result + _a2_xor4_table_cache[(left % 16) * 16 + right % 16] * 256
+        set left to (left - left % 16) / 16
+        set right to (right - right % 16) / 16
+        set a2_x32_result to a2_x32_result + _a2_xor4_table_cache[(left % 16) * 16 + right % 16] * 4096
+        set left to (left - left % 16) / 16
+        set right to (right - right % 16) / 16
+        set a2_x32_result to a2_x32_result + _a2_xor4_table_cache[(left % 16) * 16 + right % 16] * 65536
+        set left to (left - left % 16) / 16
+        set right to (right - right % 16) / 16
+        set a2_x32_result to a2_x32_result + _a2_xor4_table_cache[(left % 16) * 16 + right % 16] * 1048576
+        set left to (left - left % 16) / 16
+        set right to (right - right % 16) / 16
+        set a2_x32_result to a2_x32_result + _a2_xor4_table_cache[(left % 16) * 16 + right % 16] * 16777216
+        set left to (left - left % 16) / 16
+        set right to (right - right % 16) / 16
+        set a2_x32_result to a2_x32_result + _a2_xor4_table_cache[(left % 16) * 16 + right % 16] * 268435456
         give back a2_x32_result
     end
 
@@ -250,22 +317,22 @@ module crypto_argon2
 
     to _a2_mul32(left, right)
         set a2_m_x0 to left % 65536
-        set a2_m_x1 to math.floor(left / 65536)
+        set a2_m_x1 to ((left - left % 65536) / 65536)
         set a2_m_y0 to right % 65536
-        set a2_m_y1 to math.floor(right / 65536)
+        set a2_m_y1 to ((right - right % 65536) / 65536)
         set a2_m_p0 to a2_m_x0 * a2_m_y0
         set a2_m_p1 to a2_m_x0 * a2_m_y1 + a2_m_x1 * a2_m_y0
         set a2_m_p2 to a2_m_x1 * a2_m_y1
         set a2_m_lowpart to a2_m_p0 + (a2_m_p1 % 65536) * 65536
         set a2_m_lo to a2_m_lowpart % 4294967296
-        set a2_m_carry to math.floor(a2_m_lowpart / 4294967296)
-        set a2_m_hi to (a2_m_p2 + math.floor(a2_m_p1 / 65536) + a2_m_carry) % 4294967296
+        set a2_m_carry to ((a2_m_lowpart - a2_m_lowpart % 4294967296) / 4294967296)
+        set a2_m_hi to (a2_m_p2 + ((a2_m_p1 - a2_m_p1 % 65536) / 65536) + a2_m_carry) % 4294967296
         give back [a2_m_lo, a2_m_hi]
     end
 
     to _a2_add64(alo, ahi, blo, bhi)
         set a2_ad_lo to alo + blo
-        set a2_ad_carry to math.floor(a2_ad_lo / 4294967296)
+        set a2_ad_carry to ((a2_ad_lo - a2_ad_lo % 4294967296) / 4294967296)
         set a2_ad_lo to a2_ad_lo % 4294967296
         set a2_ad_hi to (ahi + bhi + a2_ad_carry) % 4294967296
         give back [a2_ad_lo, a2_ad_hi]
@@ -278,25 +345,25 @@ module crypto_argon2
 
     to _a2_blamka(alo, ahi, blo, bhi)
         set a2_bm_x0 to alo % 65536
-        set a2_bm_x1 to math.floor(alo / 65536)
+        set a2_bm_x1 to ((alo - alo % 65536) / 65536)
         set a2_bm_y0 to blo % 65536
-        set a2_bm_y1 to math.floor(blo / 65536)
+        set a2_bm_y1 to ((blo - blo % 65536) / 65536)
         set a2_bm_p0 to a2_bm_x0 * a2_bm_y0
         set a2_bm_p1 to a2_bm_x0 * a2_bm_y1 + a2_bm_x1 * a2_bm_y0
         set a2_bm_p2 to a2_bm_x1 * a2_bm_y1
         set a2_bm_lowpart to a2_bm_p0 + (a2_bm_p1 % 65536) * 65536
         set a2_bm_prodlo to a2_bm_lowpart % 4294967296
-        set a2_bm_carry to math.floor(a2_bm_lowpart / 4294967296)
-        set a2_bm_prodhi to (a2_bm_p2 + math.floor(a2_bm_p1 / 65536) + a2_bm_carry) % 4294967296
+        set a2_bm_carry to ((a2_bm_lowpart - a2_bm_lowpart % 4294967296) / 4294967296)
+        set a2_bm_prodhi to (a2_bm_p2 + ((a2_bm_p1 - a2_bm_p1 % 65536) / 65536) + a2_bm_carry) % 4294967296
         set a2_bm_dlo to (a2_bm_prodlo * 2) % 4294967296
-        set a2_bm_dcarry to math.floor(a2_bm_prodlo * 2 / 4294967296)
+        set a2_bm_dcarry to ((a2_bm_prodlo * 2 - (a2_bm_prodlo * 2) % 4294967296) / 4294967296)
         set a2_bm_dhi to (a2_bm_prodhi * 2 + a2_bm_dcarry) % 4294967296
         set a2_bm_lo1 to alo + blo
-        set a2_bm_c1 to math.floor(a2_bm_lo1 / 4294967296)
+        set a2_bm_c1 to ((a2_bm_lo1 - a2_bm_lo1 % 4294967296) / 4294967296)
         set a2_bm_lo1 to a2_bm_lo1 % 4294967296
         set a2_bm_hi1 to (ahi + bhi + a2_bm_c1) % 4294967296
         set a2_bm_lo2 to a2_bm_lo1 + a2_bm_dlo
-        set a2_bm_c2 to math.floor(a2_bm_lo2 / 4294967296)
+        set a2_bm_c2 to ((a2_bm_lo2 - a2_bm_lo2 % 4294967296) / 4294967296)
         set a2_bm_lo2 to a2_bm_lo2 % 4294967296
         set a2_bm_hi2 to (a2_bm_hi1 + a2_bm_dhi + a2_bm_c2) % 4294967296
         give back [a2_bm_lo2, a2_bm_hi2]
@@ -312,27 +379,48 @@ module crypto_argon2
         if offset + 8 > length(data) then
             give back _a2_fail("bad_parameter", "read offset is out of range")
         end
-        set a2_rd_lo to data[offset] + data[offset + 1] * 256 + data[offset + 2] * 65536 + data[offset + 3] * 16777216
-        set a2_rd_hi to data[offset + 4] + data[offset + 5] * 256 + data[offset + 6] * 65536 + data[offset + 7] * 16777216
+        set a2_rd_b0 to data[offset]
+        set a2_rd_b1 to data[offset + 1]
+        set a2_rd_b2 to data[offset + 2]
+        set a2_rd_b3 to data[offset + 3]
+        set a2_rd_b4 to data[offset + 4]
+        set a2_rd_b5 to data[offset + 5]
+        set a2_rd_b6 to data[offset + 6]
+        set a2_rd_b7 to data[offset + 7]
+        if not _a2_is_byte(a2_rd_b0) or not _a2_is_byte(a2_rd_b1) or not _a2_is_byte(a2_rd_b2) or not _a2_is_byte(a2_rd_b3) or not _a2_is_byte(a2_rd_b4) or not _a2_is_byte(a2_rd_b5) or not _a2_is_byte(a2_rd_b6) or not _a2_is_byte(a2_rd_b7) then
+            give back _a2_fail("bad_type", "block data bytes must be whole numbers from 0 to 255")
+        end
+        set a2_rd_lo to a2_rd_b0 + a2_rd_b1 * 256 + a2_rd_b2 * 65536 + a2_rd_b3 * 16777216
+        set a2_rd_hi to a2_rd_b4 + a2_rd_b5 * 256 + a2_rd_b6 * 65536 + a2_rd_b7 * 16777216
         give back [a2_rd_lo, a2_rd_hi]
     end
 
     to _a2_write64le(out, value)
-        set a2_wr_lo to value[0]
-        set a2_wr_hi to value[1]
-        set a2_wr_out to push(out, a2_wr_lo % 256)
-        set a2_wr_out to push(a2_wr_out, math.floor(a2_wr_lo / 256) % 256)
-        set a2_wr_out to push(a2_wr_out, math.floor(a2_wr_lo / 65536) % 256)
-        set a2_wr_out to push(a2_wr_out, math.floor(a2_wr_lo / 16777216) % 256)
-        set a2_wr_out to push(a2_wr_out, a2_wr_hi % 256)
-        set a2_wr_out to push(a2_wr_out, math.floor(a2_wr_hi / 256) % 256)
-        set a2_wr_out to push(a2_wr_out, math.floor(a2_wr_hi / 65536) % 256)
-        set a2_wr_out to push(a2_wr_out, math.floor(a2_wr_hi / 16777216) % 256)
+        if not is_list(out) then
+            give back _a2_fail("bad_type", "write output must be a list")
+        end
+        if not is_list(value) or length(value) is not 2 then
+            give back _a2_fail("bad_parameter", "64-bit word must contain exactly two 32-bit limbs")
+        end
+        if not _a2_is_uint_value(value[0], 4294967295) or not _a2_is_uint_value(value[1], 4294967295) then
+            give back _a2_fail("bad_parameter", "64-bit word limbs must be whole numbers from 0 to 4294967295")
+        end
+        set a2_wr_lo to math.floor(value[0])
+        set a2_wr_hi to math.floor(value[1])
+        set a2_wr_out to out
+        append("a2_wr_out", a2_wr_lo % 256)
+        append("a2_wr_out", ((a2_wr_lo - a2_wr_lo % 256) / 256) % 256)
+        append("a2_wr_out", ((a2_wr_lo - a2_wr_lo % 65536) / 65536) % 256)
+        append("a2_wr_out", ((a2_wr_lo - a2_wr_lo % 16777216) / 16777216) % 256)
+        append("a2_wr_out", a2_wr_hi % 256)
+        append("a2_wr_out", ((a2_wr_hi - a2_wr_hi % 256) / 256) % 256)
+        append("a2_wr_out", ((a2_wr_hi - a2_wr_hi % 65536) / 65536) % 256)
+        append("a2_wr_out", ((a2_wr_hi - a2_wr_hi % 16777216) / 16777216) % 256)
         give back a2_wr_out
     end
 
     to _a2_le32(value)
-        give back [value % 256, math.floor(value / 256) % 256, math.floor(value / 65536) % 256, math.floor(value / 16777216) % 256]
+        give back [value % 256, ((value - value % 256) / 256) % 256, ((value - value % 65536) / 65536) % 256, ((value - value % 16777216) / 16777216) % 256]
     end
 
     to _a2_list_set(values, index, value)
@@ -349,9 +437,9 @@ module crypto_argon2
         set a2_ls_i to 0
         while a2_ls_i < length(values)
             if a2_ls_i is index then
-                set a2_ls_out to push(a2_ls_out, value)
+                append("a2_ls_out", value)
             else
-                set a2_ls_out to push(a2_ls_out, values[a2_ls_i])
+                append("a2_ls_out", values[a2_ls_i])
             end
             set a2_ls_i to a2_ls_i + 1
         end
@@ -371,48 +459,126 @@ module crypto_argon2
         set a2_rs_out to []
         set a2_rs_i to 0
         while a2_rs_i < start
-            set a2_rs_out to push(a2_rs_out, lane_blocks[a2_rs_i])
+            append("a2_rs_out", lane_blocks[a2_rs_i])
             set a2_rs_i to a2_rs_i + 1
         end
         set a2_rs_out to chain(a2_rs_out, replacement)
         set a2_rs_i to start + length(replacement)
         while a2_rs_i < length(lane_blocks)
-            set a2_rs_out to push(a2_rs_out, lane_blocks[a2_rs_i])
+            append("a2_rs_out", lane_blocks[a2_rs_i])
             set a2_rs_i to a2_rs_i + 1
         end
         give back a2_rs_out
     end
 
     to _a2_g(alo, ahi, blo, bhi, clo, chi, dlo, dhi)
-        set a2_g_t to _a2_blamka(alo, ahi, blo, bhi)
-        set alo to a2_g_t[0]
-        set ahi to a2_g_t[1]
-        set a2_g_t to _a2_xor64(dlo, dhi, alo, ahi)
-        set a2_g_t to _a2_rotr64(a2_g_t[0], a2_g_t[1], 32)
-        set dlo to a2_g_t[0]
-        set dhi to a2_g_t[1]
-        set a2_g_t to _a2_blamka(clo, chi, dlo, dhi)
-        set clo to a2_g_t[0]
-        set chi to a2_g_t[1]
-        set a2_g_t to _a2_xor64(blo, bhi, clo, chi)
-        set a2_g_t to _a2_rotr64(a2_g_t[0], a2_g_t[1], 24)
-        set blo to a2_g_t[0]
-        set bhi to a2_g_t[1]
-        set a2_g_t to _a2_blamka(alo, ahi, blo, bhi)
-        set alo to a2_g_t[0]
-        set ahi to a2_g_t[1]
-        set a2_g_t to _a2_xor64(dlo, dhi, alo, ahi)
-        set a2_g_t to _a2_rotr64(a2_g_t[0], a2_g_t[1], 16)
-        set dlo to a2_g_t[0]
-        set dhi to a2_g_t[1]
-        set a2_g_t to _a2_blamka(clo, chi, dlo, dhi)
-        set clo to a2_g_t[0]
-        set chi to a2_g_t[1]
-        set a2_g_t to _a2_xor64(blo, bhi, clo, chi)
-        set a2_g_t to _a2_rotr64(a2_g_t[0], a2_g_t[1], 63)
-        set blo to a2_g_t[0]
-        set bhi to a2_g_t[1]
-        give back [alo, ahi, blo, bhi, clo, chi, dlo, dhi]
+        set a2_ag_x01 to alo % 65536
+        set a2_ag_x12 to (alo - alo % 65536) / 65536
+        set a2_ag_y03 to blo % 65536
+        set a2_ag_y14 to (blo - blo % 65536) / 65536
+        set a2_ag_p05 to a2_ag_x01 * a2_ag_y03
+        set a2_ag_p16 to a2_ag_x01 * a2_ag_y14 + a2_ag_x12 * a2_ag_y03
+        set a2_ag_p27 to a2_ag_x12 * a2_ag_y14
+        set a2_ag_lp8 to a2_ag_p05 + (a2_ag_p16 % 65536) * 65536
+        set a2_ag_plo9 to a2_ag_lp8 % 4294967296
+        set a2_ag_car10 to (a2_ag_lp8 - a2_ag_lp8 % 4294967296) / 4294967296
+        set a2_ag_phi11 to (a2_ag_p27 + (a2_ag_p16 - a2_ag_p16 % 65536) / 65536 + a2_ag_car10) % 4294967296
+        set a2_ag_d212 to a2_ag_plo9 * 2
+        set a2_ag_dlo13 to a2_ag_d212 % 4294967296
+        set a2_ag_dc14 to (a2_ag_d212 - a2_ag_d212 % 4294967296) / 4294967296
+        set a2_ag_dhi15 to (a2_ag_phi11 * 2 + a2_ag_dc14) % 4294967296
+        set a2_ag_l1s16 to alo + blo
+        set a2_ag_c117 to (a2_ag_l1s16 - a2_ag_l1s16 % 4294967296) / 4294967296
+        set a2_ag_l118 to a2_ag_l1s16 % 4294967296
+        set a2_ag_h119 to (ahi + bhi + a2_ag_c117) % 4294967296
+        set a2_ag_l2s20 to a2_ag_l118 + a2_ag_dlo13
+        set a2_ag_c221 to (a2_ag_l2s20 - a2_ag_l2s20 % 4294967296) / 4294967296
+        set a2_ag_l222 to a2_ag_l2s20 % 4294967296
+        set a2_ag_h223 to (a2_ag_h119 + a2_ag_dhi15 + a2_ag_c221) % 4294967296
+        set a2_ag_x24 to _a2_xor32(dlo, a2_ag_l222)
+        set a2_ag_x25 to _a2_xor32(dhi, a2_ag_h223)
+        set a2_ag_x026 to clo % 65536
+        set a2_ag_x127 to (clo - clo % 65536) / 65536
+        set a2_ag_y028 to a2_ag_x25 % 65536
+        set a2_ag_y129 to (a2_ag_x25 - a2_ag_x25 % 65536) / 65536
+        set a2_ag_p030 to a2_ag_x026 * a2_ag_y028
+        set a2_ag_p131 to a2_ag_x026 * a2_ag_y129 + a2_ag_x127 * a2_ag_y028
+        set a2_ag_p232 to a2_ag_x127 * a2_ag_y129
+        set a2_ag_lp33 to a2_ag_p030 + (a2_ag_p131 % 65536) * 65536
+        set a2_ag_plo34 to a2_ag_lp33 % 4294967296
+        set a2_ag_car35 to (a2_ag_lp33 - a2_ag_lp33 % 4294967296) / 4294967296
+        set a2_ag_phi36 to (a2_ag_p232 + (a2_ag_p131 - a2_ag_p131 % 65536) / 65536 + a2_ag_car35) % 4294967296
+        set a2_ag_d237 to a2_ag_plo34 * 2
+        set a2_ag_dlo38 to a2_ag_d237 % 4294967296
+        set a2_ag_dc39 to (a2_ag_d237 - a2_ag_d237 % 4294967296) / 4294967296
+        set a2_ag_dhi40 to (a2_ag_phi36 * 2 + a2_ag_dc39) % 4294967296
+        set a2_ag_l1s41 to clo + a2_ag_x25
+        set a2_ag_c142 to (a2_ag_l1s41 - a2_ag_l1s41 % 4294967296) / 4294967296
+        set a2_ag_l143 to a2_ag_l1s41 % 4294967296
+        set a2_ag_h144 to (chi + a2_ag_x24 + a2_ag_c142) % 4294967296
+        set a2_ag_l2s45 to a2_ag_l143 + a2_ag_dlo38
+        set a2_ag_c246 to (a2_ag_l2s45 - a2_ag_l2s45 % 4294967296) / 4294967296
+        set a2_ag_l247 to a2_ag_l2s45 % 4294967296
+        set a2_ag_h248 to (a2_ag_h144 + a2_ag_dhi40 + a2_ag_c246) % 4294967296
+        set a2_ag_x49 to _a2_xor32(blo, a2_ag_l247)
+        set a2_ag_x50 to _a2_xor32(bhi, a2_ag_h248)
+        set a2_ag_r51 to ((a2_ag_x49 - a2_ag_x49 % 16777216) / 16777216 + (a2_ag_x50 % 16777216) * 256) % 4294967296
+        set a2_ag_r52 to ((a2_ag_x50 - a2_ag_x50 % 16777216) / 16777216 + (a2_ag_x49 % 16777216) * 256) % 4294967296
+        set a2_ag_x053 to a2_ag_l222 % 65536
+        set a2_ag_x154 to (a2_ag_l222 - a2_ag_l222 % 65536) / 65536
+        set a2_ag_y055 to a2_ag_r51 % 65536
+        set a2_ag_y156 to (a2_ag_r51 - a2_ag_r51 % 65536) / 65536
+        set a2_ag_p057 to a2_ag_x053 * a2_ag_y055
+        set a2_ag_p158 to a2_ag_x053 * a2_ag_y156 + a2_ag_x154 * a2_ag_y055
+        set a2_ag_p259 to a2_ag_x154 * a2_ag_y156
+        set a2_ag_lp60 to a2_ag_p057 + (a2_ag_p158 % 65536) * 65536
+        set a2_ag_plo61 to a2_ag_lp60 % 4294967296
+        set a2_ag_car62 to (a2_ag_lp60 - a2_ag_lp60 % 4294967296) / 4294967296
+        set a2_ag_phi63 to (a2_ag_p259 + (a2_ag_p158 - a2_ag_p158 % 65536) / 65536 + a2_ag_car62) % 4294967296
+        set a2_ag_d264 to a2_ag_plo61 * 2
+        set a2_ag_dlo65 to a2_ag_d264 % 4294967296
+        set a2_ag_dc66 to (a2_ag_d264 - a2_ag_d264 % 4294967296) / 4294967296
+        set a2_ag_dhi67 to (a2_ag_phi63 * 2 + a2_ag_dc66) % 4294967296
+        set a2_ag_l1s68 to a2_ag_l222 + a2_ag_r51
+        set a2_ag_c169 to (a2_ag_l1s68 - a2_ag_l1s68 % 4294967296) / 4294967296
+        set a2_ag_l170 to a2_ag_l1s68 % 4294967296
+        set a2_ag_h171 to (a2_ag_h223 + a2_ag_r52 + a2_ag_c169) % 4294967296
+        set a2_ag_l2s72 to a2_ag_l170 + a2_ag_dlo65
+        set a2_ag_c273 to (a2_ag_l2s72 - a2_ag_l2s72 % 4294967296) / 4294967296
+        set a2_ag_l274 to a2_ag_l2s72 % 4294967296
+        set a2_ag_h275 to (a2_ag_h171 + a2_ag_dhi67 + a2_ag_c273) % 4294967296
+        set a2_ag_x76 to _a2_xor32(a2_ag_x25, a2_ag_l274)
+        set a2_ag_x77 to _a2_xor32(a2_ag_x24, a2_ag_h275)
+        set a2_ag_r78 to ((a2_ag_x76 - a2_ag_x76 % 65536) / 65536 + (a2_ag_x77 % 65536) * 65536) % 4294967296
+        set a2_ag_r79 to ((a2_ag_x77 - a2_ag_x77 % 65536) / 65536 + (a2_ag_x76 % 65536) * 65536) % 4294967296
+        set a2_ag_x080 to a2_ag_l247 % 65536
+        set a2_ag_x181 to (a2_ag_l247 - a2_ag_l247 % 65536) / 65536
+        set a2_ag_y082 to a2_ag_r78 % 65536
+        set a2_ag_y183 to (a2_ag_r78 - a2_ag_r78 % 65536) / 65536
+        set a2_ag_p084 to a2_ag_x080 * a2_ag_y082
+        set a2_ag_p185 to a2_ag_x080 * a2_ag_y183 + a2_ag_x181 * a2_ag_y082
+        set a2_ag_p286 to a2_ag_x181 * a2_ag_y183
+        set a2_ag_lp87 to a2_ag_p084 + (a2_ag_p185 % 65536) * 65536
+        set a2_ag_plo88 to a2_ag_lp87 % 4294967296
+        set a2_ag_car89 to (a2_ag_lp87 - a2_ag_lp87 % 4294967296) / 4294967296
+        set a2_ag_phi90 to (a2_ag_p286 + (a2_ag_p185 - a2_ag_p185 % 65536) / 65536 + a2_ag_car89) % 4294967296
+        set a2_ag_d291 to a2_ag_plo88 * 2
+        set a2_ag_dlo92 to a2_ag_d291 % 4294967296
+        set a2_ag_dc93 to (a2_ag_d291 - a2_ag_d291 % 4294967296) / 4294967296
+        set a2_ag_dhi94 to (a2_ag_phi90 * 2 + a2_ag_dc93) % 4294967296
+        set a2_ag_l1s95 to a2_ag_l247 + a2_ag_r78
+        set a2_ag_c196 to (a2_ag_l1s95 - a2_ag_l1s95 % 4294967296) / 4294967296
+        set a2_ag_l197 to a2_ag_l1s95 % 4294967296
+        set a2_ag_h198 to (a2_ag_h248 + a2_ag_r79 + a2_ag_c196) % 4294967296
+        set a2_ag_l2s99 to a2_ag_l197 + a2_ag_dlo92
+        set a2_ag_c2100 to (a2_ag_l2s99 - a2_ag_l2s99 % 4294967296) / 4294967296
+        set a2_ag_l2101 to a2_ag_l2s99 % 4294967296
+        set a2_ag_h2102 to (a2_ag_h198 + a2_ag_dhi94 + a2_ag_c2100) % 4294967296
+        set a2_ag_x103 to _a2_xor32(a2_ag_r51, a2_ag_l2101)
+        set a2_ag_x104 to _a2_xor32(a2_ag_r52, a2_ag_h2102)
+        set a2_ag_r105 to ((a2_ag_x103 % 2147483648) * 2 + (a2_ag_x104 - a2_ag_x104 % 2147483648) / 2147483648) % 4294967296
+        set a2_ag_r106 to ((a2_ag_x104 % 2147483648) * 2 + (a2_ag_x103 - a2_ag_x103 % 2147483648) / 2147483648) % 4294967296
+        give back [a2_ag_l274, a2_ag_h275, a2_ag_r105, a2_ag_r106, a2_ag_l2101, a2_ag_h2102, a2_ag_r78, a2_ag_r79]
     end
 
     to _a2_p(vals)
@@ -521,38 +687,38 @@ module crypto_argon2
         set a2_p_v14l to a2_p_g[6]
         set a2_p_v14h to a2_p_g[7]
         set a2_p_out to []
-        set a2_p_out to push(a2_p_out, a2_p_v0l)
-        set a2_p_out to push(a2_p_out, a2_p_v0h)
-        set a2_p_out to push(a2_p_out, a2_p_v1l)
-        set a2_p_out to push(a2_p_out, a2_p_v1h)
-        set a2_p_out to push(a2_p_out, a2_p_v2l)
-        set a2_p_out to push(a2_p_out, a2_p_v2h)
-        set a2_p_out to push(a2_p_out, a2_p_v3l)
-        set a2_p_out to push(a2_p_out, a2_p_v3h)
-        set a2_p_out to push(a2_p_out, a2_p_v4l)
-        set a2_p_out to push(a2_p_out, a2_p_v4h)
-        set a2_p_out to push(a2_p_out, a2_p_v5l)
-        set a2_p_out to push(a2_p_out, a2_p_v5h)
-        set a2_p_out to push(a2_p_out, a2_p_v6l)
-        set a2_p_out to push(a2_p_out, a2_p_v6h)
-        set a2_p_out to push(a2_p_out, a2_p_v7l)
-        set a2_p_out to push(a2_p_out, a2_p_v7h)
-        set a2_p_out to push(a2_p_out, a2_p_v8l)
-        set a2_p_out to push(a2_p_out, a2_p_v8h)
-        set a2_p_out to push(a2_p_out, a2_p_v9l)
-        set a2_p_out to push(a2_p_out, a2_p_v9h)
-        set a2_p_out to push(a2_p_out, a2_p_v10l)
-        set a2_p_out to push(a2_p_out, a2_p_v10h)
-        set a2_p_out to push(a2_p_out, a2_p_v11l)
-        set a2_p_out to push(a2_p_out, a2_p_v11h)
-        set a2_p_out to push(a2_p_out, a2_p_v12l)
-        set a2_p_out to push(a2_p_out, a2_p_v12h)
-        set a2_p_out to push(a2_p_out, a2_p_v13l)
-        set a2_p_out to push(a2_p_out, a2_p_v13h)
-        set a2_p_out to push(a2_p_out, a2_p_v14l)
-        set a2_p_out to push(a2_p_out, a2_p_v14h)
-        set a2_p_out to push(a2_p_out, a2_p_v15l)
-        set a2_p_out to push(a2_p_out, a2_p_v15h)
+        append("a2_p_out", a2_p_v0l)
+        append("a2_p_out", a2_p_v0h)
+        append("a2_p_out", a2_p_v1l)
+        append("a2_p_out", a2_p_v1h)
+        append("a2_p_out", a2_p_v2l)
+        append("a2_p_out", a2_p_v2h)
+        append("a2_p_out", a2_p_v3l)
+        append("a2_p_out", a2_p_v3h)
+        append("a2_p_out", a2_p_v4l)
+        append("a2_p_out", a2_p_v4h)
+        append("a2_p_out", a2_p_v5l)
+        append("a2_p_out", a2_p_v5h)
+        append("a2_p_out", a2_p_v6l)
+        append("a2_p_out", a2_p_v6h)
+        append("a2_p_out", a2_p_v7l)
+        append("a2_p_out", a2_p_v7h)
+        append("a2_p_out", a2_p_v8l)
+        append("a2_p_out", a2_p_v8h)
+        append("a2_p_out", a2_p_v9l)
+        append("a2_p_out", a2_p_v9h)
+        append("a2_p_out", a2_p_v10l)
+        append("a2_p_out", a2_p_v10h)
+        append("a2_p_out", a2_p_v11l)
+        append("a2_p_out", a2_p_v11h)
+        append("a2_p_out", a2_p_v12l)
+        append("a2_p_out", a2_p_v12h)
+        append("a2_p_out", a2_p_v13l)
+        append("a2_p_out", a2_p_v13h)
+        append("a2_p_out", a2_p_v14l)
+        append("a2_p_out", a2_p_v14h)
+        append("a2_p_out", a2_p_v15l)
+        append("a2_p_out", a2_p_v15h)
         give back a2_p_out
     end
 
@@ -560,7 +726,7 @@ module crypto_argon2
         set a2_zb to []
         set a2_zb_i to 0
         while a2_zb_i < 256
-            set a2_zb to push(a2_zb, 0)
+            append("a2_zb", 0)
             set a2_zb_i to a2_zb_i + 1
         end
         give back a2_zb
@@ -573,19 +739,29 @@ module crypto_argon2
         set a2_xb_out to []
         set a2_xb_i to 0
         while a2_xb_i < 256
-            set a2_xb_out to push(a2_xb_out, _a2_xor32(left[a2_xb_i], right[a2_xb_i]))
+            append("a2_xb_out", _a2_xor32(left[a2_xb_i], right[a2_xb_i]))
             set a2_xb_i to a2_xb_i + 1
         end
         give back a2_xb_out
     end
 
     to _a2_block_from_bytes(data)
+        if not is_list(data) or length(data) is not 1024 then
+            give back _a2_fail("bad_parameter", "block data must contain exactly 1024 bytes")
+        end
+        set a2_bfb_check_i to 0
+        while a2_bfb_check_i < 1024
+            if not _a2_is_byte(data[a2_bfb_check_i]) then
+                give back _a2_fail("bad_type", "block data byte at index " + to_text(a2_bfb_check_i) + " must be a whole number from 0 to 255")
+            end
+            set a2_bfb_check_i to a2_bfb_check_i + 1
+        end
         set a2_bfb_out to []
         set a2_bfb_i to 0
         while a2_bfb_i < 128
             set a2_bfb_word to _a2_read64le(data, a2_bfb_i * 8)
-            set a2_bfb_out to push(a2_bfb_out, a2_bfb_word[0])
-            set a2_bfb_out to push(a2_bfb_out, a2_bfb_word[1])
+            append("a2_bfb_out", a2_bfb_word[0])
+            append("a2_bfb_out", a2_bfb_word[1])
             set a2_bfb_i to a2_bfb_i + 1
         end
         give back a2_bfb_out
@@ -612,8 +788,8 @@ module crypto_argon2
             set a2_pr_i to 0
             while a2_pr_i < 16
                 set a2_pr_word to a2_pr_group * 16 + a2_pr_i
-                set a2_pr_vals to push(a2_pr_vals, block[a2_pr_word * 2])
-                set a2_pr_vals to push(a2_pr_vals, block[a2_pr_word * 2 + 1])
+                append("a2_pr_vals", block[a2_pr_word * 2])
+                append("a2_pr_vals", block[a2_pr_word * 2 + 1])
                 set a2_pr_i to a2_pr_i + 1
             end
             set a2_pr_out to chain(a2_pr_out, _a2_p(a2_pr_vals))
@@ -630,22 +806,22 @@ module crypto_argon2
             set a2_pc_i to 0
             while a2_pc_i < 8
                 set a2_pc_word to a2_pc_group * 2 + a2_pc_i * 16
-                set a2_pc_vals to push(a2_pc_vals, block[a2_pc_word * 2])
-                set a2_pc_vals to push(a2_pc_vals, block[a2_pc_word * 2 + 1])
-                set a2_pc_vals to push(a2_pc_vals, block[(a2_pc_word + 1) * 2])
-                set a2_pc_vals to push(a2_pc_vals, block[(a2_pc_word + 1) * 2 + 1])
+                append("a2_pc_vals", block[a2_pc_word * 2])
+                append("a2_pc_vals", block[a2_pc_word * 2 + 1])
+                append("a2_pc_vals", block[(a2_pc_word + 1) * 2])
+                append("a2_pc_vals", block[(a2_pc_word + 1) * 2 + 1])
                 set a2_pc_i to a2_pc_i + 1
             end
-            set a2_pc_cols to push(a2_pc_cols, _a2_p(a2_pc_vals))
+            append("a2_pc_cols", _a2_p(a2_pc_vals))
             set a2_pc_group to a2_pc_group + 1
         end
         set a2_pc_out to []
         set a2_pc_j to 0
         while a2_pc_j < 128
-            set a2_pc_g to math.floor(a2_pc_j / 2) % 8
-            set a2_pc_pos to math.floor(a2_pc_j / 16) * 2 + a2_pc_j % 2
-            set a2_pc_out to push(a2_pc_out, a2_pc_cols[a2_pc_g][a2_pc_pos * 2])
-            set a2_pc_out to push(a2_pc_out, a2_pc_cols[a2_pc_g][a2_pc_pos * 2 + 1])
+            set a2_pc_g to ((a2_pc_j - a2_pc_j % 2) / 2) % 8
+            set a2_pc_pos to ((a2_pc_j - a2_pc_j % 16) / 16) * 2 + a2_pc_j % 2
+            append("a2_pc_out", a2_pc_cols[a2_pc_g][a2_pc_pos * 2])
+            append("a2_pc_out", a2_pc_cols[a2_pc_g][a2_pc_pos * 2 + 1])
             set a2_pc_j to a2_pc_j + 1
         end
         give back a2_pc_out
@@ -669,35 +845,37 @@ module crypto_argon2
     end
 
     to _a2_b2_g(alo, ahi, blo, bhi, clo, chi, dlo, dhi, mlo, mhi, nlo, nhi)
-        set a2_bg_t to _a2_add3(alo, ahi, blo, bhi, mlo, mhi)
-        set alo to a2_bg_t[0]
-        set ahi to a2_bg_t[1]
-        set a2_bg_t to _a2_xor64(dlo, dhi, alo, ahi)
-        set a2_bg_t to _a2_rotr64(a2_bg_t[0], a2_bg_t[1], 32)
-        set dlo to a2_bg_t[0]
-        set dhi to a2_bg_t[1]
-        set a2_bg_t to _a2_add64(clo, chi, dlo, dhi)
-        set clo to a2_bg_t[0]
-        set chi to a2_bg_t[1]
-        set a2_bg_t to _a2_xor64(blo, bhi, clo, chi)
-        set a2_bg_t to _a2_rotr64(a2_bg_t[0], a2_bg_t[1], 24)
-        set blo to a2_bg_t[0]
-        set bhi to a2_bg_t[1]
-        set a2_bg_t to _a2_add3(alo, ahi, blo, bhi, nlo, nhi)
-        set alo to a2_bg_t[0]
-        set ahi to a2_bg_t[1]
-        set a2_bg_t to _a2_xor64(dlo, dhi, alo, ahi)
-        set a2_bg_t to _a2_rotr64(a2_bg_t[0], a2_bg_t[1], 16)
-        set dlo to a2_bg_t[0]
-        set dhi to a2_bg_t[1]
-        set a2_bg_t to _a2_add64(clo, chi, dlo, dhi)
-        set clo to a2_bg_t[0]
-        set chi to a2_bg_t[1]
-        set a2_bg_t to _a2_xor64(blo, bhi, clo, chi)
-        set a2_bg_t to _a2_rotr64(a2_bg_t[0], a2_bg_t[1], 63)
-        set blo to a2_bg_t[0]
-        set bhi to a2_bg_t[1]
-        give back [alo, ahi, blo, bhi, clo, chi, dlo, dhi]
+        set a2_bg_s1 to alo + blo + mlo
+        set a2_bg_c2 to (a2_bg_s1 - a2_bg_s1 % 4294967296) / 4294967296
+        set a2_bg_lo3 to a2_bg_s1 % 4294967296
+        set a2_bg_hi4 to (ahi + bhi + mhi + a2_bg_c2) % 4294967296
+        set a2_bg_x5 to _a2_xor32(dlo, a2_bg_lo3)
+        set a2_bg_x6 to _a2_xor32(dhi, a2_bg_hi4)
+        set a2_bg_s7 to clo + a2_bg_x6
+        set a2_bg_c8 to (a2_bg_s7 - a2_bg_s7 % 4294967296) / 4294967296
+        set a2_bg_lo9 to a2_bg_s7 % 4294967296
+        set a2_bg_hi10 to (chi + a2_bg_x5 + a2_bg_c8) % 4294967296
+        set a2_bg_x11 to _a2_xor32(blo, a2_bg_lo9)
+        set a2_bg_x12 to _a2_xor32(bhi, a2_bg_hi10)
+        set a2_bg_r13 to ((a2_bg_x11 - a2_bg_x11 % 16777216) / 16777216 + (a2_bg_x12 % 16777216) * 256) % 4294967296
+        set a2_bg_r14 to ((a2_bg_x12 - a2_bg_x12 % 16777216) / 16777216 + (a2_bg_x11 % 16777216) * 256) % 4294967296
+        set a2_bg_s15 to a2_bg_lo3 + a2_bg_r13 + nlo
+        set a2_bg_c16 to (a2_bg_s15 - a2_bg_s15 % 4294967296) / 4294967296
+        set a2_bg_lo17 to a2_bg_s15 % 4294967296
+        set a2_bg_hi18 to (a2_bg_hi4 + a2_bg_r14 + nhi + a2_bg_c16) % 4294967296
+        set a2_bg_x19 to _a2_xor32(a2_bg_x6, a2_bg_lo17)
+        set a2_bg_x20 to _a2_xor32(a2_bg_x5, a2_bg_hi18)
+        set a2_bg_r21 to ((a2_bg_x19 - a2_bg_x19 % 65536) / 65536 + (a2_bg_x20 % 65536) * 65536) % 4294967296
+        set a2_bg_r22 to ((a2_bg_x20 - a2_bg_x20 % 65536) / 65536 + (a2_bg_x19 % 65536) * 65536) % 4294967296
+        set a2_bg_s23 to a2_bg_lo9 + a2_bg_r21
+        set a2_bg_c24 to (a2_bg_s23 - a2_bg_s23 % 4294967296) / 4294967296
+        set a2_bg_lo25 to a2_bg_s23 % 4294967296
+        set a2_bg_hi26 to (a2_bg_hi10 + a2_bg_r22 + a2_bg_c24) % 4294967296
+        set a2_bg_x27 to _a2_xor32(a2_bg_r13, a2_bg_lo25)
+        set a2_bg_x28 to _a2_xor32(a2_bg_r14, a2_bg_hi26)
+        set a2_bg_r29 to ((a2_bg_x27 % 2147483648) * 2 + (a2_bg_x28 - a2_bg_x28 % 2147483648) / 2147483648) % 4294967296
+        set a2_bg_r30 to ((a2_bg_x28 % 2147483648) * 2 + (a2_bg_x27 - a2_bg_x27 % 2147483648) / 2147483648) % 4294967296
+        give back [a2_bg_lo17, a2_bg_hi18, a2_bg_r29, a2_bg_r30, a2_bg_lo25, a2_bg_hi26, a2_bg_r21, a2_bg_r22]
     end
 
     to _a2_b2_compress(hash, data, tlo, thi, last)
@@ -726,8 +904,8 @@ module crypto_argon2
         set a2_bc_i to 0
         while a2_bc_i < 16
             set a2_bc_word to _a2_read64le(data, a2_bc_i * 8)
-            set a2_bc_m to push(a2_bc_m, a2_bc_word[0])
-            set a2_bc_m to push(a2_bc_m, a2_bc_word[1])
+            append("a2_bc_m", a2_bc_word[0])
+            append("a2_bc_m", a2_bc_word[1])
             set a2_bc_i to a2_bc_i + 1
         end
         set a2_bc_v0l to hash[0]
@@ -1633,22 +1811,22 @@ module crypto_argon2
         set a2_bc_v14l to a2_bc_g[6]
         set a2_bc_v14h to a2_bc_g[7]
         set a2_bc_out to []
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[0], _a2_xor32(a2_bc_v0l, a2_bc_v8l)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[1], _a2_xor32(a2_bc_v0h, a2_bc_v8h)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[2], _a2_xor32(a2_bc_v1l, a2_bc_v9l)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[3], _a2_xor32(a2_bc_v1h, a2_bc_v9h)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[4], _a2_xor32(a2_bc_v2l, a2_bc_v10l)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[5], _a2_xor32(a2_bc_v2h, a2_bc_v10h)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[6], _a2_xor32(a2_bc_v3l, a2_bc_v11l)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[7], _a2_xor32(a2_bc_v3h, a2_bc_v11h)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[8], _a2_xor32(a2_bc_v4l, a2_bc_v12l)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[9], _a2_xor32(a2_bc_v4h, a2_bc_v12h)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[10], _a2_xor32(a2_bc_v5l, a2_bc_v13l)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[11], _a2_xor32(a2_bc_v5h, a2_bc_v13h)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[12], _a2_xor32(a2_bc_v6l, a2_bc_v14l)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[13], _a2_xor32(a2_bc_v6h, a2_bc_v14h)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[14], _a2_xor32(a2_bc_v7l, a2_bc_v15l)))
-        set a2_bc_out to push(a2_bc_out, _a2_xor32(hash[15], _a2_xor32(a2_bc_v7h, a2_bc_v15h)))
+        append("a2_bc_out", _a2_xor32(hash[0], _a2_xor32(a2_bc_v0l, a2_bc_v8l)))
+        append("a2_bc_out", _a2_xor32(hash[1], _a2_xor32(a2_bc_v0h, a2_bc_v8h)))
+        append("a2_bc_out", _a2_xor32(hash[2], _a2_xor32(a2_bc_v1l, a2_bc_v9l)))
+        append("a2_bc_out", _a2_xor32(hash[3], _a2_xor32(a2_bc_v1h, a2_bc_v9h)))
+        append("a2_bc_out", _a2_xor32(hash[4], _a2_xor32(a2_bc_v2l, a2_bc_v10l)))
+        append("a2_bc_out", _a2_xor32(hash[5], _a2_xor32(a2_bc_v2h, a2_bc_v10h)))
+        append("a2_bc_out", _a2_xor32(hash[6], _a2_xor32(a2_bc_v3l, a2_bc_v11l)))
+        append("a2_bc_out", _a2_xor32(hash[7], _a2_xor32(a2_bc_v3h, a2_bc_v11h)))
+        append("a2_bc_out", _a2_xor32(hash[8], _a2_xor32(a2_bc_v4l, a2_bc_v12l)))
+        append("a2_bc_out", _a2_xor32(hash[9], _a2_xor32(a2_bc_v4h, a2_bc_v12h)))
+        append("a2_bc_out", _a2_xor32(hash[10], _a2_xor32(a2_bc_v5l, a2_bc_v13l)))
+        append("a2_bc_out", _a2_xor32(hash[11], _a2_xor32(a2_bc_v5h, a2_bc_v13h)))
+        append("a2_bc_out", _a2_xor32(hash[12], _a2_xor32(a2_bc_v6l, a2_bc_v14l)))
+        append("a2_bc_out", _a2_xor32(hash[13], _a2_xor32(a2_bc_v6h, a2_bc_v14h)))
+        append("a2_bc_out", _a2_xor32(hash[14], _a2_xor32(a2_bc_v7l, a2_bc_v15l)))
+        append("a2_bc_out", _a2_xor32(hash[15], _a2_xor32(a2_bc_v7h, a2_bc_v15h)))
         give back a2_bc_out
     end
 
@@ -1656,8 +1834,8 @@ module crypto_argon2
         set a2_bi_h to []
         set a2_bi_i to 0
         while a2_bi_i < 8
-            set a2_bi_h to push(a2_bi_h, _a2_b2_iv_data[a2_bi_i][0])
-            set a2_bi_h to push(a2_bi_h, _a2_b2_iv_data[a2_bi_i][1])
+            append("a2_bi_h", _a2_b2_iv_data[a2_bi_i][0])
+            append("a2_bi_h", _a2_b2_iv_data[a2_bi_i][1])
             set a2_bi_i to a2_bi_i + 1
         end
         set a2_bi_h to _a2_list_set(a2_bi_h, 0, _a2_xor32(a2_bi_h[0], 16842752 + outlen))
@@ -1680,7 +1858,7 @@ module crypto_argon2
         set a2_bb_trim to []
         set a2_bb_j to 0
         while a2_bb_j < count and a2_bb_j < length(a2_bb_out)
-            set a2_bb_trim to push(a2_bb_trim, a2_bb_out[a2_bb_j])
+            append("a2_bb_trim", a2_bb_out[a2_bb_j])
             set a2_bb_j to a2_bb_j + 1
         end
         give back a2_bb_trim
@@ -1690,7 +1868,7 @@ module crypto_argon2
         set a2_zbts_out to []
         set a2_zbts_i to 0
         while a2_zbts_i < count
-            set a2_zbts_out to push(a2_zbts_out, 0)
+            append("a2_zbts_out", 0)
             set a2_zbts_i to a2_zbts_i + 1
         end
         give back a2_zbts_out
@@ -1717,9 +1895,9 @@ module crypto_argon2
             set a2_bh_i to 0
             while a2_bh_i < 128
                 if a2_bh_i < a2_bh_remaining then
-                    set a2_bh_block to push(a2_bh_block, data[a2_bh_offset + a2_bh_i])
+                    append("a2_bh_block", data[a2_bh_offset + a2_bh_i])
                 else
-                    set a2_bh_block to push(a2_bh_block, 0)
+                    append("a2_bh_block", 0)
                 end
                 set a2_bh_i to a2_bh_i + 1
             end
@@ -1731,7 +1909,7 @@ module crypto_argon2
             if a2_bh_remaining > 128 then
                 set a2_bh_t to a2_bh_offset + 128
             end
-            set a2_bh_h to _a2_b2_compress(a2_bh_h, a2_bh_block, a2_bh_t % 4294967296, math.floor(a2_bh_t / 4294967296), a2_bh_last)
+            set a2_bh_h to _a2_b2_compress(a2_bh_h, a2_bh_block, a2_bh_t % 4294967296, ((a2_bh_t - a2_bh_t % 4294967296) / 4294967296), a2_bh_last)
             set a2_bh_offset to a2_bh_offset + 128
         end
         give back _a2_b2_bytes(a2_bh_h, outlen)
@@ -1741,7 +1919,7 @@ module crypto_argon2
         set a2_fb_out to []
         set a2_fb_i to 0
         while a2_fb_i < count and a2_fb_i < length(data)
-            set a2_fb_out to push(a2_fb_out, data[a2_fb_i])
+            append("a2_fb_out", data[a2_fb_i])
             set a2_fb_i to a2_fb_i + 1
         end
         give back a2_fb_out
@@ -1788,10 +1966,10 @@ module crypto_argon2
                 set a2_be_b2 to data[a2_be_i + 2]
             end
             set a2_be_n to a2_be_b0 * 65536 + a2_be_b1 * 256 + a2_be_b2
-            set a2_be_out to a2_be_out + text.slice(_a2_b64_alphabet, math.floor(a2_be_n / 262144) % 64, 1)
-            set a2_be_out to a2_be_out + text.slice(_a2_b64_alphabet, math.floor(a2_be_n / 4096) % 64, 1)
+            set a2_be_out to a2_be_out + text.slice(_a2_b64_alphabet, ((a2_be_n - a2_be_n % 262144) / 262144) % 64, 1)
+            set a2_be_out to a2_be_out + text.slice(_a2_b64_alphabet, ((a2_be_n - a2_be_n % 4096) / 4096) % 64, 1)
             if a2_be_i + 1 < length(data) then
-                set a2_be_out to a2_be_out + text.slice(_a2_b64_alphabet, math.floor(a2_be_n / 64) % 64, 1)
+                set a2_be_out to a2_be_out + text.slice(_a2_b64_alphabet, ((a2_be_n - a2_be_n % 64) / 64) % 64, 1)
             end
             if a2_be_i + 2 < length(data) then
                 set a2_be_out to a2_be_out + text.slice(_a2_b64_alphabet, a2_be_n % 64, 1)
@@ -1841,7 +2019,7 @@ module crypto_argon2
                     give back _a2_fail("bad_encoding", "base64 has non-zero discarded trailing bits")
                 end
                 set a2_bd_pair to a2_bd_c0 * 64 + a2_bd_c1
-                set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_pair / 16))
+                append("a2_bd_out", ((a2_bd_pair - a2_bd_pair % 16) / 16))
             else
                 set a2_bd_c2 to _a2_b64_value(text.slice(a2_bd_text, a2_bd_i + 2, 1))
                 if a2_bd_c2 < 0 then
@@ -1852,17 +2030,17 @@ module crypto_argon2
                         give back _a2_fail("bad_encoding", "base64 has non-zero discarded trailing bits")
                     end
                     set a2_bd_triple to (a2_bd_c0 * 64 + a2_bd_c1) * 64 + a2_bd_c2
-                    set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_triple / 1024))
-                    set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_triple / 4) % 256)
+                    append("a2_bd_out", ((a2_bd_triple - a2_bd_triple % 1024) / 1024))
+                    append("a2_bd_out", ((a2_bd_triple - a2_bd_triple % 4) / 4) % 256)
                 else
                     set a2_bd_c3 to _a2_b64_value(text.slice(a2_bd_text, a2_bd_i + 3, 1))
                     if a2_bd_c3 < 0 then
                         give back _a2_fail("bad_encoding", "base64 contains an invalid character")
                     end
                     set a2_bd_quad to ((a2_bd_c0 * 64 + a2_bd_c1) * 64 + a2_bd_c2) * 64 + a2_bd_c3
-                    set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_quad / 65536) % 256)
-                    set a2_bd_out to push(a2_bd_out, math.floor(a2_bd_quad / 256) % 256)
-                    set a2_bd_out to push(a2_bd_out, a2_bd_quad % 256)
+                    append("a2_bd_out", ((a2_bd_quad - a2_bd_quad % 65536) / 65536) % 256)
+                    append("a2_bd_out", ((a2_bd_quad - a2_bd_quad % 256) / 256) % 256)
+                    append("a2_bd_out", a2_bd_quad % 256)
                 end
             end
             set a2_bd_i to a2_bd_i + 4
@@ -2004,9 +2182,18 @@ module crypto_argon2
 
     to _a2_is_byte_sequence(value)
         if is_text(value) then
+            if length(value) > _a2_max_input_length then
+                give back no
+            end
+            if _a2_sequence_exceeds(value, _a2_max_input_length) then
+                give back no
+            end
             give back yes
         end
         if not is_list(value) then
+            give back no
+        end
+        if length(value) > _a2_max_input_length then
             give back no
         end
         set a2_ibs_i to 0
@@ -2021,7 +2208,31 @@ module crypto_argon2
 
     to _a2_sequence_length(value)
         if is_text(value) then
-            give back length(bytes.from_text(value))
+            if length(value) * 4 <= _a2_max_input_length then
+                give back length(bytes.from_text(value))
+            end
+            set a2_sl_chunk_limit to 8192
+            if math.floor(_a2_max_input_length / 4) < a2_sl_chunk_limit then
+                set a2_sl_chunk_limit to math.floor(_a2_max_input_length / 4)
+            end
+            if a2_sl_chunk_limit < 1 then
+                set a2_sl_chunk_limit to 1
+            end
+            set a2_sl_total_bytes to 0
+            set a2_sl_i to 0
+            while a2_sl_i < length(value)
+                set a2_sl_chunk_len to length(value) - a2_sl_i
+                if a2_sl_chunk_len > a2_sl_chunk_limit then
+                    set a2_sl_chunk_len to a2_sl_chunk_limit
+                end
+                set a2_sl_chunk to text.slice(value, a2_sl_i, a2_sl_chunk_len)
+                set a2_sl_total_bytes to a2_sl_total_bytes + length(bytes.from_text(a2_sl_chunk))
+                set a2_sl_i to a2_sl_i + a2_sl_chunk_len
+            end
+            give back a2_sl_total_bytes
+        end
+        if not is_list(value) then
+            give back _a2_fail("bad_type", "byte sequence must be text or a list of byte values")
         end
         give back length(value)
     end
@@ -2064,8 +2275,9 @@ module crypto_argon2
             give back 1
         end
         // _a2_b2_long performs one BLAKE2b compression per 32 output bytes
-        // (plus the initial/final block); charge the full derivation size.
-        give back math.ceil(hash_length / 32)
+        // (plus the initial/final block); charge the full derivation size
+        // with a 13-unit calibrated coefficient per output chunk.
+        give back math.ceil(hash_length / 32) * 13
     end
 
     to _a2_work_limit_exceeded(m_cost, t_cost, parallelism, h0_input_bytes, hash_length)
@@ -2141,7 +2353,7 @@ module crypto_argon2
         set a2_pe_group to 4 * parallelism
         set a2_pe_blocks to math.floor(m_cost / a2_pe_group) * a2_pe_group
         set a2_pe_lane to math.floor(a2_pe_blocks / parallelism)
-        set a2_pe_segment to math.floor(a2_pe_lane / 4)
+        set a2_pe_segment to ((a2_pe_lane - a2_pe_lane % 4) / 4)
         if a2_pe_blocks < 8 * parallelism or a2_pe_lane < 8 or a2_pe_segment < 2 then
             give back ["memory_too_little", "memory cost does not provide enough blocks"]
         end
@@ -2185,23 +2397,21 @@ module crypto_argon2
                 give back ["bad_type", "associated data must be text or a list of byte values"]
             end
         end
-        set a2_pe_secret_len to 0
-        if secret is not nothing then
-            set a2_pe_secret_len to _a2_sequence_length(secret)
-        end
-        set a2_pe_ad_len to 0
-        if associated_data is not nothing then
-            set a2_pe_ad_len to _a2_sequence_length(associated_data)
-        end
-        // Only the caller's actual password bytes are charged to the H0 work
-        // budget. Validation without a password (for example PHC encoding)
-        // therefore cannot reserve a phantom 65536-byte input and reject a
-        // configuration that a real short-password hash would accept.
-        set a2_pe_password_len to 0
-        if password_bytes is not nothing then
+        // Parameter preflight reserves the worst-case legal input sizes for
+        // password, secret, and associated data. Any parameter set returned as
+        // ok: yes is therefore guaranteed hashable for every accepted input
+        // length, including three 64 KiB inputs, without a validation/hash
+        // budget mismatch. Callers with concrete short inputs are charged
+        // their actual bytes on the hash/verify paths and get at least this
+        // much headroom.
+        set a2_pe_password_len to _a2_max_input_length
+        if password_bytes is not nothing and password_bytes > a2_pe_password_len then
             set a2_pe_password_len to password_bytes
         end
-        if _a2_work_limit_exceeded(m_cost, t_cost, parallelism, _a2_h0_input_bytes(a2_pe_password_len, _a2_sequence_length(salt), a2_pe_secret_len, a2_pe_ad_len), hash_length) then
+        set a2_pe_secret_len to _a2_max_input_length
+        set a2_pe_ad_len to _a2_max_input_length
+        set a2_pe_salt_len to _a2_sequence_length(salt)
+        if _a2_work_limit_exceeded(m_cost, t_cost, parallelism, _a2_h0_input_bytes(a2_pe_password_len, a2_pe_salt_len, a2_pe_secret_len, a2_pe_ad_len), hash_length) then
             give back ["work_limit", "combined memory, parallelism, and input work exceeds the pure-Redblue implementation limit"]
         end
         give back ["", ""]
@@ -2265,7 +2475,7 @@ module crypto_argon2
         set a2_vr_group to 4 * a2_vr_p
         set a2_vr_blocks to math.floor(a2_vr_m / a2_vr_group) * a2_vr_group
         set a2_vr_lane to math.floor(a2_vr_blocks / a2_vr_p)
-        set a2_vr_segment to math.floor(a2_vr_lane / 4)
+        set a2_vr_segment to ((a2_vr_lane - a2_vr_lane % 4) / 4)
         if a2_vr_blocks < 8 * a2_vr_p or a2_vr_lane < 8 or a2_vr_segment < 2 then
             give back _a2_fail("memory_too_little", "memory cost does not provide enough blocks")
         end
@@ -2319,15 +2529,10 @@ module crypto_argon2
             if a2_pv_failure[0] is not "" then
                 give back {ok: no, valid: no, m_cost: nothing, t_cost: nothing, parallelism: nothing, hash_length: nothing, memory_blocks: 0, lane_length: 0, segment_length: 0, salt: [], error_code: a2_pv_failure[0], error: a2_pv_failure[1]}
             end
-            set a2_pv_secret_len to 0
-            if secret is not nothing then
-                set a2_pv_secret_len to _a2_sequence_length(secret)
-            end
-            set a2_pv_ad_len to 0
-            if associated_data is not nothing then
-                set a2_pv_ad_len to _a2_sequence_length(associated_data)
-            end
-            give back _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length, 0, a2_pv_secret_len, a2_pv_ad_len)
+            // Re-evaluate with the same worst-case input reservation used by
+            // _a2_params_error so the returned record carries one consistent
+            // budget contract.
+            give back _a2_validate_result(m_cost, t_cost, parallelism, salt, hash_length, _a2_max_input_length, _a2_max_input_length, _a2_max_input_length)
         catch problem
             // Expected validation failures are propagated as structured
             // [error_code, detail] pairs above; unexpected host/runtime
@@ -2520,7 +2725,7 @@ module crypto_argon2
             end
             set a2_fs_existing to a2_fs_lane_blocks[a2_fs_segment_start + a2_fs_i]
             set a2_fs_new to _a2_fill_block(a2_fs_prev_block, a2_fs_ref_block, a2_fs_existing, a2_fs_with_xor)
-            set a2_fs_pending to push(a2_fs_pending, a2_fs_new)
+            append("a2_fs_pending", a2_fs_new)
             set a2_fs_i to a2_fs_i + 1
             set a2_fs_curr to a2_fs_curr + 1
             set a2_fs_prev to a2_fs_prev + 1
@@ -2551,17 +2756,17 @@ module crypto_argon2
             set a2_fm_i to 0
             while a2_fm_i < context.lane_length
                 if a2_fm_i is 0 then
-                    set a2_fm_lane_blocks to push(a2_fm_lane_blocks, a2_fm_block)
+                    append("a2_fm_lane_blocks", a2_fm_block)
                 else
                     if a2_fm_i is 1 then
-                        set a2_fm_lane_blocks to push(a2_fm_lane_blocks, a2_fm_block_second)
+                        append("a2_fm_lane_blocks", a2_fm_block_second)
                     else
-                        set a2_fm_lane_blocks to push(a2_fm_lane_blocks, a2_fm_zero)
+                        append("a2_fm_lane_blocks", a2_fm_zero)
                     end
                 end
                 set a2_fm_i to a2_fm_i + 1
             end
-            set a2_fm_memory to push(a2_fm_memory, a2_fm_lane_blocks)
+            append("a2_fm_memory", a2_fm_lane_blocks)
             set a2_fm_lane to a2_fm_lane + 1
         end
         set a2_fm_pass to 0
@@ -2576,7 +2781,7 @@ module crypto_argon2
                 set a2_fm_lane to 0
                 while a2_fm_lane < context.parallelism
                     set a2_fm_updated_lane to _a2_fill_segment(context, a2_fm_memory, a2_fm_pass, a2_fm_lane, a2_fm_slice, a2_fm_zero)
-                    set a2_fm_updated_lanes to push(a2_fm_updated_lanes, a2_fm_updated_lane)
+                    append("a2_fm_updated_lanes", a2_fm_updated_lane)
                     set a2_fm_lane to a2_fm_lane + 1
                 end
                 set a2_fm_memory to a2_fm_updated_lanes
@@ -2783,7 +2988,7 @@ module crypto_argon2
         set a2_pe_group to 4 * a2_pe_p
         set a2_pe_blocks to math.floor(a2_pe_m / a2_pe_group) * a2_pe_group
         set a2_pe_lane to math.floor(a2_pe_blocks / a2_pe_p)
-        set a2_pe_segment to math.floor(a2_pe_lane / 4)
+        set a2_pe_segment to ((a2_pe_lane - a2_pe_lane % 4) / 4)
         if a2_pe_blocks < 8 * a2_pe_p or a2_pe_lane < 8 or a2_pe_segment < 2 then
             give back _a2_fail("memory_too_little", "encoded memory cost does not provide enough blocks")
         end
@@ -2836,7 +3041,7 @@ module crypto_argon2
             if a2_ce_i < a2_ce_second_len then
                 set a2_ce_right to second[a2_ce_i]
             end
-            set a2_ce_xor to _a2_xor4_table_cache[(a2_ce_left % 16) * 16 + a2_ce_right % 16] + _a2_xor4_table_cache[math.floor(a2_ce_left / 16) * 16 + math.floor(a2_ce_right / 16)] * 16
+            set a2_ce_xor to _a2_xor4_table_cache[(a2_ce_left % 16) * 16 + a2_ce_right % 16] + _a2_xor4_table_cache[((a2_ce_left - a2_ce_left % 16) / 16) * 16 + ((a2_ce_right - a2_ce_right % 16) / 16)] * 16
             // Bounded OR-accumulator: any nonzero byte XOR makes difference nonzero.
             set a2_ce_difference to a2_ce_difference + a2_ce_xor
             set a2_ce_i to a2_ce_i + 1
