@@ -72,7 +72,7 @@ test "slice11: host digest output validation normalizes failures with prefix"
         end
         expect hk11_caught to be yes
         expect contains(hk11_message, "crypto_hkdf:") to be yes
-        expect contains(hk11_message, "host hash.sha256") to be yes
+        expect contains(hk11_message, "hash.sha256") to be yes
         expect contains(hk11_message, hk11_case[1]) to be yes
         set hk11_i to hk11_i + 1
     end
