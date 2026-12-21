@@ -30,7 +30,21 @@ module ai_tiktoken
     // before host numeric conversion.
     constant MAX_ID_DIGITS to 16
     constant MAX_DECODE_OUTPUT_CHARS to 4000000
+    // Lossy UTF-8 decoding appends into a bounded staging buffer so invalid
+    // byte streams cannot amplify memory with millions of tiny list entries.
+    constant MAX_DECODE_BUFFER_CHARS to 8192
     constant MAX_RISKY_PATTERN_INPUT to 256
+    // Any finite bounded repeat product above this threshold is treated as a
+    // risky pattern and must pass the safe-input guard before execution.
+    constant MAX_SAFE_BOUNDED_REPEAT_PRODUCT to 4
+    // Upper bound on (bounded quantifier product * input length) work allowed
+    // without proving linearity. Keeps cheap bounded repeats usable while
+    // blocking bound-amplified backtracking on large inputs.
+    constant MAX_BOUNDED_PATTERN_WORK to 4000000
+    // Probe used to detect whether the host text length()/text.slice() model
+    // is code-point indexed. Redblue is code-point indexed; the helpers below
+    // still normalize offsets defensively for alternative/embedded hosts.
+    constant ASTRAL_INDEX_PROBE to "😀"
     constant MAX_MODE_LENGTH to 32
     constant MAX_OPTION_KEY_LENGTH to 64
     constant MAX_OPTION_TEXT_LENGTH to 1024
@@ -267,6 +281,39 @@ module ai_tiktoken
         give back no
     end
 
+    to _tk_is_format_codepoint(code)
+        // Unicode format / bidi / zero-width / invisible characters that can
+        // spoof reflected error text or terminal output. Rejected for option
+        // keys and record field names before they are interpolated anywhere.
+        if code is 173 or code is 847 or code is 1564 or code is 4447 or code is 4448 or code is 6068 or code is 6069 or code is 6158 or code is 12644 or code is 65440 then
+            give back yes
+        end
+        if code >= 8203 and code <= 8207 then
+            give back yes
+        end
+        if code >= 8234 and code <= 8238 then
+            give back yes
+        end
+        if code >= 8288 and code <= 8303 then
+            give back yes
+        end
+        if code is 65279 then
+            give back yes
+        end
+        if code >= 65529 and code <= 65531 then
+            give back yes
+        end
+        if code >= 917504 and code <= 917631 then
+            // Tag characters U+E0000..U+E007F used for invisible text spoofing.
+            give back yes
+        end
+        if code >= 917760 and code <= 917999 then
+            // Variation selectors supplement U+E0100..U+E01EF.
+            give back yes
+        end
+        give back no
+    end
+
     to _tk_has_control_char(value, label)
         set tk_hcc_data to nothing
         try
@@ -275,18 +322,49 @@ module ai_tiktoken
             _tk_fail(label + " must be valid UTF-8 text")
         end
         set tk_hcc_i to 0
-        while tk_hcc_i < length(tk_hcc_data)
+        set tk_hcc_len to length(tk_hcc_data)
+        while tk_hcc_i < tk_hcc_len
             set tk_hcc_b to tk_hcc_data[tk_hcc_i]
             if tk_hcc_b < 32 or tk_hcc_b is 127 then
                 give back yes
             end
-            if tk_hcc_b is 194 and tk_hcc_i + 1 < length(tk_hcc_data) then
+            if tk_hcc_b is 194 and tk_hcc_i + 1 < tk_hcc_len then
                 set tk_hcc_next to tk_hcc_data[tk_hcc_i + 1]
                 if tk_hcc_next >= 128 and tk_hcc_next <= 159 then
                     give back yes
                 end
             end
-            set tk_hcc_i to tk_hcc_i + 1
+            if tk_hcc_b < 128 then
+                set tk_hcc_i to tk_hcc_i + 1
+            else
+                set tk_hcc_n to 1
+                if tk_hcc_b >= 240 then
+                    set tk_hcc_n to 4
+                else if tk_hcc_b >= 224 then
+                    set tk_hcc_n to 3
+                else if tk_hcc_b >= 192 then
+                    set tk_hcc_n to 2
+                end
+                if tk_hcc_i + tk_hcc_n > tk_hcc_len then
+                    set tk_hcc_n to 1
+                end
+                set tk_hcc_code to -1
+                set tk_hcc_b0 to tk_hcc_b
+                if tk_hcc_n is 2 then
+                    set tk_hcc_code to (tk_hcc_b0 - 192) * 64 + (tk_hcc_data[tk_hcc_i + 1] - 128)
+                else if tk_hcc_n is 3 then
+                    set tk_hcc_code to (tk_hcc_b0 - 224) * 4096 + (tk_hcc_data[tk_hcc_i + 1] - 128) * 64 + (tk_hcc_data[tk_hcc_i + 2] - 128)
+                else if tk_hcc_n is 4 then
+                    set tk_hcc_code to (tk_hcc_b0 - 240) * 262144 + (tk_hcc_data[tk_hcc_i + 1] - 128) * 4096 + (tk_hcc_data[tk_hcc_i + 2] - 128) * 64 + (tk_hcc_data[tk_hcc_i + 3] - 128)
+                end
+                if tk_hcc_code >= 128 and tk_hcc_code <= 159 then
+                    give back yes
+                end
+                if _tk_is_format_codepoint(tk_hcc_code) then
+                    give back yes
+                end
+                set tk_hcc_i to tk_hcc_i + tk_hcc_n
+            end
         end
         give back no
     end
@@ -332,10 +410,10 @@ module ai_tiktoken
                 _tk_fail(tk_otc_label + " exceeds the maximum option value budget of " + to_text(MAX_OPTION_TOTAL_NODES) + " entries")
             end
             if is_text(tk_otc_value) then
-                _tk_check_text_utf8(tk_otc_value, tk_otc_label)
                 if length(tk_otc_value) > MAX_OPTION_TEXT_LENGTH then
                     _tk_fail(tk_otc_label + " exceeds the maximum length of " + to_text(MAX_OPTION_TEXT_LENGTH))
                 end
+                _tk_check_text_utf8(tk_otc_value, tk_otc_label)
                 set tk_otc_chars to tk_otc_chars + length(tk_otc_value)
                 if tk_otc_chars > MAX_OPTION_TOTAL_TEXT_CHARS then
                     _tk_fail(tk_otc_label + " exceeds the maximum aggregate option text budget of " + to_text(MAX_OPTION_TOTAL_TEXT_CHARS) + " characters")
@@ -361,10 +439,10 @@ module ai_tiktoken
                     if not is_text(tk_otc_key) then
                         _tk_fail(tk_otc_label + " keys must be text")
                     end
-                    _tk_check_text_utf8(tk_otc_key, tk_otc_label + " key")
                     if length(tk_otc_key) > MAX_OPTION_KEY_LENGTH then
                         _tk_fail(tk_otc_label + " keys exceed the maximum length of " + to_text(MAX_OPTION_KEY_LENGTH))
                     end
+                    _tk_check_text_utf8(tk_otc_key, tk_otc_label + " key")
                     if _tk_has_control_char(tk_otc_key, tk_otc_label + " keys") then
                         _tk_fail(tk_otc_label + " keys must not contain control characters")
                     end
@@ -380,7 +458,21 @@ module ai_tiktoken
                         _tk_fail(tk_otc_label + " exceeds the maximum option value budget of " + to_text(MAX_OPTION_TOTAL_NODES) + " entries")
                     end
                 end
-            else if is_number(tk_otc_value) or tk_otc_value is yes or tk_otc_value is no or tk_otc_value is nothing then
+            else if is_number(tk_otc_value) then
+                // Fail closed on NaN/Infinity at the option-tree boundary so
+                // future numeric options cannot inherit non-finite scalars.
+                set tk_otc_finite to no
+                try
+                    if tk_otc_value - tk_otc_value is 0 then
+                        set tk_otc_finite to yes
+                    end
+                catch problem
+                    set tk_otc_finite to no
+                end
+                if tk_otc_finite is no then
+                    _tk_fail(tk_otc_label + " must be a finite number")
+                end
+            else if tk_otc_value is yes or tk_otc_value is no or tk_otc_value is nothing then
                 // Scalar option flags/values are bounded in place.
             else
                 _tk_fail(tk_otc_label + " has an unsupported option value")
@@ -395,10 +487,10 @@ module ai_tiktoken
         end
         if is_text(options) then
             if allow_text then
-                _tk_check_text_utf8(options, label)
                 if length(options) > MAX_OPTION_TEXT_LENGTH then
                     _tk_fail(label + " exceeds the maximum length of " + to_text(MAX_OPTION_TEXT_LENGTH))
                 end
+                _tk_check_text_utf8(options, label)
                 give back options
             end
             _tk_fail(label + " must be a record of options or nothing")
@@ -411,10 +503,10 @@ module ai_tiktoken
             if not is_text(tk_oc_key) then
                 _tk_fail(label + " keys must be text")
             end
-            _tk_check_text_utf8(tk_oc_key, label + " option key")
             if length(tk_oc_key) > MAX_OPTION_KEY_LENGTH then
                 _tk_fail(label + " option keys exceed the maximum length of " + to_text(MAX_OPTION_KEY_LENGTH))
             end
+            _tk_check_text_utf8(tk_oc_key, label + " option key")
             if _tk_has_control_char(tk_oc_key, label + " option keys") then
                 _tk_fail(label + " option keys must not contain control characters")
             end
@@ -820,12 +912,15 @@ module ai_tiktoken
             _tk_fail("vocabulary must be a record, a list, or nothing")
         end
         set tk_vf_keys to keys(vocab)
-        for each tk_vf_check_key in tk_vf_keys
-            set tk_vf_check_text to _tk_text(tk_vf_check_key, "vocabulary key")
-            _tk_check_text_utf8(tk_vf_check_text, "vocabulary key")
-        end
         if length(tk_vf_keys) > MAX_VOCAB_ENTRIES then
             _tk_fail("vocabulary exceeds the maximum of " + to_text(MAX_VOCAB_ENTRIES) + " entries")
+        end
+        for each tk_vf_check_key in tk_vf_keys
+            set tk_vf_check_text to _tk_text(tk_vf_check_key, "vocabulary key")
+            if length(tk_vf_check_text) > MAX_VOCAB_TOKEN_CHARS then
+                _tk_fail("vocabulary token text exceeds the maximum length of " + to_text(MAX_VOCAB_TOKEN_CHARS))
+            end
+            _tk_check_text_utf8(tk_vf_check_text, "vocabulary key")
         end
         if length(tk_vf_keys) is 0 then
             give back _tk_vocab_map(tk_vf_parts)
@@ -897,12 +992,15 @@ module ai_tiktoken
             _tk_fail("vocabulary must be a record, a list, or nothing")
         end
         set tk_vr_keys to keys(vocab)
-        for each tk_vr_check_key in tk_vr_keys
-            set tk_vr_check_text to _tk_text(tk_vr_check_key, "vocabulary key")
-            _tk_check_text_utf8(tk_vr_check_text, "vocabulary key")
-        end
         if length(tk_vr_keys) > MAX_VOCAB_ENTRIES then
             _tk_fail("vocabulary exceeds the maximum of " + to_text(MAX_VOCAB_ENTRIES) + " entries")
+        end
+        for each tk_vr_check_key in tk_vr_keys
+            set tk_vr_check_text to _tk_text(tk_vr_check_key, "vocabulary key")
+            if length(tk_vr_check_text) > MAX_VOCAB_TOKEN_CHARS then
+                _tk_fail("vocabulary token text exceeds the maximum length of " + to_text(MAX_VOCAB_TOKEN_CHARS))
+            end
+            _tk_check_text_utf8(tk_vr_check_text, "vocabulary key")
         end
         if length(tk_vr_keys) is 0 then
             give back _tk_vocab_map(tk_vr_parts)
@@ -960,14 +1058,14 @@ module ai_tiktoken
     // ["a ", "b"] or record entries with first/second fields.
     to _tk_split_merge_text(value)
         set tk_smt_key to _tk_text(value, "merge pair key")
+        if length(tk_smt_key) > MAX_MERGE_KEY_CHARS then
+            _tk_fail("merge pair key exceeds the maximum length of " + to_text(MAX_MERGE_KEY_CHARS))
+        end
         set tk_smt_bytes to nothing
         try
             set tk_smt_bytes to bytes.from_text(tk_smt_key)
         catch problem
             _tk_fail("merge pair key must be valid UTF-8 text")
-        end
-        if length(tk_smt_key) > MAX_MERGE_KEY_CHARS then
-            _tk_fail("merge pair key exceeds the maximum length of " + to_text(MAX_MERGE_KEY_CHARS))
         end
         set value to tk_smt_key
         set tk_sm_kinds to 0
@@ -1007,12 +1105,15 @@ module ai_tiktoken
         end
         if is_record(merges) then
             set tk_mr_record_keys to keys(merges)
-            for each tk_mr_check_key in tk_mr_record_keys
-                set tk_mr_check_text to _tk_text(tk_mr_check_key, "merge pair key")
-                _tk_check_text_utf8(tk_mr_check_text, "merge pair key")
-            end
             if length(tk_mr_record_keys) > MAX_MERGES then
                 _tk_fail("merges exceeds the maximum of " + to_text(MAX_MERGES) + " entries")
+            end
+            for each tk_mr_check_key in tk_mr_record_keys
+                set tk_mr_check_text to _tk_text(tk_mr_check_key, "merge pair key")
+                if length(tk_mr_check_text) > MAX_MERGE_KEY_CHARS then
+                    _tk_fail("merge pair key exceeds the maximum length of " + to_text(MAX_MERGE_KEY_CHARS))
+                end
+                _tk_check_text_utf8(tk_mr_check_text, "merge pair key")
             end
             set tk_mr_rank_entries to []
             for each tk_mr_key in tk_mr_record_keys
@@ -1113,13 +1214,11 @@ module ai_tiktoken
             end
             give back tk_ch_out
         end
-        set tk_ch_i to 0
-        while tk_ch_i < length(value)
-            append("tk_ch_out", text.slice(value, tk_ch_i, 1))
+        for each tk_ch_char in _tk_decode_chars(tk_ch_data)
+            append("tk_ch_out", tk_ch_char)
             if length(tk_ch_out) > MAX_TOKENS then
                 _tk_fail(label + " exceeds the maximum token budget of " + to_text(MAX_TOKENS))
             end
-            set tk_ch_i to tk_ch_i + 1
         end
         give back tk_ch_out
     end
@@ -1360,13 +1459,23 @@ module ai_tiktoken
                 set tk_wsp_prev_atom to yes
                 set tk_wsp_i to tk_wsp_class.pos
             else if tk_wsp_ch is "(" then
-                if tk_wsp_i + 1 < tk_wsp_n and text.slice(pattern, tk_wsp_i + 1, 1) is "?" then
-                    if tk_wsp_i + 2 < tk_wsp_n and text.slice(pattern, tk_wsp_i + 2, 1) is ":" then
+                if tk_wsp_i + 1 < tk_wsp_n then
+                    if text.slice(pattern, tk_wsp_i + 1, 1) is "?" then
+                        if tk_wsp_i + 2 < tk_wsp_n then
+                            if text.slice(pattern, tk_wsp_i + 2, 1) is ":" then
+                                set tk_wsp_depth to tk_wsp_depth + 1
+                                set tk_wsp_prev_atom to no
+                                set tk_wsp_i to tk_wsp_i + 3
+                            else
+                                give back {ok: no, consuming: no}
+                            end
+                        else
+                            give back {ok: no, consuming: no}
+                        end
+                    else
                         set tk_wsp_depth to tk_wsp_depth + 1
                         set tk_wsp_prev_atom to no
-                        set tk_wsp_i to tk_wsp_i + 3
-                    else
-                        give back {ok: no, consuming: no}
+                        set tk_wsp_i to tk_wsp_i + 1
                     end
                 else
                     set tk_wsp_depth to tk_wsp_depth + 1
@@ -1538,6 +1647,132 @@ module ai_tiktoken
         give back no
     end
 
+    // Decode valid UTF-8 bytes into a flat list of single-codepoint strings
+    // using only O(1) byte indexing and tiny per-character byte lists. This
+    // avoids repeated text.slice(value, i, 1) calls under OOS-001.
+    to _tk_decode_chars(data)
+        set tk_dc_chars to []
+        set tk_dc_len to length(data)
+        set tk_dc_i to 0
+        while tk_dc_i < tk_dc_len
+            set tk_dc_b to data[tk_dc_i]
+            set tk_dc_n to 1
+            if tk_dc_b >= 240 then
+                set tk_dc_n to 4
+            else if tk_dc_b >= 224 then
+                set tk_dc_n to 3
+            else if tk_dc_b >= 192 then
+                set tk_dc_n to 2
+            end
+            if tk_dc_i + tk_dc_n > tk_dc_len then
+                set tk_dc_n to 1
+            end
+            set tk_dc_bytes to []
+            set tk_dc_j to 0
+            while tk_dc_j < tk_dc_n
+                append("tk_dc_bytes", data[tk_dc_i + tk_dc_j])
+                set tk_dc_j to tk_dc_j + 1
+            end
+            append("tk_dc_chars", bytes.text(tk_dc_bytes))
+            set tk_dc_i to tk_dc_i + tk_dc_n
+        end
+        give back tk_dc_chars
+    end
+
+    to _tk_host_codepoint_indexed()
+        give back length(ASTRAL_INDEX_PROBE) is 1
+    end
+
+    // Normalize text lengths used as code-point offsets to an explicit
+    // code-point count. Fast path is exact when the host is code-point indexed;
+    // fallback counts UTF-8 lead bytes independently of host length()/slice().
+    to _tk_codepoint_length(value)
+        if not is_text(value) then
+            give back 0
+        end
+        if _tk_host_codepoint_indexed() is yes then
+            give back length(value)
+        end
+        set tk_cl_data to bytes.from_text(value)
+        set tk_cl_len to length(tk_cl_data)
+        set tk_cl_i to 0
+        set tk_cl_count to 0
+        while tk_cl_i < tk_cl_len
+            set tk_cl_b to tk_cl_data[tk_cl_i]
+            set tk_cl_n to 1
+            if tk_cl_b >= 240 then
+                set tk_cl_n to 4
+            else if tk_cl_b >= 224 then
+                set tk_cl_n to 3
+            else if tk_cl_b >= 192 then
+                set tk_cl_n to 2
+            end
+            if tk_cl_i + tk_cl_n > tk_cl_len then
+                set tk_cl_n to 1
+            end
+            set tk_cl_i to tk_cl_i + tk_cl_n
+            set tk_cl_count to tk_cl_count + 1
+        end
+        give back tk_cl_count
+    end
+
+    to _tk_codepoint_slice(value, start, count)
+        if count <= 0 or start < 0 then
+            give back ""
+        end
+        if _tk_host_codepoint_indexed() is yes then
+            give back text.slice(value, start, count)
+        end
+        set tk_cs_chars to _tk_decode_chars(bytes.from_text(value))
+        give back _tk_chars_slice_text(tk_cs_chars, start, start + count)
+    end
+
+    to _tk_chars_slice_text(chars, start, stop)
+        if stop <= start then
+            give back ""
+        end
+        set tk_cst_parts to []
+        set tk_cst_i to start
+        while tk_cst_i < stop
+            append("tk_cst_parts", chars[tk_cst_i])
+            set tk_cst_i to tk_cst_i + 1
+        end
+        give back join(tk_cst_parts, "")
+    end
+
+    to _tk_boundary_empty_match_chars(chars, pos, pattern)
+        set tk_bemc_prefix to ""
+        if pos > 0 then
+            set tk_bemc_prefix to chars[pos - 1]
+        end
+        set tk_bemc_next to ""
+        if pos < length(chars) then
+            set tk_bemc_next to chars[pos]
+        end
+        set tk_bemc_ctx to tk_bemc_prefix + tk_bemc_next
+        set tk_bemc_wrapped to "\\A(?:"
+        if pos > 0 then
+            set tk_bemc_wrapped to "\\A[\\s\\S](?:"
+        end
+        set tk_bemc_wrapped to tk_bemc_wrapped + pattern + ")"
+        set tk_bemc_match to nothing
+        try
+            set tk_bemc_match to regex.match(tk_bemc_ctx, tk_bemc_wrapped)
+        catch problem
+            _tk_fail("boundary probe failed: " + to_text(problem))
+        end
+        if tk_bemc_match is nothing then
+            give back no
+        end
+        // Compare match text rather than host-dependent start/finish offsets.
+        // A zero-width match after the prefix produces exactly the prefix text;
+        // any consuming match adds at least one code point.
+        if tk_bemc_match.text is tk_bemc_prefix then
+            give back yes
+        end
+        give back no
+    end
+
     to _tk_utf8_from_codepoint(code)
         if code < 128 then
             give back bytes.text([code])
@@ -1578,14 +1813,29 @@ module ai_tiktoken
     to _tk_present_codepoints(value, limit)
         set tk_pc_seen to collections.defaultdict(nothing)
         set tk_pc_count to 0
+        set tk_pc_data to bytes.from_text(value)
         set tk_pc_i to 0
-        set tk_pc_len to length(value)
+        set tk_pc_len to length(tk_pc_data)
         while tk_pc_i < tk_pc_len
-            set tk_pc_code to nothing
-            try
-                set tk_pc_code to _tk_codepoint_from_char(text.slice(value, tk_pc_i, 1))
-            catch problem
+            set tk_pc_b0 to tk_pc_data[tk_pc_i]
+            set tk_pc_n to 1
+            if tk_pc_b0 >= 240 then
+                set tk_pc_n to 4
+            else if tk_pc_b0 >= 224 then
+                set tk_pc_n to 3
+            else if tk_pc_b0 >= 192 then
+                set tk_pc_n to 2
+            end
+            if tk_pc_i + tk_pc_n > tk_pc_len then
                 _tk_fail("pattern scan sentinel selection requires valid UTF-8 text")
+            end
+            set tk_pc_code to tk_pc_b0
+            if tk_pc_n is 2 then
+                set tk_pc_code to (tk_pc_b0 - 192) * 64 + (tk_pc_data[tk_pc_i + 1] - 128)
+            else if tk_pc_n is 3 then
+                set tk_pc_code to (tk_pc_b0 - 224) * 4096 + (tk_pc_data[tk_pc_i + 1] - 128) * 64 + (tk_pc_data[tk_pc_i + 2] - 128)
+            else if tk_pc_n is 4 then
+                set tk_pc_code to (tk_pc_b0 - 240) * 262144 + (tk_pc_data[tk_pc_i + 1] - 128) * 4096 + (tk_pc_data[tk_pc_i + 2] - 128) * 64 + (tk_pc_data[tk_pc_i + 3] - 128)
             end
             set tk_pc_key to to_text(tk_pc_code)
             set tk_pc_entry to collections.get(tk_pc_seen, tk_pc_key)
@@ -1597,7 +1847,7 @@ module ai_tiktoken
                     give back {seen: tk_pc_seen, count: tk_pc_count, overflow: yes}
                 end
             end
-            set tk_pc_i to tk_pc_i + 1
+            set tk_pc_i to tk_pc_i + tk_pc_n
         end
         give back {seen: tk_pc_seen, count: tk_pc_count, overflow: no}
     end
@@ -1762,7 +2012,7 @@ module ai_tiktoken
         set tk_pfm_zero_steps to 0
         set tk_pfm_in_match to no
         set tk_pfm_buf to ""
-        set tk_pfm_total to length(marked)
+        set tk_pfm_total to _tk_codepoint_length(marked)
         set tk_pfm_chunk_size to 32768
         set tk_pfm_pos to 0
         while tk_pfm_pos < tk_pfm_total
@@ -1771,7 +2021,7 @@ module ai_tiktoken
             if tk_pfm_count > tk_pfm_remaining then
                 set tk_pfm_count to tk_pfm_remaining
             end
-            set tk_pfm_chunk to text.slice(marked, tk_pfm_pos, tk_pfm_count)
+            set tk_pfm_chunk to _tk_codepoint_slice(marked, tk_pfm_pos, tk_pfm_count)
             set tk_pfm_parts to _tk_marked_chunk_parts(tk_pfm_chunk, sentinel)
             set tk_pfm_j to 0
             while tk_pfm_j < length(tk_pfm_parts)
@@ -1897,7 +2147,7 @@ module ai_tiktoken
         if tk_bem_match is nothing then
             give back no
         end
-        if tk_bem_match.start is 0 and tk_bem_match.finish is length(tk_bem_prefix) then
+        if tk_bem_match.text is tk_bem_prefix then
             give back yes
         end
         give back no
@@ -2158,12 +2408,20 @@ module ai_tiktoken
         give back {ok: yes, pattern: tk_apv_variant}
     end
 
-    to _tk_marked_match_ranges(marked, sentinel)
+    to _tk_marked_match_ranges(marked, sentinel, cap)
         set tk_mmr_ranges to []
         set tk_mmr_seg to 0
         set tk_mmr_seg_len to 0
         set tk_mmr_seg_start to 0
-        set tk_mmr_total to length(marked)
+        set tk_mmr_cp to _tk_host_codepoint_indexed()
+        set tk_mmr_total to _tk_codepoint_length(marked)
+        // Pre-count sentinels (one sentinel per boundary) before materializing
+        // any range pairs, so an oversized match stream fails closed without
+        // allocating a huge range list.
+        set tk_mmr_seps to text.count(marked, sentinel)
+        if tk_mmr_seps > cap * 2 then
+            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+        end
         set tk_mmr_chunk_size to 32768
         set tk_mmr_pos to 0
         while tk_mmr_pos < tk_mmr_total
@@ -2172,15 +2430,21 @@ module ai_tiktoken
             if tk_mmr_count > tk_mmr_remaining then
                 set tk_mmr_count to tk_mmr_remaining
             end
-            set tk_mmr_chunk to text.slice(marked, tk_mmr_pos, tk_mmr_count)
+            set tk_mmr_chunk to _tk_codepoint_slice(marked, tk_mmr_pos, tk_mmr_count)
             set tk_mmr_parts to _tk_marked_chunk_parts(tk_mmr_chunk, sentinel)
             set tk_mmr_j to 0
             while tk_mmr_j < length(tk_mmr_parts)
                 set tk_mmr_len to length(tk_mmr_parts[tk_mmr_j])
+                if tk_mmr_cp is no then
+                    set tk_mmr_len to _tk_codepoint_length(tk_mmr_parts[tk_mmr_j])
+                end
                 set tk_mmr_seg_len to tk_mmr_seg_len + tk_mmr_len
                 if tk_mmr_j < length(tk_mmr_parts) - 1 then
                     if tk_mmr_seg % 2 is 1 then
                         append("tk_mmr_ranges", [tk_mmr_seg_start, tk_mmr_seg_start + tk_mmr_seg_len])
+                        if length(tk_mmr_ranges) > cap then
+                            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+                        end
                     end
                     set tk_mmr_seg_start to tk_mmr_seg_start + tk_mmr_seg_len
                     set tk_mmr_seg_len to 0
@@ -2192,6 +2456,9 @@ module ai_tiktoken
         end
         if tk_mmr_seg % 2 is 1 then
             append("tk_mmr_ranges", [tk_mmr_seg_start, tk_mmr_seg_start + tk_mmr_seg_len])
+            if length(tk_mmr_ranges) > cap then
+                _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+            end
         end
         give back tk_mmr_ranges
     end
@@ -2203,9 +2470,9 @@ module ai_tiktoken
     to _tk_regex_split_alt_compat_capped(value, pattern, nonempty_pattern, cap)
         set tk_rsa_sentinel to _tk_absent_sentinel(value)
         set tk_rsa_marked_orig to regex.replace(value, pattern, tk_rsa_sentinel + "$0" + tk_rsa_sentinel)
-        set tk_rsa_orig to _tk_marked_match_ranges(tk_rsa_marked_orig, tk_rsa_sentinel)
+        set tk_rsa_orig to _tk_marked_match_ranges(tk_rsa_marked_orig, tk_rsa_sentinel, cap)
         set tk_rsa_marked_ne to regex.replace(value, nonempty_pattern, tk_rsa_sentinel + "$0" + tk_rsa_sentinel)
-        set tk_rsa_ne to _tk_marked_match_ranges(tk_rsa_marked_ne, tk_rsa_sentinel)
+        set tk_rsa_ne to _tk_marked_match_ranges(tk_rsa_marked_ne, tk_rsa_sentinel, cap)
         set tk_rsa_merged to []
         set tk_rsa_oi to 0
         set tk_rsa_ni to 0
@@ -2267,7 +2534,8 @@ module ai_tiktoken
                 set tk_rsa_ni to tk_rsa_ni + 1
             end
         end
-        set tk_rsa_n to length(value)
+        set tk_rsa_chars to _tk_decode_chars(bytes.from_text(value))
+        set tk_rsa_n to length(tk_rsa_chars)
         set tk_rsa_parts to []
         set tk_rsa_prev_end to 0
         set tk_rsa_prev_nonempty to no
@@ -2277,7 +2545,7 @@ module ai_tiktoken
             set tk_rsa_end to tk_rsa_merged[tk_rsa_mi][1]
             set tk_rsa_gap to ""
             if tk_rsa_s > tk_rsa_prev_end then
-                set tk_rsa_gap to text.slice(value, tk_rsa_prev_end, tk_rsa_s - tk_rsa_prev_end)
+                set tk_rsa_gap to _tk_chars_slice_text(tk_rsa_chars, tk_rsa_prev_end, tk_rsa_s)
             end
             if tk_rsa_prev_nonempty is yes then
                 set tk_rsa_need_boundary to yes
@@ -2285,7 +2553,7 @@ module ai_tiktoken
                     set tk_rsa_need_boundary to no
                 end
                 if tk_rsa_need_boundary is yes then
-                    if _tk_boundary_empty_match(value, tk_rsa_prev_end, tk_rsa_n, pattern) is yes then
+                    if _tk_boundary_empty_match_chars(tk_rsa_chars, tk_rsa_prev_end, pattern) is yes then
                         append("tk_rsa_parts", "")
                         _tk_split_budget_guard(tk_rsa_parts, cap)
                     end
@@ -2304,10 +2572,10 @@ module ai_tiktoken
         end
         set tk_rsa_gap to ""
         if tk_rsa_prev_end < tk_rsa_n then
-            set tk_rsa_gap to text.slice(value, tk_rsa_prev_end, tk_rsa_n - tk_rsa_prev_end)
+            set tk_rsa_gap to _tk_chars_slice_text(tk_rsa_chars, tk_rsa_prev_end, tk_rsa_n)
         end
         if tk_rsa_prev_nonempty is yes then
-            if _tk_boundary_empty_match(value, tk_rsa_prev_end, tk_rsa_n, pattern) is yes then
+            if _tk_boundary_empty_match_chars(tk_rsa_chars, tk_rsa_prev_end, pattern) is yes then
                 append("tk_rsa_parts", "")
                 _tk_split_budget_guard(tk_rsa_parts, cap)
             end
@@ -2315,10 +2583,6 @@ module ai_tiktoken
         append("tk_rsa_parts", tk_rsa_gap)
         _tk_split_budget_guard(tk_rsa_parts, cap)
         give back tk_rsa_parts
-    end
-
-    to _tk_regex_split_alt_compat(value, pattern, nonempty_pattern)
-        give back _tk_regex_split_alt_compat_capped(value, pattern, nonempty_pattern, MAX_TOKENS)
     end
 
     to _tk_regex_split_compat(value, pattern)
@@ -2330,13 +2594,15 @@ module ai_tiktoken
         // boundary probe. No full-input suffix is ever sliced per match.
         set tk_rsc_alt to _tk_alt_python_variant(pattern)
         if tk_rsc_alt.ok is yes then
-            give back _tk_regex_split_alt_compat_capped(value, pattern, tk_rsc_alt.pattern, MAX_TOKENS)
+            give back _tk_regex_split_alt_compat_capped(value, pattern, tk_rsc_alt.pattern, MAX_TOKENS + 2)
         end
-        give back _tk_regex_split_compat_plain(value, pattern, MAX_TOKENS)
+        give back _tk_regex_split_compat_plain(value, pattern, MAX_TOKENS + 2)
     end
 
     to _tk_regex_split_compat_plain(value, pattern, cap)
-        set tk_rsc_n to length(value)
+        set tk_rsc_chars to _tk_decode_chars(bytes.from_text(value))
+        set tk_rsc_cp to _tk_host_codepoint_indexed()
+        set tk_rsc_n to length(tk_rsc_chars)
         set tk_rsc_sentinel to _tk_absent_sentinel(value)
         set tk_rsc_marked to regex.replace(value, pattern, tk_rsc_sentinel + "$0" + tk_rsc_sentinel)
         set tk_rsc_unconditional to no
@@ -2355,7 +2621,7 @@ module ai_tiktoken
         set tk_rsc_prev_nonempty to no
         set tk_rsc_prev_end to 0
         set tk_rsc_next_pos to 0
-        set tk_rsc_total to length(tk_rsc_marked)
+        set tk_rsc_total to _tk_codepoint_length(tk_rsc_marked)
         set tk_rsc_chunk_size to 32768
         set tk_rsc_pos to 0
         while tk_rsc_pos < tk_rsc_total
@@ -2364,12 +2630,15 @@ module ai_tiktoken
             if tk_rsc_count > tk_rsc_remaining then
                 set tk_rsc_count to tk_rsc_remaining
             end
-            set tk_rsc_chunk to text.slice(tk_rsc_marked, tk_rsc_pos, tk_rsc_count)
+            set tk_rsc_chunk to _tk_codepoint_slice(tk_rsc_marked, tk_rsc_pos, tk_rsc_count)
             set tk_rsc_chunk_parts to _tk_marked_chunk_parts(tk_rsc_chunk, tk_rsc_sentinel)
             set tk_rsc_j to 0
             while tk_rsc_j < length(tk_rsc_chunk_parts)
                 set tk_rsc_part to tk_rsc_chunk_parts[tk_rsc_j]
                 set tk_rsc_part_len to length(tk_rsc_part)
+                if tk_rsc_cp is no then
+                    set tk_rsc_part_len to _tk_codepoint_length(tk_rsc_part)
+                end
                 set tk_rsc_seg_len to tk_rsc_seg_len + tk_rsc_part_len
                 if tk_rsc_seg % 2 is 0 then
                     if tk_rsc_part_len > 0 then
@@ -2390,7 +2659,7 @@ module ai_tiktoken
                         if tk_rsc_candidate is yes then
                             set tk_rsc_insert_empty to tk_rsc_unconditional
                             if tk_rsc_insert_empty is no then
-                                if _tk_boundary_empty_match(value, tk_rsc_prev_end, tk_rsc_n, pattern) is yes then
+                                if _tk_boundary_empty_match_chars(tk_rsc_chars, tk_rsc_prev_end, pattern) is yes then
                                     set tk_rsc_insert_empty to yes
                                 end
                             end
@@ -2430,7 +2699,7 @@ module ai_tiktoken
             if tk_rsc_seg > 0 and tk_rsc_prev_nonempty is yes then
                 set tk_rsc_insert_empty to tk_rsc_unconditional
                 if tk_rsc_insert_empty is no then
-                    if _tk_boundary_empty_match(value, tk_rsc_prev_end, tk_rsc_n, pattern) is yes then
+                    if _tk_boundary_empty_match_chars(tk_rsc_chars, tk_rsc_prev_end, pattern) is yes then
                         set tk_rsc_insert_empty to yes
                     end
                 end
@@ -2508,7 +2777,8 @@ module ai_tiktoken
         set tk_smc_units to 0
         set tk_smc_in_match to no
         set tk_smc_len to 0
-        set tk_smc_total to length(marked)
+        set tk_smc_cp to _tk_host_codepoint_indexed()
+        set tk_smc_total to _tk_codepoint_length(marked)
         set tk_smc_chunk_size to 32768
         set tk_smc_pos to 0
         while tk_smc_pos < tk_smc_total
@@ -2517,14 +2787,18 @@ module ai_tiktoken
             if tk_smc_count_chunk > tk_smc_remaining then
                 set tk_smc_count_chunk to tk_smc_remaining
             end
-            set tk_smc_chunk to text.slice(marked, tk_smc_pos, tk_smc_count_chunk)
+            set tk_smc_chunk to _tk_codepoint_slice(marked, tk_smc_pos, tk_smc_count_chunk)
             set tk_smc_parts to _tk_marked_chunk_parts(tk_smc_chunk, sentinel)
             set tk_smc_j to 0
             while tk_smc_j < length(tk_smc_parts)
                 set tk_smc_part to tk_smc_parts[tk_smc_j]
+                set tk_smc_part_len to length(tk_smc_part)
+                if tk_smc_cp is no then
+                    set tk_smc_part_len to _tk_codepoint_length(tk_smc_part)
+                end
                 if tk_smc_j is 0 then
                     if tk_smc_in_match then
-                        set tk_smc_len to tk_smc_len + length(tk_smc_part)
+                        set tk_smc_len to tk_smc_len + tk_smc_part_len
                         if tk_smc_len > MAX_REGEX_MATCH_CHARS then
                             _tk_fail("pattern match exceeded the maximum per-match character budget of " + to_text(MAX_REGEX_MATCH_CHARS))
                         end
@@ -2532,14 +2806,14 @@ module ai_tiktoken
                 else if tk_smc_in_match then
                     set tk_smc_count to tk_smc_count + 1
                     set tk_smc_units to tk_smc_units + weight
-                    if tk_smc_units >= cap then
+                    if tk_smc_units > cap then
                         give back {count: cap, capped: yes}
                     end
                     set tk_smc_in_match to no
                     set tk_smc_len to 0
                 else
                     set tk_smc_in_match to yes
-                    set tk_smc_len to length(tk_smc_part)
+                    set tk_smc_len to tk_smc_part_len
                     if tk_smc_len > MAX_REGEX_MATCH_CHARS then
                         _tk_fail("pattern match exceeded the maximum per-match character budget of " + to_text(MAX_REGEX_MATCH_CHARS))
                     end
@@ -2554,7 +2828,7 @@ module ai_tiktoken
             end
             set tk_smc_count to tk_smc_count + 1
             set tk_smc_units to tk_smc_units + weight
-            if tk_smc_units >= cap then
+            if tk_smc_units > cap then
                 give back {count: cap, capped: yes}
             end
         end
@@ -2572,8 +2846,14 @@ module ai_tiktoken
         set tk_cpm_marked to regex.replace(value, pattern, tk_cpm_sentinel + "$0" + tk_cpm_sentinel)
         // split output does not emit capture groups, so each match counts as
         // exactly one token against the split result budget.
+        // A match stream of M produces at most M + 1 raw split parts, and edge
+        // trimming removes at most two leading/trailing empty parts. Reject
+        // only once even the trimmed result must exceed cap (M - 1 > cap), so
+        // delimiter-only inputs whose trimmed result is empty are not falsely
+        // rejected at the budget boundary. The post-trim limit in
+        // split_pattern still enforces the exact trimmed-output budget.
         set tk_cpm_weight to 1
-        set tk_cpm_scan to _tk_scan_marked_capped(tk_cpm_marked, tk_cpm_sentinel, cap, tk_cpm_weight)
+        set tk_cpm_scan to _tk_scan_marked_capped(tk_cpm_marked, tk_cpm_sentinel, cap + 1, tk_cpm_weight)
         if tk_cpm_scan.capped is yes then
             _tk_fail(message)
         end
@@ -2785,21 +3065,22 @@ module ai_tiktoken
             give back {parts: _tk_ascii_base_matches(tk_bm_data, label), state: tk_bm_state}
         end
         set tk_bm_out to []
-        set tk_bm_len to length(value)
+        set tk_bm_chars to _tk_decode_chars(tk_bm_data)
+        set tk_bm_len to length(tk_bm_chars)
         set tk_bm_i to 0
         while tk_bm_i < tk_bm_len
-            set tk_bm_ch to text.slice(value, tk_bm_i, 1)
+            set tk_bm_ch to tk_bm_chars[tk_bm_i]
             set tk_bm_advance to 0
             if tk_bm_ch is "'" then
                 set tk_bm_second to ""
                 if tk_bm_i + 1 < tk_bm_len then
-                    set tk_bm_second to text.slice(value, tk_bm_i + 1, 1)
+                    set tk_bm_second to tk_bm_chars[tk_bm_i + 1]
                 end
                 if tk_bm_second is "s" or tk_bm_second is "t" or tk_bm_second is "m" or tk_bm_second is "d" then
                     set tk_bm_advance to 2
                 else if tk_bm_second is "r" or tk_bm_second is "v" or tk_bm_second is "l" then
                     if tk_bm_i + 2 < tk_bm_len then
-                        set tk_bm_third to text.slice(value, tk_bm_i + 2, 1)
+                        set tk_bm_third to tk_bm_chars[tk_bm_i + 2]
                         if tk_bm_second is "l" then
                             if tk_bm_third is "l" then
                                 set tk_bm_advance to 3
@@ -2819,14 +3100,14 @@ module ai_tiktoken
                 end
                 set tk_bm_kind to ""
                 if tk_bm_j < tk_bm_len then
-                    set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_j, 1), tk_bm_state, label)
+                    set tk_bm_res to _tk_char_kind_state(tk_bm_chars[tk_bm_j], tk_bm_state, label)
                     set tk_bm_state to tk_bm_res.state
                     set tk_bm_kind to tk_bm_res.kind
                 end
                 if tk_bm_kind is "letter" then
                     set tk_bm_end to tk_bm_j
                     while tk_bm_end < tk_bm_len
-                        set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
+                        set tk_bm_res to _tk_char_kind_state(tk_bm_chars[tk_bm_end], tk_bm_state, label)
                         set tk_bm_state to tk_bm_res.state
                         if tk_bm_res.kind is not "letter" then
                             break
@@ -2837,7 +3118,7 @@ module ai_tiktoken
                 else if tk_bm_kind is "number" then
                     set tk_bm_end to tk_bm_j
                     while tk_bm_end < tk_bm_len
-                        set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
+                        set tk_bm_res to _tk_char_kind_state(tk_bm_chars[tk_bm_end], tk_bm_state, label)
                         set tk_bm_state to tk_bm_res.state
                         if tk_bm_res.kind is not "number" then
                             break
@@ -2848,7 +3129,7 @@ module ai_tiktoken
                 else if tk_bm_kind is "other" then
                     set tk_bm_end to tk_bm_j
                     while tk_bm_end < tk_bm_len
-                        set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
+                        set tk_bm_res to _tk_char_kind_state(tk_bm_chars[tk_bm_end], tk_bm_state, label)
                         set tk_bm_state to tk_bm_res.state
                         if tk_bm_res.kind is not "other" then
                             break
@@ -2859,7 +3140,7 @@ module ai_tiktoken
                 else
                     set tk_bm_end to tk_bm_i
                     while tk_bm_end < tk_bm_len
-                        set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
+                        set tk_bm_res to _tk_char_kind_state(tk_bm_chars[tk_bm_end], tk_bm_state, label)
                         set tk_bm_state to tk_bm_res.state
                         if tk_bm_res.kind is not "space" then
                             break
@@ -2872,7 +3153,11 @@ module ai_tiktoken
             if tk_bm_advance is 0 then
                 set tk_bm_advance to 1
             end
-            append("tk_bm_out", text.slice(value, tk_bm_i, tk_bm_advance))
+            if tk_bm_advance is 1 then
+                append("tk_bm_out", tk_bm_ch)
+            else
+                append("tk_bm_out", _tk_chars_slice_text(tk_bm_chars, tk_bm_i, tk_bm_i + tk_bm_advance))
+            end
             if length(tk_bm_out) > MAX_TOKENS then
                 _tk_fail(label + " exceeds the maximum token budget of " + to_text(MAX_TOKENS))
             end
@@ -2907,13 +3192,10 @@ module ai_tiktoken
             end
             give back yes
         end
-        set tk_ws_i to 0
-        set tk_ws_len to length(value)
-        while tk_ws_i < tk_ws_len
-            if _tk_is_whitespace_char(text.slice(value, tk_ws_i, 1)) is no then
+        for each tk_ws_char in _tk_decode_chars(tk_ws_data)
+            if _tk_is_whitespace_char(tk_ws_char) is no then
                 give back no
             end
-            set tk_ws_i to tk_ws_i + 1
         end
         give back yes
     end
@@ -2993,7 +3275,9 @@ module ai_tiktoken
                 set tk_pn_escaped to no
                 set tk_pn_last_quant to no
             else if tk_pn_in_class is yes then
-                if tk_pn_ch is "]" then
+                if tk_pn_ch is "\\" then
+                    set tk_pn_escaped to yes
+                else if tk_pn_ch is "]" then
                     set tk_pn_in_class to no
                 end
                 set tk_pn_last_quant to no
@@ -3375,14 +3659,20 @@ module ai_tiktoken
     end
 
     to _tk_pattern_sequence_risk(pattern)
-        set tk_sq_stack to {items: [], next: nothing, last: no}
+        set tk_sq_stack to {items: [], all: [], next: nothing, last: no}
         set tk_sq_i to 0
         set tk_sq_n to length(pattern)
         while tk_sq_i < tk_sq_n
             set tk_sq_ch to text.slice(pattern, tk_sq_i, 1)
             if tk_sq_ch is "|" then
-                set tk_sq_stack.items to []
-                set tk_sq_stack.last to no
+                // Analyze each branch independently, but retain the union of
+                // quantified atoms from completed branches so enclosing group
+                // suffixes see every branch's overlap set conservatively.
+                set tk_sq_saved to tk_sq_stack.all
+                for each tk_sq_prev in tk_sq_stack.items
+                    append("tk_sq_saved", tk_sq_prev)
+                end
+                set tk_sq_stack to {items: [], all: tk_sq_saved, next: tk_sq_stack.next, last: no}
                 set tk_sq_i to tk_sq_i + 1
             else if tk_sq_ch is "(" then
                 set tk_sq_nexti to tk_sq_i + 1
@@ -3391,10 +3681,13 @@ module ai_tiktoken
                         set tk_sq_nexti to tk_sq_i + 3
                     end
                 end
-                set tk_sq_stack to {items: [], next: tk_sq_stack, last: no}
+                set tk_sq_stack to {items: [], all: [], next: tk_sq_stack, last: no}
                 set tk_sq_i to tk_sq_nexti
             else if tk_sq_ch is ")" then
                 set tk_sq_inner to tk_sq_stack.items
+                for each tk_sq_prev2 in tk_sq_stack.all
+                    append("tk_sq_inner", tk_sq_prev2)
+                end
                 set tk_sq_i to tk_sq_i + 1
                 if tk_sq_stack.next is not nothing then
                     set tk_sq_stack to tk_sq_stack.next
@@ -3579,27 +3872,35 @@ module ai_tiktoken
         while tk_pr_i < tk_pr_len
             set tk_pr_ch to text.slice(pattern, tk_pr_i, 1)
             if tk_pr_escaped is yes then
-                // Allowlist: reject every numeric backreference, named
-                // backreference, subroutine call, and unknown alphabetic
-                // escape. Only literal non-alphanumeric escapes and a small
-                // documented set of character classes/anchors are accepted.
-                if tk_pr_ch is "0" or tk_pr_ch is "1" or tk_pr_ch is "2" or tk_pr_ch is "3" or tk_pr_ch is "4" or tk_pr_ch is "5" or tk_pr_ch is "6" or tk_pr_ch is "7" or tk_pr_ch is "8" or tk_pr_ch is "9" or tk_pr_ch is "g" or tk_pr_ch is "k" then
-                    give back "backreference"
-                end
-                if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", tk_pr_ch) is not nothing then
-                    if text.index_of("sSdDwWpPbBAzZrntvfaeuxUX", tk_pr_ch) is nothing then
-                        give back "unsupported escape"
+                if tk_pr_in_class is yes then
+                    // Escaped class members such as \] are literals; do not
+                    // apply anchor/backreference accounting to them.
+                    set tk_pr_escaped to no
+                else
+                    // Allowlist: reject every numeric backreference, named
+                    // backreference, subroutine call, and unknown alphabetic
+                    // escape. Only literal non-alphanumeric escapes and a small
+                    // documented set of character classes/anchors are accepted.
+                    if tk_pr_ch is "0" or tk_pr_ch is "1" or tk_pr_ch is "2" or tk_pr_ch is "3" or tk_pr_ch is "4" or tk_pr_ch is "5" or tk_pr_ch is "6" or tk_pr_ch is "7" or tk_pr_ch is "8" or tk_pr_ch is "9" or tk_pr_ch is "g" or tk_pr_ch is "k" then
+                        give back "backreference"
                     end
+                    if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", tk_pr_ch) is not nothing then
+                        if text.index_of("sSdDwWpPbBAzZrntvfaeuxUX", tk_pr_ch) is nothing then
+                            give back "unsupported escape"
+                        end
+                    end
+                    if tk_pr_ch is "A" and tk_pr_i is not 1 then
+                        give back "anchor"
+                    end
+                    if (tk_pr_ch is "z" or tk_pr_ch is "Z") and tk_pr_i is not tk_pr_len - 1 then
+                        give back "anchor"
+                    end
+                    set tk_pr_escaped to no
                 end
-                if tk_pr_ch is "A" and tk_pr_i is not 1 then
-                    give back "anchor"
-                end
-                if (tk_pr_ch is "z" or tk_pr_ch is "Z") and tk_pr_i is not tk_pr_len - 1 then
-                    give back "anchor"
-                end
-                set tk_pr_escaped to no
             else if tk_pr_in_class is yes then
-                if tk_pr_ch is "]" then
+                if tk_pr_ch is "\\" then
+                    set tk_pr_escaped to yes
+                else if tk_pr_ch is "]" then
                     set tk_pr_in_class to no
                 end
             else if tk_pr_ch is "\\" then
@@ -3699,12 +4000,198 @@ module ai_tiktoken
         give back {kind: "opaque", text: "", next: tk_ple_next}
     end
 
-    to _tk_alt_branch_ambiguous(branches, head, unknown)
+    to _tk_escape_atom_code(raw)
+        set tk_eac_n to length(raw)
+        if tk_eac_n < 2 then
+            give back ""
+        end
+        set tk_eac_c to text.slice(raw, 1, 1)
+        if tk_eac_c is "p" or tk_eac_c is "P" then
+            if tk_eac_n >= 3 and text.slice(raw, 2, 1) is "{" then
+                if tk_eac_n >= 5 and text.slice(raw, tk_eac_n - 1, 1) is "}" then
+                    give back tk_eac_c + text.slice(raw, 3, tk_eac_n - 4)
+                end
+                give back tk_eac_c
+            end
+            if tk_eac_n >= 3 then
+                give back tk_eac_c + text.slice(raw, 2, 1)
+            end
+            give back tk_eac_c
+        end
+        give back tk_eac_c
+    end
+
+    to _tk_escape_categories_disjoint(a, b)
+        if a is "" or b is "" or a is b then
+            give back no
+        end
+        if a is "s" and b is in ["d", "pL", "pN", "pM"] then
+            give back yes
+        end
+        if b is "s" and a is in ["d", "pL", "pN", "pM"] then
+            give back yes
+        end
+        if a is "d" and b is in ["pL", "pM"] then
+            give back yes
+        end
+        if b is "d" and a is in ["pL", "pM"] then
+            give back yes
+        end
+        if a is "pL" and b is in ["pN", "pM"] then
+            give back yes
+        end
+        if b is "pL" and a is in ["pN", "pM"] then
+            give back yes
+        end
+        if a is "pN" and b is "pM" then
+            give back yes
+        end
+        if b is "pN" and a is "pM" then
+            give back yes
+        end
+        give back no
+    end
+
+    // Build a membership mask for simple ASCII-only classes. Unsupported or
+    // non-ASCII classes fail closed so callers treat them as opaque overlap.
+    to _tk_simple_ascii_class_mask(raw)
+        set tk_sacm_n to length(raw)
+        if tk_sacm_n < 2 then
+            give back {ok: no, mask: []}
+        end
+        if text.slice(raw, 0, 1) is not "[" or text.slice(raw, tk_sacm_n - 1, 1) is not "]" then
+            give back {ok: no, mask: []}
+        end
+        if text.slice(raw, 1, 1) is "^" then
+            give back {ok: no, mask: []}
+        end
+        set tk_sacm_data to bytes.from_text(raw)
+        for each tk_sacm_b in tk_sacm_data
+            if tk_sacm_b >= 128 then
+                give back {ok: no, mask: []}
+            end
+        end
+        set tk_sacm_i to 1
+        while tk_sacm_i < tk_sacm_n - 1
+            set tk_sacm_ch to text.slice(raw, tk_sacm_i, 1)
+            if tk_sacm_ch is "\\" then
+                if tk_sacm_i + 1 >= tk_sacm_n - 1 then
+                    give back {ok: no, mask: []}
+                end
+                set tk_sacm_esc to text.slice(raw, tk_sacm_i + 1, 1)
+                if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", tk_sacm_esc) is not nothing then
+                    give back {ok: no, mask: []}
+                end
+                set tk_sacm_i to tk_sacm_i + 2
+            else if tk_sacm_ch is "[" then
+                give back {ok: no, mask: []}
+            else
+                set tk_sacm_i to tk_sacm_i + 1
+            end
+        end
+        set tk_sacm_mask to []
+        set tk_sacm_code to 0
+        while tk_sacm_code < 128
+            set tk_sacm_probe to _tk_utf8_from_codepoint(tk_sacm_code)
+            set tk_sacm_hit to no
+            try
+                if regex.is_match(tk_sacm_probe, raw) is yes then
+                    set tk_sacm_hit to yes
+                end
+            catch problem
+                give back {ok: no, mask: []}
+            end
+            append("tk_sacm_mask", tk_sacm_hit)
+            set tk_sacm_code to tk_sacm_code + 1
+        end
+        give back {ok: yes, mask: tk_sacm_mask}
+    end
+
+    to _tk_opaque_matches_literal(raw, ch)
+        if raw is "." then
+            give back yes
+        end
+        if text.starts_with(raw, "[") then
+            give back _tk_class_matches_char(raw, ch)
+        end
+        if text.starts_with(raw, "\\") then
+            set tk_oml_hit to yes
+            try
+                if regex.is_match(ch, raw) is no then
+                    set tk_oml_hit to no
+                end
+            catch problem
+                set tk_oml_hit to yes
+            end
+            give back tk_oml_hit
+        end
+        // Unknown/group opaque branch heads fail closed as overlapping.
+        give back yes
+    end
+
+    to _tk_opaque_atoms_overlap(raw_a, raw_b)
+        if raw_a is "." or raw_b is "." then
+            give back yes
+        end
+        set tk_oao_a_class to text.starts_with(raw_a, "[")
+        set tk_oao_b_class to text.starts_with(raw_b, "[")
+        if tk_oao_a_class is yes and tk_oao_b_class is yes then
+            set tk_oao_ma to _tk_simple_ascii_class_mask(raw_a)
+            set tk_oao_mb to _tk_simple_ascii_class_mask(raw_b)
+            if tk_oao_ma.ok is yes and tk_oao_mb.ok is yes then
+                set tk_oao_i to 0
+                while tk_oao_i < 128
+                    if tk_oao_ma.mask[tk_oao_i] is yes and tk_oao_mb.mask[tk_oao_i] is yes then
+                        give back yes
+                    end
+                    set tk_oao_i to tk_oao_i + 1
+                end
+                give back no
+            end
+            give back yes
+        end
+        if tk_oao_a_class is yes or tk_oao_b_class is yes then
+            // Class vs escape-class cannot be decided cheaply in general.
+            give back yes
+        end
+        if text.starts_with(raw_a, "\\") and text.starts_with(raw_b, "\\") then
+            set tk_oao_ca to _tk_escape_atom_code(raw_a)
+            set tk_oao_cb to _tk_escape_atom_code(raw_b)
+            if _tk_escape_categories_disjoint(tk_oao_ca, tk_oao_cb) is yes then
+                give back no
+            end
+            give back yes
+        end
+        give back yes
+    end
+
+    to _tk_alt_branch_ambiguous(branches, head, unknown, opaque)
         if unknown is yes then
+            for each tk_aba_item in branches
+                if tk_aba_item.unknown is yes then
+                    if _tk_opaque_atoms_overlap(tk_aba_item.opaque, opaque) is yes then
+                        give back yes
+                    end
+                else
+                    if length(tk_aba_item.head) is 0 then
+                        give back yes
+                    end
+                    if _tk_opaque_matches_literal(opaque, text.slice(tk_aba_item.head, 0, 1)) is yes then
+                        give back yes
+                    end
+                end
+            end
             give back no
         end
         for each tk_aba_item in branches
-            if tk_aba_item.unknown is no then
+            if tk_aba_item.unknown is yes then
+                if length(head) is 0 then
+                    give back yes
+                end
+                if _tk_opaque_matches_literal(tk_aba_item.opaque, text.slice(head, 0, 1)) is yes then
+                    give back yes
+                end
+            else
                 if text.starts_with(tk_aba_item.head, head) or text.starts_with(head, tk_aba_item.head) then
                     give back yes
                 end
@@ -3713,16 +4200,16 @@ module ai_tiktoken
         give back no
     end
 
-    to _tk_alt_frame_add(frame, kind, text_value)
+    to _tk_alt_frame_add(frame, kind, text_value, raw_value)
         if kind is "opaque" then
             if frame.started is no then
-                give back {branches: frame.branches, head: "", unknown: yes, started: yes, next: frame.next}
+                give back {branches: frame.branches, head: "", unknown: yes, opaque: raw_value, started: yes, next: frame.next}
             end
             give back frame
         end
         if kind is "literal" then
             if frame.unknown is no then
-                give back {branches: frame.branches, head: frame.head + text_value, unknown: no, started: yes, next: frame.next}
+                give back {branches: frame.branches, head: frame.head + text_value, unknown: no, opaque: "", started: yes, next: frame.next}
             end
             give back frame
         end
@@ -3730,12 +4217,22 @@ module ai_tiktoken
     end
 
     to _tk_pattern_alternation_risk(pattern)
-        set tk_pa_stack to {branches: [], head: "", unknown: no, started: no, next: nothing}
+        // Whitespace-only alternations are proven delimiter shapes and stay
+        // accepted (e.g. \s+|\t+). Only consult the whitespace scanner when an
+        // alternation is actually present; malformed patterns fall through to
+        // the normal fail-closed checks.
+        if text.index_of(pattern, "|") is not nothing then
+            if _tk_is_whitespace_pattern(pattern) is yes then
+                give back no
+            end
+        end
+        set tk_pa_stack to {branches: [], head: "", unknown: no, opaque: "", started: no, next: nothing}
         set tk_pa_i to 0
         set tk_pa_n to length(pattern)
         while tk_pa_i < tk_pa_n
             set tk_pa_ch to text.slice(pattern, tk_pa_i, 1)
             if tk_pa_ch is "\\" then
+                set tk_pa_esc_start to tk_pa_i
                 set tk_pa_i to tk_pa_i + 1
                 if tk_pa_i < tk_pa_n then
                     set tk_pa_code to text.slice(pattern, tk_pa_i, 1)
@@ -3743,7 +4240,8 @@ module ai_tiktoken
                     set tk_pa_esc to _tk_pattern_literal_escape(pattern, tk_pa_code, tk_pa_i)
                     set tk_pa_i to tk_pa_esc.next
                     if tk_pa_esc.kind is not "anchor" then
-                        set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, tk_pa_esc.kind, tk_pa_esc.text)
+                        set tk_pa_raw to text.slice(pattern, tk_pa_esc_start, tk_pa_i - tk_pa_esc_start)
+                        set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, tk_pa_esc.kind, tk_pa_esc.text, tk_pa_raw)
                         set tk_pa_q to _tk_quantifier_after(pattern, tk_pa_i)
                         if tk_pa_q.found is yes then
                             set tk_pa_i to tk_pa_q.stop
@@ -3751,6 +4249,7 @@ module ai_tiktoken
                     end
                 end
             else if tk_pa_ch is "[" then
+                set tk_pa_class_start to tk_pa_i
                 set tk_pa_j to tk_pa_i + 1
                 if tk_pa_j < tk_pa_n then
                     if text.slice(pattern, tk_pa_j, 1) is "^" then
@@ -3773,8 +4272,12 @@ module ai_tiktoken
                         set tk_pa_j to tk_pa_j + 1
                     end
                 end
+                if tk_pa_j > tk_pa_n then
+                    set tk_pa_j to tk_pa_n
+                end
+                set tk_pa_class_raw to text.slice(pattern, tk_pa_class_start, tk_pa_j - tk_pa_class_start)
                 set tk_pa_i to tk_pa_j
-                set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "opaque", "")
+                set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "opaque", "", tk_pa_class_raw)
                 set tk_pa_q to _tk_quantifier_after(pattern, tk_pa_i)
                 if tk_pa_q.found is yes then
                     set tk_pa_i to tk_pa_q.stop
@@ -3786,28 +4289,23 @@ module ai_tiktoken
                         set tk_pa_nexti to tk_pa_i + 3
                     end
                 end
-                set tk_pa_stack to {branches: [], head: "", unknown: no, started: no, next: tk_pa_stack}
+                set tk_pa_stack to {branches: [], head: "", unknown: no, opaque: "", started: no, next: tk_pa_stack}
                 set tk_pa_i to tk_pa_nexti
             else if tk_pa_ch is ")" then
                 set tk_pa_closed to tk_pa_stack
                 if tk_pa_closed.next is not nothing then
-                    if _tk_alt_branch_ambiguous(tk_pa_closed.branches, tk_pa_closed.head, tk_pa_closed.unknown) is yes then
+                    if _tk_alt_branch_ambiguous(tk_pa_closed.branches, tk_pa_closed.head, tk_pa_closed.unknown, tk_pa_closed.opaque) is yes then
                         give back yes
                     end
                     set tk_pa_stack to tk_pa_closed.next
-                    set tk_pa_rep_unknown to no
-                    set tk_pa_rep_head to tk_pa_closed.head
                     if length(tk_pa_closed.branches) > 0 then
-                        set tk_pa_rep_unknown to yes
-                        set tk_pa_rep_head to ""
+                        // A multi-branch group is opaque to enclosing branch
+                        // analysis; fail closed if ambiguity depends on it.
+                        set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "opaque", "", "(?:group)")
                     else if tk_pa_closed.unknown is yes then
-                        set tk_pa_rep_unknown to yes
-                        set tk_pa_rep_head to ""
-                    end
-                    if tk_pa_rep_unknown is yes then
-                        set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "opaque", "")
+                        set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "opaque", "", tk_pa_closed.opaque)
                     else
-                        set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "literal", tk_pa_rep_head)
+                        set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "literal", tk_pa_closed.head, "")
                     end
                     set tk_pa_i to tk_pa_i + 1
                     set tk_pa_q to _tk_quantifier_after(pattern, tk_pa_i)
@@ -3819,15 +4317,15 @@ module ai_tiktoken
                 end
             else if tk_pa_ch is "|" then
                 set tk_pa_top to tk_pa_stack
-                if _tk_alt_branch_ambiguous(tk_pa_top.branches, tk_pa_top.head, tk_pa_top.unknown) is yes then
+                if _tk_alt_branch_ambiguous(tk_pa_top.branches, tk_pa_top.head, tk_pa_top.unknown, tk_pa_top.opaque) is yes then
                     give back yes
                 end
                 set tk_pa_newbranches to tk_pa_top.branches
-                append("tk_pa_newbranches", {head: tk_pa_top.head, unknown: tk_pa_top.unknown})
-                set tk_pa_stack to {branches: tk_pa_newbranches, head: "", unknown: no, started: no, next: tk_pa_top.next}
+                append("tk_pa_newbranches", {head: tk_pa_top.head, unknown: tk_pa_top.unknown, opaque: tk_pa_top.opaque})
+                set tk_pa_stack to {branches: tk_pa_newbranches, head: "", unknown: no, opaque: "", started: no, next: tk_pa_top.next}
                 set tk_pa_i to tk_pa_i + 1
             else if tk_pa_ch is "." then
-                set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "opaque", "")
+                set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "opaque", "", ".")
                 set tk_pa_i to tk_pa_i + 1
                 set tk_pa_q to _tk_quantifier_after(pattern, tk_pa_i)
                 if tk_pa_q.found is yes then
@@ -3836,7 +4334,7 @@ module ai_tiktoken
             else if tk_pa_ch is "^" or tk_pa_ch is "$" then
                 set tk_pa_i to tk_pa_i + 1
             else
-                set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "literal", tk_pa_ch)
+                set tk_pa_stack to _tk_alt_frame_add(tk_pa_stack, "literal", tk_pa_ch, "")
                 set tk_pa_i to tk_pa_i + 1
                 set tk_pa_q to _tk_quantifier_after(pattern, tk_pa_i)
                 if tk_pa_q.found is yes then
@@ -3845,7 +4343,7 @@ module ai_tiktoken
             end
         end
         while tk_pa_stack is not nothing
-            if _tk_alt_branch_ambiguous(tk_pa_stack.branches, tk_pa_stack.head, tk_pa_stack.unknown) is yes then
+            if _tk_alt_branch_ambiguous(tk_pa_stack.branches, tk_pa_stack.head, tk_pa_stack.unknown, tk_pa_stack.opaque) is yes then
                 give back yes
             end
             set tk_pa_stack to tk_pa_stack.next
@@ -3853,16 +4351,84 @@ module ai_tiktoken
         give back no
     end
 
+    // Strict, fail-closed grammar checks for custom patterns. Rejects regex
+    // engine extensions that are not part of the accepted subset: callout
+    // verbs such as `(*FAIL)` and fuzzy/brace constructs whose braces do not
+    // form a valid bounded quantifier (for example `a{e<=2}` or `a{foo}`).
+    // Escaped braces (`\{`) and escaped parentheses remain literals.
+    to _tk_pattern_strict_grammar(pattern)
+        set tk_psg_in_class to no
+        set tk_psg_escaped to no
+        set tk_psg_i to 0
+        set tk_psg_n to length(pattern)
+        while tk_psg_i < tk_psg_n
+            set tk_psg_ch to text.slice(pattern, tk_psg_i, 1)
+            if tk_psg_escaped is yes then
+                set tk_psg_escaped to no
+            else if tk_psg_in_class is yes then
+                if tk_psg_ch is "\\" then
+                    set tk_psg_escaped to yes
+                else if tk_psg_ch is "]" then
+                    set tk_psg_in_class to no
+                end
+            else if tk_psg_ch is "\\" then
+                if tk_psg_i + 1 < tk_psg_n then
+                    set tk_psg_code to text.slice(pattern, tk_psg_i + 1, 1)
+                    if (tk_psg_code is "p" or tk_psg_code is "P") and tk_psg_i + 2 < tk_psg_n then
+                        if text.slice(pattern, tk_psg_i + 2, 1) is "{" then
+                            set tk_psg_close to tk_psg_i + 3
+                            while tk_psg_close < tk_psg_n
+                                if text.slice(pattern, tk_psg_close, 1) is "}" then
+                                    break
+                                end
+                                set tk_psg_close to tk_psg_close + 1
+                            end
+                            set tk_psg_i to tk_psg_close
+                        else
+                            set tk_psg_escaped to yes
+                        end
+                    else
+                        set tk_psg_escaped to yes
+                    end
+                else
+                    set tk_psg_escaped to yes
+                end
+            else if tk_psg_ch is "[" then
+                set tk_psg_in_class to yes
+            else if tk_psg_ch is "(" then
+                if tk_psg_i + 1 < tk_psg_n then
+                    if text.slice(pattern, tk_psg_i + 1, 1) is "*" then
+                        give back "regex callout verbs are not supported"
+                    end
+                end
+            else if tk_psg_ch is "{" then
+                set tk_psg_q to _tk_brace_quantifier(pattern, tk_psg_i)
+                if tk_psg_q.valid is no then
+                    give back "unsupported brace construct"
+                end
+                set tk_psg_i to tk_psg_q.stop - 1
+            else if tk_psg_ch is "}" then
+                give back "unsupported brace construct"
+            end
+            set tk_psg_i to tk_psg_i + 1
+        end
+        give back ""
+    end
+
     to _tk_validate_pattern(pattern)
+        if length(pattern) > MAX_PATTERN_LENGTH then
+            _tk_fail("split pattern exceeds the maximum length of " + to_text(MAX_PATTERN_LENGTH))
+        end
         _tk_check_text_utf8(pattern, "split pattern")
         if pattern is "" then
             give back nothing
         end
-        if length(pattern) > MAX_PATTERN_LENGTH then
-            _tk_fail("split pattern exceeds the maximum length of " + to_text(MAX_PATTERN_LENGTH))
-        end
         if pattern is DEFAULT_PATTERN or pattern is BASE_PATTERN then
             give back nothing
+        end
+        set tk_vp_grammar to _tk_pattern_strict_grammar(pattern)
+        if tk_vp_grammar is not "" then
+            _tk_fail("split pattern: " + tk_vp_grammar)
         end
         set tk_vp_risk to _tk_pattern_risk(pattern)
         if tk_vp_risk is "anchor" then
@@ -4344,6 +4910,7 @@ module ai_tiktoken
         end
         set tk_prs_in_class to no
         set tk_prs_escaped to no
+        set tk_prs_product to 1
         set tk_prs_i to 0
         set tk_prs_n to length(pattern)
         while tk_prs_i < tk_prs_n
@@ -4351,7 +4918,9 @@ module ai_tiktoken
             if tk_prs_escaped then
                 set tk_prs_escaped to no
             else if tk_prs_in_class then
-                if tk_prs_ch is "]" then
+                if tk_prs_ch is "\\" then
+                    set tk_prs_escaped to yes
+                else if tk_prs_ch is "]" then
                     set tk_prs_in_class to no
                 end
             else if tk_prs_ch is "\\" then
@@ -4385,6 +4954,15 @@ module ai_tiktoken
                         if tk_prs_bound > MAX_RISKY_PATTERN_INPUT then
                             give back yes
                         end
+                        if tk_prs_bound > 1 then
+                            if tk_prs_product > MAX_SAFE_BOUNDED_REPEAT_PRODUCT then
+                                give back yes
+                            end
+                            set tk_prs_product to tk_prs_product * tk_prs_bound
+                            if tk_prs_product > MAX_SAFE_BOUNDED_REPEAT_PRODUCT then
+                                give back yes
+                            end
+                        end
                     end
                     if _tk_quantifier_followed_by_atom(pattern, tk_prs_i, tk_prs_q.stop, tk_prs_bounded) then
                         give back yes
@@ -4397,8 +4975,78 @@ module ai_tiktoken
         give back no
     end
 
+    to _tk_pattern_bounded_work_product(pattern)
+        set tk_bwp_product to 1
+        set tk_bwp_found to no
+        set tk_bwp_in_class to no
+        set tk_bwp_escaped to no
+        set tk_bwp_i to 0
+        set tk_bwp_n to length(pattern)
+        while tk_bwp_i < tk_bwp_n
+            set tk_bwp_ch to text.slice(pattern, tk_bwp_i, 1)
+            if tk_bwp_escaped is yes then
+                set tk_bwp_escaped to no
+                set tk_bwp_i to tk_bwp_i + 1
+            else if tk_bwp_in_class is yes then
+                if tk_bwp_ch is "\\" then
+                    set tk_bwp_escaped to yes
+                else if tk_bwp_ch is "]" then
+                    set tk_bwp_in_class to no
+                end
+                set tk_bwp_i to tk_bwp_i + 1
+            else if tk_bwp_ch is "\\" then
+                set tk_bwp_escaped to yes
+                set tk_bwp_i to tk_bwp_i + 1
+            else if tk_bwp_ch is "[" then
+                set tk_bwp_in_class to yes
+                set tk_bwp_i to tk_bwp_i + 1
+            else if tk_bwp_ch is "{" then
+                set tk_bwp_q to _tk_brace_quantifier(pattern, tk_bwp_i)
+                if tk_bwp_q.valid is yes then
+                    if tk_bwp_q.comma is no or length(tk_bwp_q.max) > 0 then
+                        set tk_bwp_upper to 0
+                        if length(tk_bwp_q.max) > 0 then
+                            set tk_bwp_upper to _tk_parse_bounded_digits(tk_bwp_q.max, MAX_QUANTIFIER)
+                        else if length(tk_bwp_q.min) > 0 then
+                            set tk_bwp_upper to _tk_parse_bounded_digits(tk_bwp_q.min, MAX_QUANTIFIER)
+                        end
+                        if tk_bwp_upper > 1 then
+                            set tk_bwp_found to yes
+                            if tk_bwp_product > MAX_BOUNDED_PATTERN_WORK then
+                                set tk_bwp_product to MAX_BOUNDED_PATTERN_WORK + 1
+                            else
+                                set tk_bwp_product to tk_bwp_product * tk_bwp_upper
+                                if tk_bwp_product > MAX_BOUNDED_PATTERN_WORK then
+                                    set tk_bwp_product to MAX_BOUNDED_PATTERN_WORK + 1
+                                end
+                            end
+                        end
+                    end
+                    set tk_bwp_i to tk_bwp_q.stop
+                else
+                    set tk_bwp_i to tk_bwp_i + 1
+                end
+            else
+                set tk_bwp_i to tk_bwp_i + 1
+            end
+        end
+        give back {found: tk_bwp_found, product: tk_bwp_product}
+    end
+
     to _tk_guard_pattern_input(value, pattern)
-        if length(value) > MAX_RISKY_PATTERN_INPUT and _tk_pattern_risky(pattern) then
+        set tk_gp_len to _tk_codepoint_length(value)
+        if tk_gp_len > 0 then
+            set tk_gp_bounded to _tk_pattern_bounded_work_product(pattern)
+            if tk_gp_bounded.found is yes then
+                set tk_gp_work to tk_gp_bounded.product * tk_gp_len
+                if tk_gp_work > MAX_BOUNDED_PATTERN_WORK then
+                    if _tk_pattern_proven_linear(pattern) is no then
+                        _tk_fail("split pattern with unbounded quantifiers exceeds the safe input length of " + to_text(MAX_RISKY_PATTERN_INPUT))
+                    end
+                end
+            end
+        end
+        if tk_gp_len > MAX_RISKY_PATTERN_INPUT and _tk_pattern_risky(pattern) then
             if _tk_pattern_proven_linear(pattern) is no then
                 _tk_fail("split pattern with unbounded quantifiers exceeds the safe input length of " + to_text(MAX_RISKY_PATTERN_INPUT))
             end
@@ -4415,10 +5063,10 @@ module ai_tiktoken
         set tk_jp_total to 0
         for each tk_jp_item in patterns
             set tk_jp_text to _tk_text(tk_jp_item, label)
-            _tk_check_text_utf8(tk_jp_text, label)
             if length(tk_jp_text) > MAX_PATTERN_LENGTH then
                 _tk_fail(label + " exceeds the maximum length of " + to_text(MAX_PATTERN_LENGTH))
             end
+            _tk_check_text_utf8(tk_jp_text, label)
             if length(tk_jp_text) is 0 then
                 set tk_jp_empty to tk_jp_empty + 1
             else
@@ -4490,8 +5138,8 @@ module ai_tiktoken
                 set tk_sp_split_cap_message to "split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS)
                 _tk_count_pattern_matches_capped(tk_sp_text, BASE_PATTERN, MAX_TOKENS, tk_sp_split_cap_message)
                 set tk_sp_split_result to regex.split(tk_sp_text, BASE_PATTERN)
-                _tk_limit_tokens(tk_sp_split_result, "split_pattern result")
-                give back _tk_trim_edges(tk_sp_split_result)
+                set tk_sp_split_result to _tk_trim_edges(tk_sp_split_result)
+                give back _tk_limit_tokens(tk_sp_split_result, "split_pattern result")
             end
             give back _tk_limit_tokens(_tk_gpt2_matches(tk_sp_text, "split_pattern result"), "split_pattern result")
         end
@@ -4503,8 +5151,8 @@ module ai_tiktoken
             else
                 set tk_sp_split_result to regex.split(tk_sp_text, tk_sp_pattern)
             end
-            _tk_limit_tokens(tk_sp_split_result, "split_pattern result")
-            give back _tk_trim_edges(tk_sp_split_result)
+            set tk_sp_split_result to _tk_trim_edges(tk_sp_split_result)
+            give back _tk_limit_tokens(tk_sp_split_result, "split_pattern result")
         end
         give back _tk_limit_tokens(_tk_find_matches(tk_sp_text, tk_sp_pattern), "split_pattern result")
     end
@@ -4626,10 +5274,8 @@ module ai_tiktoken
                     append("tk_ps_out", bytes.text([tk_ps_ascii]))
                 end
             else
-                set tk_ps_i to 0
-                while tk_ps_i < length(piece)
-                    append("tk_ps_out", text.slice(piece, tk_ps_i, 1))
-                    set tk_ps_i to tk_ps_i + 1
+                for each tk_ps_char in _tk_decode_chars(tk_ps_data)
+                    append("tk_ps_out", tk_ps_char)
                 end
             end
         end
@@ -4982,9 +5628,13 @@ module ai_tiktoken
         end
         set tk_ul_fast to might fail bytes.text(data)
         if tk_ul_fast is not nothing then
+            if length(tk_ul_fast) > MAX_DECODE_OUTPUT_CHARS then
+                _tk_fail("decoded text exceeds the maximum output budget of " + to_text(MAX_DECODE_OUTPUT_CHARS) + " characters")
+            end
             give back tk_ul_fast
         end
         set tk_ul_out to []
+        set tk_ul_buf to ""
         set tk_ul_chars to 0
         set tk_ul_i to 0
         while tk_ul_i < tk_ul_len
@@ -4997,8 +5647,16 @@ module ai_tiktoken
                     end
                     set tk_ul_run to tk_ul_run + 1
                 end
-                append("tk_ul_out", _tk_utf8_bytes_text(data, tk_ul_i, tk_ul_run - tk_ul_i))
-                set tk_ul_chars to tk_ul_chars + tk_ul_run - tk_ul_i
+                set tk_ul_add to tk_ul_run - tk_ul_i
+                if tk_ul_chars + tk_ul_add > MAX_DECODE_OUTPUT_CHARS then
+                    _tk_fail("decoded text exceeds the maximum output budget of " + to_text(MAX_DECODE_OUTPUT_CHARS) + " characters")
+                end
+                set tk_ul_chars to tk_ul_chars + tk_ul_add
+                set tk_ul_buf to tk_ul_buf + _tk_utf8_bytes_text(data, tk_ul_i, tk_ul_add)
+                if length(tk_ul_buf) >= MAX_DECODE_BUFFER_CHARS then
+                    append("tk_ul_out", tk_ul_buf)
+                    set tk_ul_buf to ""
+                end
                 set tk_ul_i to tk_ul_run
             else
                 set tk_ul_n to 0
@@ -5018,8 +5676,24 @@ module ai_tiktoken
                         end
                         set tk_ul_run to tk_ul_run + 1
                     end
-                    append("tk_ul_out", _tk_repeat_string("\uFFFD", tk_ul_run - tk_ul_i))
-                    set tk_ul_chars to tk_ul_chars + tk_ul_run - tk_ul_i
+                    set tk_ul_add to tk_ul_run - tk_ul_i
+                    if tk_ul_chars + tk_ul_add > MAX_DECODE_OUTPUT_CHARS then
+                        _tk_fail("decoded text exceeds the maximum output budget of " + to_text(MAX_DECODE_OUTPUT_CHARS) + " characters")
+                    end
+                    set tk_ul_chars to tk_ul_chars + tk_ul_add
+                    set tk_ul_left to tk_ul_add
+                    while tk_ul_left > 0
+                        set tk_ul_take to tk_ul_left
+                        if tk_ul_take > 1024 then
+                            set tk_ul_take to 1024
+                        end
+                        set tk_ul_buf to tk_ul_buf + _tk_repeat_string("\uFFFD", tk_ul_take)
+                        if length(tk_ul_buf) >= MAX_DECODE_BUFFER_CHARS then
+                            append("tk_ul_out", tk_ul_buf)
+                            set tk_ul_buf to ""
+                        end
+                        set tk_ul_left to tk_ul_left - tk_ul_take
+                    end
                     set tk_ul_i to tk_ul_run
                 else
                     set tk_ul_j to tk_ul_i + 1
@@ -5065,23 +5739,44 @@ module ai_tiktoken
                         set tk_ul_j to tk_ul_j + 1
                     end
                     if tk_ul_ok is yes then
-                        append("tk_ul_out", _tk_utf8_bytes_text(data, tk_ul_i, tk_ul_n))
+                        if tk_ul_chars + 1 > MAX_DECODE_OUTPUT_CHARS then
+                            _tk_fail("decoded text exceeds the maximum output budget of " + to_text(MAX_DECODE_OUTPUT_CHARS) + " characters")
+                        end
                         set tk_ul_chars to tk_ul_chars + 1
+                        set tk_ul_buf to tk_ul_buf + _tk_utf8_bytes_text(data, tk_ul_i, tk_ul_n)
+                        if length(tk_ul_buf) >= MAX_DECODE_BUFFER_CHARS then
+                            append("tk_ul_out", tk_ul_buf)
+                            set tk_ul_buf to ""
+                        end
                         set tk_ul_i to tk_ul_i + tk_ul_n
                     else if tk_ul_j >= tk_ul_len then
-                        append("tk_ul_out", "\uFFFD")
+                        if tk_ul_chars + 1 > MAX_DECODE_OUTPUT_CHARS then
+                            _tk_fail("decoded text exceeds the maximum output budget of " + to_text(MAX_DECODE_OUTPUT_CHARS) + " characters")
+                        end
                         set tk_ul_chars to tk_ul_chars + 1
+                        set tk_ul_buf to tk_ul_buf + "\uFFFD"
+                        if length(tk_ul_buf) >= MAX_DECODE_BUFFER_CHARS then
+                            append("tk_ul_out", tk_ul_buf)
+                            set tk_ul_buf to ""
+                        end
                         set tk_ul_i to tk_ul_len
                     else
-                        append("tk_ul_out", "\uFFFD")
+                        if tk_ul_chars + 1 > MAX_DECODE_OUTPUT_CHARS then
+                            _tk_fail("decoded text exceeds the maximum output budget of " + to_text(MAX_DECODE_OUTPUT_CHARS) + " characters")
+                        end
                         set tk_ul_chars to tk_ul_chars + 1
+                        set tk_ul_buf to tk_ul_buf + "\uFFFD"
+                        if length(tk_ul_buf) >= MAX_DECODE_BUFFER_CHARS then
+                            append("tk_ul_out", tk_ul_buf)
+                            set tk_ul_buf to ""
+                        end
                         set tk_ul_i to tk_ul_j
                     end
                 end
             end
-            if tk_ul_chars > MAX_DECODE_OUTPUT_CHARS then
-                _tk_fail("decoded text exceeds the maximum output budget of " + to_text(MAX_DECODE_OUTPUT_CHARS) + " characters")
-            end
+        end
+        if length(tk_ul_buf) > 0 then
+            append("tk_ul_out", tk_ul_buf)
         end
         give back join(tk_ul_out, "")
     end
@@ -5128,15 +5823,13 @@ module ai_tiktoken
                             _tk_fail("decoded byte stream exceeds the maximum decoded size of " + to_text(MAX_DECODE_BYTES) + " bytes")
                         end
                     else
-                        set tk_de_i to 0
-                        while tk_de_i < tk_de_plen
-                            set tk_de_char to text.slice(tk_de_piece, tk_de_i, 1)
+                        set tk_de_piece_chars to _tk_decode_chars(bytes.from_text(tk_de_piece))
+                        for each tk_de_char in tk_de_piece_chars
                             set tk_de_byte to collections.get(tk_de_map, tk_de_char).value
                             if tk_de_byte is nothing then
                                 _tk_fail("token text is not byte-level encoded")
                             end
                             append("tk_de_bytes", tk_de_byte)
-                            set tk_de_i to tk_de_i + 1
                         end
                         if length(tk_de_bytes) > MAX_DECODE_BYTES then
                             _tk_fail("decoded byte stream exceeds the maximum decoded size of " + to_text(MAX_DECODE_BYTES) + " bytes")
@@ -5190,12 +5883,10 @@ module ai_tiktoken
         if byte_level then
             set tk_cc_map to _tk_sentinel_map()
             for each tk_cc_text in tk_cc_texts
-                set tk_cc_i to 0
-                while tk_cc_i < length(tk_cc_text)
-                    if collections.get(tk_cc_map, text.slice(tk_cc_text, tk_cc_i, 1)).value is nothing then
+                for each tk_cc_char in _tk_decode_chars(bytes.from_text(tk_cc_text))
+                    if collections.get(tk_cc_map, tk_cc_char).value is nothing then
                         _tk_fail("token text is not byte-level encoded")
                     end
-                    set tk_cc_i to tk_cc_i + 1
                 end
             end
         end
