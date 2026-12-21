@@ -111,8 +111,7 @@ test "forged mutated and evicted prepared capabilities fail closed"
     catch error of Runtime failure
         set reserved_message to failure.message
     end
-    expect contains(reserved_message, "__sse_prepared") to be yes
-    expect contains(reserved_message, "reserved") to be yes
+    expect contains(reserved_message, "prepared environment capability is invalid") to be yes
 end
 test "unknown option names with control or astral characters are sanitized"
     import sys_shellexpand to S

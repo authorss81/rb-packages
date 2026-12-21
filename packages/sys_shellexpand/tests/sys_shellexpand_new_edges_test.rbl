@@ -42,7 +42,7 @@ test "expand_full keeps escaped backticks literal instead of rejecting them"
     expect S.expand_full("\\`cmd\\`", {}) to be "`cmd`"
     expect S.expand_full("\\`" + d + "A\\`", {A: d + "B", B: "bee"}) to be "`bee`"
     expect S.expand_full("\\`" + d + "A\\`", {A: "x"}, "strict") to be "`x`"
-    expect S.expand_full(d + "A", {A: "\\`cmd\\`"}) to be "`cmd`"
+    expect S.expand_full(d + "A", {A: "\\`cmd\\`"}) to be "\\`cmd\\`"
     expect S.expand_full("\"\\`cmd\\`\"", {}, "strict") to be "\"`cmd`\""
     expect S.expand_full("`cmd`", {}).error_code to be "command_substitution"
 end

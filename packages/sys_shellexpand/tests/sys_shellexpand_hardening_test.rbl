@@ -100,7 +100,7 @@ test "full expansion resolves nested values and protects introduced escapes"
     set environment to {HOME: "/home/a", A: d + "B", B: d + "C", C: "deep", ESC: "\\" + d + "A", Q: "'" + d + "B'", DQ: "\"" + d + "B\""}
     expect S.expand_full(d + "A", environment) to be "deep"
     expect S.expand_full(d + o + "A" + c, environment) to be "deep"
-    expect S.expand_full(d + "ESC", environment) to be d + "A"
+    expect S.expand_full(d + "ESC", environment) to be "\\" + d + "A"
     expect S.expand_full(d + "Q", environment) to be "'" + d + "B'"
     expect S.expand_full(d + "DQ", environment) to be "\"" + d + "B\""
     expect S.expand_full("~/" + d + "A", {HOME: "/home/a", A: d + "B", B: "bee"}) to be "/home/a/bee"

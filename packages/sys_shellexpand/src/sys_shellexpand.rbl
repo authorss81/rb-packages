@@ -25,6 +25,7 @@ module sys_shellexpand
     constant SSE_MAX_ENV_TOTAL_CHARS to 8388608
     constant SSE_MAX_PROVENANCE_CHARS to 8388608
     constant SSE_MAX_PROVENANCE_NODES to 1024
+    constant SSE_MAX_PROVENANCE_REFS to 4096
     constant SSE_MAX_KEY_CHARS to 1024
     constant SSE_TRIM_CHUNK_CHARS to 4096
     constant SSE_MAX_KEY_TOTAL_CHARS to 8388608
@@ -34,6 +35,7 @@ module sys_shellexpand
     constant SSE_MAX_ERROR_DETAIL_CHARS to 4096
     constant SSE_MAX_OPTION_CHARS to 64
     constant SSE_MAX_PREPARED_TOKENS to 128
+    constant SSE_BUILDER_FLUSH to 4096
     constant SSE_NAME_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
     constant SSE_NAME_CONTINUE to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
     constant SSE_USER_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
@@ -45,10 +47,12 @@ module sys_shellexpand
     constant SSE_SENT_DOUBLE to "\uE003"
     constant SSE_SENT_BACKTICK to "\uE004"
     constant SSE_SENT_TILDE to "\uE005"
+    constant SSE_SENT_LITERAL_BACKSLASH to "\uE006"
     constant SSE_WHITESPACE_CHARS to " \t\n\r\u000B\u000C\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
     constant SSE_ASCII_LETTERS to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
     constant SSE_SANITIZE_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F\u007F\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008A\u008B\u008C\u008D\u008E\u008F\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009A\u009B\u009C\u009D\u009E\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B\u200C\u200D\u200E\u200F\u2028\u2029\u202A\u202B\u202C\u202D\u202E\u2060\u2061\u2062\u2063\u2064\u2065\u2066\u2067\u2068\u2069\uFEFF\u180B\u180C\u180D\u180F\u206A\u206B\u206C\u206D\u206E\u206F\u3164\uFE00\uFE01\uFE02\uFE03\uFE04\uFE05\uFE06\uFE07\uFE08\uFE09\uFE0A\uFE0B\uFE0C\uFE0D\uFE0E\uFE0F\uFFA0\uFFF0\uFFF1\uFFF2\uFFF3\uFFF4\uFFF5\uFFF6\uFFF7\uFFF8\uFFF9\uFFFA\uFFFB"
     constant SSE_SANITIZE_ESCAPES to "\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\\u0006\\u0007\\u0008\\u0009\\u000A\\u000B\\u000C\\u000D\\u000E\\u000F\\u0010\\u0011\\u0012\\u0013\\u0014\\u0015\\u0016\\u0017\\u0018\\u0019\\u001A\\u001B\\u001C\\u001D\\u001E\\u001F\\u007F\\u0080\\u0081\\u0082\\u0083\\u0084\\u0085\\u0086\\u0087\\u0088\\u0089\\u008A\\u008B\\u008C\\u008D\\u008E\\u008F\\u0090\\u0091\\u0092\\u0093\\u0094\\u0095\\u0096\\u0097\\u0098\\u0099\\u009A\\u009B\\u009C\\u009D\\u009E\\u009F\\u00AD\\u034F\\u061C\\u115F\\u1160\\u17B4\\u17B5\\u180E\\u200B\\u200C\\u200D\\u200E\\u200F\\u2028\\u2029\\u202A\\u202B\\u202C\\u202D\\u202E\\u2060\\u2061\\u2062\\u2063\\u2064\\u2065\\u2066\\u2067\\u2068\\u2069\\uFEFF\\u180B\\u180C\\u180D\\u180F\\u206A\\u206B\\u206C\\u206D\\u206E\\u206F\\u3164\\uFE00\\uFE01\\uFE02\\uFE03\\uFE04\\uFE05\\uFE06\\uFE07\\uFE08\\uFE09\\uFE0A\\uFE0B\\uFE0C\\uFE0D\\uFE0E\\uFE0F\\uFFA0\\uFFF0\\uFFF1\\uFFF2\\uFFF3\\uFFF4\\uFFF5\\uFFF6\\uFFF7\\uFFF8\\uFFF9\\uFFFA\\uFFFB"
+    constant SSE_SANITIZE_PATTERN to "[\\x00-\\x1F\\x7F-\\x9F\\u00AD\\u034F\\u061C\\u115F-\\u1160\\u17B4-\\u17B5\\u180B-\\u180F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u206F\\u3164\\uFE00-\\uFE0F\\uFEFF\\uFFA0\\uFFF0-\\uFFF8\\uFFF9-\\uFFFB]"
     // Linear character class covering the same padding set as
     // _sse_is_guard_padding_char (SSE_WHITESPACE_CHARS union SSE_SANITIZE_CHARS).
     constant SSE_GUARD_PADDING_PATTERN to "[\\x00-\\x20\\x7F-\\xA0\\u00AD\\u034F\\u061C\\u115F-\\u1160\\u1680\\u17B4-\\u17B5\\u180E\\u2000-\\u200F\\u2028-\\u202E\\u202F\\u205F\\u2060-\\u2069\\u3000\\u3164\\uFEFF\\u180B-\\u180F\\u206A-\\u206F\\uFE00-\\uFE0F\\uFFA0\\uFFF0-\\uFFF8\\uFFF9-\\uFFFB]"
@@ -90,8 +94,8 @@ module sys_shellexpand
     set _sse_prepared_secret to hash_sha256("sys_shellexpand|prepared|" + _sse_prepared_seed)
     set _sse_prepared_ids to []
     set _sse_prepared_states to []
+    set _sse_prepared_index to collections.defaultdict(nothing)
     set _sse_prepared_counter to 0
-    set _sse_pending_failure to nothing
 
     to _sse_fail_record_for(reason)
         give back _sse_error("invalid_argument", reason, {})
@@ -99,7 +103,6 @@ module sys_shellexpand
 
     to _sse_fail_code(code, reason)
         set sse_fail_record to _sse_error(code, reason, {})
-        set _sse_pending_failure to sse_fail_record
         assert(no, "sys_shellexpand: " + sse_fail_record.message)
         // Defense in depth: assertions may be disabled or stripped by a host.
         // Two structurally non-returning runtime faults are executed in
@@ -114,8 +117,19 @@ module sys_shellexpand
     end
 
     to _sse_fail_reset()
-        set _sse_pending_failure to nothing
+        // Kept for backwards compatibility with callers that used to clear
+        // the module-level pending-failure slot. Failure state is no longer
+        // stored outside a call, so reset is intentionally a no-op.
         give back nothing
+    end
+
+    to _sse_prepared_scope_clear()
+        // Prepared environments are call-local: every public entry point
+        // clears the capability registry on entry and in a finally block so
+        // caller environments never remain retained across calls.
+        set _sse_prepared_ids to []
+        set _sse_prepared_states to []
+        set _sse_prepared_index to collections.defaultdict(nothing)
     end
 
     to _sse_fail_capability()
@@ -126,14 +140,9 @@ module sys_shellexpand
     end
 
     to _sse_fail_recheck()
-        // A validation failure is recorded before the runtime fault aborts the
-        // helper. A surrounding catch must re-raise it instead of swallowing
-        // it into a not-found/empty result and continuing with bad state.
-        if _sse_pending_failure is not nothing then
-            set sse_fr_record to _sse_pending_failure
-            set _sse_pending_failure to nothing
-            _sse_fail_code(_sse_field_or(sse_fr_record, "code", "invalid_argument"), sse_fr_record.message)
-        end
+        // Internal collection probes only catch missing-field/type faults.
+        // Validation failures are thrown directly and are never swallowed,
+        // so there is no call-external failure state to re-raise here.
         give back nothing
     end
 
@@ -151,7 +160,7 @@ module sys_shellexpand
         if text.index_of(value, SSE_NUL) is not nothing then
             _sse_fail(label + " must not contain NUL")
         end
-        if text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing or text.index_of(value, SSE_SENT_TILDE) is not nothing then
+        if text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing or text.index_of(value, SSE_SENT_TILDE) is not nothing or text.index_of(value, SSE_SENT_LITERAL_BACKSLASH) is not nothing then
             _sse_fail(label + " must not contain reserved private-use sentinel characters")
         end
         give back value
@@ -167,7 +176,7 @@ module sys_shellexpand
         if text.index_of(value, SSE_NUL) is not nothing then
             _sse_fail(label + " must not contain NUL")
         end
-        if text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing or text.index_of(value, SSE_SENT_TILDE) is not nothing then
+        if text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing or text.index_of(value, SSE_SENT_TILDE) is not nothing or text.index_of(value, SSE_SENT_LITERAL_BACKSLASH) is not nothing then
             _sse_fail(label + " must not contain reserved private-use sentinel characters")
         end
         give back value
@@ -181,6 +190,26 @@ module sys_shellexpand
             give back value
         end
         give back text.slice(value, 0, SSE_MAX_ERROR_DETAIL_CHARS)
+    end
+
+    to _sse_repeat_text(piece, count)
+        // Logarithmic concatenation builder for bounded repeated output.
+        if count <= 0 or piece is "" then
+            give back ""
+        end
+        set sse_rt_chunk to piece
+        set sse_rt_out to ""
+        set sse_rt_remaining to count
+        while sse_rt_remaining > 0
+            if sse_rt_remaining % 2 is 1 then
+                set sse_rt_out to sse_rt_out + sse_rt_chunk
+            end
+            set sse_rt_remaining to math.floor(sse_rt_remaining / 2)
+            if sse_rt_remaining > 0 then
+                set sse_rt_chunk to sse_rt_chunk + sse_rt_chunk
+            end
+        end
+        give back sse_rt_out
     end
 
     to _sse_escape_piece(character)
@@ -257,6 +286,15 @@ module sys_shellexpand
         // Linear, length-counting builder. A multi-character escape is either
         // emitted whole or not at all, so a capped detail never ends with a
         // truncated "\\u00" sequence that log parsers cannot decode.
+        if not is_text(value) or value is "" then
+            give back {text: "", length: 0}
+        end
+        if not regex.is_match(value, SSE_SANITIZE_PATTERN) and not regex.is_match(value, SSE_ASTRAL_IGNORABLE_PATTERN) then
+            if max_chars >= 0 and length(value) > max_chars then
+                give back {text: text.slice(value, 0, max_chars), length: max_chars}
+            end
+            give back {text: value, length: length(value)}
+        end
         set sse_snl_chunks to []
         set sse_snl_size to 0
         set sse_snl_total to length(value)
@@ -271,6 +309,9 @@ module sys_shellexpand
             append("sse_snl_chunks", sse_snl_piece)
             set sse_snl_size to sse_snl_size + sse_snl_piece_len
             set sse_snl_index to sse_snl_index + 1
+            if length(sse_snl_chunks) >= SSE_BUILDER_FLUSH then
+                set sse_snl_chunks to [text.join(sse_snl_chunks, "")]
+            end
         end
         give back {text: text.join(sse_snl_chunks, ""), length: sse_snl_size}
     end
@@ -380,7 +421,7 @@ module sys_shellexpand
         if not is_text(value) then
             give back no
         end
-        if text.index_of(value, SSE_NUL) is not nothing or text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing or text.index_of(value, SSE_SENT_TILDE) is not nothing then
+        if text.index_of(value, SSE_NUL) is not nothing or text.index_of(value, SSE_SENT_DOLLAR) is not nothing or text.index_of(value, SSE_SENT_BACKSLASH) is not nothing or text.index_of(value, SSE_SENT_SINGLE) is not nothing or text.index_of(value, SSE_SENT_DOUBLE) is not nothing or text.index_of(value, SSE_SENT_BACKTICK) is not nothing or text.index_of(value, SSE_SENT_TILDE) is not nothing or text.index_of(value, SSE_SENT_LITERAL_BACKSLASH) is not nothing then
             give back yes
         end
         give back no
@@ -768,6 +809,12 @@ module sys_shellexpand
             give back nothing
         end
         if is_record(environment) then
+            if "__sse_prepared" is in keys(environment) then
+                if not _sse_prepared_valid(environment) then
+                    _sse_fail_capability()
+                end
+                give back nothing
+            end
             set sse_ve_keys to keys(environment)
             if length(sse_ve_keys) > SSE_MAX_ENV_ENTRIES then
                 _sse_fail("environment must have at most " + to_text(SSE_MAX_ENV_ENTRIES) + " entries")
@@ -859,7 +906,7 @@ module sys_shellexpand
                 end
                 set sse_ve_list_name to text.slice(sse_ve_entry, 0, sse_ve_equals)
                 if not _sse_valid_list_name(sse_ve_list_name) then
-                    _sse_fail("environment list entry name '" + sse_ve_list_name + "' is not a valid environment variable name")
+                    _sse_fail("environment list entry name '" + _sse_clean_detail(sse_ve_list_name) + "' is not a valid environment variable name")
                 end
                 _sse_validate_key(sse_ve_list_name, "environment key")
                 if length(environment) > SSE_BULK_ENV_THRESHOLD and length(sse_ve_list_name) > SSE_MAX_BULK_KEY_CHARS then
@@ -888,6 +935,12 @@ module sys_shellexpand
         end
         if is_record(environment) then
             set sse_ve_fast_keys to keys(environment)
+            if "__sse_prepared" is in sse_ve_fast_keys then
+                if not _sse_prepared_valid(environment) then
+                    _sse_fail_capability()
+                end
+                give back nothing
+            end
             if length(sse_ve_fast_keys) > SSE_MAX_ENV_ENTRIES then
                 _sse_fail("environment must have at most " + to_text(SSE_MAX_ENV_ENTRIES) + " entries")
             end
@@ -1026,7 +1079,7 @@ module sys_shellexpand
             if sse_ve_lf_ok then
                 set sse_ve_lf_joined to text.join(environment, "")
                 set sse_ve_lf_clean to yes
-                if text.index_of(sse_ve_lf_joined, SSE_SENT_DOLLAR) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKSLASH) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_SINGLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_DOUBLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKTICK) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_TILDE) is not nothing then
+                if text.index_of(sse_ve_lf_joined, SSE_SENT_DOLLAR) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKSLASH) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_SINGLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_DOUBLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKTICK) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_TILDE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_LITERAL_BACKSLASH) is not nothing then
                     set sse_ve_lf_clean to no
                 end
                 if sse_ve_lf_clean and _sse_has_value_controls(sse_ve_lf_joined) then
@@ -1136,9 +1189,17 @@ module sys_shellexpand
         if not is_list(_sse_prepared_ids) or not is_list(_sse_prepared_states) then
             give back nothing
         end
-        // Bounded FIFO registry of at most SSE_MAX_PREPARED_TOKENS entries.
-        // A linear scan over this small bounded table never mutates state on
-        // forged/miss probes, so hostile capabilities cannot grow it.
+        // O(1) lookup through the capability index so per-reference work does
+        // not scale with the bounded registry size. collections.get does not
+        // insert on misses, so forged tokens cannot grow the index.
+        if is_record(_sse_prepared_index) then
+            set sse_prs_indexed to collections.get(_sse_prepared_index, token_id).value
+            if is_record(sse_prs_indexed) then
+                give back sse_prs_indexed
+            end
+        end
+        // Fallback linear scan keeps behavior self-healing if the index is
+        // missing or stale.
         set sse_prs_index to 0
         set sse_prs_total to length(_sse_prepared_ids)
         while sse_prs_index < sse_prs_total
@@ -1283,6 +1344,7 @@ module sys_shellexpand
         set sse_mc_token_id to hash_sha256(_sse_prepared_secret + "|capability|" + to_text(_sse_prepared_counter) + "|" + to_text(random_number()))
         set _sse_prepared_ids to push(_sse_prepared_ids, sse_mc_token_id)
         set _sse_prepared_states to push(_sse_prepared_states, state)
+        set _sse_prepared_index to collections.put(_sse_prepared_index, sse_mc_token_id, state)
         // Evict the oldest capability when the bounded registry is full.
         if length(_sse_prepared_ids) > SSE_MAX_PREPARED_TOKENS or length(_sse_prepared_states) > SSE_MAX_PREPARED_TOKENS then
             set sse_mc_total to length(_sse_prepared_ids)
@@ -1305,6 +1367,12 @@ module sys_shellexpand
             end
             set _sse_prepared_ids to sse_mc_ids_trimmed
             set _sse_prepared_states to sse_mc_states_trimmed
+            set _sse_prepared_index to collections.defaultdict(nothing)
+            set sse_mc_rebuild_index to 0
+            while sse_mc_rebuild_index < length(_sse_prepared_ids)
+                set _sse_prepared_index to collections.put(_sse_prepared_index, _sse_prepared_ids[sse_mc_rebuild_index], _sse_prepared_states[sse_mc_rebuild_index])
+                set sse_mc_rebuild_index to sse_mc_rebuild_index + 1
+            end
         end
         give back sse_mc_token_id
     end
@@ -1661,6 +1729,11 @@ module sys_shellexpand
         catch error of Runtime failure
             give back {ok: no, changed: yes, text: ""}
         end
+        if text.index_of(sse_pd_text, SSE_NUL) is not nothing then
+            // %00 must never reach a host path API, where it truncates or
+            // splits the operand before the structural checks run.
+            give back {ok: no, changed: yes, text: ""}
+        end
         give back {ok: yes, changed: yes, text: sse_pd_text}
     end
 
@@ -1683,22 +1756,26 @@ module sys_shellexpand
                 give back nothing
             end
             set sse_pg_current to sse_pg_decode.text
-            if _sse_is_unc_path(sse_pg_current) then
+            // Decoding can introduce leading Unicode padding or compatibility
+            // aliases; re-trim and re-fold before every structural check so
+            // "%20%2e%2e" and "%EF%BC%8E%EF%BC%8E" cannot hide traversal.
+            set sse_pg_checked to _sse_trim_path_guard_chars(sse_pg_current)
+            if _sse_is_unc_path(sse_pg_checked) then
                 give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: value_text})
             end
-            if _sse_is_device_path(sse_pg_current) then
+            if _sse_is_device_path(sse_pg_checked) then
                 give back _sse_error("unsafe_home", "expanded path must not be a device path", {input: source, value: value_text})
             end
-            if _sse_has_parent_segment(sse_pg_current) then
+            if _sse_has_parent_segment(sse_pg_checked) then
                 give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: value_text})
             end
-            if _sse_is_ads_path(sse_pg_current) then
+            if _sse_is_ads_path(sse_pg_checked) then
                 give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, value: value_text})
             end
-            if _sse_is_reserved_windows_name(sse_pg_current) then
+            if _sse_is_reserved_windows_name(sse_pg_checked) then
                 give back _sse_error("unsafe_home", "expanded path must not use a reserved Windows device name", {input: source, value: value_text})
             end
-            if _sse_is_drive_path(sse_pg_current) then
+            if _sse_is_drive_path(sse_pg_checked) then
                 give back _sse_error("unsafe_home", "expanded path must not use a drive prefix", {input: source, value: value_text})
             end
             if text.index_of(sse_pg_current, "%") is nothing then
@@ -1715,27 +1792,26 @@ module sys_shellexpand
         // NFKC folds fullwidth ASCII forms U+FF01-U+FF5E (including fullwidth
         // letters, digits, slash, backslash, colon, question mark and dot) to
         // their ASCII equivalents so "ＣＯＮ", "／？？／x" and fullwidth dots
-        // reach the structural path checks.
+        // reach the structural path checks. Each of the 94 mappings uses a
+        // host-level replace only when present, avoiding a per-character
+        // interpreter loop and chunk list over maximum-length paths.
         if not is_text(path) then
             give back path
         end
         if not regex.is_match(path, SSE_FULLWIDTH_PATTERN) then
             give back path
         end
-        set sse_ff_chunks to []
-        set sse_ff_total to length(path)
+        set sse_ff_result to path
         set sse_ff_index to 0
-        while sse_ff_index < sse_ff_total
-            set sse_ff_char to text.slice(path, sse_ff_index, 1)
-            set sse_ff_pos to text.index_of(SSE_FULLWIDTH_FROM, sse_ff_char)
-            if sse_ff_pos is nothing then
-                append("sse_ff_chunks", sse_ff_char)
-            else
-                append("sse_ff_chunks", text.slice(SSE_FULLWIDTH_TO, sse_ff_pos, 1))
+        while sse_ff_index < length(SSE_FULLWIDTH_FROM)
+            set sse_ff_from to text.slice(SSE_FULLWIDTH_FROM, sse_ff_index, 1)
+            if text.index_of(sse_ff_result, sse_ff_from) is not nothing then
+                set sse_ff_to to text.slice(SSE_FULLWIDTH_TO, sse_ff_index, 1)
+                set sse_ff_result to text.replace(sse_ff_result, sse_ff_from, sse_ff_to)
             end
             set sse_ff_index to sse_ff_index + 1
         end
-        give back text.join(sse_ff_chunks, "")
+        give back sse_ff_result
     end
 
     to _sse_fold_path_aliases(path)
@@ -1925,7 +2001,10 @@ module sys_shellexpand
                 set sse_ple_next_pos to sse_ple_index + 1
                 set sse_ple_is_sep to no
                 if sse_ple_next_pos >= sse_ple_total then
-                    set sse_ple_is_sep to yes
+                    // A trailing colon is ambiguous with an empty ADS stream
+                    // suffix ("file:") and is never accepted as a PATH-list
+                    // separator; it falls through to the ADS guard.
+                    set sse_ple_is_sep to no
                 else
                     set sse_ple_next to text.slice(sse_ple_folded, sse_ple_next_pos, 1)
                     if sse_ple_next is "/" or sse_ple_next is "\\" then
@@ -1990,6 +2069,16 @@ module sys_shellexpand
             give back no
         end
         if text.index_of(sse_ia_norm, "/") is nothing then
+            // Bare names cannot hide a stream behind a separator, but a
+            // trailing colon ("file:") or an explicit NTFS stream suffix
+            // ("file::$DATA", "file:$DATA") is still a stream operand.
+            if _sse_ends_with(sse_ia_norm, ":") then
+                give back yes
+            end
+            set sse_ia_lower to text.lowercase(sse_ia_norm)
+            if text.index_of(sse_ia_lower, "::$data") is not nothing or text.index_of(sse_ia_lower, ":$data") is not nothing then
+                give back yes
+            end
             give back no
         end
         if _sse_is_path_list_like(sse_ia_subject) then
@@ -2127,11 +2216,20 @@ module sys_shellexpand
         if length(path) < 2 then
             give back no
         end
-        set sse_hps_norm to _sse_normalize_path_slashes(path)
-        set sse_hps_segments to text.split(sse_hps_norm, "/")
-        for each sse_hps_segment in sse_hps_segments
-            if _sse_component_is_parent(sse_hps_segment) then
-                give back yes
+        set sse_hps_candidates to [path]
+        // Backslash-escaped dots ("\.\./etc") are a shell-style spelling of
+        // "..": check the escaped-dot-collapsed form too so lossless value
+        // preservation cannot hide traversal from the guard.
+        if text.index_of(path, "\\.") is not nothing then
+            append("sse_hps_candidates", text.replace(path, "\\.", "."))
+        end
+        for each sse_hps_candidate in sse_hps_candidates
+            set sse_hps_norm to _sse_normalize_path_slashes(sse_hps_candidate)
+            set sse_hps_segments to text.split(sse_hps_norm, "/")
+            for each sse_hps_segment in sse_hps_segments
+                if _sse_component_is_parent(sse_hps_segment) then
+                    give back yes
+                end
             end
         end
         give back no
@@ -2226,6 +2324,12 @@ module sys_shellexpand
         if _sse_is_device_path(sse_pg_path) then
             give back _sse_error("unsafe_home", "expanded path must not be a device path", {input: source, value: value_text})
         end
+        if _sse_has_parent_segment(sse_pg_path) then
+            give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: value_text})
+        end
+        if text.index_of(sse_pg_path, "/") is nothing and _sse_ends_with(sse_pg_path, ":") then
+            give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, value: value_text})
+        end
         // PATH-list values are validated entry by entry so a benign colon
         // separator cannot hide traversal ("/bin:../x") or a stream colon in
         // an individual entry ("/bin:/home/a/file:secret").
@@ -2238,9 +2342,6 @@ module sys_shellexpand
                 end
             end
             give back nothing
-        end
-        if _sse_has_parent_segment(sse_pg_path) then
-            give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: value_text})
         end
         if _sse_is_ads_path(sse_pg_path) then
             give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, value: value_text})
@@ -2267,7 +2368,7 @@ module sys_shellexpand
         if text.index_of(home, SSE_NUL) is not nothing then
             give back "home must not contain NUL"
         end
-        if text.index_of(home, SSE_SENT_DOLLAR) is not nothing or text.index_of(home, SSE_SENT_BACKSLASH) is not nothing or text.index_of(home, SSE_SENT_SINGLE) is not nothing or text.index_of(home, SSE_SENT_DOUBLE) is not nothing or text.index_of(home, SSE_SENT_BACKTICK) is not nothing or text.index_of(home, SSE_SENT_TILDE) is not nothing then
+        if text.index_of(home, SSE_SENT_DOLLAR) is not nothing or text.index_of(home, SSE_SENT_BACKSLASH) is not nothing or text.index_of(home, SSE_SENT_SINGLE) is not nothing or text.index_of(home, SSE_SENT_DOUBLE) is not nothing or text.index_of(home, SSE_SENT_BACKTICK) is not nothing or text.index_of(home, SSE_SENT_TILDE) is not nothing or text.index_of(home, SSE_SENT_LITERAL_BACKSLASH) is not nothing then
             give back "home must not contain reserved private-use sentinel characters"
         end
         if allow_controls is not yes and _sse_has_unicode_controls(home) then
@@ -2532,6 +2633,9 @@ module sys_shellexpand
     end
 
     to _sse_strip_line_continuations(source)
+        if not is_text(source) or text.index_of(source, "\\\n") is nothing then
+            give back {text: source, removals: []}
+        end
         set sse_slc_total to length(source)
         set sse_slc_index to 0
         set sse_slc_state to "plain"
@@ -2614,6 +2718,9 @@ module sys_shellexpand
     end
 
     to _sse_shell_syntax_scan(source, original)
+        if is_text(source) and text.replace(source, "$", "") is "" then
+            give back nothing
+        end
         set sse_ss_total to length(source)
         set sse_ss_index to 0
         set sse_ss_state to "plain"
@@ -2738,84 +2845,125 @@ module sys_shellexpand
     end
 
     to _sse_expand_env_simple(source, environment, options)
-        set sse_es_parts to text.split(source, "$")
-        set sse_es_total_parts to length(sse_es_parts)
+        // Pure-dollar runs are their own literal expansion; skip the scanner
+        // entirely so maximum-length "$" input stays O(1) after validation.
+        if text.replace(source, "$", "") is "" then
+            if length(source) > SSE_MAX_TEXT then
+                give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+            end
+            give back source
+        end
+        // Single linear scan with run/segment slices. Unlike text.split(source,
+        // "$"), this never materialises one list element per dollar character,
+        // so a maximum-length "$" or "$$" input stays bounded.
+        set sse_es_total to length(source)
         set sse_es_chunks to []
         set sse_es_size to 0
-        append("sse_es_chunks", sse_es_parts[0])
-        set sse_es_size to length(sse_es_parts[0])
-        if sse_es_size > SSE_MAX_TEXT then
-            give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
-        end
-        set sse_es_pos to length(sse_es_parts[0])
-        set sse_es_index to 1
-        while sse_es_index < sse_es_total_parts
-            set sse_es_segment to sse_es_parts[sse_es_index]
-            if sse_es_segment is "" and sse_es_index + 1 < sse_es_total_parts then
-                append("sse_es_chunks", "$$")
-                set sse_es_size to sse_es_size + 2
-                set sse_es_literal to sse_es_parts[sse_es_index + 1]
-                if sse_es_literal is not "" then
-                    append("sse_es_chunks", sse_es_literal)
-                    set sse_es_size to sse_es_size + length(sse_es_literal)
+        set sse_es_index to 0
+        while sse_es_index < sse_es_total
+            if text.slice(source, sse_es_index, 1) is not "$" then
+                set sse_es_start to sse_es_index
+                while sse_es_index < sse_es_total
+                    if text.slice(source, sse_es_index, 1) is "$" then
+                        break
+                    end
+                    set sse_es_index to sse_es_index + 1
+                end
+                set sse_es_piece to text.slice(source, sse_es_start, sse_es_index - sse_es_start)
+                append("sse_es_chunks", sse_es_piece)
+                set sse_es_size to sse_es_size + length(sse_es_piece)
+                if sse_es_size > SSE_MAX_TEXT then
+                    give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+                end
+                if length(sse_es_chunks) >= SSE_BUILDER_FLUSH then
+                    set sse_es_chunks to [text.join(sse_es_chunks, "")]
+                end
+                skip
+            end
+            set sse_es_run_start to sse_es_index
+            while sse_es_index < sse_es_total
+                if text.slice(source, sse_es_index, 1) is not "$" then
+                    break
+                end
+                set sse_es_index to sse_es_index + 1
+            end
+            set sse_es_run_len to sse_es_index - sse_es_run_start
+            if sse_es_run_len % 2 is 0 then
+                // Every dollar is part of a literal "$$" pair.
+                set sse_es_piece to text.slice(source, sse_es_run_start, sse_es_run_len)
+                append("sse_es_chunks", sse_es_piece)
+                set sse_es_size to sse_es_size + length(sse_es_piece)
+                if sse_es_size > SSE_MAX_TEXT then
+                    give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+                end
+                if length(sse_es_chunks) >= SSE_BUILDER_FLUSH then
+                    set sse_es_chunks to [text.join(sse_es_chunks, "")]
+                end
+                skip
+            end
+            if sse_es_run_len > 1 then
+                // Emit literal pairs and leave the final dollar to start a
+                // reference, matching the "$$NAME" and "$$$NAME" rules.
+                set sse_es_literal_len to sse_es_run_len - 1
+                set sse_es_piece to text.slice(source, sse_es_run_start, sse_es_literal_len)
+                append("sse_es_chunks", sse_es_piece)
+                set sse_es_size to sse_es_size + length(sse_es_piece)
+                if sse_es_size > SSE_MAX_TEXT then
+                    give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+                end
+            end
+            set sse_es_pos to sse_es_index - 1
+            if sse_es_index >= sse_es_total then
+                append("sse_es_chunks", "$")
+                set sse_es_size to sse_es_size + 1
+                if sse_es_size > SSE_MAX_TEXT then
+                    give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+                end
+                skip
+            end
+            set sse_es_next to text.slice(source, sse_es_index, 1)
+            if sse_es_next is "(" and (options.strict or options.full) then
+                give back _sse_error("command_substitution", "command substitution '$(' is not supported in strict or full mode", {position: sse_es_pos, input: source})
+            end
+            if _sse_is_name_start(sse_es_next) then
+                set sse_es_name_end to _sse_name_end(source, sse_es_index)
+                set sse_es_name to text.slice(source, sse_es_index, sse_es_name_end - sse_es_index)
+                set sse_es_entry to _sse_env_lookup(environment, sse_es_name)
+                if not sse_es_entry.found then
+                    if options.strict then
+                        give back _sse_error("undefined_variable", "environment variable '" + sse_es_name + "' is not defined", {name: sse_es_name, position: sse_es_pos, input: source})
+                    end
+                    append("sse_es_chunks", "$")
+                    append("sse_es_chunks", sse_es_name)
+                    set sse_es_size to sse_es_size + 1 + length(sse_es_name)
+                else
+                    set sse_es_insert to _sse_require_value(sse_es_entry.value, "environment value for '" + sse_es_name + "'", options.allow_controls)
+                    if options.strict and options.protect_values then
+                        set sse_es_value_syntax to _sse_shell_syntax_problem(sse_es_insert, options)
+                        if sse_es_value_syntax is not nothing then
+                            give back sse_es_value_syntax
+                        end
+                    end
+                    if options.protect_values then
+                        set sse_es_insert to _sse_protect_inserted_value(sse_es_insert)
+                    end
+                    append("sse_es_chunks", sse_es_insert)
+                    set sse_es_size to sse_es_size + length(sse_es_insert)
                 end
                 if sse_es_size > SSE_MAX_TEXT then
                     give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
                 end
-                set sse_es_pos to sse_es_pos + 2 + length(sse_es_parts[sse_es_index + 1])
-                set sse_es_index to sse_es_index + 2
+                set sse_es_index to sse_es_name_end
+                if length(sse_es_chunks) >= SSE_BUILDER_FLUSH then
+                    set sse_es_chunks to [text.join(sse_es_chunks, "")]
+                end
                 skip
             end
-            if sse_es_segment is not "" then
-                if _sse_is_name_start(text.slice(sse_es_segment, 0, 1)) then
-                    set sse_es_name_end to _sse_name_end(sse_es_segment, 0)
-                    set sse_es_name to text.slice(sse_es_segment, 0, sse_es_name_end)
-                    set sse_es_rest to text.slice(sse_es_segment, sse_es_name_end, length(sse_es_segment) - sse_es_name_end)
-                    set sse_es_entry to _sse_env_lookup(environment, sse_es_name)
-                    if not sse_es_entry.found then
-                        if options.strict then
-                            give back _sse_error("undefined_variable", "environment variable '" + sse_es_name + "' is not defined", {name: sse_es_name, position: sse_es_pos, input: source})
-                        end
-                        append("sse_es_chunks", "$")
-                        append("sse_es_chunks", sse_es_name)
-                        set sse_es_size to sse_es_size + 1 + length(sse_es_name)
-                    else
-                        set sse_es_insert to _sse_require_value(sse_es_entry.value, "environment value for '" + sse_es_name + "'", options.allow_controls)
-                        if options.strict and options.protect_values then
-                            set sse_es_value_syntax to _sse_shell_syntax_problem(sse_es_insert, options)
-                            if sse_es_value_syntax is not nothing then
-                                give back sse_es_value_syntax
-                            end
-                        end
-                        if options.protect_values then
-                            set sse_es_insert to _sse_protect_inserted_value(sse_es_insert)
-                        end
-                        append("sse_es_chunks", sse_es_insert)
-                        set sse_es_size to sse_es_size + length(sse_es_insert)
-                    end
-                    if sse_es_rest is not "" then
-                        append("sse_es_chunks", sse_es_rest)
-                        set sse_es_size to sse_es_size + length(sse_es_rest)
-                    end
-                    if sse_es_size > SSE_MAX_TEXT then
-                        give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
-                    end
-                    set sse_es_pos to sse_es_pos + 1 + length(sse_es_segment)
-                    set sse_es_index to sse_es_index + 1
-                    skip
-                end
-                if text.slice(sse_es_segment, 0, 1) is "(" and (options.strict or options.full) then
-                    give back _sse_error("command_substitution", "command substitution '$(' is not supported in strict or full mode", {position: sse_es_pos, input: source})
-                end
-            end
             append("sse_es_chunks", "$")
-            append("sse_es_chunks", sse_es_segment)
-            set sse_es_size to sse_es_size + 1 + length(sse_es_segment)
+            set sse_es_size to sse_es_size + 1
             if sse_es_size > SSE_MAX_TEXT then
                 give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
             end
-            set sse_es_pos to sse_es_pos + 1 + length(sse_es_segment)
-            set sse_es_index to sse_es_index + 1
         end
         set sse_es_result to text.join(sse_es_chunks, "")
         if length(sse_es_result) > SSE_MAX_TEXT then
@@ -2831,6 +2979,25 @@ module sys_shellexpand
                 give back sse_ee_syntax
             end
         end
+        // Without "$" or a backslash, quotes and backticks are literal and
+        // the slow state machine is an identity transform.
+        if text.index_of(source, "$") is nothing and text.index_of(source, "\\") is nothing then
+            if length(source) > SSE_MAX_TEXT then
+                give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+            end
+            give back source
+        end
+        // A run of only backslashes collapses pairwise ("\\\\" -> "\\"),
+        // with a trailing lone backslash preserved. Handle it without the
+        // per-character state machine for maximum-length inputs.
+        if text.index_of(source, "$") is nothing and text.index_of(source, "'") is nothing and text.index_of(source, "\"") is nothing and text.index_of(source, "`") is nothing and text.replace(source, "\\", "") is "" then
+            set sse_ee_slash_count to math.floor((length(source) + 1) / 2)
+            set sse_ee_slash_result to _sse_repeat_text("\\", sse_ee_slash_count)
+            if length(sse_ee_slash_result) > SSE_MAX_TEXT then
+                give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+            end
+            give back sse_ee_slash_result
+        end
         if text.index_of(source, "'") is nothing and text.index_of(source, "\"") is nothing and text.index_of(source, "\\") is nothing and text.index_of(source, "`") is nothing and text.index_of(source, "${") is nothing then
             give back _sse_expand_env_simple(source, environment, options)
         end
@@ -2841,6 +3008,9 @@ module sys_shellexpand
         set sse_ee_chunks to []
         set sse_ee_size to 0
         while sse_ee_index < sse_ee_total
+            if length(sse_ee_chunks) >= SSE_BUILDER_FLUSH then
+                set sse_ee_chunks to [text.join(sse_ee_chunks, "")]
+            end
             if sse_ee_size > SSE_MAX_TEXT then
                 give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
             end
@@ -3054,11 +3224,32 @@ module sys_shellexpand
         if text.index_of(value, "'") is nothing and text.index_of(value, "\"") is nothing and text.index_of(value, "\\") is nothing and text.index_of(value, "`") is nothing then
             give back value
         end
+        // Pure runs of a single protected character have closed-form output,
+        // keeping maximum-length quote/backtick/backslash values linear.
+        if text.replace(value, "\"", "") is "" then
+            give back _sse_repeat_text(SSE_SENT_DOUBLE, length(value))
+        end
+        if text.replace(value, "'", "") is "" then
+            give back _sse_repeat_text(SSE_SENT_SINGLE, length(value))
+        end
+        if text.replace(value, "`", "") is "" then
+            give back _sse_repeat_text(SSE_SENT_BACKTICK, length(value))
+        end
+        if text.replace(value, "\\", "") is "" then
+            set sse_pv_only_len to length(value)
+            if sse_pv_only_len % 2 is 0 then
+                give back _sse_repeat_text(SSE_SENT_LITERAL_BACKSLASH, sse_pv_only_len)
+            end
+            give back _sse_repeat_text(SSE_SENT_LITERAL_BACKSLASH, sse_pv_only_len - 1) + SSE_SENT_BACKSLASH
+        end
         set sse_pv_total to length(value)
         set sse_pv_index to 0
         set sse_pv_state to "plain"
         set sse_pv_chunks to []
         while sse_pv_index < sse_pv_total
+            if length(sse_pv_chunks) >= SSE_BUILDER_FLUSH then
+                set sse_pv_chunks to [text.join(sse_pv_chunks, "")]
+            end
             set sse_pv_character to text.slice(value, sse_pv_index, 1)
             if sse_pv_state is "single" then
                 if sse_pv_character is "'" then
@@ -3084,21 +3275,25 @@ module sys_shellexpand
                 if sse_pv_character is "\\" and sse_pv_index + 1 < sse_pv_total then
                     set sse_pv_escaped to text.slice(value, sse_pv_index + 1, 1)
                     if sse_pv_escaped is "\n" then
-                        set sse_pv_index to sse_pv_index + 2
-                        skip
-                    end
-                    if sse_pv_escaped is "$" then
+                        append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
+                        append("sse_pv_chunks", "\n")
+                    else if sse_pv_escaped is "$" then
+                        append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
                         append("sse_pv_chunks", SSE_SENT_DOLLAR)
                     else if sse_pv_escaped is "\"" then
+                        append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
                         append("sse_pv_chunks", SSE_SENT_DOUBLE)
                     else if sse_pv_escaped is "\\" then
-                        append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                        append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
+                        append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
                     else if sse_pv_escaped is "`" then
+                        append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
                         append("sse_pv_chunks", SSE_SENT_BACKTICK)
                     else if sse_pv_escaped is "~" then
+                        append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
                         append("sse_pv_chunks", SSE_SENT_TILDE)
                     else
-                        append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                        append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
                         append("sse_pv_chunks", sse_pv_escaped)
                     end
                     set sse_pv_index to sse_pv_index + 2
@@ -3125,28 +3320,23 @@ module sys_shellexpand
             end
             if sse_pv_character is "\\" and sse_pv_index + 1 < sse_pv_total then
                 set sse_pv_next to text.slice(value, sse_pv_index + 1, 1)
+                // Preserve every literal backslash losslessly so restore()
+                // reproduces the exact environment value bytes (including
+                // sequences like "\.", "\$" or "\\").
+                append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
                 if sse_pv_next is "$" then
                     append("sse_pv_chunks", SSE_SENT_DOLLAR)
                 else if sse_pv_next is "\"" then
-                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
                     append("sse_pv_chunks", SSE_SENT_DOUBLE)
                 else if sse_pv_next is "'" then
-                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
                     append("sse_pv_chunks", SSE_SENT_SINGLE)
                 else if sse_pv_next is "\\" then
-                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
-                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
+                    append("sse_pv_chunks", SSE_SENT_LITERAL_BACKSLASH)
                 else if sse_pv_next is "`" then
                     append("sse_pv_chunks", SSE_SENT_BACKTICK)
                 else if sse_pv_next is "~" then
                     append("sse_pv_chunks", SSE_SENT_TILDE)
-                else if sse_pv_next is "." then
-                    // Preserve historical shell-style "\." collapsing so a
-                    // value like "\.\./etc" becomes "../etc" and is caught by
-                    // the traversal guard instead of bypassing it.
-                    append("sse_pv_chunks", ".")
                 else
-                    append("sse_pv_chunks", SSE_SENT_BACKSLASH)
                     append("sse_pv_chunks", sse_pv_next)
                 end
                 set sse_pv_index to sse_pv_index + 2
@@ -3188,11 +3378,25 @@ module sys_shellexpand
     end
 
     to _sse_protect(source)
+        if is_text(source) then
+            // Protection only rewrites backslash escapes and quote state;
+            // without any backslash the identity holds for every quote form.
+            if text.index_of(source, "\\") is nothing then
+                give back source
+            end
+            if text.replace(source, "\\", "") is "" then
+                set sse_pr_only_count to math.floor((length(source) + 1) / 2)
+                give back _sse_repeat_text(SSE_SENT_BACKSLASH, sse_pr_only_count)
+            end
+        end
         set sse_pr_total to length(source)
         set sse_pr_index to 0
         set sse_pr_state to "plain"
         set sse_pr_chunks to []
         while sse_pr_index < sse_pr_total
+            if length(sse_pr_chunks) >= SSE_BUILDER_FLUSH then
+                set sse_pr_chunks to [text.join(sse_pr_chunks, "")]
+            end
             set sse_pr_character to text.slice(source, sse_pr_index, 1)
             if sse_pr_state is "single" then
                 append("sse_pr_chunks", sse_pr_character)
@@ -3273,6 +3477,7 @@ module sys_shellexpand
 
     to _sse_restore(source)
         set sse_rs_result to text.replace(source, SSE_SENT_DOLLAR, "$")
+        set sse_rs_result to text.replace(sse_rs_result, SSE_SENT_LITERAL_BACKSLASH, "\\")
         set sse_rs_result to text.replace(sse_rs_result, SSE_SENT_BACKSLASH, "\\")
         set sse_rs_result to text.replace(sse_rs_result, SSE_SENT_SINGLE, "'")
         set sse_rs_result to text.replace(sse_rs_result, SSE_SENT_DOUBLE, "\"")
@@ -3404,6 +3609,15 @@ module sys_shellexpand
     end
 
     to _sse_has_defined_ref(source, environment)
+        if not is_text(source) then
+            give back no
+        end
+        if text.index_of(source, "$") is nothing then
+            give back no
+        end
+        if text.replace(source, "$", "") is "" then
+            give back no
+        end
         set sse_hd_total to length(source)
         set sse_hd_index to 0
         set sse_hd_state to "plain"
@@ -3720,7 +3934,7 @@ module sys_shellexpand
         set sse_op_scanned_chars to 0
         set sse_op_scanned_refs to 0
         set sse_op_nodes to 0
-        set sse_op_max_refs to SSE_MAX_ENV_ENTRIES * 8
+        set sse_op_max_refs to SSE_MAX_PROVENANCE_REFS
         for each sse_op_root in sse_op_scan.refs
             set sse_op_root_name to sse_op_root.name
             if collections.get(sse_op_visited, sse_op_root_name).value is yes then
@@ -3904,7 +4118,7 @@ module sys_shellexpand
             end
         end
         set sse_ewo_origin to {found: no, position: nothing, truncated: no}
-        if is_text(sse_ewo_name) and sse_ewo_name is not "" then
+        if is_text(sse_ewo_name) and sse_ewo_name is not "" and options.max_depth > 1 then
             set sse_ewo_origin to _sse_origin_position(source, sse_ewo_name, environment, options.max_depth)
         end
         if sse_ewo_origin.found then
@@ -4108,8 +4322,17 @@ module sys_shellexpand
         if sse_lv_entry.found then
             _sse_require_value(sse_lv_entry.value, "environment value for '" + sse_lv_name + "'", sse_lv_options.allow_controls)
             if sse_lv_options.recursive then
-                set sse_lv_protected_value to _sse_protect_inserted_value(sse_lv_entry.value)
                 set sse_lv_recursive_options to _sse_internal_options(sse_lv_options, yes, yes)
+                if sse_lv_recursive_options.strict or sse_lv_recursive_options.full then
+                    // Validate the raw value's shell syntax before protection
+                    // rewrites quotes/backticks into sentinels; otherwise a
+                    // recursive lookup could bypass strict-mode rejection.
+                    set sse_lv_value_syntax to _sse_shell_syntax_problem(sse_lv_entry.value, sse_lv_recursive_options)
+                    if sse_lv_value_syntax is not nothing then
+                        give back _sse_error_with_origin(sse_lv_value_syntax, sse_lv_entry.value, sse_lv_env, sse_lv_recursive_options)
+                    end
+                end
+                set sse_lv_protected_value to _sse_protect_inserted_value(sse_lv_entry.value)
                 give back _sse_expand_iterative(sse_lv_protected_value, sse_lv_env, sse_lv_recursive_options, no)
             end
             if sse_lv_options.guard_path then

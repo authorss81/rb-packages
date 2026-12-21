@@ -45,7 +45,7 @@ test "lookup_var recursive expansion handles empty values and escaped dollars"
     set env to {A: d + "B", B: "", Q: "\\" + d + "B", X: "x", EMPTY: ""}
     expect S.lookup_var("A", env, {recursive: yes}) to be ""
     expect S.lookup_var("A", env, {recursive: yes, strict: yes}) to be ""
-    expect S.lookup_var("Q", env, {recursive: yes}) to be d + "B"
-    expect S.lookup_var("Q", env, {recursive: yes, strict: yes}) to be d + "B"
+    expect S.lookup_var("Q", env, {recursive: yes}) to be "\\" + d + "B"
+    expect S.lookup_var("Q", env, {recursive: yes, strict: yes}) to be "\\" + d + "B"
     expect S.lookup_var("EMPTY", env, {recursive: yes}) to be ""
 end

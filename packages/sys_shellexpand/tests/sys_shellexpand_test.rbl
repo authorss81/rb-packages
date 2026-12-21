@@ -328,7 +328,7 @@ test "lookup_var rejects malformed spellings and reserved keys and detects brace
         end
         give back ""
     end
-    expect contains(sse_lookup_reserved(collections.namedtuple(["__sse_prepared"], ["x"])), "__sse_prepared") to be yes
+    expect contains(sse_lookup_reserved(collections.namedtuple(["__sse_prepared"], ["x"])), "prepared environment capability is invalid") to be yes
     set cycle to S.lookup_var("A", {A: d + o + "B" + c, B: d + o + "A" + c}, "full")
     expect cycle.ok to be no
     expect cycle.error_code to be "cyclic_variable"

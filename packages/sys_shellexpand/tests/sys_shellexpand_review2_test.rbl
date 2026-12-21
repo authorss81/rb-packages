@@ -52,8 +52,8 @@ test "traversal checks catch backslash-dot escapes after protection and at max_d
     set e5 to S.expand_full("~/" + d + "A", {HOME: "/home/a", A: escaped_dots}, {max_depth: 1})
     expect e5.ok to be no
     expect e5.error_code to be "path_traversal"
-    expect S.expand_full(d + "A", {A: escaped_dots}, {guard_path: no}) to be "../etc"
-    expect S.expand_str(d + "A", {A: escaped_dots}, {recursive: yes, max_depth: 1, guard_path: no}) to be "../etc"
+    expect S.expand_full(d + "A", {A: escaped_dots}, {guard_path: no}) to be escaped_dots
+    expect S.expand_str(d + "A", {A: escaped_dots}, {recursive: yes, max_depth: 1, guard_path: no}) to be escaped_dots
 end
 test "recursive errors preserve exact source positions for non-variable failures"
     import sys_shellexpand to S

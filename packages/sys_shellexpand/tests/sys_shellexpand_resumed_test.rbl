@@ -23,7 +23,7 @@ test "expand_full indirect cycles error and escaped dollars stay literal across 
     set indirect to S.expand_full(d + "A", {A: d + "B", B: d + "A"}, "strict")
     expect indirect.ok to be no
     expect indirect.error_code to be "cyclic_variable"
-    expect S.expand_full(d + "A", {A: "\\" + d + "B", B: "nope"}) to be d + "B"
+    expect S.expand_full(d + "A", {A: "\\" + d + "B", B: "nope"}) to be "\\" + d + "B"
     expect S.expand_full("'" + d + "A'", {A: d + "B", B: "bee"}, "full") to be "'" + d + "A'"
     expect S.expand_full(d + "A", {A: "~/" + d + "B", B: "bee", HOME: "/home/a"}) to be "~/bee"
     expect S.expand_full("x~/" + d + "B", {B: "bee", HOME: "/home/a"}) to be "x~/bee"
