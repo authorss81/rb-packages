@@ -35,12 +35,13 @@ test "slice6 resumed colorize rejects fullwidth hex lookalikes and keeps short R
     expect caught to be yes
 end
 
-test "slice6 resumed style_bold wraps C1 OSC payloads verbatim and strips them"
+test "slice6 resumed style_bold denies C1 OSC by default and allows opt-in"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "A\u009d0;title\u0007B"
-    expect A.style_bold(payload) to be esc + "[1m" + payload + reset
+    expect A.style_bold(payload) to be esc + "[1mAB" + reset
+    expect A.style_bold(payload, {allow_osc: yes}) to be esc + "[1m" + payload + reset
     expect A.strip_ansi(A.style_bold(payload)) to be "AB"
     expect A.visible_len(A.style_bold(payload)) to be 2
     set caught to no
@@ -70,12 +71,13 @@ test "slice6 resumed bold treats a lone enclosing keycap as zero width after wra
     expect caught to be yes
 end
 
-test "slice6 resumed dim wraps C1 CSI and OSC payloads without retaining controls"
+test "slice6 resumed dim denies C1 OSC by default and allows opt-in without retaining controls in strip"
     import cli_ansi_color as A
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "\u009b31m\u009d0;t\u009cZ"
-    expect A.dim(payload) to be esc + "[2m" + payload + reset
+    expect A.dim(payload) to be esc + "[2m\u009b31mZ" + reset
+    expect A.dim(payload, {allow_osc: yes}) to be esc + "[2m" + payload + reset
     expect A.strip_ansi(A.dim(payload)) to be "Z"
     expect A.visible_len(A.dim(payload)) to be 1
     set caught to no
@@ -161,7 +163,7 @@ test "slice6 resumed strip_ansi terminates strings across C1 and seven-bit termi
     expect A.strip_ansi("A" + esc + "]0;title" + c1_st + "B") to be "AB"
     expect A.strip_ansi("A" + c1_osc + "0;title" + st7 + "B") to be "AB"
     expect A.strip_ansi("A" + c1_dcs + "payload" + bel + "more" + c1_st + "B") to be "AB"
-    expect A.strip_ansi("A" + c1_osc + "8;;url\u0018B" + esc + "[31mC") to be "A\u0018BC"
+    expect A.strip_ansi("A" + c1_osc + "8;;url\u0018B" + esc + "[31mC") to be "ABC"
     expect A.strip_ansi("A" + c1_dcs + "data" + st7 + "B") to be "AB"
 end
 
@@ -186,7 +188,7 @@ end
 test "slice6 resumed codepoint_len counts lone keycap marks NUL and C1-wrapped scalars"
     import cli_ansi_color as A
     expect A.codepoint_len("\u20e3") to be 1
-    expect A.codepoint_len("\u0000") to be 1
+    expect A.codepoint_len("\u0000") to be 0
     expect A.codepoint_len("\u20e3\u0301") to be 2
     expect A.codepoint_len("\u009b31m\u20e3\u009b0m") to be 1
     set caught to no

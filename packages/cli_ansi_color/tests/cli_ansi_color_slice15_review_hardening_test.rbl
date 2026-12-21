@@ -157,9 +157,9 @@ test "slice15 strip_ansi handles unterminated strings at newline and agrees on f
     expect A.strip_ansi(prefix + esc + "]0;payload\u0007tail\n") to be prefix + "tail\n"
     expect A.strip_ansi(prefix + "\u009d0;payload\n") to be prefix
     expect A.strip_ansi(prefix + "\u0090payload\n") to be prefix
-    // Differential test: appending CAN forces the reference byte scanner while
-    // keeping the stripped payload unchanged, so the fast result (>=512 bytes)
-    // and slow result must agree except for the preserved trailing CAN.
+    // Differential test: appending CAN forces the reference byte scanner.
+    // CAN is stripped as a C0 control, so the fast result (>=512 bytes) and the
+    // scanner result must agree exactly.
     set fragments to [
         "a", "bc", "\n", "\r\n", esc + "[31m", esc + "[0m",
         esc + "]0;title\n", esc + "]0;title\u0007", esc + "Pdata",
@@ -178,9 +178,8 @@ test "slice15 strip_ansi handles unterminated strings at newline and agrees on f
             set part_index to part_index + 1
         end
         set fast_result to A.strip_ansi(sample)
-        set slow_with_can to A.strip_ansi(sample + "\u0018")
-        expect length(slow_with_can) > 0 to be yes
-        set slow_result to text.slice(slow_with_can, 0, length(slow_with_can) - 1)
+        set slow_result to A.strip_ansi(sample + "\u0018")
+        expect text.index_of(slow_result, "\u0018") to be nothing
         expect fast_result to be slow_result
         expect text.index_of(fast_result, esc) to be nothing
         set sample_index to sample_index + 1

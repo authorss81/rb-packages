@@ -10,7 +10,7 @@ test "slice3 remainder colorize strips unsafe controls and rejects padded unpref
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "a\u0000" + esc + "]0;title\u0007" + "\u009b2Jb"
-    expect A.colorize(payload, "red") to be esc + "[31m" + "a" + esc + "]0;title\u0007" + "b" + reset
+    expect A.colorize(payload, "red") to be esc + "[31mab" + reset
     expect A.strip_ansi(A.colorize(payload, "red")) to be "ab"
     expect A.visible_len(A.colorize(payload, "red")) to be 2
     set caught to no
@@ -29,12 +29,12 @@ test "slice3 remainder strip_ansi handles compound malformed ESC and C1 inputs"
     set nul to "\u0000"
     // ESC immediately followed by a UTF-8 C1 CSI becomes that C1 CSI.
     expect A.strip_ansi("A" + esc + "\u009b31mB") to be "AB"
-    // C1 SS3 with a non-final C0 byte preserves the C0 and resumes scanning.
-    expect A.strip_ansi("A\u008f\u0000B") to be "A\u0000B"
+    // C1 SS3 with a non-final C0 byte strips the C0 and resumes scanning.
+    expect A.strip_ansi("A\u008f\u0000B") to be "AB"
     // A complete C1 OSC terminated by C1 ST is removed.
     expect A.strip_ansi("A\u009d8;;url\u009cB") to be "AB"
-    // Standalone C0 controls survive; a standalone C1 ST control does not.
-    expect A.strip_ansi("A" + bel + "\u009c" + nul + "B") to be "A" + bel + nul + "B"
+    // Standalone C0 controls are stripped like a standalone C1 ST control.
+    expect A.strip_ansi("A" + bel + "\u009c" + nul + "B") to be "AB"
     set caught to no
     try
         A.strip_ansi({})

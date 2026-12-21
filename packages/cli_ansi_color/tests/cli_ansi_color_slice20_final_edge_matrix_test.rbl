@@ -29,8 +29,8 @@ test "slice20 style_bold strips a trailing ESC intermediate and keeps reset"
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "a" + esc + "("
-    expect A.style_bold(payload) to be esc + "[1ma(" + reset
-    expect A.strip_ansi(A.style_bold(payload)) to be "a("
+    expect A.style_bold(payload) to be esc + "[1ma" + reset
+    expect A.strip_ansi(A.style_bold(payload)) to be "a"
     set caught to no
     try
         A.style_bold(nothing)
@@ -45,8 +45,8 @@ test "slice20 bold strips incomplete private CSI control and keeps reset"
     set esc to "\u001b"
     set reset to esc + "[0m"
     set payload to "b" + esc + "[?"
-    expect A.bold(payload) to be esc + "[1mb[?" + reset
-    expect A.strip_ansi(A.bold(payload)) to be "b[?"
+    expect A.bold(payload) to be esc + "[1mb" + reset
+    expect A.strip_ansi(A.bold(payload)) to be "b"
     set caught to no
     try
         A.bold(123)
@@ -62,7 +62,8 @@ test "slice20 dim closes an unterminated C1 OSC before reset and rejects boolean
     set reset to esc + "[0m"
     set st to esc + "\\"
     set payload to "c" + "\u009d0;unclosed"
-    expect A.dim(payload) to be esc + "[2m" + payload + st + reset
+    expect A.dim(payload) to be esc + "[2mc" + reset
+    expect A.dim(payload, {allow_osc: yes}) to be esc + "[2m" + payload + st + reset
     expect A.strip_ansi(A.dim(payload)) to be "c"
     set caught to no
     try
@@ -137,7 +138,7 @@ test "slice20 strip_ansi keeps CAN in long fast-path inputs and restarts aborted
         set index to index + 1
     end
     set payload to pad + esc + "]0;title\u0018b"
-    expect A.strip_ansi(payload) to be pad + "\u0018b"
+    expect A.strip_ansi(payload) to be pad + "b"
     expect A.strip_ansi("\u009b31" + esc + "[32mX") to be "X"
     set caught to no
     try
@@ -167,7 +168,7 @@ test "slice20 codepoint_len counts astral scalars, NULs and unterminated strings
     import cli_ansi_color as A
     expect A.codepoint_len("😀") to be 1
     expect A.codepoint_len("❤\ufe0f") to be 2
-    expect A.codepoint_len("a\u0000b") to be 3
+    expect A.codepoint_len("a\u0000b") to be 2
     expect A.codepoint_len("ok\u001b]0;unterminated") to be 2
     set caught to no
     try

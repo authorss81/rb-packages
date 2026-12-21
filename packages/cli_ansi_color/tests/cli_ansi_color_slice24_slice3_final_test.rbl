@@ -10,7 +10,8 @@ test "slice24 colorize preserves open OSC 8 state across an interleaved OSC titl
     set open to esc + "]8;id=1;https://example.com/a" + st
     set title to esc + "]0;window title" + bel
     set payload to open + "visible" + title
-    expect A.colorize(payload, "red") to be esc + "[31m" + payload + esc + "]8;;" + st + esc + "[0m"
+    expect A.colorize(payload, "red") to be esc + "[31mvisible" + esc + "[0m"
+    expect A.colorize(payload, "red", {allow_osc: yes}) to be esc + "[31m" + payload + esc + "]8;;" + st + esc + "[0m"
     expect A.visible_len(payload) to be 7
 end
 
@@ -52,7 +53,8 @@ test "slice24 style_bold does not misread UTF-8 continuation bytes as C1 OSC"
     // U+011D encodes as C4 9D; the continuation byte 0x9D must not be
     // mistaken for the two-byte UTF-8 encoding of C1 OSC (C2 9D).
     set close_only to "\u011d" + esc + "]8;;" + st + "x"
-    expect A.style_bold(close_only) to be esc + "[1m" + close_only + esc + "[0m"
+    expect A.style_bold(close_only) to be esc + "[1m\u011dx" + esc + "[0m"
+    expect A.style_bold(close_only, {allow_osc: yes}) to be esc + "[1m" + close_only + esc + "[0m"
     expect A.strip_ansi(A.style_bold(close_only)) to be "\u011dx"
 end
 
@@ -61,7 +63,8 @@ test "slice24 bold closes an OSC 8 link whose URI contains non-ASCII UTF-8"
     set esc to "\u001b"
     set st to esc + "\\"
     set open to esc + "]8;;https://example.com/\u00dc" + st
-    expect A.bold(open + "link") to be esc + "[1m" + open + "link" + esc + "]8;;" + st + esc + "[0m"
+    expect A.bold(open + "link") to be esc + "[1mlink" + esc + "[0m"
+    expect A.bold(open + "link", {allow_osc: yes}) to be esc + "[1m" + open + "link" + esc + "]8;;" + st + esc + "[0m"
 end
 
 test "slice24 dim keeps C1-opened OSC 8 state across another OSC title"
@@ -71,7 +74,8 @@ test "slice24 dim keeps C1-opened OSC 8 state across another OSC title"
     set open to "\u009d8;;https://example.com" + "\u009c"
     set title to esc + "]2;name" + "\u0007"
     set payload to open + "z" + title
-    expect A.dim(payload) to be esc + "[2m" + payload + esc + "]8;;" + st + esc + "[0m"
+    expect A.dim(payload) to be esc + "[2mz" + esc + "[0m"
+    expect A.dim(payload, {allow_osc: yes}) to be esc + "[2m" + payload + esc + "]8;;" + st + esc + "[0m"
 end
 
 test "slice24 fg_rgb handles padded 0x hex and rejects embedded Unicode separators"
@@ -122,7 +126,7 @@ end
 
 test "slice24 codepoint_len counts NUL and combining marks while stripping C1 sequences"
     import cli_ansi_color as A
-    expect A.codepoint_len("a\u0000b") to be 3
+    expect A.codepoint_len("a\u0000b") to be 2
     expect A.codepoint_len("\u009b31m\u011d\u009c") to be 1
     expect A.codepoint_len("e\u0301") to be 2
     set caught to no

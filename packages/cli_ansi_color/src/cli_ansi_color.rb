@@ -56,6 +56,13 @@ module cli_ansi_color
     constant SCAN_CHUNK_BYTES to 250000
     constant FAST_PATH_MIN to 512
     constant CONTROL_PATTERN to "[\u0000-\u001f\u007f-\u009f]"
+    // C0 controls except TAB (0x09) and LF (0x0A), plus DEL. Used to strip
+    // plain-text log-forging controls from strip_ansi results.
+    constant PLAIN_CONTROL_STRIP_PATTERN to "[\u0000-\u0008\u000b-\u001f\u007f]"
+    // The regex fast path handles inputs with only ESC/TAB/LF as controls and
+    // no C1 controls; BEL/CR/CAN/SUB/NUL/DEL and Unicode C1 chars force the
+    // byte scanner. Non-C1 UTF-8 text is safe for the regex path.
+    constant FAST_PATH_UNSAFE_PATTERN to "[\u0000-\u0008\u000b-\u001a\u001c-\u001f\u007f-\u009f]"
     // Native-regex fast path for large inputs. Every alternative mirrors the
     // byte scanner: string controls stop at BEL (OSC only), ST or EOF; CSI
     // consumes one optional legacy '[' prefix then parameter/intermediate bytes
@@ -64,7 +71,7 @@ module cli_ansi_color
     // CAN/SUB cancellation bytes, and any fast-path result that still contains
     // an ESC or C1 byte, fall back to the reference byte scanner below.
     constant C1_CHAR_PATTERN to "[\u0080-\u009f]"
-    constant ANSI_FAST_PATTERN to "(?s)(?:\u001b].*?(?:\u0007|\u001b\\\\|\u009c|\\z)|\u009d.*?(?:\u0007|\u001b\\\\|\u009c|\\z)|\u001b[PX^_].*?(?:\u001b\\\\|\u009c|\\z)|\u0090.*?(?:\u001b\\\\|\u009c|\\z)|\u0098.*?(?:\u001b\\\\|\u009c|\\z)|\u009e.*?(?:\u001b\\\\|\u009c|\\z)|\u009f.*?(?:\u001b\\\\|\u009c|\\z)|\u001b\\[\\[?[ -?]*[@-~]?|\u009b\\[?[ -?]*[@-~]?|\u001bO[0-~]?|\u008f[0-~]?|\u001b[ -/]*[0-~]?|\u009b|\u0090|\u0098|\u009e|\u009f|\u009d|\u008f|[\u0080-\u009f])"
+    constant ANSI_FAST_PATTERN to "(?s)(?:\u001b][^\u0007\u001b\u009c]{0,1024}(?:\u0007|\u001b\\\\|\u009c)|\u009d.*?(?:\u0007|\u001b\\\\|\u009c|\\z)|\u001b[PX^_].*?(?:\u001b\\\\|\u009c|\\z)|\u0090.*?(?:\u001b\\\\|\u009c|\\z)|\u0098.*?(?:\u001b\\\\|\u009c|\\z)|\u009e.*?(?:\u001b\\\\|\u009c|\\z)|\u009f.*?(?:\u001b\\\\|\u009c|\\z)|\u001b\\[\\[?[ -?]*[@-~]?|\u009b\\[?[ -?]*[@-~]?|\u001bO[0-~]?|\u008f[0-~]?|\u001b[ -/]+[0-~]?|\u001b[\u0030-\u004f\u0051-\u0057\u0059-\u005a\u0060-\u007e]|\u001b\\\\|\u001b\\z|\u009b|\u0090|\u0098|\u009e|\u009f|\u009d|\u008f|[\u0080-\u009f])"
     // East Asian Wide/Fullwidth scalars plus emoji presentation ranges. These
     // follow Unicode East Asian Width and the terminal wcwidth conventions.
     constant AC_WIDE_RANGES to [
@@ -175,7 +182,6 @@ module cli_ansi_color
         [124140, 124143], [125136, 125142], [917505, 917505],
         [917536, 917631], [917760, 917999]
     ]
-    constant ENV_FILE_ALLOWED_ROOTS to ["/tmp", "/var/tmp"]
     // /tmp and /var/tmp are shared, world-writable directories, so reading an
     // explicit env_file from them requires opt-in via `allow_tmp_env_file`.
     constant ENV_FILE_OPT_IN_ROOTS to ["/tmp", "/var/tmp"]
@@ -236,11 +242,13 @@ module cli_ansi_color
         // `assert(no, ...)` raises Redblue's catchable Runtime failure carrying
         // this package-prefixed message.
         assert(no, cfc_fail_message)
-        // Bounded defense in depth if a host compiles assertions out: parsing
-        // the package-prefixed message as a number raises a catchable runtime
-        // failure immediately. There is deliberately no unbounded loop here,
-        // so a validation error can never hang the host.
-        give back to_number(cfc_fail_message)
+        // Unconditional defense in depth if a host compiles assertions out:
+        // looking up a missing record field always raises a catchable Runtime
+        // failure whose message includes the package-prefixed reason. Parsing
+        // text as a number is deliberately avoided because a host that clamps
+        // or coerces could return a value and let the calling validator
+        // continue with bad data.
+        give back collections.field({}, cfc_fail_message)
     end
 
     to _field(cfc_field_record, cfc_field_key, cfc_field_fallback)
@@ -673,6 +681,11 @@ module cli_ansi_color
         give back ac_cw_total
     end
 
+    // Tab stops are every 8 columns from the start of the current line.
+    // LF resets the column to zero; visible_len sums the expanded columns for
+    // every line rather than reporting only the widest line.
+    constant DISPLAY_TAB_WIDTH to 8
+
     to _ac_display_width(ac_dw_text)
         if regex.is_match(ac_dw_text, AC_ASCII_PRINTABLE_PATTERN) then
             give back length(ac_dw_text)
@@ -680,10 +693,21 @@ module cli_ansi_color
         set ac_dw_source to bytes.from_text(ac_dw_text)
         set ac_dw_count to length(ac_dw_source)
         set ac_dw_total to 0
+        set ac_dw_column to 0
         set ac_dw_index to 0
         while ac_dw_index < ac_dw_count
             set ac_dw_byte to ac_dw_source[ac_dw_index]
-            if ac_dw_byte >= 32 and ac_dw_byte <= 126 then
+            if ac_dw_byte is 9 then
+                set ac_dw_add to DISPLAY_TAB_WIDTH - (ac_dw_column mod DISPLAY_TAB_WIDTH)
+                set ac_dw_total to ac_dw_total + ac_dw_add
+                set ac_dw_column to ac_dw_column + ac_dw_add
+                set ac_dw_index to ac_dw_index + 1
+            else if ac_dw_byte is 10 then
+                // Line feed starts a new line at column zero and contributes
+                // no visible column itself.
+                set ac_dw_column to 0
+                set ac_dw_index to ac_dw_index + 1
+            else if ac_dw_byte >= 32 and ac_dw_byte <= 126 then
                 set ac_dw_join_cluster to no
                 if ac_dw_index + 1 < ac_dw_count then
                     if ac_dw_source[ac_dw_index + 1] >= 128 then
@@ -692,10 +716,13 @@ module cli_ansi_color
                 end
                 if ac_dw_join_cluster then
                     set ac_dw_end to _ac_cluster_end(ac_dw_source, ac_dw_index)
-                    set ac_dw_total to ac_dw_total + _ac_cluster_width(ac_dw_source, ac_dw_index, ac_dw_end)
+                    set ac_dw_width to _ac_cluster_width(ac_dw_source, ac_dw_index, ac_dw_end)
+                    set ac_dw_total to ac_dw_total + ac_dw_width
+                    set ac_dw_column to ac_dw_column + ac_dw_width
                     set ac_dw_index to ac_dw_end
                 else
                     set ac_dw_total to ac_dw_total + 1
+                    set ac_dw_column to ac_dw_column + 1
                     set ac_dw_index to ac_dw_index + 1
                 end
             else if ac_dw_byte < 128 then
@@ -705,7 +732,9 @@ module cli_ansi_color
                 if ac_dw_end <= ac_dw_index then
                     set ac_dw_end to ac_dw_index + 1
                 end
-                set ac_dw_total to ac_dw_total + _ac_cluster_width(ac_dw_source, ac_dw_index, ac_dw_end)
+                set ac_dw_width to _ac_cluster_width(ac_dw_source, ac_dw_index, ac_dw_end)
+                set ac_dw_total to ac_dw_total + ac_dw_width
+                set ac_dw_column to ac_dw_column + ac_dw_width
                 set ac_dw_index to ac_dw_end
             end
         end
@@ -1129,8 +1158,6 @@ module cli_ansi_color
     // applies the trailing SGR RESET. ST is also stripped cleanly by strip_ansi.
     // OSC 8 hyperlink close: OSC 8 ; (empty params) ; (empty URI) ST.
     constant OSC8_CLOSE to "\u001b]8;;\u001b\\"
-    constant OSC8_COMMAND_BYTE to 56
-    constant OSC8_SEMICOLON_BYTE to 59
     constant OSC8_START_BYTE to 93
 
     // Strict byte-validated allowlist for bytes inside an OSC payload:
@@ -1169,8 +1196,10 @@ module cli_ansi_color
     end
 
     // OSC 8 URI validation: closing form (empty URI) is allowed. Non-empty
-    // URIs must be printable with no whitespace/controls, and must not carry
-    // script/data schemes known to execute or inject content in browsers.
+    // URIs must be printable with no whitespace/controls and must carry an
+    // explicitly allowed scheme (http, https or mailto). Scheme-relative
+    // "//host" and relative URIs are rejected because terminals may hand any
+    // scheme to an OS handler on click.
     to _ac_osc8_uri_allowed(ac_oa_source, ac_oa_start, ac_oa_stop)
         if ac_oa_stop <= ac_oa_start then
             give back yes
@@ -1183,7 +1212,7 @@ module cli_ansi_color
             end
             set ac_oa_i to ac_oa_i + 1
         end
-        // Find an optional scheme prefix before any '/', '?' or '#'.
+        // Locate the required scheme colon before any '/', '?' or '#'.
         set ac_oa_scan to ac_oa_start
         set ac_oa_colon to -1
         while ac_oa_scan < ac_oa_stop
@@ -1198,7 +1227,7 @@ module cli_ansi_color
             set ac_oa_scan to ac_oa_scan + 1
         end
         if ac_oa_colon < 0 then
-            give back yes
+            give back no
         end
         set ac_oa_scheme_len to ac_oa_colon - ac_oa_start
         if ac_oa_scheme_len <= 0 or ac_oa_scheme_len > 32 then
@@ -1225,7 +1254,7 @@ module cli_ansi_color
             end
             set ac_oa_i to ac_oa_i + 1
         end
-        // Lowercase the short scheme and reject executable/data schemes.
+        // Lowercase the short scheme and enforce the positive allowlist.
         set ac_oa_lower to ""
         set ac_oa_i to ac_oa_start
         while ac_oa_i < ac_oa_colon
@@ -1236,10 +1265,10 @@ module cli_ansi_color
             set ac_oa_lower to ac_oa_lower + bytes.text([ac_oa_b])
             set ac_oa_i to ac_oa_i + 1
         end
-        if ac_oa_lower is "javascript" or ac_oa_lower is "data" or ac_oa_lower is "vbscript" then
-            give back no
+        if ac_oa_lower is "http" or ac_oa_lower is "https" or ac_oa_lower is "mailto" then
+            give back yes
         end
-        give back yes
+        give back no
     end
 
     // Scan one OSC sequence starting after its introducer ("ESC ]" or C1 OSC).
@@ -1257,12 +1286,12 @@ module cli_ansi_color
             if ac_osc_b >= 48 and ac_osc_b <= 57 then
                 if ac_osc_digits >= OSC_MAX_DIGITS then
                     set ac_osc_digits_ok to no
-                else
-                    if ac_osc_command < 0 then
-                        set ac_osc_command to 0
-                    end
-                    set ac_osc_command to ac_osc_command * 10 + (ac_osc_b - 48)
+                    break
                 end
+                if ac_osc_command < 0 then
+                    set ac_osc_command to 0
+                end
+                set ac_osc_command to ac_osc_command * 10 + (ac_osc_b - 48)
                 set ac_osc_digits to ac_osc_digits + 1
                 set ac_osc_i to ac_osc_i + 1
             else
@@ -1283,9 +1312,13 @@ module cli_ansi_color
         if ac_osc_prefix_ok is not yes then
             set ac_osc_command to -1
         end
-        // Locate the terminator. ESC inside the body aborts the OSC, and
-        // CAN/SUB also abort; all aborted forms are rejected. Oversized
-        // bodies fail closed and consume the remainder of the input.
+        // Locate the terminator in bounded windows. ESC inside the body
+        // aborts only when it is not ST; CAN/SUB abort; otherwise ESC is just
+        // a body byte that the strict body check later rejects. Valid UTF-8
+        // scalars are skipped as units so continuation bytes (for example the
+        // 0x9C inside U+00DC) are never mistaken for raw C1 terminators.
+        // Oversized bodies fail closed at OSC_MAX_BODY and resume at that
+        // boundary instead of discarding the remainder of the caller's text.
         set ac_osc_body_start to ac_osc_i
         set ac_osc_j to ac_osc_body_start
         set ac_osc_body_end to ac_osc_count
@@ -1293,10 +1326,6 @@ module cli_ansi_color
         set ac_osc_term to "none"
         set ac_osc_oversize to no
         while ac_osc_j < ac_osc_count
-            if ac_osc_j - ac_osc_body_start > OSC_MAX_BODY then
-                set ac_osc_oversize to yes
-                break
-            end
             set ac_osc_b to ac_osc_source[ac_osc_j]
             if ac_osc_b is BEL_BYTE then
                 set ac_osc_body_end to ac_osc_j
@@ -1312,40 +1341,77 @@ module cli_ansi_color
                         break
                     end
                 end
-                // A nested ESC is not a terminator. Keep scanning to the
-                // OSC terminator so the strict body check rejects and strips
-                // the entire sequence including any nested escapes.
+                if ac_osc_j - ac_osc_body_start >= OSC_MAX_BODY then
+                    set ac_osc_oversize to yes
+                    break
+                end
                 set ac_osc_j to ac_osc_j + 1
             else if ac_osc_b is CAN_BYTE or ac_osc_b is SUB_BYTE then
                 set ac_osc_body_end to ac_osc_j
                 set ac_osc_stop to ac_osc_j + 1
                 set ac_osc_term to "abort"
                 break
-            else if ac_osc_b is C1_LEAD_BYTE and ac_osc_j + 1 < ac_osc_count then
-                if ac_osc_source[ac_osc_j + 1] is C1_ST_BYTE then
-                    set ac_osc_body_end to ac_osc_j
-                    set ac_osc_stop to ac_osc_j + 2
-                    set ac_osc_term to "st"
+            else if ac_osc_b >= 128 then
+                set ac_osc_span to _ac_span(ac_osc_source, ac_osc_j)
+                if ac_osc_span > 1 then
+                    set ac_osc_code to _ac_code_at(ac_osc_source, ac_osc_j)
+                    if ac_osc_code is C1_ST_BYTE then
+                        set ac_osc_body_end to ac_osc_j
+                        set ac_osc_stop to ac_osc_j + ac_osc_span
+                        set ac_osc_term to "st"
+                        break
+                    end
+                    if ac_osc_j - ac_osc_body_start >= OSC_MAX_BODY then
+                        set ac_osc_oversize to yes
+                        break
+                    end
+                    if ac_osc_j + ac_osc_span - ac_osc_body_start > OSC_MAX_BODY then
+                        set ac_osc_oversize to yes
+                        break
+                    end
+                    set ac_osc_j to ac_osc_j + ac_osc_span
+                else
+                    if ac_osc_b is C1_ST_BYTE then
+                        set ac_osc_body_end to ac_osc_j
+                        set ac_osc_stop to ac_osc_j + 1
+                        set ac_osc_term to "st"
+                        break
+                    end
+                    if ac_osc_j - ac_osc_body_start >= OSC_MAX_BODY then
+                        set ac_osc_oversize to yes
+                        break
+                    end
+                    set ac_osc_j to ac_osc_j + 1
+                end
+            else
+                if ac_osc_j - ac_osc_body_start >= OSC_MAX_BODY then
+                    set ac_osc_oversize to yes
                     break
                 end
                 set ac_osc_j to ac_osc_j + 1
             end
-            set ac_osc_j to ac_osc_j + 1
         end
         if ac_osc_oversize then
-            give back {command: -1, stop: ac_osc_count, allowed: no, osc8_ok: no, open: no}
+            set ac_osc_resume to ac_osc_body_start + OSC_MAX_BODY
+            if ac_osc_resume <= ac_osc_start then
+                set ac_osc_resume to ac_osc_start + 1
+            end
+            if ac_osc_resume > ac_osc_count then
+                set ac_osc_resume to ac_osc_count
+            end
+            give back {command: -1, stop: ac_osc_resume, allowed: no, osc8_ok: no, open: no, oversize: yes}
         end
         if ac_osc_term is "abort" then
             if ac_osc_stop <= ac_osc_start then
                 set ac_osc_stop to ac_osc_start + 1
             end
-            give back {command: -1, stop: ac_osc_stop, allowed: no, osc8_ok: no, open: no}
+            give back {command: -1, stop: ac_osc_stop, allowed: no, osc8_ok: no, open: no, oversize: no}
         end
         if ac_osc_stop <= ac_osc_start then
             set ac_osc_stop to ac_osc_start + 1
         end
         if ac_osc_command < 0 then
-            give back {command: -1, stop: ac_osc_stop, allowed: no, osc8_ok: no, open: no}
+            give back {command: -1, stop: ac_osc_stop, allowed: no, osc8_ok: no, open: no, oversize: no}
         end
         // Command number may carry leading zeros; normalize returned command
         // numerically while preserving the original bytes when allowed.
@@ -1396,7 +1462,7 @@ module cli_ansi_color
         else
             set ac_osc_allowed to no
         end
-        give back {command: ac_osc_command, stop: ac_osc_stop, allowed: ac_osc_allowed, osc8_ok: ac_osc8_ok, open: ac_osc8_open}
+        give back {command: ac_osc_command, stop: ac_osc_stop, allowed: ac_osc_allowed, osc8_ok: ac_osc8_ok, open: ac_osc8_open, oversize: no}
     end
 
     // True when an OSC 8 hyperlink (non-empty URI) is left open. This walks
@@ -1446,13 +1512,6 @@ module cli_ansi_color
             end
         end
         give back ac_o8_open
-    end
-
-    to _ac_osc_is_allowed(ac_oa_command)
-        if ac_oa_command is 0 or ac_oa_command is 2 or ac_oa_command is 8 then
-            give back yes
-        end
-        give back no
     end
 
     to _ac_csi_scan(ac_cs_source, ac_cs_start, ac_cs_count)
@@ -1520,15 +1579,22 @@ module cli_ansi_color
                     end
                 end
                 set ac_ss_i to ac_ss_i + 1
-            else if ac_ss_b is C1_LEAD_BYTE then
-                if ac_ss_i + 1 < ac_ss_count then
-                    if ac_ss_source[ac_ss_i + 1] is C1_ST_BYTE then
-                        give back ac_ss_i + 2
-                    end
-                end
-                set ac_ss_i to ac_ss_i + 1
             else if ac_ss_b is CAN_BYTE or ac_ss_b is SUB_BYTE then
                 give back ac_ss_i + 1
+            else if ac_ss_b >= 128 then
+                set ac_ss_span to _ac_span(ac_ss_source, ac_ss_i)
+                if ac_ss_span > 1 then
+                    set ac_ss_code to _ac_code_at(ac_ss_source, ac_ss_i)
+                    if ac_ss_code is C1_ST_BYTE then
+                        give back ac_ss_i + ac_ss_span
+                    end
+                    set ac_ss_i to ac_ss_i + ac_ss_span
+                else
+                    if ac_ss_b is C1_ST_BYTE then
+                        give back ac_ss_i + 1
+                    end
+                    set ac_ss_i to ac_ss_i + 1
+                end
             else
                 set ac_ss_i to ac_ss_i + 1
             end
@@ -1536,12 +1602,12 @@ module cli_ansi_color
         give back ac_ss_count
     end
 
-    // Caller-text byte allowlist: printable ASCII (0x20..0x7E), UTF-8
-    // continuation/lead bytes (0x80..0xFF, validated as part of the source
-    // text), and the two documented safe whitespace controls TAB (0x09) and
-    // LF (0x0A). Every other C0 control (NUL, BEL, BS, CR, ESC, SO/SI, VT,
-    // FF, ...) and DEL (0x7F) is stripped. Recognised safe escape sequences
-    // are emitted only from their explicit parser branches, never from here.
+    // Caller-text byte allowlist for plain ASCII bytes: printable ASCII
+    // (0x20..0x7E) plus the two documented safe whitespace controls TAB
+    // (0x09) and LF (0x0A). Every other C0 control (NUL, BEL, BS, CR, ESC,
+    // SO/SI, VT, FF, ...) and DEL (0x7F) is stripped. Bytes >= 0x80 are
+    // validated as complete UTF-8 scalars by the caller before being emitted;
+    // they are never blindly trusted by this ASCII predicate.
     to _ac_text_byte_safe(ac_tb_byte)
         if ac_tb_byte is 9 or ac_tb_byte is 10 then
             give back yes
@@ -1549,13 +1615,10 @@ module cli_ansi_color
         if ac_tb_byte >= 32 and ac_tb_byte <= 126 then
             give back yes
         end
-        if ac_tb_byte >= 128 then
-            give back yes
-        end
         give back no
     end
 
-    to _ac_sanitize_caller_text(ac_sc_text)
+    to _ac_sanitize_caller_text(ac_sc_text, ac_sc_allow_osc)
         set ac_sc_source to bytes.from_text(ac_sc_text)
         set ac_sc_count to length(ac_sc_source)
         set ac_sc_out to []
@@ -1567,14 +1630,15 @@ module cli_ansi_color
                 if ac_sc_index + 1 < ac_sc_count then
                     set ac_sc_next to ac_sc_source[ac_sc_index + 1]
                     if ac_sc_next is 93 then
-                        // ESC ] OSC
+                        // ESC ] OSC. Terminal state escapes (titles/links)
+                        // are default-denied; callers opt in explicitly.
                         set ac_sc_scan to _ac_osc_scan(ac_sc_source, ac_sc_index + 2, ac_sc_count)
-                        if ac_sc_scan.allowed is yes then
+                        if ac_sc_allow_osc is yes and ac_sc_scan.allowed is yes then
                             set ac_sc_j to ac_sc_index
-                                    while ac_sc_j < ac_sc_scan.stop
-                                        append("ac_sc_out", ac_sc_source[ac_sc_j])
-                                        set ac_sc_j to ac_sc_j + 1
-                                    end
+                            while ac_sc_j < ac_sc_scan.stop
+                                append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                set ac_sc_j to ac_sc_j + 1
+                            end
                         end
                         set ac_sc_index to ac_sc_scan.stop
                         set ac_sc_handled to yes
@@ -1584,14 +1648,19 @@ module cli_ansi_color
                         if ac_sc_scan.complete is yes then
                             if _ac_csi_is_allowed(ac_sc_scan) then
                                 set ac_sc_j to ac_sc_index
-                                    while ac_sc_j < ac_sc_scan.stop
-                                        append("ac_sc_out", ac_sc_source[ac_sc_j])
-                                        set ac_sc_j to ac_sc_j + 1
-                                    end
+                                while ac_sc_j < ac_sc_scan.stop
+                                    append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                    set ac_sc_j to ac_sc_j + 1
+                                end
                             end
                             set ac_sc_index to ac_sc_scan.stop
-                            set ac_sc_handled to yes
+                        else
+                            // A truncated CSI at end of input is dropped as a
+                            // whole instead of leaking its parameter bytes as
+                            // visible text ("ESC [31" must not become "[31").
+                            set ac_sc_index to ac_sc_count
                         end
+                        set ac_sc_handled to yes
                     else if ac_sc_next is 80 or ac_sc_next is 88 or ac_sc_next is 94 or ac_sc_next is 95 then
                         // ESC P (DCS), ESC X (SOS), ESC ^ (PM), ESC _ (APC)
                         set ac_sc_index to _ac_string_stop(ac_sc_source, ac_sc_index + 2, ac_sc_count)
@@ -1622,6 +1691,11 @@ module cli_ansi_color
                                 set ac_sc_index to ac_sc_j
                                 set ac_sc_handled to yes
                             end
+                        else
+                            // Truncated ESC intermediate at EOF is dropped
+                            // whole rather than leaking its intermediate bytes.
+                            set ac_sc_index to ac_sc_count
+                            set ac_sc_handled to yes
                         end
                     else if ac_sc_next >= 48 and ac_sc_next <= 126 then
                         // Any other complete ESC Fe/Fs/Fp/Fn sequence (RIS,
@@ -1645,12 +1719,12 @@ module cli_ansi_color
                 if ac_sc_next >= C1_MIN_BYTE and ac_sc_next <= C1_MAX_BYTE then
                     if ac_sc_next is C1_OSC_BYTE then
                         set ac_sc_scan to _ac_osc_scan(ac_sc_source, ac_sc_index + 2, ac_sc_count)
-                        if ac_sc_scan.allowed is yes then
+                        if ac_sc_allow_osc is yes and ac_sc_scan.allowed is yes then
                             set ac_sc_j to ac_sc_index
-                                    while ac_sc_j < ac_sc_scan.stop
-                                        append("ac_sc_out", ac_sc_source[ac_sc_j])
-                                        set ac_sc_j to ac_sc_j + 1
-                                    end
+                            while ac_sc_j < ac_sc_scan.stop
+                                append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                set ac_sc_j to ac_sc_j + 1
+                            end
                         end
                         set ac_sc_index to ac_sc_scan.stop
                         set ac_sc_handled to yes
@@ -1659,17 +1733,26 @@ module cli_ansi_color
                         if ac_sc_scan.complete is yes then
                             if _ac_csi_is_allowed(ac_sc_scan) then
                                 set ac_sc_j to ac_sc_index
-                                    while ac_sc_j < ac_sc_scan.stop
-                                        append("ac_sc_out", ac_sc_source[ac_sc_j])
-                                        set ac_sc_j to ac_sc_j + 1
-                                    end
+                                while ac_sc_j < ac_sc_scan.stop
+                                    append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                    set ac_sc_j to ac_sc_j + 1
+                                end
                             end
                             set ac_sc_index to ac_sc_scan.stop
                         else
-                            // Malformed/incomplete C1 CSI: drop the C1
-                            // introducer pair and leave following printable
-                            // bytes as ordinary text.
-                            set ac_sc_index to ac_sc_index + 2
+                            // Malformed/incomplete C1 CSI: drop the whole
+                            // truncated tail.
+                            set ac_sc_index to ac_sc_count
+                        end
+                        set ac_sc_handled to yes
+                    else if ac_sc_next is C1_SS3_BYTE then
+                        // C1 SS3 consumes one following final byte when
+                        // present, matching strip_ansi's SS3 scanner.
+                        set ac_sc_index to ac_sc_index + 2
+                        if ac_sc_index < ac_sc_count then
+                            if ac_sc_source[ac_sc_index] >= 48 and ac_sc_source[ac_sc_index] <= 126 then
+                                set ac_sc_index to ac_sc_index + 1
+                            end
                         end
                         set ac_sc_handled to yes
                     else if ac_sc_next is C1_DCS_BYTE or ac_sc_next is C1_SOS_BYTE or ac_sc_next is C1_PM_BYTE or ac_sc_next is C1_APC_BYTE then
@@ -1683,54 +1766,117 @@ module cli_ansi_color
                         set ac_sc_handled to yes
                     end
                 end
+            else if ac_sc_byte >= 128 and ac_sc_byte <= 159 then
+                // Raw C1 bytes are invalid UTF-8 starts but must still be
+                // interpreted as C1 controls (never re-emitted raw). Their
+                // payload is consumed identically to the C2-encoded forms;
+                // raw controls themselves are always dropped.
+                if ac_sc_byte is C1_CSI_BYTE then
+                    set ac_sc_scan to _ac_csi_scan(ac_sc_source, ac_sc_index + 1, ac_sc_count)
+                    if ac_sc_scan.complete is yes then
+                        set ac_sc_index to ac_sc_scan.stop
+                    else
+                        set ac_sc_index to ac_sc_count
+                    end
+                else if ac_sc_byte is C1_OSC_BYTE then
+                    set ac_sc_scan to _ac_osc_scan(ac_sc_source, ac_sc_index + 1, ac_sc_count)
+                    set ac_sc_index to ac_sc_scan.stop
+                else if ac_sc_byte is C1_SS3_BYTE then
+                    set ac_sc_index to ac_sc_index + 1
+                    if ac_sc_index < ac_sc_count then
+                        if ac_sc_source[ac_sc_index] >= 48 and ac_sc_source[ac_sc_index] <= 126 then
+                            set ac_sc_index to ac_sc_index + 1
+                        end
+                    end
+                else if ac_sc_byte is C1_DCS_BYTE or ac_sc_byte is C1_SOS_BYTE or ac_sc_byte is C1_PM_BYTE or ac_sc_byte is C1_APC_BYTE then
+                    set ac_sc_index to _ac_string_stop(ac_sc_source, ac_sc_index + 1, ac_sc_count)
+                else
+                    set ac_sc_index to ac_sc_index + 1
+                end
+                set ac_sc_handled to yes
             end
             if not ac_sc_handled then
-                if _ac_text_byte_safe(ac_sc_byte) then
-                    append("ac_sc_out", ac_sc_byte)
+                if ac_sc_byte >= 128 then
+                    // Validate every high byte as a complete UTF-8 scalar.
+                    // Invalid/overlong/truncated sequences and raw C1 bytes
+                    // are dropped instead of being emitted or crashing
+                    // bytes.text().
+                    set ac_sc_span to _ac_span(ac_sc_source, ac_sc_index)
+                    if ac_sc_span <= 1 then
+                        set ac_sc_index to ac_sc_index + 1
+                    else
+                        set ac_sc_code to _ac_code_at(ac_sc_source, ac_sc_index)
+                        if ac_sc_code >= 160 then
+                            set ac_sc_j to ac_sc_index
+                            while ac_sc_j < ac_sc_index + ac_sc_span
+                                append("ac_sc_out", ac_sc_source[ac_sc_j])
+                                set ac_sc_j to ac_sc_j + 1
+                            end
+                        end
+                        set ac_sc_index to ac_sc_index + ac_sc_span
+                    end
+                else
+                    if _ac_text_byte_safe(ac_sc_byte) then
+                        append("ac_sc_out", ac_sc_byte)
+                    end
+                    set ac_sc_index to ac_sc_index + 1
                 end
-                set ac_sc_index to ac_sc_index + 1
             end
         end
         give back bytes.text(ac_sc_out)
     end
 
-    to _styled_text(st_prefix, st_text)
-        set st_body to _ac_sanitize_caller_text(st_text)
+    to _ac_allow_osc_option(ac_ao_options)
+        if ac_ao_options is nothing then
+            give back no
+        end
+        if not is_record(ac_ao_options) then
+            _fail("options must be a record")
+        end
+        give back _is_yes(_field(ac_ao_options, "allow_osc", no))
+    end
+
+    to _styled_text(st_prefix, st_text, st_options)
+        set st_allow_osc to _ac_allow_osc_option(st_options)
+        set st_body to _ac_sanitize_caller_text(st_text, st_allow_osc)
         if _ac_scan_end_mode(st_body) is not SCAN_NORMAL then
             set st_body to st_body + ST_SEQUENCE
         end
-        // Close an OSC 8 hyperlink left open by the caller's text before the
-        // trailing SGR RESET, otherwise the RESET is absorbed into the link and
-        // the hyperlink leaks into every following line.
-        if text.index_of(st_body, "\u001b]") is not nothing or text.index_of(st_body, "\u009d") is not nothing then
-            if _ac_osc8_open(st_body) then
-                set st_body to st_body + OSC8_CLOSE
+        // Close an OSC 8 hyperlink left open by opt-in caller text before the
+        // trailing SGR RESET, otherwise the RESET is absorbed into the link
+        // and the hyperlink leaks into every following line.
+        if st_allow_osc is yes then
+            if text.index_of(st_body, "\u001b]") is not nothing or text.index_of(st_body, "\u009d") is not nothing then
+                if _ac_osc8_open(st_body) then
+                    set st_body to st_body + OSC8_CLOSE
+                end
             end
         end
         give back st_prefix + st_body + RESET
     end
 
-    to colorize(cfc_cz_value, cfc_cz_color)
+    to colorize(cfc_cz_value, cfc_cz_color, cfc_cz_options)
         set cfc_cz_text to _require_text(cfc_cz_value, "text")
         set cfc_cz_code to _color_code(cfc_cz_color)
-        give back _styled_text(ESC + "[" + cfc_cz_code + "m", cfc_cz_text)
+        give back _styled_text(ESC + "[" + cfc_cz_code + "m", cfc_cz_text, cfc_cz_options)
     end
 
-    to style_bold(cfc_sb_value)
+    to style_bold(cfc_sb_value, cfc_sb_options)
         set cfc_sb_text to _require_text(cfc_sb_value, "text")
-        give back _styled_text(ESC + "[1m", cfc_sb_text)
+        give back _styled_text(ESC + "[1m", cfc_sb_text, cfc_sb_options)
     end
 
-    to bold(cfc_bd_value)
-        give back style_bold(cfc_bd_value)
+    to bold(cfc_bd_value, cfc_bd_options)
+        set cfc_bd_text to _require_text(cfc_bd_value, "text")
+        give back _styled_text(ESC + "[1m", cfc_bd_text, cfc_bd_options)
     end
 
-    to dim(cfc_dm_value)
+    to dim(cfc_dm_value, cfc_dm_options)
         set cfc_dm_text to _require_text(cfc_dm_value, "text")
-        give back _styled_text(ESC + "[2m", cfc_dm_text)
+        give back _styled_text(ESC + "[2m", cfc_dm_text, cfc_dm_options)
     end
 
-    to fg_rgb(cfc_fg_value, cfc_fg_red, cfc_fg_green, cfc_fg_blue)
+    to fg_rgb(cfc_fg_value, cfc_fg_red, cfc_fg_green, cfc_fg_blue, cfc_fg_options)
         set cfc_fg_text to _require_text(cfc_fg_value, "text")
         set cfc_fg_code to ""
         if is_list(cfc_fg_red) then
@@ -1749,7 +1895,7 @@ module cli_ansi_color
             end
             set cfc_fg_code to _rgb_code(cfc_fg_red, cfc_fg_green, cfc_fg_blue)
         end
-        give back _styled_text(ESC + "[" + cfc_fg_code + "m", cfc_fg_text)
+        give back _styled_text(ESC + "[" + cfc_fg_code + "m", cfc_fg_text, cfc_fg_options)
     end
 
     to hex_to_ansi(cfc_ha_value, cfc_ha_options)
@@ -1771,47 +1917,386 @@ module cli_ansi_color
     end
 
 
+    to _ac_fast_strip_leftover_osc(cfc_fl_text)
+        set cfc_fl_len to length(cfc_fl_text)
+        set cfc_fl_base to 0
+        set cfc_fl_out to ""
+        while cfc_fl_base < cfc_fl_len
+            set cfc_fl_rest to text.slice(cfc_fl_text, cfc_fl_base, cfc_fl_len - cfc_fl_base)
+            set cfc_fl_esc to text.index_of(cfc_fl_rest, "\u001b")
+            if cfc_fl_esc is nothing then
+                set cfc_fl_out to cfc_fl_out + cfc_fl_rest
+                give back cfc_fl_out
+            end
+            if cfc_fl_esc > 0 then
+                set cfc_fl_out to cfc_fl_out + text.slice(cfc_fl_rest, 0, cfc_fl_esc)
+                set cfc_fl_base to cfc_fl_base + cfc_fl_esc
+                set cfc_fl_rest to text.slice(cfc_fl_rest, cfc_fl_esc, length(cfc_fl_rest) - cfc_fl_esc)
+            end
+            if not starts_with(cfc_fl_rest, "\u001b]") then
+                give back nothing
+            end
+            set cfc_fl_body to 2
+            set cfc_fl_digits to 0
+            while cfc_fl_body < length(cfc_fl_rest) and cfc_fl_digits < OSC_MAX_DIGITS
+                if text.index_of("0123456789", text.slice(cfc_fl_rest, cfc_fl_body, 1)) is nothing then
+                    break
+                end
+                set cfc_fl_digits to cfc_fl_digits + 1
+                set cfc_fl_body to cfc_fl_body + 1
+            end
+            set cfc_fl_suffix to text.slice(cfc_fl_rest, cfc_fl_body, length(cfc_fl_rest) - cfc_fl_body)
+            set cfc_fl_bel to text.index_of(cfc_fl_suffix, "\u0007")
+            set cfc_fl_st to text.index_of(cfc_fl_suffix, "\u001b\\")
+            set cfc_fl_end to -1
+            set cfc_fl_term to 0
+            if cfc_fl_bel is not nothing then
+                if cfc_fl_st is nothing then
+                    set cfc_fl_end to cfc_fl_bel
+                    set cfc_fl_term to 1
+                else if cfc_fl_bel < cfc_fl_st then
+                    set cfc_fl_end to cfc_fl_bel
+                    set cfc_fl_term to 1
+                else
+                    set cfc_fl_end to cfc_fl_st
+                    set cfc_fl_term to 2
+                end
+            else if cfc_fl_st is not nothing then
+                set cfc_fl_end to cfc_fl_st
+                set cfc_fl_term to 2
+            end
+            if cfc_fl_end >= 0 and cfc_fl_end <= OSC_MAX_BODY then
+                set cfc_fl_base to cfc_fl_base + cfc_fl_body + cfc_fl_end + cfc_fl_term
+            else
+                set cfc_fl_drop to cfc_fl_body + OSC_MAX_BODY
+                if cfc_fl_drop > length(cfc_fl_rest) then
+                    set cfc_fl_drop to length(cfc_fl_rest)
+                end
+                set cfc_fl_base to cfc_fl_base + cfc_fl_drop
+            end
+        end
+        if cfc_fl_out is "" then
+            give back ""
+        end
+        give back cfc_fl_out
+    end
+
     to strip_ansi(cfc_sa_value)
         set cfc_sa_text to _require_text(cfc_sa_value, "text")
         if text.index_of(cfc_sa_text, "\u001b") is nothing then
             if not regex.is_match(cfc_sa_text, C1_CHAR_PATTERN) then
-                give back cfc_sa_text
+                if not regex.is_match(cfc_sa_text, PLAIN_CONTROL_STRIP_PATTERN) then
+                    give back cfc_sa_text
+                end
             end
         end
+        // Native-regex fast path handles valid text without C1 controls or
+        // banned C0/DEL bytes; OSC sequences are matched only within the
+        // bounded body or handed to the bounded leftover helper, and anything
+        // else falls back to the validated byte scanner below so invariants
+        // match the styled caller-text sanitizer exactly.
         if length(cfc_sa_text) >= FAST_PATH_MIN then
-            if text.index_of(cfc_sa_text, "\u0018") is nothing and text.index_of(cfc_sa_text, "\u001a") is nothing then
+            if not regex.is_match(cfc_sa_text, FAST_PATH_UNSAFE_PATTERN) then
                 set cfc_sa_fast to regex.replace(cfc_sa_text, ANSI_FAST_PATTERN, "")
                 if text.index_of(cfc_sa_fast, "\u001b") is nothing and not regex.is_match(cfc_sa_fast, C1_CHAR_PATTERN) then
                     give back cfc_sa_fast
+                end
+                // Leftover ESC introducers are OSC sequences that were too
+                // large or contained ESC bytes the bounded regex alternative
+                // deliberately skipped. Handle pure-ASCII leftovers with the
+                // exact bounded-resume rule before falling back to the byte
+                // scanner (which remains the reference implementation).
+                if not regex.is_match(cfc_sa_text, "[^\u0000-\u007f]") then
+                    if text.index_of(cfc_sa_text, "\u001b]") is not nothing then
+                        set cfc_sa_leftover to _ac_fast_strip_leftover_osc(cfc_sa_fast)
+                        if cfc_sa_leftover is not nothing then
+                            give back cfc_sa_leftover
+                        end
+                    end
                 end
             end
         end
         set cfc_sa_source to bytes.from_text(cfc_sa_text)
         set cfc_sa_count to length(cfc_sa_source)
-        set cfc_sa_pieces to []
+        set cfc_sa_out to []
         set cfc_sa_index to 0
         set cfc_sa_mode to SCAN_NORMAL
         set cfc_sa_allow_bel to no
         set cfc_sa_prefixing to no
+        set cfc_sa_osc_bound to no
+        set cfc_sa_osc_seen to 0
         while cfc_sa_index < cfc_sa_count
-            set cfc_sa_stop to cfc_sa_index + SCAN_CHUNK_BYTES
-            if cfc_sa_stop > cfc_sa_count then
-                set cfc_sa_stop to cfc_sa_count
+            set cfc_sa_byte to cfc_sa_source[cfc_sa_index]
+            if cfc_sa_mode is SCAN_NORMAL then
+                if cfc_sa_byte is ESC_BYTE then
+                    set cfc_sa_mode to SCAN_ESC
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte is C1_LEAD_BYTE and cfc_sa_index + 1 < cfc_sa_count then
+                    set cfc_sa_next to cfc_sa_source[cfc_sa_index + 1]
+                    if cfc_sa_next < C1_MIN_BYTE or cfc_sa_next > C1_MAX_BYTE then
+                        // C2 followed by a non-C1 scalar is ordinary valid UTF-8
+                        // (for example U+00A0 NBSP); fall through to validation.
+                        set cfc_sa_span to _ac_span(cfc_sa_source, cfc_sa_index)
+                        if cfc_sa_span > 1 then
+                            set cfc_sa_code to _ac_code_at(cfc_sa_source, cfc_sa_index)
+                            if cfc_sa_code >= 160 then
+                                set cfc_sa_j to cfc_sa_index
+                                while cfc_sa_j < cfc_sa_index + cfc_sa_span
+                                    append("cfc_sa_out", cfc_sa_source[cfc_sa_j])
+                                    set cfc_sa_j to cfc_sa_j + 1
+                                end
+                            end
+                            set cfc_sa_index to cfc_sa_index + cfc_sa_span
+                        else
+                            set cfc_sa_index to cfc_sa_index + 1
+                        end
+                    else if cfc_sa_next is C1_CSI_BYTE then
+                        set cfc_sa_mode to SCAN_CSI
+                        set cfc_sa_prefixing to yes
+                        set cfc_sa_index to cfc_sa_index + 2
+                    else if cfc_sa_next is C1_OSC_BYTE then
+                        set cfc_sa_mode to SCAN_STRING
+                        set cfc_sa_allow_bel to yes
+                        set cfc_sa_osc_bound to yes
+                        set cfc_sa_osc_seen to 0
+                        set cfc_sa_prefix_digits to 0
+                        set cfc_sa_index to cfc_sa_index + 2
+                        while cfc_sa_index < cfc_sa_count and cfc_sa_prefix_digits < OSC_MAX_DIGITS
+                            if cfc_sa_source[cfc_sa_index] >= 48 and cfc_sa_source[cfc_sa_index] <= 57 then
+                                set cfc_sa_prefix_digits to cfc_sa_prefix_digits + 1
+                                set cfc_sa_index to cfc_sa_index + 1
+                            else
+                                break
+                            end
+                        end
+                    else if cfc_sa_next is C1_DCS_BYTE or cfc_sa_next is C1_SOS_BYTE or cfc_sa_next is C1_PM_BYTE or cfc_sa_next is C1_APC_BYTE then
+                        set cfc_sa_mode to SCAN_STRING
+                        set cfc_sa_allow_bel to no
+                        set cfc_sa_osc_bound to no
+                        set cfc_sa_index to cfc_sa_index + 2
+                    else if cfc_sa_next is C1_SS3_BYTE then
+                        set cfc_sa_mode to SCAN_SS3
+                        set cfc_sa_index to cfc_sa_index + 2
+                    else
+                        set cfc_sa_mode to SCAN_NORMAL
+                        set cfc_sa_index to cfc_sa_index + 2
+                    end
+                else if cfc_sa_byte >= 128 and cfc_sa_byte <= 159 then
+                    // Raw C1 byte: treat as its control meaning and drop.
+                    if cfc_sa_byte is C1_CSI_BYTE then
+                        set cfc_sa_mode to SCAN_CSI
+                        set cfc_sa_prefixing to yes
+                        set cfc_sa_index to cfc_sa_index + 1
+                    else if cfc_sa_byte is C1_OSC_BYTE then
+                        set cfc_sa_mode to SCAN_STRING
+                        set cfc_sa_allow_bel to yes
+                        set cfc_sa_osc_bound to yes
+                        set cfc_sa_osc_seen to 0
+                        set cfc_sa_prefix_digits to 0
+                        set cfc_sa_index to cfc_sa_index + 1
+                        while cfc_sa_index < cfc_sa_count and cfc_sa_prefix_digits < OSC_MAX_DIGITS
+                            if cfc_sa_source[cfc_sa_index] >= 48 and cfc_sa_source[cfc_sa_index] <= 57 then
+                                set cfc_sa_prefix_digits to cfc_sa_prefix_digits + 1
+                                set cfc_sa_index to cfc_sa_index + 1
+                            else
+                                break
+                            end
+                        end
+                    else if cfc_sa_byte is C1_DCS_BYTE or cfc_sa_byte is C1_SOS_BYTE or cfc_sa_byte is C1_PM_BYTE or cfc_sa_byte is C1_APC_BYTE then
+                        set cfc_sa_mode to SCAN_STRING
+                        set cfc_sa_allow_bel to no
+                        set cfc_sa_osc_bound to no
+                        set cfc_sa_index to cfc_sa_index + 1
+                    else if cfc_sa_byte is C1_SS3_BYTE then
+                        set cfc_sa_mode to SCAN_SS3
+                        set cfc_sa_index to cfc_sa_index + 1
+                    else
+                        set cfc_sa_index to cfc_sa_index + 1
+                    end
+                else if cfc_sa_byte >= 128 then
+                    // Validate every high byte as a complete UTF-8 scalar.
+                    // Invalid/overlong/truncated bytes are dropped rather
+                    // than emitted or passed to bytes.text().
+                    set cfc_sa_span to _ac_span(cfc_sa_source, cfc_sa_index)
+                    if cfc_sa_span <= 1 then
+                        set cfc_sa_index to cfc_sa_index + 1
+                    else
+                        set cfc_sa_code to _ac_code_at(cfc_sa_source, cfc_sa_index)
+                        if cfc_sa_code >= 160 then
+                            set cfc_sa_j to cfc_sa_index
+                            while cfc_sa_j < cfc_sa_index + cfc_sa_span
+                                append("cfc_sa_out", cfc_sa_source[cfc_sa_j])
+                                set cfc_sa_j to cfc_sa_j + 1
+                            end
+                        end
+                        set cfc_sa_index to cfc_sa_index + cfc_sa_span
+                    end
+                else if cfc_sa_byte is 9 or cfc_sa_byte is 10 then
+                    append("cfc_sa_out", cfc_sa_byte)
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte < 32 or cfc_sa_byte is 127 then
+                    // Strip C0 controls except TAB/LF, and DEL.
+                    set cfc_sa_index to cfc_sa_index + 1
+                else
+                    append("cfc_sa_out", cfc_sa_byte)
+                    set cfc_sa_index to cfc_sa_index + 1
+                end
+            else if cfc_sa_mode is SCAN_ESC then
+                if cfc_sa_byte is 91 then
+                    set cfc_sa_mode to SCAN_CSI
+                    set cfc_sa_prefixing to yes
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte is 93 then
+                    set cfc_sa_mode to SCAN_STRING
+                    set cfc_sa_allow_bel to yes
+                    set cfc_sa_osc_bound to yes
+                    set cfc_sa_osc_seen to 0
+                    set cfc_sa_prefix_digits to 0
+                    set cfc_sa_index to cfc_sa_index + 1
+                    while cfc_sa_index < cfc_sa_count and cfc_sa_prefix_digits < OSC_MAX_DIGITS
+                        if cfc_sa_source[cfc_sa_index] >= 48 and cfc_sa_source[cfc_sa_index] <= 57 then
+                            set cfc_sa_prefix_digits to cfc_sa_prefix_digits + 1
+                            set cfc_sa_index to cfc_sa_index + 1
+                        else
+                            break
+                        end
+                    end
+                else if cfc_sa_byte is 79 then
+                    set cfc_sa_mode to SCAN_SS3
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte is 80 or cfc_sa_byte is 88 or cfc_sa_byte is 94 or cfc_sa_byte is 95 then
+                    set cfc_sa_mode to SCAN_STRING
+                    set cfc_sa_allow_bel to no
+                    set cfc_sa_osc_bound to no
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte >= INTERMEDIATE_MIN_BYTE and cfc_sa_byte <= INTERMEDIATE_MAX_BYTE then
+                    set cfc_sa_mode to SCAN_ESC_INTERMEDIATE
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte >= FINAL_MIN_BYTE and cfc_sa_byte <= FINAL_MAX_BYTE then
+                    set cfc_sa_mode to SCAN_NORMAL
+                    set cfc_sa_index to cfc_sa_index + 1
+                else
+                    set cfc_sa_mode to SCAN_NORMAL
+                end
+            else if cfc_sa_mode is SCAN_CSI then
+                if cfc_sa_prefixing and contains(CSI_PREFIX_BYTES, cfc_sa_byte) then
+                    set cfc_sa_prefixing to no
+                    set cfc_sa_index to cfc_sa_index + 1
+                else
+                    set cfc_sa_prefixing to no
+                    if cfc_sa_byte >= CSI_FINAL_MIN_BYTE and cfc_sa_byte <= FINAL_MAX_BYTE then
+                        set cfc_sa_mode to SCAN_NORMAL
+                        set cfc_sa_index to cfc_sa_index + 1
+                    else if cfc_sa_byte < INTERMEDIATE_MIN_BYTE or cfc_sa_byte > CSI_PARAM_MAX_BYTE then
+                        set cfc_sa_mode to SCAN_NORMAL
+                    else
+                        set cfc_sa_index to cfc_sa_index + 1
+                    end
+                end
+            else if cfc_sa_mode is SCAN_STRING then
+                if cfc_sa_allow_bel and cfc_sa_byte is BEL_BYTE then
+                    set cfc_sa_mode to SCAN_NORMAL
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte is CAN_BYTE or cfc_sa_byte is SUB_BYTE then
+                    // CAN/SUB abort the string and are C0 controls, so they
+                    // are dropped before resuming normal scanning.
+                    set cfc_sa_mode to SCAN_NORMAL
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte is ESC_BYTE then
+                    if cfc_sa_index + 1 < cfc_sa_count then
+                        if cfc_sa_source[cfc_sa_index + 1] is BACKSLASH_BYTE then
+                            set cfc_sa_mode to SCAN_NORMAL
+                            set cfc_sa_index to cfc_sa_index + 2
+                        else
+                            if cfc_sa_osc_bound then
+                                if cfc_sa_osc_seen >= OSC_MAX_BODY then
+                                    set cfc_sa_mode to SCAN_NORMAL
+                                else
+                                    set cfc_sa_osc_seen to cfc_sa_osc_seen + 1
+                                    set cfc_sa_index to cfc_sa_index + 1
+                                end
+                            else
+                                set cfc_sa_index to cfc_sa_index + 1
+                            end
+                        end
+                    else
+                        if cfc_sa_osc_bound then
+                            if cfc_sa_osc_seen >= OSC_MAX_BODY then
+                                set cfc_sa_mode to SCAN_NORMAL
+                            else
+                                set cfc_sa_osc_seen to cfc_sa_osc_seen + 1
+                                set cfc_sa_index to cfc_sa_index + 1
+                            end
+                        else
+                            set cfc_sa_index to cfc_sa_index + 1
+                        end
+                    end
+                else if cfc_sa_byte >= 128 then
+                    set cfc_sa_span to _ac_span(cfc_sa_source, cfc_sa_index)
+                    if cfc_sa_span > 1 then
+                        set cfc_sa_code to _ac_code_at(cfc_sa_source, cfc_sa_index)
+                        if cfc_sa_code is C1_ST_BYTE then
+                            set cfc_sa_mode to SCAN_NORMAL
+                            set cfc_sa_index to cfc_sa_index + cfc_sa_span
+                        else if cfc_sa_osc_bound then
+                            if cfc_sa_osc_seen >= OSC_MAX_BODY then
+                                set cfc_sa_mode to SCAN_NORMAL
+                            else if cfc_sa_osc_seen + cfc_sa_span > OSC_MAX_BODY then
+                                // Drop the prefix bytes up to the exact OSC
+                                // bound and resume normal scanning there.
+                                set cfc_sa_advance to OSC_MAX_BODY - cfc_sa_osc_seen
+                                set cfc_sa_osc_seen to OSC_MAX_BODY
+                                set cfc_sa_index to cfc_sa_index + cfc_sa_advance
+                                set cfc_sa_mode to SCAN_NORMAL
+                            else
+                                set cfc_sa_osc_seen to cfc_sa_osc_seen + cfc_sa_span
+                                set cfc_sa_index to cfc_sa_index + cfc_sa_span
+                            end
+                        else
+                            set cfc_sa_index to cfc_sa_index + cfc_sa_span
+                        end
+                    else if cfc_sa_byte is C1_ST_BYTE then
+                        set cfc_sa_mode to SCAN_NORMAL
+                        set cfc_sa_index to cfc_sa_index + 1
+                    else if cfc_sa_osc_bound and cfc_sa_osc_seen >= OSC_MAX_BODY then
+                        // Oversized OSC body: drop introducer + prefix + the
+                        // first OSC_MAX_BODY bytes, and resume scanning at
+                        // this byte instead of jumping to EOF.
+                        set cfc_sa_mode to SCAN_NORMAL
+                    else
+                        if cfc_sa_osc_bound then
+                            set cfc_sa_osc_seen to cfc_sa_osc_seen + 1
+                        end
+                        set cfc_sa_index to cfc_sa_index + 1
+                    end
+                else if cfc_sa_osc_bound and cfc_sa_osc_seen >= OSC_MAX_BODY then
+                    // Oversized OSC body: drop introducer + prefix + the first
+                    // OSC_MAX_BODY body bytes, then resume normal scanning at
+                    // this byte instead of jumping to EOF.
+                    set cfc_sa_mode to SCAN_NORMAL
+                else
+                    if cfc_sa_osc_bound then
+                        set cfc_sa_osc_seen to cfc_sa_osc_seen + 1
+                    end
+                    set cfc_sa_index to cfc_sa_index + 1
+                end
+            else if cfc_sa_mode is SCAN_SS3 then
+                if cfc_sa_byte >= FINAL_MIN_BYTE and cfc_sa_byte <= FINAL_MAX_BYTE then
+                    set cfc_sa_index to cfc_sa_index + 1
+                end
+                set cfc_sa_mode to SCAN_NORMAL
+            else
+                if cfc_sa_byte >= INTERMEDIATE_MIN_BYTE and cfc_sa_byte <= INTERMEDIATE_MAX_BYTE then
+                    set cfc_sa_index to cfc_sa_index + 1
+                else if cfc_sa_byte >= FINAL_MIN_BYTE and cfc_sa_byte <= FINAL_MAX_BYTE then
+                    set cfc_sa_mode to SCAN_NORMAL
+                    set cfc_sa_index to cfc_sa_index + 1
+                else
+                    set cfc_sa_mode to SCAN_NORMAL
+                end
             end
-            set cfc_sa_part to _scan_ansi_range(cfc_sa_source, cfc_sa_index, cfc_sa_stop, cfc_sa_count, cfc_sa_mode, cfc_sa_allow_bel, cfc_sa_prefixing)
-            append("cfc_sa_pieces", cfc_sa_part.out)
-            set cfc_sa_index to cfc_sa_part.next
-            set cfc_sa_mode to cfc_sa_part.mode
-            set cfc_sa_allow_bel to cfc_sa_part.allow_bel
-            set cfc_sa_prefixing to cfc_sa_part.prefixing
         end
-        set cfc_sa_result to []
-        for each cfc_sa_piece in cfc_sa_pieces
-            for each cfc_sa_byte in cfc_sa_piece
-                append("cfc_sa_result", cfc_sa_byte)
-            end
-        end
-        give back bytes.text(cfc_sa_result)
+        give back bytes.text(cfc_sa_out)
     end
 
     to visible_len(cfc_vl_value)
@@ -1911,14 +2396,6 @@ module cli_ansi_color
         give back {found: no, value: nothing}
     end
 
-    to _env_value(cfc_ev_environment, cfc_ev_key)
-        set cfc_ev_entry to _env_lookup(cfc_ev_environment, cfc_ev_key)
-        if cfc_ev_entry.found then
-            give back _env_text(cfc_ev_entry.value)
-        end
-        give back ""
-    end
-
     to _normalize_environment(cfc_ne_value)
         if is_record(cfc_ne_value) or is_list(cfc_ne_value) then
             give back cfc_ne_value
@@ -1961,7 +2438,14 @@ module cli_ansi_color
         set cfc_ps_index to 0
         while cfc_ps_index < cfc_ps_len
             set cfc_ps_char to text.slice(cfc_ps_path, cfc_ps_index, 1)
-            if _ac_is_unsafe_code(_ac_char_code(cfc_ps_char)) then
+            set cfc_ps_code to _ac_char_code(cfc_ps_char)
+            // Reject Windows separators, drive-letter colons and NTFS
+            // alternate-data-stream colons explicitly. Traversal checks only
+            // split on '/', so these must never enter the allowlist path.
+            if cfc_ps_code is 92 or cfc_ps_code is 58 then
+                give back no
+            end
+            if _ac_is_unsafe_code(cfc_ps_code) then
                 give back no
             end
             set cfc_ps_index to cfc_ps_index + 1
@@ -1975,10 +2459,22 @@ module cli_ansi_color
     end
 
     to _ac_path_under(cfc_pu_path, cfc_pu_root)
+        if not is_text(cfc_pu_path) or not is_text(cfc_pu_root) then
+            give back no
+        end
+        if text.index_of(cfc_pu_path, "\\") is not nothing or text.index_of(cfc_pu_root, "\\") is not nothing then
+            give back no
+        end
+        if text.index_of(cfc_pu_path, ":") is not nothing or text.index_of(cfc_pu_root, ":") is not nothing then
+            give back no
+        end
         if cfc_pu_root is "/" then
             // Descendants of the filesystem root begin with "/"; avoid
             // building "//" which never matches a canonical absolute path.
             give back text.starts_with(cfc_pu_path, "/")
+        end
+        if text.starts_with(cfc_pu_root, "/") is not yes then
+            give back no
         end
         if cfc_pu_path is cfc_pu_root then
             give back yes
@@ -2130,8 +2626,53 @@ module cli_ansi_color
         if starts_with(cfc_eb_lower, "env.") or starts_with(cfc_eb_lower, "env_") or starts_with(cfc_eb_lower, "env-") then
             give back yes
         end
-        for each cfc_eb_marker in ["_env", "-env", ".env"]
+        if ends_with(cfc_eb_lower, ".env") or ends_with(cfc_eb_lower, "_env") or ends_with(cfc_eb_lower, "-env") then
+            give back yes
+        end
+        // Marker in the middle is only env-snapshot shaped when the filename
+        // does not masquerade as an arbitrary config type. This rejects
+        // names such as notes_env_backup.json while retaining conventional
+        // snapshots like app_env_42 and app_env_42.snapshot.
+        set cfc_eb_has_middle to no
+        for each cfc_eb_marker in ["_env_", "-env-", ".env."]
             if text.index_of(cfc_eb_lower, cfc_eb_marker) is not nothing then
+                set cfc_eb_has_middle to yes
+            end
+        end
+        if cfc_eb_has_middle is yes then
+            if text.index_of(cfc_eb_lower, ".") is nothing then
+                give back yes
+            end
+            if ends_with(cfc_eb_lower, ".snapshot") or ends_with(cfc_eb_lower, ".env") then
+                give back yes
+            end
+            // Otherwise dots in a middle-marker snapshot may only be decimal
+            // fraction separators from generated tokens (for example
+            // app_env_0.431_0.276). Reject arbitrary config-style extensions
+            // such as notes_env_backup.json.
+            set cfc_eb_scan to 0
+            set cfc_eb_dots_ok to yes
+            while cfc_eb_scan < length(cfc_eb_lower)
+                if text.slice(cfc_eb_lower, cfc_eb_scan, 1) is "." then
+                    set cfc_eb_tail to cfc_eb_scan + 1
+                    while cfc_eb_tail < length(cfc_eb_lower)
+                        set cfc_eb_tc to _ac_char_code(text.slice(cfc_eb_lower, cfc_eb_tail, 1))
+                        if text.slice(cfc_eb_lower, cfc_eb_tail, 1) is "." then
+                            break
+                        end
+                        if not ((cfc_eb_tc >= 48 and cfc_eb_tc <= 57) or cfc_eb_tc is 45 or cfc_eb_tc is 95) then
+                            set cfc_eb_dots_ok to no
+                            break
+                        end
+                        set cfc_eb_tail to cfc_eb_tail + 1
+                    end
+                end
+                if cfc_eb_dots_ok is not yes then
+                    break
+                end
+                set cfc_eb_scan to cfc_eb_scan + 1
+            end
+            if cfc_eb_dots_ok is yes then
                 give back yes
             end
         end

@@ -23,10 +23,10 @@ test "slice3 gaps colorize rejects embedded control bytes in colour names"
     expect A.colorize("x", "\n\tred\r\n") to be "\u001b[31mx\u001b[0m"
 end
 
-test "slice3 gaps strip_ansi aborts C1 CSI at NUL and keeps the C0 byte"
+test "slice3 gaps strip_ansi aborts C1 CSI and strips unsafe C0 or DEL bytes"
     import cli_ansi_color as A
-    expect A.strip_ansi("a\u009b\u0000b") to be "a\u0000b"
-    expect A.strip_ansi("a\u009b\u007fb") to be "a\u007fb"
+    expect A.strip_ansi("a\u009b\u0000b") to be "ab"
+    expect A.strip_ansi("a\u009b\u007fb") to be "ab"
     // C1 SS3 consumes one final byte, then plain text resumes.
     expect A.strip_ansi("\u008fAtext") to be "text"
     expect A.strip_ansi("\u008fObody") to be "body"
@@ -66,7 +66,7 @@ test "slice3 gaps style_bold and bold preserve multiline payloads and strip CR"
     expect A.style_bold(payload) to be esc + "[1m" + cleaned + reset
     expect A.bold(payload) to be esc + "[1m" + cleaned + reset
     expect A.strip_ansi(A.bold(payload)) to be cleaned
-    expect A.visible_len(A.bold(payload)) to be 22
+    expect A.visible_len(A.bold(payload)) to be 24
 end
 
 test "slice3 gaps dim preserves payload and composes with reset"
@@ -129,5 +129,5 @@ test "slice3 gaps visible_len counts controls that are not escapes"
     expect A.visible_len("a\u0018b\u001ac") to be 3
     expect A.visible_len("\u001b[2J\u001b[0m") to be 0
     expect A.visible_len("\u009b2J\u009b0m") to be 0
-    expect A.visible_len("\u001b[31m\n\t\u001b[0m") to be 0
+    expect A.visible_len("\u001b[31m\n\t\u001b[0m") to be 8
 end

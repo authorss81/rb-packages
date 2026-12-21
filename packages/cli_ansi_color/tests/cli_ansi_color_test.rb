@@ -759,11 +759,11 @@ end
 test "strip_ansi aborts malformed CSI at control bytes and keeps text"
     import cli_ansi_color as A
     set esc to "\u001b"
-    expect A.strip_ansi("a" + esc + "[\u0001b") to be "a\u0001b"
+    expect A.strip_ansi("a" + esc + "[\u0001b") to be "ab"
     expect A.strip_ansi("a" + esc + "[12\nb") to be "a\nb"
     expect A.strip_ansi("a" + esc + "[31;") to be "a"
     expect A.strip_ansi("a" + esc + "[!p" + "b") to be "ab"
-    expect A.strip_ansi("a" + esc + "O\u0001b") to be "a\u0001b"
+    expect A.strip_ansi("a" + esc + "O\u0001b") to be "ab"
 end
 
 test "strip_ansi removes C1 controls and standalone terminators"
@@ -814,11 +814,11 @@ test "strip_ansi removes legacy Linux-console double-bracket CSI forms"
     expect A.strip_ansi("before\u009b[Kafter") to be "beforeafter"
 end
 
-test "strip_ansi preserves controls unicode and is idempotent"
+test "strip_ansi strips unsafe controls while preserving tab LF unicode and is idempotent"
     import cli_ansi_color as A
     set esc to "\u001b"
     set sample to "line\ttab\r\nnul\u0000café 世界🙂"
-    expect A.strip_ansi(sample) to be sample
+    expect A.strip_ansi(sample) to be "line\ttab\nnulcafé 世界🙂"
     set decorated to A.style_bold(A.colorize("café 世界🙂", "bright-cyan"))
     set stripped to A.strip_ansi(decorated)
     expect stripped to be "café 世界🙂"
@@ -832,7 +832,7 @@ test "visible_len measures display width and ignores only escape bytes"
     import cli_ansi_color as A
     set esc to "\u001b"
     expect A.visible_len("") to be 0
-    expect A.visible_len("\n\t") to be 0
+    expect A.visible_len("\n\t") to be 8
     expect A.visible_len("e\u0301") to be 1
     expect A.visible_len("🙂🙂") to be 4
     expect A.visible_len(esc + "[31m🙂" + esc + "[0m") to be 2
@@ -916,7 +916,7 @@ test "megabyte inputs strip cleanly (deterministic, no wall-clock gate)"
     end
     set unterminated to esc + "]" + text.join(osc_parts, "")
     set removed to A.strip_ansi(unterminated)
-    expect removed to be ""
+    expect removed to be text.slice(big, 4096, length(big) - 4096)
 end
 
 test "large repeated styled and malformed inputs strip cleanly"
@@ -1128,13 +1128,13 @@ end
 test "strip_ansi cancels control strings at CAN and SUB and resumes text"
     import cli_ansi_color as A
     set esc to "\u001b"
-    expect A.strip_ansi("a\u0018b\u001ab") to be "a\u0018b\u001ab"
-    expect A.strip_ansi("a" + esc + "]title" + "\u0018" + "body") to be "a\u0018body"
-    expect A.strip_ansi("a" + esc + "Ppayload" + "\u001a" + "body") to be "a\u001abody"
-    expect A.strip_ansi("a" + esc + "]title" + "\u0018" + esc + "[31mred" + esc + "[0m") to be "a\u0018red"
-    expect A.strip_ansi("a" + esc + "[31" + "\u0018" + "mb") to be "a\u0018mb"
-    expect A.strip_ansi("a" + esc + "[31" + "\u001a" + "mb") to be "a\u001amb"
-    expect A.strip_ansi("a" + esc + "O" + "\u0018" + "b") to be "a\u0018b"
+    expect A.strip_ansi("a\u0018b\u001ab") to be "abb"
+    expect A.strip_ansi("a" + esc + "]title" + "\u0018" + "body") to be "abody"
+    expect A.strip_ansi("a" + esc + "Ppayload" + "\u001a" + "body") to be "abody"
+    expect A.strip_ansi("a" + esc + "]title" + "\u0018" + esc + "[31mred" + esc + "[0m") to be "ared"
+    expect A.strip_ansi("a" + esc + "[31" + "\u0018" + "mb") to be "amb"
+    expect A.strip_ansi("a" + esc + "[31" + "\u001a" + "mb") to be "amb"
+    expect A.strip_ansi("a" + esc + "O" + "\u0018" + "b") to be "ab"
 end
 
 test "strip_ansi keeps non-ST escapes inside control strings opaque"
@@ -1157,10 +1157,10 @@ test "visible_len measures display width across combining marks and emoji cluste
     expect A.visible_len(esc + "Ppayload" + esc + "\\") to be 0
 end
 
-test "strip_ansi keeps plain CAN SUB and NUL controls intact"
+test "strip_ansi strips plain CAN SUB NUL and DEL controls"
     import cli_ansi_color as A
     set sample to "a\u0000b\u0018c\u001ad\u007fe"
-    expect A.strip_ansi(sample) to be sample
+    expect A.strip_ansi(sample) to be "abcde"
     expect A.visible_len(sample) to be 5
 end
 

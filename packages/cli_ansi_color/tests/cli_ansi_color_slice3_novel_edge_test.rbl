@@ -32,9 +32,9 @@ test "slice3 novel strip_ansi handles ESC before C0/C1 controls and lone ST"
     set esc to "\u001b"
     set cancel to "\u0018"
     set substitute to "\u001a"
-    // A malformed ESC introducer is dropped while the following C0 byte stays.
-    expect A.strip_ansi("a" + esc + cancel + "b") to be "a" + cancel + "b"
-    expect A.strip_ansi("a" + esc + substitute + "b") to be "a" + substitute + "b"
+    // A malformed ESC introducer and following unsafe C0 byte are both stripped.
+    expect A.strip_ansi("a" + esc + cancel + "b") to be "ab"
+    expect A.strip_ansi("a" + esc + substitute + "b") to be "ab"
     // ESC before a C1 ST byte drops both, and a lone ESC-backslash ST is empty.
     expect A.strip_ansi("a" + esc + "\u009c" + "b") to be "ab"
     expect A.strip_ansi(esc + "\\") to be ""

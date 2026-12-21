@@ -20,7 +20,7 @@ the canonical implementation in `src/cli_ansi_color.rb`.
 
 ## Styling
 
-### `colorize(text, color)`
+### `colorize(text, color, options?)`
 
 Wraps text in a foreground colour and ends with a reset. Colours may be:
 
@@ -50,10 +50,19 @@ expect A.colorize("rgb", [255, 128, 0]) to be "\u001b[38;2;255;128;0mrgb\u001b[0
 expect A.colorize("hex", "0XFF8000") to be "\u001b[38;2;255;128;0mhex\u001b[0m"
 ```
 
-### `style_bold(text)`
+### `style_bold(text, options?)`
 
 Wraps text in SGR code `1` (bold) and ends with a reset. `bold(text)` is an
-alias.
+alias. All styling helpers (`colorize`, `style_bold`, `bold`, `dim` and
+`fg_rgb`) sanitise caller text before wrapping it: unsafe C0 controls other
+than TAB/LF, DEL, malformed escapes and disallowed OSC state changes are
+removed. OSC sequences are denied by default; pass `{allow_osc: yes}` as the
+final options argument to opt in to safe OSC 0/2 titles and OSC 8 hyperlinks
+whose URI uses an explicit allowlisted scheme (`http`, `https` or `mailto`).
+Scheme-relative, relative, local-file and executable schemes are rejected even
+with opt-in, as are non-allowlisted OSC commands such as clipboard (`52`),
+palette (`4`/`10`/`104`/`110`) and notification/window-title state changes
+(`7`/`9`/`777`/`22`/`1337`).
 
 ```redblue
 expect A.style_bold("warning") to be "\u001b[1mwarning\u001b[0m"
@@ -77,10 +86,13 @@ expect A.hex_to_ansi("#102030", yes) to be "\u001b[48;2;16;32;48m"
 expect A.hex_to_ansi("#102030", {background: yes}) to be "\u001b[48;2;16;32;48m"
 ```
 
-### `dim(text)`, `fg_rgb(text, ...)`, `reset()`
+### `dim(text, options?)`, `fg_rgb(text, ..., options?)`, `reset()`
 
 `dim` uses SGR code `2`. `fg_rgb` accepts three channels, an `[r, g, b]` list, a
-record, or a hexadecimal text. `reset` returns the standard reset sequence.
+record, or a hexadecimal text; when using the list/record/hex form the options
+argument is passed after the form arguments (for example
+`fg_rgb(text, [1, 2, 3], nothing, nothing, {allow_osc: yes})`). `reset` returns
+the standard reset sequence.
 
 ```redblue
 expect A.dim("hint") to be "\u001b[2mhint\u001b[0m"
@@ -97,18 +109,26 @@ Removes ANSI escape sequences from text. It handles SGR/CSI sequences, cursor
 and erase commands, OSC hyperlinks and titles terminated by ST or BEL, DCS and
 other string controls (including CAN/SUB cancellation), character-set
 designations, C1 CSI/OSC/SS3 forms, legacy Linux-console `ESC[[`/`CSI [`
-introducer prefixes (at most one extra `[` is consumed), every CSI parameter/intermediate byte, every two-character
-ESC final byte, standalone C1 controls, adjacent escapes, malformed or trailing
-escapes, and CSI sequences aborted by an invalid control byte. Plain text,
-Unicode characters and standalone C0 controls are preserved. Stripping scans a
-materialised byte view in linear time and carries scanner state across chunk
-boundaries, so large or attacker-sized inputs do not suffer quadratic
-per-character slicing or boundary corruption.
+introducer prefixes (at most one extra `[` is consumed), every CSI
+parameter/intermediate byte, every two-character ESC final byte, standalone C1
+controls, adjacent escapes, malformed or trailing escapes, and CSI sequences
+aborted by an invalid control byte. TAB and LF are preserved; every other C0
+control (including CR, NUL and BEL) and DEL are stripped. High bytes are
+validated as complete UTF-8 scalars: malformed, overlong, surrogate, truncated
+or out-of-range sequences are dropped, and raw C1 controls (`0x80`-`0x9F`) are
+handled as controls rather than emitted. OSC bodies are bounded to 4096 bytes;
+an oversized OSC drops its introducer and bounded body prefix, then resumes at
+exactly that body boundary instead of swallowing the remainder of the input.
+Stripping scans a materialised byte view in linear time and carries scanner
+state across chunk boundaries, so large or attacker-sized inputs do not suffer
+quadratic per-character slicing or boundary corruption.
 
 ```redblue
 set coloured to A.style_bold(A.colorize("done", "green"))
 expect A.strip_ansi(coloured) to be "done"
 expect A.strip_ansi("\u001b]8;;https://example.com\u001b\\link\u001b]8;;\u001b\\") to be "link"
+expect A.strip_ansi("a\rb\u0000c\u0007d\te\nf") to be "abcd\te\nf"
+expect A.strip_ansi("a" + "\u001b" + "]0;title\u0007b") to be "ab"
 ```
 
 ### `visible_len(text)` and `codepoint_len(text)`
@@ -116,10 +136,12 @@ expect A.strip_ansi("\u001b]8;;https://example.com\u001b\\link\u001b]8;;\u001b\\
 `visible_len` returns the terminal display width (columns) after stripping ANSI
 escape sequences. It follows Unicode East Asian Width: wide/fullwidth CJK
 scalars and emoji presentation glyphs occupy two columns, while combining
-marks, variation selectors, zero-width joiners/format controls and C0/C1
-control bytes (including tabs and newlines) occupy none. Grapheme clusters
-such as ZWJ emoji sequences, skin-tone modifiers, keycaps and regional-indicator
-flags are measured as a single glyph.
+marks, variation selectors, zero-width joiners and format controls occupy
+none. Tabs advance to the next multiple-of-8 column tab stop, LF starts a new
+line at column zero, and other unsafe C0/C1 controls and DEL are stripped
+before measuring. Grapheme clusters such as ZWJ emoji sequences, skin-tone
+modifiers, keycaps and regional-indicator flags are measured as a single
+glyph.
 
 `codepoint_len` is the raw Unicode code-point count after stripping escapes,
 for callers that need character counts rather than columns.
@@ -129,6 +151,7 @@ expect A.visible_len("\u001b[31mred\u001b[0m") to be 3
 expect A.visible_len("café") to be 4
 expect A.visible_len(A.style_bold("世界")) to be 4
 expect A.visible_len("e\u0301") to be 1
+expect A.visible_len("a\tb") to be 9
 expect A.visible_len("👨‍👩‍👧‍👦") to be 2
 expect A.codepoint_len(A.style_bold("世界")) to be 2
 ```
@@ -185,15 +208,17 @@ working directory; snapshots under `/tmp` or `/var/tmp` additionally require
 `allow_tmp_env_file: yes`.
 
 When styled text passed to `colorize`, `style_bold`, `bold`, `dim` or `fg_rgb`
-ends in the middle of an escape sequence, the module appends ST (`ESC \\`)
-before the trailing SGR reset so the reset cannot be swallowed and remains
-effective. An OSC 8 hyperlink left open by the caller's text (via `ESC ]8;`,
-C1 OSC `U+009D`, ST/BEL-terminated, unterminated, ESC-aborted or malformed) is
-closed with `ESC ]8;;ESC \\` before the trailing reset so the hyperlink cannot
-absorb the reset or leak into following output. `visible_len` measures newlines,
-carriage returns, tabs and other C0/C1 controls as zero columns; its ASCII fast
-path is anchored with `\A...\z` so a trailing newline is never counted as a
-column.
+contains an OSC sequence, it is stripped by default; with `{allow_osc: yes}`
+only allowlisted safe OSC 0/2/8 sequences are preserved. Opt-in OSC 8
+hyperlinks left open by the caller's text (including leading-zero command
+forms, C1 `U+009D` OSCs, ST/BEL-terminated forms and unterminated forms closed
+with ST before the reset) are closed with `ESC ]8;;ESC \\` before the trailing
+reset so the hyperlink cannot absorb the reset or leak into following output.
+Truncated CSI and intermediate ESC sequences at the end of caller text are
+dropped whole rather than leaking their parameter bytes, and only TAB and LF
+survive among C0 controls. The ASCII fast path for `visible_len` is anchored so
+trailing newlines never add a column, and tabs are measured against the
+current column with 8-column tab stops.
 
 ## Error behaviour
 
@@ -223,7 +248,13 @@ every two-character ESC final, CAN/SUB cancellation, chunk-boundary integrity,
 Unicode and emoji visible lengths, colour-support environment precedence and
 case-insensitive names, numeric switches, malformed-value failure paths, legacy
 double-bracket CSI forms, whitespace-only environment switches, and repeated
-megabyte-scale linear-time stripping regressions.
+megabyte-scale linear-time stripping regressions. The final review suite
+`tests/cli_ansi_color_slice29_review_final_test.rbl` pins default-deny OSC
+behavior and opt-in allowlisting, OSC 8 scheme rejection, bounded oversized
+OSC resumption, C0/DEL stripping, UTF-8 span validation, tab-aware display
+width, `visible_len` styling/stripping invariants, truncated escape handling,
+path separator and environment basename hardening, and catchable prefixed
+`_fail` errors.
 
 `tests/cli_ansi_color_hardening_test.rb` extends this with the complete named
 colour table, repeated-separator normalisation, whole-number channels, every
@@ -231,7 +262,9 @@ single-character escape final and intermediate byte, private and colon-style
 CSI sequences, all string controls, scanner state carried across scan-chunk
 boundaries, multi-chunk OSC payloads, idempotent stripping, exhaustive
 force/disable precedence, malformed environment list entries, and additional
-failure paths. The original tests remain unchanged.
+failure paths. Tests that previously pinned superseded behavior were updated
+to the hardened contracts (default-deny OSC, unsafe C0/DEL stripping,
+tab-aware display width and bounded OSC resumption).
 
 `tests/cli_ansi_color_slice5_edge_contract_test.rbl` adds a further focused
 edge/failure test for every public function: empty and prefix-only colour names
@@ -270,7 +303,8 @@ The Slice 3 files extend the package further without modifying earlier tests:
 - `tests/cli_ansi_color_slice3_spec_test.rbl` checks documented spec vectors
   from the upstream projects: canonical SGR/truecolor, cursor/erase/mode
   controls, OSC hyperlinks and titles, DCS/SOS/PM/APC, C1 equivalents, legacy
-  double-bracket CSI, C0 and Unicode preservation, CAN/SUB cancellation,
+  double-bracket CSI, TAB/LF and Unicode preservation after unsafe C0 stripping,
+CAN/SUB cancellation,
   250000-byte boundary sweeps, the complete named-colour table, palette/hex/
   RGB/record equivalence across entry points, `hex_to_ansi` switch handling,
   and non-text/malformed failure paths for every textual entry point.

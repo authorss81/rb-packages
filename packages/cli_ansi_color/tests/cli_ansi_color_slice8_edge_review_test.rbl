@@ -38,8 +38,8 @@ test "slice8 strip_ansi fast path defers on CAN SUB and matches at threshold edg
         set index to index + 1
     end
     set pad to text.join(pad_parts, "")
-    expect A.strip_ansi(pad + esc + "]0;title" + "\u0018" + "VISIBLE") to be pad + "\u0018VISIBLE"
-    expect A.strip_ansi(pad + esc + "Ppayload" + "\u001a" + "TAIL") to be pad + "\u001aTAIL"
+    expect A.strip_ansi(pad + esc + "]0;title" + "\u0018" + "VISIBLE") to be pad + "VISIBLE"
+    expect A.strip_ansi(pad + esc + "Ppayload" + "\u001a" + "TAIL") to be pad + "TAIL"
     set mixed to pad + "\u009b31m" + "\u009dignored\u009c" + esc + "[[A" + "OK"
     expect A.strip_ansi(mixed) to be pad + "OK"
     for each size in [510, 511, 512, 513]

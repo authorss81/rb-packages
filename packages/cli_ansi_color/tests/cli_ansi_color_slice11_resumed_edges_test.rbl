@@ -87,7 +87,7 @@ test "slice11 visible_len treats controls and combining marks as zero width"
     import cli_ansi_color as A
     set esc to "\u001b"
     expect A.visible_len("") to be 0
-    expect A.visible_len("a\tb\nc") to be 3
+    expect A.visible_len("a\tb\nc") to be 10
     expect A.visible_len("\u0301") to be 0
     expect A.visible_len(esc + "]0;title\u0007") to be 0
 end

@@ -105,9 +105,10 @@ end
 
 test "slice22 strip_ansi preserves BEL outside strings and resumes after CAN abort"
     import cli_ansi_color as A
-    expect A.strip_ansi("a\u0007b") to be "a\u0007b"
-    // CAN aborts an OSC string and remains visible; text after CAN is normal.
-    expect A.strip_ansi("\u001b]0;title\u0018tail") to be "\u0018tail"
+    expect A.strip_ansi("a\u0007b") to be "ab"
+    // CAN aborts an OSC string and is stripped as a C0 control; following text
+    // is normal.
+    expect A.strip_ansi("\u001b]0;title\u0018tail") to be "tail"
     // A lone trailing ESC is an incomplete control sequence and stripped.
     expect A.strip_ansi("tail\u001b") to be "tail"
 end

@@ -31,9 +31,9 @@ test "final strip_ansi keeps non-control high scalars and handles long cancelled
         set i to i + 1
     end
     expect A.strip_ansi(chunk) to be expected
-    // CAN/SUB disable the regex fast path; the byte scanner still strips.
+    // CAN/SUB disable the regex fast path and are stripped by the byte scanner.
     set cancelled to "prefix\u0018" + chunk
-    expect A.strip_ansi(cancelled) to be "prefix\u0018" + expected
+    expect A.strip_ansi(cancelled) to be "prefix" + expected
     expect A.strip_ansi("\u001b[999;999m") to be ""
 end
 
@@ -150,7 +150,7 @@ test "final visible_len measures ANSI-wrapped emoji and ASCII combining clusters
     import cli_ansi_color as A
     expect A.visible_len("a\u0301") to be 1
     expect A.visible_len("\u001b[31m😀\u001b[0m") to be 2
-    expect A.visible_len("\u0007\n\t") to be 0
+    expect A.visible_len("\u0007\n\t") to be 8
     expect A.visible_len("\u001b[31m") to be 0
 end
 

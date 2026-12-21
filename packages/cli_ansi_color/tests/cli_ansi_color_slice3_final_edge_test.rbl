@@ -44,13 +44,13 @@ test "slice3 final CLICOLOR and CLICOLOR_FORCE numeric coercion"
     expect A.supports_color({env: {CLICOLOR_FORCE: "on", TERM: "dumb"}, is_tty: yes}) to be yes
 end
 
-test "slice3 final DEL and non-C1 high bytes survive stripping"
+test "slice3 final DEL is stripped and non-C1 high bytes survive stripping"
     import cli_ansi_color as A
     set esc to "\u001b"
-    // A lone ESC followed by DEL (0x7f) is not a valid final and DEL is kept.
-    expect A.strip_ansi("a" + esc + "\u007fb") to be "a\u007fb"
-    // DEL inside an otherwise valid CSI aborts the sequence but is preserved.
-    expect A.strip_ansi("a" + esc + "[" + "\u007f" + "b") to be "a\u007fb"
+    // A lone ESC followed by DEL (0x7f) is not a valid final; both are stripped.
+    expect A.strip_ansi("a" + esc + "\u007fb") to be "ab"
+    // DEL inside an otherwise valid CSI aborts the sequence and is stripped.
+    expect A.strip_ansi("a" + esc + "[" + "\u007f" + "b") to be "ab"
     // High bytes that are not C1 controls stay untouched after an aborted ESC.
     expect A.strip_ansi("a" + esc + "\u00a0b") to be "a\u00a0b"
     expect A.strip_ansi("a" + esc + "\u00ffb") to be "a\u00ffb"

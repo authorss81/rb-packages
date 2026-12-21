@@ -7,19 +7,27 @@
 // across the palette, RGB list, RGB record and hexadecimal entry points.
 // Nothing in the existing suites or public API is changed.
 
-test "slice3 catalog preserves every standalone C0 control except ESC"
+test "slice3 catalog strips unsafe standalone C0 controls and preserves TAB LF"
     import cli_ansi_color as A
     set code to 0
     while code < 32
         if code is not 27 then
             set control to bytes_text([code])
             set sample to "a" + control + "b"
-            expect A.strip_ansi(sample) to be sample
-            expect A.visible_len(sample) to be 2
+            if code is 9 then
+                expect A.strip_ansi(sample) to be sample
+                expect A.visible_len(sample) to be 9
+            else if code is 10 then
+                expect A.strip_ansi(sample) to be sample
+                expect A.visible_len(sample) to be 2
+            else
+                expect A.strip_ansi(sample) to be "ab"
+                expect A.visible_len(sample) to be 2
+            end
         end
         set code to code + 1
     end
-    expect A.strip_ansi("\u0007\u0008\u0009\u000a\u000b\u000c\u000d") to be "\u0007\u0008\u0009\u000a\u000b\u000c\u000d"
+    expect A.strip_ansi("\u0007\u0008\u0009\u000a\u000b\u000c\u000d") to be "\u0009\u000a"
 end
 
 test "slice3 catalog removes every standalone C1 control except introducers"

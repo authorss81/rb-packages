@@ -26,10 +26,12 @@ test "slice26 allowlist strips malformed CSI and ESC intermediates safely"
     expect A.style_bold(bads[4]) to be esc + "[1mab" + reset
     // Exactly four digits remain bounded, five or more are stripped.
     set four to esc + "]0008;;https://example.com" + esc + "\\"
-    // Leading-zero OSC 8 is recognized by the unified parser and auto-closed.
-    expect A.style_bold("x" + four + "y") to be esc + "[1mx" + four + "y" + esc + "]8;;" + esc + "\\" + reset
+    // Leading-zero OSC 8 is denied by default, recognized on opt-in, and auto-closed.
+    expect A.style_bold("x" + four + "y") to be esc + "[1mxy" + reset
+    expect A.style_bold("x" + four + "y", {allow_osc: yes}) to be esc + "[1mx" + four + "y" + esc + "]8;;" + esc + "\\" + reset
     set five to esc + "]00008;;https://example.com" + esc + "\\"
     expect A.style_bold("x" + five + "y") to be esc + "[1mxy" + reset
+    expect A.style_bold("x" + five + "y", {allow_osc: yes}) to be esc + "[1mxy" + reset
 end
 
 test "slice26 validation failures always raise prefixed runtime errors"

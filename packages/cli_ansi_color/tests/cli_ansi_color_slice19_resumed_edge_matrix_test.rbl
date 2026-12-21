@@ -24,8 +24,11 @@ test "style_bold handles complete C1 string payloads without spurious ST and rej
     set reset to esc + "[0m"
     set payload to "\u009d0;title\u009c"
     set styled to A.style_bold(payload)
-    expect styled to be esc + "[1m" + payload + reset
+    expect styled to be esc + "[1m" + reset
     expect A.strip_ansi(styled) to be ""
+    set allowed to A.style_bold(payload, {allow_osc: yes})
+    expect allowed to be esc + "[1m" + payload + reset
+    expect A.strip_ansi(allowed) to be ""
     set caught to no
     try
         A.style_bold(["not", "text"])
@@ -40,7 +43,7 @@ test "bold alias strips truncated escape introducers and rejects nothing"
     set esc to "\u001b"
     set sample to "z" + esc + "["
     expect A.bold(sample) to be A.style_bold(sample)
-    expect A.bold(sample) to be esc + "[1mz[" + esc + "[0m"
+    expect A.bold(sample) to be esc + "[1mz" + esc + "[0m"
     expect text.index_of(A.bold(sample), esc + "[") to be 0
     set caught to no
     try
@@ -57,8 +60,11 @@ test "dim leaves BEL-terminated OSC complete and rejects record payloads"
     set reset to esc + "[0m"
     set payload to "a" + esc + "]0;t\u0007b"
     set styled to A.dim(payload)
-    expect styled to be esc + "[2m" + payload + reset
+    expect styled to be esc + "[2mab" + reset
     expect A.strip_ansi(styled) to be "ab"
+    set allowed to A.dim(payload, {allow_osc: yes})
+    expect allowed to be esc + "[2m" + payload + reset
+    expect A.strip_ansi(allowed) to be "ab"
     set caught to no
     try
         A.dim({text: "x"})
@@ -110,7 +116,7 @@ end
 
 test "strip_ansi keeps aborting control bytes and swallows ESC inside open OSC"
     import cli_ansi_color as A
-    expect A.strip_ansi("\u001b[31\u0001x") to be "\u0001x"
+    expect A.strip_ansi("\u001b[31\u0001x") to be "x"
     expect A.strip_ansi("a\u001b]0;t\u001b[31m\u0007b") to be "ab"
     expect A.strip_ansi("a\u009cb") to be "ab"
     set caught to no

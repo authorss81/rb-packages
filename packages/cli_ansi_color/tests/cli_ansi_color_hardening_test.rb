@@ -375,19 +375,19 @@ test "strip_ansi and visible_len reject non-text input"
     expect caught to be yes
 end
 
-test "strip_ansi preserves standalone C0 controls"
+test "strip_ansi strips unsafe standalone C0 controls and preserves TAB LF"
     import cli_ansi_color as A
     set bel to "\u0007"
     set bs to "\u0008"
     set vtab to "\u000b"
     set formfeed to "\u000c"
     set nul to "\u0000"
-    expect A.strip_ansi("a" + bel + "b") to be "a" + bel + "b"
-    expect A.strip_ansi("a" + bs + "b") to be "a" + bs + "b"
-    expect A.strip_ansi("a" + vtab + "b") to be "a" + vtab + "b"
-    expect A.strip_ansi("a" + formfeed + "b") to be "a" + formfeed + "b"
-    expect A.strip_ansi("a" + nul + "b") to be "a" + nul + "b"
-    expect A.strip_ansi("a\r\nb\tc") to be "a\r\nb\tc"
+    expect A.strip_ansi("a" + bel + "b") to be "ab"
+    expect A.strip_ansi("a" + bs + "b") to be "ab"
+    expect A.strip_ansi("a" + vtab + "b") to be "ab"
+    expect A.strip_ansi("a" + formfeed + "b") to be "ab"
+    expect A.strip_ansi("a" + nul + "b") to be "ab"
+    expect A.strip_ansi("a\r\nb\tc") to be "a\nb\tc"
 end
 
 test "strip_ansi removes every single-character escape final"
@@ -502,7 +502,7 @@ test "strip_ansi carries scanner state across chunk boundaries"
     expect A.strip_ansi(plain) to be plain
 end
 
-test "strip_ansi removes string controls longer than one scan chunk"
+test "strip_ansi bounds string controls longer than one scan chunk and resumes"
     import cli_ansi_color as A
     set esc to "\u001b"
     set bel to "\u0007"
@@ -522,8 +522,9 @@ test "strip_ansi removes string controls longer than one scan chunk"
     set payload to text.join(blocks, "")
     expect length(payload) to be target
     set sample to esc + "]" + payload + bel + "visible"
-    expect A.strip_ansi(sample) to be "visible"
-    expect A.visible_len(sample) to be 7
+    set bounded_tail to text.slice(payload, 4096, length(payload) - 4096) + "visible"
+    expect A.strip_ansi(sample) to be bounded_tail
+    expect A.visible_len(sample) to be length(bounded_tail)
 end
 
 test "strip_ansi is idempotent across all escape families"

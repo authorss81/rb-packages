@@ -30,8 +30,8 @@ test "visible_len measures terminal display columns not raw code points"
     expect A.visible_len("世界") to be 4
     expect A.visible_len("café") to be 4
     expect A.visible_len("e\u0301") to be 1
-    expect A.visible_len("\n\t") to be 0
-    expect A.visible_len("a\nb\tc") to be 3
+    expect A.visible_len("\n\t") to be 8
+    expect A.visible_len("a\nb\tc") to be 10
     expect A.visible_len("\u200b\u202a\u202e\u2066\u2069\ufeff") to be 0
     expect A.visible_len("a\u202eb") to be 2
     expect A.visible_len("\u2028\u2029") to be 0

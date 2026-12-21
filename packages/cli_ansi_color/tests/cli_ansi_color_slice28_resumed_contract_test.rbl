@@ -56,7 +56,7 @@ test "slice28 strip_ansi idempotence lone terminators and unicode preservation"
     expect A.strip_ansi("\u001b]0;title" + st) to be ""
     expect A.strip_ansi("a" + st + "b") to be "ab"
     expect A.strip_ansi("e\u0301") to be "e\u0301"
-    expect A.strip_ansi("a\u0007b") to be "a\u0007b"
+    expect A.strip_ansi("a\u0007b") to be "ab"
     set long to text.pad("", 600, "x") + esc + "[31m" + "red" + reset
     set stripped to A.strip_ansi(long)
     expect length(stripped) to be 603
@@ -192,12 +192,12 @@ test "slice28 visible_len and codepoint_len controls graphemes and failures"
     set esc to "\u001b"
     set reset to esc + "[0m"
     expect A.visible_len("") to be 0
-    expect A.visible_len("\r\n\t") to be 0
+    expect A.visible_len("\r\n\t") to be 8
     expect A.visible_len("e\u0301") to be 1
     expect A.visible_len("👨\u200d👩\u200d👧\u200d👦") to be 2
     expect A.visible_len("中a") to be 3
     expect A.codepoint_len("") to be 0
-    expect A.codepoint_len("\r\n\t") to be 3
+    expect A.codepoint_len("\r\n\t") to be 2
     expect A.codepoint_len("e\u0301") to be 2
     expect A.codepoint_len("👨\u200d👩\u200d👧\u200d👦") to be 7
     expect A.codepoint_len(esc + "[31m" + "a" + reset) to be 1

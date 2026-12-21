@@ -126,18 +126,18 @@ test "slice3 strip_ansi handles ESC final bytes and unknown ESC dispatch"
     expect A.strip_ansi("a" + esc + "8" + "b") to be "ab"   // DECRC
     expect A.strip_ansi("a" + esc + "=" + "b") to be "ab"
     expect A.strip_ansi("a" + esc + ">" + "b") to be "ab"
-    // ESC + intermediate + invalid aborts nF and preserves invalid byte.
-    expect A.strip_ansi("a" + esc + " " + "\u0001" + "b") to be "a\u0001b"
-    // Unknown ESC dispatch byte (not introducer, not intermediate, not final) drops ESC.
-    expect A.strip_ansi("a" + esc + "\u0001" + "b") to be "a\u0001b"
+    // ESC + intermediate + invalid aborts nF and the C0 control is stripped.
+    expect A.strip_ansi("a" + esc + " " + "\u0001" + "b") to be "ab"
+    // Unknown ESC dispatch byte drops both ESC and the unsafe C0 control.
+    expect A.strip_ansi("a" + esc + "\u0001" + "b") to be "ab"
 end
 
-test "slice3 strip_ansi preserves C0 controls but removes C1 CSI/controls"
+test "slice3 strip_ansi keeps TAB LF while removing unsafe C0 and C1 controls"
     import cli_ansi_color as A
     set esc to "\u001b"
     set bel to "\u0007"
-    // C0 controls preserved
-    expect A.strip_ansi("a\tb\nc\rd\u0000e" + bel + "f") to be "a\tb\nc\rd\u0000e" + bel + "f"
+    // TAB and LF are preserved; CR, NUL and BEL are stripped.
+    expect A.strip_ansi("a\tb\nc\rd\u0000e" + bel + "f") to be "a\tb\nc" + "def"
     // C1 NEL/IND-like lone controls removed
     expect A.strip_ansi("a\u0085b") to be "ab"
     expect A.strip_ansi("a\u0084b") to be "ab"
@@ -145,8 +145,8 @@ test "slice3 strip_ansi preserves C0 controls but removes C1 CSI/controls"
     expect A.strip_ansi("a\u009bb") to be "a"
     // Truncated C1 CSI at end is dropped.
     expect A.strip_ansi("a\u009b") to be "a"
-    // CSI interrupted by C0 preserves C0 and aborts sequence
-    expect A.strip_ansi("a" + esc + "[31" + "\u0001" + "mb") to be "a\u0001mb"
+    // CSI interrupted by C0 aborts the sequence and the C0 is stripped.
+    expect A.strip_ansi("a" + esc + "[31" + "\u0001" + "mb") to be "amb"
 end
 
 test "slice3 style APIs are stable and composable"

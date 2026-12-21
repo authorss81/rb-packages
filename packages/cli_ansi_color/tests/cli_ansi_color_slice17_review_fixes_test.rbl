@@ -78,14 +78,14 @@ test "slice17 styled output strips truncated escapes and retains a live trailing
     // Incomplete raw escape sequences are stripped without leaving a raw
     // ESC/C1 introducer behind; any remaining bytes are plain printable text.
     expect A.strip_ansi(A.colorize("tail" + esc, "red")) to be "tail"
-    expect A.strip_ansi(A.style_bold("tail" + esc + "[")) to be "tail["
-    expect A.strip_ansi(A.style_bold("tail" + esc + "[31")) to be "tail[31"
-    expect A.strip_ansi(A.style_bold("tail" + esc + "(")) to be "tail("
-    expect A.strip_ansi(A.style_bold("tail\u009b31")) to be "tail31"
-    // An unterminated title OSC is still closed with ST before the RESET.
+    expect A.strip_ansi(A.style_bold("tail" + esc + "[")) to be "tail"
+    expect A.strip_ansi(A.style_bold("tail" + esc + "[31")) to be "tail"
+    expect A.strip_ansi(A.style_bold("tail" + esc + "(")) to be "tail"
+    expect A.strip_ansi(A.style_bold("tail\u009b31")) to be "tail"
+    // An unterminated title OSC is denied by default and never swallows RESET.
     set unterminated_title to "tail" + esc + "]0;window title"
-    expect ends_with(A.colorize(unterminated_title, "red"), esc + "\\" + reset) to be yes
-    expect ends_with(A.style_bold(unterminated_title), esc + "\\" + reset) to be yes
+    expect A.colorize(unterminated_title, "red") to be esc + "[31mtail" + reset
+    expect A.style_bold(unterminated_title) to be esc + "[1mtail" + reset
     expect A.strip_ansi(A.bold(unterminated_title)) to be "tail"
     // Complete sequences are untouched: no extra ST is inserted.
     set complete to "x" + esc + "[31m"

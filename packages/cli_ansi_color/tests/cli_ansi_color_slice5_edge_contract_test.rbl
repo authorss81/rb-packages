@@ -243,9 +243,9 @@ test "slice5 strip_ansi preserves aborting controls and resumes after nested esc
     set st to esc + "\\"
     expect A.strip_ansi("") to be ""
     expect A.strip_ansi(esc + "[31m" + esc + "[0m" + "\u009b2J") to be ""
-    // Parameter bytes already consumed are stripped; the aborting BEL survives
-    // and scanning resumes on the following text.
-    expect A.strip_ansi("A" + esc + "[31" + bel + "B") to be "A" + bel + "B"
+    // Parameter bytes already consumed are stripped; the aborting BEL is also
+    // stripped and scanning resumes on the following text.
+    expect A.strip_ansi("A" + esc + "[31" + bel + "B") to be "AB"
     // Double ESC restarts the escape sequence and still strips the CSI.
     expect A.strip_ansi("A" + esc + esc + "[31mB") to be "AB"
     // Single-character finals, private CSI, C1 private CSI and charset forms.
@@ -259,7 +259,7 @@ test "slice5 strip_ansi preserves aborting controls and resumes after nested esc
     // Stripping the mixed malformed sample twice is idempotent.
     set sample to "A" + esc + "[31" + bel + "B" + esc + esc + "[0m" + "C"
     set once to A.strip_ansi(sample)
-    expect once to be "A" + bel + "BC"
+    expect once to be "ABC"
     expect A.strip_ansi(once) to be once
     set bads to [nothing, 1, 1.5, [], {}, yes]
     for each bad in bads
@@ -309,7 +309,7 @@ test "slice5 codepoint_len counts scalars after stripping and rejects non-text v
     expect A.codepoint_len("") to be 0
     expect A.codepoint_len("\u009b31m") to be 0
     expect A.codepoint_len("a" + esc + "[31mb" + esc + "[0mc") to be 3
-    expect A.codepoint_len("a\r\nb") to be 4
+    expect A.codepoint_len("a\r\nb") to be 3
     expect A.codepoint_len("世\u0301") to be 2
     expect A.codepoint_len("🇺🇸") to be 2
     // Zero-width format controls still count as code points.

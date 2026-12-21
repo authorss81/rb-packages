@@ -47,7 +47,7 @@ test "slice3 generated mixtures strip idempotently without control leaks"
     set once to A.strip_ansi(sample)
     set twice to A.strip_ansi(once)
     expect twice to be once
-    expect A.visible_len(sample) to be length(once)
+    expect A.visible_len(sample) to be A.visible_len(once)
     expect text.index_of(once, esc) to be nothing
     set c1_codes to [128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159]
     set c1_clean to yes

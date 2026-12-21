@@ -115,9 +115,9 @@ test "slice9 visible_len ignores variation selectors and sorts regional indicato
     expect A.visible_len("\u009b31m\u0301\u009b0m") to be 0
 end
 
-test "slice9 codepoint_len counts NUL and astral scalars after stripping"
+test "slice9 codepoint_len strips NUL and counts astral scalars after stripping"
     import cli_ansi_color as A
-    expect A.codepoint_len("\u0000\u0000") to be 2
+    expect A.codepoint_len("\u0000\u0000") to be 0
     expect A.codepoint_len("𝄞🚀") to be 2
     expect A.codepoint_len("\u009b1m𝄞\u009b0m") to be 1
     set caught to no

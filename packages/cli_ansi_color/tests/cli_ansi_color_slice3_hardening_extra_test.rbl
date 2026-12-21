@@ -80,9 +80,9 @@ test "slice3 strip_ansi handles OSC/DCS/ST and CAN/SUB terminators"
     expect A.strip_ansi(esc + "Xdata" + st + "body") to be "body"
     expect A.strip_ansi(esc + "^data" + st + "body") to be "body"
     expect A.strip_ansi(esc + "_data" + st + "body") to be "body"
-    // CAN/SUB abort string mode and are preserved as C0 bytes
-    expect A.strip_ansi(esc + "]0;title" + cancel + "body") to be cancel + "body"
-    expect A.strip_ansi(esc + "Pdata" + sub + "body") to be sub + "body"
+    // CAN/SUB abort string mode and are stripped as unsafe C0 controls
+    expect A.strip_ansi(esc + "]0;title" + cancel + "body") to be "body"
+    expect A.strip_ansi(esc + "Pdata" + sub + "body") to be "body"
 end
 
 test "slice3 strip_ansi handles SS3 and charset escapes"

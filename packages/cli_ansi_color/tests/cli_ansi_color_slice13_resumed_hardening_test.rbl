@@ -130,7 +130,7 @@ end
 
 test "slice13 codepoint_len counts controls and rejects boolean input"
     import cli_ansi_color as A
-    expect A.codepoint_len("\u0000\u007f") to be 2
+    expect A.codepoint_len("\u0000\u007f") to be 0
     expect A.codepoint_len("\u009d0;t") to be 0
     set caught to no
     try

@@ -34,8 +34,8 @@ test "slice3 final pass strip_ansi drops ESC before multibyte text and empty OSC
     // Empty OSC strings are still complete control strings.
     expect A.strip_ansi("A" + esc + "] " + st + "B") to be "AB"
     expect A.strip_ansi("A\u009d\u009cB") to be "AB"
-    // DEL aborts a C1 CSI without being consumed.
-    expect A.strip_ansi("A\u009b31\u007fmB") to be "A\u007fmB"
+    // DEL aborts a C1 CSI and is stripped as an unsafe control byte.
+    expect A.strip_ansi("A\u009b31\u007fmB") to be "AmB"
     // Two consecutive ESC bytes still resolve to a final escape.
     expect A.strip_ansi("A" + esc + esc + "\\B") to be "AB"
 end

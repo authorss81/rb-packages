@@ -120,8 +120,8 @@ test "slice12 strip_ansi handles C1 DCS, DEL-aborted CSI and C0 cancellation byt
     import cli_ansi_color as A
     set esc to "\u001b"
     expect A.strip_ansi("\u0090dcs\u009ctail") to be "tail"
-    expect A.strip_ansi(esc + "[31\u007fm") to be "\u007fm"
-    expect A.strip_ansi("a\u0018b\u001ac") to be "a\u0018b\u001ac"
+    expect A.strip_ansi(esc + "[31\u007fm") to be "m"
+    expect A.strip_ansi("a\u0018b\u001ac") to be "abc"
     expect A.strip_ansi(esc + "Pq" + esc + "\\after") to be "after"
     set caught to no
     try

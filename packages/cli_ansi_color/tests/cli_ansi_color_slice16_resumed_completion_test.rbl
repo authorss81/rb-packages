@@ -130,7 +130,7 @@ test "slice16 strip_ansi keeps fast and slow paths aligned on DCS and aborted CS
     end
     set dcs to esc + "Ppayload\u0007" + esc + "\\" + "tail"
     expect A.strip_ansi(pad + dcs) to be pad + "tail"
-    expect A.strip_ansi(pad + dcs + "\u0018") to be pad + "tail\u0018"
+    expect A.strip_ansi(pad + dcs + "\u0018") to be pad + "tail"
     expect A.strip_ansi(pad + esc + "]0;title\u0007" + "after") to be pad + "after"
     expect A.strip_ansi(pad + esc + "[31\nX") to be pad + "\nX"
 end

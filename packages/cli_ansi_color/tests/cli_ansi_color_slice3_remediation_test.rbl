@@ -104,9 +104,9 @@ test "slice3 remediation OSC termination and cancellation controls"
     expect A.strip_ansi(esc + "]8;;https://example.com" + esc + "\\link" + esc + "]8;;" + esc + "\\") to be "link"
     expect A.strip_ansi(esc + "Ppayload" + esc + "\\body") to be "body"
     expect A.strip_ansi(esc + "(Bplain") to be "plain"
-    // CAN/SUB cancel a string control and are preserved as C0 controls.
-    expect A.strip_ansi(esc + "]0;t" + cancellation + "x") to be cancellation + "x"
-    expect A.strip_ansi(esc + "]0;t" + substitute + "x") to be substitute + "x"
+    // CAN/SUB cancel a string control and are stripped as unsafe C0 controls.
+    expect A.strip_ansi(esc + "]0;t" + cancellation + "x") to be "x"
+    expect A.strip_ansi(esc + "]0;t" + substitute + "x") to be "x"
 end
 
 test "slice3 remediation mixed stripping is idempotent and leak-free"

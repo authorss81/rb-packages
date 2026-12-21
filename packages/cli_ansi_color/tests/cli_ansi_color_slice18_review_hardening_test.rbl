@@ -53,9 +53,9 @@ test "styled text strips truncated escapes and guarantees trailing reset"
     set st to esc + "\\"
     // Mid-CSI (no final byte) must not swallow reset.
     set mid_csi to A.colorize("hi" + esc + "[31", "red")
-    expect A.strip_ansi(mid_csi) to be "hi[31"
+    expect A.strip_ansi(mid_csi) to be "hi"
     expect text.ends_with(mid_csi, reset) to be yes
-    expect A.visible_len(mid_csi) to be 5
+    expect A.visible_len(mid_csi) to be 2
     expect text.index_of(mid_csi, "hi" + esc + "[31") to be nothing
     // Mid-OSC (unterminated) must not swallow reset.
     set mid_osc to A.bold("x" + esc + "]0;title")

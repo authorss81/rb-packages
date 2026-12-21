@@ -24,7 +24,7 @@ end
 test "slice14 strip_ansi keeps post-ESC BEL and strips C1 CSI at the fast-path threshold"
     import cli_ansi_color as A
     set text to "\u001b\u0007x"
-    expect A.strip_ansi(text) to be "\u0007x"
+    expect A.strip_ansi(text) to be "x"
     set token to "\u001b\u009b31mX"
     set input to ""
     set i to 0
@@ -71,11 +71,12 @@ test "slice14 hex_to_ansi rejects wrong digit counts and list options"
     expect caught to be yes
 end
 
-test "slice14 style_bold preserves embedded C1 OSC bytes and rejects records"
+test "slice14 style_bold denies embedded C1 OSC by default and allows opt-in"
     import cli_ansi_color as A
     set esc to "\u001b"
     set payload to "a\u009d0;title\u009cb"
-    expect A.style_bold(payload) to be esc + "[1m" + payload + esc + "[0m"
+    expect A.style_bold(payload) to be esc + "[1mab" + esc + "[0m"
+    expect A.style_bold(payload, {allow_osc: yes}) to be esc + "[1m" + payload + esc + "[0m"
     set caught to no
     try
         A.style_bold({text: "x"})

@@ -16,7 +16,7 @@ test "slice3 final contract strip_ansi handles repeated ESC and aborted charset 
     import cli_ansi_color as A
     set esc to "\u001b"
     expect A.strip_ansi(esc + esc + "[31mred" + esc + "[0m") to be "red"
-    expect A.strip_ansi(esc + "(" + "\u0000" + "tail") to be "\u0000tail"
+    expect A.strip_ansi(esc + "(" + "\u0000" + "tail") to be "tail"
     expect A.strip_ansi(esc + ")" + "\u001b[32mgreen") to be "green"
     expect A.strip_ansi("\u0090\u009c" + "after") to be "after"
     expect A.strip_ansi(esc + "[" + "\u001b" + "[31mx") to be "x"

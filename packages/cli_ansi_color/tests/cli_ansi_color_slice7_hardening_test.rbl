@@ -31,9 +31,9 @@ test "slice7 style_bold strips truncated C1 CSI introducer and rejects negative 
     set esc to "\u001b"
     set reset to esc + "[0m"
     set wrapped to A.style_bold("x\u009b31")
-    expect wrapped to be esc + "[1mx31" + esc + "[0m"
-    expect A.strip_ansi(wrapped) to be "x31"
-    expect A.visible_len(wrapped) to be 3
+    expect wrapped to be esc + "[1mx" + esc + "[0m"
+    expect A.strip_ansi(wrapped) to be "x"
+    expect A.visible_len(wrapped) to be 1
     set caught to no
     try
         A.style_bold(-0.0)
@@ -124,7 +124,7 @@ test "slice7 reset embedded in DCS payload and before cancellation is stripped c
     set reset to esc + "[0m"
     set dcs to esc + "P" + A.reset() + "payload" + esc + "\\"
     expect A.strip_ansi("A" + A.reset() + dcs + "B") to be "AB"
-    expect A.strip_ansi("A" + A.reset() + "\u009b31\u0018B") to be "A\u0018B"
+    expect A.strip_ansi("A" + A.reset() + "\u009b31\u0018B") to be "AB"
     expect A.visible_len(A.reset() + A.reset()) to be 0
     expect A.codepoint_len(A.reset()) to be 0
     expect A.strip_ansi(A.reset() + A.strip_ansi(A.reset())) to be ""
@@ -137,7 +137,7 @@ test "slice7 strip_ansi preserves astral scalars around C1 sequences and emoji O
     set emoji to bytes.text([240, 159, 152, 128])
     expect A.strip_ansi(astral + "\u009b31m" + astral) to be astral + astral
     expect A.strip_ansi("A" + esc + "]0;" + emoji + "\u009cB") to be "AB"
-    expect A.strip_ansi("A" + esc + "P" + astral + "\u0018B") to be "A\u0018B"
+    expect A.strip_ansi("A" + esc + "P" + astral + "\u0018B") to be "AB"
     set caught to no
     try
         A.strip_ansi(-0.0)

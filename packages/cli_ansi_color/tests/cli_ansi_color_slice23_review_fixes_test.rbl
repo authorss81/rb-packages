@@ -39,10 +39,10 @@ end
 
 test "visible_len keeps tab/control mixtures unchanged after anchor fix"
     import cli_ansi_color as A
-    expect A.visible_len("\t") to be 0
-    expect A.visible_len("a\tb\nc") to be 3
-    expect A.visible_len("abc\n\t") to be 3
-    expect A.visible_len("\u001b[31m\n\t\u001b[0m") to be 0
+    expect A.visible_len("\t") to be 8
+    expect A.visible_len("a\tb\nc") to be 10
+    expect A.visible_len("abc\n\t") to be 11
+    expect A.visible_len("\u001b[31m\n\t\u001b[0m") to be 8
 end
 
 test "style_bold closes an OSC 8 hyperlink left open by caller text"
@@ -51,7 +51,7 @@ test "style_bold closes an OSC 8 hyperlink left open by caller text"
     set st to esc + "\\"
     set open to esc + "]8;;https://example.com" + st
     set close to esc + "]8;;" + st
-    set styled to A.style_bold(open + "link")
+    set styled to A.style_bold(open + "link", {allow_osc: yes})
     expect styled to be esc + "[1m" + open + "link" + close + esc + "[0m"
     expect A.strip_ansi(styled) to be "link"
     expect A.visible_len(styled) to be 4
@@ -63,10 +63,10 @@ test "colorize, dim and fg_rgb neutralise OSC 8 hyperlink state too"
     set st to esc + "\\"
     set open to esc + "]8;;https://example.com/x" + st
     set close to esc + "]8;;" + st
-    set painted to A.colorize(open + "hi", "#ff0000")
+    set painted to A.colorize(open + "hi", "#ff0000", {allow_osc: yes})
     expect painted to be esc + "[38;2;255;0;0m" + open + "hi" + close + esc + "[0m"
-    expect A.dim(open + "hi") to be esc + "[2m" + open + "hi" + close + esc + "[0m"
-    expect A.fg_rgb(open + "hi", [1, 2, 3]) to be esc + "[38;2;1;2;3m" + open + "hi" + close + esc + "[0m"
+    expect A.dim(open + "hi", {allow_osc: yes}) to be esc + "[2m" + open + "hi" + close + esc + "[0m"
+    expect A.fg_rgb(open + "hi", [1, 2, 3], nothing, nothing, {allow_osc: yes}) to be esc + "[38;2;1;2;3m" + open + "hi" + close + esc + "[0m"
     expect A.strip_ansi(painted) to be "hi"
 end
 
@@ -75,16 +75,19 @@ test "already-closed and non-hyperlink OSC payloads gain no extra close"
     set esc to "\u001b"
     set st to esc + "\\"
     set pair to esc + "]8;;https://example.com" + st + "link" + esc + "]8;;" + st
-    expect A.style_bold(pair) to be esc + "[1m" + pair + esc + "[0m"
+    expect A.style_bold(pair) to be esc + "[1mlink" + esc + "[0m"
+    expect A.style_bold(pair, {allow_osc: yes}) to be esc + "[1m" + pair + esc + "[0m"
     set titled to "a" + esc + "]0;title" + esc + "\\" + "b"
-    expect A.style_bold(titled) to be esc + "[1m" + titled + esc + "[0m"
+    expect A.style_bold(titled) to be esc + "[1mab" + esc + "[0m"
+    expect A.style_bold(titled, {allow_osc: yes}) to be esc + "[1m" + titled + esc + "[0m"
     // OSC 8 with params opens the link, and the URI-empty close form closes it.
     set params_pair to esc + "]8;id=7;https://example.com" + st + "label" + esc + "]8;id=7;" + st
-    expect A.style_bold(params_pair) to be esc + "[1m" + params_pair + esc + "[0m"
-    // "OSC 8 ;" without the second separator is malformed: stripped by the
-    // strict allowlist rather than emitted raw.
+    expect A.style_bold(params_pair) to be esc + "[1mlabel" + esc + "[0m"
+    expect A.style_bold(params_pair, {allow_osc: yes}) to be esc + "[1m" + params_pair + esc + "[0m"
+    // "OSC 8 ;" without the second separator is malformed: stripped even when
+    // OSC opt-in is enabled rather than emitted raw.
     set malformed to esc + "]8;" + st
-    expect A.style_bold(malformed + "x") to be esc + "[1mx" + esc + "[0m"
+    expect A.style_bold(malformed + "x", {allow_osc: yes}) to be esc + "[1mx" + esc + "[0m"
 end
 
 test "C1 OSC and unterminated or ESC-aborted OSC 8 are neutralised"
@@ -93,14 +96,19 @@ test "C1 OSC and unterminated or ESC-aborted OSC 8 are neutralised"
     set st to esc + "\\"
     set close to esc + "]8;;" + st
     set c1_open to "\u009d8;;https://example.com\u009c"
-    expect A.style_bold(c1_open + "link") to be esc + "[1m" + c1_open + "link" + close + esc + "[0m"
+    expect A.style_bold(c1_open + "link") to be esc + "[1mlink" + esc + "[0m"
+    expect A.style_bold(c1_open + "link", {allow_osc: yes}) to be esc + "[1m" + c1_open + "link" + close + esc + "[0m"
     set unterminated to esc + "]8;;https://example.com"
-    expect A.style_bold(unterminated + "link") to be esc + "[1m" + unterminated + "link" + st + close + esc + "[0m"
+    expect A.style_bold(unterminated + "link") to be esc + "[1m" + esc + "[0m"
+    expect A.style_bold(unterminated + "link", {allow_osc: yes}) to be esc + "[1m" + unterminated + "link" + st + close + esc + "[0m"
     set bell to esc + "]8;;https://example.com\u0007"
-    expect A.style_bold(bell + "link") to be esc + "[1m" + bell + "link" + close + esc + "[0m"
-    // Non-OSC-8 unterminated strings keep the existing ST-only behaviour.
+    expect A.style_bold(bell + "link") to be esc + "[1mlink" + esc + "[0m"
+    expect A.style_bold(bell + "link", {allow_osc: yes}) to be esc + "[1m" + bell + "link" + close + esc + "[0m"
+    // Non-OSC-8 unterminated strings are denied by default; opt-in keeps the
+    // existing ST-only close behaviour.
     set raw_osc to esc + "]0;title"
-    expect A.style_bold(raw_osc) to be esc + "[1m" + raw_osc + st + esc + "[0m"
+    expect A.style_bold(raw_osc) to be esc + "[1m" + esc + "[0m"
+    expect A.style_bold(raw_osc, {allow_osc: yes}) to be esc + "[1m" + raw_osc + st + esc + "[0m"
     // An ESC aborts the OSC before its terminator: the malformed sequence
     // is stripped (ESC + "x" is consumed as an ESC final sequence).
     set aborted to esc + "]8;;https://example.com" + esc

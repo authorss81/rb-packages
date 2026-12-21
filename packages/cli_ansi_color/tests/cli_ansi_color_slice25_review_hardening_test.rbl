@@ -66,12 +66,14 @@ test "slice25 styled text strips persistent OSC 52 and palette escapes"
         set pad_i to pad_i + 1
     end
     set huge to esc + "]0;" + padding + bel
-    // Exceeding the OSC body bound fails closed and consumes the remainder of
-    // the styled span rather than scanning the oversized sequence further.
-    expect A.style_bold("a" + huge + "b") to be esc + "[1ma" + reset
-    // Safe titles and ordinary SGR are preserved byte-for-byte.
+    // Exceeding the OSC body bound drops the introducer and bounded prefix,
+    // then resumes at the exact body bound so the tail is processed as text.
+    set huge_tail to text.slice(padding, 4095, length(padding) - 4095)
+    expect A.style_bold("a" + huge + "b") to be esc + "[1ma" + huge_tail + "b" + reset
+    // Safe titles and ordinary SGR are denied by default and preserved on opt-in.
     set safe to esc + "[31mred" + esc + "[0m" + esc + "]0;window title" + bel
-    expect A.style_bold(safe) to be esc + "[1m" + safe + reset
+    expect A.style_bold(safe) to be esc + "[1m" + esc + "[31mred" + esc + "[0m" + reset
+    expect A.style_bold(safe, {allow_osc: yes}) to be esc + "[1m" + safe + reset
 end
 
 test "slice25 styled text neutralizes DECSET DECRST cursor and RIS escapes"
@@ -122,10 +124,11 @@ test "slice25 styled text neutralizes DECSET DECRST cursor and RIS escapes"
         expect A.style_bold("a" + move + "b") to be esc + "[1mab" + reset
         expect A.strip_ansi(A.style_bold("a" + move + "b")) to be "ab"
     end
-    // OSC 8 hyperlink neutralization still composes with sanitization.
+    // OSC 8 hyperlink neutralization composes with sanitization when opted in.
     set open to esc + "]8;;https://example.com" + st
     set osc52 to esc + "]52;c;YWJj" + st
-    expect A.style_bold(open + "link" + osc52) to be esc + "[1m" + open + "link" + esc + "]8;;" + st + reset
+    expect A.style_bold(open + "link" + osc52) to be esc + "[1mlink" + reset
+    expect A.style_bold(open + "link" + osc52, {allow_osc: yes}) to be esc + "[1m" + open + "link" + esc + "]8;;" + st + reset
 end
 
 test "slice25 /tmp cwd opt-in bypass is closed for allowed path checks"
