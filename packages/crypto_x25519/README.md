@@ -100,7 +100,12 @@ expect keypair.private_key to be keypair.seed
 Returns `yes` when `value` is an exactly 32-byte list, text, or 64-character
 hexadecimal text whose bytes are all zero, and `no` otherwise. A 32-character
 hex-looking string is ambiguous (raw 32-byte text versus a 16-byte hex form) and
-is therefore reported as `no` rather than being guessed. Shorter or longer
+is therefore reported as `no` rather than being guessed. This predicate is
+deliberately total and never raises, so it differs from the key-parsing entry
+points (`x25519`, `x25519_base`, `x25519_clamp_scalar`, `x25519_keypair`),
+which reject that same ambiguous implicit text with a catchable error; use
+explicit records with this predicate too if you need to avoid the ambiguity.
+Shorter or longer
 containers are rejected without scanning. Explicit `{hex:...}`, `{text:...}`,
 and `{bytes:...}` records are intentionally not unwrapped by this predicate and
 return `no`; pass the record's contained list or text directly. This is the
@@ -157,14 +162,16 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   loop counts and fixed list widths reduce algorithmic leakage but do not prove
   timing invariance of the interpreter itself.
 - The Montgomery ladder hot path (`_x_ladder_core_unchecked`) delegates every
-  secret-derived operation to fixed-width unchecked cores
-  (`_x_add_canonical_loop_unchecked`, `_x_sub_canonical_loop_unchecked`,
-  `_x_mul_loop_unchecked`, `_x_sq_loop_unchecked`,
-  `_x_sq_n_loop_unchecked`, `_x_mul_scalar_loop_unchecked`,
-  `_x_inv_loop_unchecked`, `_x_cswap_loop_unchecked`,
-  `_x_fold_255_fixed_unchecked`, `_x_cond_sub_p_11_raw_unchecked`, and
-  `_x_encode_limbs_ladder_unchecked`). Because Redblue has no module privacy,
-  every module-visible `*_unchecked` core enforces its own public-shape
+  secret-derived operation to guard-free fixed-width `*_raw` cores
+  (`_x_add_canonical_raw`, `_x_sub_canonical_raw`, `_x_mul_loop_raw`,
+  `_x_sq_loop_raw`, `_x_sq_n_loop_raw`, `_x_mul_scalar_loop_raw`,
+  `_x_inv_loop_raw`, `_x_cswap_loop_raw`, `_x_fold_255_fixed_raw`,
+  `_x_cond_sub_p_11_raw_noguard`, `_x_encode_limbs_ladder_raw`,
+  `_x_carry_11_extra1_raw`, `_x_carry_12_extra1_raw`,
+  `_x_carry_21_extra2_raw`, `_x_reduce_product_21_raw`, and
+  `_x_reduce_scalar_raw`). The older `*_unchecked` names remain as validated
+  compatibility cores. Because Redblue has no module privacy, every
+  module-visible `*_raw` and `*_unchecked` helper enforces its own public-shape
   precondition guard before its fixed schedule: list width, whole-number limb
   or coefficient range (limbs strictly below `2^24`, coefficients at or below
   the exactness bound, bounded counts/factors/swap bits), and fixed-width
@@ -173,12 +180,11 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   direct calls instead of indexing out of bounds or emitting silently wrong
   arithmetic; valid ladder inputs keep the fixed 255-step schedule and
   arithmetic conditional swaps. Input clamping and canonicalization still
-  happen at the `_x_ladder` boundary wrapper, and the module-visible
-  `_x_ladder_core` remains a validated wrapper that checks the clamped scalar
-  and canonical u-coordinate before calling `_x_ladder_core_unchecked` (which
-  repeats a public-shape guard for direct callers). `_x_ladder_hot_path_contract()`
-  reports this structural contract (`unchecked_helper_guards: yes`,
-  `guard_model: "fixed_shape_public_only"`, and that no native constant-time
+  happen at the `_x_ladder` boundary wrapper, and both the module-visible
+  `_x_ladder_core` and `_x_guard_ladder_inputs` reject non-canonical
+  u-coordinates before the ladder arithmetic. `_x_ladder_hot_path_contract()`
+  reports this structural contract (`raw_helper_guards: yes`,
+  `unchecked_helper_guards: yes`, `guard_model: "fixed_shape_public_only"`, and that no native constant-time
   binding, no interpreter timing guarantee, and no formal verification is
   claimed; `constant_time_verified` is explicitly `no`), and
   `_x_constant_time_limitations()` enumerates the residual risks

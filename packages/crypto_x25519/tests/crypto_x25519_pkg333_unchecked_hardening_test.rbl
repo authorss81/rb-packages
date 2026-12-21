@@ -449,10 +449,11 @@ test "pkg333 unchecked: ladder hot-path contract and every unchecked core guard 
     expect contract.validation_in_hot_path to be no
     expect contract.ladder_core to be "_x_ladder_core_unchecked"
     expect contract.boundary_validation to be "_x_ladder_core"
-    expect length(contract.arithmetic) to be 11
+    expect length(contract.arithmetic) to be 16
     for each name in contract.arithmetic
-        expect text.contains(name, "unchecked") to be yes
+        expect text.contains(name, "_raw") to be yes
     end
+    expect contract.raw_helper_guards to be yes
     // The contract must stay honest: no native binding, no interpreter timing
     // guarantee, no "verified" claim, but explicit helper guards.
     expect contract.unchecked_helper_guards to be yes

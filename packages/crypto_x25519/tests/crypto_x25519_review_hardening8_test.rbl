@@ -86,12 +86,14 @@ test "hardening8: ladder structural constant-time contract"
     expect contract.validation_in_hot_path to be no
     expect contract.native_constant_time_binding to be no
     expect contract.interpreter_timing_guaranteed to be no
-    expect length(contract.arithmetic) to be 11
-    expect text.contains(contract.arithmetic[0], "unchecked") to be yes
-    // Every listed hot-path primitive is unchecked; no checked/canonical
+    expect length(contract.arithmetic) to be 16
+    expect contract.arithmetic[0] to be "_x_add_canonical_raw"
+    expect contract.arithmetic[9] to be "_x_cond_sub_p_11_raw_noguard"
+    expect contract.raw_helper_guards to be yes
+    // Every listed hot-path primitive is a *_raw core; no checked/canonical
     // validation wrapper is part of the secret-dependent loop.
     for each name in contract.arithmetic
-        expect text.contains(name, "unchecked") to be yes
+        expect text.contains(name, "_raw") to be yes
     end
     set limitations to X._x_constant_time_limitations()
     expect limitations.native_binding to be no

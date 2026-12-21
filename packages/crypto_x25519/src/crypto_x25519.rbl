@@ -180,7 +180,7 @@ module crypto_x25519
         set xgl_i to 0
         while xgl_i < width
             set xgl_v to value[xgl_i]
-            if not is_number(xgl_v) then
+            if not _x_is_finite_number(xgl_v) then
                 give back _x_fail(label + " limbs must be whole numbers between 0 and " + to_text(max_value))
             end
             if xgl_v < 0 or xgl_v > max_value or xgl_v % 1 is not 0 then
@@ -215,6 +215,14 @@ module crypto_x25519
         end
         if _x_guard_limbs(u_canonical, _x_limbs, _x_base - 1, "ladder core u-coordinate") is not 1 then
             give back nothing
+        end
+        // A bounded but non-canonical u (p <= u < 2^264) must not enter the
+        // ladder core: the raw arithmetic assumes a representative below p.
+        // _x_ladder_core checks this too, but _x_ladder_core_unchecked is
+        // module-visible and reachable directly, so the public-shape guard
+        // enforces canonicality as well.
+        if _x_is_canonical_ok(u_canonical) is not 1 then
+            give back _x_fail("ladder core u-coordinate must be a canonical field element below p")
         end
         give back 1
     end
@@ -2481,8 +2489,14 @@ module crypto_x25519
         append("xsf_rpad", 0)
         set xsf_right to _x_fold_255_fixed_loop(xsf_rpad)
         set xsf_temp to _x_add_raw_loop(xsf_left, _x_p)
-        if length(xsf_temp) is not _x_limbs then
+        // left is canonical (< p), so left + p is < 2p < 2^256 and must fit
+        // in 11 base-2^24 limbs. A 12th limb is a real carry-out/overflow, not
+        // a normal shape; any other width is an internal invariant failure.
+        if length(xsf_temp) is _x_limbs + 1 then
             give back _x_fail("fast subtraction intermediate overflowed")
+        end
+        if length(xsf_temp) is not _x_limbs then
+            give back _x_fail("fast subtraction intermediate had an unexpected limb width")
         end
         set xsf_diff to _x_sub_raw_loop(xsf_temp, xsf_right)
         if xsf_diff.borrow is not 0 then
@@ -3871,33 +3885,40 @@ module crypto_x25519
     // errors".
     //
     // Structural contract for the Montgomery ladder hot path. The ladder core
-    // delegates every secret-derived operation to the unchecked fixed-width
-    // cores listed here (fixed loop schedules and limb widths, arithmetic
-    // conditional swap, no validation/canonicality/swap-bit branches). The only
-    // value validation occurs in the _x_ladder boundary wrapper before the core
-    // is called. Redblue still offers no formal interpreter-level timing claim.
+    // delegates every secret-derived operation to the guard-free fixed-width
+    // *_raw cores listed here (fixed loop schedules and limb widths, arithmetic
+    // conditional swap, no caller validation/canonicality/swap-bit branches).
+    // The only caller value validation occurs in the _x_ladder boundary wrapper
+    // before the core is called. Redblue still offers no formal interpreter-level
+    // timing claim.
     to _x_ladder_hot_path_contract()
         give back {
             iteration_bits: 255,
             conditional_swap: "arithmetic_fixed_11_limb",
             arithmetic: [
-                "_x_add_canonical_loop_unchecked",
-                "_x_sub_canonical_loop_unchecked",
-                "_x_mul_loop_unchecked",
-                "_x_sq_loop_unchecked",
-                "_x_sq_n_loop_unchecked",
-                "_x_mul_scalar_loop_unchecked",
-                "_x_inv_loop_unchecked",
-                "_x_cswap_loop_unchecked",
-                "_x_fold_255_fixed_unchecked",
-                "_x_cond_sub_p_11_raw_unchecked",
-                "_x_encode_limbs_ladder_unchecked"
+                "_x_add_canonical_raw",
+                "_x_sub_canonical_raw",
+                "_x_mul_loop_raw",
+                "_x_sq_loop_raw",
+                "_x_sq_n_loop_raw",
+                "_x_mul_scalar_loop_raw",
+                "_x_inv_loop_raw",
+                "_x_cswap_loop_raw",
+                "_x_fold_255_fixed_raw",
+                "_x_cond_sub_p_11_raw_noguard",
+                "_x_encode_limbs_ladder_raw",
+                "_x_carry_11_extra1_raw",
+                "_x_carry_12_extra1_raw",
+                "_x_carry_21_extra2_raw",
+                "_x_reduce_product_21_raw",
+                "_x_reduce_scalar_raw"
             ],
             validation_in_hot_path: no,
             ladder_core: "_x_ladder_core_unchecked",
             boundary_validation: "_x_ladder_core",
-            // Every module-visible unchecked helper enforces its own
-            // public-shape/width preconditions before its fixed schedule.
+            // Every module-visible raw helper enforces its own public-shape/
+            // width preconditions before its fixed schedule.
+            raw_helper_guards: yes,
             unchecked_helper_guards: yes,
             guard_model: "fixed_shape_public_only",
             // Honest status: this package is a pure Redblue implementation, so
@@ -3937,9 +3958,716 @@ module crypto_x25519
         }
     end
 
+    // Guard-free fixed-schedule arithmetic cores used only inside the ladder
+    // hot path after its boundary guard has validated the scalar bytes and
+    // canonical u-coordinate. Public *_unchecked helpers keep their own guards
+    // for direct callers; these internal cores remove repeated per-operation
+    // validation while preserving identical fixed-width arithmetic.
+    to _x_carry_11_extra1_core(v)
+        set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
+        set xch_r0 to v[0] - xch_k0 * _x_base
+        set xch_c1 to v[1] + xch_k0
+        set xch_k1 to (xch_c1 - xch_c1 % _x_base) / _x_base
+        set xch_r1 to xch_c1 - xch_k1 * _x_base
+        set xch_c2 to v[2] + xch_k1
+        set xch_k2 to (xch_c2 - xch_c2 % _x_base) / _x_base
+        set xch_r2 to xch_c2 - xch_k2 * _x_base
+        set xch_c3 to v[3] + xch_k2
+        set xch_k3 to (xch_c3 - xch_c3 % _x_base) / _x_base
+        set xch_r3 to xch_c3 - xch_k3 * _x_base
+        set xch_c4 to v[4] + xch_k3
+        set xch_k4 to (xch_c4 - xch_c4 % _x_base) / _x_base
+        set xch_r4 to xch_c4 - xch_k4 * _x_base
+        set xch_c5 to v[5] + xch_k4
+        set xch_k5 to (xch_c5 - xch_c5 % _x_base) / _x_base
+        set xch_r5 to xch_c5 - xch_k5 * _x_base
+        set xch_c6 to v[6] + xch_k5
+        set xch_k6 to (xch_c6 - xch_c6 % _x_base) / _x_base
+        set xch_r6 to xch_c6 - xch_k6 * _x_base
+        set xch_c7 to v[7] + xch_k6
+        set xch_k7 to (xch_c7 - xch_c7 % _x_base) / _x_base
+        set xch_r7 to xch_c7 - xch_k7 * _x_base
+        set xch_c8 to v[8] + xch_k7
+        set xch_k8 to (xch_c8 - xch_c8 % _x_base) / _x_base
+        set xch_r8 to xch_c8 - xch_k8 * _x_base
+        set xch_c9 to v[9] + xch_k8
+        set xch_k9 to (xch_c9 - xch_c9 % _x_base) / _x_base
+        set xch_r9 to xch_c9 - xch_k9 * _x_base
+        set xch_c10 to v[10] + xch_k9
+        set xch_k10 to (xch_c10 - xch_c10 % _x_base) / _x_base
+        set xch_r10 to xch_c10 - xch_k10 * _x_base
+        set xch_r11 to xch_k10 % _x_base
+        set xch_k11 to (xch_k10 - xch_r11) / _x_base
+        if xch_k11 is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11]
+    end
+
+    to _x_carry_11_extra2_core(v)
+        set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
+        set xch_r0 to v[0] - xch_k0 * _x_base
+        set xch_c1 to v[1] + xch_k0
+        set xch_k1 to (xch_c1 - xch_c1 % _x_base) / _x_base
+        set xch_r1 to xch_c1 - xch_k1 * _x_base
+        set xch_c2 to v[2] + xch_k1
+        set xch_k2 to (xch_c2 - xch_c2 % _x_base) / _x_base
+        set xch_r2 to xch_c2 - xch_k2 * _x_base
+        set xch_c3 to v[3] + xch_k2
+        set xch_k3 to (xch_c3 - xch_c3 % _x_base) / _x_base
+        set xch_r3 to xch_c3 - xch_k3 * _x_base
+        set xch_c4 to v[4] + xch_k3
+        set xch_k4 to (xch_c4 - xch_c4 % _x_base) / _x_base
+        set xch_r4 to xch_c4 - xch_k4 * _x_base
+        set xch_c5 to v[5] + xch_k4
+        set xch_k5 to (xch_c5 - xch_c5 % _x_base) / _x_base
+        set xch_r5 to xch_c5 - xch_k5 * _x_base
+        set xch_c6 to v[6] + xch_k5
+        set xch_k6 to (xch_c6 - xch_c6 % _x_base) / _x_base
+        set xch_r6 to xch_c6 - xch_k6 * _x_base
+        set xch_c7 to v[7] + xch_k6
+        set xch_k7 to (xch_c7 - xch_c7 % _x_base) / _x_base
+        set xch_r7 to xch_c7 - xch_k7 * _x_base
+        set xch_c8 to v[8] + xch_k7
+        set xch_k8 to (xch_c8 - xch_c8 % _x_base) / _x_base
+        set xch_r8 to xch_c8 - xch_k8 * _x_base
+        set xch_c9 to v[9] + xch_k8
+        set xch_k9 to (xch_c9 - xch_c9 % _x_base) / _x_base
+        set xch_r9 to xch_c9 - xch_k9 * _x_base
+        set xch_c10 to v[10] + xch_k9
+        set xch_k10 to (xch_c10 - xch_c10 % _x_base) / _x_base
+        set xch_r10 to xch_c10 - xch_k10 * _x_base
+        set xch_r11 to xch_k10 % _x_base
+        set xch_k11 to (xch_k10 - xch_r11) / _x_base
+        set xch_r12 to xch_k11 % _x_base
+        set xch_k12 to (xch_k11 - xch_r12) / _x_base
+        if xch_k12 is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12]
+    end
+
+    to _x_carry_12_extra1_core(v)
+        set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
+        set xch_r0 to v[0] - xch_k0 * _x_base
+        set xch_c1 to v[1] + xch_k0
+        set xch_k1 to (xch_c1 - xch_c1 % _x_base) / _x_base
+        set xch_r1 to xch_c1 - xch_k1 * _x_base
+        set xch_c2 to v[2] + xch_k1
+        set xch_k2 to (xch_c2 - xch_c2 % _x_base) / _x_base
+        set xch_r2 to xch_c2 - xch_k2 * _x_base
+        set xch_c3 to v[3] + xch_k2
+        set xch_k3 to (xch_c3 - xch_c3 % _x_base) / _x_base
+        set xch_r3 to xch_c3 - xch_k3 * _x_base
+        set xch_c4 to v[4] + xch_k3
+        set xch_k4 to (xch_c4 - xch_c4 % _x_base) / _x_base
+        set xch_r4 to xch_c4 - xch_k4 * _x_base
+        set xch_c5 to v[5] + xch_k4
+        set xch_k5 to (xch_c5 - xch_c5 % _x_base) / _x_base
+        set xch_r5 to xch_c5 - xch_k5 * _x_base
+        set xch_c6 to v[6] + xch_k5
+        set xch_k6 to (xch_c6 - xch_c6 % _x_base) / _x_base
+        set xch_r6 to xch_c6 - xch_k6 * _x_base
+        set xch_c7 to v[7] + xch_k6
+        set xch_k7 to (xch_c7 - xch_c7 % _x_base) / _x_base
+        set xch_r7 to xch_c7 - xch_k7 * _x_base
+        set xch_c8 to v[8] + xch_k7
+        set xch_k8 to (xch_c8 - xch_c8 % _x_base) / _x_base
+        set xch_r8 to xch_c8 - xch_k8 * _x_base
+        set xch_c9 to v[9] + xch_k8
+        set xch_k9 to (xch_c9 - xch_c9 % _x_base) / _x_base
+        set xch_r9 to xch_c9 - xch_k9 * _x_base
+        set xch_c10 to v[10] + xch_k9
+        set xch_k10 to (xch_c10 - xch_c10 % _x_base) / _x_base
+        set xch_r10 to xch_c10 - xch_k10 * _x_base
+        set xch_c11 to v[11] + xch_k10
+        set xch_k11 to (xch_c11 - xch_c11 % _x_base) / _x_base
+        set xch_r11 to xch_c11 - xch_k11 * _x_base
+        set xch_r12 to xch_k11 % _x_base
+        set xch_k12 to (xch_k11 - xch_r12) / _x_base
+        if xch_k12 is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12]
+    end
+
+    to _x_carry_21_extra2_core(v)
+        set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
+        set xch_r0 to v[0] - xch_k0 * _x_base
+        set xch_c1 to v[1] + xch_k0
+        set xch_k1 to (xch_c1 - xch_c1 % _x_base) / _x_base
+        set xch_r1 to xch_c1 - xch_k1 * _x_base
+        set xch_c2 to v[2] + xch_k1
+        set xch_k2 to (xch_c2 - xch_c2 % _x_base) / _x_base
+        set xch_r2 to xch_c2 - xch_k2 * _x_base
+        set xch_c3 to v[3] + xch_k2
+        set xch_k3 to (xch_c3 - xch_c3 % _x_base) / _x_base
+        set xch_r3 to xch_c3 - xch_k3 * _x_base
+        set xch_c4 to v[4] + xch_k3
+        set xch_k4 to (xch_c4 - xch_c4 % _x_base) / _x_base
+        set xch_r4 to xch_c4 - xch_k4 * _x_base
+        set xch_c5 to v[5] + xch_k4
+        set xch_k5 to (xch_c5 - xch_c5 % _x_base) / _x_base
+        set xch_r5 to xch_c5 - xch_k5 * _x_base
+        set xch_c6 to v[6] + xch_k5
+        set xch_k6 to (xch_c6 - xch_c6 % _x_base) / _x_base
+        set xch_r6 to xch_c6 - xch_k6 * _x_base
+        set xch_c7 to v[7] + xch_k6
+        set xch_k7 to (xch_c7 - xch_c7 % _x_base) / _x_base
+        set xch_r7 to xch_c7 - xch_k7 * _x_base
+        set xch_c8 to v[8] + xch_k7
+        set xch_k8 to (xch_c8 - xch_c8 % _x_base) / _x_base
+        set xch_r8 to xch_c8 - xch_k8 * _x_base
+        set xch_c9 to v[9] + xch_k8
+        set xch_k9 to (xch_c9 - xch_c9 % _x_base) / _x_base
+        set xch_r9 to xch_c9 - xch_k9 * _x_base
+        set xch_c10 to v[10] + xch_k9
+        set xch_k10 to (xch_c10 - xch_c10 % _x_base) / _x_base
+        set xch_r10 to xch_c10 - xch_k10 * _x_base
+        set xch_c11 to v[11] + xch_k10
+        set xch_k11 to (xch_c11 - xch_c11 % _x_base) / _x_base
+        set xch_r11 to xch_c11 - xch_k11 * _x_base
+        set xch_c12 to v[12] + xch_k11
+        set xch_k12 to (xch_c12 - xch_c12 % _x_base) / _x_base
+        set xch_r12 to xch_c12 - xch_k12 * _x_base
+        set xch_c13 to v[13] + xch_k12
+        set xch_k13 to (xch_c13 - xch_c13 % _x_base) / _x_base
+        set xch_r13 to xch_c13 - xch_k13 * _x_base
+        set xch_c14 to v[14] + xch_k13
+        set xch_k14 to (xch_c14 - xch_c14 % _x_base) / _x_base
+        set xch_r14 to xch_c14 - xch_k14 * _x_base
+        set xch_c15 to v[15] + xch_k14
+        set xch_k15 to (xch_c15 - xch_c15 % _x_base) / _x_base
+        set xch_r15 to xch_c15 - xch_k15 * _x_base
+        set xch_c16 to v[16] + xch_k15
+        set xch_k16 to (xch_c16 - xch_c16 % _x_base) / _x_base
+        set xch_r16 to xch_c16 - xch_k16 * _x_base
+        set xch_c17 to v[17] + xch_k16
+        set xch_k17 to (xch_c17 - xch_c17 % _x_base) / _x_base
+        set xch_r17 to xch_c17 - xch_k17 * _x_base
+        set xch_c18 to v[18] + xch_k17
+        set xch_k18 to (xch_c18 - xch_c18 % _x_base) / _x_base
+        set xch_r18 to xch_c18 - xch_k18 * _x_base
+        set xch_c19 to v[19] + xch_k18
+        set xch_k19 to (xch_c19 - xch_c19 % _x_base) / _x_base
+        set xch_r19 to xch_c19 - xch_k19 * _x_base
+        set xch_c20 to v[20] + xch_k19
+        set xch_k20 to (xch_c20 - xch_c20 % _x_base) / _x_base
+        set xch_r20 to xch_c20 - xch_k20 * _x_base
+        set xch_r21 to xch_k20 % _x_base
+        set xch_k21 to (xch_k20 - xch_r21) / _x_base
+        set xch_r22 to xch_k21 % _x_base
+        set xch_k22 to (xch_k21 - xch_r22) / _x_base
+        if xch_k22 is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_r13, xch_r14, xch_r15, xch_r16, xch_r17, xch_r18, xch_r19, xch_r20, xch_r21, xch_r22]
+    end
+
+    to _x_cond_sub_p_11_raw_noguard(values)
+        // Module-visible raw core: direct callers still get the public shape
+        // and < 2p precondition checks. Internal ladder calls always satisfy
+        // them, so the fixed arithmetic schedule below is unchanged.
+        if _x_guard_limbs(values, _x_limbs, _x_base - 1, "raw conditional subtraction operand") is not 1 then
+            give back nothing
+        end
+        if _x_is_below_2p(values) is not 1 then
+            give back _x_fail("raw conditional subtraction operand must be below 2p")
+        end
+        set xcng_borrow to 0
+        set xcng_r to ((values[0] - 16777197 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[0] - 16777197 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d0 to xcng_r
+        set xcng_r to ((values[1] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[1] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d1 to xcng_r
+        set xcng_r to ((values[2] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[2] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d2 to xcng_r
+        set xcng_r to ((values[3] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[3] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d3 to xcng_r
+        set xcng_r to ((values[4] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[4] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d4 to xcng_r
+        set xcng_r to ((values[5] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[5] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d5 to xcng_r
+        set xcng_r to ((values[6] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[6] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d6 to xcng_r
+        set xcng_r to ((values[7] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[7] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d7 to xcng_r
+        set xcng_r to ((values[8] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[8] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d8 to xcng_r
+        set xcng_r to ((values[9] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[9] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d9 to xcng_r
+        set xcng_r to ((values[10] - 32767 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[10] - 32767 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d10 to xcng_r
+        set xcng_o0 to xcng_d0 * (1 - xcng_borrow) + values[0] * xcng_borrow
+        set xcng_o1 to xcng_d1 * (1 - xcng_borrow) + values[1] * xcng_borrow
+        set xcng_o2 to xcng_d2 * (1 - xcng_borrow) + values[2] * xcng_borrow
+        set xcng_o3 to xcng_d3 * (1 - xcng_borrow) + values[3] * xcng_borrow
+        set xcng_o4 to xcng_d4 * (1 - xcng_borrow) + values[4] * xcng_borrow
+        set xcng_o5 to xcng_d5 * (1 - xcng_borrow) + values[5] * xcng_borrow
+        set xcng_o6 to xcng_d6 * (1 - xcng_borrow) + values[6] * xcng_borrow
+        set xcng_o7 to xcng_d7 * (1 - xcng_borrow) + values[7] * xcng_borrow
+        set xcng_o8 to xcng_d8 * (1 - xcng_borrow) + values[8] * xcng_borrow
+        set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + values[9] * xcng_borrow
+        set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + values[10] * xcng_borrow
+        give back [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
+    end
+
+    to _x_fold_255_fixed_core(values)
+        set xfr_limb11 to values[11]
+        set xfr_high to (values[10] - values[10] % 32768) / 32768
+        set xfr_low0 to values[0] + 19 * xfr_high + 9728 * xfr_limb11
+        set xfr_low to [xfr_low0, values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10] % 32768]
+        set xfr_fold_out to _x_carry_11_extra1_core(xfr_low)
+        if xfr_fold_out[11] is not 0 then
+            give back _x_fail("folded field value overflowed the fixed 12-limb width")
+        end
+        set xfr_11 to [xfr_fold_out[0], xfr_fold_out[1], xfr_fold_out[2], xfr_fold_out[3], xfr_fold_out[4], xfr_fold_out[5], xfr_fold_out[6], xfr_fold_out[7], xfr_fold_out[8], xfr_fold_out[9], xfr_fold_out[10]]
+        give back _x_cond_sub_p_11_raw_noguard(xfr_11)
+    end
+
+    to _x_add_canonical_core(left, right)
+        set xacr_raw to _x_carry_11_extra1_core([left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]])
+        give back _x_fold_255_fixed_core(xacr_raw)
+    end
+
+    to _x_sub_canonical_core(left, right)
+        set xscr_carry to 0
+        set xscr_t0 to left[0] + 16777197 + xscr_carry
+        set xscr_carry to (xscr_t0 - xscr_t0 % _x_base) / _x_base
+        set xscr_m0 to xscr_t0 - xscr_carry * _x_base
+        set xscr_t1 to left[1] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t1 - xscr_t1 % _x_base) / _x_base
+        set xscr_m1 to xscr_t1 - xscr_carry * _x_base
+        set xscr_t2 to left[2] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t2 - xscr_t2 % _x_base) / _x_base
+        set xscr_m2 to xscr_t2 - xscr_carry * _x_base
+        set xscr_t3 to left[3] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t3 - xscr_t3 % _x_base) / _x_base
+        set xscr_m3 to xscr_t3 - xscr_carry * _x_base
+        set xscr_t4 to left[4] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t4 - xscr_t4 % _x_base) / _x_base
+        set xscr_m4 to xscr_t4 - xscr_carry * _x_base
+        set xscr_t5 to left[5] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t5 - xscr_t5 % _x_base) / _x_base
+        set xscr_m5 to xscr_t5 - xscr_carry * _x_base
+        set xscr_t6 to left[6] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t6 - xscr_t6 % _x_base) / _x_base
+        set xscr_m6 to xscr_t6 - xscr_carry * _x_base
+        set xscr_t7 to left[7] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t7 - xscr_t7 % _x_base) / _x_base
+        set xscr_m7 to xscr_t7 - xscr_carry * _x_base
+        set xscr_t8 to left[8] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t8 - xscr_t8 % _x_base) / _x_base
+        set xscr_m8 to xscr_t8 - xscr_carry * _x_base
+        set xscr_t9 to left[9] + 16777215 + xscr_carry
+        set xscr_carry to (xscr_t9 - xscr_t9 % _x_base) / _x_base
+        set xscr_m9 to xscr_t9 - xscr_carry * _x_base
+        set xscr_t10 to left[10] + 32767 + xscr_carry
+        set xscr_carry to (xscr_t10 - xscr_t10 % _x_base) / _x_base
+        set xscr_m10 to xscr_t10 - xscr_carry * _x_base
+        set xscr_borrow to 0
+        set xscr_t to xscr_m0 - right[0] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d0 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m1 - right[1] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d1 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m2 - right[2] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d2 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m3 - right[3] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d3 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m4 - right[4] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d4 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m5 - right[5] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d5 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m6 - right[6] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d6 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m7 - right[7] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d7 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m8 - right[8] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d8 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m9 - right[9] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d9 to xscr_t - xscr_q * _x_base
+        set xscr_t to xscr_m10 - right[10] - xscr_borrow
+        set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
+        set xscr_borrow to 0 - xscr_q
+        set xscr_d10 to xscr_t - xscr_q * _x_base
+        give back _x_cond_sub_p_11_raw_noguard([xscr_d0, xscr_d1, xscr_d2, xscr_d3, xscr_d4, xscr_d5, xscr_d6, xscr_d7, xscr_d8, xscr_d9, xscr_d10])
+    end
+
+    to _x_reduce_product_21_raw_core(coeffs)
+        set xrpr_c23 to _x_carry_21_extra2_core(coeffs)
+        set xrpr_stage1 to [xrpr_c23[0] + 9728 * xrpr_c23[11], xrpr_c23[1] + 9728 * xrpr_c23[12], xrpr_c23[2] + 9728 * xrpr_c23[13], xrpr_c23[3] + 9728 * xrpr_c23[14], xrpr_c23[4] + 9728 * xrpr_c23[15], xrpr_c23[5] + 9728 * xrpr_c23[16], xrpr_c23[6] + 9728 * xrpr_c23[17], xrpr_c23[7] + 9728 * xrpr_c23[18], xrpr_c23[8] + 9728 * xrpr_c23[19], xrpr_c23[9] + 9728 * xrpr_c23[20], xrpr_c23[10] + 9728 * xrpr_c23[21], 9728 * xrpr_c23[22]]
+        set xrpr_c13 to _x_carry_12_extra1_core(xrpr_stage1)
+        set xrpr_stage2 to [xrpr_c13[0] + 9728 * xrpr_c13[11], xrpr_c13[1] + 9728 * xrpr_c13[12], xrpr_c13[2], xrpr_c13[3], xrpr_c13[4], xrpr_c13[5], xrpr_c13[6], xrpr_c13[7], xrpr_c13[8], xrpr_c13[9], xrpr_c13[10]]
+        set xrpr_c12 to _x_carry_11_extra1_core(xrpr_stage2)
+        set xrpr_high to (xrpr_c12[10] - xrpr_c12[10] % 32768) / 32768
+        set xrpr_low0 to xrpr_c12[0] + 19 * xrpr_high + 9728 * xrpr_c12[11]
+        set xrpr_low to [xrpr_low0, xrpr_c12[1], xrpr_c12[2], xrpr_c12[3], xrpr_c12[4], xrpr_c12[5], xrpr_c12[6], xrpr_c12[7], xrpr_c12[8], xrpr_c12[9], xrpr_c12[10] % 32768]
+        set xrpr_fold_out to _x_carry_11_extra1_core(xrpr_low)
+        if xrpr_fold_out[11] is not 0 then
+            give back _x_fail("folded field value overflowed the fixed 12-limb width")
+        end
+        set xrpr_11 to [xrpr_fold_out[0], xrpr_fold_out[1], xrpr_fold_out[2], xrpr_fold_out[3], xrpr_fold_out[4], xrpr_fold_out[5], xrpr_fold_out[6], xrpr_fold_out[7], xrpr_fold_out[8], xrpr_fold_out[9], xrpr_fold_out[10]]
+        give back _x_cond_sub_p_11_raw_noguard(xrpr_11)
+    end
+
+    to _x_mul_loop_core(left, right)
+        set xmr_c0 to left[0] * right[0]
+        set xmr_c1 to left[0] * right[1] + left[1] * right[0]
+        set xmr_c2 to left[0] * right[2] + left[1] * right[1] + left[2] * right[0]
+        set xmr_c3 to left[0] * right[3] + left[1] * right[2] + left[2] * right[1] + left[3] * right[0]
+        set xmr_c4 to left[0] * right[4] + left[1] * right[3] + left[2] * right[2] + left[3] * right[1] + left[4] * right[0]
+        set xmr_c5 to left[0] * right[5] + left[1] * right[4] + left[2] * right[3] + left[3] * right[2] + left[4] * right[1] + left[5] * right[0]
+        set xmr_c6 to left[0] * right[6] + left[1] * right[5] + left[2] * right[4] + left[3] * right[3] + left[4] * right[2] + left[5] * right[1] + left[6] * right[0]
+        set xmr_c7 to left[0] * right[7] + left[1] * right[6] + left[2] * right[5] + left[3] * right[4] + left[4] * right[3] + left[5] * right[2] + left[6] * right[1] + left[7] * right[0]
+        set xmr_c8 to left[0] * right[8] + left[1] * right[7] + left[2] * right[6] + left[3] * right[5] + left[4] * right[4] + left[5] * right[3] + left[6] * right[2] + left[7] * right[1] + left[8] * right[0]
+        set xmr_c9 to left[0] * right[9] + left[1] * right[8] + left[2] * right[7] + left[3] * right[6] + left[4] * right[5] + left[5] * right[4] + left[6] * right[3] + left[7] * right[2] + left[8] * right[1] + left[9] * right[0]
+        set xmr_c10 to left[0] * right[10] + left[1] * right[9] + left[2] * right[8] + left[3] * right[7] + left[4] * right[6] + left[5] * right[5] + left[6] * right[4] + left[7] * right[3] + left[8] * right[2] + left[9] * right[1] + left[10] * right[0]
+        set xmr_c11 to left[1] * right[10] + left[2] * right[9] + left[3] * right[8] + left[4] * right[7] + left[5] * right[6] + left[6] * right[5] + left[7] * right[4] + left[8] * right[3] + left[9] * right[2] + left[10] * right[1]
+        set xmr_c12 to left[2] * right[10] + left[3] * right[9] + left[4] * right[8] + left[5] * right[7] + left[6] * right[6] + left[7] * right[5] + left[8] * right[4] + left[9] * right[3] + left[10] * right[2]
+        set xmr_c13 to left[3] * right[10] + left[4] * right[9] + left[5] * right[8] + left[6] * right[7] + left[7] * right[6] + left[8] * right[5] + left[9] * right[4] + left[10] * right[3]
+        set xmr_c14 to left[4] * right[10] + left[5] * right[9] + left[6] * right[8] + left[7] * right[7] + left[8] * right[6] + left[9] * right[5] + left[10] * right[4]
+        set xmr_c15 to left[5] * right[10] + left[6] * right[9] + left[7] * right[8] + left[8] * right[7] + left[9] * right[6] + left[10] * right[5]
+        set xmr_c16 to left[6] * right[10] + left[7] * right[9] + left[8] * right[8] + left[9] * right[7] + left[10] * right[6]
+        set xmr_c17 to left[7] * right[10] + left[8] * right[9] + left[9] * right[8] + left[10] * right[7]
+        set xmr_c18 to left[8] * right[10] + left[9] * right[9] + left[10] * right[8]
+        set xmr_c19 to left[9] * right[10] + left[10] * right[9]
+        set xmr_c20 to left[10] * right[10]
+        set xmr_coeffs to [xmr_c0, xmr_c1, xmr_c2, xmr_c3, xmr_c4, xmr_c5, xmr_c6, xmr_c7, xmr_c8, xmr_c9, xmr_c10, xmr_c11, xmr_c12, xmr_c13, xmr_c14, xmr_c15, xmr_c16, xmr_c17, xmr_c18, xmr_c19, xmr_c20]
+        give back _x_reduce_product_21_raw_core(xmr_coeffs)
+    end
+
+    to _x_sq_loop_core(value)
+        set xsr_c0 to value[0] * value[0]
+        set xsr_c1 to 2 * value[0] * value[1]
+        set xsr_c2 to 2 * value[0] * value[2] + value[1] * value[1]
+        set xsr_c3 to 2 * value[0] * value[3] + 2 * value[1] * value[2]
+        set xsr_c4 to 2 * value[0] * value[4] + 2 * value[1] * value[3] + value[2] * value[2]
+        set xsr_c5 to 2 * value[0] * value[5] + 2 * value[1] * value[4] + 2 * value[2] * value[3]
+        set xsr_c6 to 2 * value[0] * value[6] + 2 * value[1] * value[5] + 2 * value[2] * value[4] + value[3] * value[3]
+        set xsr_c7 to 2 * value[0] * value[7] + 2 * value[1] * value[6] + 2 * value[2] * value[5] + 2 * value[3] * value[4]
+        set xsr_c8 to 2 * value[0] * value[8] + 2 * value[1] * value[7] + 2 * value[2] * value[6] + 2 * value[3] * value[5] + value[4] * value[4]
+        set xsr_c9 to 2 * value[0] * value[9] + 2 * value[1] * value[8] + 2 * value[2] * value[7] + 2 * value[3] * value[6] + 2 * value[4] * value[5]
+        set xsr_c10 to 2 * value[0] * value[10] + 2 * value[1] * value[9] + 2 * value[2] * value[8] + 2 * value[3] * value[7] + 2 * value[4] * value[6] + value[5] * value[5]
+        set xsr_c11 to 2 * value[1] * value[10] + 2 * value[2] * value[9] + 2 * value[3] * value[8] + 2 * value[4] * value[7] + 2 * value[5] * value[6]
+        set xsr_c12 to 2 * value[2] * value[10] + 2 * value[3] * value[9] + 2 * value[4] * value[8] + 2 * value[5] * value[7] + value[6] * value[6]
+        set xsr_c13 to 2 * value[3] * value[10] + 2 * value[4] * value[9] + 2 * value[5] * value[8] + 2 * value[6] * value[7]
+        set xsr_c14 to 2 * value[4] * value[10] + 2 * value[5] * value[9] + 2 * value[6] * value[8] + value[7] * value[7]
+        set xsr_c15 to 2 * value[5] * value[10] + 2 * value[6] * value[9] + 2 * value[7] * value[8]
+        set xsr_c16 to 2 * value[6] * value[10] + 2 * value[7] * value[9] + value[8] * value[8]
+        set xsr_c17 to 2 * value[7] * value[10] + 2 * value[8] * value[9]
+        set xsr_c18 to 2 * value[8] * value[10] + value[9] * value[9]
+        set xsr_c19 to 2 * value[9] * value[10]
+        set xsr_c20 to value[10] * value[10]
+        set xsr_coeffs to [xsr_c0, xsr_c1, xsr_c2, xsr_c3, xsr_c4, xsr_c5, xsr_c6, xsr_c7, xsr_c8, xsr_c9, xsr_c10, xsr_c11, xsr_c12, xsr_c13, xsr_c14, xsr_c15, xsr_c16, xsr_c17, xsr_c18, xsr_c19, xsr_c20]
+        give back _x_reduce_product_21_raw_core(xsr_coeffs)
+    end
+
+    to _x_reduce_scalar_core(coeffs)
+        set xrsr_c13_out to _x_carry_11_extra2_core(coeffs)
+        set xrsr_stage to [xrsr_c13_out[0] + 9728 * xrsr_c13_out[11], xrsr_c13_out[1] + 9728 * xrsr_c13_out[12], xrsr_c13_out[2], xrsr_c13_out[3], xrsr_c13_out[4], xrsr_c13_out[5], xrsr_c13_out[6], xrsr_c13_out[7], xrsr_c13_out[8], xrsr_c13_out[9], xrsr_c13_out[10]]
+        set xrsr_c12_out to _x_carry_11_extra1_core(xrsr_stage)
+        set xrsr_high to (xrsr_c12_out[10] - xrsr_c12_out[10] % 32768) / 32768
+        set xrsr_low0 to xrsr_c12_out[0] + 19 * xrsr_high + 9728 * xrsr_c12_out[11]
+        set xrsr_low to [xrsr_low0, xrsr_c12_out[1], xrsr_c12_out[2], xrsr_c12_out[3], xrsr_c12_out[4], xrsr_c12_out[5], xrsr_c12_out[6], xrsr_c12_out[7], xrsr_c12_out[8], xrsr_c12_out[9], xrsr_c12_out[10] % 32768]
+        set xrsr_fold_out to _x_carry_11_extra1_core(xrsr_low)
+        if xrsr_fold_out[11] is not 0 then
+            give back _x_fail("folded field value overflowed the fixed 12-limb width")
+        end
+        set xrsr_11 to [xrsr_fold_out[0], xrsr_fold_out[1], xrsr_fold_out[2], xrsr_fold_out[3], xrsr_fold_out[4], xrsr_fold_out[5], xrsr_fold_out[6], xrsr_fold_out[7], xrsr_fold_out[8], xrsr_fold_out[9], xrsr_fold_out[10]]
+        give back _x_cond_sub_p_11_raw_noguard(xrsr_11)
+    end
+
+    to _x_mul_scalar_loop_core(value, factor)
+        set xmsr_coeffs to [value[0] * factor, value[1] * factor, value[2] * factor, value[3] * factor, value[4] * factor, value[5] * factor, value[6] * factor, value[7] * factor, value[8] * factor, value[9] * factor, value[10] * factor]
+        give back _x_reduce_scalar_core(xmsr_coeffs)
+    end
+
+    to _x_sq_n_loop_core(value, count)
+        set xsnr_result to value
+        set xsnr_i to 0
+        while xsnr_i < count
+            set xsnr_result to _x_sq_loop_core(xsnr_result)
+            set xsnr_i to xsnr_i + 1
+        end
+        give back xsnr_result
+    end
+
+    to _x_inv_loop_core(z)
+        set xir_t0 to _x_sq_loop_core(z)
+        set xir_t1 to _x_sq_n_loop_core(xir_t0, 2)
+        set xir_t1 to _x_mul_loop_core(z, xir_t1)
+        set xir_t0 to _x_mul_loop_core(xir_t0, xir_t1)
+        set xir_t2 to _x_sq_loop_core(xir_t0)
+        set xir_t1 to _x_mul_loop_core(xir_t1, xir_t2)
+        set xir_t2 to _x_sq_loop_core(xir_t1)
+        set xir_t2 to _x_sq_n_loop_core(xir_t2, 4)
+        set xir_t1 to _x_mul_loop_core(xir_t2, xir_t1)
+        set xir_t2 to _x_sq_n_loop_core(xir_t1, 10)
+        set xir_t2 to _x_mul_loop_core(xir_t2, xir_t1)
+        set xir_t3 to _x_sq_n_loop_core(xir_t2, 20)
+        set xir_t2 to _x_mul_loop_core(xir_t3, xir_t2)
+        set xir_t2 to _x_sq_n_loop_core(xir_t2, 10)
+        set xir_t1 to _x_mul_loop_core(xir_t1, xir_t2)
+        set xir_t2 to _x_sq_n_loop_core(xir_t1, 50)
+        set xir_t2 to _x_mul_loop_core(xir_t2, xir_t1)
+        set xir_t3 to _x_sq_n_loop_core(xir_t2, 100)
+        set xir_t2 to _x_mul_loop_core(xir_t3, xir_t2)
+        set xir_t2 to _x_sq_n_loop_core(xir_t2, 50)
+        set xir_t1 to _x_mul_loop_core(xir_t1, xir_t2)
+        set xir_t1 to _x_sq_n_loop_core(xir_t1, 5)
+        give back _x_mul_loop_core(xir_t1, xir_t0)
+    end
+
+    to _x_cswap_loop_core(x2, x3, z2, z3, bit)
+        set xcsr_dx0 to x3[0] - x2[0]
+        set xcsr_dx1 to x3[1] - x2[1]
+        set xcsr_dx2 to x3[2] - x2[2]
+        set xcsr_dx3 to x3[3] - x2[3]
+        set xcsr_dx4 to x3[4] - x2[4]
+        set xcsr_dx5 to x3[5] - x2[5]
+        set xcsr_dx6 to x3[6] - x2[6]
+        set xcsr_dx7 to x3[7] - x2[7]
+        set xcsr_dx8 to x3[8] - x2[8]
+        set xcsr_dx9 to x3[9] - x2[9]
+        set xcsr_dx10 to x3[10] - x2[10]
+        set xcsr_dz0 to z3[0] - z2[0]
+        set xcsr_dz1 to z3[1] - z2[1]
+        set xcsr_dz2 to z3[2] - z2[2]
+        set xcsr_dz3 to z3[3] - z2[3]
+        set xcsr_dz4 to z3[4] - z2[4]
+        set xcsr_dz5 to z3[5] - z2[5]
+        set xcsr_dz6 to z3[6] - z2[6]
+        set xcsr_dz7 to z3[7] - z2[7]
+        set xcsr_dz8 to z3[8] - z2[8]
+        set xcsr_dz9 to z3[9] - z2[9]
+        set xcsr_dz10 to z3[10] - z2[10]
+        give back {
+            x2: [x2[0] + xcsr_dx0 * bit, x2[1] + xcsr_dx1 * bit, x2[2] + xcsr_dx2 * bit, x2[3] + xcsr_dx3 * bit, x2[4] + xcsr_dx4 * bit, x2[5] + xcsr_dx5 * bit, x2[6] + xcsr_dx6 * bit, x2[7] + xcsr_dx7 * bit, x2[8] + xcsr_dx8 * bit, x2[9] + xcsr_dx9 * bit, x2[10] + xcsr_dx10 * bit],
+            x3: [x3[0] - xcsr_dx0 * bit, x3[1] - xcsr_dx1 * bit, x3[2] - xcsr_dx2 * bit, x3[3] - xcsr_dx3 * bit, x3[4] - xcsr_dx4 * bit, x3[5] - xcsr_dx5 * bit, x3[6] - xcsr_dx6 * bit, x3[7] - xcsr_dx7 * bit, x3[8] - xcsr_dx8 * bit, x3[9] - xcsr_dx9 * bit, x3[10] - xcsr_dx10 * bit],
+            z2: [z2[0] + xcsr_dz0 * bit, z2[1] + xcsr_dz1 * bit, z2[2] + xcsr_dz2 * bit, z2[3] + xcsr_dz3 * bit, z2[4] + xcsr_dz4 * bit, z2[5] + xcsr_dz5 * bit, z2[6] + xcsr_dz6 * bit, z2[7] + xcsr_dz7 * bit, z2[8] + xcsr_dz8 * bit, z2[9] + xcsr_dz9 * bit, z2[10] + xcsr_dz10 * bit],
+            z3: [z3[0] - xcsr_dz0 * bit, z3[1] - xcsr_dz1 * bit, z3[2] - xcsr_dz2 * bit, z3[3] - xcsr_dz3 * bit, z3[4] - xcsr_dz4 * bit, z3[5] - xcsr_dz5 * bit, z3[6] - xcsr_dz6 * bit, z3[7] - xcsr_dz7 * bit, z3[8] - xcsr_dz8 * bit, z3[9] - xcsr_dz9 * bit, z3[10] - xcsr_dz10 * bit]
+        }
+    end
+
+    to _x_encode_limbs_ladder_core(value)
+        set xelr_u_out to []
+        set xelr_u_i to 0
+        while xelr_u_i < 10
+            set xelr_u_v to value[xelr_u_i]
+            append("xelr_u_out", (xelr_u_v % 256) + 0)
+            append("xelr_u_out", (xelr_u_v - xelr_u_v % 256) / 256 % 256 + 0)
+            append("xelr_u_out", (xelr_u_v - xelr_u_v % 65536) / 65536 % 256 + 0)
+            set xelr_u_i to xelr_u_i + 1
+        end
+        append("xelr_u_out", (value[10] % 256) + 0)
+        append("xelr_u_out", (value[10] - value[10] % 256) / 256 + 0)
+        give back xelr_u_out
+    end
+
+    to _x_carry_11_extra1_raw(v)
+        if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "raw carry coefficients") is not 1 then
+            give back nothing
+        end
+        give back _x_carry_11_extra1_core(v)
+    end
+
+    to _x_carry_11_extra2_raw(v)
+        if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "raw carry coefficients") is not 1 then
+            give back nothing
+        end
+        give back _x_carry_11_extra2_core(v)
+    end
+
+    to _x_carry_12_extra1_raw(v)
+        if _x_guard_limbs(v, _x_limbs + 1, _x_max_coeff, "raw carry coefficients") is not 1 then
+            give back nothing
+        end
+        give back _x_carry_12_extra1_core(v)
+    end
+
+    to _x_carry_21_extra2_raw(v)
+        if _x_guard_limbs(v, 21, _x_max_coeff, "raw carry coefficients") is not 1 then
+            give back nothing
+        end
+        give back _x_carry_21_extra2_core(v)
+    end
+
+    to _x_fold_255_fixed_raw(values)
+        if _x_guard_limbs(values, _x_limbs + 1, _x_base - 1, "raw folded limbs") is not 1 then
+            give back nothing
+        end
+        give back _x_fold_255_fixed_core(values)
+    end
+
+    to _x_add_canonical_raw(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "raw addition left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "raw addition right operand") is not 1 then
+            give back nothing
+        end
+        give back _x_add_canonical_core(left, right)
+    end
+
+    to _x_sub_canonical_raw(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "raw subtraction left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "raw subtraction right operand") is not 1 then
+            give back nothing
+        end
+        if _x_is_canonical_ok(left) is not 1 then
+            give back _x_fail("raw subtraction left operand must be a canonical field element")
+        end
+        if _x_is_canonical_ok(right) is not 1 then
+            give back _x_fail("raw subtraction right operand must be a canonical field element")
+        end
+        give back _x_sub_canonical_core(left, right)
+    end
+
+    to _x_reduce_product_21_raw(coeffs)
+        if _x_guard_limbs(coeffs, 21, _x_max_coeff, "raw product coefficients") is not 1 then
+            give back nothing
+        end
+        give back _x_reduce_product_21_raw_core(coeffs)
+    end
+
+    to _x_mul_loop_raw(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "raw multiplication left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "raw multiplication right operand") is not 1 then
+            give back nothing
+        end
+        give back _x_mul_loop_core(left, right)
+    end
+
+    to _x_sq_loop_raw(value)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "raw squaring operand") is not 1 then
+            give back nothing
+        end
+        give back _x_sq_loop_core(value)
+    end
+
+    to _x_reduce_scalar_raw(coeffs)
+        if _x_guard_limbs(coeffs, _x_limbs, _x_max_coeff, "raw scalar coefficients") is not 1 then
+            give back nothing
+        end
+        give back _x_reduce_scalar_core(coeffs)
+    end
+
+    to _x_mul_scalar_loop_raw(value, factor)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "raw scalar field limbs") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(factor) then
+            give back _x_fail("raw scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
+        if factor < 0 or factor > _x_max_scale_factor or factor % 1 is not 0 then
+            give back _x_fail("raw scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
+        give back _x_mul_scalar_loop_core(value, factor)
+    end
+
+    to _x_sq_n_loop_raw(value, count)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "raw repeated squaring operand") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(count) then
+            give back _x_fail("raw repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
+        end
+        if count < 0 or count > _x_max_sq_count or count % 1 is not 0 then
+            give back _x_fail("raw repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
+        end
+        give back _x_sq_n_loop_core(value, count)
+    end
+
+    to _x_inv_loop_raw(z)
+        if _x_guard_limbs(z, _x_limbs, _x_base - 1, "raw inversion operand") is not 1 then
+            give back nothing
+        end
+        give back _x_inv_loop_core(z)
+    end
+
+    to _x_cswap_loop_raw(x2, x3, z2, z3, bit)
+        if _x_guard_limbs(x2, _x_limbs, _x_base - 1, "raw swap x2") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(x3, _x_limbs, _x_base - 1, "raw swap x3") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(z2, _x_limbs, _x_base - 1, "raw swap z2") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(z3, _x_limbs, _x_base - 1, "raw swap z3") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(bit) then
+            give back _x_fail("raw swap bit must be 0 or 1")
+        end
+        if bit is not 0 and bit is not 1 then
+            give back _x_fail("raw swap bit must be 0 or 1")
+        end
+        give back _x_cswap_loop_core(x2, x3, z2, z3, bit)
+    end
+
+    to _x_encode_limbs_ladder_raw(value)
+        // Module-visible raw encoder: validate the public 11-limb shape and
+        // the two-byte top-limb bound before the fixed write schedule so a
+        // direct caller cannot index past the list or silently truncate bits.
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "ladder output limbs") is not 1 then
+            give back nothing
+        end
+        if value[10] >= 65536 then
+            give back _x_fail("ladder output limbs must have a top limb below 65536")
+        end
+        give back _x_encode_limbs_ladder_core(value)
+    end
+
     // Branch-free Montgomery ladder core. Inputs are already validated,
     // clamped scalar bytes and a canonical u-coordinate. Every arithmetic step
-    // uses the unchecked fixed-width cores above: fixed loop schedule, fixed
+    // uses the guard-free fixed-width cores above: fixed loop schedule, fixed
     // limb widths, arithmetic conditional swaps, no value-dependent validation,
     // canonicality, list-shape, or swap-bit branches over secret-derived data.
     // Redblue interpreter timing itself is still not formally guaranteed.
@@ -3966,33 +4694,33 @@ module crypto_x25519
             set xl_bit_i to xl_i % 8
             set xl_bit to math.floor(scalar_clamped[xl_byte_i] / _x_pow2[xl_bit_i]) % 2
             set xl_swap to xl_swap + xl_bit - 2 * xl_swap * xl_bit
-            set xl_pair to _x_cswap_loop_unchecked(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
+            set xl_pair to _x_cswap_loop_core(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
             set xl_x2 to xl_pair.x2
             set xl_x3 to xl_pair.x3
             set xl_z2 to xl_pair.z2
             set xl_z3 to xl_pair.z3
             set xl_swap to xl_bit
-            set xl_a to _x_add_canonical_loop_unchecked(xl_x2, xl_z2)
-            set xl_aa to _x_sq_loop_unchecked(xl_a)
-            set xl_b to _x_sub_canonical_loop_unchecked(xl_x2, xl_z2)
-            set xl_bb to _x_sq_loop_unchecked(xl_b)
-            set xl_e to _x_sub_canonical_loop_unchecked(xl_aa, xl_bb)
-            set xl_c to _x_add_canonical_loop_unchecked(xl_x3, xl_z3)
-            set xl_d to _x_sub_canonical_loop_unchecked(xl_x3, xl_z3)
-            set xl_da to _x_mul_loop_unchecked(xl_d, xl_a)
-            set xl_cb to _x_mul_loop_unchecked(xl_c, xl_b)
-            set xl_x3 to _x_sq_loop_unchecked(_x_add_canonical_loop_unchecked(xl_da, xl_cb))
-            set xl_z3 to _x_mul_loop_unchecked(xl_x1, _x_sq_loop_unchecked(_x_sub_canonical_loop_unchecked(xl_da, xl_cb)))
-            set xl_x2 to _x_mul_loop_unchecked(xl_aa, xl_bb)
-            set xl_z2 to _x_mul_loop_unchecked(xl_e, _x_add_canonical_loop_unchecked(xl_aa, _x_mul_scalar_loop_unchecked(xl_e, _x_a24)))
+            set xl_a to _x_add_canonical_core(xl_x2, xl_z2)
+            set xl_aa to _x_sq_loop_core(xl_a)
+            set xl_b to _x_sub_canonical_core(xl_x2, xl_z2)
+            set xl_bb to _x_sq_loop_core(xl_b)
+            set xl_e to _x_sub_canonical_core(xl_aa, xl_bb)
+            set xl_c to _x_add_canonical_core(xl_x3, xl_z3)
+            set xl_d to _x_sub_canonical_core(xl_x3, xl_z3)
+            set xl_da to _x_mul_loop_core(xl_d, xl_a)
+            set xl_cb to _x_mul_loop_core(xl_c, xl_b)
+            set xl_x3 to _x_sq_loop_core(_x_add_canonical_core(xl_da, xl_cb))
+            set xl_z3 to _x_mul_loop_core(xl_x1, _x_sq_loop_core(_x_sub_canonical_core(xl_da, xl_cb)))
+            set xl_x2 to _x_mul_loop_core(xl_aa, xl_bb)
+            set xl_z2 to _x_mul_loop_core(xl_e, _x_add_canonical_core(xl_aa, _x_mul_scalar_loop_core(xl_e, _x_a24)))
             set xl_i to xl_i - 1
         end
-        set xl_pair to _x_cswap_loop_unchecked(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
+        set xl_pair to _x_cswap_loop_core(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
         set xl_x2 to xl_pair.x2
         set xl_x3 to xl_pair.x3
         set xl_z2 to xl_pair.z2
         set xl_z3 to xl_pair.z3
-        give back _x_encode_limbs_ladder_unchecked(_x_mul_loop_unchecked(xl_x2, _x_inv_loop_unchecked(xl_z2)))
+        give back _x_encode_limbs_ladder_core(_x_mul_loop_core(xl_x2, _x_inv_loop_core(xl_z2)))
     end
 
     to _x_ladder_core(scalar_clamped, u_canonical)
