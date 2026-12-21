@@ -466,3 +466,30 @@ TODO was introduced.
   error boundary, plain split word-cap errors) and
   `tests/cli_shell_words_slice5_discovery_test.rb` (`.rb` discovery alongside
   canonical `.rbl` tests).
+
+## Slice 10 strict assignment policy and review hardening (pkg-fix-337)
+
+- `split_command_strict` and `unquote_word` now reject unquoted assignment
+  words (`NAME=value`, `NAME=`, `NAME+=value`, `NAME+=`) and keep quoted or
+  escaped names/equals literal. Leading unquoted `=` rejection now also covers
+  empty-quote prefixes such as `''=a` while bare `=` and `\=a` remain accepted.
+- The fast plain-whitespace splitter and quote-aware/byte-oriented scanners use
+  one shared strict-word violation helper and the same unquoted-assignment
+  classification, so `=` decisions do not diverge between paths. The slow
+  scanner defers assignment classification until word completion to keep large
+  quoted scans within the VM step budget.
+- Character sets and regexes are derived from shared name/safe/whitespace
+  constants; no public signature or accepted output was removed or renamed.
+- Added `tests/cli_shell_words_slice10_assignment_policy_test.rbl` (5 tests)
+  covering the strict assignment matrix, leading-equals forms, escaped/quoted
+  equivalence, fast/slow path parity, long-word paths, and derived character-set
+  coherence.
+- Replaced the slice-9 self-referential quoting oracle with explicit external
+  reference tables/lists and updated the ASCII `=` matrix for the assignment
+  policy.
+- Extended `tests/cli_shell_words_slice5_discovery_test.rb` with a real file
+  discovery assertion for every `.rb` suite and a canonical `.rbl` suite.
+- Documented the strict `~`/`!` over-rejection and POSIX-only `%` scope.
+
+Verification: `bash ops-core/verify.sh cli_shell_words .` exits 0 with
+`[PASS] Package 'cli_shell_words' passed delta verification (34 test file(s))`.

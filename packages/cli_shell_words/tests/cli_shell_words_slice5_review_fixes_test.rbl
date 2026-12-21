@@ -22,8 +22,8 @@ test "slice5 unquote_word rejects escaped CR and double-quoted LF smuggling"
     // Double-state backslash-CR and backslash-LF must match strict splitting.
     expect contains(csw_s5_word_error("\"a\\" + csw_s5_cr + "b\""), csw_s5_cr_msg) to be yes
     expect contains(csw_s5_word_error("\"a\\" + csw_s5_lf + "b\""), csw_s5_nl_msg) to be yes
-    // Plain-state line continuation remains accepted as documented.
-    expect W.unquote_word("\\" + csw_s5_lf + "a") to be "a"
+    // Plain-state line continuation must match strict splitting and be rejected.
+    expect contains(csw_s5_word_error("\\" + csw_s5_lf + "a"), csw_s5_nl_msg) to be yes
 end
 
 test "slice5 unquote_word decodes but does not sanitize metacharacters"

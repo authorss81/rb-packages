@@ -70,8 +70,8 @@ test "slice4 unquote_word rejects raw CR and LF inside quotes"
     expect W.unquote_arg("\"a" + csw_s4_cr + "b\"") to be "a" + csw_s4_cr + "b"
     expect W.split_command("'a" + csw_s4_lf + "b'") to be ["a" + csw_s4_lf + "b"]
 
-    // Plain-state line continuation remains supported.
-    expect W.unquote_word("\\" + csw_s4_lf + "a") to be "a"
+    // Plain-state line continuation now matches strict splitting and is rejected.
+    expect contains(csw_s4_word_error("\\" + csw_s4_lf + "a"), csw_s4_nl_msg) to be yes
 end
 
 test "slice4 require_text byte-cap error precedes NUL error for huge multibyte input"

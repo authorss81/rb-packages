@@ -122,7 +122,6 @@ test "slice3 edge unquote_word comments, escapes and empty quoted word"
     expect W.unquote_word("'#hash'") to be "#hash"
     expect W.unquote_word("a\\;b\\|c") to be "a;b|c"
     expect W.unquote_word("'a b'\"c d\"") to be "a bc d"
-    expect W.unquote_word("\\\na") to be "a"
 
     to csw_e5_error(value)
         try
@@ -132,11 +131,12 @@ test "slice3 edge unquote_word comments, escapes and empty quoted word"
         end
         give back ""
     end
+    expect contains(csw_e5_error("\\\na"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
     expect contains(csw_e5_error(""), "cli_shell_words: expected exactly one shell word") to be yes
-    expect contains(csw_e5_error("\\\n"), "cli_shell_words: expected exactly one shell word") to be yes
-    expect contains(csw_e5_error("\\\n\\\n"), "cli_shell_words: expected exactly one shell word") to be yes
+    expect contains(csw_e5_error("\\\n"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
+    expect contains(csw_e5_error("\\\n\\\n"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
     expect contains(csw_e5_error("#comment"), "cli_shell_words: unquoted comment is not allowed in a single shell word") to be yes
-    expect contains(csw_e5_error("\\\n#comment"), "cli_shell_words: unquoted comment is not allowed in a single shell word") to be yes
+    expect contains(csw_e5_error("\\\n#comment"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
     expect contains(csw_e5_error("a b"), "cli_shell_words: unquoted whitespace is not allowed in a single shell word") to be yes
     expect contains(csw_e5_error("a\nb"), "cli_shell_words: unquoted whitespace is not allowed in a single shell word") to be yes
     expect contains(csw_e5_error("a;b"), "cli_shell_words: unquoted shell operator is not allowed in a single shell word") to be yes

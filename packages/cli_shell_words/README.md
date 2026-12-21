@@ -200,10 +200,19 @@ brace forms), and glob characters; double-quoted `$`, backtick, and `!`
 (history expansion) are rejected in strict mode as well, while single-quoted or
 backslash-escaped literals remain accepted. Words that begin with an unquoted
 `=` followed by any other character (zsh `=command` filename expansion) are
-also rejected; a bare `=` and quoted or backslash-escaped `=` prefixes remain
-accepted. The strict dialect covers POSIX sh/bash tokenization with history
-expansion treated as enabled, plus the zsh `=cmd` expansion; it is not a
-general zsh or bash parser. `unquote_word` requires one produced word, so a
+also rejected, including when empty quotes precede the `=`; a bare `=` and
+quoted or backslash-escaped `=` prefixes remain accepted. Unquoted assignment
+words (`NAME=value` and `NAME+=value`, whose name and `=` are unquoted) are
+rejected by both `split_command_strict` and `unquote_word` with the assignment
+error; quoting or escaping the name or `=` makes the word a literal command
+argument instead. The fast plain-whitespace splitter and the quote-aware
+scanner apply the same `=` decisions. The strict dialect covers POSIX sh/bash
+tokenization with history expansion treated as enabled, plus the zsh `=cmd`
+expansion; it is not a general zsh or bash parser. The plain `~` and `!` bytes
+are conservatively rejected even mid-word in strict mode (safe but stricter
+than POSIX literal uses such as `foo~bar` and `a!b`). `quote_arg` leaves `%`
+unquoted as part of the POSIX safe set; it is not a Windows `cmd.exe` quoter.
+`unquote_word` requires one produced word, so a
 continuation-only input such as `"\
 "` raises the same error as an empty
 string. Large safe inputs are classified without repeated full-string scans,

@@ -69,10 +69,10 @@ test "review unquote_word rejects expansion metacharacters"
     expect W.unquote_word("'!cmd'") to be "!cmd"
     expect W.unquote_word("\\!cmd") to be "!cmd"
     expect contains(csw_rh_word_error(""), "cli_shell_words: expected exactly one shell word") to be yes
-    expect contains(csw_rh_word_error("\\\n"), "cli_shell_words: expected exactly one shell word") to be yes
-    expect contains(csw_rh_word_error("\\\n\\\n"), "cli_shell_words: expected exactly one shell word") to be yes
+    expect contains(csw_rh_word_error("\\\n"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
+    expect contains(csw_rh_word_error("\\\n\\\n"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
     expect W.unquote_word("''") to be ""
-    expect W.unquote_word("\\\n''") to be ""
+    expect contains(csw_rh_word_error("\\\n''"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
 end
 
 test "review quote_arg and join_command quote reserved words and assignments"

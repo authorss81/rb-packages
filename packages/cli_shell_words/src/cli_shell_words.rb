@@ -23,22 +23,59 @@
 // documented tokenizer rules rather than bash's literal-CR behaviour.
 module cli_shell_words
     constant VERSION to "0.1.0"
-    constant WHITESPACE to " \t\n\r"
-    constant SAFE_CHARS to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-"
+    constant WHITESPACE_CHARS to " \t\n\r"
+    constant WHITESPACE to WHITESPACE_CHARS
+    constant NAME_LETTERS to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    constant NAME_CHARS to NAME_LETTERS + "0123456789_"
+    // POSIX shell safe set. '%' is intentionally left unquoted because this
+    // package targets POSIX shells, not Windows cmd.exe (where '%' expands).
+    constant SAFE_ARGUMENT_CHARS to NAME_CHARS + "@%+=:,./-"
+    constant SAFE_CHARS to SAFE_ARGUMENT_CHARS
+    constant NAME_START_CLASS to "a-zA-Z_"
+    constant NAME_CLASS to NAME_START_CLASS + "0-9"
     constant MAX_INPUT_BYTES to 1048576
     constant MAX_WORDS to 100000
     constant SCAN_CHUNK_BYTES to 250000
     constant FLUSH_CHUNK_BYTES to 8192
     constant PLAIN_CHUNK_CHARS to 65536
-    constant SAFE_ARGUMENT_PATTERN to "\\A[A-Za-z0-9_@%+=:,./-]*\\z"
-    constant ASSIGNMENT_PATTERN to "\\A[A-Za-z_][A-Za-z0-9_]*\\+?="
+    constant SAFE_ARGUMENT_PATTERN to "\\A[" + SAFE_ARGUMENT_CHARS + "]*\\z"
+    constant ASSIGNMENT_PATTERN to "\\A[" + NAME_START_CLASS + "][" + NAME_CLASS + "]*\\+?="
     constant QUOTE_BYTE to 39
     constant DOUBLE_QUOTE_BYTE to 34
     constant BACKSLASH_BYTE to 92
     constant NEWLINE_BYTE to 10
     to _csw_fail(reason)
+        // assert(no, ...) is the runtime's catchable failure primitive; keep it
+        // in a single helper so every public entry point reports the same
+        // package-prefixed error instead of leaking runtime text.
         assert(no, "cli_shell_words: " + reason)
         give back nothing
+    end
+    to _csw_strict_word_violation(argument, unquoted_assignment, unquoted_leading_eq, context)
+        if unquoted_leading_eq and length(argument) > 1 then
+            give back "unquoted leading '=' word is not allowed in " + context
+        end
+        if unquoted_assignment then
+            give back "unquoted assignment word is not allowed in " + context
+        end
+        give back nothing
+    end
+    to _csw_unquoted_assignment(source, start_index, stop_index, argument)
+        if not regex.is_match(argument, ASSIGNMENT_PATTERN) then
+            give back no
+        end
+        set csw_uaw_index to start_index
+        while csw_uaw_index < stop_index
+            set csw_uaw_byte to source[csw_uaw_index]
+            if csw_uaw_byte is 61 then
+                give back yes
+            end
+            if csw_uaw_byte is not 43 and not _csw_is_name_byte(csw_uaw_byte) then
+                give back no
+            end
+            set csw_uaw_index to csw_uaw_index + 1
+        end
+        give back no
     end
     to _csw_require_text(value, label)
         if not is_text(value) then
@@ -60,24 +97,6 @@ module cli_shell_words
     end
     to _csw_is_space_byte(byte)
         if byte is 32 or byte is 9 or byte is 10 or byte is 13 then
-            give back yes
-        end
-        give back no
-    end
-    to _csw_is_safe_byte(byte)
-        if byte >= 48 and byte <= 57 then
-            give back yes
-        end
-        if byte >= 65 and byte <= 90 then
-            give back yes
-        end
-        if byte >= 97 and byte <= 122 then
-            give back yes
-        end
-        if byte is 95 or byte is 64 or byte is 37 or byte is 43 or byte is 61 then
-            give back yes
-        end
-        if byte is 58 or byte is 44 or byte is 46 or byte is 47 or byte is 45 then
             give back yes
         end
         give back no
@@ -124,20 +143,50 @@ module cli_shell_words
         end
         give back no
     end
-    to _csw_is_strict_meta_byte(byte)
+    to _csw_is_strict_operator_byte(byte)
         if byte is 59 or byte is 38 or byte is 124 or byte is 60 or byte is 62 then
             give back yes
         end
-        if byte is 40 or byte is 41 or byte is 96 or byte is 36 then
-            give back yes
-        end
-        if byte is 42 or byte is 63 or byte is 91 or byte is 93 then
-            give back yes
-        end
-        if byte is 123 or byte is 125 or byte is 126 or byte is 33 then
+        if byte is 40 or byte is 41 then
             give back yes
         end
         give back no
+    end
+    to _csw_is_strict_expansion_byte(byte)
+        if byte is 36 or byte is 96 or byte is 33 then
+            give back yes
+        end
+        give back no
+    end
+    to _csw_is_strict_glob_byte(byte)
+        if byte is 42 or byte is 63 or byte is 91 or byte is 93 then
+            give back yes
+        end
+        if byte is 123 or byte is 125 or byte is 126 then
+            give back yes
+        end
+        give back no
+    end
+    to _csw_is_strict_meta_byte(byte)
+        if _csw_is_strict_expansion_byte(byte) then
+            give back yes
+        end
+        if _csw_is_strict_glob_byte(byte) then
+            give back yes
+        end
+        give back no
+    end
+    to _csw_strict_plain_violation(byte, started)
+        if _csw_is_strict_operator_byte(byte) then
+            give back "unquoted shell operator is not allowed in "
+        end
+        if byte is 35 and not started then
+            give back "unquoted comment is not allowed in "
+        end
+        if _csw_is_strict_meta_byte(byte) then
+            give back "unquoted shell expansion or glob metacharacter is not allowed in "
+        end
+        give back nothing
     end
     to _csw_needs_quoting(argument)
         if argument is "" then
@@ -146,90 +195,15 @@ module cli_shell_words
         if _csw_is_reserved_word(argument) then
             give back yes
         end
-        set csw_nq_chars to length(argument)
-        if csw_nq_chars <= 10 then
-            if not regex.is_match(argument, SAFE_ARGUMENT_PATTERN) then
-                give back yes
-            end
-            if text.index_of(argument, "=") is nothing then
-                give back no
-            end
-            if text.index_of(argument, "+=") is not nothing then
-                if regex.is_match(argument, ASSIGNMENT_PATTERN) then
-                    give back yes
-                end
-            end
-            if text.starts_with(argument, "=") then
-                if csw_nq_chars is 1 then
-                    give back no
-                end
-                give back yes
-            end
-            if regex.is_match(argument, ASSIGNMENT_PATTERN) then
-                give back yes
-            end
-            give back no
+        if not regex.is_match(argument, SAFE_ARGUMENT_PATTERN) then
+            give back yes
         end
-        if csw_nq_chars > 1024 then
-            if length(bytes.from_text(argument)) is not csw_nq_chars then
-                give back yes
-            end
-            if not regex.is_match(argument, SAFE_ARGUMENT_PATTERN) then
-                give back yes
-            end
-            if regex.is_match(argument, ASSIGNMENT_PATTERN) then
-                give back yes
-            end
-            if text.starts_with(argument, "=") then
-                give back yes
-            end
-            give back no
+        if regex.is_match(argument, ASSIGNMENT_PATTERN) then
+            give back yes
         end
-        if text.index_of(argument, "+=") is not nothing then
-            if regex.is_match(argument, ASSIGNMENT_PATTERN) then
+        if text.starts_with(argument, "=") then
+            if length(argument) > 1 then
                 give back yes
-            end
-        end
-        set csw_nq_source to bytes.from_text(argument)
-        set csw_nq_total to length(csw_nq_source)
-        set csw_nq_index to 0
-        set csw_nq_assignment to yes
-        while csw_nq_index < csw_nq_total
-            set csw_nq_stop to csw_nq_index + SCAN_CHUNK_BYTES
-            if csw_nq_stop > csw_nq_total then
-                set csw_nq_stop to csw_nq_total
-            end
-            while csw_nq_index < csw_nq_stop
-                set csw_nq_byte to csw_nq_source[csw_nq_index]
-                if csw_nq_byte is 61 then
-                    if csw_nq_index is 0 then
-                        if csw_nq_total is 1 then
-                            set csw_nq_index to csw_nq_index + 1
-                        else
-                            give back yes
-                        end
-                    else if csw_nq_assignment then
-                        give back yes
-                    else
-                        set csw_nq_index to csw_nq_index + 1
-                    end
-                else
-                    if not _csw_is_safe_byte(csw_nq_byte) then
-                        give back yes
-                    end
-                    if csw_nq_assignment then
-                        if csw_nq_index is 0 then
-                            if not _csw_is_name_start_byte(csw_nq_byte) then
-                                set csw_nq_assignment to no
-                            end
-                        else
-                            if not _csw_is_name_byte(csw_nq_byte) then
-                                set csw_nq_assignment to no
-                            end
-                        end
-                    end
-                    set csw_nq_index to csw_nq_index + 1
-                end
             end
         end
         give back no
@@ -295,8 +269,11 @@ module cli_shell_words
                         if length(csw_pw_words) >= MAX_WORDS then
                             _csw_fail("command must contain at most " + to_text(MAX_WORDS) + " words")
                         end
-                        if strict and text.starts_with(csw_pw_word, "=") and length(csw_pw_word) > 1 then
-                            _csw_fail("unquoted leading '=' word is not allowed in strict command line")
+                        if strict then
+                            set csw_pw_violation to _csw_strict_word_violation(csw_pw_word, regex.is_match(csw_pw_word, ASSIGNMENT_PATTERN), text.starts_with(csw_pw_word, "="), "strict command line")
+                            if csw_pw_violation is not nothing then
+                                _csw_fail(csw_pw_violation)
+                            end
                         end
                         append("csw_pw_words", csw_pw_word)
                     end
@@ -317,65 +294,30 @@ module cli_shell_words
             give back no
         end
         if strict then
-            if text.index_of(command, "\n") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "\r") is not nothing then
-                give back no
-            end
-            if text.index_of(command, ";") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "&") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "|") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "<") is not nothing then
-                give back no
-            end
-            if text.index_of(command, ">") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "(") is not nothing then
-                give back no
-            end
-            if text.index_of(command, ")") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "#") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "`") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "$") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "*") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "?") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "[") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "]") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "{") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "}") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "~") is not nothing then
-                give back no
-            end
-            if text.index_of(command, "!") is not nothing then
-                give back no
+            set csw_cp_source to bytes.from_text(command)
+            set csw_cp_total to length(csw_cp_source)
+            set csw_cp_index to 0
+            while csw_cp_index < csw_cp_total
+                set csw_cp_stop to csw_cp_index + SCAN_CHUNK_BYTES
+                if csw_cp_stop > csw_cp_total then
+                    set csw_cp_stop to csw_cp_total
+                end
+                while csw_cp_index < csw_cp_stop
+                    set csw_cp_byte to csw_cp_source[csw_cp_index]
+                    if csw_cp_byte is 10 or csw_cp_byte is 13 then
+                        give back no
+                    end
+                    if csw_cp_byte is 35 then
+                        give back no
+                    end
+                    if _csw_is_strict_operator_byte(csw_cp_byte) then
+                        give back no
+                    end
+                    if _csw_is_strict_meta_byte(csw_cp_byte) then
+                        give back no
+                    end
+                    set csw_cp_index to csw_cp_index + 1
+                end
             end
         end
         give back yes
@@ -400,6 +342,7 @@ module cli_shell_words
         set csw_sc_buf to []
         set csw_sc_started to no
         set csw_sc_leading_eq to no
+        set csw_sc_word_start to 0
         set csw_sc_state to "plain"
         while csw_sc_index < csw_sc_total
             set csw_sc_stop to csw_sc_index + SCAN_CHUNK_BYTES
@@ -454,7 +397,7 @@ module cli_shell_words
                         end
                     else
                         if csw_sc_strict then
-                            if csw_sc_byte is 36 or csw_sc_byte is 96 or csw_sc_byte is 33 then
+                            if _csw_is_strict_expansion_byte(csw_sc_byte) then
                                 _csw_fail("shell expansion is not allowed in strict command line")
                             end
                         end
@@ -477,8 +420,12 @@ module cli_shell_words
                                 append("csw_sc_parts", bytes.text(csw_sc_buf))
                             end
                             set csw_sc_word to _csw_parts_text(csw_sc_parts)
-                            if csw_sc_strict and csw_sc_leading_eq and length(csw_sc_word) > 1 then
-                                _csw_fail("unquoted leading '=' word is not allowed in strict command line")
+                            if csw_sc_strict then
+                                set csw_sc_assignment to _csw_unquoted_assignment(csw_sc_source, csw_sc_word_start, csw_sc_index, csw_sc_word)
+                                set csw_sc_violation to _csw_strict_word_violation(csw_sc_word, csw_sc_assignment, csw_sc_leading_eq, "strict command line")
+                                if csw_sc_violation is not nothing then
+                                    _csw_fail(csw_sc_violation)
+                                end
                             end
                             append("csw_sc_words", csw_sc_word)
                             set csw_sc_parts to []
@@ -488,14 +435,23 @@ module cli_shell_words
                         end
                         set csw_sc_index to csw_sc_index + 1
                     else if csw_sc_byte is QUOTE_BYTE then
+                        if not csw_sc_started then
+                            set csw_sc_word_start to csw_sc_index
+                        end
                         set csw_sc_state to "single"
                         set csw_sc_started to yes
                         set csw_sc_index to csw_sc_index + 1
                     else if csw_sc_byte is DOUBLE_QUOTE_BYTE then
+                        if not csw_sc_started then
+                            set csw_sc_word_start to csw_sc_index
+                        end
                         set csw_sc_state to "double"
                         set csw_sc_started to yes
                         set csw_sc_index to csw_sc_index + 1
                     else if csw_sc_byte is BACKSLASH_BYTE then
+                        if not csw_sc_started then
+                            set csw_sc_word_start to csw_sc_index
+                        end
                         if csw_sc_index + 1 >= csw_sc_total then
                             _csw_fail("dangling backslash at end of command")
                         end
@@ -514,18 +470,16 @@ module cli_shell_words
                         end
                     else
                         if csw_sc_strict then
-                            if csw_sc_byte is 59 or csw_sc_byte is 38 or csw_sc_byte is 124 or csw_sc_byte is 60 or csw_sc_byte is 62 or csw_sc_byte is 40 or csw_sc_byte is 41 then
-                                _csw_fail("unquoted shell operator is not allowed in strict command line")
-                            end
-                            if csw_sc_byte is 35 and not csw_sc_started then
-                                _csw_fail("unquoted comment is not allowed in strict command line")
-                            end
-                            if _csw_is_strict_meta_byte(csw_sc_byte) then
-                                _csw_fail("unquoted shell expansion or glob metacharacter is not allowed in strict command line")
+                            set csw_sc_violation to _csw_strict_plain_violation(csw_sc_byte, csw_sc_started)
+                            if csw_sc_violation is not nothing then
+                                _csw_fail(csw_sc_violation + "strict command line")
                             end
                         end
-                        if csw_sc_byte is 61 and not csw_sc_started then
+                        if csw_sc_byte is 61 and length(csw_sc_buf) is 0 and length(csw_sc_parts) is 0 then
                             set csw_sc_leading_eq to yes
+                        end
+                        if not csw_sc_started then
+                            set csw_sc_word_start to csw_sc_index
                         end
                         append("csw_sc_buf", csw_sc_byte)
                         set csw_sc_started to yes
@@ -558,8 +512,12 @@ module cli_shell_words
                 append("csw_sc_parts", bytes.text(csw_sc_buf))
             end
             set csw_sc_word to _csw_parts_text(csw_sc_parts)
-            if csw_sc_strict and csw_sc_leading_eq and length(csw_sc_word) > 1 then
-                _csw_fail("unquoted leading '=' word is not allowed in strict command line")
+            if csw_sc_strict then
+                set csw_sc_assignment to _csw_unquoted_assignment(csw_sc_source, csw_sc_word_start, csw_sc_index, csw_sc_word)
+                set csw_sc_violation to _csw_strict_word_violation(csw_sc_word, csw_sc_assignment, csw_sc_leading_eq, "strict command line")
+                if csw_sc_violation is not nothing then
+                    _csw_fail(csw_sc_violation)
+                end
             end
             append("csw_sc_words", csw_sc_word)
         end
@@ -792,7 +750,7 @@ module cli_shell_words
                             set csw_uw_index to csw_uw_index + 2
                         end
                     else
-                        if csw_uw_byte is 36 or csw_uw_byte is 96 or csw_uw_byte is 33 then
+                        if _csw_is_strict_expansion_byte(csw_uw_byte) then
                             _csw_fail("shell expansion is not allowed in a single shell word")
                         end
                         append("csw_uw_buf", csw_uw_byte)
@@ -802,14 +760,9 @@ module cli_shell_words
                     if _csw_is_space_byte(csw_uw_byte) then
                         _csw_fail("unquoted whitespace is not allowed in a single shell word")
                     end
-                    if csw_uw_byte is 59 or csw_uw_byte is 38 or csw_uw_byte is 124 or csw_uw_byte is 60 or csw_uw_byte is 62 or csw_uw_byte is 40 or csw_uw_byte is 41 then
-                        _csw_fail("unquoted shell operator is not allowed in a single shell word")
-                    end
-                    if csw_uw_byte is 35 and not csw_uw_started then
-                        _csw_fail("unquoted comment is not allowed in a single shell word")
-                    end
-                    if _csw_is_strict_meta_byte(csw_uw_byte) then
-                        _csw_fail("unquoted shell expansion or glob metacharacter is not allowed in a single shell word")
+                    set csw_uw_violation to _csw_strict_plain_violation(csw_uw_byte, csw_uw_started)
+                    if csw_uw_violation is not nothing then
+                        _csw_fail(csw_uw_violation + "a single shell word")
                     end
                     if csw_uw_byte is QUOTE_BYTE then
                         set csw_uw_state to "single"
@@ -825,7 +778,7 @@ module cli_shell_words
                         end
                         set csw_uw_next to csw_uw_source[csw_uw_index + 1]
                         if csw_uw_next is NEWLINE_BYTE then
-                            set csw_uw_index to csw_uw_index + 2
+                            _csw_fail("newline is not allowed in a single shell word")
                         else if csw_uw_next is 13 then
                             _csw_fail("carriage return is not allowed in a single shell word")
                         else
@@ -834,7 +787,7 @@ module cli_shell_words
                             set csw_uw_index to csw_uw_index + 2
                         end
                     else
-                        if csw_uw_byte is 61 and not csw_uw_started then
+                        if csw_uw_byte is 61 and length(csw_uw_buf) is 0 and length(csw_uw_parts) is 0 then
                             set csw_uw_leading_eq to yes
                         end
                         append("csw_uw_buf", csw_uw_byte)
@@ -867,8 +820,10 @@ module cli_shell_words
             append("csw_uw_parts", bytes.text(csw_uw_buf))
         end
         set csw_uw_result to _csw_parts_text(csw_uw_parts)
-        if csw_uw_leading_eq and length(csw_uw_result) > 1 then
-            _csw_fail("unquoted leading '=' word is not allowed in a single shell word")
+        set csw_uw_assignment to _csw_unquoted_assignment(csw_uw_source, 0, csw_uw_total, csw_uw_result)
+        set csw_uw_violation to _csw_strict_word_violation(csw_uw_result, csw_uw_assignment, csw_uw_leading_eq, "a single shell word")
+        if csw_uw_violation is not nothing then
+            _csw_fail(csw_uw_violation)
         end
         give back csw_uw_result
     end

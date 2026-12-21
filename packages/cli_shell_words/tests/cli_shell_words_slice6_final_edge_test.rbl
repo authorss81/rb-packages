@@ -145,10 +145,6 @@ end
 
 test "slice6 unquote_word continuation comment and escaped meta edges"
     import cli_shell_words as W
-    expect W.unquote_word("\\\n'#hash'") to be "#hash"
-    expect W.unquote_word("a\\\n#b") to be "a#b"
-    expect W.unquote_word("\\!\\~\\[\\]\\{\\}") to be "!~[]{}"
-
     to csw6f_error(value)
         try
             W.unquote_word(value)
@@ -157,9 +153,12 @@ test "slice6 unquote_word continuation comment and escaped meta edges"
         end
         give back ""
     end
+    expect contains(csw6f_error("\\\n'#hash'"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
+    expect contains(csw6f_error("a\\\n#b"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
+    expect W.unquote_word("\\!\\~\\[\\]\\{\\}") to be "!~[]{}"
     expect contains(csw6f_error("!bang"), "cli_shell_words: unquoted shell expansion or glob metacharacter is not allowed in a single shell word") to be yes
-    expect contains(csw6f_error("a\\\n\\"), "cli_shell_words: dangling backslash at end of argument") to be yes
-    expect contains(csw6f_error("a\\\n b"), "cli_shell_words: unquoted whitespace is not allowed in a single shell word") to be yes
+    expect contains(csw6f_error("a\\\n\\"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
+    expect contains(csw6f_error("a\\\n b"), "cli_shell_words: newline is not allowed in a single shell word") to be yes
 end
 
 test "slice6 version stays stable and safe after failures"
