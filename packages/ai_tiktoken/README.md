@@ -104,8 +104,11 @@ Options:
 - `split` / `pre_tokenize` — set to `no` to run BPE over the whole text without
   pre-tokenization.
 - `byte_level` / `bytes` — `yes` or `no`. Defaults to `yes` for the built-in
-  vocabulary and for vocabularies that look like a 256-token byte alphabet,
-  including list-of-pairs and list-of-record shapes.
+  vocabulary and for vocabularies that contain a complete 256-token byte
+  alphabet, including list-of-pairs and list-of-record shapes. A custom
+  vocabulary that carries most non-ASCII byte sentinels but is missing part of
+  the alphabet fails closed with a catchable error instead of silently
+  switching to plain-text semantics; pass `byte_level` explicitly to choose.
 
 Options must be a record (or, for convenience, a pattern string). Other values
 raise a catchable error instead of being silently ignored. Option keys are
@@ -179,7 +182,20 @@ are easy to get wrong:
 - Byte-level detection recognizes a complete 256-token alphabet in list, pair,
   and record vocabulary shapes. For a record, the alphabet must be complete on
   one side (all token keys or all token values); a set of sentinels split across
-  keys and values is not treated as byte level.
+  keys and values is not treated as byte level. A vocabulary that contains at
+  least 144 of the 162 non-ASCII byte sentinels but not the full alphabet is a
+  truncated/corrupt byte-level vocabulary and raises a catchable error rather
+  than silently changing representation; `{byte_level: yes}` or
+  `{byte_level: no}` overrides the detection.
+- Record vocabulary direction: all-number values always mean token text -> id
+  (keys are token text). Records whose keys are numeric ids and whose values
+  are all numbers (for example `{"5": 123}`) are ambiguous between token
+  `"5"` -> id 123 and id 5 -> token `"123"`, and are rejected explicitly.
+  Express numeric token text with a list of `[token, id]` pairs or
+  list-of-record entries instead.
+- Pattern-scan sentinel selection collects present codepoints in one bounded
+  pass and re-verifies the chosen sentinel's absence, so sentinel choice does
+  not depend on the host regex engine's indexing model.
 - `split_pattern`, `encode_bpe`, and text input to `count_tokens` accept at most
   1,000,000 characters; larger inputs raise a catchable error.
 - A list passed to `count_tokens` still validates the vocabulary, merges, and
@@ -271,7 +287,7 @@ Run the package tests from this directory:
 for f in tests/*.rbl; do rb test "$f" || exit 1; done
 ```
 
-The suite includes 222 canonical `.rbl` tests across 34 files: the
+The suite includes 212 canonical `.rbl` tests across 33 files: the
 pre-tokenization contract, hardening, stress, edge-case, spec-compliance,
 extended contract, invalid-input, BPE-algorithm, final gap-coverage, requeue,
 adversarial, review-hardening, review-followup, final-sweep, regex-fuzz, and

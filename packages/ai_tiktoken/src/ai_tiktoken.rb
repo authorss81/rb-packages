@@ -10,17 +10,11 @@ module ai_tiktoken
     constant MAX_PATTERN_LIST_ENTRIES to 64
     constant MAX_QUANTIFIER to 10000
     constant MAX_PATTERN_QUANTIFIERS to 32
-    // A global regex pass over an input of length N produces at most N + 1
-    // non-overlapping matches when zero-width matches are counted (one empty
-    // match per boundary plus consuming matches, each consuming at least one
-    // code point). Size the total match-scan step budget from that worst case
-    // so a valid maximum-length input using a zero-width pattern (e.g. x? or
-    // \b) is accepted, while emitted non-empty tokens stay capped by
-    // MAX_TOKENS. Both limits are enforced independently in the scanner.
+    // A global regex pass over an input of length N can report at most N + 1
+    // zero-width matches (one before every code point plus the end boundary).
+    // Size the budget from that worst case so a valid maximum-length input
+    // using a zero-width pattern (e.g. x? or \b) is never falsely rejected.
     constant MAX_ZERO_WIDTH_SKIPS to 1000001
-    constant MAX_MEMO_ENTRIES to 8
-    constant MAX_MEMO_KEY_CHARS to 2000000
-    constant MAX_PATTERN_MEMO_ENTRIES to 64
     constant MAX_SAFE_ID to 9007199254740991
     constant MAX_VOCAB_ENTRIES to 250000
     constant MAX_MERGES to 250000
@@ -50,6 +44,15 @@ module ai_tiktoken
     constant MAX_CHAR_KIND_BUDGET to 8192
     constant MAX_CHAR_KIND_CACHE to 8192
     constant MAX_MERGE_HEAP_NODES to 500000
+    // A vocabulary that contains at least this many distinct non-ASCII byte
+    // sentinels (out of 162) but not the full 256-token alphabet is treated as
+    // a corrupt byte-level vocabulary and rejected instead of silently being
+    // decoded as plain text.
+    constant MIN_BYTE_SENTINEL_PARTIAL to 144
+    // Upper bound on distinct codepoints collected for pattern-scan sentinel
+    // selection. Beyond this the sentinel search fails closed rather than
+    // allocating an unbounded per-character map.
+    constant MAX_SENTINEL_DISTINCT_CODEPOINTS to 65536
     constant MAX_MERGE_STEPS to 1000000
     // Cumulative character work (pair keys plus merged token text) allowed for
     // a single piece. Without this, a left-to-right merge chain on a large
@@ -59,13 +62,6 @@ module ai_tiktoken
     constant MAX_MERGE_WORK_CHARS to 20000000
     constant WHITESPACE_CHARS to " \t\n\r\u000b\u000c\u001c\u001d\u001e\u001f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
     constant BYTE_UNICODE to "\u0100\u0101\u0102\u0103\u0104\u0105\u0106\u0107\u0108\u0109\u010a\u010b\u010c\u010d\u010e\u010f\u0110\u0111\u0112\u0113\u0114\u0115\u0116\u0117\u0118\u0119\u011a\u011b\u011c\u011d\u011e\u011f\u0120!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\u0121\u0122\u0123\u0124\u0125\u0126\u0127\u0128\u0129\u012a\u012b\u012c\u012d\u012e\u012f\u0130\u0131\u0132\u0133\u0134\u0135\u0136\u0137\u0138\u0139\u013a\u013b\u013c\u013d\u013e\u013f\u0140\u0141\u0142\u00a1\u00a2\u00a3\u00a4\u00a5\u00a6\u00a7\u00a8\u00a9\u00aa\u00ab\u00ac\u0143\u00ae\u00af\u00b0\u00b1\u00b2\u00b3\u00b4\u00b5\u00b6\u00b7\u00b8\u00b9\u00ba\u00bb\u00bc\u00bd\u00be\u00bf\u00c0\u00c1\u00c2\u00c3\u00c4\u00c5\u00c6\u00c7\u00c8\u00c9\u00ca\u00cb\u00cc\u00cd\u00ce\u00cf\u00d0\u00d1\u00d2\u00d3\u00d4\u00d5\u00d6\u00d7\u00d8\u00d9\u00da\u00db\u00dc\u00dd\u00de\u00df\u00e0\u00e1\u00e2\u00e3\u00e4\u00e5\u00e6\u00e7\u00e8\u00e9\u00ea\u00eb\u00ec\u00ed\u00ee\u00ef\u00f0\u00f1\u00f2\u00f3\u00f4\u00f5\u00f6\u00f7\u00f8\u00f9\u00fa\u00fb\u00fc\u00fd\u00fe\u00ff"
-
-    set _tk_vocab_forward_cache to {}
-    set _tk_vocab_reverse_cache to {}
-    set _tk_merge_ranks_cache to {}
-    set _tk_whitespace_pattern_cache to {}
-    set _tk_memo_hits to 0
-    set _tk_memo_misses to 0
 
     to _tk_map_entry(key, value)
         give back {key: key, value: value}
@@ -317,6 +313,7 @@ module ai_tiktoken
         end
         if is_text(options) then
             if allow_text then
+                _tk_check_text_utf8(options, label)
                 if length(options) > MAX_OPTION_TEXT_LENGTH then
                     _tk_fail(label + " exceeds the maximum length of " + to_text(MAX_OPTION_TEXT_LENGTH))
                 end
@@ -346,6 +343,7 @@ module ai_tiktoken
             end
             set tk_oc_value to collections.field(options, tk_oc_key)
             if is_text(tk_oc_value) then
+                _tk_check_text_utf8(tk_oc_value, label + " option " + tk_oc_key)
                 if length(tk_oc_value) > MAX_OPTION_TEXT_LENGTH then
                     _tk_fail(label + " option " + tk_oc_key + " exceeds the maximum length of " + to_text(MAX_OPTION_TEXT_LENGTH))
                 end
@@ -586,6 +584,72 @@ module ai_tiktoken
         give back no
     end
 
+    // The 162 byte-alphabet sentinels that are not printable ASCII. A plain
+    // text vocabulary practically never contains these codepoints, so a
+    // near-complete set is unambiguous evidence of a byte-level alphabet that
+    // was truncated or corrupted.
+    to _tk_byte_sentinel_alphabet()
+        give back text.slice(BYTE_UNICODE, 0, 33) + text.slice(BYTE_UNICODE, 127, 129)
+    end
+
+    to _tk_byte_sentinel_presence(tokens, alphabet, seen, count)
+        set tk_bsp_seen to seen
+        set tk_bsp_count to count
+        for each tk_bsp_token in tokens
+            if is_text(tk_bsp_token) then
+                if length(tk_bsp_token) is 1 then
+                    if text.index_of(alphabet, tk_bsp_token) is not nothing then
+                        set tk_bsp_entry to collections.get(tk_bsp_seen, tk_bsp_token)
+                        set tk_bsp_seen to tk_bsp_entry.dict
+                        if tk_bsp_entry.value is nothing then
+                            set tk_bsp_seen to collections.put(tk_bsp_seen, tk_bsp_token, yes)
+                            set tk_bsp_count to tk_bsp_count + 1
+                        end
+                    end
+                end
+            end
+        end
+        give back {seen: tk_bsp_seen, count: tk_bsp_count}
+    end
+
+    // Number of distinct non-ASCII byte-alphabet sentinels present on either
+    // side of a custom vocabulary. Used only to fail closed when a vocabulary
+    // is almost a byte alphabet but is missing entries; a complete alphabet is
+    // handled earlier by _tk_looks_byte_level.
+    to _tk_byte_sentinel_partial_count(vocab)
+        set tk_bspc_alphabet to _tk_byte_sentinel_alphabet()
+        set tk_bspc_seen to collections.defaultdict(nothing)
+        if is_list(vocab) then
+            set tk_bspc_tokens to []
+            for each tk_bspc_item in vocab
+                append("tk_bspc_tokens", _tk_vocab_item_token(tk_bspc_item))
+            end
+            give back _tk_byte_sentinel_presence(tk_bspc_tokens, tk_bspc_alphabet, tk_bspc_seen, 0).count
+        end
+        if is_record(vocab) then
+            set tk_bspc_keys to _tk_byte_sentinel_presence(keys(vocab), tk_bspc_alphabet, tk_bspc_seen, 0)
+            set tk_bspc_values to _tk_byte_sentinel_presence(values(vocab), tk_bspc_alphabet, tk_bspc_keys.seen, tk_bspc_keys.count)
+            give back tk_bspc_values.count
+        end
+        give back 0
+    end
+
+    // Single documented record direction: a record whose values are all
+    // numbers is always token-text -> id (keys are token text). The reverse
+    // direction is a record whose values are all text: numeric keys mean
+    // id -> token, non-numeric keys mean token -> id. A record with numeric
+    // keys and all-number values (for example {"5": 123}) is ambiguous: it
+    // could be token "5" -> id 123 or id 5 -> token "123", and the latter
+    // cannot be represented as a number. Reject it explicitly instead of
+    // silently choosing a direction; express numeric token text with a list
+    // of [token, id] pairs or list-of-record entries instead.
+    to _tk_reject_ambiguous_numeric_vocab(vocab_keys, direction)
+        if _tk_all_ids(vocab_keys) then
+            _tk_fail("vocabulary record mapping is ambiguous between ids and tokens: numeric keys with numeric values cannot distinguish " + direction + "; use a list of [token, id] pairs for numeric token text")
+        end
+        give back nothing
+    end
+
     to _tk_all_numbers(items)
         for each tk_an_item in items
             if not is_number(tk_an_item) then
@@ -698,6 +762,7 @@ module ai_tiktoken
         end
         set tk_vf_values to values(vocab)
         if _tk_all_numbers(tk_vf_values) then
+            _tk_reject_ambiguous_numeric_vocab(tk_vf_keys, "id-to-token from token-to-id")
             for each tk_vf_key in tk_vf_keys
                 set tk_vf_bytes to _tk_token_text_total(tk_vf_key, "vocabulary", tk_vf_bytes, MAX_VOCAB_TOKEN_CHARS, MAX_VOCAB_TOTAL_BYTES)
                 set tk_vf_id to _tk_id_value(collections.field(vocab, tk_vf_key), "vocabulary id")
@@ -774,6 +839,7 @@ module ai_tiktoken
         end
         set tk_vr_values to values(vocab)
         if _tk_all_numbers(tk_vr_values) then
+            _tk_reject_ambiguous_numeric_vocab(tk_vr_keys, "id-to-token from token-to-id")
             for each tk_vr_key in tk_vr_keys
                 set tk_vr_bytes to _tk_token_text_total(tk_vr_key, "vocabulary", tk_vr_bytes, MAX_VOCAB_TOKEN_CHARS, MAX_VOCAB_TOTAL_BYTES)
                 set tk_vr_id to _tk_id_value(collections.field(vocab, tk_vr_key), "vocabulary id")
@@ -1071,54 +1137,227 @@ module ai_tiktoken
         give back tk_pr_len
     end
 
+    to _tk_ws_hex_code(pattern, start, digits)
+        if start + digits > length(pattern) then
+            give back -1
+        end
+        set tk_whc_code to 0
+        set tk_whc_i to 0
+        while tk_whc_i < digits
+            set tk_whc_ch to lowercase(text.slice(pattern, start + tk_whc_i, 1))
+            set tk_whc_val to text.index_of("0123456789abcdef", tk_whc_ch)
+            if tk_whc_val is nothing then
+                give back -1
+            end
+            set tk_whc_code to tk_whc_code * 16 + tk_whc_val
+            set tk_whc_i to tk_whc_i + 1
+        end
+        give back tk_whc_code
+    end
+
+    to _tk_ws_code_is_space(code)
+        if code is 9 or code is 10 or code is 11 or code is 12 or code is 13 then
+            give back yes
+        end
+        if code >= 28 and code <= 32 then
+            give back yes
+        end
+        if code is 133 or code is 160 or code is 5760 then
+            give back yes
+        end
+        if code >= 8192 and code <= 8202 then
+            give back yes
+        end
+        if code is 8232 or code is 8233 or code is 8239 or code is 8287 or code is 12288 then
+            give back yes
+        end
+        give back no
+    end
+
+    // Sound, fail-closed check that a regex pattern can only consume
+    // whitespace. Returns {ok: yes, consuming: yes/no}. Unsupported escapes,
+    // negated classes, dot, classes containing non-whitespace, and Unicode
+    // property classes all fail closed so auto-mode never misclassifies a
+    // pattern such as "\s|\pM" as a whitespace delimiter.
+    to _tk_ws_scan_class(pattern, start)
+        set tk_wsc_n to length(pattern)
+        set tk_wsc_i to start + 1
+        set tk_wsc_consuming to no
+        if tk_wsc_i >= tk_wsc_n then
+            give back {ok: no, pos: start, consuming: no}
+        end
+        if text.slice(pattern, tk_wsc_i, 1) is "^" then
+            give back {ok: no, pos: start, consuming: no}
+        end
+        if text.slice(pattern, tk_wsc_i, 1) is "]" then
+            give back {ok: no, pos: start, consuming: no}
+        end
+        while tk_wsc_i < tk_wsc_n
+            set tk_wsc_ch to text.slice(pattern, tk_wsc_i, 1)
+            if tk_wsc_ch is "]" then
+                give back {ok: yes, pos: tk_wsc_i + 1, consuming: tk_wsc_consuming}
+            end
+            if tk_wsc_ch is "\\" then
+                if tk_wsc_i + 1 >= tk_wsc_n then
+                    give back {ok: no, pos: start, consuming: no}
+                end
+                set tk_wsc_esc to text.slice(pattern, tk_wsc_i + 1, 1)
+                if tk_wsc_esc is "s" or tk_wsc_esc is "t" or tk_wsc_esc is "n" or tk_wsc_esc is "r" or tk_wsc_esc is "f" or tk_wsc_esc is "v" then
+                    set tk_wsc_consuming to yes
+                    set tk_wsc_i to tk_wsc_i + 2
+                else if tk_wsc_esc is "u" or tk_wsc_esc is "x" then
+                    set tk_wsc_digits to 4
+                    if tk_wsc_esc is "x" then
+                        set tk_wsc_digits to 2
+                    end
+                    set tk_wsc_code to _tk_ws_hex_code(pattern, tk_wsc_i + 2, tk_wsc_digits)
+                    if tk_wsc_code < 0 or _tk_ws_code_is_space(tk_wsc_code) is no then
+                        give back {ok: no, pos: start, consuming: no}
+                    end
+                    set tk_wsc_consuming to yes
+                    set tk_wsc_i to tk_wsc_i + 2 + tk_wsc_digits
+                else if tk_wsc_esc is not nothing and _tk_is_whitespace_char(tk_wsc_esc) then
+                    set tk_wsc_consuming to yes
+                    set tk_wsc_i to tk_wsc_i + 2
+                else
+                    give back {ok: no, pos: start, consuming: no}
+                end
+            else if tk_wsc_ch is "[" and tk_wsc_i + 1 < tk_wsc_n and text.slice(pattern, tk_wsc_i + 1, 1) is ":" then
+                // Allow only the POSIX [:space:] class inside a character class.
+                if text.slice(pattern, tk_wsc_i, 9) is "[:space:]" then
+                    set tk_wsc_consuming to yes
+                    set tk_wsc_i to tk_wsc_i + 9
+                else
+                    give back {ok: no, pos: start, consuming: no}
+                end
+            else if _tk_is_whitespace_char(tk_wsc_ch) then
+                set tk_wsc_consuming to yes
+                set tk_wsc_i to tk_wsc_i + 1
+            else
+                give back {ok: no, pos: start, consuming: no}
+            end
+        end
+        give back {ok: no, pos: start, consuming: no}
+    end
+
+    to _tk_ws_scan_pattern(pattern)
+        set tk_wsp_n to length(pattern)
+        set tk_wsp_i to 0
+        set tk_wsp_depth to 0
+        set tk_wsp_consuming to no
+        set tk_wsp_prev_atom to no
+        while tk_wsp_i < tk_wsp_n
+            set tk_wsp_ch to text.slice(pattern, tk_wsp_i, 1)
+            if tk_wsp_ch is "\\" then
+                if tk_wsp_i + 1 >= tk_wsp_n then
+                    give back {ok: no, consuming: no}
+                end
+                set tk_wsp_esc to text.slice(pattern, tk_wsp_i + 1, 1)
+                if tk_wsp_esc is "s" or tk_wsp_esc is "t" or tk_wsp_esc is "n" or tk_wsp_esc is "r" or tk_wsp_esc is "f" or tk_wsp_esc is "v" then
+                    set tk_wsp_consuming to yes
+                    set tk_wsp_prev_atom to yes
+                    set tk_wsp_i to tk_wsp_i + 2
+                else if tk_wsp_esc is "u" or tk_wsp_esc is "x" then
+                    set tk_wsp_digits to 4
+                    if tk_wsp_esc is "x" then
+                        set tk_wsp_digits to 2
+                    end
+                    set tk_wsp_code to _tk_ws_hex_code(pattern, tk_wsp_i + 2, tk_wsp_digits)
+                    if tk_wsp_code < 0 or _tk_ws_code_is_space(tk_wsp_code) is no then
+                        give back {ok: no, consuming: no}
+                    end
+                    set tk_wsp_consuming to yes
+                    set tk_wsp_prev_atom to yes
+                    set tk_wsp_i to tk_wsp_i + 2 + tk_wsp_digits
+                else if tk_wsp_esc is "b" or tk_wsp_esc is "B" or tk_wsp_esc is "A" or tk_wsp_esc is "z" or tk_wsp_esc is "Z" then
+                    set tk_wsp_prev_atom to yes
+                    set tk_wsp_i to tk_wsp_i + 2
+                else if _tk_is_whitespace_char(tk_wsp_esc) then
+                    set tk_wsp_consuming to yes
+                    set tk_wsp_prev_atom to yes
+                    set tk_wsp_i to tk_wsp_i + 2
+                else
+                    give back {ok: no, consuming: no}
+                end
+            else if tk_wsp_ch is "[" then
+                set tk_wsp_class to _tk_ws_scan_class(pattern, tk_wsp_i)
+                if tk_wsp_class.ok is no then
+                    give back {ok: no, consuming: no}
+                end
+                if tk_wsp_class.consuming is yes then
+                    set tk_wsp_consuming to yes
+                end
+                set tk_wsp_prev_atom to yes
+                set tk_wsp_i to tk_wsp_class.pos
+            else if tk_wsp_ch is "(" then
+                if tk_wsp_i + 1 < tk_wsp_n and text.slice(pattern, tk_wsp_i + 1, 1) is "?" then
+                    if tk_wsp_i + 2 < tk_wsp_n and text.slice(pattern, tk_wsp_i + 2, 1) is ":" then
+                        set tk_wsp_depth to tk_wsp_depth + 1
+                        set tk_wsp_prev_atom to no
+                        set tk_wsp_i to tk_wsp_i + 3
+                    else
+                        give back {ok: no, consuming: no}
+                    end
+                else
+                    set tk_wsp_depth to tk_wsp_depth + 1
+                    set tk_wsp_prev_atom to no
+                    set tk_wsp_i to tk_wsp_i + 1
+                end
+            else if tk_wsp_ch is ")" then
+                if tk_wsp_depth <= 0 then
+                    give back {ok: no, consuming: no}
+                end
+                set tk_wsp_depth to tk_wsp_depth - 1
+                set tk_wsp_prev_atom to yes
+                set tk_wsp_i to tk_wsp_i + 1
+            else if tk_wsp_ch is "|" then
+                set tk_wsp_prev_atom to no
+                set tk_wsp_i to tk_wsp_i + 1
+            else if tk_wsp_ch is "^" or tk_wsp_ch is "$" then
+                set tk_wsp_prev_atom to yes
+                set tk_wsp_i to tk_wsp_i + 1
+            else if tk_wsp_ch is "*" or tk_wsp_ch is "+" or tk_wsp_ch is "?" then
+                if tk_wsp_prev_atom is no then
+                    give back {ok: no, consuming: no}
+                end
+                set tk_wsp_i to tk_wsp_i + 1
+                if tk_wsp_i < tk_wsp_n then
+                    if text.slice(pattern, tk_wsp_i, 1) is "?" or text.slice(pattern, tk_wsp_i, 1) is "+" then
+                        set tk_wsp_i to tk_wsp_i + 1
+                    end
+                end
+            else if tk_wsp_ch is "{" then
+                if tk_wsp_prev_atom is no then
+                    give back {ok: no, consuming: no}
+                end
+                set tk_wsp_q to _tk_brace_quantifier(pattern, tk_wsp_i)
+                if tk_wsp_q.valid is no then
+                    give back {ok: no, consuming: no}
+                end
+                set tk_wsp_i to tk_wsp_q.stop
+            else if tk_wsp_ch is "." then
+                give back {ok: no, consuming: no}
+            else if _tk_is_whitespace_char(tk_wsp_ch) then
+                set tk_wsp_consuming to yes
+                set tk_wsp_prev_atom to yes
+                set tk_wsp_i to tk_wsp_i + 1
+            else
+                give back {ok: no, consuming: no}
+            end
+        end
+        if tk_wsp_depth is not 0 then
+            give back {ok: no, consuming: no}
+        end
+        give back {ok: yes, consuming: tk_wsp_consuming}
+    end
+
     to _tk_is_whitespace_pattern(pattern)
-        set tk_wp_limit to _tk_probe_run_length(pattern)
-        // Large bounded quantifiers that have not been proven linear (for
-        // example \s{1,4096}X) must not force multi-kilobyte probe samples
-        // during auto-mode detection on empty or tiny inputs.
-        if tk_wp_limit > 128 and _tk_pattern_proven_linear(pattern) is no then
+        // Only patterns proven to consume whitespace and nothing else may be
+        // auto-classified as delimiters. Finite probing cannot prove this, so
+        // unsupported syntax fails closed to match mode instead.
+        set tk_wp_scan to _tk_ws_scan_pattern(pattern)
+        if tk_wp_scan.ok is no or tk_wp_scan.consuming is no then
             give back no
-        end
-        set tk_wp_hit to no
-        set tk_wp_samples to [" \t", "\t ", " \t ", "\r\n", "\r\n\r\n", "\r\n\t", "\t\r\n"]
-        set tk_wp_units to [" ", "\t", "\n", "\r", "\u000b", "\u000c", "\u001c", "\u001d", "\u001e", "\u001f", "\u0085", "\u00a0", "\u1680", "\u2000", "\u2001", "\u2002", "\u2003", "\u2004", "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000"]
-        set tk_wp_lengths to [1, 2, 3, 4, 8, 16, 32, 64, 128]
-        if tk_wp_limit > 128 then
-            append("tk_wp_lengths", tk_wp_limit)
-            append("tk_wp_lengths", tk_wp_limit + 1)
-        end
-        for each tk_wp_unit in tk_wp_units
-            for each tk_wp_len in tk_wp_lengths
-                append("tk_wp_samples", _tk_repeat_text(tk_wp_unit, tk_wp_len))
-            end
-        end
-        for each tk_wp_sample in tk_wp_samples
-            set tk_wp_match to regex.match(tk_wp_sample, pattern)
-            if tk_wp_match is not nothing then
-                if length(tk_wp_match.text) > 0 then
-                    set tk_wp_hit to yes
-                    break
-                end
-            end
-        end
-        if tk_wp_hit is no then
-            give back no
-        end
-        set tk_wp_probes to ["a", "1", "_", "!", "中", "😀", "☃", "é", "ab", "a1", "abc123", "hello", "!?", "a_b", "x-y"]
-        set tk_wp_code to 0
-        while tk_wp_code <= 127
-            if tk_wp_code is not 9 and tk_wp_code is not 10 and tk_wp_code is not 11 and tk_wp_code is not 12 and tk_wp_code is not 13 and tk_wp_code is not 28 and tk_wp_code is not 29 and tk_wp_code is not 30 and tk_wp_code is not 31 and tk_wp_code is not 32 then
-                append("tk_wp_probes", bytes.text([tk_wp_code]))
-            end
-            set tk_wp_code to tk_wp_code + 1
-        end
-        for each tk_wp_probe in tk_wp_probes
-            set tk_wp_match to regex.match(tk_wp_probe, pattern)
-            if tk_wp_match is not nothing then
-                if length(tk_wp_match.text) > 0 then
-                    give back no
-                end
-            end
         end
         give back yes
     end
@@ -1253,60 +1492,70 @@ module ai_tiktoken
         give back -1
     end
 
-    to _tk_hex_codepoint_escape(code)
-        set tk_hce_digits to "0123456789ABCDEF"
-        set tk_hce_out to ""
-        set tk_hce_n to code
-        if tk_hce_n is 0 then
-            give back "0"
-        end
-        while tk_hce_n > 0
-            set tk_hce_rem to tk_hce_n - floor(tk_hce_n / 16) * 16
-            set tk_hce_out to text.slice(tk_hce_digits, tk_hce_rem, 1) + tk_hce_out
-            set tk_hce_n to floor(tk_hce_n / 16)
-        end
-        give back tk_hce_out
-    end
-
-    to _tk_codepoint_range_pattern(lo, hi)
-        if lo is hi then
-            give back "\\x{" + _tk_hex_codepoint_escape(lo) + "}"
-        end
-        give back "[\\x{" + _tk_hex_codepoint_escape(lo) + "}-\\x{" + _tk_hex_codepoint_escape(hi) + "}]"
-    end
-
-    // Find a codepoint in [lo, hi] absent from value, given that the number
-    // of input characters in that range is known to be less than its size.
-    // Each split counts occurrences in the left half with one native regex
-    // replacement, so the search is O(log(universe) * input length) with
-    // O(1) persistent state and never materializes a per-character map/list.
-    to _tk_find_absent_codepoint_range(value, value_chars, lo, hi, occurrences)
-        while lo < hi
-            set tk_facr_mid to floor((lo + hi) / 2)
-            set tk_facr_pattern to _tk_codepoint_range_pattern(lo, tk_facr_mid)
-            set tk_facr_stripped to regex.replace(value, tk_facr_pattern, "")
-            set tk_facr_left to value_chars - length(tk_facr_stripped)
-            set tk_facr_left_size to tk_facr_mid - lo + 1
-            if tk_facr_left < tk_facr_left_size then
-                set hi to tk_facr_mid
-                set occurrences to tk_facr_left
-            else
-                set lo to tk_facr_mid + 1
-                set occurrences to occurrences - tk_facr_left
+    // One bounded pass over value collecting the set of present codepoints.
+    // Every character is sliced as exactly one code point and converted with
+    // the module's own UTF-8 decoder, so the result never depends on a host
+    // regex engine's indexing model (UTF-16 units, bytes, or code points).
+    // Returns overflow: yes when more than limit distinct codepoints are
+    // present, so callers can fail closed instead of growing without bound.
+    to _tk_present_codepoints(value, limit)
+        set tk_pc_seen to collections.defaultdict(nothing)
+        set tk_pc_count to 0
+        set tk_pc_i to 0
+        set tk_pc_len to length(value)
+        while tk_pc_i < tk_pc_len
+            set tk_pc_code to nothing
+            try
+                set tk_pc_code to _tk_codepoint_from_char(text.slice(value, tk_pc_i, 1))
+            catch problem
+                _tk_fail("pattern scan sentinel selection requires valid UTF-8 text")
             end
+            set tk_pc_key to to_text(tk_pc_code)
+            set tk_pc_entry to collections.get(tk_pc_seen, tk_pc_key)
+            set tk_pc_seen to tk_pc_entry.dict
+            if tk_pc_entry.value is nothing then
+                set tk_pc_seen to collections.put(tk_pc_seen, tk_pc_key, yes)
+                set tk_pc_count to tk_pc_count + 1
+                if tk_pc_count > limit then
+                    give back {seen: tk_pc_seen, count: tk_pc_count, overflow: yes}
+                end
+            end
+            set tk_pc_i to tk_pc_i + 1
         end
-        give back lo
+        give back {seen: tk_pc_seen, count: tk_pc_count, overflow: no}
+    end
+
+    // A sentinel is embedded in a regex replacement string as
+    // SENTINEL + "$0" + SENTINEL. If the sentinel were an ASCII identifier
+    // character, engines that parse "$0A" as the named group "0A" (and "$00"
+    // as group 0 followed by "0") would silently drop the match text. Exclude
+    // [0-9A-Za-z_] plus the replacement metacharacters '$' and '\\' so "$0"
+    // is always parsed as the whole-match reference.
+    to _tk_sentinel_code_safe(code)
+        if code is 36 or code is 92 or code is 95 then
+            give back no
+        end
+        if code >= 48 and code <= 57 then
+            give back no
+        end
+        if code >= 65 and code <= 90 then
+            give back no
+        end
+        if code >= 97 and code <= 122 then
+            give back no
+        end
+        give back yes
     end
 
     to _tk_absent_sentinel(value)
         // Bounded, targeted sentinel selection. The preferred probes are
-        // checked first. If hostile text contains every fixed probe, binary
-        // search the valid Unicode scalar range using occurrence counts from
-        // native regex replacement passes: since value has at most
-        // MAX_INPUT_LENGTH characters and there are more valid scalars than
-        // that, some scalar in a half is always absent. This uses bounded
-        // memory and O(log(Unicode) * input_length) work rather than building
-        // a map/list/sort with one entry per distinct input character.
+        // checked first. If hostile text contains every fixed probe, collect
+        // the present codepoints once and pick an absent scalar from the safe
+        // ranges, excluding '$' (36), '\\' (92), and every ASCII identifier
+        // character ([0-9A-Za-z_] and '_') so the "$0" replacement is
+        // unambiguous. The chosen codepoint is re-verified with an independent
+        // text search before use, so a colliding sentinel can never corrupt
+        // the marked scan.
         set tk_as_candidates to ["\uFDD0", "\uFDD1", "\uFDD2", "\uFDE0", "\uE000", "\uE001", "\uF8FF", "\uFFFD", "\u0080", "\u0081", "\u0082", "\u0083", "\u0084", "\u0086", "\u0087", "\u0088", "\u0089", "\u008A", "\u008B", "\u008C", "\u008D", "\u008E", "\u008F", "\u0090", "\u0091", "\u0092", "\u0093", "\u0094", "\u0095", "\u0096", "\u0097", "\u0098", "\u0099", "\u009A", "\u009B", "\u009C", "\u009D", "\u009E", "\u009F", "\u00AD", "\u034F", "\u061C", "\u0700", "\u180E", "\u200B", "\u2060", "\uFEFF", "\uFFF9", "\uFFFA", "\uFFFB"]
         for each tk_as_candidate in tk_as_candidates
             if text.index_of(value, tk_as_candidate) is nothing then
@@ -1315,19 +1564,22 @@ module ai_tiktoken
         end
         set tk_as_chars to length(value)
         if tk_as_chars <= MAX_INPUT_LENGTH then
-            // Search safe scalar ranges while excluding '$' (36) and '\\' (92),
-            // which have special meaning in replacement strings. Splitting the
-            // low range around those two avoids ever returning a metachar.
-            set tk_as_ranges to [[0, 35], [37, 91], [93, 55295], [57344, 1114111]]
-            for each tk_as_range in tk_as_ranges
-                set tk_as_lo to tk_as_range[0]
-                set tk_as_hi to tk_as_range[1]
-                set tk_as_size to tk_as_hi - tk_as_lo + 1
-                set tk_as_stripped to regex.replace(value, _tk_codepoint_range_pattern(tk_as_lo, tk_as_hi), "")
-                set tk_as_occ to tk_as_chars - length(tk_as_stripped)
-                if tk_as_occ < tk_as_size then
-                    set tk_as_code to _tk_find_absent_codepoint_range(value, tk_as_chars, tk_as_lo, tk_as_hi, tk_as_occ)
-                    give back _tk_utf8_from_codepoint(tk_as_code)
+            set tk_as_present to _tk_present_codepoints(value, MAX_SENTINEL_DISTINCT_CODEPOINTS)
+            if tk_as_present.overflow is no then
+                set tk_as_ranges to [[0, 35], [37, 47], [58, 64], [91, 91], [93, 94], [96, 96], [123, 55295], [57344, 1114111]]
+                for each tk_as_range in tk_as_ranges
+                    set tk_as_code to tk_as_range[0]
+                    while tk_as_code <= tk_as_range[1]
+                        if collections.get(tk_as_present.seen, to_text(tk_as_code)).value is nothing then
+                            if _tk_sentinel_code_safe(tk_as_code) is yes then
+                                set tk_as_candidate to _tk_utf8_from_codepoint(tk_as_code)
+                                if text.index_of(value, tk_as_candidate) is nothing then
+                                    give back tk_as_candidate
+                                end
+                            end
+                        end
+                        set tk_as_code to tk_as_code + 1
+                    end
                 end
             end
         end
@@ -1515,10 +1767,424 @@ module ai_tiktoken
         if tk_bem_match is nothing then
             give back no
         end
-        if tk_bem_match.start is length(tk_bem_prefix) and tk_bem_match.finish is length(tk_bem_prefix) then
+        if tk_bem_match.start is 0 and tk_bem_match.finish is length(tk_bem_prefix) then
             give back yes
         end
         give back no
+    end
+
+    to _tk_branch_zero_width_match(branch)
+        for each tk_bzw_sample in ["", "a", " ", "aa", "é😀"]
+            set tk_bzw_match to nothing
+            try
+                set tk_bzw_match to regex.match(tk_bzw_sample, branch)
+            catch problem
+                give back no
+            end
+            if tk_bzw_match is not nothing then
+                if tk_bzw_match.start is tk_bzw_match.finish then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
+    // Conservative transform of a nullable top-level alternation branch into a
+    // pattern matching the same branch constrained to consume at least one
+    // character. Unsupported shapes fail closed by returning ok: no.
+    to _tk_branch_nonempty_variant(branch)
+        if _tk_branch_zero_width_match(branch) is no then
+            give back {ok: yes, pattern: branch}
+        end
+        set tk_bnv_n to length(branch)
+        set tk_bnv_i to 0
+        set tk_bnv_atoms to []
+        while tk_bnv_i < tk_bnv_n
+            set tk_bnv_atom to _tk_atom_at(branch, tk_bnv_i)
+            if tk_bnv_atom.next <= tk_bnv_i then
+                give back {ok: no, pattern: ""}
+            end
+            set tk_bnv_raw to tk_bnv_atom.raw
+            set tk_bnv_orig_raw to tk_bnv_atom.raw
+            set tk_bnv_sig to tk_bnv_atom.sig
+            set tk_bnv_fixed to no
+            if tk_bnv_sig is "group" then
+                set tk_bnv_gstart to 1
+                if length(tk_bnv_raw) >= 3 then
+                    if text.slice(tk_bnv_raw, 1, 2) is "?:" then
+                        set tk_bnv_gstart to 3
+                    end
+                end
+                if length(tk_bnv_raw) < tk_bnv_gstart + 2 then
+                    give back {ok: no, pattern: ""}
+                end
+                set tk_bnv_content to text.slice(tk_bnv_raw, tk_bnv_gstart, length(tk_bnv_raw) - tk_bnv_gstart - 1)
+                set tk_bnv_gm to nothing
+                try
+                    set tk_bnv_gm to regex.match("", tk_bnv_content)
+                catch problem
+                    give back {ok: no, pattern: ""}
+                end
+                if tk_bnv_gm is not nothing then
+                    // A nullable grouped atom (such as (a*)) must itself be
+                    // rewritten to a non-empty group variant. Nested top-level
+                    // alternation inside the group fails closed.
+                    if length(_tk_pattern_top_level_branches(tk_bnv_content)) > 1 then
+                        give back {ok: no, pattern: ""}
+                    end
+                    set tk_bnv_opener to text.slice(tk_bnv_raw, 0, tk_bnv_gstart)
+                    set tk_bnv_saved_n to tk_bnv_n
+                    set tk_bnv_saved_i to tk_bnv_i
+                    set tk_bnv_saved_atoms to tk_bnv_atoms
+                    set tk_bnv_saved_raw to tk_bnv_raw
+                    set tk_bnv_saved_orig to tk_bnv_orig_raw
+                    set tk_bnv_saved_sig to tk_bnv_sig
+                    set tk_bnv_saved_fixed to tk_bnv_fixed
+                    set tk_bnv_saved_next to tk_bnv_atom.next
+                    set tk_bnv_inner to _tk_branch_nonempty_variant(tk_bnv_content)
+                    set tk_bnv_n to tk_bnv_saved_n
+                    set tk_bnv_i to tk_bnv_saved_i
+                    set tk_bnv_atoms to tk_bnv_saved_atoms
+                    set tk_bnv_raw to tk_bnv_saved_raw
+                    set tk_bnv_orig_raw to tk_bnv_saved_orig
+                    set tk_bnv_sig to tk_bnv_saved_sig
+                    set tk_bnv_fixed to tk_bnv_saved_fixed
+                    set tk_bnv_atom to {sig: tk_bnv_saved_sig, raw: tk_bnv_saved_raw, next: tk_bnv_saved_next}
+                    if tk_bnv_inner.ok is no then
+                        give back {ok: no, pattern: ""}
+                    end
+                    set tk_bnv_raw to tk_bnv_opener + tk_bnv_inner.pattern + ")"
+                    set tk_bnv_fixed to yes
+                end
+            end
+            set tk_bnv_consuming to yes
+            if tk_bnv_sig is "anchor" then
+                set tk_bnv_consuming to no
+            end
+            set tk_bnv_qraw to ""
+            set tk_bnv_kind to "one"
+            set tk_bnv_after to tk_bnv_atom.next
+            set tk_bnv_qb to nothing
+            if tk_bnv_after < tk_bnv_n then
+                set tk_bnv_ch to text.slice(branch, tk_bnv_after, 1)
+                if tk_bnv_ch is "*" or tk_bnv_ch is "+" or tk_bnv_ch is "?" then
+                    set tk_bnv_qstop to tk_bnv_after + 1
+                    if tk_bnv_qstop < tk_bnv_n then
+                        set tk_bnv_nxt to text.slice(branch, tk_bnv_qstop, 1)
+                        if tk_bnv_nxt is "?" or tk_bnv_nxt is "+" then
+                            set tk_bnv_qstop to tk_bnv_qstop + 1
+                        end
+                    end
+                    set tk_bnv_qraw to text.slice(branch, tk_bnv_after, tk_bnv_qstop - tk_bnv_after)
+                    if tk_bnv_ch is "*" then
+                        set tk_bnv_kind to "star"
+                    else if tk_bnv_ch is "?" then
+                        set tk_bnv_kind to "opt"
+                    else
+                        set tk_bnv_kind to "plus"
+                    end
+                    set tk_bnv_after to tk_bnv_qstop
+                else if tk_bnv_ch is "{" then
+                    set tk_bnv_qb to _tk_brace_quantifier(branch, tk_bnv_after)
+                    if tk_bnv_qb.valid is no then
+                        give back {ok: no, pattern: ""}
+                    end
+                    set tk_bnv_qraw to text.slice(branch, tk_bnv_after, tk_bnv_qb.stop - tk_bnv_after)
+                    set tk_bnv_kind to "brace"
+                    set tk_bnv_after to tk_bnv_qb.stop
+                end
+            end
+            set tk_bnv_optional to no
+            set tk_bnv_forced to ""
+            set tk_bnv_contribute to no
+            if tk_bnv_kind is "star" or tk_bnv_kind is "opt" then
+                set tk_bnv_optional to yes
+                if tk_bnv_consuming is yes then
+                    set tk_bnv_contribute to yes
+                    if tk_bnv_kind is "star" then
+                        set tk_bnv_forced to "+" + text.slice(tk_bnv_qraw, 1, length(tk_bnv_qraw) - 1)
+                    else
+                        set tk_bnv_forced to ""
+                    end
+                end
+            else if tk_bnv_kind is "one" and tk_bnv_fixed is yes then
+                set tk_bnv_optional to yes
+                set tk_bnv_contribute to yes
+                set tk_bnv_forced to ""
+            else if tk_bnv_kind is "plus" and tk_bnv_fixed is yes then
+                set tk_bnv_optional to yes
+                set tk_bnv_contribute to yes
+                set tk_bnv_forced to tk_bnv_qraw
+            else if tk_bnv_kind is "brace" then
+                set tk_bnv_minv to 0
+                if length(tk_bnv_qb.min) > 0 then
+                    set tk_bnv_minv to _tk_parse_bounded_digits(tk_bnv_qb.min, MAX_QUANTIFIER)
+                end
+                if tk_bnv_minv is 0 then
+                    set tk_bnv_optional to yes
+                    if tk_bnv_consuming is yes then
+                        set tk_bnv_max_ok to yes
+                        if tk_bnv_qb.comma is no then
+                            set tk_bnv_max_ok to no
+                        end
+                        if length(tk_bnv_qb.max) > 0 then
+                            if _tk_parse_bounded_digits(tk_bnv_qb.max, MAX_QUANTIFIER) is 0 then
+                                set tk_bnv_max_ok to no
+                            end
+                        end
+                        if tk_bnv_max_ok is yes then
+                            set tk_bnv_contribute to yes
+                            set tk_bnv_suffix to text.slice(branch, tk_bnv_qb.close + 1, tk_bnv_qb.stop - tk_bnv_qb.close - 1)
+                            if length(tk_bnv_qb.max) > 0 then
+                                set tk_bnv_forced to "{" + "1," + tk_bnv_qb.max + "}" + tk_bnv_suffix
+                            else
+                                set tk_bnv_forced to "{1,}" + tk_bnv_suffix
+                            end
+                        end
+                    end
+                else if tk_bnv_fixed is yes then
+                    set tk_bnv_optional to yes
+                    set tk_bnv_contribute to yes
+                    set tk_bnv_forced to tk_bnv_qraw
+                end
+            end
+            if tk_bnv_optional is no and tk_bnv_consuming is yes then
+                give back {ok: no, pattern: ""}
+            end
+            append("tk_bnv_atoms", {raw: tk_bnv_raw, orig: tk_bnv_orig_raw, quant: tk_bnv_qraw, contribute: tk_bnv_contribute, forced: tk_bnv_forced})
+            set tk_bnv_i to tk_bnv_after
+        end
+        set tk_bnv_variants to []
+        set tk_bnv_ai to 0
+        while tk_bnv_ai < length(tk_bnv_atoms)
+            if tk_bnv_atoms[tk_bnv_ai].contribute is yes then
+                set tk_bnv_parts to []
+                set tk_bnv_j to 0
+                while tk_bnv_j < length(tk_bnv_atoms)
+                    set tk_bnv_b to tk_bnv_atoms[tk_bnv_j]
+                    if tk_bnv_j is tk_bnv_ai then
+                        append("tk_bnv_parts", tk_bnv_b.raw + tk_bnv_b.forced)
+                    else
+                        append("tk_bnv_parts", tk_bnv_b.orig + tk_bnv_b.quant)
+                    end
+                    set tk_bnv_j to tk_bnv_j + 1
+                end
+                append("tk_bnv_variants", join(tk_bnv_parts, ""))
+            end
+            set tk_bnv_ai to tk_bnv_ai + 1
+        end
+        if length(tk_bnv_variants) is 0 then
+            give back {ok: no, pattern: ""}
+        end
+        if length(tk_bnv_variants) is 1 then
+            give back {ok: yes, pattern: tk_bnv_variants[0]}
+        end
+        give back {ok: yes, pattern: "(?:" + join(tk_bnv_variants, "|") + ")"}
+    end
+
+    // Build a non-empty-preferring variant of a top-level alternation whose
+    // earlier branch can match zero-width. This lets split mode reproduce
+    // Python's empty-then-nonempty retry at the same boundary; patterns
+    // without that shadow keep the original linear path untouched.
+    to _tk_alt_python_variant(pattern)
+        set tk_apv_branches to _tk_pattern_top_level_branches(pattern)
+        if length(tk_apv_branches) < 2 then
+            give back {ok: no, pattern: ""}
+        end
+        set tk_apv_shadow to no
+        set tk_apv_i to 0
+        while tk_apv_i < length(tk_apv_branches) - 1
+            if _tk_branch_zero_width_match(tk_apv_branches[tk_apv_i]) is yes then
+                set tk_apv_shadow to yes
+                break
+            end
+            set tk_apv_i to tk_apv_i + 1
+        end
+        if tk_apv_shadow is no then
+            give back {ok: no, pattern: ""}
+        end
+        set tk_apv_out to []
+        for each tk_apv_branch in tk_apv_branches
+            set tk_apv_res to _tk_branch_nonempty_variant(tk_apv_branch)
+            if tk_apv_res.ok is no then
+                give back {ok: no, pattern: ""}
+            end
+            append("tk_apv_out", tk_apv_res.pattern)
+        end
+        set tk_apv_variant to join(tk_apv_out, "|")
+        if length(tk_apv_variant) > MAX_PATTERN_LENGTH then
+            give back {ok: no, pattern: ""}
+        end
+        set tk_apv_m to nothing
+        try
+            set tk_apv_m to regex.match("", tk_apv_variant)
+        catch problem
+            give back {ok: no, pattern: ""}
+        end
+        if tk_apv_m is not nothing then
+            give back {ok: no, pattern: ""}
+        end
+        give back {ok: yes, pattern: tk_apv_variant}
+    end
+
+    to _tk_marked_match_ranges(marked, sentinel)
+        set tk_mmr_ranges to []
+        set tk_mmr_seg to 0
+        set tk_mmr_seg_len to 0
+        set tk_mmr_seg_start to 0
+        set tk_mmr_total to length(marked)
+        set tk_mmr_chunk_size to 32768
+        set tk_mmr_pos to 0
+        while tk_mmr_pos < tk_mmr_total
+            set tk_mmr_remaining to tk_mmr_total - tk_mmr_pos
+            set tk_mmr_count to tk_mmr_chunk_size
+            if tk_mmr_count > tk_mmr_remaining then
+                set tk_mmr_count to tk_mmr_remaining
+            end
+            set tk_mmr_chunk to text.slice(marked, tk_mmr_pos, tk_mmr_count)
+            set tk_mmr_parts to _tk_marked_chunk_parts(tk_mmr_chunk, sentinel)
+            set tk_mmr_j to 0
+            while tk_mmr_j < length(tk_mmr_parts)
+                set tk_mmr_len to length(tk_mmr_parts[tk_mmr_j])
+                set tk_mmr_seg_len to tk_mmr_seg_len + tk_mmr_len
+                if tk_mmr_j < length(tk_mmr_parts) - 1 then
+                    if tk_mmr_seg % 2 is 1 then
+                        append("tk_mmr_ranges", [tk_mmr_seg_start, tk_mmr_seg_start + tk_mmr_seg_len])
+                    end
+                    set tk_mmr_seg_start to tk_mmr_seg_start + tk_mmr_seg_len
+                    set tk_mmr_seg_len to 0
+                    set tk_mmr_seg to tk_mmr_seg + 1
+                end
+                set tk_mmr_j to tk_mmr_j + 1
+            end
+            set tk_mmr_pos to tk_mmr_pos + tk_mmr_count
+        end
+        if tk_mmr_seg % 2 is 1 then
+            append("tk_mmr_ranges", [tk_mmr_seg_start, tk_mmr_seg_start + tk_mmr_seg_len])
+        end
+        give back tk_mmr_ranges
+    end
+
+    to _tk_regex_split_alt_compat(value, pattern, nonempty_pattern)
+        set tk_rsa_sentinel to _tk_absent_sentinel(value)
+        set tk_rsa_marked_orig to regex.replace(value, pattern, tk_rsa_sentinel + "$0" + tk_rsa_sentinel)
+        set tk_rsa_orig to _tk_marked_match_ranges(tk_rsa_marked_orig, tk_rsa_sentinel)
+        set tk_rsa_marked_ne to regex.replace(value, nonempty_pattern, tk_rsa_sentinel + "$0" + tk_rsa_sentinel)
+        set tk_rsa_ne to _tk_marked_match_ranges(tk_rsa_marked_ne, tk_rsa_sentinel)
+        set tk_rsa_merged to []
+        set tk_rsa_oi to 0
+        set tk_rsa_ni to 0
+        set tk_rsa_cursor to 0
+        set tk_rsa_no to length(tk_rsa_orig)
+        set tk_rsa_nn to length(tk_rsa_ne)
+        while tk_rsa_oi < tk_rsa_no or tk_rsa_ni < tk_rsa_nn
+            while tk_rsa_oi < tk_rsa_no
+                if tk_rsa_orig[tk_rsa_oi][0] >= tk_rsa_cursor then
+                    break
+                end
+                set tk_rsa_oi to tk_rsa_oi + 1
+            end
+            while tk_rsa_ni < tk_rsa_nn
+                if tk_rsa_ne[tk_rsa_ni][0] >= tk_rsa_cursor then
+                    break
+                end
+                set tk_rsa_ni to tk_rsa_ni + 1
+            end
+            if tk_rsa_oi >= tk_rsa_no and tk_rsa_ni >= tk_rsa_nn then
+                break
+            end
+            set tk_rsa_os to -1
+            if tk_rsa_oi < tk_rsa_no then
+                set tk_rsa_os to tk_rsa_orig[tk_rsa_oi][0]
+            end
+            set tk_rsa_es to -1
+            if tk_rsa_ni < tk_rsa_nn then
+                set tk_rsa_es to tk_rsa_ne[tk_rsa_ni][0]
+            end
+            if tk_rsa_os >= 0 and (tk_rsa_es < 0 or tk_rsa_os < tk_rsa_es) then
+                set tk_rsa_o to tk_rsa_orig[tk_rsa_oi]
+                append("tk_rsa_merged", tk_rsa_o)
+                if tk_rsa_o[1] > tk_rsa_o[0] then
+                    set tk_rsa_cursor to tk_rsa_o[1]
+                end
+                set tk_rsa_oi to tk_rsa_oi + 1
+            else if tk_rsa_es >= 0 and (tk_rsa_os < 0 or tk_rsa_es < tk_rsa_os) then
+                set tk_rsa_e to tk_rsa_ne[tk_rsa_ni]
+                append("tk_rsa_merged", tk_rsa_e)
+                set tk_rsa_cursor to tk_rsa_e[1]
+                set tk_rsa_ni to tk_rsa_ni + 1
+            else
+                set tk_rsa_o to tk_rsa_orig[tk_rsa_oi]
+                set tk_rsa_e to tk_rsa_ne[tk_rsa_ni]
+                if tk_rsa_o[1] > tk_rsa_o[0] then
+                    append("tk_rsa_merged", tk_rsa_o)
+                    set tk_rsa_cursor to tk_rsa_o[1]
+                else
+                    append("tk_rsa_merged", tk_rsa_o)
+                    append("tk_rsa_merged", tk_rsa_e)
+                    set tk_rsa_cursor to tk_rsa_e[1]
+                end
+                set tk_rsa_oi to tk_rsa_oi + 1
+                set tk_rsa_ni to tk_rsa_ni + 1
+            end
+        end
+        set tk_rsa_n to length(value)
+        set tk_rsa_parts to []
+        set tk_rsa_prev_end to 0
+        set tk_rsa_prev_nonempty to no
+        set tk_rsa_mi to 0
+        while tk_rsa_mi < length(tk_rsa_merged)
+            set tk_rsa_s to tk_rsa_merged[tk_rsa_mi][0]
+            set tk_rsa_end to tk_rsa_merged[tk_rsa_mi][1]
+            set tk_rsa_gap to ""
+            if tk_rsa_s > tk_rsa_prev_end then
+                set tk_rsa_gap to text.slice(value, tk_rsa_prev_end, tk_rsa_s - tk_rsa_prev_end)
+            end
+            if tk_rsa_prev_nonempty is yes then
+                set tk_rsa_need_boundary to yes
+                if tk_rsa_s is tk_rsa_prev_end and tk_rsa_end is tk_rsa_s then
+                    set tk_rsa_need_boundary to no
+                end
+                if tk_rsa_need_boundary is yes then
+                    if _tk_boundary_empty_match(value, tk_rsa_prev_end, tk_rsa_n, pattern) is yes then
+                        append("tk_rsa_parts", "")
+                        if length(tk_rsa_parts) > MAX_TOKENS then
+                            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+                        end
+                    end
+                end
+            end
+            append("tk_rsa_parts", tk_rsa_gap)
+            if length(tk_rsa_parts) > MAX_TOKENS then
+                _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+            end
+            if tk_rsa_end > tk_rsa_s then
+                set tk_rsa_prev_end to tk_rsa_end
+                set tk_rsa_prev_nonempty to yes
+            else
+                set tk_rsa_prev_end to tk_rsa_s
+                set tk_rsa_prev_nonempty to no
+            end
+            set tk_rsa_mi to tk_rsa_mi + 1
+        end
+        set tk_rsa_gap to ""
+        if tk_rsa_prev_end < tk_rsa_n then
+            set tk_rsa_gap to text.slice(value, tk_rsa_prev_end, tk_rsa_n - tk_rsa_prev_end)
+        end
+        if tk_rsa_prev_nonempty is yes then
+            if _tk_boundary_empty_match(value, tk_rsa_prev_end, tk_rsa_n, pattern) is yes then
+                append("tk_rsa_parts", "")
+                if length(tk_rsa_parts) > MAX_TOKENS then
+                    _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+                end
+            end
+        end
+        append("tk_rsa_parts", tk_rsa_gap)
+        if length(tk_rsa_parts) > MAX_TOKENS + 1 then
+            _tk_fail("split_pattern result exceeds the maximum token budget of " + to_text(MAX_TOKENS))
+        end
+        give back tk_rsa_parts
     end
 
     to _tk_regex_split_compat(value, pattern)
@@ -1528,6 +2194,10 @@ module ai_tiktoken
         // marked regex.replace pass over the whole input, stream its sentinel
         // segments, and reinsert those skipped empty separators using a tiny
         // boundary probe. No full-input suffix is ever sliced per match.
+        set tk_rsc_alt to _tk_alt_python_variant(pattern)
+        if tk_rsc_alt.ok is yes then
+            give back _tk_regex_split_alt_compat(value, pattern, tk_rsc_alt.pattern)
+        end
         set tk_rsc_n to length(value)
         set tk_rsc_sentinel to _tk_absent_sentinel(value)
         set tk_rsc_marked to regex.replace(value, pattern, tk_rsc_sentinel + "$0" + tk_rsc_sentinel)
@@ -1754,7 +2424,9 @@ module ai_tiktoken
         end
         set tk_cpm_sentinel to _tk_absent_sentinel(value)
         set tk_cpm_marked to regex.replace(value, pattern, tk_cpm_sentinel + "$0" + tk_cpm_sentinel)
-        set tk_cpm_weight to _tk_count_capture_groups(pattern) + 1
+        // split output does not emit capture groups, so each match counts as
+        // exactly one token against the split result budget.
+        set tk_cpm_weight to 1
         set tk_cpm_scan to _tk_scan_marked_capped(tk_cpm_marked, tk_cpm_sentinel, cap, tk_cpm_weight)
         if tk_cpm_scan.capped is yes then
             _tk_fail(message)
@@ -1790,16 +2462,37 @@ module ai_tiktoken
     end
 
     to _tk_char_kind_state(character, state, label)
-        set tk_cks_entry to _tk_char_kind(character, state[0], state[1])
+        set tk_cks_cache to collections.defaultdict(nothing)
+        set tk_cks_count to 0
+        set tk_cks_misses to 0
+        if is_list(state) then
+            if length(state) >= 3 then
+                set tk_cks_cache to state[0]
+                set tk_cks_count to state[1]
+                set tk_cks_misses to state[2]
+            end
+        else if is_record(state) then
+            if "cache" is in keys(state) then
+                set tk_cks_cache to state.cache
+            end
+            if "count" is in keys(state) then
+                set tk_cks_count to state.count
+            end
+            if "misses" is in keys(state) then
+                set tk_cks_misses to state.misses
+            end
+        end
+        set tk_cks_entry to _tk_char_kind(character, tk_cks_cache, tk_cks_count)
+        set tk_cks_cache to tk_cks_entry.cache
         set tk_cks_count to tk_cks_entry.count
-        set tk_cks_misses to state[2]
         if tk_cks_entry.miss is yes then
             set tk_cks_misses to tk_cks_misses + 1
             if tk_cks_misses > MAX_CHAR_KIND_BUDGET then
                 _tk_fail(label + " exceeds the maximum distinct non-ASCII character budget of " + to_text(MAX_CHAR_KIND_BUDGET))
             end
         end
-        give back {kind: tk_cks_entry.kind, state: [tk_cks_entry.cache, tk_cks_count, tk_cks_misses]}
+        set tk_cks_next to [tk_cks_cache, tk_cks_count, tk_cks_misses]
+        give back {kind: tk_cks_entry.kind, state: tk_cks_next, cache: tk_cks_cache, count: tk_cks_count, miss: tk_cks_entry.miss}
     end
 
     to _tk_ascii_kind(code)
@@ -1929,6 +2622,10 @@ module ai_tiktoken
     end
 
     to _tk_base_matches(value, label, state)
+        give back _tk_base_matches_state(value, label, state).parts
+    end
+
+    to _tk_base_matches_state(value, label, state)
         set tk_bm_state to state
         set tk_bm_data to bytes.from_text(value)
         set tk_bm_is_ascii to yes
@@ -1976,16 +2673,16 @@ module ai_tiktoken
                 end
                 set tk_bm_kind to ""
                 if tk_bm_j < tk_bm_len then
-                    set tk_bm_cks to _tk_char_kind_state(text.slice(value, tk_bm_j, 1), tk_bm_state, label)
-                    set tk_bm_state to tk_bm_cks.state
-                    set tk_bm_kind to tk_bm_cks.kind
+                    set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_j, 1), tk_bm_state, label)
+                    set tk_bm_state to tk_bm_res.state
+                    set tk_bm_kind to tk_bm_res.kind
                 end
                 if tk_bm_kind is "letter" then
                     set tk_bm_end to tk_bm_j
                     while tk_bm_end < tk_bm_len
-                        set tk_bm_cks to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
-                        set tk_bm_state to tk_bm_cks.state
-                        if tk_bm_cks.kind is not "letter" then
+                        set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
+                        set tk_bm_state to tk_bm_res.state
+                        if tk_bm_res.kind is not "letter" then
                             break
                         end
                         set tk_bm_end to tk_bm_end + 1
@@ -1994,9 +2691,9 @@ module ai_tiktoken
                 else if tk_bm_kind is "number" then
                     set tk_bm_end to tk_bm_j
                     while tk_bm_end < tk_bm_len
-                        set tk_bm_cks to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
-                        set tk_bm_state to tk_bm_cks.state
-                        if tk_bm_cks.kind is not "number" then
+                        set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
+                        set tk_bm_state to tk_bm_res.state
+                        if tk_bm_res.kind is not "number" then
                             break
                         end
                         set tk_bm_end to tk_bm_end + 1
@@ -2005,9 +2702,9 @@ module ai_tiktoken
                 else if tk_bm_kind is "other" then
                     set tk_bm_end to tk_bm_j
                     while tk_bm_end < tk_bm_len
-                        set tk_bm_cks to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
-                        set tk_bm_state to tk_bm_cks.state
-                        if tk_bm_cks.kind is not "other" then
+                        set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
+                        set tk_bm_state to tk_bm_res.state
+                        if tk_bm_res.kind is not "other" then
                             break
                         end
                         set tk_bm_end to tk_bm_end + 1
@@ -2016,9 +2713,9 @@ module ai_tiktoken
                 else
                     set tk_bm_end to tk_bm_i
                     while tk_bm_end < tk_bm_len
-                        set tk_bm_cks to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
-                        set tk_bm_state to tk_bm_cks.state
-                        if tk_bm_cks.kind is not "space" then
+                        set tk_bm_res to _tk_char_kind_state(text.slice(value, tk_bm_end, 1), tk_bm_state, label)
+                        set tk_bm_state to tk_bm_res.state
+                        if tk_bm_res.kind is not "space" then
                             break
                         end
                         set tk_bm_end to tk_bm_end + 1
@@ -2077,7 +2774,7 @@ module ai_tiktoken
 
     to _tk_gpt2_matches(value, label)
         set tk_gm_char_state to [collections.defaultdict(nothing), 0, 0]
-        set tk_gm_first to _tk_base_matches(value, label, tk_gm_char_state)
+        set tk_gm_first to _tk_base_matches_state(value, label, tk_gm_char_state)
         set tk_gm_char_state to tk_gm_first.state
         set tk_gm_raw to tk_gm_first.parts
         set tk_gm_out to []
@@ -2088,7 +2785,7 @@ module ai_tiktoken
             set tk_gm_chunk to tk_gm_carry + tk_gm_raw[tk_gm_i]
             set tk_gm_carry to ""
             if tk_gm_had_carry then
-                set tk_gm_carry_res to _tk_base_matches(tk_gm_chunk, label, tk_gm_char_state)
+                set tk_gm_carry_res to _tk_base_matches_state(tk_gm_chunk, label, tk_gm_char_state)
                 set tk_gm_char_state to tk_gm_carry_res.state
                 for each tk_gm_part in tk_gm_carry_res.parts
                     append("tk_gm_out", tk_gm_part)
@@ -3011,6 +3708,7 @@ module ai_tiktoken
     end
 
     to _tk_validate_pattern(pattern)
+        _tk_check_text_utf8(pattern, "split pattern")
         if pattern is "" then
             give back nothing
         end
@@ -3571,6 +4269,7 @@ module ai_tiktoken
         set tk_jp_total to 0
         for each tk_jp_item in patterns
             set tk_jp_text to _tk_text(tk_jp_item, label)
+            _tk_check_text_utf8(tk_jp_text, label)
             if length(tk_jp_text) > MAX_PATTERN_LENGTH then
                 _tk_fail(label + " exceeds the maximum length of " + to_text(MAX_PATTERN_LENGTH))
             end
@@ -3715,6 +4414,14 @@ module ai_tiktoken
         end
         if _tk_looks_byte_level(vocab) then
             give back yes
+        end
+        // Fail closed instead of silently switching representation. A vocab
+        // that carries most of the non-ASCII byte sentinels but not the full
+        // 256-token alphabet is a truncated or hostile byte-level vocabulary;
+        // treating it as plain text would silently change decode/count
+        // semantics. Callers can still force either behavior explicitly.
+        if _tk_byte_sentinel_partial_count(vocab) >= MIN_BYTE_SENTINEL_PARTIAL then
+            _tk_fail("vocabulary appears byte-level but is missing part of the 256-token byte alphabet; pass {byte_level: yes} or {byte_level: no} explicitly")
         end
         give back no
     end
@@ -3867,7 +4574,7 @@ module ai_tiktoken
             _tk_fail("token piece exceeds the maximum symbol budget of " + to_text(MAX_PIECE_SYMBOLS))
         end
         if tk_ms_len <= 1 then
-            give back {symbols: symbols, budget: budget}
+            give back symbols
         end
         set tk_ms_limit to tk_ms_len - 1
         set tk_ms_pushes to 0
@@ -3995,7 +4702,9 @@ module ai_tiktoken
                 end
             end
         end
-        set tk_ms_next_budget to {work: tk_ms_work, pushes: tk_ms_global_pushes, steps: tk_ms_global_steps}
+        set budget.work to tk_ms_work
+        set budget.pushes to tk_ms_global_pushes
+        set budget.steps to tk_ms_global_steps
         set tk_ms_out to []
         set tk_ms_i to 0
         while tk_ms_i >= 0 and tk_ms_i < tk_ms_len
@@ -4005,20 +4714,20 @@ module ai_tiktoken
             end
             set tk_ms_i to tk_ms_state.next
         end
-        give back {symbols: tk_ms_out, budget: tk_ms_next_budget}
+        give back tk_ms_out
     end
 
     to _tk_encode_piece(piece, forward, ranks, byte_level, sentinels, merge_budget)
-        set tk_ep_merged to _tk_merge_symbols(_tk_piece_symbols(piece, byte_level, sentinels), ranks, merge_budget)
+        set tk_ep_symbols to _tk_merge_symbols(_tk_piece_symbols(piece, byte_level, sentinels), ranks, merge_budget)
         set tk_ep_ids to []
-        for each tk_ep_symbol in tk_ep_merged.symbols
+        for each tk_ep_symbol in tk_ep_symbols
             set tk_ep_id to _tk_lookup(forward, tk_ep_symbol)
             if tk_ep_id is nothing then
                 _tk_fail("token not in vocabulary")
             end
             append("tk_ep_ids", _tk_id_value(tk_ep_id, "vocabulary id"))
         end
-        give back {ids: tk_ep_ids, budget: tk_ep_merged.budget}
+        give back tk_ep_ids
     end
 
     to encode_bpe(value, vocab, merges, options)
@@ -4035,9 +4744,7 @@ module ai_tiktoken
         set tk_en_ids to []
         set tk_en_merge_budget to {work: 0, pushes: 0, steps: 0}
         for each tk_en_piece in tk_en_pieces
-            set tk_en_piece_res to _tk_encode_piece(tk_en_piece, tk_en_forward, tk_en_ranks, tk_en_byte_level, tk_en_sentinels, tk_en_merge_budget)
-            set tk_en_merge_budget to tk_en_piece_res.budget
-            for each tk_en_id in tk_en_piece_res.ids
+            for each tk_en_id in _tk_encode_piece(tk_en_piece, tk_en_forward, tk_en_ranks, tk_en_byte_level, tk_en_sentinels, tk_en_merge_budget)
                 append("tk_en_ids", tk_en_id)
                 if length(tk_en_ids) > MAX_TOKENS then
                     _tk_fail("encode_bpe exceeded the maximum token budget of " + to_text(MAX_TOKENS))

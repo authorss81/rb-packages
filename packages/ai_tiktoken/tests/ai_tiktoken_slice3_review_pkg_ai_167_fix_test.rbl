@@ -118,7 +118,7 @@ test "bounded non-terminal quantifiers work on full-size inputs"
     expect contains(overlap_message, "ai_tiktoken:") to be yes
 end
 
-test "split-mode token capping accounts for capture groups"
+test "split-mode token capping does not charge un-emitted capture groups"
     import ai_tiktoken to T
     to tk_repeat_fix_cap(ch, count)
         set out to ""
@@ -137,14 +137,9 @@ test "split-mode token capping accounts for capture groups"
     end
     set dense to tk_repeat_fix_cap("a", 130000)
     expect length(dense) to be 130000
-    set message to ""
-    try
-        T.split_pattern(dense, "(a)", {mode: "split"})
-    catch error of Runtime failure
-        set message to failure.message
-    end
-    expect contains(message, "ai_tiktoken:") to be yes
-    expect contains(message, "split_pattern result exceeds the maximum token budget of 250000") to be yes
+    // The split output never emits capture groups, so a capturing pattern
+    // with 130000 matches stays within the 250000-token split budget.
+    expect T.split_pattern(dense, "(a)", {mode: "split"}) to be []
     expect T.split_pattern("a1b2c", "([0-9])", {mode: "split"}) to be ["a", "b", "c"]
     expect T.split_pattern("a1b2c", "(?:[0-9])", {mode: "split"}) to be ["a", "b", "c"]
 end

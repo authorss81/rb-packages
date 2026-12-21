@@ -350,8 +350,22 @@ test "byte level detection needs all 256 sentinels"
         set b to b + 1
     end
     set reverse to collections.namedtuple(reverse_keys, full)
-    expect T.decode_bpe([full[0]], partial) to be full[0]
-    expect T.decode_bpe([full[0]], mixed) to be full[0]
+    set partial_caught to no
+    try
+        T.decode_bpe([full[0]], partial)
+    catch problem
+        set partial_caught to yes
+    end
+    expect partial_caught to be yes
+    set mixed_caught to no
+    try
+        T.decode_bpe([full[0]], mixed)
+    catch problem
+        set mixed_caught to yes
+    end
+    expect mixed_caught to be yes
+    expect T.decode_bpe([full[0]], partial, {byte_level: no}) to be full[0]
+    expect T.decode_bpe([full[0]], mixed, {byte_level: no}) to be full[0]
     expect T.decode_bpe([full[0]], full) to be "\u0000"
     expect T.decode_bpe([0], reverse) to be "\u0000"
 end

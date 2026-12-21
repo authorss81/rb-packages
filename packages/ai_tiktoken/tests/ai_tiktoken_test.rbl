@@ -76,6 +76,18 @@ test "escaped literal delimiters are auto-detected as separators"
     expect T.split_pattern("a b c", " ") to be ["a", "b", "c"]
 end
 
+test "auto mode fails closed for whitespace patterns matching non-whitespace classes"
+    import ai_tiktoken to T
+    // These patterns match whitespace samples, but also consume combining
+    // marks. Auto mode must not select split/delimiter semantics and strip
+    // those marks from the result.
+    expect T.split_pattern("a\u0301b", "\\s|\\pM") to be ["\u0301"]
+    expect T.split_pattern("a\u0301b", "\\s|\u0301") to be ["\u0301"]
+    expect T.split_pattern("a\u0301 b", "\\s|\\pM") to be ["\u0301", " "]
+    // Valid whitespace-only alternation is still auto-detected as a delimiter.
+    expect T.split_pattern("a \tb", "\\s+|\\t+") to be ["a", "b"]
+end
+
 test "explicit auto modes keep the same result as an omitted mode"
     import ai_tiktoken to T
     set expected to ["hello", " world"]
