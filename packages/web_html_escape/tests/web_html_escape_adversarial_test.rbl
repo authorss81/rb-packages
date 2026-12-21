@@ -250,15 +250,15 @@ end
 
 test "adversarial: strip_tags follows HTML5 raw-text and plaintext elements"
     import web_html_escape as H
-    expect H.strip_tags("a<xmp><b>x &amp;</b></xmp>b") to be "a<b>x &amp;</b>b"
-    expect H.strip_tags("a<iframe><b>x</b>&amp;</iframe>b") to be "a<b>x</b>&amp;b"
-    expect H.strip_tags("a<noembed><b>x</b></noembed>b") to be "a<b>x</b>b"
-    expect H.strip_tags("a<noframes><b>x</b></noframes>b") to be "a<b>x</b>b"
-    expect H.strip_tags("a<plaintext><b>x</b>&amp;<script>alert(1)</script>") to be "a<b>x</b>&amp;<script>alert(1)</script>"
+    expect H.strip_tags("a<xmp><b>x &amp;</b></xmp>b") to be "a&lt;b&gt;x &amp;&lt;/b&gt;b"
+    expect H.strip_tags("a<iframe><b>x</b>&amp;</iframe>b") to be "a&lt;b&gt;x&lt;/b&gt;&amp;b"
+    expect H.strip_tags("a<noembed><b>x</b></noembed>b") to be "a&lt;b&gt;x&lt;/b&gt;b"
+    expect H.strip_tags("a<noframes><b>x</b></noframes>b") to be "a&lt;b&gt;x&lt;/b&gt;b"
+    expect H.strip_tags("a<plaintext><b>x</b>&amp;<script>alert(1)</script>") to be "a&lt;b&gt;x&lt;/b&gt;&amp;&lt;script&gt;alert(1)&lt;/script&gt;"
     expect H.strip_tags("a<noscript><b>x</b></noscript>b") to be "ab"
     expect H.strip_tags("a<noscript><b>x</b>") to be "a"
-    expect H.strip_tags("a<xmp>unclosed <b>x</b>") to be "aunclosed <b>x</b>"
+    expect H.strip_tags("a<xmp>unclosed <b>x</b>") to be "aunclosed &lt;b&gt;x&lt;/b&gt;"
     expect H.strip_tags("a<iframe src='x'>keep &amp;</iframe>b") to be "akeep &amp;b"
-    expect H.strip_tags("a<textarea>x &amp; <b>y</b></textarea>b") to be "ax & <b>y</b>b"
-    expect H.strip_tags("a<title>x &amp; <b>y</b></title>b") to be "ax & <b>y</b>b"
+    expect H.strip_tags("a<textarea>x &amp; <b>y</b></textarea>b") to be "ax & &lt;b&gt;y&lt;/b&gt;b"
+    expect H.strip_tags("a<title>x &amp; <b>y</b></title>b") to be "ax & &lt;b&gt;y&lt;/b&gt;b"
 end

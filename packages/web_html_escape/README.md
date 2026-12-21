@@ -23,7 +23,8 @@ Escapes `&`, `<`, `>`, `"`, and `'` so text can be placed in element content.
 `&` becomes `&amp;`, `<` becomes `&lt;`, `>` becomes `&gt;`, `"` becomes
 `&quot;`, and `'` becomes `&#x27;`. Text is escaped in one pass, so existing
 entities are escaped again rather than decoded. Numbers and booleans are
-converted with `to_text`; `nothing` becomes an empty string.
+converted with `to_text`, but numbers must be finite (non-finite values raise a
+catchable error); `nothing` becomes an empty string.
 
 Pass `{quote: no}` to leave double and single quotes unchanged while still
 escaping `&`, `<`, and `>`.
@@ -49,7 +50,8 @@ Decodes HTML5 character references in a single pass:
 
 Decoding is one pass only: `&amp;lt;` becomes `&lt;`, never `<`.
 
-The `options` parameter is accepted for API symmetry but ignored.
+The `options` parameter must be `nothing` or an empty record; any option key or
+non-record value raises a catchable error.
 
 ```redblue
 web_html_escape.unescape_html("&lt;p&gt;Hello &amp; welcome&lt;/p&gt;")
@@ -63,8 +65,9 @@ web_html_escape.unescape_html("&#x1F600; &copy; &eacute;")
 Escapes a value for use inside a quoted attribute. It escapes `&`, `<`, `>`,
 `"`, and `'`, and it encodes ASCII control bytes as numeric references so they
 cannot break out of an attribute or be normalized away by a parser. NUL is
-written as `&#xFFFD;`. The result does not include surrounding quotes. The
-`options` parameter is accepted for API symmetry but ignored.
+written as `&#xFFFD;`. The result does not include surrounding quotes.
+`options` must be `nothing` or a record containing at most `{quote: yes}`
+(escaping quotes is mandatory for attribute safety).
 
 ```redblue
 web_html_escape.escape_attr("a\"b'c&<>")
@@ -94,17 +97,30 @@ through that explicit options argument, never through the third argument.
 Option values are validated strictly: only `yes`/`no` booleans (or the
 equivalent `"yes"`/`"no"` text) are accepted, `nothing` keeps the safe default,
 and malformed values or unknown option keys raise a catchable error.
-`escape_html` accepts the same strict `{quote: ...}` values.
+`escape_html` accepts the same strict `{quote: ...}` values. `escape_attr`
+requires `nothing` or `{quote: yes}` and `unescape_html` requires `nothing` or
+an empty record; any other option shape or key raises a catchable error.
 
-Attribute names that match event handlers (`on*`), `srcdoc`, or invalid
+Attribute names that match event handlers (`on*`), `srcdoc`, `style`, or invalid
 attribute syntax are dropped, as are URL attributes (`href`, `src`, `action`,
-`formaction`, `poster`, `cite`, `data`, `background`, `xlink:href`, and related
-attributes) whose value uses a dangerous scheme such as `javascript:`,
-`vbscript:`, or `data:`. Names that exceed 256 characters are dropped. At most
-1,024 attributes may be supplied and attribute-value lists are capped at 1,024
-items and 200,000 joined characters during iteration; overflow raises a
-catchable error. When duplicate names appear in a list, the first one wins,
-matching browser parsing.
+`formaction`, `poster`, `cite`, `data`, `background`, `xlink:href`, `usemap`,
+`longdesc`, `profile`, `manifest`, `codebase`, `classid`, `dynsrc`, `lowsrc`)
+and URL-list attributes (`srcset`, `imagesrcset`, `ping`, `archive`) whose value
+uses a dangerous scheme such as `javascript:`, `vbscript:`, or `data:` in any
+comma/whitespace-separated URL. Tag-sensitive attributes are also dropped:
+`http-equiv` on `meta` (blocking refresh) and `href`/`target` on `base`. This
+screening applies equally to SVG/MathML foreign-content tags.
+
+Tag names must be 1-128 bytes of ASCII letters, digits, `:`, `_`, or `-`
+starting with a letter. Names that exceed 256 characters are dropped. At most
+1,024 attributes may be supplied (checked before enumerating record keys) and
+attribute-value lists are capped at 1,024 items and 200,000 joined characters
+during iteration; overflow raises a catchable error. The total rendered
+attribute bytes are capped at 200,000 and the complete rendered tag at 400,000
+bytes. When duplicate names appear in a list, the first one wins, matching
+browser parsing. Malformed attribute containers (records without `key`/`name`,
+lists other than `[name, value]`, scalar entries) raise a catchable error;
+non-text attribute names are explicitly dropped.
 
 ```redblue
 web_html_escape.render_tag("a", {href: "/x?a=1&b=2", class: ["a", "b"]}, "1 < 2")
@@ -131,16 +147,19 @@ sequences cannot leak script text. Raw text inside `style` and scripting-enabled
 elements `textarea` and `title` keep their contents as literal text with
 character references decoded, while the RAWTEXT elements `xmp`, `iframe`,
 `noembed`, and `noframes` keep their contents as literal text without entity
-decoding; `plaintext` consumes the rest of the input literally. A `<` that does
-not begin a plausible tag is kept as literal text, so expressions such as
-`a < b` survive. Character references are decoded within each remaining normal
+decoding; `plaintext` consumes the rest of the input literally. Markup bytes
+inside those raw-text/RCDATA elements are output as escaped text (`<` becomes
+`&lt;` and `>` becomes `&gt;`) so tag stripping cannot re-emit nested markup
+from them. A `<` in ordinary text that does not begin a plausible tag is kept
+as literal text, so expressions such as `a < b` survive. Character references are decoded within each remaining normal
 text segment by default, so removing markup cannot join text into a reference
 that never existed in the source; pass `{decode_entities: no}` to keep them
 encoded.
 
-`strip_tags` is a text-extraction helper, not an HTML sanitizer. Because it
-decodes character references by default and does not validate or re-encode the
-remaining text, its output is not safe for direct insertion into HTML.
+`strip_tags` is a text-extraction helper, not an HTML sanitizer. Raw-text and
+RCDATA content is escaped, but ordinary text segments still decode character
+references and keep literal angle brackets. Escape the result with
+`escape_html` before direct insertion into HTML.
 
 ```redblue
 web_html_escape.strip_tags("<p>Hello <b>world</b></p><!-- note -->")
@@ -153,8 +172,9 @@ web_html_escape.strip_tags("<script>alert(1)</script>safe")
 
 ## Errors
 
-Invalid tag names, invalid attribute containers, malformed option values,
-oversized attribute-value lists, and unescapable values raise a catchable
+Invalid or oversized tag names, invalid attribute containers, malformed option
+values or non-record options, oversized attribute-value lists or aggregate
+render budgets, non-finite numbers, and unescapable values raise a catchable
 Redblue runtime error. Validation failures include an unconditional host guard
 so they still abort if assertions are disabled. Unsafe attribute names and
 dangerous URL schemes are dropped rather than emitted.

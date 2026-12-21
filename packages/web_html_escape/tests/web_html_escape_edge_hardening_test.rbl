@@ -83,7 +83,7 @@ test "edge hardening: strip_tags preserves malformed markup boundaries"
     expect H.strip_tags("a<") to be "a<"
     expect H.strip_tags("a<!") to be "a"
     expect H.strip_tags("a<?") to be "a"
-    expect H.strip_tags("a<textarea>b</textarea") to be "ab</textarea"
+    expect H.strip_tags("a<textarea>b</textarea") to be "ab&lt;/textarea"
     expect H.strip_tags("a<script>x</script") to be "a"
 end
 

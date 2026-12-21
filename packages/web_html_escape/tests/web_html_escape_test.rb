@@ -292,10 +292,10 @@ end
 
 test "web_html_escape: strip_tags preserves textarea and title text"
     import web_html_escape as H
-    expect H.strip_tags("<textarea><b>x</b></textarea>") to be "<b>x</b>"
-    expect H.strip_tags("<title><b>x</b></title>") to be "<b>x</b>"
+    expect H.strip_tags("<textarea><b>x</b></textarea>") to be "&lt;b&gt;x&lt;/b&gt;"
+    expect H.strip_tags("<title><b>x</b></title>") to be "&lt;b&gt;x&lt;/b&gt;"
     expect H.strip_tags("<textarea>a &amp; b</textarea>") to be "a & b"
-    expect H.strip_tags("<TEXTAREA>keep <i>tags</i></TEXTAREA>") to be "keep <i>tags</i>"
+    expect H.strip_tags("<TEXTAREA>keep <i>tags</i></TEXTAREA>") to be "keep &lt;i&gt;tags&lt;/i&gt;"
     expect H.strip_tags("a<textarea>x</textarea>b") to be "axb"
     expect H.strip_tags("a<title>x</title>b") to be "axb"
 end

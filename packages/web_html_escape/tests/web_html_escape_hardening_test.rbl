@@ -139,8 +139,18 @@ end
 
 test "hardening: render_tag handles mixed and malformed attribute entries"
     import web_html_escape as H
-    set hardening_attrs to [5, yes, ["id", "x"], ["bad name", "y"], ["", "z"], {name: "ok", value: "1"}, {key: "k", value: yes}, ["flag", yes], ["off", no], ["nil", nothing], "hidden"]
+    set hardening_attrs to [["id", "x"], ["bad name", "y"], ["", "z"], {name: "ok", value: "1"}, {key: "k", value: yes}, ["flag", yes], ["off", no], ["nil", nothing], "hidden"]
     expect H.render_tag("div", hardening_attrs) to be "<div id=\"x\" ok=\"1\" k flag hidden></div>"
+    set hardening_malformed_attrs to [[5], [yes], [["id"]], [["id", "x", "y"]], [{value: "x"}], [42]]
+    for each hardening_malformed_attr in hardening_malformed_attrs
+        set hardening_malformed_caught to no
+        try
+            H.render_tag("div", hardening_malformed_attr)
+        catch hardening_malformed_problem
+            set hardening_malformed_caught to yes
+        end
+        expect hardening_malformed_caught to be yes
+    end
     expect H.render_tag("div", {title: [1, 2, yes]}) to be "<div title=\"1 2 yes\"></div>"
     expect H.render_tag("input", {value: nothing, checked: no, required: yes}) to be "<input required>"
     expect H.render_tag("div", []) to be "<div></div>"
@@ -217,7 +227,7 @@ test "hardening: strip_tags raw-text boundary rules"
     expect H.strip_tags("a<style>x</STYLE\t>b") to be "ab"
     expect H.strip_tags("a<script>x</script\tfoo>b") to be "ab"
     expect H.strip_tags("<script><!-- <script> --></script>safe") to be "safe"
-    expect H.strip_tags("a<textarea>1 < 2 &amp; 3</textarea>b") to be "a1 < 2 & 3b"
+    expect H.strip_tags("a<textarea>1 < 2 &amp; 3</textarea>b") to be "a1 &lt; 2 & 3b"
     expect H.strip_tags("a<textarea>unclosed &amp;") to be "aunclosed &"
     expect H.strip_tags("a<title>x</TITLE >b") to be "axb"
     expect H.strip_tags("a<textarea>x</textarea foo>b") to be "axb"
@@ -257,7 +267,7 @@ test "hardening: strip_tags decodes entities per text segment"
     expect H.strip_tags("<b>&lt;</b>&gt;") to be "<>"
     expect H.strip_tags("a&amp;<b>b</b>&amp;c") to be "a&b&c"
     expect H.strip_tags("<b>&lt</b>;script>", {decode_entities: no}) to be "&lt;script>"
-    expect H.strip_tags("<textarea>&lt</textarea>;script>") to be "<;script>"
+    expect H.strip_tags("<textarea>&lt</textarea>;script>") to be "&lt;;script>"
 end
 
 test "hardening: public functions coerce scalars and reject containers"
@@ -269,9 +279,48 @@ test "hardening: public functions coerce scalars and reject containers"
     expect H.unescape_html(123) to be "123"
     expect H.strip_tags(456) to be "456"
     expect H.render_tag("div", nothing, 789) to be "<div>789</div>"
-    expect H.escape_html("<", 5) to be "&lt;"
-    expect H.unescape_html("&amp;", "x") to be "&"
-    expect H.strip_tags("<b>x</b>", 1) to be "x"
+    set hardening_option_shapes to [5, "x", 1, [], yes]
+    for each hardening_option_shape in hardening_option_shapes
+        set hardening_option_caught to no
+        try
+            H.escape_html("<", hardening_option_shape)
+        catch hardening_option_problem
+            set hardening_option_caught to yes
+        end
+        expect hardening_option_caught to be yes
+
+        set hardening_option_caught to no
+        try
+            H.unescape_html("&amp;", hardening_option_shape)
+        catch hardening_option_problem
+            set hardening_option_caught to yes
+        end
+        expect hardening_option_caught to be yes
+
+        set hardening_option_caught to no
+        try
+            H.strip_tags("<b>x</b>", hardening_option_shape)
+        catch hardening_option_problem
+            set hardening_option_caught to yes
+        end
+        expect hardening_option_caught to be yes
+
+        set hardening_option_caught to no
+        try
+            H.escape_attr("x", hardening_option_shape)
+        catch hardening_option_problem
+            set hardening_option_caught to yes
+        end
+        expect hardening_option_caught to be yes
+
+        set hardening_option_caught to no
+        try
+            H.render_tag("div", nothing, "x", hardening_option_shape)
+        catch hardening_option_problem
+            set hardening_option_caught to yes
+        end
+        expect hardening_option_caught to be yes
+    end
 
     set hardening_container_caught to no
     try
