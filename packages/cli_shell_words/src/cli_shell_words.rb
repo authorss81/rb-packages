@@ -295,17 +295,13 @@ module cli_shell_words
                         if length(csw_pw_words) >= MAX_WORDS then
                             _csw_fail("command must contain at most " + to_text(MAX_WORDS) + " words")
                         end
+                        if strict and text.starts_with(csw_pw_word, "=") and length(csw_pw_word) > 1 then
+                            _csw_fail("unquoted leading '=' word is not allowed in strict command line")
+                        end
                         append("csw_pw_words", csw_pw_word)
                     end
                 end
                 set csw_pw_index to csw_pw_index + 1
-            end
-        end
-        if strict then
-            for each csw_pw_word in csw_pw_words
-                if text.starts_with(csw_pw_word, "=") and length(csw_pw_word) > 1 then
-                    _csw_fail("unquoted leading '=' word is not allowed in strict command line")
-                end
             end
         end
         give back csw_pw_words
