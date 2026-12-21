@@ -201,7 +201,7 @@ test "edge: scrypt_equal_bytes rejects equal invalid byte values and defines emp
     expect S.scrypt_equal_bytes([256], [256]) to be no
     expect S.scrypt_equal_bytes([0, 256], [0, 0]) to be no
     expect S.scrypt_equal_bytes([1], [1, 0]) to be no
-    expect S.scrypt_equal_bytes([], []) to be yes
+    expect S.scrypt_equal_bytes([], []) to be no
     expect S.scrypt_equal_bytes([], [0]) to be no
     expect S.scrypt_equal_bytes([0], []) to be no
 end
@@ -209,8 +209,8 @@ end
 test "edge: scrypt_verify handles empty passwords and malformed password bytes"
     import crypto_scrypt to S
     set expected to hex.decode("eec80a460eeaab62fe1630b19497e7ba6a1ff85f50807b9cfe52a9f192e5b60c")
-    expect S.scrypt_verify("", "salt", 16, 1, 1, expected) to be no
-    expect S.scrypt_verify("", "salt", 16, 1, 1, expected, 1) to be yes
+    expect S.scrypt_verify_result("", "salt", 16, 1, 1, expected, 1).verified to be yes
+    expect S.scrypt_verify("", "salt", 16, 1, 1, expected, 1) to be no
     expect S.scrypt_verify("not-empty", "salt", 16, 1, 1, expected, 1) to be no
     expect S.scrypt_verify([0, 256], "salt", 16, 1, 1, expected, 1) to be no
 end
@@ -239,7 +239,9 @@ test "edge: PHC encode, decode, and verify known-answer vector round-trips"
     expect decoded.weak to be yes
     expect decoded.salt to be bytes.from_text(vector_salt)
     expect hex.encode(decoded.hash) to be "b70b54e84606a28a49331cf74e65df1e"
-    expect S.scrypt_verify_phc("password", expected_phc, 16) to be yes
+    expect S.scrypt_verify_phc_result("password", expected_phc, 16).verified to be yes
+    expect S.scrypt_verify_phc_result("password", expected_phc, 16).weak to be yes
+    expect S.scrypt_verify_phc("password", expected_phc, 16) to be no
     expect S.scrypt_verify_phc("wrong", expected_phc, 16) to be no
     expect S.scrypt_verify_phc("password", expected_phc) to be no
 end

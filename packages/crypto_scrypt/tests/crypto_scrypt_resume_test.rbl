@@ -234,7 +234,8 @@ test "resume edge: scrypt_verify returns no for boolean guard and boolean expect
     set key to S.scrypt_kdf("password", "salt", 16, 1, 1, 16, 1)
     expect S.scrypt_verify("password", "salt", 16, 1, 1, key, yes) to be no
     expect S.scrypt_verify("password", "salt", 16, 1, 1, [yes], 1) to be no
-    expect S.scrypt_verify("password", "salt", 16, 1, 1, key, 1) to be yes
+    expect S.scrypt_verify_result("password", "salt", 16, 1, 1, key, 1).verified to be yes
+    expect S.scrypt_verify("password", "salt", 16, 1, 1, key, 1) to be no
 end
 
 test "resume edge: scrypt_verify_phc returns no for boolean guard and non-text value"
@@ -242,5 +243,6 @@ test "resume edge: scrypt_verify_phc returns no for boolean guard and non-text v
     set weak_phc to "$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$edgtofRpkQs5fNVEN3iskg"
     expect S.scrypt_verify_phc("password", weak_phc, yes) to be no
     expect S.scrypt_verify_phc("password", 42) to be no
-    expect S.scrypt_verify_phc("password", weak_phc, 1) to be yes
+    expect S.scrypt_verify_phc_result("password", weak_phc, 1).verified to be yes
+    expect S.scrypt_verify_phc("password", weak_phc, 1) to be no
 end

@@ -641,7 +641,7 @@ test "PBKDF2 byte-work budget rejects salt-times-blocks-times-iterations composi
     end
     set caught to no
     try
-        S._s2_pbkdf2_bytes("", salt_1025, 1, 1048576)
+        S._s2_pbkdf2_bytes("", salt_1025, 1, 32768)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
@@ -649,7 +649,7 @@ test "PBKDF2 byte-work budget rejects salt-times-blocks-times-iterations composi
     expect caught to be yes
     set caught to no
     try
-        S._s2_pbkdf2("", salt_1024, 1, 1048576)
+        S._s2_pbkdf2("", salt_1024, 1, 32768)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
@@ -844,7 +844,14 @@ test "constant-time equality and verify helpers match references"
     set key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16)
     expect hex.encode(key) to be "aec6b7483ed26e08802b41f4032086a0"
     expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key) to be no
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key, 1) to be yes
+    set weak_match to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, key, 1)
+    expect weak_match.ok to be yes
+    expect weak_match.verified to be yes
+    expect weak_match.match to be yes
+    expect weak_match.weak to be yes
+    expect weak_match.kind to be "ok"
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key, 1) to be no
+    expect S.scrypt_verify_strict("password", "NaCl", 16, 1, 1, key, 1) to be no
     expect S.scrypt_verify("wrong", "NaCl", 16, 1, 1, key, 1) to be no
     set tampered to []
     set index to 0
@@ -890,14 +897,25 @@ test "PHC scrypt encode and decode round-trip typed records"
     expect decoded.salt to be bytes.from_text(vector_salt)
     expect hex.encode(decoded.hash) to be "b70b54e84606a28a49331cf74e65df1e"
     expect S.scrypt_verify_phc("password", encoded) to be no
-    expect S.scrypt_verify_phc("password", encoded, 1) to be yes
+    set encoded_match to S.scrypt_verify_phc_result("password", encoded, 1)
+    expect encoded_match.ok to be yes
+    expect encoded_match.verified to be yes
+    expect encoded_match.match to be yes
+    expect encoded_match.weak to be yes
+    expect encoded_match.kind to be "ok"
+    expect S.scrypt_verify_phc("password", encoded, 1) to be no
+    expect S.scrypt_verify_phc_strict("password", encoded, 1) to be no
     expect S.scrypt_verify_phc("wrong", encoded, 1) to be no
     expect S.scrypt_verify_phc("password", encoded, 32768) to be no
     set decoded_vector to S.scrypt_decode_phc(expected_phc)
     expect decoded_vector.ok to be yes
     expect decoded_vector.salt to be bytes.from_text(vector_salt)
     expect hex.encode(decoded_vector.hash) to be "b70b54e84606a28a49331cf74e65df1e"
-    expect S.scrypt_verify_phc("password", expected_phc, 1) to be yes
+    set vector_match to S.scrypt_verify_phc_result("password", expected_phc, 1)
+    expect vector_match.ok to be yes
+    expect vector_match.verified to be yes
+    expect vector_match.weak to be yes
+    expect S.scrypt_verify_phc("password", expected_phc, 1) to be no
     expect S.scrypt_verify_phc("wrong", expected_phc, 1) to be no
     expect S.scrypt_verify_phc("password", expected_phc) to be no
     set caught to no
@@ -952,7 +970,11 @@ test "minimum work guard and recommended parameter profile reject weak requests"
     set strong_key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16, 1)
     expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key, 32768) to be no
     expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key) to be no
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key, 1) to be yes
+    set strong_match to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, strong_key, 1)
+    expect strong_match.ok to be yes
+    expect strong_match.verified to be yes
+    expect strong_match.weak to be yes
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key, 1) to be no
     expect S.scrypt_verify("password", "NaCl", 16, 1, 0, strong_key, 1) to be no
 end
 
@@ -1176,7 +1198,11 @@ test "PHC decoder rejects non-canonical parameters and accepts any key order"
     expect middle.p to be 1
     set reordered_phc to "$scrypt$r=1,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
     expect S.scrypt_decode_phc(reordered_phc).ok to be yes
-    expect S.scrypt_verify_phc("password", reordered_phc, 1) to be yes
+    set reordered_match to S.scrypt_verify_phc_result("password", reordered_phc, 1)
+    expect reordered_match.ok to be yes
+    expect reordered_match.verified to be yes
+    expect reordered_match.weak to be yes
+    expect S.scrypt_verify_phc("password", reordered_phc, 1) to be no
     expect S.scrypt_verify_phc("wrong", reordered_phc, 1) to be no
     expect S.scrypt_decode_phc("$scrypt$ln=4,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$r=1,ln=4,r=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
@@ -1348,9 +1374,9 @@ test "public primitives reject near-cap r values and large p with short salt bef
     expect caught to be yes
 end
 
-test "empty comparison inputs are equal only to empty and malformed type pairs stay no"
+test "empty comparison inputs fail closed and malformed type pairs stay no"
     import crypto_scrypt to S
-    expect S.scrypt_equal_bytes([], []) to be yes
+    expect S.scrypt_equal_bytes([], []) to be no
     expect S.scrypt_equal_bytes([], [0]) to be no
     expect S.scrypt_equal_bytes([0], []) to be no
     expect S.scrypt_equal_bytes([], "x") to be no
@@ -1471,8 +1497,7 @@ test "UTF-8 character pre-check and byte-length rejection use consistent details
     expect character_result.ok to be no
     expect character_result.error_code to be "input_too_large"
     expect contains(character_result.detail, "password") to be yes
-    expect contains(character_result.detail, "1025 characters") to be yes
-    expect contains(character_result.detail, "1024-byte") to be yes
+    expect contains(character_result.detail, "1024 UTF-8 bytes") to be yes
     set over_bytes to ""
     set index to 0
     while index < 257
@@ -1515,10 +1540,11 @@ test "import-reachable data limits enforce UTF-8 byte ceilings across chunk boun
     set chunk_over to S._s2_data_error_limit(astral_chunk, "salt", 65539)
     expect chunk_over[0] to be "input_too_large"
     expect contains(chunk_over[1], "65539 UTF-8 bytes") to be yes
-    // The character pre-check still short-circuits before any conversion.
+    // Text limits are enforced in UTF-8 bytes directly; no character-count
+    // pre-check may change the error taxonomy or detail wording.
     set char_over to S._s2_data_error_limit(astral_chunk, "salt", 1024)
     expect char_over[0] to be "input_too_large"
-    expect contains(char_over[1], "16385 characters") to be yes
+    expect contains(char_over[1], "1024 UTF-8 bytes") to be yes
 end
 
 test "push-based base64 encoder and decoder round-trip boundaries and reject malformed text"
@@ -1528,7 +1554,22 @@ test "push-based base64 encoder and decoder round-trip boundaries and reject mal
     expect S.scrypt_base64_encode("fo") to be "Zm8"
     expect S.scrypt_base64_encode("foo") to be "Zm9v"
     expect S.scrypt_base64_encode("foobar") to be "Zm9vYmFy"
-    expect S.scrypt_base64_decode("") to be []
+    set empty_caught to no
+    try
+        S.scrypt_base64_decode("")
+    catch error of Runtime failure
+        set empty_caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect empty_caught to be yes
+    set empty_internal_caught to no
+    try
+        S._s2_b64_decode("")
+    catch error of Runtime failure
+        set empty_internal_caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect empty_internal_caught to be yes
     expect S.scrypt_base64_decode("Zg") to be [102]
     expect S.scrypt_base64_decode("Zm8") to be [102, 111]
     expect S.scrypt_base64_decode("Zm9v") to be [102, 111, 111]
@@ -2189,7 +2230,7 @@ test "import-reachable helpers reject split base64 and PBKDF2 budget abuse befor
 
     expect S._s2_pbkdf2_params_error(1, 32768, 0) to be []
     set block_over to S._s2_pbkdf2_params_error(1, 32769, 0)
-    expect block_over[0] to be "work_limit"
+    expect block_over[0] to be "output_overflow"
     expect S._s2_pbkdf2_params_error(1024, 32, 0) to be []
     set iter_over to S._s2_pbkdf2_params_error(1025, 32, 0)
     expect iter_over[0] to be "work_limit"
@@ -2198,7 +2239,7 @@ test "import-reachable helpers reject split base64 and PBKDF2 budget abuse befor
         S._s2_pbkdf2("", [], 1, 4194304)
     catch error of Runtime failure
         set caught to yes
-        expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
+        expect contains(failure.message, "crypto_scrypt: output_overflow:") to be yes
     end
     expect caught to be yes
     set caught to no
@@ -2222,10 +2263,22 @@ test "weak PHC verification is rejected unless min_work_factor is explicitly ove
     expect decoded.salt to be bytes.from_text("NaClNaClNaClNaCl")
     expect decoded.hash to be hex.decode("79d82da1f469910b397cd5443778ac92")
     expect S.scrypt_verify_phc("password", weak_phc) to be no
-    expect S.scrypt_verify_phc("password", weak_phc, 1) to be yes
-    expect S.scrypt_verify_phc("password", weak_phc, 2) to be yes
+    set weak_one to S.scrypt_verify_phc_result("password", weak_phc, 1)
+    expect weak_one.ok to be yes
+    expect weak_one.verified to be yes
+    expect weak_one.match to be yes
+    expect weak_one.weak to be yes
+    expect weak_one.kind to be "ok"
+    expect S.scrypt_verify_phc("password", weak_phc, 1) to be no
+    set weak_two to S.scrypt_verify_phc_result("password", weak_phc, 2)
+    expect weak_two.ok to be yes
+    expect weak_two.verified to be yes
+    expect weak_two.weak to be yes
+    expect S.scrypt_verify_phc("password", weak_phc, 2) to be no
     expect S.scrypt_verify_phc("password", weak_phc, 3) to be no
+    expect S.scrypt_verify_phc_result("password", weak_phc, 3).kind to be "weak_parameters"
     expect S.scrypt_verify_phc("wrong", weak_phc, 1) to be no
+    expect S.scrypt_verify_phc_result("wrong", weak_phc, 1).kind to be "mismatch"
     expect S.scrypt_verify_phc("password", weak_phc, 131072) to be no
 end
 
@@ -2356,13 +2409,24 @@ test "verification results distinguish mismatch weak guards and verification cap
     expect wrong_result.kind to be "mismatch"
     expect wrong_result.error_code to be "mismatch"
     expect S.scrypt_verify("wrong", "NaCl", 16, 1, 1, key, 1) to be wrong_result.verified
+    // The default verify floor is 16: N=16 work=16 passes the guard, derives
+    // a weak-but-matching result, and the boolean helper fails closed on weak.
     set weak_result to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, key)
-    expect weak_result.ok to be no
-    expect weak_result.verified to be no
-    expect weak_result.kind to be "weak_parameters"
-    expect weak_result.error_code to be "weak_parameters"
+    expect weak_result.ok to be yes
+    expect weak_result.verified to be yes
+    expect weak_result.match to be yes
+    expect weak_result.kind to be "ok"
+    expect weak_result.error_code to be ""
     expect weak_result.weak to be yes
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key) to be weak_result.verified
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key) to be no
+    // Below the default floor the result API rejects with weak provenance.
+    set below_floor to S.scrypt_verify_result("password", "NaCl", 8, 1, 1, key)
+    expect below_floor.ok to be no
+    expect below_floor.verified to be no
+    expect below_floor.kind to be "weak_parameters"
+    expect below_floor.error_code to be "weak_parameters"
+    expect below_floor.weak to be yes
+    expect below_floor.work_factor to be 8
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, "not-a-list", 1).kind to be "bad_type"
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, [], 1).kind to be "bad_length"
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, [0, 300], 1).kind to be "bad_type"
@@ -2376,18 +2440,31 @@ test "verification results distinguish mismatch weak guards and verification cap
     expect oversized_expected.ok to be no
     expect oversized_expected.kind to be "input_too_large"
     expect S.scrypt_verify_result("password", "NaCl", 3, 1, 1, key, 1).kind to be "n_not_power_of_two"
-    // The verification cap is aligned with the recommended production
-    // profile, so N=16384, r=8, p=1 passes before any ROMix allocation.
-    expect S._s2_verify_error(16384, 8, 1) to be []
-    expect S._s2_verify_error(131072, 1, 1) to be []
+    // The default interpretation-safe cap is 1,024; the recommended
+    // production profile requires explicit opt-in via max_work_factor or
+    // limits.max_verify_work, bounded by the 131,072 hard ceiling.
+    expect S._s2_verify_error(16384, 8, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(16384, 8, 1)[1] to be "verification requires N*r*p 131072 above the verification work cap of 1024"
+    expect S._s2_verify_error(131072, 1, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(16384, 8, 1, 131072) to be []
+    expect S._s2_verify_error(16384, 8, 1, nothing, {max_verify_work: 131072}) to be []
     expect S._s2_verify_error(16384, 8, 2)[0] to be "work_limit"
-    expect S._s2_verify_error(16384, 8, 2)[1] to be "verification requires N*r*p 262144 above the verification work cap of 131072"
-    // Below the recommended floor verification reports weakness, not a cap.
-    set weak_default_result to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, key)
+    expect S._s2_verify_error(16384, 8, 2, 131072)[0] to be "work_limit"
+    expect S._s2_verify_error(16384, 8, 2, 131072)[1] to be "verification requires N*r*p 262144 above the verification work cap of 131072"
+    // Below the default floor verification reports weakness; an explicit
+    // lower cap reports work_limit while still preserving weak: yes when the
+    // profile is below the recommended production floor.
+    set weak_default_result to S.scrypt_verify_result("password", "NaCl", 8, 1, 1, key)
     expect weak_default_result.ok to be no
     expect weak_default_result.verified to be no
     expect weak_default_result.kind to be "weak_parameters"
     expect weak_default_result.weak to be yes
+    set capped_weak_result to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, key, 1, 4096)
+    expect capped_weak_result.ok to be no
+    expect capped_weak_result.verified to be no
+    expect capped_weak_result.kind to be "work_limit"
+    expect capped_weak_result.weak to be yes
+    expect capped_weak_result.work_factor to be 8192
     // Exactly the recommended floor is accepted by the default guard.
     expect S._s2_params_error(16384, 8, 1, 32, 16, 131072) to be []
     expect S._s2_params_error(8192, 8, 1, 32, 16, 131072)[0] to be "weak_parameters"
@@ -2406,7 +2483,8 @@ test "PHC verification results distinguish weak guard mismatch and malformed inp
     expect weak_match.ok to be yes
     expect weak_match.verified to be yes
     expect weak_match.kind to be "ok"
-    expect S.scrypt_verify_phc("password", weak_phc, 1) to be weak_match.verified
+    expect weak_match.weak to be yes
+    expect S.scrypt_verify_phc("password", weak_phc, 1) to be no
     set weak_mismatch to S.scrypt_verify_phc_result("wrong", weak_phc, 1)
     expect weak_mismatch.ok to be yes
     expect weak_mismatch.verified to be no
@@ -2420,8 +2498,12 @@ test "PHC verification results distinguish weak guard mismatch and malformed inp
     expect expensive.ok to be no
     expect expensive.verified to be no
     expect expensive.kind to be "work_limit"
-    expect contains(expensive.detail, "mixing-op budget") to be yes
+    expect contains(expensive.detail, "verification work cap of 1024") to be yes
     expect S.scrypt_verify_phc("password", expensive_phc, 1) to be no
+    set expensive_opt_in to S.scrypt_verify_phc_result("password", expensive_phc, 1, 131072)
+    expect expensive_opt_in.ok to be no
+    expect expensive_opt_in.kind to be "work_limit"
+    expect contains(expensive_opt_in.detail, "verification work cap of 131072") to be yes
 end
 
 test "data-error chunk loops cross the 65536-code-point boundary cleanly"
@@ -2479,12 +2561,14 @@ test "recommended production scrypt profile passes verification guards"
     expect recommended.min_work_factor to be 131072
     expect recommended.memory_bytes to be 16777216
     expect recommended.v_words to be 4194304
-    // The verification ceiling and the default guard both accept the
-    // recommended production profile before any ROMix work starts.
-    expect S._s2_verify_error(recommended.n, recommended.r, recommended.p) to be []
+    // Default verification rejects the heavy profile before any ROMix work
+    // starts, while explicit opt-in up to the 131,072 hard ceiling accepts it;
+    // the recommended parameter guard accepts the production profile.
+    expect S._s2_verify_error(recommended.n, recommended.r, recommended.p)[0] to be "work_limit"
+    expect S._s2_verify_error(recommended.n, recommended.r, recommended.p, 131072) to be []
     expect S._s2_params_error(recommended.n, recommended.r, recommended.p, recommended.dk_len, 16, recommended.min_work_factor) to be []
-    // A production PHC string decodes under the default guard instead of
-    // being rejected as weak or as over the verification cap.
+    // A production PHC string decodes under an explicit production guard
+    // instead of being rejected as weak or as over the verification cap.
     set production_phc to "$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
     set decoded to S.scrypt_decode_phc(production_phc, 131072)
     expect decoded.ok to be yes
@@ -2519,14 +2603,14 @@ test "PHC encode and verify roundtrip at a realistic r=8 profile"
     expect verified.weak to be yes
     expect verified.work_factor to be 256
     expect S.scrypt_verify_phc("wrong", phc, 256) to be no
-    // The same PHC string is rejected by the default recommended guard, and
-    // the computed weakness survives the rejection.
-    set guarded to S.scrypt_verify_phc_result("password", phc)
+    // The same PHC string is rejected by an explicit higher min-work guard,
+    // and the computed weakness survives the rejection.
+    set guarded to S.scrypt_verify_phc_result("password", phc, 1024)
     expect guarded.ok to be no
     expect guarded.verified to be no
     expect guarded.kind to be "weak_parameters"
     expect guarded.weak to be yes
-    expect S.scrypt_verify_phc("password", phc) to be no
+    expect S.scrypt_verify_phc("password", phc, 1024) to be no
 end
 
 test "review: import-reachable helper allocations stay within the 4,194,304-element budget"
@@ -2670,7 +2754,7 @@ test "review: non-finite numeric probes fail at the runtime boundary for every r
         set caught to yes
     end
     expect caught to be yes
-    set expected to [0, 1, 2, 3]
+    set expected to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     set caught to no
     try
         S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected, to_number("NaN"))
@@ -2802,10 +2886,10 @@ test "review: strict failure parser rejects legacy scope tokens and fixed compar
     set legacy_wrapped to S._s2_verify_failure_details("Values not equal: Text(\"crypto_scrypt: bad_input: forged [scope-abc]\") vs YesNo(false)")
     expect legacy_wrapped[0] to be "internal_error"
     set parsed to S._s2_verify_failure_details("crypto_scrypt: bad_input: clean detail")
-    expect parsed to be ["bad_input", "clean detail"]
+    expect parsed[0] to be "internal_error"
     set failure_record to S._s2_failure_result("crypto_scrypt: n_not_power_of_two: N must be a power of two")
-    expect failure_record.kind to be "n_not_power_of_two"
-    expect failure_record.detail to be "N must be a power of two"
+    expect failure_record.kind to be "internal_error"
+    expect contains(failure_record.detail, "power of two") to be no
     expect S._s2_verify_equal_fixed([1, 2, 3], [1, 2, 3]) to be yes
     expect S._s2_verify_equal_fixed([1, 2, 3], [1, 9, 3]) to be no
     expect S._s2_verify_equal_fixed([], []) to be no

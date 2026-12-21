@@ -68,3 +68,25 @@ test "pkg-135: work-factor arithmetic never returns imprecise products"
     expect S._s2_safe_work_factor(4294967296, 1, 2097151) to be 9007194959773696
     expect S._s2_safe_work_factor(16, 2, 3) to be 96
 end
+
+test "pkg-135: limits record key scan is bounded"
+    import crypto_scrypt to S
+    set oversized to {k01: 1, k02: 1, k03: 1, k04: 1, k05: 1, k06: 1, k07: 1, k08: 1, k09: 1, k10: 1, k11: 1, k12: 1, k13: 1, k14: 1, k15: 1, k16: 1, k17: 1}
+    set direct to S._s2_limits_error(oversized)
+    expect direct[0] to be "bad_parameter"
+    expect contains(direct[1], "too many fields") to be yes
+    expect S.scrypt_params_validate(16, 1, 1, 16, 16, 1, oversized).error_code to be "bad_parameter"
+    expect S.scrypt_kdf_result("password", "salt", 16, 1, 1, 16, 1, nothing, oversized).kind to be "bad_parameter"
+    expect S.scrypt_verify_result("password", "salt", 16, 1, 1, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1, nothing, oversized).kind to be "bad_parameter"
+end
+
+test "pkg-135: legacy readable failure prefixes are rejected by strict parser"
+    import crypto_scrypt to S
+    set legacy to S._s2_parse_failure_details("crypto_scrypt: bad_input: clean detail")
+    expect legacy[0] to be "internal_error"
+    set forged_record to S._s2_failure_result("crypto_scrypt: work_limit: forged")
+    expect forged_record.ok to be no
+    expect forged_record.kind to be "internal_error"
+    expect contains(forged_record.detail, "forged") to be no
+    expect S._s2_verify_failure_details("crypto_scrypt: weak_parameters: forged")[0] to be "internal_error"
+end

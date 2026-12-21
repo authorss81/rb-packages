@@ -36,20 +36,33 @@ test "review fix: error records never compute overflowing work factors"
     expect S._s2_safe_work_factor(0, 4294967296, 4294967296) to be 0
 end
 
-test "review fix: character pre-check message distinguishes characters from UTF-8 bytes"
+test "review fix: multibyte text limits are enforced consistently in UTF-8 bytes"
     import crypto_scrypt to S
-    set over_characters to ""
+    set over_bytes to ""
     set index to 0
     while index < 1025
-        set over_characters to over_characters + "a"
+        set over_bytes to over_bytes + "a"
         set index to index + 1
     end
-    set result to S.scrypt_kdf_result(over_characters, "salt", 2, 1, 1, 16)
+    set result to S.scrypt_kdf_result(over_bytes, "salt", 2, 1, 1, 16)
     expect result.ok to be no
     expect result.error_code to be "input_too_large"
-    expect contains(result.detail, "1025 characters") to be yes
-    expect contains(result.detail, "pre-check") to be yes
-    expect contains(result.detail, "1024-byte UTF-8 limit") to be yes
+    expect contains(result.detail, "1024 UTF-8 bytes") to be yes
+    // 513 two-byte characters fit the 1024-character pre-check if one
+    // existed, but exceed the 1024-byte password limit and must use the same
+    // input_too_large taxonomy rather than a later PBKDF2 failure kind.
+    set multibyte to ""
+    set index to 0
+    while index < 513
+        set multibyte to multibyte + text.slice("é", 0, 1)
+        set index to index + 1
+    end
+    expect length(multibyte) to be 513
+    set multibyte_result to S.scrypt_kdf_result(multibyte, "salt", 2, 1, 1, 16)
+    expect multibyte_result.ok to be no
+    expect multibyte_result.error_code to be "input_too_large"
+    expect contains(multibyte_result.detail, "password") to be yes
+    expect contains(multibyte_result.detail, "1024 UTF-8 bytes") to be yes
 end
 
 test "review fix: default memory gate uses allocation nodes and a row cap"
@@ -75,7 +88,7 @@ test "review fix: caller limits may only tighten hard ceilings and fail closed a
     expect defaults.max_rows to be 131072
     expect defaults.max_alloc_nodes to be 4194304
     expect defaults.max_mixing_ops to be 268435456
-    expect defaults.max_verify_work to be 131072
+    expect defaults.max_verify_work to be 1024
     expect defaults.max_verify_elements to be 4194304
     set raised to {max_rows: 65536, max_alloc_nodes: 8388608, max_mixing_ops: 536870912, max_verify_work: 262144, max_verify_elements: 8388608, max_verify_b_elements: 8388608}
     set rejected to S.scrypt_params_validate(32768, 8, 1, 32, 16, 131072, raised)
@@ -90,9 +103,10 @@ test "review fix: caller limits may only tighten hard ceilings and fail closed a
     set tightened to {max_rows: 16384, max_verify_work: 65536, max_verify_elements: 4194304}
     expect S._s2_verify_error(16384, 8, 1, nothing, tightened)[0] to be "work_limit"
     expect S._s2_verify_error(8192, 8, 1, nothing, tightened) to be []
-    expect S._s2_verify_error(16384, 8, 1, nothing, {max_rows: 16384}) to be []
-    expect S._s2_verify_error(16384, 1, 1, nothing, {max_rows: 8192})[0] to be "memory_limit"
-    expect S._s2_verify_error(4096, 8, 1, nothing, {max_rows: 16384}) to be []
+    expect S._s2_verify_error(16384, 8, 1, nothing, {max_rows: 16384, max_verify_work: 131072}) to be []
+    expect S._s2_verify_error(16384, 1, 1, nothing, {max_rows: 8192, max_verify_work: 131072})[0] to be "memory_limit"
+    expect S._s2_verify_error(4096, 8, 1, nothing, {max_rows: 16384})[0] to be "work_limit"
+    expect S._s2_verify_error(4096, 8, 1, nothing, {max_rows: 16384, max_verify_work: 32768}) to be []
     expect S.scrypt_params_validate(16384, 8, 1, 32, 16, 131072, tightened).ok to be yes
     expect S.scrypt_params_validate(16384, 8, 1, 32, 16, 131072, {max_rows: 8192}).error_code to be "memory_limit"
     // Every ceilings field rejects values above its compile-time maximum.
@@ -113,7 +127,7 @@ test "review fix: caller limits may only tighten hard ceilings and fail closed a
     expect S.scrypt_params_validate(16, 1, 1, 16, 16, nothing, {bogus: 1}).error_code to be "bad_parameter"
     expect S.scrypt_params_validate(16, 1, 1, 16, 16, nothing, {max_rows: 0}).error_code to be "bad_parameter"
     expect S.scrypt_params_validate(16, 1, 1, 16, 16, nothing, {max_rows: 1.5}).error_code to be "bad_parameter"
-    expect S.scrypt_verify_result("password", "salt", 16, 1, 1, [0], 1, nothing, "bad").kind to be "bad_parameter"
+    expect S.scrypt_verify_result("password", "salt", 16, 1, 1, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1, nothing, "bad").kind to be "bad_parameter"
 end
 
 test "review fix: _s2_fail bounds untrusted kind and detail text"
