@@ -94,10 +94,16 @@ test "per-value text cap applies to record fast path and list path alike"
     end
     set big to text.slice(big, 0, 1048577)
     to sse_r3_env_error(environment)
+        set sse_probe_sse_r3_env_error to nothing
         try
-            S.expand_env("plain", environment)
+            set sse_probe_sse_r3_env_error to S.expand_env("plain", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_r3_env_error) then
+            if sse_probe_sse_r3_env_error.ok is no then
+                give back sse_probe_sse_r3_env_error.message
+            end
         end
         give back ""
     end
@@ -108,10 +114,16 @@ test "per-value text cap applies to record fast path and list path alike"
     expect contains(record_message, "environment value for 'A'") to be yes
     expect contains(list_message, "environment list entry") to be yes
     to sse_r3_lookup_error(environment)
+        set sse_probe_sse_r3_lookup_error to nothing
         try
-            S.lookup_var("A", environment)
+            set sse_probe_sse_r3_lookup_error to S.lookup_var("A", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_r3_lookup_error) then
+            if sse_probe_sse_r3_lookup_error.ok is no then
+                give back sse_probe_sse_r3_lookup_error.message
+            end
         end
         give back ""
     end
@@ -193,10 +205,16 @@ test "non-finite numeric validation is deterministic and never vacuous"
     expect S._sse_is_finite_number(yes) to be no
     expect S._sse_is_finite_number(nothing) to be no
     to sse_r3_num_message(environment)
+        set sse_probe_sse_r3_num_message to nothing
         try
-            S.expand_env("plain", environment)
+            set sse_probe_sse_r3_num_message to S.expand_env("plain", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_r3_num_message) then
+            if sse_probe_sse_r3_num_message.ok is no then
+                give back sse_probe_sse_r3_num_message.message
+            end
         end
         give back ""
     end

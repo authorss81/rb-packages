@@ -182,10 +182,16 @@ test "malformed input raises catchable package errors instead of panicking"
     import sys_shellexpand to S
     set d to "$"
     to sse_message(value, environment, options)
+        set sse_probe_sse_message to nothing
         try
-            S.expand_env(value, environment, options)
+            set sse_probe_sse_message to S.expand_env(value, environment, options)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_message) then
+            if sse_probe_sse_message.ok is no then
+                give back sse_probe_sse_message.message
+            end
         end
         give back ""
     end
@@ -197,20 +203,32 @@ test "malformed input raises catchable package errors instead of panicking"
     expect contains(sse_message(d + "HOME", ["=bad"], nothing), "non-empty name") to be yes
     expect contains(sse_message(d + "HOME", ["HOME=/x", 3], nothing), "must be text") to be yes
     to sse_tilde_message(value, environment)
+        set sse_probe_sse_tilde_message to nothing
         try
-            S.expand_tilde(value, environment)
+            set sse_probe_sse_tilde_message to S.expand_tilde(value, environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_tilde_message) then
+            if sse_probe_sse_tilde_message.ok is no then
+                give back sse_probe_sse_tilde_message.message
+            end
         end
         give back ""
     end
     expect contains(sse_tilde_message(42, {}), "value must be text") to be yes
     expect contains(sse_tilde_message("~", 42), "environment must be") to be yes
     to sse_lookup_message(name)
+        set sse_probe_sse_lookup_message to nothing
         try
-            S.lookup_var(name, {})
+            set sse_probe_sse_lookup_message to S.lookup_var(name, {})
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_lookup_message) then
+            if sse_probe_sse_lookup_message.ok is no then
+                give back sse_probe_sse_lookup_message.message
+            end
         end
         give back ""
     end
@@ -286,19 +304,31 @@ test "expand_str keeps escaped leading tildes literal and validates environment 
     set escaped_full to S.expand_str("\\~/" + d + "A", {HOME: "/home/a", A: "docs"}, "full")
     expect escaped_full to be "~/docs"
     to sse_str_env_message(environment)
+        set sse_probe_sse_str_env_message to nothing
         try
-            S.expand_str("~/x", environment)
+            set sse_probe_sse_str_env_message to S.expand_str("~/x", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_str_env_message) then
+            if sse_probe_sse_str_env_message.ok is no then
+                give back sse_probe_sse_str_env_message.message
+            end
         end
         give back ""
     end
     expect contains(sse_str_env_message(["BAD-NAME=x"]), "not a valid environment variable name") to be yes
     to sse_str_bad_env(environment)
+        set sse_probe_sse_str_bad_env to nothing
         try
-            S.expand_str("~/x", environment)
+            set sse_probe_sse_str_bad_env to S.expand_str("~/x", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_str_bad_env) then
+            if sse_probe_sse_str_bad_env.ok is no then
+                give back sse_probe_sse_str_bad_env.message
+            end
         end
         give back ""
     end
@@ -310,10 +340,16 @@ test "lookup_var rejects malformed spellings and reserved keys and detects brace
     set o to "{"
     set c to "}"
     to sse_lookup_bad(name)
+        set sse_probe_sse_lookup_bad to nothing
         try
-            S.lookup_var(name, {})
+            set sse_probe_sse_lookup_bad to S.lookup_var(name, {})
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_lookup_bad) then
+            if sse_probe_sse_lookup_bad.ok is no then
+                give back sse_probe_sse_lookup_bad.message
+            end
         end
         give back ""
     end
@@ -321,10 +357,16 @@ test "lookup_var rejects malformed spellings and reserved keys and detects brace
     expect contains(sse_lookup_bad("HOME "), "valid environment variable name") to be yes
     expect contains(sse_lookup_bad(d), "valid environment variable name") to be yes
     to sse_lookup_reserved(environment)
+        set sse_probe_sse_lookup_reserved to nothing
         try
-            S.lookup_var("A", environment)
+            set sse_probe_sse_lookup_reserved to S.lookup_var("A", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_lookup_reserved) then
+            if sse_probe_sse_lookup_reserved.ok is no then
+                give back sse_probe_sse_lookup_reserved.message
+            end
         end
         give back ""
     end

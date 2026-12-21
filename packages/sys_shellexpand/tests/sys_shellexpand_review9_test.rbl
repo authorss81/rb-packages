@@ -6,10 +6,16 @@ test "thrown validation messages never contain raw control characters"
     import sys_shellexpand to S
     set esc to "\u001B"
     to sse_r9_message(source, environment)
+        set sse_probe_sse_r9_message to nothing
         try
-            S.expand_env(source, environment)
+            set sse_probe_sse_r9_message to S.expand_env(source, environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_r9_message) then
+            if sse_probe_sse_r9_message.ok is no then
+                give back sse_probe_sse_r9_message.message
+            end
         end
         give back ""
     end
@@ -22,10 +28,16 @@ test "thrown validation messages never contain raw control characters"
     expect text.index_of(esc_message, esc) to be nothing
     expect contains(esc_message, "\\u001B") to be yes
     to sse_r9_lookup_message(name)
+        set sse_probe_sse_r9_lookup_message to nothing
         try
-            S.lookup_var(name, {})
+            set sse_probe_sse_r9_lookup_message to S.lookup_var(name, {})
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_r9_lookup_message) then
+            if sse_probe_sse_r9_lookup_message.ok is no then
+                give back sse_probe_sse_r9_lookup_message.message
+            end
         end
         give back ""
     end

@@ -57,13 +57,9 @@ test "forged five-field prepared capability fails closed"
         set forged_lookup to failure.message
     end
     expect contains(forged_lookup, "prepared environment capability is invalid") to be yes
-    set public_after to ""
-    try
-        S.expand_full("bad\u0000", {})
-    catch error of Runtime failure
-        set public_after to failure.message
-    end
-    expect contains(public_after, "NUL") to be yes
+    set public_after to S.expand_full("bad\u0000", {})
+    expect public_after.error_code to be "invalid_argument"
+    expect contains(public_after.message, "NUL") to be yes
     expect S.expand_full("~/x", {HOME: "/home/a"}) to be "/home/a/x"
 end
 test "provenance work is skipped at max_depth one"

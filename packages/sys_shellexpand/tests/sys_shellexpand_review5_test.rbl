@@ -150,50 +150,27 @@ test "lookup_var strict missing contract and aligned guard defaults"
     expect S.expand_full(d + "A", {A: "//server/share"}).error_code to be "unsafe_home"
     expect S.expand_str(d + "A", {A: "//server/share"}).error_code to be "unsafe_home"
 end
-test "invalid argument validation fails closed with catchable runtime errors"
+test "invalid argument validation returns structured errors from public entries"
     import sys_shellexpand to S
-    set value_error to ""
-    try
-        S.expand_env(42, {})
-    catch error of Runtime failure
-        set value_error to failure.message
-    end
-    expect contains(value_error, "value must be text") to be yes
-    set option_error to ""
-    try
-        S.expand_env("plain", {}, {unknown_option: yes})
-    catch error of Runtime failure
-        set option_error to failure.message
-    end
-    expect contains(option_error, "unknown option") to be yes
-    set env_error to ""
-    try
-        S.expand_env("plain", ["NOEQUALS"])
-    catch error of Runtime failure
-        set env_error to failure.message
-    end
-    expect contains(env_error, "must contain '='") to be yes
-    set name_error to ""
-    try
-        S.lookup_var(nothing, {})
-    catch error of Runtime failure
-        set name_error to failure.message
-    end
-    expect contains(name_error, "name must be text") to be yes
-    set sentinel_error to ""
-    try
-        S.expand_env("a" + "\uE000" + "b", {})
-    catch error of Runtime failure
-        set sentinel_error to failure.message
-    end
-    expect contains(sentinel_error, "reserved private-use sentinel") to be yes
-    set null_error to ""
-    try
-        S.expand_env("a\u0000b", {})
-    catch error of Runtime failure
-        set null_error to failure.message
-    end
-    expect contains(null_error, "must not contain NUL") to be yes
+    set value_error to S.expand_env(42, {})
+    expect value_error.ok to be no
+    expect value_error.error_code to be "invalid_argument"
+    expect contains(value_error.message, "value must be text") to be yes
+    set option_error to S.expand_env("plain", {}, {unknown_option: yes})
+    expect option_error.error_code to be "invalid_argument"
+    expect contains(option_error.message, "unknown option") to be yes
+    set env_error to S.expand_env("plain", ["NOEQUALS"])
+    expect env_error.error_code to be "invalid_argument"
+    expect contains(env_error.message, "must contain '='") to be yes
+    set name_error to S.lookup_var(nothing, {})
+    expect name_error.error_code to be "invalid_argument"
+    expect contains(name_error.message, "name must be text") to be yes
+    set sentinel_error to S.expand_env("a" + "\uE000" + "b", {})
+    expect sentinel_error.error_code to be "invalid_argument"
+    expect contains(sentinel_error.message, "reserved private-use sentinel") to be yes
+    set null_error to S.expand_env("a\u0000b", {})
+    expect null_error.error_code to be "invalid_argument"
+    expect contains(null_error.message, "must not contain NUL") to be yes
 end
 test "single-pass tilde expansion never rescans the inserted HOME literal"
     import sys_shellexpand to S

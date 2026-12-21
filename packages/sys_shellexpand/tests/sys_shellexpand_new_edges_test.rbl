@@ -6,10 +6,16 @@ test "expand_tilde rejects NUL input and UNC output from a root home"
     import sys_shellexpand to S
     set nul to bytes.text([0])
     to sse_new_tilde_message(value, environment)
+        set sse_probe_sse_new_tilde_message to nothing
         try
-            S.expand_tilde(value, environment)
+            set sse_probe_sse_new_tilde_message to S.expand_tilde(value, environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_new_tilde_message) then
+            if sse_probe_sse_new_tilde_message.ok is no then
+                give back sse_probe_sse_new_tilde_message.message
+            end
         end
         give back ""
     end
@@ -24,10 +30,16 @@ test "expand_env escapes backticks around live references and rejects new sentin
     import sys_shellexpand to S
     set d to "$"
     to sse_new_env_message(value, environment)
+        set sse_probe_sse_new_env_message to nothing
         try
-            S.expand_env(value, environment)
+            set sse_probe_sse_new_env_message to S.expand_env(value, environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_new_env_message) then
+            if sse_probe_sse_new_env_message.ok is no then
+                give back sse_probe_sse_new_env_message.message
+            end
         end
         give back ""
     end

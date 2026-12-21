@@ -50,10 +50,16 @@ test "lookup_var validates braces, handles numeric and control values, propagate
     expect S.lookup_var("A", {A: "line\nbreak"}) to be "line\nbreak"
     expect S.lookup_var("A", {A: d + "MISSING"}, {recursive: yes, strict: yes}).error_code to be "undefined_variable"
     to sse_bad_name(name)
+        set sse_probe_sse_bad_name to nothing
         try
-            S.lookup_var(name, {})
+            set sse_probe_sse_bad_name to S.lookup_var(name, {})
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_bad_name) then
+            if sse_probe_sse_bad_name.ok is no then
+                give back sse_probe_sse_bad_name.message
+            end
         end
         give back ""
     end

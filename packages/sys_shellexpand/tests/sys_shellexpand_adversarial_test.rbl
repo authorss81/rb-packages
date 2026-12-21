@@ -62,10 +62,16 @@ test "environment list entries validate names and keep last duplicate wins"
     import sys_shellexpand to S
     set d to "$"
     to sse_list_message(environment)
+        set sse_probe_sse_list_message to nothing
         try
-            S.expand_env("plain", environment)
+            set sse_probe_sse_list_message to S.expand_env("plain", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_list_message) then
+            if sse_probe_sse_list_message.ok is no then
+                give back sse_probe_sse_list_message.message
+            end
         end
         give back ""
     end
@@ -154,10 +160,16 @@ test "aggregate environment character budget rejects alias amplification"
     end
     set env to collections.namedtuple(names, values)
     to sse_budget_message(environment)
+        set sse_probe_sse_budget_message to nothing
         try
-            S.expand_env(d + "A0", environment)
+            set sse_probe_sse_budget_message to S.expand_env(d + "A0", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_budget_message) then
+            if sse_probe_sse_budget_message.ok is no then
+                give back sse_probe_sse_budget_message.message
+            end
         end
         give back ""
     end
@@ -240,10 +252,16 @@ test "max_depth must be a whole number in range"
     import sys_shellexpand to S
     set d to "$"
     to sse_option_message(options)
+        set sse_probe_sse_option_message to nothing
         try
-            S.expand_env("plain", {}, options)
+            set sse_probe_sse_option_message to S.expand_env("plain", {}, options)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_option_message) then
+            if sse_probe_sse_option_message.ok is no then
+                give back sse_probe_sse_option_message.message
+            end
         end
         give back ""
     end
@@ -259,10 +277,16 @@ test "reserved sentinel characters are rejected instead of corrupting output"
     import sys_shellexpand to S
     set d to "$"
     to sse_sentinel_message(value, environment)
+        set sse_probe_sse_sentinel_message to nothing
         try
-            S.expand_env(value, environment)
+            set sse_probe_sse_sentinel_message to S.expand_env(value, environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_sentinel_message) then
+            if sse_probe_sse_sentinel_message.ok is no then
+                give back sse_probe_sse_sentinel_message.message
+            end
         end
         give back ""
     end
@@ -314,10 +338,16 @@ test "option policies fail closed on non-text and unknown values"
     import sys_shellexpand to S
     set d to "$"
     to sse_opt_message(options)
+        set sse_probe_sse_opt_message to nothing
         try
-            S.expand_env("plain", {}, options)
+            set sse_probe_sse_opt_message to S.expand_env("plain", {}, options)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_opt_message) then
+            if sse_probe_sse_opt_message.ok is no then
+                give back sse_probe_sse_opt_message.message
+            end
         end
         give back ""
     end

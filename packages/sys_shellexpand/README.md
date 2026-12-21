@@ -210,8 +210,11 @@ variables only.
   (`unsafe_home`), so `/home/a/file:secret` and `C:/x` cannot slip past the
   guard; reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
   `LPT1`-`LPT9`, including case variants, extensions and trailing dots/spaces)
-  are rejected the same way. `guard_path: no` disables these optional guards
-  while UNC/device paths and absolute-home checks remain enforced.
+  are rejected the same way. `guard_path: no` consistently disables all
+  optional path guards (traversal, ADS/drive, reserved names, UNC and device
+  paths) across `expand_tilde`, `expand_env`, `expand_str`, `expand_full` and
+  `lookup_var`; structural argument validation (for example absolute-home and
+  control character checks) and NUL/sentinel rejection remain enforced.
 - NUL input and the reserved private-use sentinel characters U+E000 through
   U+E004 are rejected with a catchable error so escape sentinels can never
   corrupt output.
@@ -247,6 +250,32 @@ aligned `guard_path` defaults and fail-closed argument validation. The final
 review-edge suite covers fail-closed recursive partial records, exact-case tilde
 user keys, structured `lookup_var` misses, exact unresolved-budget accounting,
 and linear guard/sanitize classifiers.
+
+## Public contract
+
+Public entries (`expand_tilde`, `expand_env`, `expand_full`, `expand_str`,
+`lookup_var`) never leak host-specific exceptions: validation failures return a
+structured record with `ok: no`, a stable `error_code` (for example
+`invalid_argument`, `conflicting_options` or `capability_invalid`) and a
+sanitized `message`. Options resolve order-independently: aliases on the same
+semantic axis (such as `mode`, `policy`, `strict` and `on_missing`) must agree,
+and disagreeing values fail closed with `conflicting_options`.
+
+Drive-path detection is anchored to the start of a path segment and permits
+label-like non-path text such as `note:value`, `a:b` and `mailto:user@example.com` while
+rejecting `C:/x`, `c:/x`, `a:/b` and `/home/C:/Windows`. Numbers use a
+canonical text form (plain decimal where the host agrees, lowercase `e` without
+`+` or leading exponent zeros otherwise). Astral ignorable characters sanitize
+to the braced escape shape `\u{E0021}` in error records, while BMP controls keep
+four-hex escapes.
+
+Prepared environments can be created and used through the public capability
+API: `prepare_environment(environment, options)` returns an authenticated
+record, `lookup_prepared(prepared, name, options)` returns `{ok: yes, found:
+yes, name, value}` or a structured miss, and `release_prepared(prepared)`
+revokes the capability. Forged, mutated or revoked capabilities fail closed
+with `capability_invalid`. Capabilities are call-local and are cleared by
+expansion entry points.
 
 ## Attribution
 

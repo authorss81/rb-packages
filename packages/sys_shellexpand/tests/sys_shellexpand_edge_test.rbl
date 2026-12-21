@@ -54,10 +54,16 @@ test "lookup_var rejects malformed names and applies recursive strict policy"
     import sys_shellexpand to S
     set d to "$"
     to sse_lookup_error(name)
+        set sse_probe_sse_lookup_error to nothing
         try
-            S.lookup_var(name, {})
+            set sse_probe_sse_lookup_error to S.lookup_var(name, {})
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_lookup_error) then
+            if sse_probe_sse_lookup_error.ok is no then
+                give back sse_probe_sse_lookup_error.message
+            end
         end
         give back ""
     end

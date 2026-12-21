@@ -112,10 +112,16 @@ end
 test "environment keys are bounded and sanitized"
     import sys_shellexpand to S
     to sse_key_message(environment)
+        set sse_probe_sse_key_message to nothing
         try
-            S.expand_env("plain", environment)
+            set sse_probe_sse_key_message to S.expand_env("plain", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_key_message) then
+            if sse_probe_sse_key_message.ok is no then
+                give back sse_probe_sse_key_message.message
+            end
         end
         give back ""
     end

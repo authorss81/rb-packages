@@ -14,13 +14,9 @@ test "Default_Ignorable BMP and astral padding cannot smuggle paths"
     end
     expect S.expand_str("\u3164//evil", {}).error_code to be "unsafe_home"
     expect S.expand_str("/home/a/\u034Fcon", {}).error_code to be "unsafe_home"
-    set ctrl_message to ""
-    try
-        S.expand_env(d + "A", {A: "ok\u034F"})
-    catch error of Runtime failure
-        set ctrl_message to failure.message
-    end
-    expect contains(ctrl_message, "control characters") to be yes
+    set ctrl_result to S.expand_env(d + "A", {A: "ok\u034F"})
+    expect ctrl_result.error_code to be "invalid_argument"
+    expect contains(ctrl_result.message, "control characters") to be yes
     // FE0F remains allowed in environment values as an emoji variation
     // selector, while the guard still strips it from path components.
     expect S.expand_env(d + "A", {A: "ok\uFE0F"}) to be "ok\uFE0F"
@@ -37,13 +33,9 @@ test "Default_Ignorable BMP and astral padding cannot smuggle paths"
         expect S.expand_str(".." + astr + "/", {}).error_code to be "path_traversal"
         expect S.expand_env(d + "A", {A: ".." + astr + "/"}, {allow_controls: yes}).error_code to be "path_traversal"
     end
-    set astral_message to ""
-    try
-        S.expand_env(d + "A", {A: "ok" + bytes.text([243, 160, 128, 160])})
-    catch error of Runtime failure
-        set astral_message to failure.message
-    end
-    expect contains(astral_message, "control characters") to be yes
+    set astral_result to S.expand_env(d + "A", {A: "ok" + bytes.text([243, 160, 128, 160])})
+    expect astral_result.error_code to be "invalid_argument"
+    expect contains(astral_result.message, "control characters") to be yes
 end
 test "NFKC fullwidth compatibility forms reach structural path guards"
     import sys_shellexpand to S
@@ -75,28 +67,30 @@ end
 test "forged mutated and evicted prepared capabilities fail closed"
     import sys_shellexpand to S
     to sse_capability_message(environment)
+        set sse_probe_sse_capability_message to nothing
         try
-            S._sse_env_lookup(environment, "A")
+            set sse_probe_sse_capability_message to S._sse_env_lookup(environment, "A")
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_capability_message) then
+            if sse_probe_sse_capability_message.ok is no then
+                give back sse_probe_sse_capability_message.message
+            end
         end
         give back ""
     end
     set forged to {__sse_prepared: yes, capability: "forged-capability", list: no, encoded: no, allow_controls: no}
     expect contains(sse_capability_message(forged), "prepared environment capability is invalid") to be yes
-    S._sse_fail_reset()
     set wrong_type to {__sse_prepared: yes, capability: 42, list: no, encoded: no, allow_controls: no}
     expect contains(sse_capability_message(wrong_type), "prepared environment capability is invalid") to be yes
-    S._sse_fail_reset()
     set extra_key to {__sse_prepared: yes, capability: "forged", list: no, encoded: no, allow_controls: no, extra: yes}
     expect contains(sse_capability_message(extra_key), "prepared environment capability is invalid") to be yes
-    S._sse_fail_reset()
     set prepared to S._sse_env_prepare_with_controls({A: "ok"}, no)
     expect S._sse_env_lookup(prepared, "A").value to be "ok"
     set cap to collections.field(prepared, "capability")
     set mutated to {__sse_prepared: yes, capability: cap, list: yes, encoded: no, allow_controls: no}
     expect contains(sse_capability_message(mutated), "prepared environment capability is invalid") to be yes
-    S._sse_fail_reset()
     set first to S._sse_env_prepare_with_controls({A: "first"}, no)
     set idx to 0
     while idx < 129
@@ -104,22 +98,23 @@ test "forged mutated and evicted prepared capabilities fail closed"
         set idx to idx + 1
     end
     expect contains(sse_capability_message(first), "prepared environment capability is invalid") to be yes
-    S._sse_fail_reset()
-    set reserved_message to ""
-    try
-        S.expand_env("$A", forged)
-    catch error of Runtime failure
-        set reserved_message to failure.message
-    end
-    expect contains(reserved_message, "prepared environment capability is invalid") to be yes
+    set reserved_result to S.expand_env("$A", forged)
+    expect reserved_result.error_code to be "capability_invalid"
+    expect contains(reserved_result.message, "prepared environment capability is invalid") to be yes
 end
 test "unknown option names with control or astral characters are sanitized"
     import sys_shellexpand to S
     to sse_option_message(options)
+        set sse_probe_sse_option_message to nothing
         try
-            S.expand_env("plain", {}, options)
+            set sse_probe_sse_option_message to S.expand_env("plain", {}, options)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_option_message) then
+            if sse_probe_sse_option_message.ok is no then
+                give back sse_probe_sse_option_message.message
+            end
         end
         give back ""
     end

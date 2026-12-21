@@ -8,10 +8,16 @@ test "environment values reject ANSI/ESC control chars by default"
     set d to "$"
     set esc to "\u001B"
     to sse_msg(value, env, options)
+        set sse_probe_sse_msg to nothing
         try
-            S.expand_env(value, env, options)
+            set sse_probe_sse_msg to S.expand_env(value, env, options)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_msg) then
+            if sse_probe_sse_msg.ok is no then
+                give back sse_probe_sse_msg.message
+            end
         end
         give back ""
     end
@@ -93,13 +99,9 @@ test "output cap enforced after tilde and env joins"
         set k to k + 1
     end
     expect length(huge) > 1048576 to be yes
-    set msg to ""
-    try
-        S.expand_env(d + "A", {A: huge}, {guard_path: no, allow_controls: yes})
-    catch error of Runtime failure
-        set msg to failure.message
-    end
-    expect contains(msg, "at most 1048576 characters") to be yes
+    set oversize_result to S.expand_env(d + "A", {A: huge}, {guard_path: no, allow_controls: yes})
+    expect oversize_result.error_code to be "invalid_argument"
+    expect contains(oversize_result.message, "at most 1048576 characters") to be yes
 
     // Tilde join output cap: home + "/" + remainder exceeds max while the
     // source itself remains within the SSE_MAX_TEXT input cap.

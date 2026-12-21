@@ -10,18 +10,20 @@ test "source text length cap rejects over-limit inputs for every entry point"
     end
     set big to text.slice(big, 0, 1048577)
     to sse_r7_source_message(kind, value)
-        try
-            if kind is "env" then
-                S.expand_env(value, {})
-            else if kind is "full" then
-                S.expand_full(value, {})
-            else if kind is "str" then
-                S.expand_str(value, {})
-            else if kind is "tilde" then
-                S.expand_tilde(value, {HOME: "/home/a"})
+        set sse_r7_probe to nothing
+        if kind is "env" then
+            set sse_r7_probe to S.expand_env(value, {})
+        else if kind is "full" then
+            set sse_r7_probe to S.expand_full(value, {})
+        else if kind is "str" then
+            set sse_r7_probe to S.expand_str(value, {})
+        else if kind is "tilde" then
+            set sse_r7_probe to S.expand_tilde(value, {HOME: "/home/a"})
+        end
+        if is_record(sse_r7_probe) then
+            if sse_r7_probe.ok is no then
+                give back sse_r7_probe.message
             end
-        catch error of Runtime failure
-            give back failure.message
         end
         give back ""
     end

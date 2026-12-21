@@ -165,10 +165,16 @@ test "malformed environment values are rejected before expansion"
     import sys_shellexpand to S
     set d to "$"
     to sse_fail_message(value, environment)
+        set sse_probe_sse_fail_message to nothing
         try
-            S.expand_env(value, environment)
+            set sse_probe_sse_fail_message to S.expand_env(value, environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_fail_message) then
+            if sse_probe_sse_fail_message.ok is no then
+                give back sse_probe_sse_fail_message.message
+            end
         end
         give back ""
     end
@@ -204,10 +210,16 @@ test "non-finite numeric environment values are rejected"
     import sys_shellexpand to S
     set d to "$"
     to sse_num_message(environment)
+        set sse_probe_sse_num_message to nothing
         try
-            S.expand_env("plain", environment)
+            set sse_probe_sse_num_message to S.expand_env("plain", environment)
         catch error of Runtime failure
             give back failure.message
+        end
+        if is_record(sse_probe_sse_num_message) then
+            if sse_probe_sse_num_message.ok is no then
+                give back sse_probe_sse_num_message.message
+            end
         end
         give back ""
     end
