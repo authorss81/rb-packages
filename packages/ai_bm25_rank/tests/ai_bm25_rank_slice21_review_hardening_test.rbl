@@ -135,9 +135,8 @@ test "slice21: normalization budget accepts exact 8000000 ops and rejects above"
     set ranked to B.rank_corpus("cat", corpus)
     expect length(ranked) to be 10
     expect ranked[0].index to be 0
-    // One extra character pushes past the per-document character cap first
-    // (char and normalization budgets are aligned at 4 ops/char); the guard
-    // must fail closed with a bounded error.
+    // One extra character pushes normalization work to 8,000,004 ops; the
+    // incremental per-token guard rejects it with the exact message.
     set over_doc to []
     set index to 0
     while index < 48
@@ -161,7 +160,7 @@ test "slice21: normalization budget accepts exact 8000000 ops and rejects above"
         set message to to_text(problem.message)
     end
     expect caught to be yes
-    expect contains(message, "ai_bm25_rank: corpus document must contain at most 200000 characters") to be yes
+    expect contains(message, "ai_bm25_rank: text normalization requires more than 8000000 character operations") to be yes
 end
 test "slice21: empty-string guards cover public stopword lookup and preparation"
     import ai_bm25_rank to B

@@ -15,7 +15,6 @@ module ai_bm25_rank
     constant BM25_MAX_CORPUS_TOKENS to 200000
     constant BM25_MAX_CORPUS_RAW_TOKENS to 200000
     constant BM25_MAX_CORPUS_CHARS to 2000000
-    constant BM25_MAX_TOKEN_CACHE_FIELDS to 200000
     constant BM25_MAX_STOPWORDS to 10000
     constant BM25_MAX_K1 to 1000000
     constant BM25_MAX_WORK_CELLS to 4000000
@@ -38,6 +37,14 @@ module ai_bm25_rank
     // 2^52 - 1: largest integer where n + 0.5 and n + 1 are exactly
     // representable as IEEE-754 doubles, keeping smoothed IDF precise.
     constant BM25_MAX_COUNT to 4503599627370495
+    // Unicode version the canonical combining-class and decomposition tables
+    // were generated from. Marks introduced by newer runtimes fall back to
+    // class 230 instead of failing the whole request.
+    constant BM25_UNICODE_VERSION to "16.0.0"
+    // A token may expand by at most four code points during canonical
+    // decomposition (the maximum NFD expansion length), so cap the expanded
+    // character list to keep adversarial mark clusters bounded.
+    constant BM25_MAX_DECOMPOSED_CHARS to 16384
 
     set _bm25_fail to to(reason)
         assert(no, "ai_bm25_rank: " + reason)
@@ -56,28 +63,29 @@ module ai_bm25_rank
         give back value
     end
 
-    set _bm25_option to to(options, names, fallback)
-        set bm25_o_found to no
-        set bm25_o_value to nothing
+    set _bm25_option_values to to(options, names)
+        set bm25_ov_values to []
         if is_record(options) then
-            set bm25_o_keys to keys(options)
-            for each bm25_o_name in names
-                if bm25_o_name is in bm25_o_keys then
-                    set bm25_o_candidate to collections.field(options, bm25_o_name)
-                    if bm25_o_candidate is nothing then
-                        _bm25_fail(bm25_o_name + " must not be nothing")
+            set bm25_ov_keys to keys(options)
+            for each bm25_ov_name in names
+                if bm25_ov_name is in bm25_ov_keys then
+                    set bm25_ov_candidate to collections.field(options, bm25_ov_name)
+                    if bm25_ov_candidate is nothing then
+                        _bm25_fail(bm25_ov_name + " must not be nothing")
                     end
-                    if bm25_o_found is no then
-                        set bm25_o_value to bm25_o_candidate
-                        set bm25_o_found to yes
-                    end
+                    append("bm25_ov_values", bm25_ov_candidate)
                 end
             end
         end
-        if bm25_o_found then
-            give back bm25_o_value
+        give back bm25_ov_values
+    end
+
+    set _bm25_option to to(options, names, fallback)
+        set bm25_o_values to _bm25_option_values(options, names)
+        if length(bm25_o_values) is 0 then
+            give back fallback
         end
-        give back fallback
+        give back bm25_o_values[0]
     end
 
     set _bm25_guard_chars to to(value, label)
@@ -220,14 +228,19 @@ module ai_bm25_rank
         if length(value) is 0 then
             give back nothing
         end
-        // Pure ASCII is valid UTF-8: byte length equals character length only
-        // when every character occupies a single byte. Non-ASCII text falls
-        // through to the explicit byte validator.
-        set bm25_vu_bytes to bytes.from_text(value)
-        if length(bm25_vu_bytes) is length(value) then
+        // Pure ASCII is valid UTF-8. The regex engine runs in the host and
+        // rejects invalid byte sequences with an error, so any non-ASCII or
+        // malformed input falls through to the explicit byte validator.
+        set bm25_vu_has_non_ascii to yes
+        try
+            set bm25_vu_has_non_ascii to regex.is_match(value, "[^\\x00-\\x7F]")
+        catch problem
+            set bm25_vu_has_non_ascii to yes
+        end
+        if bm25_vu_has_non_ascii is no then
             give back nothing
         end
-        _bm25_validate_utf8_list(bm25_vu_bytes)
+        _bm25_validate_utf8_list(bytes.from_text(value))
         give back nothing
     end
 
@@ -357,6 +370,278 @@ module ai_bm25_rank
         give back regex.replace(bm25_lt_out, "ς", "σ")
     end
 
+    set _bm25_compose_latin to to(base, mark)
+        if base is "ô" then
+            if mark is "\u0300" then give back "ồ" end
+            if mark is "\u0301" then give back "ố" end
+            if mark is "\u0303" then give back "ỗ" end
+            if mark is "\u0309" then give back "ổ" end
+            if mark is "\u0323" then give back "ộ" end
+        else if base is "Ô" then
+            if mark is "\u0300" then give back "Ồ" end
+            if mark is "\u0301" then give back "Ố" end
+            if mark is "\u0303" then give back "Ỗ" end
+            if mark is "\u0309" then give back "Ổ" end
+            if mark is "\u0323" then give back "Ộ" end
+        else if base is "â" then
+            if mark is "\u0300" then give back "ầ" end
+            if mark is "\u0301" then give back "ấ" end
+            if mark is "\u0303" then give back "ẫ" end
+            if mark is "\u0309" then give back "ẩ" end
+            if mark is "\u0323" then give back "ậ" end
+        else if base is "Â" then
+            if mark is "\u0300" then give back "Ầ" end
+            if mark is "\u0301" then give back "Ấ" end
+            if mark is "\u0303" then give back "Ẫ" end
+            if mark is "\u0309" then give back "Ẩ" end
+            if mark is "\u0323" then give back "Ậ" end
+        else if base is "ă" then
+            if mark is "\u0300" then give back "ằ" end
+            if mark is "\u0301" then give back "ắ" end
+            if mark is "\u0303" then give back "ẵ" end
+            if mark is "\u0309" then give back "ẳ" end
+            if mark is "\u0323" then give back "ặ" end
+        else if base is "Ă" then
+            if mark is "\u0300" then give back "Ằ" end
+            if mark is "\u0301" then give back "Ắ" end
+            if mark is "\u0303" then give back "Ẵ" end
+            if mark is "\u0309" then give back "Ẳ" end
+            if mark is "\u0323" then give back "Ặ" end
+        else if base is "ê" then
+            if mark is "\u0300" then give back "ề" end
+            if mark is "\u0301" then give back "ế" end
+            if mark is "\u0303" then give back "ễ" end
+            if mark is "\u0309" then give back "ể" end
+            if mark is "\u0323" then give back "ệ" end
+        else if base is "Ê" then
+            if mark is "\u0300" then give back "Ề" end
+            if mark is "\u0301" then give back "Ế" end
+            if mark is "\u0303" then give back "Ễ" end
+            if mark is "\u0309" then give back "Ể" end
+            if mark is "\u0323" then give back "Ệ" end
+        else if base is "ơ" then
+            if mark is "\u0300" then give back "ờ" end
+            if mark is "\u0301" then give back "ớ" end
+            if mark is "\u0303" then give back "ỡ" end
+            if mark is "\u0309" then give back "ở" end
+            if mark is "\u0323" then give back "ợ" end
+        else if base is "Ơ" then
+            if mark is "\u0300" then give back "Ờ" end
+            if mark is "\u0301" then give back "Ớ" end
+            if mark is "\u0303" then give back "Ỡ" end
+            if mark is "\u0309" then give back "Ở" end
+            if mark is "\u0323" then give back "Ợ" end
+        else if base is "ư" then
+            if mark is "\u0300" then give back "ừ" end
+            if mark is "\u0301" then give back "ứ" end
+            if mark is "\u0303" then give back "ữ" end
+            if mark is "\u0309" then give back "ử" end
+            if mark is "\u0323" then give back "ự" end
+        else if base is "Ư" then
+            if mark is "\u0300" then give back "Ừ" end
+            if mark is "\u0301" then give back "Ứ" end
+            if mark is "\u0303" then give back "Ữ" end
+            if mark is "\u0309" then give back "Ử" end
+            if mark is "\u0323" then give back "Ự" end
+        else if base is "ạ" then
+            if mark is "\u0302" then give back "ậ" end
+            if mark is "\u0306" then give back "ặ" end
+        else if base is "Ạ" then
+            if mark is "\u0302" then give back "Ậ" end
+            if mark is "\u0306" then give back "Ặ" end
+        else if base is "ẹ" then
+            if mark is "\u0302" then give back "ệ" end
+        else if base is "Ẹ" then
+            if mark is "\u0302" then give back "Ệ" end
+        else if base is "ọ" then
+            if mark is "\u0302" then give back "ộ" end
+        else if base is "Ọ" then
+            if mark is "\u0302" then give back "Ộ" end
+        else if base is "å" then
+            if mark is "\u0301" then give back "ǻ" end
+        else if base is "Å" then
+            if mark is "\u0301" then give back "Ǻ" end
+        end
+        if mark is "\u031B" then
+            if base is "o" then give back "ơ" end
+            if base is "O" then give back "Ơ" end
+            if base is "u" then give back "ư" end
+            if base is "U" then give back "Ư" end
+        else if mark is "\u0309" then
+            if base is "a" then give back "ả" end
+            if base is "A" then give back "Ả" end
+            if base is "e" then give back "ẻ" end
+            if base is "E" then give back "Ẻ" end
+            if base is "i" then give back "ỉ" end
+            if base is "I" then give back "Ỉ" end
+            if base is "o" then give back "ỏ" end
+            if base is "O" then give back "Ỏ" end
+            if base is "u" then give back "ủ" end
+            if base is "U" then give back "Ủ" end
+            if base is "y" then give back "ỷ" end
+            if base is "Y" then give back "Ỷ" end
+        else if mark is "\u0323" then
+            if base is "a" then give back "ạ" end
+            if base is "A" then give back "Ạ" end
+            if base is "e" then give back "ẹ" end
+            if base is "E" then give back "Ẹ" end
+            if base is "i" then give back "ị" end
+            if base is "I" then give back "Ị" end
+            if base is "o" then give back "ọ" end
+            if base is "O" then give back "Ọ" end
+            if base is "u" then give back "ụ" end
+            if base is "U" then give back "Ụ" end
+            if base is "y" then give back "ỵ" end
+            if base is "Y" then give back "Ỵ" end
+        end
+        if mark is "\u0300" then
+            if base is "a" then give back "à" end
+            if base is "A" then give back "À" end
+            if base is "e" then give back "è" end
+            if base is "E" then give back "È" end
+            if base is "i" then give back "ì" end
+            if base is "I" then give back "Ì" end
+            if base is "o" then give back "ò" end
+            if base is "O" then give back "Ò" end
+            if base is "u" then give back "ù" end
+            if base is "U" then give back "Ù" end
+        else if mark is "\u0301" then
+            if base is "a" then give back "á" end
+            if base is "A" then give back "Á" end
+            if base is "c" then give back "ć" end
+            if base is "C" then give back "Ć" end
+            if base is "e" then give back "é" end
+            if base is "E" then give back "É" end
+            if base is "i" then give back "í" end
+            if base is "I" then give back "Í" end
+            if base is "l" then give back "ĺ" end
+            if base is "L" then give back "Ĺ" end
+            if base is "n" then give back "ń" end
+            if base is "N" then give back "Ń" end
+            if base is "o" then give back "ó" end
+            if base is "O" then give back "Ó" end
+            if base is "r" then give back "ŕ" end
+            if base is "R" then give back "Ŕ" end
+            if base is "s" then give back "ś" end
+            if base is "S" then give back "Ś" end
+            if base is "u" then give back "ú" end
+            if base is "U" then give back "Ú" end
+            if base is "y" then give back "ý" end
+            if base is "Y" then give back "Ý" end
+            if base is "z" then give back "ź" end
+            if base is "Z" then give back "Ź" end
+        else if mark is "\u0302" then
+            if base is "a" then give back "â" end
+            if base is "A" then give back "Â" end
+            if base is "c" then give back "ĉ" end
+            if base is "C" then give back "Ĉ" end
+            if base is "e" then give back "ê" end
+            if base is "E" then give back "Ê" end
+            if base is "g" then give back "ĝ" end
+            if base is "G" then give back "Ĝ" end
+            if base is "h" then give back "ĥ" end
+            if base is "H" then give back "Ĥ" end
+            if base is "i" then give back "î" end
+            if base is "I" then give back "Î" end
+            if base is "o" then give back "ô" end
+            if base is "O" then give back "Ô" end
+            if base is "s" then give back "ŝ" end
+            if base is "S" then give back "Ŝ" end
+            if base is "u" then give back "û" end
+            if base is "U" then give back "Û" end
+            if base is "w" then give back "ŵ" end
+            if base is "W" then give back "Ŵ" end
+            if base is "y" then give back "ŷ" end
+            if base is "Y" then give back "Ŷ" end
+        else if mark is "\u0303" then
+            if base is "a" then give back "ã" end
+            if base is "A" then give back "Ã" end
+            if base is "i" then give back "ĩ" end
+            if base is "I" then give back "Ĩ" end
+            if base is "n" then give back "ñ" end
+            if base is "N" then give back "Ñ" end
+            if base is "o" then give back "õ" end
+            if base is "O" then give back "Õ" end
+            if base is "u" then give back "ũ" end
+            if base is "U" then give back "Ũ" end
+        else if mark is "\u0304" then
+            if base is "a" then give back "ā" end
+            if base is "A" then give back "Ā" end
+            if base is "e" then give back "ē" end
+            if base is "E" then give back "Ē" end
+            if base is "i" then give back "ī" end
+            if base is "I" then give back "Ī" end
+            if base is "o" then give back "ō" end
+            if base is "O" then give back "Ō" end
+            if base is "u" then give back "ū" end
+            if base is "U" then give back "Ū" end
+        else if mark is "\u0306" then
+            if base is "a" then give back "ă" end
+            if base is "A" then give back "Ă" end
+            if base is "e" then give back "ĕ" end
+            if base is "E" then give back "Ĕ" end
+            if base is "g" then give back "ğ" end
+            if base is "G" then give back "Ğ" end
+            if base is "i" then give back "ĭ" end
+            if base is "I" then give back "Ĭ" end
+            if base is "o" then give back "ŏ" end
+            if base is "O" then give back "Ŏ" end
+            if base is "u" then give back "ŭ" end
+            if base is "U" then give back "Ŭ" end
+        else if mark is "\u0308" then
+            if base is "a" then give back "ä" end
+            if base is "A" then give back "Ä" end
+            if base is "e" then give back "ë" end
+            if base is "E" then give back "Ë" end
+            if base is "i" then give back "ï" end
+            if base is "I" then give back "Ï" end
+            if base is "o" then give back "ö" end
+            if base is "O" then give back "Ö" end
+            if base is "u" then give back "ü" end
+            if base is "U" then give back "Ü" end
+            if base is "y" then give back "ÿ" end
+            if base is "Y" then give back "Ÿ" end
+        else if mark is "\u030A" then
+            if base is "a" then give back "å" end
+            if base is "A" then give back "Å" end
+            if base is "u" then give back "ů" end
+            if base is "U" then give back "Ů" end
+        else if mark is "\u030B" then
+            if base is "o" then give back "ő" end
+            if base is "O" then give back "Ő" end
+            if base is "u" then give back "ű" end
+            if base is "U" then give back "Ű" end
+        else if mark is "\u030C" then
+            if base is "c" then give back "č" end
+            if base is "C" then give back "Č" end
+            if base is "e" then give back "ě" end
+            if base is "E" then give back "Ě" end
+            if base is "r" then give back "ř" end
+            if base is "R" then give back "Ř" end
+            if base is "s" then give back "š" end
+            if base is "S" then give back "Š" end
+            if base is "z" then give back "ž" end
+            if base is "Z" then give back "Ž" end
+        else if mark is "\u0327" then
+            if base is "c" then give back "ç" end
+            if base is "C" then give back "Ç" end
+            if base is "s" then give back "ş" end
+            if base is "S" then give back "Ş" end
+        else if mark is "\u0328" then
+            if base is "a" then give back "ą" end
+            if base is "A" then give back "Ą" end
+            if base is "e" then give back "ę" end
+            if base is "E" then give back "Ę" end
+            if base is "i" then give back "į" end
+            if base is "I" then give back "Į" end
+            if base is "u" then give back "ų" end
+            if base is "U" then give back "Ų" end
+            if base is "o" then give back "ǫ" end
+            if base is "O" then give back "Ǫ" end
+        end
+        give back ""
+    end
+
     set _bm25_is_mark to to(ch)
         give back regex.is_match(ch, "\\A\\pM\\z")
     end
@@ -383,95 +668,45 @@ module ai_bm25_rank
         give back no
     end
 
-    // Full Unicode canonical combining class (ccc) table for every Unicode
-    // mark (\pM), grouped by class. Class 0 marks are starter-like and
-    // block reordering across them; every other mark uses its exact ccc.
-    set _bm25_ccc_groups to [
-        {ccc: 0, chars: "͏҈҉ަާިީުޫެޭޮޯްऀँंःऺऻािीुूृॄॅॆेैॉॊोौॎॏॕॖॗॢॣঁংঃািীুূৃৄেৈোৌৗৢৣਁਂਃਾਿੀੁੂੇੈੋੌੑੰੱੵઁંઃાિીુૂૃૄૅેૈૉોૌૢૣૺૻૼ૽૾૿ଁଂଃାିୀୁୂୃୄେୈୋୌ୕ୖୗୢୣஂாிீுூெேைொோௌௗఀఁంఃఄాిీుూృౄెేైొోౌౢౣಁಂಃಾಿೀುೂೃೄೆೇೈೊೋೌೕೖೢೣೳഀഁംഃാിീുൂൃൄെേൈൊോൌൗൢൣඁංඃාැෑිීුූෘෙේෛොෝෞෟෲෳัิีึื็์ํ๎ັິີຶືົຼ໌ໍ໎༾༿ཱཱིུྲྀཷླྀཹཾཿཱྀྍྎྏྐྑྒྒྷྔྕྖྗྙྚྛྜྜྷྞྟྠྡྡྷྣྤྥྦྦྷྨྩྪྫྫྷྭྮྯྰྱྲླྴྵྶྷྸྐྵྺྻྼါာိီုူေဲဳဴဵံးျြွှၖၗၘၙၞၟၠၢၣၤၧၨၩၪၫၬၭၱၲၳၴႂႃႄႅႆႇႈႉႊႋႌႏႚႛႜႝᜒᜓᜲᜳᝒᝓᝲᝳ឴឵ាិីឹឺុូួើឿៀេែៃោៅំះៈ៉៊់៌៍៎៏័៑៓᠋᠌᠍᠏ᢅᢆᤠᤡᤢᤣᤤᤥᤦᤧᤨᤩᤪᤫᤰᤱᤲᤳᤴᤵᤶᤷᤸᨙᨚᨛᩕᩖᩗᩘᩙᩚᩛᩜᩝᩞᩡᩢᩣᩤᩥᩦᩧᩨᩩᩪᩫᩬᩭᩮᩯᩰᩱᩲᩳᩴ᪾ᬀᬁᬂᬃᬄᬵᬶᬷᬸᬹᬺᬻᬼᬽᬾᬿᭀᭁᭂᭃᮀᮁᮂᮡᮢᮣᮤᮥᮦᮧᮨᮩᮬᮭᯧᯨᯩᯪᯫᯬᯭᯮᯯᯰᯱᰤᰥᰦᰧᰨᰩᰪᰫᰬᰭᰮᰯᰰᰱᰲᰳᰴᰵᰶ᳡᳷⃝⃞⃟⃠⃢⃣⃤꙰꙱꙲ꠂꠋꠣꠤꠥꠦꠧꢀꢁꢴꢵꢶꢷꢸꢹꢺꢻꢼꢽꢾꢿꣀꣁꣂꣃꣅꣿꤦꤧꤨꤩꤪꥇꥈꥉꥊꥋꥌꥍꥎꥏꥐꥑꥒꦀꦁꦂꦃꦴꦵꦶꦷꦸꦹꦺꦻꦼꦽꦾꦿꧥꨩꨪꨫꨬꨭꨮꨯꨰꨱꨲꨳꨴꨵꨶꩃꩌꩍꩻꩼꩽꫫꫬꫭꫮꫯꫵꯣꯤꯥꯦꯧꯨꯩꯪ꯬︀︁︂︃︄︅︆︇︈︉︊︋︌︍︎️𐨁𐨂𐨃𐨅𐨆𐨌𐨎𐻼𑀀𑀁𑀂𑀸𑀹𑀺𑀻𑀼𑀽𑀾𑀿𑁀𑁁𑁂𑁃𑁄𑁅𑁳𑁴𑂀𑂁𑂂𑂰𑂱𑂲𑂳𑂴𑂵𑂶𑂷𑂸𑃂𑄧𑄨𑄩𑄪𑄫𑄬𑄭𑄮𑄯𑄰𑄱𑄲𑅅𑅆𑆀𑆁𑆂𑆳𑆴𑆵𑆶𑆷𑆸𑆹𑆺𑆻𑆼𑆽𑆾𑆿𑇉𑇋𑇌𑇎𑇏𑈬𑈭𑈮𑈯𑈰𑈱𑈲𑈳𑈴𑈷𑈾𑉁𑋟𑋠𑋡𑋢𑋣𑋤𑋥𑋦𑋧𑋨𑌀𑌁𑌂𑌃𑌾𑌿𑍀𑍁𑍂𑍃𑍄𑍇𑍈𑍋𑍌𑍗𑍢𑍣𑎸𑎹𑎺𑎻𑎼𑎽𑎾𑎿𑏀𑏅𑏅𑎸𑏈𑏉𑏊𑏌𑏍𑏒𑏡𑏢𑐵𑐶𑐷𑐸𑐹𑐺𑐻𑐼𑐽𑐾𑐿𑑀𑑁𑑃𑑄𑑅𑒰𑒱𑒲𑒳𑒴𑒵𑒶𑒷𑒸𑒻𑒻𑒼𑒽𑒾𑒿𑓀𑓁𑖯𑖰𑖱𑖲𑖳𑖴𑖵𑖸𑖹𑖺𑖻𑖼𑖽𑖾𑗜𑗝𑘰𑘱𑘲𑘳𑘴𑘵𑘶𑘷𑘸𑘹𑘺𑘻𑘼𑘽𑘾𑙀𑚫𑚬𑚭𑚮𑚯𑚰𑚱𑚲𑚳𑚴𑚵𑜝𑜞𑜟𑜠𑜡𑜢𑜣𑜤𑜥𑜦𑜧𑜨𑜩𑜪𑠬𑠭𑠮𑠯𑠰𑠱𑠲𑠳𑠴𑠵𑠶𑠷𑠸𑤰𑤱𑤲𑤳𑤴𑤵𑤷𑤸𑤻𑤼𑥀𑥂𑧑𑧒𑧓𑧔𑧕𑧖𑧗𑧚𑧛𑧜𑧝𑧞𑧟𑧤𑨁𑨂𑨃𑨄𑨅𑨆𑨇𑨈𑨉𑨊𑨳𑨵𑨶𑨷𑨸𑨹𑨻𑨼𑨽𑨾𑩑𑩒𑩓𑩔𑩕𑩖𑩗𑩘𑩙𑩚𑩛𑪊𑪋𑪌𑪍𑪎𑪏𑪐𑪑𑪒𑪓𑪔𑪕𑪖𑪗𑪘𑰯𑰰𑰱𑰲𑰳𑰴𑰵𑰶𑰸𑰹𑰺𑰻𑰼𑰽𑰾𑲒𑲓𑲔𑲕𑲖𑲗𑲘𑲙𑲚𑲛𑲜𑲝𑲞𑲟𑲠𑲡𑲢𑲣𑲤𑲥𑲦𑲧𑲩𑲪𑲫𑲬𑲭𑲮𑲯𑲰𑲱𑲲𑲳𑲴𑲵𑲶𑴱𑴲𑴳𑴴𑴵𑴶𑴺𑴼𑴽𑴿𑵀𑵁𑵃𑵇𑶊𑶋𑶌𑶍𑶎𑶐𑶑𑶓𑶔𑶕𑶖𑻳𑻴𑻵𑻶𑼀𑼁𑼃𑼴𑼵𑼶𑼷𑼸𑼹𑼺𑼾𑼿𑽀𑽚𓑀𓑇𓑈𓑉𓑊𓑋𓑌𓑍𓑎𓑏𓑐𓑑𓑒𓑓𓑔𓑕𖄣𖄠𖄡𖄢𖄣𖄤𖄥𖄦𖄧𖄨𖄩𖄪𖄫𖄬𖄭𖄮𖽏𖽑𖽒𖽓𖽔𖽕𖽖𖽗𖽘𖽙𖽚𖽛𖽜𖽝𖽞𖽟𖽠𖽡𖽢𖽣𖽤𖽥𖽦𖽧𖽨𖽩𖽪𖽫𖽬𖽭𖽮𖽯𖽰𖽱𖽲𖽳𖽴𖽵𖽶𖽷𖽸𖽹𖽺𖽻𖽼𖽽𖽾𖽿𖾀𖾁𖾂𖾃𖾄𖾅𖾆𖾇𖾏𖾐𖾑𖾒𖿤𛲝𜼀𜼁𜼂𜼃𜼄𜼅𜼆𜼇𜼈𜼉𜼊𜼋𜼌𜼍𜼎𜼏𜼐𜼑𜼒𜼓𜼔𜼕𜼖𜼗𜼘𜼙𜼚𜼛𜼜𜼝𜼞𜼟𜼠𜼡𜼢𜼣𜼤𜼥𜼦𜼧𜼨𜼩𜼪𜼫𜼬𜼭𜼰𜼱𜼲𜼳𜼴𜼵𜼶𜼷𜼸𜼹𜼺𜼻𜼼𜼽𜼾𜼿𜽀𜽁𜽂𜽃𜽄𜽅𜽆𝨀𝨁𝨂𝨃𝨄𝨅𝨆𝨇𝨈𝨉𝨊𝨋𝨌𝨍𝨎𝨏𝨐𝨑𝨒𝨓𝨔𝨕𝨖𝨗𝨘𝨙𝨚𝨛𝨜𝨝𝨞𝨟𝨠𝨡𝨢𝨣𝨤𝨥𝨦𝨧𝨨𝨩𝨪𝨫𝨬𝨭𝨮𝨯𝨰𝨱𝨲𝨳𝨴𝨵𝨶𝨻𝨼𝨽𝨾𝨿𝩀𝩁𝩂𝩃𝩄𝩅𝩆𝩇𝩈𝩉𝩊𝩋𝩌𝩍𝩎𝩏𝩐𝩑𝩒𝩓𝩔𝩕𝩖𝩗𝩘𝩙𝩚𝩛𝩜𝩝𝩞𝩟𝩠𝩡𝩢𝩣𝩤𝩥𝩦𝩧𝩨𝩩𝩪𝩫𝩬𝩵𝪄𝪛𝪜𝪝𝪞𝪟𝪡𝪢𝪣𝪤𝪥𝪦𝪧𝪨𝪩𝪪𝪫𝪬𝪭𝪮𝪯󠄀󠄁󠄂󠄃󠄄󠄅󠄆󠄇󠄈󠄉󠄊󠄋󠄌󠄍󠄎󠄏󠄐󠄑󠄒󠄓󠄔󠄕󠄖󠄗󠄘󠄙󠄚󠄛󠄜󠄝󠄞󠄟󠄠󠄡󠄢󠄣󠄤󠄥󠄦󠄧󠄨󠄩󠄪󠄫󠄬󠄭󠄮󠄯󠄰󠄱󠄲󠄳󠄴󠄵󠄶󠄷󠄸󠄹󠄺󠄻󠄼󠄽󠄾󠄿󠅀󠅁󠅂󠅃󠅄󠅅󠅆󠅇󠅈󠅉󠅊󠅋󠅌󠅍󠅎󠅏󠅐󠅑󠅒󠅓󠅔󠅕󠅖󠅗󠅘󠅙󠅚󠅛󠅜󠅝󠅞󠅟󠅠󠅡󠅢󠅣󠅤󠅥󠅦󠅧󠅨󠅩󠅪󠅫󠅬󠅭󠅮󠅯󠅰󠅱󠅲󠅳󠅴󠅵󠅶󠅷󠅸󠅹󠅺󠅻󠅼󠅽󠅾󠅿󠆀󠆁󠆂󠆃󠆄󠆅󠆆󠆇󠆈󠆉󠆊󠆋󠆌󠆍󠆎󠆏󠆐󠆑󠆒󠆓󠆔󠆕󠆖󠆗󠆘󠆙󠆚󠆛󠆜󠆝󠆞󠆟󠆠󠆡󠆢󠆣󠆤󠆥󠆦󠆧󠆨󠆩󠆪󠆫󠆬󠆭󠆮󠆯󠆰󠆱󠆲󠆳󠆴󠆵󠆶󠆷󠆸󠆹󠆺󠆻󠆼󠆽󠆾󠆿󠇀󠇁󠇂󠇃󠇄󠇅󠇆󠇇󠇈󠇉󠇊󠇋󠇌󠇍󠇎󠇏󠇐󠇑󠇒󠇓󠇔󠇕󠇖󠇗󠇘󠇙󠇚󠇛󠇜󠇝󠇞󠇟󠇠󠇡󠇢󠇣󠇤󠇥󠇦󠇧󠇨󠇩󠇪󠇫󠇬󠇭󠇮󠇯"},
-        {ccc: 1, chars: "̴̵̶̷̸᳔᳢᳣᳤᳥᳦᳧᳨⃒⃓⃘⃙⃚⃥⃦⃪⃫𐨹𖫰𖫱𖫲𖫳𖫴𛲞𝅧𝅨𝅩"},
-        {ccc: 6, chars: "𖿰𖿱"},
-        {ccc: 7, chars: "़়਼઼଼఼಼့᬴᯦᰷꦳𑂺𑅳𑇊𑈶𑋩𑌻𑌼𑑆𑓃𑗀𑚷𑠺𑥃𑵂𞥊"},
-        {ccc: 8, chars: "゙゚"},
-        {ccc: 9, chars: "्্੍્୍்్್഻഼്්ฺ຺྄္်᜔᜕᜴្᩠᭄᮪᮫᯲᯳⵿꠆꠬꣄꥓꧀꫶꯭𐨿𑁆𑁰𑁿𑂹𑄳𑄴𑇀𑈵𑋪𑍍𑏎𑏏𑏐𑑂𑓂𑖿𑘿𑚶𑜫𑠹𑤽𑤾𑧠𑨴𑩇𑪙𑰿𑵄𑵅𑶗𑽁𑽂𖄯"},
-        {ccc: 10, chars: "ְ"},
-        {ccc: 11, chars: "ֱ"},
-        {ccc: 12, chars: "ֲ"},
-        {ccc: 13, chars: "ֳ"},
-        {ccc: 14, chars: "ִ"},
-        {ccc: 15, chars: "ֵ"},
-        {ccc: 16, chars: "ֶ"},
-        {ccc: 17, chars: "ַ"},
-        {ccc: 18, chars: "ָׇ"},
-        {ccc: 19, chars: "ֹֺ"},
-        {ccc: 20, chars: "ֻ"},
-        {ccc: 21, chars: "ּ"},
-        {ccc: 22, chars: "ֽ"},
-        {ccc: 23, chars: "ֿ"},
-        {ccc: 24, chars: "ׁ"},
-        {ccc: 25, chars: "ׂ"},
-        {ccc: 26, chars: "ﬞ"},
-        {ccc: 27, chars: "ًࣰ"},
-        {ccc: 28, chars: "ٌࣱ"},
-        {ccc: 29, chars: "ٍࣲ"},
-        {ccc: 30, chars: "ؘَ"},
-        {ccc: 31, chars: "ؙُ"},
-        {ccc: 32, chars: "ؚِ"},
-        {ccc: 33, chars: "ّ"},
-        {ccc: 34, chars: "ْ"},
-        {ccc: 35, chars: "ٰ"},
-        {ccc: 36, chars: "ܑ"},
-        {ccc: 84, chars: "ౕ"},
-        {ccc: 91, chars: "ౖ"},
-        {ccc: 103, chars: "ุู"},
-        {ccc: 107, chars: "่้๊๋"},
-        {ccc: 118, chars: "ຸູ"},
-        {ccc: 122, chars: "່້໊໋"},
-        {ccc: 129, chars: "ཱ"},
-        {ccc: 130, chars: "ིེཻོཽྀ"},
-        {ccc: 132, chars: "ུ"},
-        {ccc: 202, chars: "̡̢̧̨᷐"},
-        {ccc: 214, chars: "᷎"},
-        {ccc: 216, chars: "̛༹𝅥𝅦𝅮𝅯𝅰𝅱𝅲"},
-        {ccc: 218, chars: "᷺〪"},
-        {ccc: 220, chars: "̖̗̘̙̜̝̞̟̠̣̤̥̦̩̪̫̬̭̮̯̰̱̲̳̹̺̻̼͇͈͉͍͎͓͔͕͖͙͚֑֖֛֢֣֤֥֦֧֪ׅٕٖٜٟۣ۪ۭܱܴܷܸܹܻܼܾ݂݄݆݈߲߽࡙࡚࡛࢙࢚࢛࣏࣐࣑࣒࣓ࣣࣦࣩ࣭࣮࣯ࣶࣹࣺ॒༘༙༵༷࿆ႍ᤻ᨘ᩿᪵᪶᪷᪸᪹᪺᪽ᪿᫀ᫃᫄᫊᭬᳕᳖᳗᳘᳙᳜᳝᳞᳟᳭᷂᷊᷏᷹᷽᷿⃨⃬⃭⃮⃯꤫꤬꤭ꪴ︧︨︩︪︫︬︭𐇽𐋠𐨍𐨺𐫦𐻽𐻾𐻿𐽆𐽇𐽋𐽍𐽎𐽏𐽐𐾃𐾅𝅻𝅼𝅽𝅾𝅿𝆀𝆁𝆂𝆊𝆋𞓮𞗯𞣐𞣑𞣒𞣓𞣔𞣕𞣖"},
-        {ccc: 222, chars: "֚֭᤹〭"},
-        {ccc: 224, chars: "〮〯"},
-        {ccc: 226, chars: "𝅭"},
-        {ccc: 228, chars: "֮ᢩ᷷᷸〫"},
-        {ccc: 230, chars: "̀́̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐̑̒̓̔̽̾̿̀́͂̓̈́͆͊͋͌͐͑͒͗͛ͣͤͥͦͧͨͩͪͫͬͭͮͯ҃҄҅҆҇֒֓֔֕֗֘֙֜֝֞֟֠֡֨֩֫֬֯ׄؐؑؒؓؔؕؖؗٓٔٗ٘ٙٚٛٝٞۖۗۘۙۚۛۜ۟۠ۡۢۤۧۨ۫۬ܰܲܳܵܶܺܽܿ݀݁݃݅݇݉݊߫߬߭߮߯߰߱߳ࠖࠗ࠘࠙ࠛࠜࠝࠞࠟࠠࠡࠢࠣࠥࠦࠧࠩࠪࠫࠬ࠭ࢗ࢘࢜࢝࢞࢟࣊࣋࣌࣍࣎ࣔࣕࣖࣗࣘࣙࣚࣛࣜࣝࣞࣟ࣠࣡ࣤࣥࣧࣨ࣪࣫࣬ࣳࣴࣵࣷࣸࣻࣼࣽࣾࣿ॑॓॔৾ྂྃ྆྇፝፞፟៝᤺ᨗ᩵᩶᩷᩸᩹᩺᩻᩼᪰᪱᪲᪳᪴᪻᪼᫁᫂᫅᫆᫇᫈᫉᫋ᫌᫍᫎ᭫᭭᭮᭯᭰᭱᭲᭳᳐᳑᳒᳚᳛᳠᳴᳸᳹᷀᷁᷃᷄᷅᷆᷇᷈᷉᷋᷌᷑᷒ᷓᷔᷕᷖᷗᷘᷙᷚᷛᷜᷝᷞᷟᷠᷡᷢᷣᷤᷥᷦᷧᷨᷩᷪᷫᷬᷭᷮᷯᷰᷱᷲᷳᷴ᷵᷻᷾⃐⃑⃔⃕⃖⃗⃛⃜⃡⃧⃩⃰⳯⳰⳱ⷠⷡⷢⷣⷤⷥⷦⷧⷨⷩⷪⷫⷬⷭⷮⷯⷰⷱⷲⷳⷴⷵⷶⷷⷸⷹⷺⷻⷼⷽⷾⷿ꙯ꙴꙵꙶꙷꙸꙹꙺꙻ꙼꙽ꚞꚟ꛰꛱꣠꣡꣢꣣꣤꣥꣦꣧꣨꣩꣪꣫꣬꣭꣮꣯꣰꣱ꪰꪲꪳꪷꪸꪾ꪿꫁︠︡︢︣︤︥︦︮︯𐍶𐍷𐍸𐍹𐍺𐨏𐨸𐫥𐴤𐴥𐴦𐴧𐵩𐵪𐵫𐵬𐵭𐺫𐺬𐽈𐽉𐽊𐽌𐾂𐾄𑄀𑄁𑄂𑍦𑍧𑍨𑍩𑍪𑍫𑍬𑍰𑍱𑍲𑍳𑍴𑑞𖬰𖬱𖬲𖬳𖬴𖬵𖬶𝆅𝆆𝆇𝆈𝆉𝆪𝆫𝆬𝆭𝉂𝉃𝉄𞀀𞀁𞀂𞀃𞀄𞀅𞀆𞀈𞀉𞀊𞀋𞀌𞀍𞀎𞀏𞀐𞀑𞀒𞀓𞀔𞀕𞀖𞀗𞀘𞀛𞀜𞀝𞀞𞀟𞀠𞀡𞀣𞀤𞀦𞀧𞀨𞀩𞀪𞂏𞄰𞄱𞄲𞄳𞄴𞄵𞄶𞊮𞋬𞋭𞋮𞋯𞓯𞗮𞥄𞥅𞥆𞥇𞥈𞥉"},
-        {ccc: 232, chars: "̕̚͘᷶〬𞓬𞓭"},
-        {ccc: 233, chars: "͜͟͢᷼"},
-        {ccc: 234, chars: "͝͞͠͡᷍"},
-        {ccc: 240, chars: "ͅ"}
-    ]
+    // Canonical combining class (ccc) flat table generated from the Unicode
+    // 16.0.0 Character Database. _bm25_ccc_keys is sorted by codepoint and
+    // _bm25_ccc_classes stores one class codepoint per key at the same index.
+    // Regenerate with tools/unicode_tables.py when the declared Unicode
+    // version changes. Unknown future marks fall back to class 230.
+    set _bm25_ccc_keys to "̴̵̶̷̸̡̢̧̨̛̖̗̘̙̜̝̞̟̠̣̤̥̦̩̪̫̬̭̮̯̰̱̲̳̹̺̻̼͇͈͉͍͎̀́̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐̑̒̓̔̽̾̿̀́͂̓̈́͆͊͋͌̕̚ͅ͏͓͔͕͖͙͚͐͑͒͗͛ͣͤͥͦͧͨͩͪͫͬͭͮͯ҃҄҅҆҇͘͜͟͢͝͞͠͡҈҉ְֱֲֳִֵֶַָׇֹֺֻּֽֿׁׂًٌٍؘَؙُؚِّْٰܑ֑֖֛֢֣֤֥֦֧֪ׅٕٖٜٟۣ۪ۭܱܴܷܸܹܻܼܾ݂݄݆݈֚֭֮֒֓֔֕֗֘֙֜֝֞֟֠֡֨֩֫֬֯ׄؐؑؒؓؔؕؖؗٓٔٗ٘ٙٚٛٝٞۖۗۘۙۚۛۜ۟۠ۡۢۤۧۨ۫۬ܰܲܳܵܶܺܽܿ݀݁݃݅݇݉݊ަާިީުޫެޭޮޯްࣰࣱࣲ߲߽࡙࡚࡛࢙࢚࢛࣏࣐࣑࣒࣓ࣣࣦࣩ࣭࣮࣯ࣶࣹࣺ߫߬߭߮߯߰߱߳ࠖࠗ࠘࠙ࠛࠜࠝࠞࠟࠠࠡࠢࠣࠥࠦࠧࠩࠪࠫࠬ࠭ࢗ࢘࢜࢝࢞࢟࣊࣋࣌࣍࣎ࣔࣕࣖࣗࣘࣙࣚࣛࣜࣝࣞࣟ࣠࣡ࣤࣥࣧࣨ࣪࣫࣬ࣳࣴࣵࣷࣸࣻࣼࣽࣾࣿऀँंःऺऻ़ािीुूृॄॅॆेैॉॊोौ्ॎॏ॒॑॓॔ॕॖॗॢॣঁংঃ়ািীুূৃৄেৈোৌ্ৗৢৣ৾ਁਂਃ਼ਾਿੀੁੂੇੈੋੌ੍ੑੰੱੵઁંઃ઼ાિીુૂૃૄૅેૈૉોૌ્ૢૣૺૻૼ૽૾૿ଁଂଃ଼ାିୀୁୂୃୄେୈୋୌ୍୕ୖୗୢୣஂாிீுூெேைொோௌ்ௗఀఁంఃఄ఼ాిీుూృౄెేైొోౌ్ౕౖౢౣಁಂಃ಼ಾಿೀುೂೃೄೆೇೈೊೋೌ್ೕೖೢೣೳഀഁംഃ഻഼ാിീുൂൃൄെേൈൊോൌ്ൗൢൣඁංඃ්ාැෑිීුූෘෙේෛොෝෞෟෲෳัิีึืฺุู็่้๊๋์ํ๎ັິີຶື຺ຸູົຼ່້໊໋໌ໍ໎༹༘༙༵༷༾༿ཱཱཱིིུུྲྀཷླྀཹེཻོཽཾཿ྄ཱྀྀྂྃ྆྇ྍྎྏྐྑྒྒྷྔྕྖྗྙྚྛྜྜྷྞྟྠྡྡྷྣྤྥྦྦྷྨྩྪྫྫྷྭྮྯྰྱྲླྴྵྶྷྸྐྵྺྻྼ࿆ါာိီုူေဲဳဴဵံ့း္်ျြွှၖၗၘၙၞၟၠၢၣၤၧၨၩၪၫၬၭၱၲၳၴႂႃႄႅႆႇႈႉႊႋႌႍႏႚႛႜႝ፝፞፟ᜒᜓ᜔᜕ᜲᜳ᜴ᝒᝓᝲᝳ឴឵ាិីឹឺុូួើឿៀេែៃោៅំះៈ៉៊់៌៍៎៏័៑្៓៝᠋᠌᠍᠏ᢅᢆᢩᤠᤡᤢᤣᤤᤥᤦᤧᤨᤩᤪᤫᤰᤱᤲᤳᤴᤵᤶᤷᤸ᤻ᨘ᤹᤺ᨗᨙᨚᨛᩕᩖᩗᩘᩙᩚᩛᩜᩝᩞ᩠ᩡᩢᩣᩤᩥᩦᩧᩨᩩᩪᩫᩬᩭᩮᩯᩰᩱᩲᩳᩴ᩿᪵᪶᪷᪸᪹᪺᪽᩵᩶᩷᩸᩹᩺᩻᩼᪰᪱᪲᪳᪴᪻᪼᪾ᪿᫀ᫃᫄᫊᫁᫂᫅᫆᫇᫈᫉᫋ᫌᫍᫎᬀᬁᬂᬃᬄ᬴ᬵᬶᬷᬸᬹᬺᬻᬼᬽᬾᬿᭀᭁᭂᭃ᭄᭬᭫᭭᭮᭯᭰᭱᭲᭳ᮀᮁᮂᮡᮢᮣᮤᮥᮦᮧᮨᮩ᮪᮫ᮬᮭ᯦ᯧᯨᯩᯪᯫᯬᯭᯮᯯᯰᯱ᯲᯳ᰤᰥᰦᰧᰨᰩᰪᰫᰬᰭᰮᰯᰰᰱᰲᰳᰴᰵᰶ᳔᰷᳕᳖᳗᳘᳙᳜᳝᳞᳟᳐᳑᳒᳚᳛᳠᳡᳢᳣᳤᳥᳦᳧᳨᳭᳴᳷⃒⃓⃘⃙⃚᷐᷎᷺᷂᷊᷏᷹᷽᷿᷷᷸᳸᳹᷀᷁᷃᷄᷅᷆᷇᷈᷉᷋᷌᷑᷒ᷓᷔᷕᷖᷗᷘᷙᷚᷛᷜᷝᷞᷟᷠᷡᷢᷣᷤᷥᷦᷧᷨᷩᷪᷫᷬᷭᷮᷯᷰᷱᷲᷳᷴ᷵᷻᷾⃐⃑⃔⃕⃖⃗⃛⃜᷶᷼᷍⃝⃞⃟⃠⃡⃢⃣⃤⃥⃦⃪⃫゙゚⵿〪⃨⃬⃭⃮⃯〭〮〯〫⃧⃩⃰⳯⳰⳱ⷠⷡⷢⷣⷤⷥⷦⷧⷨⷩⷪⷫⷬⷭⷮⷯⷰⷱⷲⷳⷴⷵⷶⷷⷸⷹⷺⷻⷼⷽⷾⷿ꙯〬꙰꙱꙲ꙴꙵꙶꙷꙸꙹꙺꙻ꙼꙽ꚞꚟ꛰꛱ꠂ꠆ꠋꠣꠤꠥꠦꠧ꠬ꢀꢁꢴꢵꢶꢷꢸꢹꢺꢻꢼꢽꢾꢿꣀꣁꣂꣃ꣄ꣅ꣠꣡꣢꣣꣤꣥꣦꣧꣨꣩꣪꣫꣬꣭꣮꣯꣰꣱ꣿꤦꤧꤨꤩꤪ꤫꤬꤭ꥇꥈꥉꥊꥋꥌꥍꥎꥏꥐꥑꥒ꥓ꦀꦁꦂꦃ꦳ꦴꦵꦶꦷꦸꦹꦺꦻꦼꦽꦾꦿ꧀ꧥꨩꨪꨫꨬꨭꨮꨯꨰꨱꨲꨳꨴꨵꨶꩃꩌꩍꩻꩼꩽꪴꪰꪲꪳꪷꪸꪾ꪿꫁ꫫꫬꫭꫮꫯꫵ꫶ꯣꯤꯥꯦꯧꯨꯩꯪ꯬꯭ﬞ︀︁︂︃︄︅︆︇︈︉︊︋︌︍︎️︧︨︩︪︫︬︭𐇽𐋠︠︡︢︣︤︥︦︮︯𐍶𐍷𐍸𐍹𐍺𐨁𐨂𐨃𐨅𐨆𐨌𐨍𐨎𐨹𐨿𐨺𐫦𐨏𐨸𐫥𐴤𐴥𐴦𐴧𐵩𐵪𐵫𐵬𐵭𐺫𐺬𐻼𐻽𐻾𐻿𐽆𐽇𐽋𐽍𐽎𐽏𐽐𐾃𐾅𐽈𐽉𐽊𐽌𐾂𐾄𑀀𑀁𑀂𑀸𑀹𑀺𑀻𑀼𑀽𑀾𑀿𑁀𑁁𑁂𑁃𑁄𑁅𑁆𑁰𑁳𑁴𑁿𑂀𑂁𑂂𑂰𑂱𑂲𑂳𑂴𑂵𑂶𑂷𑂸𑂺𑂹𑃂𑄀𑄁𑄂𑄧𑄨𑄩𑄪𑄫𑄬𑄭𑄮𑄯𑄰𑄱𑄲𑄳𑄴𑅅𑅆𑅳𑆀𑆁𑆂𑆳𑆴𑆵𑆶𑆷𑆸𑆹𑆺𑆻𑆼𑆽𑆾𑆿𑇀𑇉𑇊𑇋𑇌𑇎𑇏𑈬𑈭𑈮𑈯𑈰𑈱𑈲𑈳𑈴𑈶𑈵𑈷𑈾𑉁𑋟𑋠𑋡𑋢𑋣𑋤𑋥𑋦𑋧𑋨𑋩𑋪𑌀𑌁𑌂𑌃𑌻𑌼𑌾𑌿𑍀𑍁𑍂𑍃𑍄𑍇𑍈𑍋𑍌𑍍𑍗𑍢𑍣𑍦𑍧𑍨𑍩𑍪𑍫𑍬𑍰𑍱𑍲𑍳𑍴𑎸𑎹𑎺𑎻𑎼𑎽𑎾𑎿𑏀𑏅𑏅𑎸𑏈𑏉𑏊𑏌𑏍𑏎𑏏𑏐𑏒𑏡𑏢𑐵𑐶𑐷𑐸𑐹𑐺𑐻𑐼𑐽𑐾𑐿𑑀𑑁𑑂𑑃𑑄𑑅𑑆𑑞𑒰𑒱𑒲𑒳𑒴𑒵𑒶𑒷𑒸𑒻𑒻𑒼𑒽𑒾𑒿𑓀𑓁𑓃𑓂𑖯𑖰𑖱𑖲𑖳𑖴𑖵𑖸𑖹𑖺𑖻𑖼𑖽𑖾𑗀𑖿𑗜𑗝𑘰𑘱𑘲𑘳𑘴𑘵𑘶𑘷𑘸𑘹𑘺𑘻𑘼𑘽𑘾𑘿𑙀𑚫𑚬𑚭𑚮𑚯𑚰𑚱𑚲𑚳𑚴𑚵𑚷𑚶𑜝𑜞𑜟𑜠𑜡𑜢𑜣𑜤𑜥𑜦𑜧𑜨𑜩𑜪𑜫𑠬𑠭𑠮𑠯𑠰𑠱𑠲𑠳𑠴𑠵𑠶𑠷𑠸𑠺𑠹𑤰𑤱𑤲𑤳𑤴𑤵𑤷𑤸𑤻𑤼𑤽𑤾𑥀𑥂𑥃𑧑𑧒𑧓𑧔𑧕𑧖𑧗𑧚𑧛𑧜𑧝𑧞𑧟𑧠𑧤𑨁𑨂𑨃𑨄𑨅𑨆𑨇𑨈𑨉𑨊𑨳𑨴𑨵𑨶𑨷𑨸𑨹𑨻𑨼𑨽𑨾𑩇𑩑𑩒𑩓𑩔𑩕𑩖𑩗𑩘𑩙𑩚𑩛𑪊𑪋𑪌𑪍𑪎𑪏𑪐𑪑𑪒𑪓𑪔𑪕𑪖𑪗𑪘𑪙𑰯𑰰𑰱𑰲𑰳𑰴𑰵𑰶𑰸𑰹𑰺𑰻𑰼𑰽𑰾𑰿𑲒𑲓𑲔𑲕𑲖𑲗𑲘𑲙𑲚𑲛𑲜𑲝𑲞𑲟𑲠𑲡𑲢𑲣𑲤𑲥𑲦𑲧𑲩𑲪𑲫𑲬𑲭𑲮𑲯𑲰𑲱𑲲𑲳𑲴𑲵𑲶𑴱𑴲𑴳𑴴𑴵𑴶𑴺𑴼𑴽𑴿𑵀𑵁𑵂𑵃𑵄𑵅𑵇𑶊𑶋𑶌𑶍𑶎𑶐𑶑𑶓𑶔𑶕𑶖𑶗𑻳𑻴𑻵𑻶𑼀𑼁𑼃𑼴𑼵𑼶𑼷𑼸𑼹𑼺𑼾𑼿𑽀𑽁𑽂𑽚𓑀𓑇𓑈𓑉𓑊𓑋𓑌𓑍𓑎𓑏𓑐𓑑𓑒𓑓𓑔𓑕𖄣𖄠𖄡𖄢𖄣𖄤𖄥𖄦𖄧𖄨𖄩𖄪𖄫𖄬𖄭𖄮𖫰𖫱𖫲𖫳𖫴𖄯𖬰𖬱𖬲𖬳𖬴𖬵𖬶𖽏𖽑𖽒𖽓𖽔𖽕𖽖𖽗𖽘𖽙𖽚𖽛𖽜𖽝𖽞𖽟𖽠𖽡𖽢𖽣𖽤𖽥𖽦𖽧𖽨𖽩𖽪𖽫𖽬𖽭𖽮𖽯𖽰𖽱𖽲𖽳𖽴𖽵𖽶𖽷𖽸𖽹𖽺𖽻𖽼𖽽𖽾𖽿𖾀𖾁𖾂𖾃𖾄𖾅𖾆𖾇𖾏𖾐𖾑𖾒𖿤𖿰𖿱𛲝𛲞𜼀𜼁𜼂𜼃𜼄𜼅𜼆𜼇𜼈𜼉𜼊𜼋𜼌𜼍𜼎𜼏𜼐𜼑𜼒𜼓𜼔𜼕𜼖𜼗𜼘𜼙𜼚𜼛𜼜𜼝𜼞𜼟𜼠𜼡𜼢𜼣𜼤𜼥𜼦𜼧𜼨𜼩𜼪𜼫𜼬𜼭𜼰𜼱𜼲𜼳𜼴𜼵𜼶𜼷𜼸𜼹𜼺𜼻𜼼𜼽𜼾𜼿𜽀𜽁𜽂𜽃𜽄𜽅𜽆𝅧𝅨𝅩𝅥𝅦𝅮𝅯𝅰𝅱𝅲𝅻𝅼𝅽𝅾𝅿𝆀𝆁𝆂𝆊𝆋𝅭𝆅𝆆𝆇𝆈𝆉𝆪𝆫𝆬𝆭𝉂𝉃𝉄𝨀𝨁𝨂𝨃𝨄𝨅𝨆𝨇𝨈𝨉𝨊𝨋𝨌𝨍𝨎𝨏𝨐𝨑𝨒𝨓𝨔𝨕𝨖𝨗𝨘𝨙𝨚𝨛𝨜𝨝𝨞𝨟𝨠𝨡𝨢𝨣𝨤𝨥𝨦𝨧𝨨𝨩𝨪𝨫𝨬𝨭𝨮𝨯𝨰𝨱𝨲𝨳𝨴𝨵𝨶𝨻𝨼𝨽𝨾𝨿𝩀𝩁𝩂𝩃𝩄𝩅𝩆𝩇𝩈𝩉𝩊𝩋𝩌𝩍𝩎𝩏𝩐𝩑𝩒𝩓𝩔𝩕𝩖𝩗𝩘𝩙𝩚𝩛𝩜𝩝𝩞𝩟𝩠𝩡𝩢𝩣𝩤𝩥𝩦𝩧𝩨𝩩𝩪𝩫𝩬𝩵𝪄𝪛𝪜𝪝𝪞𝪟𝪡𝪢𝪣𝪤𝪥𝪦𝪧𝪨𝪩𝪪𝪫𝪬𝪭𝪮𝪯𞥊𞓮𞗯𞣐𞣑𞣒𞣓𞣔𞣕𞣖𞀀𞀁𞀂𞀃𞀄𞀅𞀆𞀈𞀉𞀊𞀋𞀌𞀍𞀎𞀏𞀐𞀑𞀒𞀓𞀔𞀕𞀖𞀗𞀘𞀛𞀜𞀝𞀞𞀟𞀠𞀡𞀣𞀤𞀦𞀧𞀨𞀩𞀪𞂏𞄰𞄱𞄲𞄳𞄴𞄵𞄶𞊮𞋬𞋭𞋮𞋯𞓯𞗮𞥄𞥅𞥆𞥇𞥈𞥉𞓬𞓭󠄀󠄁󠄂󠄃󠄄󠄅󠄆󠄇󠄈󠄉󠄊󠄋󠄌󠄍󠄎󠄏󠄐󠄑󠄒󠄓󠄔󠄕󠄖󠄗󠄘󠄙󠄚󠄛󠄜󠄝󠄞󠄟󠄠󠄡󠄢󠄣󠄤󠄥󠄦󠄧󠄨󠄩󠄪󠄫󠄬󠄭󠄮󠄯󠄰󠄱󠄲󠄳󠄴󠄵󠄶󠄷󠄸󠄹󠄺󠄻󠄼󠄽󠄾󠄿󠅀󠅁󠅂󠅃󠅄󠅅󠅆󠅇󠅈󠅉󠅊󠅋󠅌󠅍󠅎󠅏󠅐󠅑󠅒󠅓󠅔󠅕󠅖󠅗󠅘󠅙󠅚󠅛󠅜󠅝󠅞󠅟󠅠󠅡󠅢󠅣󠅤󠅥󠅦󠅧󠅨󠅩󠅪󠅫󠅬󠅭󠅮󠅯󠅰󠅱󠅲󠅳󠅴󠅵󠅶󠅷󠅸󠅹󠅺󠅻󠅼󠅽󠅾󠅿󠆀󠆁󠆂󠆃󠆄󠆅󠆆󠆇󠆈󠆉󠆊󠆋󠆌󠆍󠆎󠆏󠆐󠆑󠆒󠆓󠆔󠆕󠆖󠆗󠆘󠆙󠆚󠆛󠆜󠆝󠆞󠆟󠆠󠆡󠆢󠆣󠆤󠆥󠆦󠆧󠆨󠆩󠆪󠆫󠆬󠆭󠆮󠆯󠆰󠆱󠆲󠆳󠆴󠆵󠆶󠆷󠆸󠆹󠆺󠆻󠆼󠆽󠆾󠆿󠇀󠇁󠇂󠇃󠇄󠇅󠇆󠇇󠇈󠇉󠇊󠇋󠇌󠇍󠇎󠇏󠇐󠇑󠇒󠇓󠇔󠇕󠇖󠇗󠇘󠇙󠇚󠇛󠇜󠇝󠇞󠇟󠇠󠇡󠇢󠇣󠇤󠇥󠇦󠇧󠇨󠇩󠇪󠇫󠇬󠇭󠇮󠇯"
+    set _bm25_ccc_classes to "\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E8\u00DC\u00DC\u00DC\u00DC\u00E8\u00D8\u00DC\u00DC\u00DC\u00DC\u00DC\u00CA\u00CA\u00DC\u00DC\u00DC\u00DC\u00CA\u00CA\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u0001\u0001\u0001\u0001\u0001\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00F0\u00E6\u00DC\u00DC\u00DC\u00E6\u00E6\u00E6\u00DC\u00DC\u0000\u00E6\u00E6\u00E6\u00DC\u00DC\u00DC\u00DC\u00E6\u00E8\u00DC\u00DC\u00E6\u00E9\u00EA\u00EA\u00E9\u00EA\u00EA\u00E9\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u00DC\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00E6\u00DE\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00DC\u00E6\u00E6\u00DE\u00E4\u00E6\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u00E6\u00DC\u0012\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u001E\u001F\u0020\u001B\u001C\u001D\u001E\u001F\u0020\u0021\u0022\u00E6\u00E6\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00DC\u0023\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00DC\u0024\u00E6\u00DC\u00E6\u00E6\u00DC\u00E6\u00E6\u00DC\u00DC\u00DC\u00E6\u00DC\u00DC\u00E6\u00DC\u00E6\u00E6\u00E6\u00DC\u00E6\u00DC\u00E6\u00DC\u00E6\u00DC\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00DC\u00DC\u00E6\u00E6\u00DC\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00DC\u00E6\u00E6\u00DC\u00E6\u00E6\u00E6\u00DC\u00DC\u00DC\u001B\u001C\u001D\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u00E6\u00DC\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u00E6\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0054\u005B\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0067\u0067\u0009\u0000\u006B\u006B\u006B\u006B\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0076\u0076\u0009\u0000\u0000\u007A\u007A\u007A\u007A\u0000\u0000\u0000\u00DC\u00DC\u00DC\u00DC\u00D8\u0000\u0000\u0081\u0082\u0000\u0084\u0000\u0000\u0000\u0000\u0000\u0082\u0082\u0082\u0082\u0000\u0000\u0082\u0000\u00E6\u00E6\u0009\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00DC\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0009\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00DC\u0000\u0000\u0000\u0000\u0000\u00E6\u00E6\u00E6\u0000\u0000\u0009\u0009\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u00E4\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00DE\u00E6\u00DC\u00E6\u00DC\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00DC\u0000\u00DC\u00DC\u00E6\u00E6\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u00E6\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0009\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u00E6\u00E6\u00E6\u0001\u00DC\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00DC\u00DC\u00DC\u00DC\u00E6\u0000\u0001\u0001\u0001\u0001\u0001\u0001\u0001\u00DC\u00E6\u0000\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00EA\u00D6\u00DC\u00CA\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E8\u00E4\u00E4\u00DC\u00DA\u00E6\u00E9\u00DC\u00E6\u00DC\u00E6\u00E6\u0001\u0001\u00E6\u00E6\u00E6\u00E6\u0001\u0001\u0001\u00E6\u00E6\u0000\u0000\u0000\u0000\u00E6\u0000\u0000\u0000\u0001\u0001\u00E6\u00DC\u00E6\u0001\u0001\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u0009\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DA\u00E4\u00E8\u00DE\u00E0\u00E0\u0008\u0008\u00E6\u0000\u0000\u0000\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u00DC\u00DC\u00DC\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00E6\u00E6\u00E6\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u001A\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u00DC\u0000\u00E6\u00E6\u0001\u00DC\u0009\u00E6\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u00DC\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00E6\u00DC\u00E6\u00DC\u00DC\u00DC\u00DC\u00E6\u00DC\u00E6\u00DC\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0009\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0007\u0000\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0009\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u0009\u0000\u0000\u0000\u0000\u0007\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0009\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0007\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0009\u0000\u0000\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0007\u0000\u0009\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0009\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0009\u0001\u0001\u0001\u0001\u0001\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0006\u0006\u0000\u0001\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00D8\u00D8\u0001\u0001\u0001\u00E2\u00D8\u00D8\u00D8\u00D8\u00D8\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u00E8\u00E8\u00DC\u00E6\u00E6\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00DC\u00E6\u00E6\u00E6\u00E6\u00E6\u00E6\u0007\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
 
-    set _bm25_build_ccc_table to to()
-        set bm25_bct_table to collections.defaultdict(nothing)
-        for each bm25_bct_group in _bm25_ccc_groups
-            set bm25_bct_chars to bm25_bct_group.chars
-            set bm25_bct_index to 0
-            while bm25_bct_index < length(bm25_bct_chars)
-                set bm25_bct_table to collections.put(bm25_bct_table, text.slice(bm25_bct_chars, bm25_bct_index, 1), bm25_bct_group.ccc)
-                set bm25_bct_index to bm25_bct_index + 1
-            end
-        end
-        give back bm25_bct_table
-    end
 
-    set _bm25_ccc_table to _bm25_build_ccc_table()
+    // Full canonical decomposition table (NFD) generated from Unicode
+    // 16.0.0 Character Database. Keys are sorted by codepoint and values are
+    // fixed-width slots (width 4) padded with U+0000. Hangul syllables are
+    // excluded because composition is algorithmic. Decomposing before
+    // reordering makes canonically equivalent tokens (for example precomposed
+    // e-acute plus dot-below and e-dot-below plus acute) converge to one
+    // normalized form.
+    constant BM25_DECOMP_SLOT_WIDTH to 4
+    set _bm25_decomp_keys to "ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĨĩĪīĬĭĮįİĴĵĶķĹĺĻļĽľŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžƠơƯưǍǎǏǐǑǒǓǔǕǖǗǘǙǚǛǜǞǟǠǡǢǣǦǧǨǩǪǫǬǭǮǯǰǴǵǸǹǺǻǼǽǾǿȀȁȂȃȄȅȆȇȈȉȊȋȌȍȎȏȐȑȒȓȔȕȖȗȘșȚțȞȟȦȧȨȩȪȫȬȭȮȯȰȱȲȳ̀́̓̈́ʹ;΅Ά·ΈΉΊΌΎΏΐΪΫάέήίΰϊϋόύώϓϔЀЁЃЇЌЍЎЙйѐёѓїќѝўѶѷӁӂӐӑӒӓӖӗӚӛӜӝӞӟӢӣӤӥӦӧӪӫӬӭӮӯӰӱӲӳӴӵӸӹآأؤإئۀۂۓऩऱऴक़ख़ग़ज़ड़ढ़फ़य़োৌড়ঢ়য়ਲ਼ਸ਼ਖ਼ਗ਼ਜ਼ਫ਼ୈୋୌଡ଼ଢ଼ஔொோௌైೀೇೈೊೋൊോൌේොෝෞགྷཌྷདྷབྷཛྷཀྵཱཱིུྲྀླཱྀྀྒྷྜྷྡྷྦྷྫྷྐྵဦᬆᬈᬊᬌᬎᬒᬻᬽᭀᭁᭃḀḁḂḃḄḅḆḇḈḉḊḋḌḍḎḏḐḑḒḓḔḕḖḗḘḙḚḛḜḝḞḟḠḡḢḣḤḥḦḧḨḩḪḫḬḭḮḯḰḱḲḳḴḵḶḷḸḹḺḻḼḽḾḿṀṁṂṃṄṅṆṇṈṉṊṋṌṍṎṏṐṑṒṓṔṕṖṗṘṙṚṛṜṝṞṟṠṡṢṣṤṥṦṧṨṩṪṫṬṭṮṯṰṱṲṳṴṵṶṷṸṹṺṻṼṽṾṿẀẁẂẃẄẅẆẇẈẉẊẋẌẍẎẏẐẑẒẓẔẕẖẗẘẙẛẠạẢảẤấẦầẨẩẪẫẬậẮắẰằẲẳẴẵẶặẸẹẺẻẼẽẾếỀềỂểỄễỆệỈỉỊịỌọỎỏỐốỒồỔổỖỗỘộỚớỜờỞởỠỡỢợỤụỦủỨứỪừỬửỮữỰựỲỳỴỵỶỷỸỹἀἁἂἃἄἅἆἇἈἉἊἋἌἍἎἏἐἑἒἓἔἕἘἙἚἛἜἝἠἡἢἣἤἥἦἧἨἩἪἫἬἭἮἯἰἱἲἳἴἵἶἷἸἹἺἻἼἽἾἿὀὁὂὃὄὅὈὉὊὋὌὍὐὑὒὓὔὕὖὗὙὛὝὟὠὡὢὣὤὥὦὧὨὩὪὫὬὭὮὯὰάὲέὴήὶίὸόὺύὼώᾀᾁᾂᾃᾄᾅᾆᾇᾈᾉᾊᾋᾌᾍᾎᾏᾐᾑᾒᾓᾔᾕᾖᾗᾘᾙᾚᾛᾜᾝᾞᾟᾠᾡᾢᾣᾤᾥᾦᾧᾨᾩᾪᾫᾬᾭᾮᾯᾰᾱᾲᾳᾴᾶᾷᾸᾹᾺΆᾼι῁ῂῃῄῆῇῈΈῊΉῌ῍῎῏ῐῑῒΐῖῗῘῙῚΊ῝῞῟ῠῡῢΰῤῥῦῧῨῩῪΎῬ῭΅`ῲῳῴῶῷῸΌῺΏῼ´  ΩKÅ↚↛↮⇍⇎⇏∄∉∌∤∦≁≄≇≉≠≢≭≮≯≰≱≴≵≸≹⊀⊁⊄⊅⊈⊉⊬⊭⊮⊯⋠⋡⋢⋣⋪⋫⋬⋭〈〉⫝̸がぎぐげござじずぜぞだぢづでどばぱびぴぶぷべぺぼぽゔゞガギグゲゴザジズゼゾダヂヅデドバパビピブプベペボポヴヷヸヹヺヾ豈更車賈滑串句龜龜契金喇奈懶癩羅蘿螺裸邏樂洛烙珞落酪駱亂卵欄爛蘭鸞嵐濫藍襤拉臘蠟廊朗浪狼郎來冷勞擄櫓爐盧老蘆虜路露魯鷺碌祿綠菉錄鹿論壟弄籠聾牢磊賂雷壘屢樓淚漏累縷陋勒肋凜凌稜綾菱陵讀拏樂諾丹寧怒率異北磻便復不泌數索參塞省葉說殺辰沈拾若掠略亮兩凉梁糧良諒量勵呂女廬旅濾礪閭驪麗黎力曆歷轢年憐戀撚漣煉璉秊練聯輦蓮連鍊列劣咽烈裂說廉念捻殮簾獵令囹寧嶺怜玲瑩羚聆鈴零靈領例禮醴隸惡了僚寮尿料樂燎療蓼遼龍暈阮劉杻柳流溜琉留硫紐類六戮陸倫崙淪輪律慄栗率隆利吏履易李梨泥理痢罹裏裡里離匿溺吝燐璘藺隣鱗麟林淋臨立笠粒狀炙識什茶刺切度拓糖宅洞暴輻行降見廓兀嗀塚晴凞猪益礼神祥福靖精羽蘒諸逸都飯飼館鶴郞隷侮僧免勉勤卑喝嘆器塀墨層屮悔慨憎懲敏既暑梅海渚漢煮爫琢碑社祉祈祐祖祝禍禎穀突節練縉繁署者臭艹艹著褐視謁謹賓贈辶逸難響頻恵𤋮舘並况全侀充冀勇勺喝啕喙嗢塚墳奄奔婢嬨廒廙彩徭惘慎愈憎慠懲戴揄搜摒敖晴朗望杖歹殺流滛滋漢瀞煮瞧爵犯猪瑱甆画瘝瘟益盛直睊着磌窱節类絛練缾者荒華蝹襁覆視調諸請謁諾諭謹變贈輸遲醙鉶陼難靖韛響頋頻鬒龜𢡊𢡄𣏕㮝䀘䀹𥉉𥳐𧻓齃龎יִײַשׁשׂשּׁשּׂאַאָאּבּגּדּהּוּזּטּיּךּכּלּמּנּסּףּפּצּקּרּשּתּוֹבֿכֿפֿ𐗉𐗤𑂚𑂜𑂫𑄮𑄯𑍋𑍌𑎃𑎅𑎎𑎑𑏅𑏇𑏈𑒻𑒼𑒾𑖺𑖻𑤸𖄡𖄢𖄣𖄤𖄥𖄦𖄧𖄨𖵨𖵩𖵪𝅗𝅥𝅘𝅥𝅘𝅥𝅮𝅘𝅥𝅯𝅘𝅥𝅰𝅘𝅥𝅱𝅘𝅥𝅲𝆹𝅥𝆺𝅥𝆹𝅥𝅮𝆺𝅥𝅮𝆹𝅥𝅯𝆺𝅥𝅯丽丸乁𠄢你侮侻倂偺備僧像㒞𠘺免兔兤具𠔜㒹內再𠕋冗冤仌冬况𩇟凵刃㓟刻剆割剷㔕勇勉勤勺包匆北卉卑博即卽卿卿卿𠨬灰及叟𠭣叫叱吆咞吸呈周咢哶唐啓啣善善喙喫喳嗂圖嘆圗噑噴切壮城埴堍型堲報墬𡓤売壷夆多夢奢𡚨𡛪姬娛娧姘婦㛮㛼嬈嬾嬾𡧈寃寘寧寳𡬘寿将当尢㞁屠屮峀岍𡷤嵃𡷦嵮嵫嵼巡巢㠯巽帨帽幩㡢𢆃㡼庰庳庶廊𪎒廾𢌱𢌱舁弢弢㣇𣊸𦇚形彫㣣徚忍志忹悁㤺㤜悔𢛔惇慈慌慎慌慺憎憲憤憯懞懲懶成戛扝抱拔捐𢬌挽拼捨掃揤𢯱搢揅掩㨮摩摾撝摷㩬敏敬𣀊旣書晉㬙暑㬈㫤冒冕最暜肭䏙朗望朡杞杓𣏃㭉柺枅桒梅𣑭梎栟椔㮝楂榣槪檨𣚣櫛㰘次𣢧歔㱎歲殟殺殻𣪍𡴋𣫺汎𣲼沿泍汧洖派海流浩浸涅𣴞洴港湮㴳滋滇𣻑淹潮𣽞𣾎濆瀹瀞瀛㶖灊災灷炭𠔥煅𤉣熜𤎫爨爵牐𤘈犀犕𤜵𤠔獺王㺬玥㺸㺸瑇瑜瑱璅瓊㼛甤𤰶甾𤲒異𢆟瘐𤾡𤾸𥁄㿼䀈直𥃳𥃲𥄙𥄳眞真真睊䀹瞋䁆䂖𥐝硎碌磌䃣𥘦祖𥚚𥛅福秫䄯穀穊穏𥥼𥪧𥪧竮䈂𥮫篆築䈧𥲀糒䊠糨糣紀𥾆絣䌁緇縂繅䌴𦈨𦉇䍙𦋙罺𦌾羕翺者𦓚𦔣聠𦖨聰𣍟䏕育脃䐋脾媵𦞧𦞵𣎓𣎜舁舄辞䑫芑芋芝劳花芳芽苦𦬼若茝荣莭茣莽菧著荓菊菌菜𦰶𦵫𦳕䔫蓱蓳蔖𧏊蕤𦼬䕝䕡𦾱𧃒䕫虐虜虧虩蚩蚈蜎蛢蝹蜨蝫螆䗗蟡蠁䗹衠衣𧙧裗裞䘵裺㒻𧢮𧥦䚾䛇誠諭變豕𧲨貫賁贛起𧼯𠠄跋趼跰𠣞軔輸𨗒𨗭邔郱鄑𨜮鄛鈸鋗鋘鉼鏹鐕𨯺開䦕閷𨵷䧦雃嶲霣𩅅𩈚䩮䩶韠𩐊䪲𩒖頋頋頩𩖶飢䬳餩馧駂駾䯎𩬰鬒鱀鳽䳎䳭鵧𪃎䳸𪄅𪈎𪊑麻䵖黹黾鼅鼏鼖鼻𪘀"
+    set _bm25_decomp_values to "À\u0000\u0000Á\u0000\u0000Â\u0000\u0000Ã\u0000\u0000Ä\u0000\u0000Å\u0000\u0000Ç\u0000\u0000È\u0000\u0000É\u0000\u0000Ê\u0000\u0000Ë\u0000\u0000Ì\u0000\u0000Í\u0000\u0000Î\u0000\u0000Ï\u0000\u0000Ñ\u0000\u0000Ò\u0000\u0000Ó\u0000\u0000Ô\u0000\u0000Õ\u0000\u0000Ö\u0000\u0000Ù\u0000\u0000Ú\u0000\u0000Û\u0000\u0000Ü\u0000\u0000Ý\u0000\u0000à\u0000\u0000á\u0000\u0000â\u0000\u0000ã\u0000\u0000ä\u0000\u0000å\u0000\u0000ç\u0000\u0000è\u0000\u0000é\u0000\u0000ê\u0000\u0000ë\u0000\u0000ì\u0000\u0000í\u0000\u0000î\u0000\u0000ï\u0000\u0000ñ\u0000\u0000ò\u0000\u0000ó\u0000\u0000ô\u0000\u0000õ\u0000\u0000ö\u0000\u0000ù\u0000\u0000ú\u0000\u0000û\u0000\u0000ü\u0000\u0000ý\u0000\u0000ÿ\u0000\u0000Ā\u0000\u0000ā\u0000\u0000Ă\u0000\u0000ă\u0000\u0000Ą\u0000\u0000ą\u0000\u0000Ć\u0000\u0000ć\u0000\u0000Ĉ\u0000\u0000ĉ\u0000\u0000Ċ\u0000\u0000ċ\u0000\u0000Č\u0000\u0000č\u0000\u0000Ď\u0000\u0000ď\u0000\u0000Ē\u0000\u0000ē\u0000\u0000Ĕ\u0000\u0000ĕ\u0000\u0000Ė\u0000\u0000ė\u0000\u0000Ę\u0000\u0000ę\u0000\u0000Ě\u0000\u0000ě\u0000\u0000Ĝ\u0000\u0000ĝ\u0000\u0000Ğ\u0000\u0000ğ\u0000\u0000Ġ\u0000\u0000ġ\u0000\u0000Ģ\u0000\u0000ģ\u0000\u0000Ĥ\u0000\u0000ĥ\u0000\u0000Ĩ\u0000\u0000ĩ\u0000\u0000Ī\u0000\u0000ī\u0000\u0000Ĭ\u0000\u0000ĭ\u0000\u0000Į\u0000\u0000į\u0000\u0000İ\u0000\u0000Ĵ\u0000\u0000ĵ\u0000\u0000Ķ\u0000\u0000ķ\u0000\u0000Ĺ\u0000\u0000ĺ\u0000\u0000Ļ\u0000\u0000ļ\u0000\u0000Ľ\u0000\u0000ľ\u0000\u0000Ń\u0000\u0000ń\u0000\u0000Ņ\u0000\u0000ņ\u0000\u0000Ň\u0000\u0000ň\u0000\u0000Ō\u0000\u0000ō\u0000\u0000Ŏ\u0000\u0000ŏ\u0000\u0000Ő\u0000\u0000ő\u0000\u0000Ŕ\u0000\u0000ŕ\u0000\u0000Ŗ\u0000\u0000ŗ\u0000\u0000Ř\u0000\u0000ř\u0000\u0000Ś\u0000\u0000ś\u0000\u0000Ŝ\u0000\u0000ŝ\u0000\u0000Ş\u0000\u0000ş\u0000\u0000Š\u0000\u0000š\u0000\u0000Ţ\u0000\u0000ţ\u0000\u0000Ť\u0000\u0000ť\u0000\u0000Ũ\u0000\u0000ũ\u0000\u0000Ū\u0000\u0000ū\u0000\u0000Ŭ\u0000\u0000ŭ\u0000\u0000Ů\u0000\u0000ů\u0000\u0000Ű\u0000\u0000ű\u0000\u0000Ų\u0000\u0000ų\u0000\u0000Ŵ\u0000\u0000ŵ\u0000\u0000Ŷ\u0000\u0000ŷ\u0000\u0000Ÿ\u0000\u0000Ź\u0000\u0000ź\u0000\u0000Ż\u0000\u0000ż\u0000\u0000Ž\u0000\u0000ž\u0000\u0000Ơ\u0000\u0000ơ\u0000\u0000Ư\u0000\u0000ư\u0000\u0000Ǎ\u0000\u0000ǎ\u0000\u0000Ǐ\u0000\u0000ǐ\u0000\u0000Ǒ\u0000\u0000ǒ\u0000\u0000Ǔ\u0000\u0000ǔ\u0000\u0000Ǖ\u0000ǖ\u0000Ǘ\u0000ǘ\u0000Ǚ\u0000ǚ\u0000Ǜ\u0000ǜ\u0000Ǟ\u0000ǟ\u0000Ǡ\u0000ǡ\u0000Ǣ\u0000\u0000ǣ\u0000\u0000Ǧ\u0000\u0000ǧ\u0000\u0000Ǩ\u0000\u0000ǩ\u0000\u0000Ǫ\u0000\u0000ǫ\u0000\u0000Ǭ\u0000ǭ\u0000Ǯ\u0000\u0000ǯ\u0000\u0000ǰ\u0000\u0000Ǵ\u0000\u0000ǵ\u0000\u0000Ǹ\u0000\u0000ǹ\u0000\u0000Ǻ\u0000ǻ\u0000Ǽ\u0000\u0000ǽ\u0000\u0000Ǿ\u0000\u0000ǿ\u0000\u0000Ȁ\u0000\u0000ȁ\u0000\u0000Ȃ\u0000\u0000ȃ\u0000\u0000Ȅ\u0000\u0000ȅ\u0000\u0000Ȇ\u0000\u0000ȇ\u0000\u0000Ȉ\u0000\u0000ȉ\u0000\u0000Ȋ\u0000\u0000ȋ\u0000\u0000Ȍ\u0000\u0000ȍ\u0000\u0000Ȏ\u0000\u0000ȏ\u0000\u0000Ȑ\u0000\u0000ȑ\u0000\u0000Ȓ\u0000\u0000ȓ\u0000\u0000Ȕ\u0000\u0000ȕ\u0000\u0000Ȗ\u0000\u0000ȗ\u0000\u0000Ș\u0000\u0000ș\u0000\u0000Ț\u0000\u0000ț\u0000\u0000Ȟ\u0000\u0000ȟ\u0000\u0000Ȧ\u0000\u0000ȧ\u0000\u0000Ȩ\u0000\u0000ȩ\u0000\u0000Ȫ\u0000ȫ\u0000Ȭ\u0000ȭ\u0000Ȯ\u0000\u0000ȯ\u0000\u0000Ȱ\u0000ȱ\u0000Ȳ\u0000\u0000ȳ\u0000\u0000̀\u0000\u0000\u0000́\u0000\u0000\u0000̓\u0000\u0000\u0000̈́\u0000\u0000ʹ\u0000\u0000\u0000;\u0000\u0000\u0000΅\u0000\u0000Ά\u0000\u0000·\u0000\u0000\u0000Έ\u0000\u0000Ή\u0000\u0000Ί\u0000\u0000Ό\u0000\u0000Ύ\u0000\u0000Ώ\u0000\u0000ΐ\u0000Ϊ\u0000\u0000Ϋ\u0000\u0000ά\u0000\u0000έ\u0000\u0000ή\u0000\u0000ί\u0000\u0000ΰ\u0000ϊ\u0000\u0000ϋ\u0000\u0000ό\u0000\u0000ύ\u0000\u0000ώ\u0000\u0000ϓ\u0000\u0000ϔ\u0000\u0000Ѐ\u0000\u0000Ё\u0000\u0000Ѓ\u0000\u0000Ї\u0000\u0000Ќ\u0000\u0000Ѝ\u0000\u0000Ў\u0000\u0000Й\u0000\u0000й\u0000\u0000ѐ\u0000\u0000ё\u0000\u0000ѓ\u0000\u0000ї\u0000\u0000ќ\u0000\u0000ѝ\u0000\u0000ў\u0000\u0000Ѷ\u0000\u0000ѷ\u0000\u0000Ӂ\u0000\u0000ӂ\u0000\u0000Ӑ\u0000\u0000ӑ\u0000\u0000Ӓ\u0000\u0000ӓ\u0000\u0000Ӗ\u0000\u0000ӗ\u0000\u0000Ӛ\u0000\u0000ӛ\u0000\u0000Ӝ\u0000\u0000ӝ\u0000\u0000Ӟ\u0000\u0000ӟ\u0000\u0000Ӣ\u0000\u0000ӣ\u0000\u0000Ӥ\u0000\u0000ӥ\u0000\u0000Ӧ\u0000\u0000ӧ\u0000\u0000Ӫ\u0000\u0000ӫ\u0000\u0000Ӭ\u0000\u0000ӭ\u0000\u0000Ӯ\u0000\u0000ӯ\u0000\u0000Ӱ\u0000\u0000ӱ\u0000\u0000Ӳ\u0000\u0000ӳ\u0000\u0000Ӵ\u0000\u0000ӵ\u0000\u0000Ӹ\u0000\u0000ӹ\u0000\u0000آ\u0000\u0000أ\u0000\u0000ؤ\u0000\u0000إ\u0000\u0000ئ\u0000\u0000ۀ\u0000\u0000ۂ\u0000\u0000ۓ\u0000\u0000ऩ\u0000\u0000ऱ\u0000\u0000ऴ\u0000\u0000क़\u0000\u0000ख़\u0000\u0000ग़\u0000\u0000ज़\u0000\u0000ड़\u0000\u0000ढ़\u0000\u0000फ़\u0000\u0000य़\u0000\u0000ো\u0000\u0000ৌ\u0000\u0000ড়\u0000\u0000ঢ়\u0000\u0000য়\u0000\u0000ਲ਼\u0000\u0000ਸ਼\u0000\u0000ਖ਼\u0000\u0000ਗ਼\u0000\u0000ਜ਼\u0000\u0000ਫ਼\u0000\u0000ୈ\u0000\u0000ୋ\u0000\u0000ୌ\u0000\u0000ଡ଼\u0000\u0000ଢ଼\u0000\u0000ஔ\u0000\u0000ொ\u0000\u0000ோ\u0000\u0000ௌ\u0000\u0000ై\u0000\u0000ೀ\u0000\u0000ೇ\u0000\u0000ೈ\u0000\u0000ೊ\u0000\u0000ೋ\u0000ൊ\u0000\u0000ോ\u0000\u0000ൌ\u0000\u0000ේ\u0000\u0000ො\u0000\u0000ෝ\u0000ෞ\u0000\u0000གྷ\u0000\u0000ཌྷ\u0000\u0000དྷ\u0000\u0000བྷ\u0000\u0000ཛྷ\u0000\u0000ཀྵ\u0000\u0000ཱི\u0000\u0000ཱུ\u0000\u0000ྲྀ\u0000\u0000ླྀ\u0000\u0000ཱྀ\u0000\u0000ྒྷ\u0000\u0000ྜྷ\u0000\u0000ྡྷ\u0000\u0000ྦྷ\u0000\u0000ྫྷ\u0000\u0000ྐྵ\u0000\u0000ဦ\u0000\u0000ᬆ\u0000\u0000ᬈ\u0000\u0000ᬊ\u0000\u0000ᬌ\u0000\u0000ᬎ\u0000\u0000ᬒ\u0000\u0000ᬻ\u0000\u0000ᬽ\u0000\u0000ᭀ\u0000\u0000ᭁ\u0000\u0000ᭃ\u0000\u0000Ḁ\u0000\u0000ḁ\u0000\u0000Ḃ\u0000\u0000ḃ\u0000\u0000Ḅ\u0000\u0000ḅ\u0000\u0000Ḇ\u0000\u0000ḇ\u0000\u0000Ḉ\u0000ḉ\u0000Ḋ\u0000\u0000ḋ\u0000\u0000Ḍ\u0000\u0000ḍ\u0000\u0000Ḏ\u0000\u0000ḏ\u0000\u0000Ḑ\u0000\u0000ḑ\u0000\u0000Ḓ\u0000\u0000ḓ\u0000\u0000Ḕ\u0000ḕ\u0000Ḗ\u0000ḗ\u0000Ḙ\u0000\u0000ḙ\u0000\u0000Ḛ\u0000\u0000ḛ\u0000\u0000Ḝ\u0000ḝ\u0000Ḟ\u0000\u0000ḟ\u0000\u0000Ḡ\u0000\u0000ḡ\u0000\u0000Ḣ\u0000\u0000ḣ\u0000\u0000Ḥ\u0000\u0000ḥ\u0000\u0000Ḧ\u0000\u0000ḧ\u0000\u0000Ḩ\u0000\u0000ḩ\u0000\u0000Ḫ\u0000\u0000ḫ\u0000\u0000Ḭ\u0000\u0000ḭ\u0000\u0000Ḯ\u0000ḯ\u0000Ḱ\u0000\u0000ḱ\u0000\u0000Ḳ\u0000\u0000ḳ\u0000\u0000Ḵ\u0000\u0000ḵ\u0000\u0000Ḷ\u0000\u0000ḷ\u0000\u0000Ḹ\u0000ḹ\u0000Ḻ\u0000\u0000ḻ\u0000\u0000Ḽ\u0000\u0000ḽ\u0000\u0000Ḿ\u0000\u0000ḿ\u0000\u0000Ṁ\u0000\u0000ṁ\u0000\u0000Ṃ\u0000\u0000ṃ\u0000\u0000Ṅ\u0000\u0000ṅ\u0000\u0000Ṇ\u0000\u0000ṇ\u0000\u0000Ṉ\u0000\u0000ṉ\u0000\u0000Ṋ\u0000\u0000ṋ\u0000\u0000Ṍ\u0000ṍ\u0000Ṏ\u0000ṏ\u0000Ṑ\u0000ṑ\u0000Ṓ\u0000ṓ\u0000Ṕ\u0000\u0000ṕ\u0000\u0000Ṗ\u0000\u0000ṗ\u0000\u0000Ṙ\u0000\u0000ṙ\u0000\u0000Ṛ\u0000\u0000ṛ\u0000\u0000Ṝ\u0000ṝ\u0000Ṟ\u0000\u0000ṟ\u0000\u0000Ṡ\u0000\u0000ṡ\u0000\u0000Ṣ\u0000\u0000ṣ\u0000\u0000Ṥ\u0000ṥ\u0000Ṧ\u0000ṧ\u0000Ṩ\u0000ṩ\u0000Ṫ\u0000\u0000ṫ\u0000\u0000Ṭ\u0000\u0000ṭ\u0000\u0000Ṯ\u0000\u0000ṯ\u0000\u0000Ṱ\u0000\u0000ṱ\u0000\u0000Ṳ\u0000\u0000ṳ\u0000\u0000Ṵ\u0000\u0000ṵ\u0000\u0000Ṷ\u0000\u0000ṷ\u0000\u0000Ṹ\u0000ṹ\u0000Ṻ\u0000ṻ\u0000Ṽ\u0000\u0000ṽ\u0000\u0000Ṿ\u0000\u0000ṿ\u0000\u0000Ẁ\u0000\u0000ẁ\u0000\u0000Ẃ\u0000\u0000ẃ\u0000\u0000Ẅ\u0000\u0000ẅ\u0000\u0000Ẇ\u0000\u0000ẇ\u0000\u0000Ẉ\u0000\u0000ẉ\u0000\u0000Ẋ\u0000\u0000ẋ\u0000\u0000Ẍ\u0000\u0000ẍ\u0000\u0000Ẏ\u0000\u0000ẏ\u0000\u0000Ẑ\u0000\u0000ẑ\u0000\u0000Ẓ\u0000\u0000ẓ\u0000\u0000Ẕ\u0000\u0000ẕ\u0000\u0000ẖ\u0000\u0000ẗ\u0000\u0000ẘ\u0000\u0000ẙ\u0000\u0000ẛ\u0000\u0000Ạ\u0000\u0000ạ\u0000\u0000Ả\u0000\u0000ả\u0000\u0000Ấ\u0000ấ\u0000Ầ\u0000ầ\u0000Ẩ\u0000ẩ\u0000Ẫ\u0000ẫ\u0000Ậ\u0000ậ\u0000Ắ\u0000ắ\u0000Ằ\u0000ằ\u0000Ẳ\u0000ẳ\u0000Ẵ\u0000ẵ\u0000Ặ\u0000ặ\u0000Ẹ\u0000\u0000ẹ\u0000\u0000Ẻ\u0000\u0000ẻ\u0000\u0000Ẽ\u0000\u0000ẽ\u0000\u0000Ế\u0000ế\u0000Ề\u0000ề\u0000Ể\u0000ể\u0000Ễ\u0000ễ\u0000Ệ\u0000ệ\u0000Ỉ\u0000\u0000ỉ\u0000\u0000Ị\u0000\u0000ị\u0000\u0000Ọ\u0000\u0000ọ\u0000\u0000Ỏ\u0000\u0000ỏ\u0000\u0000Ố\u0000ố\u0000Ồ\u0000ồ\u0000Ổ\u0000ổ\u0000Ỗ\u0000ỗ\u0000Ộ\u0000ộ\u0000Ớ\u0000ớ\u0000Ờ\u0000ờ\u0000Ở\u0000ở\u0000Ỡ\u0000ỡ\u0000Ợ\u0000ợ\u0000Ụ\u0000\u0000ụ\u0000\u0000Ủ\u0000\u0000ủ\u0000\u0000Ứ\u0000ứ\u0000Ừ\u0000ừ\u0000Ử\u0000ử\u0000Ữ\u0000ữ\u0000Ự\u0000ự\u0000Ỳ\u0000\u0000ỳ\u0000\u0000Ỵ\u0000\u0000ỵ\u0000\u0000Ỷ\u0000\u0000ỷ\u0000\u0000Ỹ\u0000\u0000ỹ\u0000\u0000ἀ\u0000\u0000ἁ\u0000\u0000ἂ\u0000ἃ\u0000ἄ\u0000ἅ\u0000ἆ\u0000ἇ\u0000Ἀ\u0000\u0000Ἁ\u0000\u0000Ἂ\u0000Ἃ\u0000Ἄ\u0000Ἅ\u0000Ἆ\u0000Ἇ\u0000ἐ\u0000\u0000ἑ\u0000\u0000ἒ\u0000ἓ\u0000ἔ\u0000ἕ\u0000Ἐ\u0000\u0000Ἑ\u0000\u0000Ἒ\u0000Ἓ\u0000Ἔ\u0000Ἕ\u0000ἠ\u0000\u0000ἡ\u0000\u0000ἢ\u0000ἣ\u0000ἤ\u0000ἥ\u0000ἦ\u0000ἧ\u0000Ἠ\u0000\u0000Ἡ\u0000\u0000Ἢ\u0000Ἣ\u0000Ἤ\u0000Ἥ\u0000Ἦ\u0000Ἧ\u0000ἰ\u0000\u0000ἱ\u0000\u0000ἲ\u0000ἳ\u0000ἴ\u0000ἵ\u0000ἶ\u0000ἷ\u0000Ἰ\u0000\u0000Ἱ\u0000\u0000Ἲ\u0000Ἳ\u0000Ἴ\u0000Ἵ\u0000Ἶ\u0000Ἷ\u0000ὀ\u0000\u0000ὁ\u0000\u0000ὂ\u0000ὃ\u0000ὄ\u0000ὅ\u0000Ὀ\u0000\u0000Ὁ\u0000\u0000Ὂ\u0000Ὃ\u0000Ὄ\u0000Ὅ\u0000ὐ\u0000\u0000ὑ\u0000\u0000ὒ\u0000ὓ\u0000ὔ\u0000ὕ\u0000ὖ\u0000ὗ\u0000Ὑ\u0000\u0000Ὓ\u0000Ὕ\u0000Ὗ\u0000ὠ\u0000\u0000ὡ\u0000\u0000ὢ\u0000ὣ\u0000ὤ\u0000ὥ\u0000ὦ\u0000ὧ\u0000Ὠ\u0000\u0000Ὡ\u0000\u0000Ὢ\u0000Ὣ\u0000Ὤ\u0000Ὥ\u0000Ὦ\u0000Ὧ\u0000ὰ\u0000\u0000ά\u0000\u0000ὲ\u0000\u0000έ\u0000\u0000ὴ\u0000\u0000ή\u0000\u0000ὶ\u0000\u0000ί\u0000\u0000ὸ\u0000\u0000ό\u0000\u0000ὺ\u0000\u0000ύ\u0000\u0000ὼ\u0000\u0000ώ\u0000\u0000ᾀ\u0000ᾁ\u0000ᾂᾃᾄᾅᾆᾇᾈ\u0000ᾉ\u0000ᾊᾋᾌᾍᾎᾏᾐ\u0000ᾑ\u0000ᾒᾓᾔᾕᾖᾗᾘ\u0000ᾙ\u0000ᾚᾛᾜᾝᾞᾟᾠ\u0000ᾡ\u0000ᾢᾣᾤᾥᾦᾧᾨ\u0000ᾩ\u0000ᾪᾫᾬᾭᾮᾯᾰ\u0000\u0000ᾱ\u0000\u0000ᾲ\u0000ᾳ\u0000\u0000ᾴ\u0000ᾶ\u0000\u0000ᾷ\u0000Ᾰ\u0000\u0000Ᾱ\u0000\u0000Ὰ\u0000\u0000Ά\u0000\u0000ᾼ\u0000\u0000ι\u0000\u0000\u0000῁\u0000\u0000ῂ\u0000ῃ\u0000\u0000ῄ\u0000ῆ\u0000\u0000ῇ\u0000Ὲ\u0000\u0000Έ\u0000\u0000Ὴ\u0000\u0000Ή\u0000\u0000ῌ\u0000\u0000῍\u0000\u0000῎\u0000\u0000῏\u0000\u0000ῐ\u0000\u0000ῑ\u0000\u0000ῒ\u0000ΐ\u0000ῖ\u0000\u0000ῗ\u0000Ῐ\u0000\u0000Ῑ\u0000\u0000Ὶ\u0000\u0000Ί\u0000\u0000῝\u0000\u0000῞\u0000\u0000῟\u0000\u0000ῠ\u0000\u0000ῡ\u0000\u0000ῢ\u0000ΰ\u0000ῤ\u0000\u0000ῥ\u0000\u0000ῦ\u0000\u0000ῧ\u0000Ῠ\u0000\u0000Ῡ\u0000\u0000Ὺ\u0000\u0000Ύ\u0000\u0000Ῥ\u0000\u0000῭\u0000\u0000΅\u0000\u0000`\u0000\u0000\u0000ῲ\u0000ῳ\u0000\u0000ῴ\u0000ῶ\u0000\u0000ῷ\u0000Ὸ\u0000\u0000Ό\u0000\u0000Ὼ\u0000\u0000Ώ\u0000\u0000ῼ\u0000\u0000´\u0000\u0000\u0000 \u0000\u0000\u0000 \u0000\u0000\u0000Ω\u0000\u0000\u0000K\u0000\u0000\u0000Å\u0000\u0000↚\u0000\u0000↛\u0000\u0000↮\u0000\u0000⇍\u0000\u0000⇎\u0000\u0000⇏\u0000\u0000∄\u0000\u0000∉\u0000\u0000∌\u0000\u0000∤\u0000\u0000∦\u0000\u0000≁\u0000\u0000≄\u0000\u0000≇\u0000\u0000≉\u0000\u0000≠\u0000\u0000≢\u0000\u0000≭\u0000\u0000≮\u0000\u0000≯\u0000\u0000≰\u0000\u0000≱\u0000\u0000≴\u0000\u0000≵\u0000\u0000≸\u0000\u0000≹\u0000\u0000⊀\u0000\u0000⊁\u0000\u0000⊄\u0000\u0000⊅\u0000\u0000⊈\u0000\u0000⊉\u0000\u0000⊬\u0000\u0000⊭\u0000\u0000⊮\u0000\u0000⊯\u0000\u0000⋠\u0000\u0000⋡\u0000\u0000⋢\u0000\u0000⋣\u0000\u0000⋪\u0000\u0000⋫\u0000\u0000⋬\u0000\u0000⋭\u0000\u0000〈\u0000\u0000\u0000〉\u0000\u0000\u0000⫝̸\u0000\u0000が\u0000\u0000ぎ\u0000\u0000ぐ\u0000\u0000げ\u0000\u0000ご\u0000\u0000ざ\u0000\u0000じ\u0000\u0000ず\u0000\u0000ぜ\u0000\u0000ぞ\u0000\u0000だ\u0000\u0000ぢ\u0000\u0000づ\u0000\u0000で\u0000\u0000ど\u0000\u0000ば\u0000\u0000ぱ\u0000\u0000び\u0000\u0000ぴ\u0000\u0000ぶ\u0000\u0000ぷ\u0000\u0000べ\u0000\u0000ぺ\u0000\u0000ぼ\u0000\u0000ぽ\u0000\u0000ゔ\u0000\u0000ゞ\u0000\u0000ガ\u0000\u0000ギ\u0000\u0000グ\u0000\u0000ゲ\u0000\u0000ゴ\u0000\u0000ザ\u0000\u0000ジ\u0000\u0000ズ\u0000\u0000ゼ\u0000\u0000ゾ\u0000\u0000ダ\u0000\u0000ヂ\u0000\u0000ヅ\u0000\u0000デ\u0000\u0000ド\u0000\u0000バ\u0000\u0000パ\u0000\u0000ビ\u0000\u0000ピ\u0000\u0000ブ\u0000\u0000プ\u0000\u0000ベ\u0000\u0000ペ\u0000\u0000ボ\u0000\u0000ポ\u0000\u0000ヴ\u0000\u0000ヷ\u0000\u0000ヸ\u0000\u0000ヹ\u0000\u0000ヺ\u0000\u0000ヾ\u0000\u0000豈\u0000\u0000\u0000更\u0000\u0000\u0000車\u0000\u0000\u0000賈\u0000\u0000\u0000滑\u0000\u0000\u0000串\u0000\u0000\u0000句\u0000\u0000\u0000龜\u0000\u0000\u0000龜\u0000\u0000\u0000契\u0000\u0000\u0000金\u0000\u0000\u0000喇\u0000\u0000\u0000奈\u0000\u0000\u0000懶\u0000\u0000\u0000癩\u0000\u0000\u0000羅\u0000\u0000\u0000蘿\u0000\u0000\u0000螺\u0000\u0000\u0000裸\u0000\u0000\u0000邏\u0000\u0000\u0000樂\u0000\u0000\u0000洛\u0000\u0000\u0000烙\u0000\u0000\u0000珞\u0000\u0000\u0000落\u0000\u0000\u0000酪\u0000\u0000\u0000駱\u0000\u0000\u0000亂\u0000\u0000\u0000卵\u0000\u0000\u0000欄\u0000\u0000\u0000爛\u0000\u0000\u0000蘭\u0000\u0000\u0000鸞\u0000\u0000\u0000嵐\u0000\u0000\u0000濫\u0000\u0000\u0000藍\u0000\u0000\u0000襤\u0000\u0000\u0000拉\u0000\u0000\u0000臘\u0000\u0000\u0000蠟\u0000\u0000\u0000廊\u0000\u0000\u0000朗\u0000\u0000\u0000浪\u0000\u0000\u0000狼\u0000\u0000\u0000郎\u0000\u0000\u0000來\u0000\u0000\u0000冷\u0000\u0000\u0000勞\u0000\u0000\u0000擄\u0000\u0000\u0000櫓\u0000\u0000\u0000爐\u0000\u0000\u0000盧\u0000\u0000\u0000老\u0000\u0000\u0000蘆\u0000\u0000\u0000虜\u0000\u0000\u0000路\u0000\u0000\u0000露\u0000\u0000\u0000魯\u0000\u0000\u0000鷺\u0000\u0000\u0000碌\u0000\u0000\u0000祿\u0000\u0000\u0000綠\u0000\u0000\u0000菉\u0000\u0000\u0000錄\u0000\u0000\u0000鹿\u0000\u0000\u0000論\u0000\u0000\u0000壟\u0000\u0000\u0000弄\u0000\u0000\u0000籠\u0000\u0000\u0000聾\u0000\u0000\u0000牢\u0000\u0000\u0000磊\u0000\u0000\u0000賂\u0000\u0000\u0000雷\u0000\u0000\u0000壘\u0000\u0000\u0000屢\u0000\u0000\u0000樓\u0000\u0000\u0000淚\u0000\u0000\u0000漏\u0000\u0000\u0000累\u0000\u0000\u0000縷\u0000\u0000\u0000陋\u0000\u0000\u0000勒\u0000\u0000\u0000肋\u0000\u0000\u0000凜\u0000\u0000\u0000凌\u0000\u0000\u0000稜\u0000\u0000\u0000綾\u0000\u0000\u0000菱\u0000\u0000\u0000陵\u0000\u0000\u0000讀\u0000\u0000\u0000拏\u0000\u0000\u0000樂\u0000\u0000\u0000諾\u0000\u0000\u0000丹\u0000\u0000\u0000寧\u0000\u0000\u0000怒\u0000\u0000\u0000率\u0000\u0000\u0000異\u0000\u0000\u0000北\u0000\u0000\u0000磻\u0000\u0000\u0000便\u0000\u0000\u0000復\u0000\u0000\u0000不\u0000\u0000\u0000泌\u0000\u0000\u0000數\u0000\u0000\u0000索\u0000\u0000\u0000參\u0000\u0000\u0000塞\u0000\u0000\u0000省\u0000\u0000\u0000葉\u0000\u0000\u0000說\u0000\u0000\u0000殺\u0000\u0000\u0000辰\u0000\u0000\u0000沈\u0000\u0000\u0000拾\u0000\u0000\u0000若\u0000\u0000\u0000掠\u0000\u0000\u0000略\u0000\u0000\u0000亮\u0000\u0000\u0000兩\u0000\u0000\u0000凉\u0000\u0000\u0000梁\u0000\u0000\u0000糧\u0000\u0000\u0000良\u0000\u0000\u0000諒\u0000\u0000\u0000量\u0000\u0000\u0000勵\u0000\u0000\u0000呂\u0000\u0000\u0000女\u0000\u0000\u0000廬\u0000\u0000\u0000旅\u0000\u0000\u0000濾\u0000\u0000\u0000礪\u0000\u0000\u0000閭\u0000\u0000\u0000驪\u0000\u0000\u0000麗\u0000\u0000\u0000黎\u0000\u0000\u0000力\u0000\u0000\u0000曆\u0000\u0000\u0000歷\u0000\u0000\u0000轢\u0000\u0000\u0000年\u0000\u0000\u0000憐\u0000\u0000\u0000戀\u0000\u0000\u0000撚\u0000\u0000\u0000漣\u0000\u0000\u0000煉\u0000\u0000\u0000璉\u0000\u0000\u0000秊\u0000\u0000\u0000練\u0000\u0000\u0000聯\u0000\u0000\u0000輦\u0000\u0000\u0000蓮\u0000\u0000\u0000連\u0000\u0000\u0000鍊\u0000\u0000\u0000列\u0000\u0000\u0000劣\u0000\u0000\u0000咽\u0000\u0000\u0000烈\u0000\u0000\u0000裂\u0000\u0000\u0000說\u0000\u0000\u0000廉\u0000\u0000\u0000念\u0000\u0000\u0000捻\u0000\u0000\u0000殮\u0000\u0000\u0000簾\u0000\u0000\u0000獵\u0000\u0000\u0000令\u0000\u0000\u0000囹\u0000\u0000\u0000寧\u0000\u0000\u0000嶺\u0000\u0000\u0000怜\u0000\u0000\u0000玲\u0000\u0000\u0000瑩\u0000\u0000\u0000羚\u0000\u0000\u0000聆\u0000\u0000\u0000鈴\u0000\u0000\u0000零\u0000\u0000\u0000靈\u0000\u0000\u0000領\u0000\u0000\u0000例\u0000\u0000\u0000禮\u0000\u0000\u0000醴\u0000\u0000\u0000隸\u0000\u0000\u0000惡\u0000\u0000\u0000了\u0000\u0000\u0000僚\u0000\u0000\u0000寮\u0000\u0000\u0000尿\u0000\u0000\u0000料\u0000\u0000\u0000樂\u0000\u0000\u0000燎\u0000\u0000\u0000療\u0000\u0000\u0000蓼\u0000\u0000\u0000遼\u0000\u0000\u0000龍\u0000\u0000\u0000暈\u0000\u0000\u0000阮\u0000\u0000\u0000劉\u0000\u0000\u0000杻\u0000\u0000\u0000柳\u0000\u0000\u0000流\u0000\u0000\u0000溜\u0000\u0000\u0000琉\u0000\u0000\u0000留\u0000\u0000\u0000硫\u0000\u0000\u0000紐\u0000\u0000\u0000類\u0000\u0000\u0000六\u0000\u0000\u0000戮\u0000\u0000\u0000陸\u0000\u0000\u0000倫\u0000\u0000\u0000崙\u0000\u0000\u0000淪\u0000\u0000\u0000輪\u0000\u0000\u0000律\u0000\u0000\u0000慄\u0000\u0000\u0000栗\u0000\u0000\u0000率\u0000\u0000\u0000隆\u0000\u0000\u0000利\u0000\u0000\u0000吏\u0000\u0000\u0000履\u0000\u0000\u0000易\u0000\u0000\u0000李\u0000\u0000\u0000梨\u0000\u0000\u0000泥\u0000\u0000\u0000理\u0000\u0000\u0000痢\u0000\u0000\u0000罹\u0000\u0000\u0000裏\u0000\u0000\u0000裡\u0000\u0000\u0000里\u0000\u0000\u0000離\u0000\u0000\u0000匿\u0000\u0000\u0000溺\u0000\u0000\u0000吝\u0000\u0000\u0000燐\u0000\u0000\u0000璘\u0000\u0000\u0000藺\u0000\u0000\u0000隣\u0000\u0000\u0000鱗\u0000\u0000\u0000麟\u0000\u0000\u0000林\u0000\u0000\u0000淋\u0000\u0000\u0000臨\u0000\u0000\u0000立\u0000\u0000\u0000笠\u0000\u0000\u0000粒\u0000\u0000\u0000狀\u0000\u0000\u0000炙\u0000\u0000\u0000識\u0000\u0000\u0000什\u0000\u0000\u0000茶\u0000\u0000\u0000刺\u0000\u0000\u0000切\u0000\u0000\u0000度\u0000\u0000\u0000拓\u0000\u0000\u0000糖\u0000\u0000\u0000宅\u0000\u0000\u0000洞\u0000\u0000\u0000暴\u0000\u0000\u0000輻\u0000\u0000\u0000行\u0000\u0000\u0000降\u0000\u0000\u0000見\u0000\u0000\u0000廓\u0000\u0000\u0000兀\u0000\u0000\u0000嗀\u0000\u0000\u0000塚\u0000\u0000\u0000晴\u0000\u0000\u0000凞\u0000\u0000\u0000猪\u0000\u0000\u0000益\u0000\u0000\u0000礼\u0000\u0000\u0000神\u0000\u0000\u0000祥\u0000\u0000\u0000福\u0000\u0000\u0000靖\u0000\u0000\u0000精\u0000\u0000\u0000羽\u0000\u0000\u0000蘒\u0000\u0000\u0000諸\u0000\u0000\u0000逸\u0000\u0000\u0000都\u0000\u0000\u0000飯\u0000\u0000\u0000飼\u0000\u0000\u0000館\u0000\u0000\u0000鶴\u0000\u0000\u0000郞\u0000\u0000\u0000隷\u0000\u0000\u0000侮\u0000\u0000\u0000僧\u0000\u0000\u0000免\u0000\u0000\u0000勉\u0000\u0000\u0000勤\u0000\u0000\u0000卑\u0000\u0000\u0000喝\u0000\u0000\u0000嘆\u0000\u0000\u0000器\u0000\u0000\u0000塀\u0000\u0000\u0000墨\u0000\u0000\u0000層\u0000\u0000\u0000屮\u0000\u0000\u0000悔\u0000\u0000\u0000慨\u0000\u0000\u0000憎\u0000\u0000\u0000懲\u0000\u0000\u0000敏\u0000\u0000\u0000既\u0000\u0000\u0000暑\u0000\u0000\u0000梅\u0000\u0000\u0000海\u0000\u0000\u0000渚\u0000\u0000\u0000漢\u0000\u0000\u0000煮\u0000\u0000\u0000爫\u0000\u0000\u0000琢\u0000\u0000\u0000碑\u0000\u0000\u0000社\u0000\u0000\u0000祉\u0000\u0000\u0000祈\u0000\u0000\u0000祐\u0000\u0000\u0000祖\u0000\u0000\u0000祝\u0000\u0000\u0000禍\u0000\u0000\u0000禎\u0000\u0000\u0000穀\u0000\u0000\u0000突\u0000\u0000\u0000節\u0000\u0000\u0000練\u0000\u0000\u0000縉\u0000\u0000\u0000繁\u0000\u0000\u0000署\u0000\u0000\u0000者\u0000\u0000\u0000臭\u0000\u0000\u0000艹\u0000\u0000\u0000艹\u0000\u0000\u0000著\u0000\u0000\u0000褐\u0000\u0000\u0000視\u0000\u0000\u0000謁\u0000\u0000\u0000謹\u0000\u0000\u0000賓\u0000\u0000\u0000贈\u0000\u0000\u0000辶\u0000\u0000\u0000逸\u0000\u0000\u0000難\u0000\u0000\u0000響\u0000\u0000\u0000頻\u0000\u0000\u0000恵\u0000\u0000\u0000𤋮\u0000\u0000\u0000舘\u0000\u0000\u0000並\u0000\u0000\u0000况\u0000\u0000\u0000全\u0000\u0000\u0000侀\u0000\u0000\u0000充\u0000\u0000\u0000冀\u0000\u0000\u0000勇\u0000\u0000\u0000勺\u0000\u0000\u0000喝\u0000\u0000\u0000啕\u0000\u0000\u0000喙\u0000\u0000\u0000嗢\u0000\u0000\u0000塚\u0000\u0000\u0000墳\u0000\u0000\u0000奄\u0000\u0000\u0000奔\u0000\u0000\u0000婢\u0000\u0000\u0000嬨\u0000\u0000\u0000廒\u0000\u0000\u0000廙\u0000\u0000\u0000彩\u0000\u0000\u0000徭\u0000\u0000\u0000惘\u0000\u0000\u0000慎\u0000\u0000\u0000愈\u0000\u0000\u0000憎\u0000\u0000\u0000慠\u0000\u0000\u0000懲\u0000\u0000\u0000戴\u0000\u0000\u0000揄\u0000\u0000\u0000搜\u0000\u0000\u0000摒\u0000\u0000\u0000敖\u0000\u0000\u0000晴\u0000\u0000\u0000朗\u0000\u0000\u0000望\u0000\u0000\u0000杖\u0000\u0000\u0000歹\u0000\u0000\u0000殺\u0000\u0000\u0000流\u0000\u0000\u0000滛\u0000\u0000\u0000滋\u0000\u0000\u0000漢\u0000\u0000\u0000瀞\u0000\u0000\u0000煮\u0000\u0000\u0000瞧\u0000\u0000\u0000爵\u0000\u0000\u0000犯\u0000\u0000\u0000猪\u0000\u0000\u0000瑱\u0000\u0000\u0000甆\u0000\u0000\u0000画\u0000\u0000\u0000瘝\u0000\u0000\u0000瘟\u0000\u0000\u0000益\u0000\u0000\u0000盛\u0000\u0000\u0000直\u0000\u0000\u0000睊\u0000\u0000\u0000着\u0000\u0000\u0000磌\u0000\u0000\u0000窱\u0000\u0000\u0000節\u0000\u0000\u0000类\u0000\u0000\u0000絛\u0000\u0000\u0000練\u0000\u0000\u0000缾\u0000\u0000\u0000者\u0000\u0000\u0000荒\u0000\u0000\u0000華\u0000\u0000\u0000蝹\u0000\u0000\u0000襁\u0000\u0000\u0000覆\u0000\u0000\u0000視\u0000\u0000\u0000調\u0000\u0000\u0000諸\u0000\u0000\u0000請\u0000\u0000\u0000謁\u0000\u0000\u0000諾\u0000\u0000\u0000諭\u0000\u0000\u0000謹\u0000\u0000\u0000變\u0000\u0000\u0000贈\u0000\u0000\u0000輸\u0000\u0000\u0000遲\u0000\u0000\u0000醙\u0000\u0000\u0000鉶\u0000\u0000\u0000陼\u0000\u0000\u0000難\u0000\u0000\u0000靖\u0000\u0000\u0000韛\u0000\u0000\u0000響\u0000\u0000\u0000頋\u0000\u0000\u0000頻\u0000\u0000\u0000鬒\u0000\u0000\u0000龜\u0000\u0000\u0000𢡊\u0000\u0000\u0000𢡄\u0000\u0000\u0000𣏕\u0000\u0000\u0000㮝\u0000\u0000\u0000䀘\u0000\u0000\u0000䀹\u0000\u0000\u0000𥉉\u0000\u0000\u0000𥳐\u0000\u0000\u0000𧻓\u0000\u0000\u0000齃\u0000\u0000\u0000龎\u0000\u0000\u0000יִ\u0000\u0000ײַ\u0000\u0000שׁ\u0000\u0000שׂ\u0000\u0000שּׁ\u0000שּׂ\u0000אַ\u0000\u0000אָ\u0000\u0000אּ\u0000\u0000בּ\u0000\u0000גּ\u0000\u0000דּ\u0000\u0000הּ\u0000\u0000וּ\u0000\u0000זּ\u0000\u0000טּ\u0000\u0000יּ\u0000\u0000ךּ\u0000\u0000כּ\u0000\u0000לּ\u0000\u0000מּ\u0000\u0000נּ\u0000\u0000סּ\u0000\u0000ףּ\u0000\u0000פּ\u0000\u0000צּ\u0000\u0000קּ\u0000\u0000רּ\u0000\u0000שּ\u0000\u0000תּ\u0000\u0000וֹ\u0000\u0000בֿ\u0000\u0000כֿ\u0000\u0000פֿ\u0000\u0000𐗉\u0000\u0000𐗤\u0000\u0000𑂚\u0000\u0000𑂜\u0000\u0000𑂫\u0000\u0000𑄮\u0000\u0000𑄯\u0000\u0000𑍋\u0000\u0000𑍌\u0000\u0000𑎃\u0000\u0000𑎅\u0000\u0000𑎎\u0000\u0000𑎑\u0000\u0000𑏅\u0000\u0000𑏇\u0000\u0000𑏈\u0000\u0000𑒻\u0000\u0000𑒼\u0000\u0000𑒾\u0000\u0000𑖺\u0000\u0000𑖻\u0000\u0000𑤸\u0000\u0000𖄡\u0000\u0000𖄢\u0000\u0000𖄣\u0000\u0000𖄤\u0000\u0000𖄥\u0000\u0000𖄦\u0000𖄧\u0000𖄨\u0000𖵨\u0000\u0000𖵩\u0000\u0000𖵪\u0000𝅗𝅥\u0000\u0000𝅘𝅥\u0000\u0000𝅘𝅥𝅮\u0000𝅘𝅥𝅯\u0000𝅘𝅥𝅰\u0000𝅘𝅥𝅱\u0000𝅘𝅥𝅲\u0000𝆹𝅥\u0000\u0000𝆺𝅥\u0000\u0000𝆹𝅥𝅮\u0000𝆺𝅥𝅮\u0000𝆹𝅥𝅯\u0000𝆺𝅥𝅯\u0000丽\u0000\u0000\u0000丸\u0000\u0000\u0000乁\u0000\u0000\u0000𠄢\u0000\u0000\u0000你\u0000\u0000\u0000侮\u0000\u0000\u0000侻\u0000\u0000\u0000倂\u0000\u0000\u0000偺\u0000\u0000\u0000備\u0000\u0000\u0000僧\u0000\u0000\u0000像\u0000\u0000\u0000㒞\u0000\u0000\u0000𠘺\u0000\u0000\u0000免\u0000\u0000\u0000兔\u0000\u0000\u0000兤\u0000\u0000\u0000具\u0000\u0000\u0000𠔜\u0000\u0000\u0000㒹\u0000\u0000\u0000內\u0000\u0000\u0000再\u0000\u0000\u0000𠕋\u0000\u0000\u0000冗\u0000\u0000\u0000冤\u0000\u0000\u0000仌\u0000\u0000\u0000冬\u0000\u0000\u0000况\u0000\u0000\u0000𩇟\u0000\u0000\u0000凵\u0000\u0000\u0000刃\u0000\u0000\u0000㓟\u0000\u0000\u0000刻\u0000\u0000\u0000剆\u0000\u0000\u0000割\u0000\u0000\u0000剷\u0000\u0000\u0000㔕\u0000\u0000\u0000勇\u0000\u0000\u0000勉\u0000\u0000\u0000勤\u0000\u0000\u0000勺\u0000\u0000\u0000包\u0000\u0000\u0000匆\u0000\u0000\u0000北\u0000\u0000\u0000卉\u0000\u0000\u0000卑\u0000\u0000\u0000博\u0000\u0000\u0000即\u0000\u0000\u0000卽\u0000\u0000\u0000卿\u0000\u0000\u0000卿\u0000\u0000\u0000卿\u0000\u0000\u0000𠨬\u0000\u0000\u0000灰\u0000\u0000\u0000及\u0000\u0000\u0000叟\u0000\u0000\u0000𠭣\u0000\u0000\u0000叫\u0000\u0000\u0000叱\u0000\u0000\u0000吆\u0000\u0000\u0000咞\u0000\u0000\u0000吸\u0000\u0000\u0000呈\u0000\u0000\u0000周\u0000\u0000\u0000咢\u0000\u0000\u0000哶\u0000\u0000\u0000唐\u0000\u0000\u0000啓\u0000\u0000\u0000啣\u0000\u0000\u0000善\u0000\u0000\u0000善\u0000\u0000\u0000喙\u0000\u0000\u0000喫\u0000\u0000\u0000喳\u0000\u0000\u0000嗂\u0000\u0000\u0000圖\u0000\u0000\u0000嘆\u0000\u0000\u0000圗\u0000\u0000\u0000噑\u0000\u0000\u0000噴\u0000\u0000\u0000切\u0000\u0000\u0000壮\u0000\u0000\u0000城\u0000\u0000\u0000埴\u0000\u0000\u0000堍\u0000\u0000\u0000型\u0000\u0000\u0000堲\u0000\u0000\u0000報\u0000\u0000\u0000墬\u0000\u0000\u0000𡓤\u0000\u0000\u0000売\u0000\u0000\u0000壷\u0000\u0000\u0000夆\u0000\u0000\u0000多\u0000\u0000\u0000夢\u0000\u0000\u0000奢\u0000\u0000\u0000𡚨\u0000\u0000\u0000𡛪\u0000\u0000\u0000姬\u0000\u0000\u0000娛\u0000\u0000\u0000娧\u0000\u0000\u0000姘\u0000\u0000\u0000婦\u0000\u0000\u0000㛮\u0000\u0000\u0000㛼\u0000\u0000\u0000嬈\u0000\u0000\u0000嬾\u0000\u0000\u0000嬾\u0000\u0000\u0000𡧈\u0000\u0000\u0000寃\u0000\u0000\u0000寘\u0000\u0000\u0000寧\u0000\u0000\u0000寳\u0000\u0000\u0000𡬘\u0000\u0000\u0000寿\u0000\u0000\u0000将\u0000\u0000\u0000当\u0000\u0000\u0000尢\u0000\u0000\u0000㞁\u0000\u0000\u0000屠\u0000\u0000\u0000屮\u0000\u0000\u0000峀\u0000\u0000\u0000岍\u0000\u0000\u0000𡷤\u0000\u0000\u0000嵃\u0000\u0000\u0000𡷦\u0000\u0000\u0000嵮\u0000\u0000\u0000嵫\u0000\u0000\u0000嵼\u0000\u0000\u0000巡\u0000\u0000\u0000巢\u0000\u0000\u0000㠯\u0000\u0000\u0000巽\u0000\u0000\u0000帨\u0000\u0000\u0000帽\u0000\u0000\u0000幩\u0000\u0000\u0000㡢\u0000\u0000\u0000𢆃\u0000\u0000\u0000㡼\u0000\u0000\u0000庰\u0000\u0000\u0000庳\u0000\u0000\u0000庶\u0000\u0000\u0000廊\u0000\u0000\u0000𪎒\u0000\u0000\u0000廾\u0000\u0000\u0000𢌱\u0000\u0000\u0000𢌱\u0000\u0000\u0000舁\u0000\u0000\u0000弢\u0000\u0000\u0000弢\u0000\u0000\u0000㣇\u0000\u0000\u0000𣊸\u0000\u0000\u0000𦇚\u0000\u0000\u0000形\u0000\u0000\u0000彫\u0000\u0000\u0000㣣\u0000\u0000\u0000徚\u0000\u0000\u0000忍\u0000\u0000\u0000志\u0000\u0000\u0000忹\u0000\u0000\u0000悁\u0000\u0000\u0000㤺\u0000\u0000\u0000㤜\u0000\u0000\u0000悔\u0000\u0000\u0000𢛔\u0000\u0000\u0000惇\u0000\u0000\u0000慈\u0000\u0000\u0000慌\u0000\u0000\u0000慎\u0000\u0000\u0000慌\u0000\u0000\u0000慺\u0000\u0000\u0000憎\u0000\u0000\u0000憲\u0000\u0000\u0000憤\u0000\u0000\u0000憯\u0000\u0000\u0000懞\u0000\u0000\u0000懲\u0000\u0000\u0000懶\u0000\u0000\u0000成\u0000\u0000\u0000戛\u0000\u0000\u0000扝\u0000\u0000\u0000抱\u0000\u0000\u0000拔\u0000\u0000\u0000捐\u0000\u0000\u0000𢬌\u0000\u0000\u0000挽\u0000\u0000\u0000拼\u0000\u0000\u0000捨\u0000\u0000\u0000掃\u0000\u0000\u0000揤\u0000\u0000\u0000𢯱\u0000\u0000\u0000搢\u0000\u0000\u0000揅\u0000\u0000\u0000掩\u0000\u0000\u0000㨮\u0000\u0000\u0000摩\u0000\u0000\u0000摾\u0000\u0000\u0000撝\u0000\u0000\u0000摷\u0000\u0000\u0000㩬\u0000\u0000\u0000敏\u0000\u0000\u0000敬\u0000\u0000\u0000𣀊\u0000\u0000\u0000旣\u0000\u0000\u0000書\u0000\u0000\u0000晉\u0000\u0000\u0000㬙\u0000\u0000\u0000暑\u0000\u0000\u0000㬈\u0000\u0000\u0000㫤\u0000\u0000\u0000冒\u0000\u0000\u0000冕\u0000\u0000\u0000最\u0000\u0000\u0000暜\u0000\u0000\u0000肭\u0000\u0000\u0000䏙\u0000\u0000\u0000朗\u0000\u0000\u0000望\u0000\u0000\u0000朡\u0000\u0000\u0000杞\u0000\u0000\u0000杓\u0000\u0000\u0000𣏃\u0000\u0000\u0000㭉\u0000\u0000\u0000柺\u0000\u0000\u0000枅\u0000\u0000\u0000桒\u0000\u0000\u0000梅\u0000\u0000\u0000𣑭\u0000\u0000\u0000梎\u0000\u0000\u0000栟\u0000\u0000\u0000椔\u0000\u0000\u0000㮝\u0000\u0000\u0000楂\u0000\u0000\u0000榣\u0000\u0000\u0000槪\u0000\u0000\u0000檨\u0000\u0000\u0000𣚣\u0000\u0000\u0000櫛\u0000\u0000\u0000㰘\u0000\u0000\u0000次\u0000\u0000\u0000𣢧\u0000\u0000\u0000歔\u0000\u0000\u0000㱎\u0000\u0000\u0000歲\u0000\u0000\u0000殟\u0000\u0000\u0000殺\u0000\u0000\u0000殻\u0000\u0000\u0000𣪍\u0000\u0000\u0000𡴋\u0000\u0000\u0000𣫺\u0000\u0000\u0000汎\u0000\u0000\u0000𣲼\u0000\u0000\u0000沿\u0000\u0000\u0000泍\u0000\u0000\u0000汧\u0000\u0000\u0000洖\u0000\u0000\u0000派\u0000\u0000\u0000海\u0000\u0000\u0000流\u0000\u0000\u0000浩\u0000\u0000\u0000浸\u0000\u0000\u0000涅\u0000\u0000\u0000𣴞\u0000\u0000\u0000洴\u0000\u0000\u0000港\u0000\u0000\u0000湮\u0000\u0000\u0000㴳\u0000\u0000\u0000滋\u0000\u0000\u0000滇\u0000\u0000\u0000𣻑\u0000\u0000\u0000淹\u0000\u0000\u0000潮\u0000\u0000\u0000𣽞\u0000\u0000\u0000𣾎\u0000\u0000\u0000濆\u0000\u0000\u0000瀹\u0000\u0000\u0000瀞\u0000\u0000\u0000瀛\u0000\u0000\u0000㶖\u0000\u0000\u0000灊\u0000\u0000\u0000災\u0000\u0000\u0000灷\u0000\u0000\u0000炭\u0000\u0000\u0000𠔥\u0000\u0000\u0000煅\u0000\u0000\u0000𤉣\u0000\u0000\u0000熜\u0000\u0000\u0000𤎫\u0000\u0000\u0000爨\u0000\u0000\u0000爵\u0000\u0000\u0000牐\u0000\u0000\u0000𤘈\u0000\u0000\u0000犀\u0000\u0000\u0000犕\u0000\u0000\u0000𤜵\u0000\u0000\u0000𤠔\u0000\u0000\u0000獺\u0000\u0000\u0000王\u0000\u0000\u0000㺬\u0000\u0000\u0000玥\u0000\u0000\u0000㺸\u0000\u0000\u0000㺸\u0000\u0000\u0000瑇\u0000\u0000\u0000瑜\u0000\u0000\u0000瑱\u0000\u0000\u0000璅\u0000\u0000\u0000瓊\u0000\u0000\u0000㼛\u0000\u0000\u0000甤\u0000\u0000\u0000𤰶\u0000\u0000\u0000甾\u0000\u0000\u0000𤲒\u0000\u0000\u0000異\u0000\u0000\u0000𢆟\u0000\u0000\u0000瘐\u0000\u0000\u0000𤾡\u0000\u0000\u0000𤾸\u0000\u0000\u0000𥁄\u0000\u0000\u0000㿼\u0000\u0000\u0000䀈\u0000\u0000\u0000直\u0000\u0000\u0000𥃳\u0000\u0000\u0000𥃲\u0000\u0000\u0000𥄙\u0000\u0000\u0000𥄳\u0000\u0000\u0000眞\u0000\u0000\u0000真\u0000\u0000\u0000真\u0000\u0000\u0000睊\u0000\u0000\u0000䀹\u0000\u0000\u0000瞋\u0000\u0000\u0000䁆\u0000\u0000\u0000䂖\u0000\u0000\u0000𥐝\u0000\u0000\u0000硎\u0000\u0000\u0000碌\u0000\u0000\u0000磌\u0000\u0000\u0000䃣\u0000\u0000\u0000𥘦\u0000\u0000\u0000祖\u0000\u0000\u0000𥚚\u0000\u0000\u0000𥛅\u0000\u0000\u0000福\u0000\u0000\u0000秫\u0000\u0000\u0000䄯\u0000\u0000\u0000穀\u0000\u0000\u0000穊\u0000\u0000\u0000穏\u0000\u0000\u0000𥥼\u0000\u0000\u0000𥪧\u0000\u0000\u0000𥪧\u0000\u0000\u0000竮\u0000\u0000\u0000䈂\u0000\u0000\u0000𥮫\u0000\u0000\u0000篆\u0000\u0000\u0000築\u0000\u0000\u0000䈧\u0000\u0000\u0000𥲀\u0000\u0000\u0000糒\u0000\u0000\u0000䊠\u0000\u0000\u0000糨\u0000\u0000\u0000糣\u0000\u0000\u0000紀\u0000\u0000\u0000𥾆\u0000\u0000\u0000絣\u0000\u0000\u0000䌁\u0000\u0000\u0000緇\u0000\u0000\u0000縂\u0000\u0000\u0000繅\u0000\u0000\u0000䌴\u0000\u0000\u0000𦈨\u0000\u0000\u0000𦉇\u0000\u0000\u0000䍙\u0000\u0000\u0000𦋙\u0000\u0000\u0000罺\u0000\u0000\u0000𦌾\u0000\u0000\u0000羕\u0000\u0000\u0000翺\u0000\u0000\u0000者\u0000\u0000\u0000𦓚\u0000\u0000\u0000𦔣\u0000\u0000\u0000聠\u0000\u0000\u0000𦖨\u0000\u0000\u0000聰\u0000\u0000\u0000𣍟\u0000\u0000\u0000䏕\u0000\u0000\u0000育\u0000\u0000\u0000脃\u0000\u0000\u0000䐋\u0000\u0000\u0000脾\u0000\u0000\u0000媵\u0000\u0000\u0000𦞧\u0000\u0000\u0000𦞵\u0000\u0000\u0000𣎓\u0000\u0000\u0000𣎜\u0000\u0000\u0000舁\u0000\u0000\u0000舄\u0000\u0000\u0000辞\u0000\u0000\u0000䑫\u0000\u0000\u0000芑\u0000\u0000\u0000芋\u0000\u0000\u0000芝\u0000\u0000\u0000劳\u0000\u0000\u0000花\u0000\u0000\u0000芳\u0000\u0000\u0000芽\u0000\u0000\u0000苦\u0000\u0000\u0000𦬼\u0000\u0000\u0000若\u0000\u0000\u0000茝\u0000\u0000\u0000荣\u0000\u0000\u0000莭\u0000\u0000\u0000茣\u0000\u0000\u0000莽\u0000\u0000\u0000菧\u0000\u0000\u0000著\u0000\u0000\u0000荓\u0000\u0000\u0000菊\u0000\u0000\u0000菌\u0000\u0000\u0000菜\u0000\u0000\u0000𦰶\u0000\u0000\u0000𦵫\u0000\u0000\u0000𦳕\u0000\u0000\u0000䔫\u0000\u0000\u0000蓱\u0000\u0000\u0000蓳\u0000\u0000\u0000蔖\u0000\u0000\u0000𧏊\u0000\u0000\u0000蕤\u0000\u0000\u0000𦼬\u0000\u0000\u0000䕝\u0000\u0000\u0000䕡\u0000\u0000\u0000𦾱\u0000\u0000\u0000𧃒\u0000\u0000\u0000䕫\u0000\u0000\u0000虐\u0000\u0000\u0000虜\u0000\u0000\u0000虧\u0000\u0000\u0000虩\u0000\u0000\u0000蚩\u0000\u0000\u0000蚈\u0000\u0000\u0000蜎\u0000\u0000\u0000蛢\u0000\u0000\u0000蝹\u0000\u0000\u0000蜨\u0000\u0000\u0000蝫\u0000\u0000\u0000螆\u0000\u0000\u0000䗗\u0000\u0000\u0000蟡\u0000\u0000\u0000蠁\u0000\u0000\u0000䗹\u0000\u0000\u0000衠\u0000\u0000\u0000衣\u0000\u0000\u0000𧙧\u0000\u0000\u0000裗\u0000\u0000\u0000裞\u0000\u0000\u0000䘵\u0000\u0000\u0000裺\u0000\u0000\u0000㒻\u0000\u0000\u0000𧢮\u0000\u0000\u0000𧥦\u0000\u0000\u0000䚾\u0000\u0000\u0000䛇\u0000\u0000\u0000誠\u0000\u0000\u0000諭\u0000\u0000\u0000變\u0000\u0000\u0000豕\u0000\u0000\u0000𧲨\u0000\u0000\u0000貫\u0000\u0000\u0000賁\u0000\u0000\u0000贛\u0000\u0000\u0000起\u0000\u0000\u0000𧼯\u0000\u0000\u0000𠠄\u0000\u0000\u0000跋\u0000\u0000\u0000趼\u0000\u0000\u0000跰\u0000\u0000\u0000𠣞\u0000\u0000\u0000軔\u0000\u0000\u0000輸\u0000\u0000\u0000𨗒\u0000\u0000\u0000𨗭\u0000\u0000\u0000邔\u0000\u0000\u0000郱\u0000\u0000\u0000鄑\u0000\u0000\u0000𨜮\u0000\u0000\u0000鄛\u0000\u0000\u0000鈸\u0000\u0000\u0000鋗\u0000\u0000\u0000鋘\u0000\u0000\u0000鉼\u0000\u0000\u0000鏹\u0000\u0000\u0000鐕\u0000\u0000\u0000𨯺\u0000\u0000\u0000開\u0000\u0000\u0000䦕\u0000\u0000\u0000閷\u0000\u0000\u0000𨵷\u0000\u0000\u0000䧦\u0000\u0000\u0000雃\u0000\u0000\u0000嶲\u0000\u0000\u0000霣\u0000\u0000\u0000𩅅\u0000\u0000\u0000𩈚\u0000\u0000\u0000䩮\u0000\u0000\u0000䩶\u0000\u0000\u0000韠\u0000\u0000\u0000𩐊\u0000\u0000\u0000䪲\u0000\u0000\u0000𩒖\u0000\u0000\u0000頋\u0000\u0000\u0000頋\u0000\u0000\u0000頩\u0000\u0000\u0000𩖶\u0000\u0000\u0000飢\u0000\u0000\u0000䬳\u0000\u0000\u0000餩\u0000\u0000\u0000馧\u0000\u0000\u0000駂\u0000\u0000\u0000駾\u0000\u0000\u0000䯎\u0000\u0000\u0000𩬰\u0000\u0000\u0000鬒\u0000\u0000\u0000鱀\u0000\u0000\u0000鳽\u0000\u0000\u0000䳎\u0000\u0000\u0000䳭\u0000\u0000\u0000鵧\u0000\u0000\u0000𪃎\u0000\u0000\u0000䳸\u0000\u0000\u0000𪄅\u0000\u0000\u0000𪈎\u0000\u0000\u0000𪊑\u0000\u0000\u0000麻\u0000\u0000\u0000䵖\u0000\u0000\u0000黹\u0000\u0000\u0000黾\u0000\u0000\u0000鼅\u0000\u0000\u0000鼏\u0000\u0000\u0000鼖\u0000\u0000\u0000鼻\u0000\u0000\u0000𪘀\u0000\u0000\u0000"
+
 
     set _bm25_mark_class to to(ch)
-        set bm25_mc_found to collections.get(_bm25_ccc_table, ch)
-        if bm25_mc_found.value is not nothing then
-            give back bm25_mc_found.value
+        set bm25_mc_pos to text.index_of(_bm25_ccc_keys, ch)
+        if bm25_mc_pos is nothing then
+            // Bounded non-failing fallback for combining marks introduced by
+            // a newer Unicode version than the pinned table. Canonical
+            // combining class 230 (above) is the standard default for unknown
+            // marks and keeps valid input processing instead of failing.
+            if _bm25_is_mark(ch) then
+                give back 230
+            end
+            give back 0
         end
-        // Fail closed for combining marks missing from the explicit ccc table
-        // rather than silently defaulting to 230, which would misorder marks
-        // whose true canonical class is not 230 (e.g. nukta/virama/other scripts).
-        if _bm25_is_mark(ch) then
-            _bm25_fail("unsupported combining mark in text")
+        set bm25_mc_char to text.slice(_bm25_ccc_classes, bm25_mc_pos, 1)
+        set bm25_mc_bytes to bytes.from_text(bm25_mc_char)
+        if length(bm25_mc_bytes) is 1 then
+            give back bm25_mc_bytes[0]
         end
-        give back 0
+        give back (bm25_mc_bytes[0] - 192) * 64 + (bm25_mc_bytes[1] - 128)
     end
 
     // Stable linear bucket ordering by true ccc. Class 0 marks delimit
@@ -518,169 +753,163 @@ module ai_bm25_rank
         give back bm25_sm_out
     end
 
-    // Full canonical decomposition (NFD, non-Hangul) and canonical
-    // composition pair tables generated from Unicode data. Precomposed
-    // characters decompose before mark reordering so equivalent spellings
-    // share one canonical form; unsupported marks still fail closed through
-    // the combining-class table.
-    // Hangul syllables use algorithmic NFD/NFC rather than table entries.
-    constant BM25_HANGUL_L_JAMO to "ᄀᄁᄂᄃᄄᄅᄆᄇᄈᄉᄊᄋᄌᄍᄎᄏᄐᄑᄒ"
-    constant BM25_HANGUL_V_JAMO to "ᅡᅢᅣᅤᅥᅦᅧᅨᅩᅪᅫᅬᅭᅮᅯᅰᅱᅲᅳᅴᅵ"
-    constant BM25_HANGUL_T_JAMO to "ᆨᆩᆪᆫᆬᆭᆮᆯᆰᆱᆲᆳᆴᆵᆶᆷᆸᆹᆺᆻᆼᆽᆾᆿᇀᇁᇂ"
-    constant BM25_CANONICAL_DECOMP_CHUNKS to [
-        "ÀÀ|ÁÁ|ÂÂ|ÃÃ|ÄÄ|ÅÅ|ÇÇ|ÈÈ|ÉÉ|ÊÊ|ËË|ÌÌ|ÍÍ|ÎÎ|ÏÏ|ÑÑ|ÒÒ|ÓÓ|ÔÔ|ÕÕ|ÖÖ|ÙÙ|ÚÚ|ÛÛ|ÜÜ|ÝÝ|àà|áá|ââ|ãã|ää|åå|çç|èè|éé|êê|ëë|ìì|íí|îî|ïï|ññ|òò|óó|ôô|õõ|öö|ùù|úú|ûû|üü|ýý|ÿÿ|ĀĀ|āā|ĂĂ|ăă|ĄĄ|ąą|ĆĆ|ćć|ĈĈ|ĉĉ|ĊĊ|ċċ|ČČ|čč|ĎĎ|ďď|ĒĒ|ēē|ĔĔ|ĕĕ|ĖĖ|ėė|ĘĘ|ęę|ĚĚ|ěě|ĜĜ|ĝĝ|ĞĞ|ğğ|ĠĠ|ġġ|ĢĢ|ģģ|ĤĤ|ĥĥ|ĨĨ|ĩĩ|ĪĪ|īī|ĬĬ|ĭĭ|ĮĮ|įį|İİ|ĴĴ|ĵĵ|ĶĶ|ķķ|ĹĹ|ĺĺ|ĻĻ|ļļ|ĽĽ|ľľ|ŃŃ|ńń|ŅŅ|ņņ|ŇŇ|ňň|ŌŌ|ōō|ŎŎ|ŏŏ|ŐŐ|őő|ŔŔ|ŕŕ|ŖŖ|ŗŗ|ŘŘ|řř|ŚŚ|śś|ŜŜ|ŝŝ|ŞŞ|şş|ŠŠ|šš|ŢŢ|ţţ|ŤŤ|ťť|ŨŨ|ũũ|ŪŪ|ūū|ŬŬ|ŭŭ|ŮŮ|ůů|ŰŰ|űű|ŲŲ|ųų|ŴŴ|ŵŵ|ŶŶ|ŷŷ|ŸŸ|ŹŹ|źź|ŻŻ|żż|ŽŽ|žž|ƠƠ|ơơ|ƯƯ|ưư|ǍǍ|ǎǎ|ǏǏ|ǐǐ|ǑǑ|ǒǒ|ǓǓ|ǔǔ|ǕǕ|ǖǖ|ǗǗ|ǘǘ|ǙǙ|ǚǚ|ǛǛ|ǜǜ|ǞǞ|ǟǟ|ǠǠ|ǡǡ|ǢǢ|ǣǣ|ǦǦ|ǧǧ|ǨǨ|ǩǩ|ǪǪ|ǫǫ|ǬǬ|ǭǭ|ǮǮ|ǯǯ|ǰǰ|ǴǴ|ǵǵ|ǸǸ|ǹǹ|ǺǺ|ǻǻ|ǼǼ|ǽǽ|ǾǾ|ǿǿ|ȀȀ|ȁȁ|ȂȂ|ȃȃ|ȄȄ|ȅȅ|ȆȆ|ȇȇ|ȈȈ|ȉȉ|ȊȊ|ȋȋ|ȌȌ|",
-        "ȍȍ|ȎȎ|ȏȏ|ȐȐ|ȑȑ|ȒȒ|ȓȓ|ȔȔ|ȕȕ|ȖȖ|ȗȗ|ȘȘ|șș|ȚȚ|țț|ȞȞ|ȟȟ|ȦȦ|ȧȧ|ȨȨ|ȩȩ|ȪȪ|ȫȫ|ȬȬ|ȭȭ|ȮȮ|ȯȯ|ȰȰ|ȱȱ|ȲȲ|ȳȳ|̀̀|́́|̓̓|̈́̈́|ʹʹ|;;|΅΅|ΆΆ|··|ΈΈ|ΉΉ|ΊΊ|ΌΌ|ΎΎ|ΏΏ|ΐΐ|ΪΪ|ΫΫ|άά|έέ|ήή|ίί|ΰΰ|ϊϊ|ϋϋ|όό|ύύ|ώώ|ϓϓ|ϔϔ|ЀЀ|ЁЁ|ЃЃ|ЇЇ|ЌЌ|ЍЍ|ЎЎ|ЙЙ|йй|ѐѐ|ёё|ѓѓ|її|ќќ|ѝѝ|ўў|ѶѶ|ѷѷ|ӁӁ|ӂӂ|ӐӐ|ӑӑ|ӒӒ|ӓӓ|ӖӖ|ӗӗ|ӚӚ|ӛӛ|ӜӜ|ӝӝ|ӞӞ|ӟӟ|ӢӢ|ӣӣ|ӤӤ|ӥӥ|ӦӦ|ӧӧ|ӪӪ|ӫӫ|ӬӬ|ӭӭ|ӮӮ|ӯӯ|ӰӰ|ӱӱ|ӲӲ|ӳӳ|ӴӴ|ӵӵ|ӸӸ|ӹӹ|آآ|أأ|ؤؤ|إإ|ئئ|ۀۀ|ۂۂ|ۓۓ|ऩऩ|ऱऱ|ऴऴ|क़क़|ख़ख़|ग़ग़|ज़ज़|ड़ड़|ढ़ढ़|फ़फ़|य़य़|োো|ৌৌ|ড়ড়|ঢ়ঢ়|য়য়|ਲ਼ਲ਼|ਸ਼ਸ਼|ਖ਼ਖ਼|ਗ਼ਗ਼|ਜ਼ਜ਼|ਫ਼ਫ਼|ୈୈ|ୋୋ|ୌୌ|ଡ଼ଡ଼|ଢ଼ଢ଼|ஔஔ|ொொ|ோோ|ௌௌ|ైై|ೀೀ|ೇೇ|ೈೈ|ೊೊ|ೋೋ|ൊൊ|ോോ|ൌൌ|ේේ|ොො|ෝෝ|ෞෞ|གྷགྷ|ཌྷཌྷ|དྷདྷ|བྷབྷ|ཛྷཛྷ|ཀྵཀྵ|ཱཱིི|ཱཱུུ|ྲྀྲྀ|ླྀླྀ|ཱཱྀྀ|ྒྷྒྷ|ྜྷྜྷ|ྡྷྡྷ|ྦྷྦྷ|ྫྷྫྷ|ྐྵྐྵ|ဦဦ|ᬆᬆ|ᬈᬈ|ᬊᬊ|ᬌᬌ|ᬎᬎ|ᬒᬒ|ᬻᬻ|ᬽᬽ|ᭀᭀ|ᭁᭁ|ᭃᭃ|ḀḀ|ḁḁ|ḂḂ|ḃḃ|ḄḄ|ḅḅ|ḆḆ|ḇḇ|ḈḈ|ḉḉ|ḊḊ|ḋḋ|ḌḌ|ḍḍ|ḎḎ|ḏḏ|ḐḐ|ḑḑ|ḒḒ|ḓḓ|ḔḔ|ḕḕ|ḖḖ|ḗḗ|ḘḘ|ḙḙ|ḚḚ|ḛḛ|",
-        "ḜḜ|ḝḝ|ḞḞ|ḟḟ|ḠḠ|ḡḡ|ḢḢ|ḣḣ|ḤḤ|ḥḥ|ḦḦ|ḧḧ|ḨḨ|ḩḩ|ḪḪ|ḫḫ|ḬḬ|ḭḭ|ḮḮ|ḯḯ|ḰḰ|ḱḱ|ḲḲ|ḳḳ|ḴḴ|ḵḵ|ḶḶ|ḷḷ|ḸḸ|ḹḹ|ḺḺ|ḻḻ|ḼḼ|ḽḽ|ḾḾ|ḿḿ|ṀṀ|ṁṁ|ṂṂ|ṃṃ|ṄṄ|ṅṅ|ṆṆ|ṇṇ|ṈṈ|ṉṉ|ṊṊ|ṋṋ|ṌṌ|ṍṍ|ṎṎ|ṏṏ|ṐṐ|ṑṑ|ṒṒ|ṓṓ|ṔṔ|ṕṕ|ṖṖ|ṗṗ|ṘṘ|ṙṙ|ṚṚ|ṛṛ|ṜṜ|ṝṝ|ṞṞ|ṟṟ|ṠṠ|ṡṡ|ṢṢ|ṣṣ|ṤṤ|ṥṥ|ṦṦ|ṧṧ|ṨṨ|ṩṩ|ṪṪ|ṫṫ|ṬṬ|ṭṭ|ṮṮ|ṯṯ|ṰṰ|ṱṱ|ṲṲ|ṳṳ|ṴṴ|ṵṵ|ṶṶ|ṷṷ|ṸṸ|ṹṹ|ṺṺ|ṻṻ|ṼṼ|ṽṽ|ṾṾ|ṿṿ|ẀẀ|ẁẁ|ẂẂ|ẃẃ|ẄẄ|ẅẅ|ẆẆ|ẇẇ|ẈẈ|ẉẉ|ẊẊ|ẋẋ|ẌẌ|ẍẍ|ẎẎ|ẏẏ|ẐẐ|ẑẑ|ẒẒ|ẓẓ|ẔẔ|ẕẕ|ẖẖ|ẗẗ|ẘẘ|ẙẙ|ẛẛ|ẠẠ|ạạ|ẢẢ|ảả|ẤẤ|ấấ|ẦẦ|ầầ|ẨẨ|ẩẩ|ẪẪ|ẫẫ|ẬẬ|ậậ|ẮẮ|ắắ|ẰẰ|ằằ|ẲẲ|ẳẳ|ẴẴ|ẵẵ|ẶẶ|ặặ|ẸẸ|ẹẹ|ẺẺ|ẻẻ|ẼẼ|ẽẽ|ẾẾ|ếế|ỀỀ|ềề|ỂỂ|ểể|ỄỄ|ễễ|ỆỆ|ệệ|ỈỈ|ỉỉ|ỊỊ|ịị|ỌỌ|ọọ|ỎỎ|ỏỏ|ỐỐ|ốố|ỒỒ|ồồ|ỔỔ|ổổ|ỖỖ|ỗỗ|ỘỘ|ộộ|ỚỚ|ớớ|ỜỜ|ờờ|ỞỞ|ởở|ỠỠ|ỡỡ|ỢỢ|ợợ|ỤỤ|ụụ|ỦỦ|ủủ|ỨỨ|ứứ|ỪỪ|ừừ|ỬỬ|",
-        "ửử|ỮỮ|ữữ|ỰỰ|ựự|ỲỲ|ỳỳ|ỴỴ|ỵỵ|ỶỶ|ỷỷ|ỸỸ|ỹỹ|ἀἀ|ἁἁ|ἂἂ|ἃἃ|ἄἄ|ἅἅ|ἆἆ|ἇἇ|ἈἈ|ἉἉ|ἊἊ|ἋἋ|ἌἌ|ἍἍ|ἎἎ|ἏἏ|ἐἐ|ἑἑ|ἒἒ|ἓἓ|ἔἔ|ἕἕ|ἘἘ|ἙἙ|ἚἚ|ἛἛ|ἜἜ|ἝἝ|ἠἠ|ἡἡ|ἢἢ|ἣἣ|ἤἤ|ἥἥ|ἦἦ|ἧἧ|ἨἨ|ἩἩ|ἪἪ|ἫἫ|ἬἬ|ἭἭ|ἮἮ|ἯἯ|ἰἰ|ἱἱ|ἲἲ|ἳἳ|ἴἴ|ἵἵ|ἶἶ|ἷἷ|ἸἸ|ἹἹ|ἺἺ|ἻἻ|ἼἼ|ἽἽ|ἾἾ|ἿἿ|ὀὀ|ὁὁ|ὂὂ|ὃὃ|ὄὄ|ὅὅ|ὈὈ|ὉὉ|ὊὊ|ὋὋ|ὌὌ|ὍὍ|ὐὐ|ὑὑ|ὒὒ|ὓὓ|ὔὔ|ὕὕ|ὖὖ|ὗὗ|ὙὙ|ὛὛ|ὝὝ|ὟὟ|ὠὠ|ὡὡ|ὢὢ|ὣὣ|ὤὤ|ὥὥ|ὦὦ|ὧὧ|ὨὨ|ὩὩ|ὪὪ|ὫὫ|ὬὬ|ὭὭ|ὮὮ|ὯὯ|ὰὰ|άά|ὲὲ|έέ|ὴὴ|ήή|ὶὶ|ίί|ὸὸ|όό|ὺὺ|ύύ|ὼὼ|ώώ|ᾀᾀ|ᾁᾁ|ᾂᾂ|ᾃᾃ|ᾄᾄ|ᾅᾅ|ᾆᾆ|ᾇᾇ|ᾈᾈ|ᾉᾉ|ᾊᾊ|ᾋᾋ|ᾌᾌ|ᾍᾍ|ᾎᾎ|ᾏᾏ|ᾐᾐ|ᾑᾑ|ᾒᾒ|ᾓᾓ|ᾔᾔ|ᾕᾕ|ᾖᾖ|ᾗᾗ|ᾘᾘ|ᾙᾙ|ᾚᾚ|ᾛᾛ|ᾜᾜ|ᾝᾝ|ᾞᾞ|ᾟᾟ|ᾠᾠ|ᾡᾡ|ᾢᾢ|ᾣᾣ|ᾤᾤ|ᾥᾥ|ᾦᾦ|ᾧᾧ|ᾨᾨ|ᾩᾩ|ᾪᾪ|ᾫᾫ|ᾬᾬ|ᾭᾭ|ᾮᾮ|ᾯᾯ|ᾰᾰ|ᾱᾱ|ᾲᾲ|ᾳᾳ|ᾴᾴ|ᾶᾶ|ᾷᾷ|ᾸᾸ|",
-        "ᾹᾹ|ᾺᾺ|ΆΆ|ᾼᾼ|ιι|῁῁|ῂῂ|ῃῃ|ῄῄ|ῆῆ|ῇῇ|ῈῈ|ΈΈ|ῊῊ|ΉΉ|ῌῌ|῍῍|῎῎|῏῏|ῐῐ|ῑῑ|ῒῒ|ΐΐ|ῖῖ|ῗῗ|ῘῘ|ῙῙ|ῚῚ|ΊΊ|῝῝|῞῞|῟῟|ῠῠ|ῡῡ|ῢῢ|ΰΰ|ῤῤ|ῥῥ|ῦῦ|ῧῧ|ῨῨ|ῩῩ|ῪῪ|ΎΎ|ῬῬ|῭῭|΅΅|``|ῲῲ|ῳῳ|ῴῴ|ῶῶ|ῷῷ|ῸῸ|ΌΌ|ῺῺ|ΏΏ|ῼῼ|´´|  |  |ΩΩ|KK|ÅÅ|↚↚|↛↛|↮↮|⇍⇍|⇎⇎|⇏⇏|∄∄|∉∉|∌∌|∤∤|∦∦|≁≁|≄≄|≇≇|≉≉|≠≠|≢≢|≭≭|≮≮|≯≯|≰≰|≱≱|≴≴|≵≵|≸≸|≹≹|⊀⊀|⊁⊁|⊄⊄|⊅⊅|⊈⊈|⊉⊉|⊬⊬|⊭⊭|⊮⊮|⊯⊯|⋠⋠|⋡⋡|⋢⋢|⋣⋣|⋪⋪|⋫⋫|⋬⋬|⋭⋭|〈〈|〉〉|⫝̸⫝̸|がが|ぎぎ|ぐぐ|げげ|ごご|ざざ|じじ|ずず|ぜぜ|ぞぞ|だだ|ぢぢ|づづ|でで|どど|ばば|ぱぱ|びび|ぴぴ|ぶぶ|ぷぷ|べべ|ぺぺ|ぼぼ|ぽぽ|ゔゔ|ゞゞ|ガガ|ギギ|ググ|ゲゲ|ゴゴ|ザザ|ジジ|ズズ|ゼゼ|ゾゾ|ダダ|ヂヂ|ヅヅ|デデ|ドド|ババ|パパ|ビビ|ピピ|ブブ|ププ|ベベ|ペペ|ボボ|ポポ|ヴヴ|ヷヷ|ヸヸ|ヹヹ|ヺヺ|ヾヾ|豈豈|更更|車車|賈賈|滑滑|串串|句句|龜龜|龜龜|契契|金金|喇喇|奈奈|懶懶|癩癩|羅羅|蘿蘿|螺螺|裸裸|邏邏|樂樂|洛洛|烙烙|珞珞|落落|酪酪|駱駱|亂亂|卵卵|欄欄|爛爛|蘭蘭|鸞鸞|嵐嵐|濫濫|藍藍|襤襤|拉拉|臘臘|蠟蠟|廊廊|朗朗|浪浪|狼狼|郎郎|來來|冷冷|勞勞|擄擄|櫓櫓|爐爐|盧盧|老老|蘆蘆|虜虜|路路|露露|魯魯|鷺鷺|碌碌|祿祿|綠綠|菉菉|錄錄|鹿鹿|論論|壟壟|弄弄|籠籠|聾聾|牢牢|磊磊|賂賂|",
-        "雷雷|壘壘|屢屢|樓樓|淚淚|漏漏|累累|縷縷|陋陋|勒勒|肋肋|凜凜|凌凌|稜稜|綾綾|菱菱|陵陵|讀讀|拏拏|樂樂|諾諾|丹丹|寧寧|怒怒|率率|異異|北北|磻磻|便便|復復|不不|泌泌|數數|索索|參參|塞塞|省省|葉葉|說說|殺殺|辰辰|沈沈|拾拾|若若|掠掠|略略|亮亮|兩兩|凉凉|梁梁|糧糧|良良|諒諒|量量|勵勵|呂呂|女女|廬廬|旅旅|濾濾|礪礪|閭閭|驪驪|麗麗|黎黎|力力|曆曆|歷歷|轢轢|年年|憐憐|戀戀|撚撚|漣漣|煉煉|璉璉|秊秊|練練|聯聯|輦輦|蓮蓮|連連|鍊鍊|列列|劣劣|咽咽|烈烈|裂裂|說說|廉廉|念念|捻捻|殮殮|簾簾|獵獵|令令|囹囹|寧寧|嶺嶺|怜怜|玲玲|瑩瑩|羚羚|聆聆|鈴鈴|零零|靈靈|領領|例例|禮禮|醴醴|隸隸|惡惡|了了|僚僚|寮寮|尿尿|料料|樂樂|燎燎|療療|蓼蓼|遼遼|龍龍|暈暈|阮阮|劉劉|杻杻|柳柳|流流|溜溜|琉琉|留留|硫硫|紐紐|類類|六六|戮戮|陸陸|倫倫|崙崙|淪淪|輪輪|律律|慄慄|栗栗|率率|隆隆|利利|吏吏|履履|易易|李李|梨梨|泥泥|理理|痢痢|罹罹|裏裏|裡裡|里里|離離|匿匿|溺溺|吝吝|燐燐|璘璘|藺藺|隣隣|鱗鱗|麟麟|林林|淋淋|臨臨|立立|笠笠|粒粒|狀狀|炙炙|識識|什什|茶茶|刺刺|切切|度度|拓拓|糖糖|宅宅|洞洞|暴暴|輻輻|行行|降降|見見|廓廓|兀兀|嗀嗀|塚塚|晴晴|凞凞|猪猪|益益|礼礼|神神|祥祥|福福|靖靖|精精|羽羽|蘒蘒|諸諸|逸逸|都都|飯飯|飼飼|館館|鶴鶴|郞郞|隷隷|侮侮|僧僧|免免|勉勉|勤勤|卑卑|喝喝|嘆嘆|器器|塀塀|墨墨|層層|屮屮|悔悔|慨慨|憎憎|懲懲|敏敏|既既|暑暑|梅梅|海海|渚渚|漢漢|煮煮|爫爫|琢琢|碑碑|社社|祉祉|祈祈|祐祐|祖祖|祝祝|禍禍|禎禎|穀穀|突突|節節|練練|縉縉|繁繁|署署|者者|臭臭|艹艹|艹艹|著著|褐褐|視視|謁謁|謹謹|賓賓|贈贈|辶辶|逸逸|難難|響響|頻頻|恵恵|𤋮𤋮|舘舘|並並|况况|全全|侀侀|充充|冀冀|勇勇|勺勺|喝喝|啕啕|喙喙|嗢嗢|塚塚|墳墳|奄奄|奔奔|婢婢|嬨嬨|廒廒|",
-        "廙廙|彩彩|徭徭|惘惘|慎慎|愈愈|憎憎|慠慠|懲懲|戴戴|揄揄|搜搜|摒摒|敖敖|晴晴|朗朗|望望|杖杖|歹歹|殺殺|流流|滛滛|滋滋|漢漢|瀞瀞|煮煮|瞧瞧|爵爵|犯犯|猪猪|瑱瑱|甆甆|画画|瘝瘝|瘟瘟|益益|盛盛|直直|睊睊|着着|磌磌|窱窱|節節|类类|絛絛|練練|缾缾|者者|荒荒|華華|蝹蝹|襁襁|覆覆|視視|調調|諸諸|請請|謁謁|諾諾|諭諭|謹謹|變變|贈贈|輸輸|遲遲|醙醙|鉶鉶|陼陼|難難|靖靖|韛韛|響響|頋頋|頻頻|鬒鬒|龜龜|𢡊𢡊|𢡄𢡄|𣏕𣏕|㮝㮝|䀘䀘|䀹䀹|𥉉𥉉|𥳐𥳐|𧻓𧻓|齃齃|龎龎|יִיִ|ײַײַ|שׁשׁ|שׂשׂ|שּׁשּׁ|שּׂשּׂ|אַאַ|אָאָ|אּאּ|בּבּ|גּגּ|דּדּ|הּהּ|וּוּ|זּזּ|טּטּ|יּיּ|ךּךּ|כּכּ|לּלּ|מּמּ|נּנּ|סּסּ|ףּףּ|פּפּ|צּצּ|קּקּ|רּרּ|שּשּ|תּתּ|וֹוֹ|בֿבֿ|כֿכֿ|פֿפֿ|𐗉𐗉|𐗤𐗤|𑂚𑂚|𑂜𑂜|𑂫𑂫|𑄮𑄮|𑄯𑄯|𑍋𑍋|𑍌𑍌|𑎃𑎃|𑎅𑎅|𑎎𑎎|𑎑𑎑|𑏅𑏅|𑏇𑏇|𑏈𑏈|𑒻𑒻|𑒼𑒼|𑒾𑒾|𑖺𑖺|𑖻𑖻|𑤸𑤸|𖄡𖄡|𖄢𖄢|𖄣𖄣|𖄤𖄤|𖄥𖄥|𖄦𖄦|𖄧𖄧|𖄨𖄨|𖵨𖵨|𖵩𖵩|𖵪𖵪|𝅗𝅥𝅗𝅥|𝅘𝅥𝅘𝅥|𝅘𝅥𝅮𝅘𝅥𝅮|𝅘𝅥𝅯𝅘𝅥𝅯|𝅘𝅥𝅰𝅘𝅥𝅰|𝅘𝅥𝅱𝅘𝅥𝅱|𝅘𝅥𝅲𝅘𝅥𝅲|𝆹𝅥𝆹𝅥|𝆺𝅥𝆺𝅥|𝆹𝅥𝅮𝆹𝅥𝅮|𝆺𝅥𝅮𝆺𝅥𝅮|𝆹𝅥𝅯𝆹𝅥𝅯|𝆺𝅥𝅯𝆺𝅥𝅯|丽丽|丸丸|乁乁|𠄢𠄢|你你|侮侮|侻侻|倂倂|偺偺|備備|僧僧|像像|㒞㒞|𠘺𠘺|免免|兔兔|兤兤|具具|𠔜𠔜|㒹㒹|內內|再再|𠕋𠕋|冗冗|冤冤|仌仌|冬冬|况况|𩇟𩇟|凵凵|刃刃|㓟㓟|刻刻|剆剆|割割|剷剷|㔕㔕|勇勇|勉勉|勤勤|勺勺|包包|匆匆|北北|卉卉|卑卑|博博|即即|卽卽|卿卿|卿卿|卿卿|𠨬𠨬|灰灰|及及|叟叟|𠭣𠭣|叫叫|叱叱|吆吆|咞咞|吸吸|呈呈|周周|咢咢|哶哶|唐唐|啓啓|啣啣|善善|善善|喙喙|喫喫|喳喳|嗂嗂|圖圖|嘆嘆|圗圗|噑噑|噴噴|切切|壮壮|城城|埴埴|堍堍|型型|堲堲|報報|墬墬|𡓤𡓤|売売|壷壷|夆夆|多多|夢夢|奢奢|𡚨𡚨|𡛪𡛪|姬姬|娛娛|娧娧|",
-        "姘姘|婦婦|㛮㛮|㛼㛼|嬈嬈|嬾嬾|嬾嬾|𡧈𡧈|寃寃|寘寘|寧寧|寳寳|𡬘𡬘|寿寿|将将|当当|尢尢|㞁㞁|屠屠|屮屮|峀峀|岍岍|𡷤𡷤|嵃嵃|𡷦𡷦|嵮嵮|嵫嵫|嵼嵼|巡巡|巢巢|㠯㠯|巽巽|帨帨|帽帽|幩幩|㡢㡢|𢆃𢆃|㡼㡼|庰庰|庳庳|庶庶|廊廊|𪎒𪎒|廾廾|𢌱𢌱|𢌱𢌱|舁舁|弢弢|弢弢|㣇㣇|𣊸𣊸|𦇚𦇚|形形|彫彫|㣣㣣|徚徚|忍忍|志志|忹忹|悁悁|㤺㤺|㤜㤜|悔悔|𢛔𢛔|惇惇|慈慈|慌慌|慎慎|慌慌|慺慺|憎憎|憲憲|憤憤|憯憯|懞懞|懲懲|懶懶|成成|戛戛|扝扝|抱抱|拔拔|捐捐|𢬌𢬌|挽挽|拼拼|捨捨|掃掃|揤揤|𢯱𢯱|搢搢|揅揅|掩掩|㨮㨮|摩摩|摾摾|撝撝|摷摷|㩬㩬|敏敏|敬敬|𣀊𣀊|旣旣|書書|晉晉|㬙㬙|暑暑|㬈㬈|㫤㫤|冒冒|冕冕|最最|暜暜|肭肭|䏙䏙|朗朗|望望|朡朡|杞杞|杓杓|𣏃𣏃|㭉㭉|柺柺|枅枅|桒桒|梅梅|𣑭𣑭|梎梎|栟栟|椔椔|㮝㮝|楂楂|榣榣|槪槪|檨檨|𣚣𣚣|櫛櫛|㰘㰘|次次|𣢧𣢧|歔歔|㱎㱎|歲歲|殟殟|殺殺|殻殻|𣪍𣪍|𡴋𡴋|𣫺𣫺|汎汎|𣲼𣲼|沿沿|泍泍|汧汧|洖洖|派派|海海|流流|浩浩|浸浸|涅涅|𣴞𣴞|洴洴|港港|湮湮|㴳㴳|滋滋|滇滇|𣻑𣻑|淹淹|潮潮|𣽞𣽞|𣾎𣾎|濆濆|瀹瀹|瀞瀞|瀛瀛|㶖㶖|灊灊|災災|灷灷|炭炭|𠔥𠔥|煅煅|𤉣𤉣|熜熜|𤎫𤎫|爨爨|爵爵|牐牐|𤘈𤘈|犀犀|犕犕|𤜵𤜵|𤠔𤠔|獺獺|王王|㺬㺬|玥玥|㺸㺸|㺸㺸|瑇瑇|瑜瑜|瑱瑱|璅璅|瓊瓊|㼛㼛|甤甤|𤰶𤰶|甾甾|𤲒𤲒|異異|𢆟𢆟|瘐瘐|𤾡𤾡|𤾸𤾸|𥁄𥁄|㿼㿼|䀈䀈|直直|𥃳𥃳|𥃲𥃲|𥄙𥄙|𥄳𥄳|眞眞|真真|真真|睊睊|䀹䀹|瞋瞋|䁆䁆|䂖䂖|𥐝𥐝|硎硎|碌碌|磌磌|䃣䃣|𥘦𥘦|祖祖|𥚚𥚚|𥛅𥛅|福福|秫秫|䄯䄯|穀穀|穊穊|穏穏|𥥼𥥼|𥪧𥪧|𥪧𥪧|竮竮|䈂䈂|𥮫𥮫|篆篆|築築|䈧䈧|𥲀𥲀|糒糒|䊠䊠|糨糨|糣糣|紀紀|𥾆𥾆|絣絣|䌁䌁|緇緇|縂縂|繅繅|䌴䌴|𦈨𦈨|𦉇𦉇|䍙䍙|𦋙𦋙|罺罺|𦌾𦌾|羕羕|翺翺|者者|𦓚𦓚|𦔣𦔣|聠聠|𦖨𦖨|聰聰|𣍟𣍟|䏕䏕|育育|脃脃|䐋䐋|脾脾|媵媵|𦞧𦞧|𦞵𦞵|𣎓𣎓|𣎜𣎜|舁舁|舄舄|辞辞|䑫䑫|芑芑|芋芋|",
-        "芝芝|劳劳|花花|芳芳|芽芽|苦苦|𦬼𦬼|若若|茝茝|荣荣|莭莭|茣茣|莽莽|菧菧|著著|荓荓|菊菊|菌菌|菜菜|𦰶𦰶|𦵫𦵫|𦳕𦳕|䔫䔫|蓱蓱|蓳蓳|蔖蔖|𧏊𧏊|蕤蕤|𦼬𦼬|䕝䕝|䕡䕡|𦾱𦾱|𧃒𧃒|䕫䕫|虐虐|虜虜|虧虧|虩虩|蚩蚩|蚈蚈|蜎蜎|蛢蛢|蝹蝹|蜨蜨|蝫蝫|螆螆|䗗䗗|蟡蟡|蠁蠁|䗹䗹|衠衠|衣衣|𧙧𧙧|裗裗|裞裞|䘵䘵|裺裺|㒻㒻|𧢮𧢮|𧥦𧥦|䚾䚾|䛇䛇|誠誠|諭諭|變變|豕豕|𧲨𧲨|貫貫|賁賁|贛贛|起起|𧼯𧼯|𠠄𠠄|跋跋|趼趼|跰跰|𠣞𠣞|軔軔|輸輸|𨗒𨗒|𨗭𨗭|邔邔|郱郱|鄑鄑|𨜮𨜮|鄛鄛|鈸鈸|鋗鋗|鋘鋘|鉼鉼|鏹鏹|鐕鐕|𨯺𨯺|開開|䦕䦕|閷閷|𨵷𨵷|䧦䧦|雃雃|嶲嶲|霣霣|𩅅𩅅|𩈚𩈚|䩮䩮|䩶䩶|韠韠|𩐊𩐊|䪲䪲|𩒖𩒖|頋頋|頋頋|頩頩|𩖶𩖶|飢飢|䬳䬳|餩餩|馧馧|駂駂|駾駾|䯎䯎|𩬰𩬰|鬒鬒|鱀鱀|鳽鳽|䳎䳎|䳭䳭|鵧鵧|𪃎𪃎|䳸䳸|𪄅𪄅|𪈎𪈎|𪊑𪊑|麻麻|䵖䵖|黹黹|黾黾|鼅鼅|鼏鼏|鼖鼖|鼻鼻|𪘀𪘀|",
-    ]
-    constant BM25_CANONICAL_COMPOSE_CHUNKS to [
-        "ÀÀ|ÁÁ|ÂÂ|ÃÃ|ÄÄ|ÅÅ|ÇÇ|ÈÈ|ÉÉ|ÊÊ|ËË|ÌÌ|ÍÍ|ÎÎ|ÏÏ|ÑÑ|ÒÒ|ÓÓ|ÔÔ|ÕÕ|ÖÖ|ÙÙ|ÚÚ|ÛÛ|ÜÜ|ÝÝ|àà|áá|ââ|ãã|ää|åå|çç|èè|éé|êê|ëë|ìì|íí|îî|ïï|ññ|òò|óó|ôô|õõ|öö|ùù|úú|ûû|üü|ýý|ÿÿ|ĀĀ|āā|ĂĂ|ăă|ĄĄ|ąą|ĆĆ|ćć|ĈĈ|ĉĉ|ĊĊ|ċċ|ČČ|čč|ĎĎ|ďď|ĒĒ|ēē|ĔĔ|ĕĕ|ĖĖ|ėė|ĘĘ|ęę|ĚĚ|ěě|ĜĜ|ĝĝ|ĞĞ|ğğ|ĠĠ|ġġ|ĢĢ|ģģ|ĤĤ|ĥĥ|ĨĨ|ĩĩ|ĪĪ|īī|ĬĬ|ĭĭ|ĮĮ|įį|İİ|ĴĴ|ĵĵ|ĶĶ|ķķ|ĹĹ|ĺĺ|ĻĻ|ļļ|ĽĽ|ľľ|ŃŃ|ńń|ŅŅ|ņņ|ŇŇ|ňň|ŌŌ|ōō|ŎŎ|ŏŏ|ŐŐ|őő|ŔŔ|ŕŕ|ŖŖ|ŗŗ|ŘŘ|řř|ŚŚ|śś|ŜŜ|ŝŝ|ŞŞ|şş|ŠŠ|šš|ŢŢ|ţţ|ŤŤ|ťť|ŨŨ|ũũ|ŪŪ|ūū|ŬŬ|ŭŭ|ŮŮ|ůů|ŰŰ|űű|ŲŲ|ųų|ŴŴ|ŵŵ|ŶŶ|ŷŷ|ŸŸ|ŹŹ|źź|ŻŻ|żż|ŽŽ|žž|ƠƠ|ơơ|ƯƯ|ưư|ǍǍ|ǎǎ|ǏǏ|ǐǐ|ǑǑ|ǒǒ|ǓǓ|ǔǔ|ǕǕ|ǖǖ|ǗǗ|ǘǘ|ǙǙ|ǚǚ|ǛǛ|ǜǜ|ǞǞ|ǟǟ|ǠǠ|ǡǡ|ǢǢ|ǣǣ|ǦǦ|ǧǧ|ǨǨ|ǩǩ|ǪǪ|ǫǫ|ǬǬ|ǭǭ|ǮǮ|ǯǯ|ǰǰ|ǴǴ|ǵǵ|ǸǸ|ǹǹ|ǺǺ|ǻǻ|ǼǼ|ǽǽ|ǾǾ|ǿǿ|ȀȀ|ȁȁ|ȂȂ|ȃȃ|ȄȄ|ȅȅ|ȆȆ|ȇȇ|ȈȈ|ȉȉ|ȊȊ|ȋȋ|ȌȌ|ȍȍ|ȎȎ|ȏȏ|ȐȐ|",
-        "ȑȑ|ȒȒ|ȓȓ|ȔȔ|ȕȕ|ȖȖ|ȗȗ|ȘȘ|șș|ȚȚ|țț|ȞȞ|ȟȟ|ȦȦ|ȧȧ|ȨȨ|ȩȩ|ȪȪ|ȫȫ|ȬȬ|ȭȭ|ȮȮ|ȯȯ|ȰȰ|ȱȱ|ȲȲ|ȳȳ|΅΅|ΆΆ|ΈΈ|ΉΉ|ΊΊ|ΌΌ|ΎΎ|ΏΏ|ΐΐ|ΪΪ|ΫΫ|άά|έέ|ήή|ίί|ΰΰ|ϊϊ|ϋϋ|όό|ύύ|ώώ|ϓϓ|ϔϔ|ЀЀ|ЁЁ|ЃЃ|ЇЇ|ЌЌ|ЍЍ|ЎЎ|ЙЙ|йй|ѐѐ|ёё|ѓѓ|її|ќќ|ѝѝ|ўў|ѶѶ|ѷѷ|ӁӁ|ӂӂ|ӐӐ|ӑӑ|ӒӒ|ӓӓ|ӖӖ|ӗӗ|ӚӚ|ӛӛ|ӜӜ|ӝӝ|ӞӞ|ӟӟ|ӢӢ|ӣӣ|ӤӤ|ӥӥ|ӦӦ|ӧӧ|ӪӪ|ӫӫ|ӬӬ|ӭӭ|ӮӮ|ӯӯ|ӰӰ|ӱӱ|ӲӲ|ӳӳ|ӴӴ|ӵӵ|ӸӸ|ӹӹ|آآ|أأ|ؤؤ|إإ|ئئ|ۀۀ|ۂۂ|ۓۓ|ऩऩ|ऱऱ|ऴऴ|োো|ৌৌ|ୈୈ|ୋୋ|ୌୌ|ஔஔ|ொொ|ோோ|ௌௌ|ైై|ೀೀ|ೇೇ|ೈೈ|ೊೊ|ೋೋ|ൊൊ|ോോ|ൌൌ|ේේ|ොො|ෝෝ|ෞෞ|ဦဦ|ᬆᬆ|ᬈᬈ|ᬊᬊ|ᬌᬌ|ᬎᬎ|ᬒᬒ|ᬻᬻ|ᬽᬽ|ᭀᭀ|ᭁᭁ|ᭃᭃ|ḀḀ|ḁḁ|ḂḂ|ḃḃ|ḄḄ|ḅḅ|ḆḆ|ḇḇ|ḈḈ|ḉḉ|ḊḊ|ḋḋ|ḌḌ|ḍḍ|ḎḎ|ḏḏ|ḐḐ|ḑḑ|ḒḒ|ḓḓ|ḔḔ|ḕḕ|ḖḖ|ḗḗ|ḘḘ|ḙḙ|ḚḚ|ḛḛ|ḜḜ|ḝḝ|ḞḞ|ḟḟ|ḠḠ|ḡḡ|ḢḢ|ḣḣ|ḤḤ|ḥḥ|ḦḦ|ḧḧ|ḨḨ|ḩḩ|ḪḪ|ḫḫ|ḬḬ|ḭḭ|ḮḮ|ḯḯ|ḰḰ|ḱḱ|ḲḲ|ḳḳ|ḴḴ|ḵḵ|ḶḶ|ḷḷ|ḸḸ|ḹḹ|ḺḺ|ḻḻ|ḼḼ|ḽḽ|ḾḾ|ḿḿ|ṀṀ|ṁṁ|ṂṂ|ṃṃ|ṄṄ|ṅṅ|ṆṆ|ṇṇ|ṈṈ|ṉṉ|ṊṊ|ṋṋ|ṌṌ|ṍṍ|",
-        "ṎṎ|ṏṏ|ṐṐ|ṑṑ|ṒṒ|ṓṓ|ṔṔ|ṕṕ|ṖṖ|ṗṗ|ṘṘ|ṙṙ|ṚṚ|ṛṛ|ṜṜ|ṝṝ|ṞṞ|ṟṟ|ṠṠ|ṡṡ|ṢṢ|ṣṣ|ṤṤ|ṥṥ|ṦṦ|ṧṧ|ṨṨ|ṩṩ|ṪṪ|ṫṫ|ṬṬ|ṭṭ|ṮṮ|ṯṯ|ṰṰ|ṱṱ|ṲṲ|ṳṳ|ṴṴ|ṵṵ|ṶṶ|ṷṷ|ṸṸ|ṹṹ|ṺṺ|ṻṻ|ṼṼ|ṽṽ|ṾṾ|ṿṿ|ẀẀ|ẁẁ|ẂẂ|ẃẃ|ẄẄ|ẅẅ|ẆẆ|ẇẇ|ẈẈ|ẉẉ|ẊẊ|ẋẋ|ẌẌ|ẍẍ|ẎẎ|ẏẏ|ẐẐ|ẑẑ|ẒẒ|ẓẓ|ẔẔ|ẕẕ|ẖẖ|ẗẗ|ẘẘ|ẙẙ|ẛẛ|ẠẠ|ạạ|ẢẢ|ảả|ẤẤ|ấấ|ẦẦ|ầầ|ẨẨ|ẩẩ|ẪẪ|ẫẫ|ẬẬ|ậậ|ẮẮ|ắắ|ẰẰ|ằằ|ẲẲ|ẳẳ|ẴẴ|ẵẵ|ẶẶ|ặặ|ẸẸ|ẹẹ|ẺẺ|ẻẻ|ẼẼ|ẽẽ|ẾẾ|ếế|ỀỀ|ềề|ỂỂ|ểể|ỄỄ|ễễ|ỆỆ|ệệ|ỈỈ|ỉỉ|ỊỊ|ịị|ỌỌ|ọọ|ỎỎ|ỏỏ|ỐỐ|ốố|ỒỒ|ồồ|ỔỔ|ổổ|ỖỖ|ỗỗ|ỘỘ|ộộ|ỚỚ|ớớ|ỜỜ|ờờ|ỞỞ|ởở|ỠỠ|ỡỡ|ỢỢ|ợợ|ỤỤ|ụụ|ỦỦ|ủủ|ỨỨ|ứứ|ỪỪ|ừừ|ỬỬ|ửử|ỮỮ|ữữ|ỰỰ|ựự|ỲỲ|ỳỳ|ỴỴ|ỵỵ|ỶỶ|ỷỷ|ỸỸ|ỹỹ|ἀἀ|ἁἁ|ἂἂ|ἃἃ|ἄἄ|ἅἅ|ἆἆ|ἇἇ|ἈἈ|ἉἉ|ἊἊ|ἋἋ|ἌἌ|ἍἍ|ἎἎ|ἏἏ|ἐἐ|ἑἑ|ἒἒ|ἓἓ|ἔἔ|ἕἕ|ἘἘ|ἙἙ|ἚἚ|ἛἛ|ἜἜ|ἝἝ|ἠἠ|ἡἡ|ἢἢ|ἣἣ|ἤἤ|ἥἥ|ἦἦ|ἧἧ|ἨἨ|ἩἩ|ἪἪ|ἫἫ|ἬἬ|ἭἭ|ἮἮ|ἯἯ|ἰἰ|ἱἱ|ἲἲ|ἳἳ|ἴἴ|ἵἵ|ἶἶ|ἷἷ|ἸἸ|ἹἹ|ἺἺ|ἻἻ|ἼἼ|ἽἽ|",
-        "ἾἾ|ἿἿ|ὀὀ|ὁὁ|ὂὂ|ὃὃ|ὄὄ|ὅὅ|ὈὈ|ὉὉ|ὊὊ|ὋὋ|ὌὌ|ὍὍ|ὐὐ|ὑὑ|ὒὒ|ὓὓ|ὔὔ|ὕὕ|ὖὖ|ὗὗ|ὙὙ|ὛὛ|ὝὝ|ὟὟ|ὠὠ|ὡὡ|ὢὢ|ὣὣ|ὤὤ|ὥὥ|ὦὦ|ὧὧ|ὨὨ|ὩὩ|ὪὪ|ὫὫ|ὬὬ|ὭὭ|ὮὮ|ὯὯ|ὰὰ|ὲὲ|ὴὴ|ὶὶ|ὸὸ|ὺὺ|ὼὼ|ᾀᾀ|ᾁᾁ|ᾂᾂ|ᾃᾃ|ᾄᾄ|ᾅᾅ|ᾆᾆ|ᾇᾇ|ᾈᾈ|ᾉᾉ|ᾊᾊ|ᾋᾋ|ᾌᾌ|ᾍᾍ|ᾎᾎ|ᾏᾏ|ᾐᾐ|ᾑᾑ|ᾒᾒ|ᾓᾓ|ᾔᾔ|ᾕᾕ|ᾖᾖ|ᾗᾗ|ᾘᾘ|ᾙᾙ|ᾚᾚ|ᾛᾛ|ᾜᾜ|ᾝᾝ|ᾞᾞ|ᾟᾟ|ᾠᾠ|ᾡᾡ|ᾢᾢ|ᾣᾣ|ᾤᾤ|ᾥᾥ|ᾦᾦ|ᾧᾧ|ᾨᾨ|ᾩᾩ|ᾪᾪ|ᾫᾫ|ᾬᾬ|ᾭᾭ|ᾮᾮ|ᾯᾯ|ᾰᾰ|ᾱᾱ|ᾲᾲ|ᾳᾳ|ᾴᾴ|ᾶᾶ|ᾷᾷ|ᾸᾸ|ᾹᾹ|ᾺᾺ|ᾼᾼ|῁῁|ῂῂ|ῃῃ|ῄῄ|ῆῆ|ῇῇ|ῈῈ|ῊῊ|ῌῌ|῍῍|῎῎|῏῏|ῐῐ|ῑῑ|ῒῒ|ῖῖ|ῗῗ|ῘῘ|ῙῙ|ῚῚ|῝῝|῞῞|῟῟|ῠῠ|ῡῡ|ῢῢ|ῤῤ|ῥῥ|ῦῦ|ῧῧ|ῨῨ|ῩῩ|ῪῪ|ῬῬ|῭῭|ῲῲ|ῳῳ|ῴῴ|ῶῶ|ῷῷ|ῸῸ|ῺῺ|ῼῼ|↚↚|↛↛|↮↮|⇍⇍|⇎⇎|⇏⇏|∄∄|∉∉|∌∌|∤∤|∦∦|≁≁|≄≄|≇≇|≉≉|≠≠|≢≢|≭≭|≮≮|≯≯|≰≰|≱≱|≴≴|≵≵|≸≸|≹≹|⊀⊀|⊁⊁|⊄⊄|⊅⊅|⊈⊈|⊉⊉|⊬⊬|⊭⊭|⊮⊮|⊯⊯|⋠⋠|⋡⋡|⋢⋢|⋣⋣|⋪⋪|⋫⋫|⋬⋬|⋭⋭|がが|ぎぎ|ぐぐ|げげ|ごご|ざざ|じじ|ずず|ぜぜ|ぞぞ|だだ|ぢぢ|づづ|でで|どど|ばば|ぱぱ|びび|ぴぴ|ぶぶ|ぷぷ|べべ|ぺぺ|ぼぼ|ぽぽ|ゔゔ|ゞゞ|ガガ|ギギ|ググ|",
-        "ゲゲ|ゴゴ|ザザ|ジジ|ズズ|ゼゼ|ゾゾ|ダダ|ヂヂ|ヅヅ|デデ|ドド|ババ|パパ|ビビ|ピピ|ブブ|ププ|ベベ|ペペ|ボボ|ポポ|ヴヴ|ヷヷ|ヸヸ|ヹヹ|ヺヺ|ヾヾ|𐗉𐗉|𐗤𐗤|𑂚𑂚|𑂜𑂜|𑂫𑂫|𑄮𑄮|𑄯𑄯|𑍋𑍋|𑍌𑍌|𑎃𑎃|𑎅𑎅|𑎎𑎎|𑎑𑎑|𑏅𑏅|𑏇𑏇|𑏈𑏈|𑒻𑒻|𑒼𑒼|𑒾𑒾|𑖺𑖺|𑖻𑖻|𑤸𑤸|𖄡𖄡|𖄢𖄢|𖄣𖄣|𖄤𖄤|𖄥𖄥|𖄦𖄦|𖄧𖄧|𖄨𖄨|𖵨𖵨|𖵩𖵩|𖵪𖵪|",
-    ]
-
-    set _bm25_build_canonical_decomp_table to to()
-        set bm25_bcd_data to text.join(BM25_CANONICAL_DECOMP_CHUNKS, "")
-        set bm25_bcd_table to collections.defaultdict(nothing)
-        set bm25_bcd_i to 0
-        set bm25_bcd_n to length(bm25_bcd_data)
-        while bm25_bcd_i < bm25_bcd_n
-            set bm25_bcd_key to text.slice(bm25_bcd_data, bm25_bcd_i, 1)
-            set bm25_bcd_i to bm25_bcd_i + 1
-            set bm25_bcd_start to bm25_bcd_i
-            while bm25_bcd_i < bm25_bcd_n
-                if text.slice(bm25_bcd_data, bm25_bcd_i, 1) is "|" then
-                    break
-                end
-                set bm25_bcd_i to bm25_bcd_i + 1
-            end
-            set bm25_bcd_table to collections.put(bm25_bcd_table, bm25_bcd_key, text.slice(bm25_bcd_data, bm25_bcd_start, bm25_bcd_i - bm25_bcd_start))
-            set bm25_bcd_i to bm25_bcd_i + 1
-        end
-        give back bm25_bcd_table
-    end
-
-    set _bm25_build_canonical_compose_table to to()
-        set bm25_bcc_data to text.join(BM25_CANONICAL_COMPOSE_CHUNKS, "")
-        set bm25_bcc_table to collections.defaultdict(nothing)
-        set bm25_bcc_i to 0
-        set bm25_bcc_n to length(bm25_bcc_data)
-        while bm25_bcc_i + 3 < bm25_bcc_n
-            set bm25_bcc_base to text.slice(bm25_bcc_data, bm25_bcc_i, 1)
-            set bm25_bcc_mark to text.slice(bm25_bcc_data, bm25_bcc_i + 1, 1)
-            set bm25_bcc_comp to text.slice(bm25_bcc_data, bm25_bcc_i + 2, 1)
-            set bm25_bcc_table to collections.put(bm25_bcc_table, bm25_bcc_base + bm25_bcc_mark, bm25_bcc_comp)
-            set bm25_bcc_i to bm25_bcc_i + 4
-        end
-        give back bm25_bcc_table
-    end
-
-    set _bm25_canonical_decomp_table to _bm25_build_canonical_decomp_table()
-    set _bm25_canonical_compose_table to _bm25_build_canonical_compose_table()
-
-    set _bm25_char_codepoint to to(ch)
-        set bm25_ccp_bytes to bytes.from_text(ch)
-        set bm25_ccp_n to length(bm25_ccp_bytes)
-        if bm25_ccp_n is 1 then
-            give back bm25_ccp_bytes[0]
-        end
-        if bm25_ccp_n is 2 then
-            give back (bm25_ccp_bytes[0] - 192) * 64 + (bm25_ccp_bytes[1] - 128)
-        end
-        if bm25_ccp_n is 3 then
-            give back (bm25_ccp_bytes[0] - 224) * 4096 + (bm25_ccp_bytes[1] - 128) * 64 + (bm25_ccp_bytes[2] - 128)
-        end
-        if bm25_ccp_n is 4 then
-            give back (bm25_ccp_bytes[0] - 240) * 262144 + (bm25_ccp_bytes[1] - 128) * 4096 + (bm25_ccp_bytes[2] - 128) * 64 + (bm25_ccp_bytes[3] - 128)
-        end
-        _bm25_fail("text must be valid UTF-8")
-        give back 0
-    end
-
-    set _bm25_codepoint_char to to(cp)
-        set bm25_cpc_bytes to _bm25_utf8_append([], cp)
-        give back bytes.text(bm25_cpc_bytes)
-    end
-
-    set _bm25_compose_canonical_pair to to(base, mark)
-        set bm25_ccp_found to collections.get(_bm25_canonical_compose_table, base + mark)
-        if bm25_ccp_found.value is not nothing then
-            give back bm25_ccp_found.value
-        end
-        // Algorithmic Hangul composition: L + V -> LV, LV + T -> LVT.
-        set bm25_ccp_base_cp to _bm25_char_codepoint(base)
-        set bm25_ccp_mark_cp to _bm25_char_codepoint(mark)
-        if bm25_ccp_base_cp >= 4352 and bm25_ccp_base_cp <= 4370 then
-            if bm25_ccp_mark_cp >= 4449 and bm25_ccp_mark_cp <= 4469 then
-                set bm25_ccp_index to (bm25_ccp_base_cp - 4352) * 21 + (bm25_ccp_mark_cp - 4449)
-                give back _bm25_codepoint_char(44032 + bm25_ccp_index * 28)
-            end
-        end
-        if bm25_ccp_base_cp >= 44032 and bm25_ccp_base_cp <= 55203 then
-            if (bm25_ccp_base_cp - 44032) % 28 is 0 then
-                if bm25_ccp_mark_cp >= 4520 and bm25_ccp_mark_cp <= 4546 then
-                    give back _bm25_codepoint_char(bm25_ccp_base_cp + (bm25_ccp_mark_cp - 4519))
-                end
-            end
-        end
+    set _bm25_compose_indic_two_part to to(prev, ch)
+        // Common two-part dependent vowels: left-piece + right-piece => composed.
+        // Bengali/Oriya etc.
+        if prev is "\u09C7" and ch is "\u09BE" then give back "\u09CB" end
+        if prev is "\u09C7" and ch is "\u09D7" then give back "\u09CC" end
+        if prev is "\u0B47" and ch is "\u0B3E" then give back "\u0B4B" end
+        if prev is "\u0B47" and ch is "\u0B57" then give back "\u0B4C" end
+        if prev is "\u0B92" and ch is "\u0BD7" then give back "\u0B94" end
+        if prev is "\u0BC6" and ch is "\u0BBE" then give back "\u0BCA" end
+        if prev is "\u0BC7" and ch is "\u0BBE" then give back "\u0BCB" end
+        if prev is "\u0BC6" and ch is "\u0BD7" then give back "\u0BCC" end
+        if prev is "\u0C46" and ch is "\u0C56" then give back "\u0C48" end
+        if prev is "\u0CBF" and ch is "\u0CD5" then give back "\u0CC0" end
+        if prev is "\u0CC6" and ch is "\u0CD5" then give back "\u0CC7" end
+        if prev is "\u0CC6" and ch is "\u0CD6" then give back "\u0CC8" end
+        if prev is "\u0CC6" and ch is "\u0CC2" then give back "\u0CCA" end
+        if prev is "\u0CCA" and ch is "\u0CD5" then give back "\u0CCB" end
+        if prev is "\u0D47" and ch is "\u0D3E" then give back "\u0D4B" end
+        if prev is "\u0D46" and ch is "\u0D3E" then give back "\u0D4A" end
+        if prev is "\u0D47" and ch is "\u0D57" then give back "\u0D4C" end
+        if prev is "\u0DD9" and ch is "\u0DCA" then give back "\u0DDA" end
+        if prev is "\u0DD9" and ch is "\u0DCF" then give back "\u0DDC" end
+        if prev is "\u0DDC" and ch is "\u0DCA" then give back "\u0DDE" end
         give back ""
     end
 
-    set _bm25_canonical_compose to to(value)
-        // Pure ASCII has no canonical decompositions, Hangul, or combining marks.
-        if length(bytes.from_text(value)) is length(value) then
-            give back value
+    set _bm25_compose_hangul to to(s)
+        // Algorithmic Hangul syllable composition (L V [T]) for canonical equiv.
+        set n to length(s)
+        if n < 2 then
+            give back s
         end
-        set bm25_cc_chars to []
-        set bm25_cc_in_i to 0
-        set bm25_cc_in_n to length(value)
-        while bm25_cc_in_i < bm25_cc_in_n
-            set bm25_cc_ch to text.slice(value, bm25_cc_in_i, 1)
-            set bm25_cc_cp to _bm25_char_codepoint(bm25_cc_ch)
-            if bm25_cc_cp >= 44032 and bm25_cc_cp <= 55203 then
-                set bm25_cc_sindex to bm25_cc_cp - 44032
-                set bm25_cc_lindex to math.floor(bm25_cc_sindex / 588)
-                set bm25_cc_vindex to math.floor((bm25_cc_sindex % 588) / 28)
-                set bm25_cc_tindex to bm25_cc_sindex % 28
-                append("bm25_cc_chars", text.slice(BM25_HANGUL_L_JAMO, bm25_cc_lindex, 1))
-                append("bm25_cc_chars", text.slice(BM25_HANGUL_V_JAMO, bm25_cc_vindex, 1))
-                if bm25_cc_tindex > 0 then
-                    append("bm25_cc_chars", text.slice(BM25_HANGUL_T_JAMO, bm25_cc_tindex - 1, 1))
-                end
+        set out to []
+        set i to 0
+        while i < n
+            set ch to text.slice(s, i, 1)
+            set cp to 0
+            // get codepoint via utf8 bytes
+            set bs to bytes.from_text(ch)
+            if length(bs) is 3 then
+                set cp to (bs[0] - 224) * 4096 + (bs[1] - 128) * 64 + (bs[2] - 128)
             else
-                set bm25_cc_found to collections.get(_bm25_canonical_decomp_table, bm25_cc_ch)
-                if bm25_cc_found.value is not nothing then
-                    set bm25_cc_seq to bm25_cc_found.value
-                    set bm25_cc_seq_i to 0
-                    while bm25_cc_seq_i < length(bm25_cc_seq)
-                        append("bm25_cc_chars", text.slice(bm25_cc_seq, bm25_cc_seq_i, 1))
-                        set bm25_cc_seq_i to bm25_cc_seq_i + 1
+                set cp to -1
+            end
+            set consumed to no
+            if cp >= 4352 and cp <= 4370 and i + 1 < n then
+                set ch2 to text.slice(s, i + 1, 1)
+                set bs2 to bytes.from_text(ch2)
+                set cp2 to -1
+                if length(bs2) is 3 then
+                    set cp2 to (bs2[0] - 224) * 4096 + (bs2[1] - 128) * 64 + (bs2[2] - 128)
+                end
+                if cp2 >= 4449 and cp2 <= 4469 then
+                    set l_index to cp - 4352
+                    set v_index to cp2 - 4449
+                    set t_index to 0
+                    set advance to 2
+                    if i + 2 < n then
+                        set ch3 to text.slice(s, i + 2, 1)
+                        set bs3 to bytes.from_text(ch3)
+                        set cp3 to -1
+                        if length(bs3) is 3 then
+                            set cp3 to (bs3[0] - 224) * 4096 + (bs3[1] - 128) * 64 + (bs3[2] - 128)
+                        end
+                        if cp3 >= 4520 and cp3 <= 4546 then
+                            set t_index to cp3 - 4519
+                            set advance to 3
+                        end
                     end
-                else
-                    append("bm25_cc_chars", bm25_cc_ch)
+                    set syllable to 44032 + (l_index * 21 + v_index) * 28 + t_index
+                    // encode syllable cp to utf8
+                    set b0 to 224 + math.floor(syllable / 4096)
+                    set b1 to 128 + math.floor(syllable / 64) % 64
+                    set b2 to 128 + syllable % 64
+                    append("out", bytes.text([b0, b1, b2]))
+                    set i to i + advance
+                    set consumed to yes
                 end
             end
-            set bm25_cc_in_i to bm25_cc_in_i + 1
+            if consumed is no then
+                append("out", ch)
+                set i to i + 1
+            end
         end
-        set bm25_cc_n to length(bm25_cc_chars)
+        give back text.join(out, "")
+    end
+
+    // Single-probe precheck covering every character class that can require
+    // canonical decomposition, mark reordering, or jamo/Indic composition.
+    // Most ASCII and non-Latin tokens fail this probe and return unchanged
+    // without per-character interpreter work.
+    constant BM25_CANONICAL_SPECIAL_PATTERN to "[À-ÅÇ-ÏÑ-ÖÙ-Ýà-åç-ïñ-öù-ýÿ-ďĒ-ĥĨ-İĴ-ķĹ-ľŃ-ňŌ-őŔ-ťŨ-žƠơƯưǍ-ǜǞ-ǣǦ-ǰǴǵǸ-țȞȟȦ-ȳ̀́̓̈́ʹ;΅-ΊΌΎ-ΐΪ-ΰϊ-ώϓϔЀЁЃЇЌ-ЎЙйѐёѓїќ-ўѶѷӁӂӐ-ӓӖӗӚ-ӟӢ-ӧӪ-ӵӸӹآ-ئۀۂۓऩऱऴक़-य़োৌড়ঢ়য়ਲ਼ਸ਼ਖ਼-ਜ਼ਫ਼ୈୋୌଡ଼ଢ଼ஔொ-ௌైೀೇೈೊೋൊ-ൌේො-ෞགྷཌྷདྷབྷཛྷཀྵཱཱིུྲྀླཱྀྀྒྷྜྷྡྷྦྷྫྷྐྵဦᬆᬈᬊᬌᬎᬒᬻᬽᭀᭁᭃḀ-ẙẛẠ-ỹἀ-ἕἘ-Ἕἠ-ὅὈ-Ὅὐ-ὗὙὛὝὟ-ώᾀ-ᾴᾶ-ᾼι῁-ῄῆ-ΐῖ-Ί῝-`ῲ-ῴῶ-´  ΩKÅ↚↛↮⇍-⇏∄∉∌∤∦≁≄≇≉≠≢≭-≱≴≵≸≹⊀⊁⊄⊅⊈⊉⊬-⊯⋠-⋣⋪-⋭〈〉⫝̸がぎぐげござじずぜぞだぢづでどばぱびぴぶぷべぺぼぽゔゞガギグゲゴザジズゼゾダヂヅデドバパビピブプベペボポヴヷ-ヺヾ豈-嗀塚晴凞-羽蘒諸逸都飯-舘並-龎יִײַשׁ-זּטּ-לּמּנּסּףּפּצּ-פֿ𐗉𐗤𑂚𑂜𑂫𑄮𑄯𑍋𑍌𑎃𑎅𑎎𑎑𑏅𑏇𑏈𑒻𑒼𑒾𑖺𑖻𑤸𖄡-𖄨𖵨-𖵪𝅗𝅥-𝅘𝅥𝅲𝆹𝅥-𝆺𝅥𝅯丽-𪘀\\pMᄀ-ᇿোେெேెಿೆെേෙ]"
+
+    // Expand precomposed characters to their full canonical decomposition
+    // before reordering/composing marks. The expansion is bounded by the
+    // Unicode NFD expansion ceiling so adversarial mark clusters stay linear.
+    set _bm25_decompose_chars to to(value)
+        set bm25_dc_out to []
+        set bm25_dc_i to 0
+        set bm25_dc_n to length(value)
+        while bm25_dc_i < bm25_dc_n
+            set bm25_dc_ch to text.slice(value, bm25_dc_i, 1)
+            set bm25_dc_pos to text.index_of(_bm25_decomp_keys, bm25_dc_ch)
+            if bm25_dc_pos is nothing then
+                append("bm25_dc_out", bm25_dc_ch)
+            else
+                set bm25_dc_part to text.slice(_bm25_decomp_values, bm25_dc_pos * BM25_DECOMP_SLOT_WIDTH, BM25_DECOMP_SLOT_WIDTH)
+                set bm25_dc_j to 0
+                while bm25_dc_j < BM25_DECOMP_SLOT_WIDTH
+                    set bm25_dc_piece to text.slice(bm25_dc_part, bm25_dc_j, 1)
+                    if bm25_dc_piece is not "\u0000" then
+                        append("bm25_dc_out", bm25_dc_piece)
+                    end
+                    set bm25_dc_j to bm25_dc_j + 1
+                end
+            end
+            if length(bm25_dc_out) > BM25_MAX_DECOMPOSED_CHARS then
+                _bm25_fail("normalized text must contain at most " + to_text(BM25_MAX_DECOMPOSED_CHARS) + " characters")
+            end
+            set bm25_dc_i to bm25_dc_i + 1
+        end
+        give back text.join(bm25_dc_out, "")
+    end
+
+    set _bm25_canonical_compose to to(value)
+        if not regex.is_match(value, BM25_CANONICAL_SPECIAL_PATTERN) then
+            give back value
+        end
+        set bm25_cc_value to _bm25_decompose_chars(value)
+        set bm25_cc_n to length(bm25_cc_value)
+        if bm25_cc_n < 2 then
+            give back bm25_cc_value
+        end
+        // Fast path: without any combining mark there is nothing to reorder or
+        // compose, so avoid per-character regex probes for non-Latin scripts
+        // and emoji-heavy corpora. But Hangul jamo and Indic two-part vowels
+        // need composition even without \pM marks.
+        set bm25_cc_has_mark to regex.is_match(bm25_cc_value, "\\pM")
+        set bm25_cc_has_hangul to no
+        if bm25_cc_has_mark is no then
+            // quick check for Hangul jamo / Indic two-part vowel ranges by
+            // attempting composition pass only when needed
+            set bm25_cc_has_hangul to regex.is_match(bm25_cc_value, "[\u1100-\u11FF\u09C7\u09BE\u0B47\u0BC6\u0BC7\u0C46\u0CBF\u0CC6\u0D46\u0D47\u0DD9]")
+        end
+        if bm25_cc_has_mark is no and bm25_cc_has_hangul is no then
+            give back bm25_cc_value
+        end
         set bm25_cc_out to []
         set bm25_cc_i to 0
         while bm25_cc_i < bm25_cc_n
-            set bm25_cc_ch to bm25_cc_chars[bm25_cc_i]
-            if _bm25_mark_class(bm25_cc_ch) > 0 then
-                // Leading non-starters: canonical ordering only.
+            set bm25_cc_ch to text.slice(bm25_cc_value, bm25_cc_i, 1)
+            if _bm25_is_mark(bm25_cc_ch) then
                 set bm25_cc_lead to []
                 set bm25_cc_j to bm25_cc_i
                 while bm25_cc_j < bm25_cc_n
-                    set bm25_cc_next to bm25_cc_chars[bm25_cc_j]
-                    if _bm25_mark_class(bm25_cc_next) is 0 then
+                    set bm25_cc_next to text.slice(bm25_cc_value, bm25_cc_j, 1)
+                    if not _bm25_is_mark(bm25_cc_next) then
                         break
                     end
                     append("bm25_cc_lead", bm25_cc_next)
@@ -691,58 +920,72 @@ module ai_bm25_rank
                 end
                 set bm25_cc_i to bm25_cc_j
             else
+                set bm25_cc_marks to []
+                set bm25_cc_j to bm25_cc_i + 1
+                while bm25_cc_j < bm25_cc_n
+                    set bm25_cc_next to text.slice(bm25_cc_value, bm25_cc_j, 1)
+                    if not _bm25_is_mark(bm25_cc_next) then
+                        break
+                    end
+                    append("bm25_cc_marks", bm25_cc_next)
+                    set bm25_cc_j to bm25_cc_j + 1
+                end
+                set bm25_cc_sorted to _bm25_sort_marks(bm25_cc_marks)
                 set bm25_cc_base to bm25_cc_ch
                 set bm25_cc_blocked to no
-                set bm25_cc_i to bm25_cc_i + 1
-                while bm25_cc_i < bm25_cc_n
-                    set bm25_cc_next to bm25_cc_chars[bm25_cc_i]
-                    if _bm25_mark_class(bm25_cc_next) > 0 then
-                        set bm25_cc_marks to []
-                        set bm25_cc_j to bm25_cc_i
-                        while bm25_cc_j < bm25_cc_n
-                            set bm25_cc_mark to bm25_cc_chars[bm25_cc_j]
-                            if _bm25_mark_class(bm25_cc_mark) is 0 then
-                                break
-                            end
-                            append("bm25_cc_marks", bm25_cc_mark)
-                            set bm25_cc_j to bm25_cc_j + 1
-                        end
-                        set bm25_cc_i to bm25_cc_j
-                        set bm25_cc_sorted to _bm25_sort_marks(bm25_cc_marks)
-                        for each bm25_cc_mark2 in bm25_cc_sorted
-                            if bm25_cc_blocked then
-                                append("bm25_cc_out", bm25_cc_mark2)
-                            else
-                                set bm25_cc_joined to _bm25_compose_canonical_pair(bm25_cc_base, bm25_cc_mark2)
-                                if bm25_cc_joined is not "" then
-                                    set bm25_cc_base to bm25_cc_joined
-                                else
-                                    append("bm25_cc_out", bm25_cc_base)
-                                    append("bm25_cc_out", bm25_cc_mark2)
-                                    set bm25_cc_blocked to yes
-                                end
-                            end
-                        end
+                for each bm25_cc_mark in bm25_cc_sorted
+                    if bm25_cc_blocked then
+                        append("bm25_cc_out", bm25_cc_mark)
                     else
-                        if bm25_cc_blocked then
-                            break
+                        set bm25_cc_joined to _bm25_compose_latin(bm25_cc_base, bm25_cc_mark)
+                        if bm25_cc_joined is not "" then
+                            set bm25_cc_base to bm25_cc_joined
+                        else
+                            append("bm25_cc_out", bm25_cc_base)
+                            append("bm25_cc_out", bm25_cc_mark)
+                            set bm25_cc_blocked to yes
                         end
-                        set bm25_cc_joined to _bm25_compose_canonical_pair(bm25_cc_base, bm25_cc_next)
-                        if bm25_cc_joined is "" then
-                            break
-                        end
-                        set bm25_cc_base to bm25_cc_joined
-                        set bm25_cc_i to bm25_cc_i + 1
                     end
                 end
                 if not bm25_cc_blocked then
                     append("bm25_cc_out", bm25_cc_base)
                 end
+                set bm25_cc_i to bm25_cc_j
             end
         end
-        give back text.join(bm25_cc_out, "")
+        set bm25_cc_joined to text.join(bm25_cc_out, "")
+        // Indic two-part vowel composition (linear pass)
+        if regex.is_match(bm25_cc_joined, "[\u09C7\u0B47\u0BC6\u0BC7\u0C46\u0CBF\u0CC6\u0CCA\u0D46\u0D47\u0DD9\u0DDC]") then
+            set bm25_cc_parts to []
+            set bm25_cc_k to 0
+            set bm25_cc_m to length(bm25_cc_joined)
+            while bm25_cc_k < bm25_cc_m
+                set bm25_cc_cur to text.slice(bm25_cc_joined, bm25_cc_k, 1)
+                if bm25_cc_k + 1 < bm25_cc_m then
+                    set bm25_cc_next2 to text.slice(bm25_cc_joined, bm25_cc_k + 1, 1)
+                    set bm25_cc_pair to _bm25_compose_indic_two_part(bm25_cc_cur, bm25_cc_next2)
+                    if bm25_cc_pair is not "" then
+                        append("bm25_cc_parts", bm25_cc_pair)
+                        set bm25_cc_k to bm25_cc_k + 2
+                    else
+                        append("bm25_cc_parts", bm25_cc_cur)
+                        set bm25_cc_k to bm25_cc_k + 1
+                    end
+                else
+                    append("bm25_cc_parts", bm25_cc_cur)
+                    set bm25_cc_k to bm25_cc_k + 1
+                end
+            end
+            set bm25_cc_joined to text.join(bm25_cc_parts, "")
+        end
+        set bm25_cc_joined to _bm25_compose_hangul(bm25_cc_joined)
+        give back bm25_cc_joined
     end
 
+    // Explicit normalization policy: tokens are trimmed, compatibility-folded
+    // (fullwidth ASCII, ideographic space, Latin ligatures), lowercased when
+    // requested, then canonically composed for Latin base+mark sequences.
+    // The same policy applies to queries, documents, lists and stopwords.
     set _bm25_normalize_token to to(raw, lower)
         set bm25_nt_value to text.trim(raw)
         if bm25_nt_value is "" then
@@ -776,58 +1019,64 @@ module ai_bm25_rank
         if lower then
             set bm25_nt_value to _bm25_lowercase_text(bm25_nt_value)
         end
-        give back _bm25_canonical_compose(bm25_nt_value)
+        set bm25_nt_value to _bm25_canonical_compose(bm25_nt_value)
+        // Compatibility folding can synthesize ASCII spaces from
+        // characters such as U+3000. Re-trim after folding/lowercasing so
+        // list tokens and text-tokenized input agree on token keys.
+        give back text.trim(bm25_nt_value)
     end
 
     set _bm25_lowercase to to(options)
-        give back _bm25_yes_no(_bm25_option(options, ["lowercase", "lower"], yes), "lowercase")
+        set bm25_lc_values to _bm25_option_values(options, ["lowercase", "lower"])
+        if length(bm25_lc_values) is 0 then
+            give back yes
+        end
+        for each bm25_lc_value in bm25_lc_values
+            _bm25_yes_no(bm25_lc_value, "lowercase")
+        end
+        give back bm25_lc_values[0]
     end
 
     set _bm25_keep_numbers to to(options)
-        give back _bm25_yes_no(_bm25_option(options, ["keep_numbers", "keep_numeric"], yes), "keep_numbers")
+        set bm25_kn_values to _bm25_option_values(options, ["keep_numbers", "keep_numeric"])
+        if length(bm25_kn_values) is 0 then
+            give back yes
+        end
+        for each bm25_kn_value in bm25_kn_values
+            _bm25_yes_no(bm25_kn_value, "keep_numbers")
+        end
+        give back bm25_kn_values[0]
     end
 
     set _bm25_min_length to to(options)
-        set bm25_ml_value to _bm25_option(options, ["min_length", "min_len"], 1)
-        if bm25_ml_value is yes then
-            _bm25_fail("min_length must be a whole number")
+        set bm25_ml_values to _bm25_option_values(options, ["min_length", "min_len"])
+        if length(bm25_ml_values) is 0 then
+            give back 1
         end
-        if bm25_ml_value is no then
-            _bm25_fail("min_length must be a whole number")
-        end
-        if not _bm25_is_finite(bm25_ml_value) then
-            _bm25_fail("min_length must be a whole number")
-        end
-        if bm25_ml_value % 1 is not 0 then
-            _bm25_fail("min_length must be a whole number")
-        end
-        if bm25_ml_value < 0 then
-            _bm25_fail("min_length must not be negative")
-        end
-        if bm25_ml_value > BM25_MAX_COUNT then
-            _bm25_fail("min_length must be at most " + to_text(BM25_MAX_COUNT))
-        end
-        give back bm25_ml_value
-    end
-
-    set _bm25_stopwords to to(options, lower)
-        set bm25_sw_raw to []
-        set bm25_sw_found to no
-        if is_record(options) then
-            set bm25_sw_option_keys to keys(options)
-            for each bm25_sw_name in ["stopwords", "stop_words", "stop"]
-                if bm25_sw_name is in bm25_sw_option_keys then
-                    set bm25_sw_candidate to collections.field(options, bm25_sw_name)
-                    if bm25_sw_candidate is nothing then
-                        _bm25_fail("stopwords must be text or a list of text")
-                    end
-                    if bm25_sw_found is no then
-                        set bm25_sw_raw to bm25_sw_candidate
-                        set bm25_sw_found to yes
-                    end
-                end
+        for each bm25_ml_candidate in bm25_ml_values
+            if bm25_ml_candidate is yes then
+                _bm25_fail("min_length must be a whole number")
+            end
+            if bm25_ml_candidate is no then
+                _bm25_fail("min_length must be a whole number")
+            end
+            if not _bm25_is_finite(bm25_ml_candidate) then
+                _bm25_fail("min_length must be a whole number")
+            end
+            if bm25_ml_candidate % 1 is not 0 then
+                _bm25_fail("min_length must be a whole number")
+            end
+            if bm25_ml_candidate < 0 then
+                _bm25_fail("min_length must not be negative")
+            end
+            if bm25_ml_candidate > BM25_MAX_COUNT then
+                _bm25_fail("min_length must be at most " + to_text(BM25_MAX_COUNT))
             end
         end
+        give back bm25_ml_values[0]
+    end
+
+    set _bm25_stopwords_from to to(bm25_sw_raw, lower)
         if is_text(bm25_sw_raw) then
             _bm25_guard_chars(bm25_sw_raw, "stopwords")
             if text.count(bm25_sw_raw, ",") + 1 > BM25_MAX_STOPWORDS then
@@ -888,6 +1137,36 @@ module ai_bm25_rank
             end
         end
         give back bm25_sw_out
+    end
+
+    set _bm25_stopwords to to(options, lower)
+        set bm25_sw_candidates to []
+        if is_record(options) then
+            set bm25_sw_option_keys to keys(options)
+            for each bm25_sw_name in ["stopwords", "stop_words", "stop"]
+                if bm25_sw_name is in bm25_sw_option_keys then
+                    set bm25_sw_candidate to collections.field(options, bm25_sw_name)
+                    if bm25_sw_candidate is nothing then
+                        _bm25_fail("stopwords must be text or a list of text")
+                    end
+                    append("bm25_sw_candidates", bm25_sw_candidate)
+                end
+            end
+        end
+        if length(bm25_sw_candidates) is 0 then
+            give back []
+        end
+        // Validate every present alias fully before selecting the canonical one.
+        set bm25_sw_selected to nothing
+        set bm25_sw_first to yes
+        for each bm25_sw_value in bm25_sw_candidates
+            set bm25_sw_parsed to _bm25_stopwords_from(bm25_sw_value, lower)
+            if bm25_sw_first then
+                set bm25_sw_selected to bm25_sw_parsed
+                set bm25_sw_first to no
+            end
+        end
+        give back bm25_sw_selected
     end
 
     set _bm25_nonempty_tokens to to(parts)
@@ -957,11 +1236,11 @@ module ai_bm25_rank
         give back []
     end
 
-    // Bounded byte-order sort. Inputs are already capped by the caller, and
-    // a conservative merge-sort upper bound (ceil(log2 n) * (n + total
-    // bytes)) is checked before invoking the native sorter, so adversarial
-    // shared-prefix lists fail closed before any comparison work is paid while
-    // benign long tokens remain accepted.
+    // Bounded stable bottom-up byte-order merge sort. No host `sort` is ever
+    // called on attacker-controlled keys. Each real key comparison is charged
+    // (1 + min byte length) before it executes and the sort fails closed the
+    // moment the budget would be exceeded, so adversarial shared-prefix lists
+    // cannot force superlinear byte scanning ahead of budget enforcement.
     set _bm25_sort_values_budgeted to to(values, label, budget)
         set bm25_svb_n to length(values)
         set bm25_svb_limit to BM25_MAX_COMPARE_CHARS
@@ -971,21 +1250,68 @@ module ai_bm25_rank
         if bm25_svb_n < 2 then
             give back values
         end
-        set bm25_svb_levels to 0
-        set bm25_svb_span to 1
-        while bm25_svb_span < bm25_svb_n
-            set bm25_svb_span to bm25_svb_span * 2
-            set bm25_svb_levels to bm25_svb_levels + 1
-        end
-        set bm25_svb_total_bytes to 0
+        set bm25_svb_src to []
         for each bm25_svb_value in values
-            set bm25_svb_total_bytes to bm25_svb_total_bytes + length(bytes.from_text(bm25_svb_value))
+            set bm25_svb_key to bytes.from_text(bm25_svb_value)
+            append("bm25_svb_src", {
+                text: bm25_svb_value,
+                key: bm25_svb_key,
+                key_len: length(bm25_svb_key)
+            })
         end
-        set bm25_svb_used to bm25_svb_levels * (bm25_svb_n + bm25_svb_total_bytes)
-        if bm25_svb_used > bm25_svb_limit then
-            _bm25_fail(label + " requires more than " + to_text(bm25_svb_limit) + " byte comparisons")
+        set bm25_svb_used to 0
+        set bm25_svb_width to 1
+        while bm25_svb_width < bm25_svb_n
+            set bm25_svb_dst to []
+            set bm25_svb_start to 0
+            while bm25_svb_start < bm25_svb_n
+                set bm25_svb_mid to bm25_svb_start + bm25_svb_width
+                if bm25_svb_mid > bm25_svb_n then
+                    set bm25_svb_mid to bm25_svb_n
+                end
+                set bm25_svb_end to bm25_svb_mid + bm25_svb_width
+                if bm25_svb_end > bm25_svb_n then
+                    set bm25_svb_end to bm25_svb_n
+                end
+                set bm25_svb_i to bm25_svb_start
+                set bm25_svb_j to bm25_svb_mid
+                while bm25_svb_i < bm25_svb_mid and bm25_svb_j < bm25_svb_end
+                    set bm25_svb_left to bm25_svb_src[bm25_svb_i]
+                    set bm25_svb_right to bm25_svb_src[bm25_svb_j]
+                    set bm25_svb_min to bm25_svb_left.key_len
+                    if bm25_svb_right.key_len < bm25_svb_min then
+                        set bm25_svb_min to bm25_svb_right.key_len
+                    end
+                    set bm25_svb_used to bm25_svb_used + 1 + bm25_svb_min
+                    if bm25_svb_used > bm25_svb_limit then
+                        _bm25_fail(label + " requires more than " + to_text(bm25_svb_limit) + " byte comparisons")
+                    end
+                    if _bm25_compare_bytes(bm25_svb_left.key, bm25_svb_right.key) <= 0 then
+                        append("bm25_svb_dst", bm25_svb_left)
+                        set bm25_svb_i to bm25_svb_i + 1
+                    else
+                        append("bm25_svb_dst", bm25_svb_right)
+                        set bm25_svb_j to bm25_svb_j + 1
+                    end
+                end
+                while bm25_svb_i < bm25_svb_mid
+                    append("bm25_svb_dst", bm25_svb_src[bm25_svb_i])
+                    set bm25_svb_i to bm25_svb_i + 1
+                end
+                while bm25_svb_j < bm25_svb_end
+                    append("bm25_svb_dst", bm25_svb_src[bm25_svb_j])
+                    set bm25_svb_j to bm25_svb_j + 1
+                end
+                set bm25_svb_start to bm25_svb_end
+            end
+            set bm25_svb_src to bm25_svb_dst
+            set bm25_svb_width to bm25_svb_width * 2
         end
-        give back sort(values)
+        set bm25_svb_out to []
+        for each bm25_svb_item in bm25_svb_src
+            append("bm25_svb_out", bm25_svb_item.text)
+        end
+        give back bm25_svb_out
     end
 
     set _bm25_sorted_unique to to(values)
@@ -1164,20 +1490,6 @@ module ai_bm25_rank
         }
     end
 
-    // Native string comparator: Redblue has no relational operator for text,
-    // so two-element host sort gives deterministic code-point/UTF-8 order
-    // without a per-byte interpreter loop.
-    set _bm25_compare_text to to(a, b)
-        if a is b then
-            give back 0
-        end
-        set bm25_ct_pair to sort([a, b])
-        if bm25_ct_pair[0] is a then
-            give back -1
-        end
-        give back 1
-    end
-
     set _bm25_compare_bytes to to(a, b)
         set bm25_cb_a_len to length(a)
         set bm25_cb_b_len to length(b)
@@ -1223,16 +1535,16 @@ module ai_bm25_rank
         if target is values[bm25_sc_hi - 1] then
             give back yes
         end
-        if _bm25_compare_text(target, values[0]) < 0 then
+        if _bm25_compare_bytes(target_bytes, value_bytes[0]) < 0 then
             give back no
         end
-        if _bm25_compare_text(values[bm25_sc_hi - 1], target) < 0 then
+        if _bm25_compare_bytes(value_bytes[bm25_sc_hi - 1], target_bytes) < 0 then
             give back no
         end
         set bm25_sc_lo to 0
         while bm25_sc_lo < bm25_sc_hi
             set bm25_sc_mid to math.floor((bm25_sc_lo + bm25_sc_hi) / 2)
-            set bm25_sc_cmp to _bm25_compare_text(target, values[bm25_sc_mid])
+            set bm25_sc_cmp to _bm25_compare_bytes(target_bytes, value_bytes[bm25_sc_mid])
             if bm25_sc_cmp is 0 then
                 give back yes
             end
@@ -1275,141 +1587,62 @@ module ai_bm25_rank
         give back "k:" + value
     end
 
-    set _bm25_hex_encode_name to to(name)
-        set bm25_hen_bytes to bytes.from_text(name)
-        if length(bm25_hen_bytes) * 2 + 1 > BM25_MAX_FIELD_NAME_CHARS then
-            _bm25_fail("term frequency field name is too long to escape")
-        end
-        set bm25_hen_chunks to ["x"]
-        for each bm25_hen_byte in bm25_hen_bytes
-            append("bm25_hen_chunks", _bm25_hex_byte(bm25_hen_byte))
-        end
-        give back text.join(bm25_hen_chunks, "")
-    end
-
-    // Evaluate one raw token against the prepared normalization, content,
-    // numeric, length, and stopword policy. Returns a reusable record so the
-    // same token never needs to be normalized more than once per call.
-    set _bm25_evaluate_token to to(raw, prepared, label)
-        set bm25_et_token to _bm25_normalize_token(raw, prepared.lower)
-        set bm25_et_len to length(bm25_et_token)
-        if bm25_et_len > BM25_MAX_TOKEN_CHARS then
-            _bm25_fail(label + " must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
-        end
-        set bm25_et_keep to no
-        if bm25_et_len > 0 then
-            if bm25_et_len >= prepared.min_length then
-                set bm25_et_has_content to regex.is_match(bm25_et_token, ASCII_ALNUM_PATTERN)
-                if bm25_et_has_content is no then
-                    set bm25_et_has_content to _bm25_has_content(bm25_et_token)
-                end
-                if bm25_et_has_content then
-                    set bm25_et_keep to yes
-                    if prepared.keep_numbers is no then
-                        set bm25_et_is_number to no
-                        if not regex.is_match(bm25_et_token, ASCII_LETTER_PATTERN) then
-                            if regex.is_match(bm25_et_token, ASCII_DIGITS_PATTERN) then
-                                set bm25_et_is_number to yes
-                            else if regex.is_match(bm25_et_token, NUMBER_PATTERN) then
-                                set bm25_et_is_number to yes
+    set _bm25_terms_from_raw to to(raw, prepared)
+        set bm25_tp_out to []
+        set bm25_tp_cache to collections.defaultdict(no)
+        set bm25_tp_cache_size to 0
+        set bm25_tp_last_raw to nothing
+        set bm25_tp_last_result to nothing
+        for each bm25_tp_item in raw
+            _bm25_guard_token_chars(bm25_tp_item, "text token")
+            if bm25_tp_item is bm25_tp_last_raw then
+                set bm25_tp_cached_result to bm25_tp_last_result
+            else
+                set bm25_tp_found to collections.get(bm25_tp_cache, _bm25_cache_key(bm25_tp_item))
+                if bm25_tp_found.value is not no then
+                    set bm25_tp_cached_result to bm25_tp_found.value
+                else
+                    set bm25_tp_token to _bm25_normalize_token(bm25_tp_item, prepared.lower)
+                    set bm25_tp_keep to no
+                    if bm25_tp_token is not "" then
+                        _bm25_guard_token_chars(bm25_tp_token, "text token")
+                        if length(bm25_tp_token) >= prepared.min_length then
+                            set bm25_tp_has_content to regex.is_match(bm25_tp_token, ASCII_ALNUM_PATTERN)
+                            if bm25_tp_has_content is no then
+                                set bm25_tp_has_content to _bm25_has_content(bm25_tp_token)
+                            end
+                            if bm25_tp_has_content then
+                                set bm25_tp_keep to yes
+                                if prepared.keep_numbers is no then
+                                    set bm25_tp_is_number to no
+                                    if not regex.is_match(bm25_tp_token, ASCII_LETTER_PATTERN) then
+                                        if regex.is_match(bm25_tp_token, ASCII_DIGITS_PATTERN) then
+                                            set bm25_tp_is_number to yes
+                                        else if regex.is_match(bm25_tp_token, NUMBER_PATTERN) then
+                                            set bm25_tp_is_number to yes
+                                        end
+                                    end
+                                    if bm25_tp_is_number then
+                                        set bm25_tp_keep to no
+                                    end
+                                end
+                                if bm25_tp_keep then
+                                    if _bm25_is_stopword(prepared, bm25_tp_token) then
+                                        set bm25_tp_keep to no
+                                    end
+                                end
                             end
                         end
-                        if bm25_et_is_number then
-                            set bm25_et_keep to no
-                        end
                     end
-                    if bm25_et_keep then
-                        if _bm25_is_stopword(prepared, bm25_et_token) then
-                            set bm25_et_keep to no
-                        end
+                    set bm25_tp_cached_result to {clean: bm25_tp_token, keep: bm25_tp_keep}
+                    if bm25_tp_cache_size < 4096 then
+                        set bm25_tp_cache to collections.put(bm25_tp_cache, _bm25_cache_key(bm25_tp_item), bm25_tp_cached_result)
+                        set bm25_tp_cache_size to bm25_tp_cache_size + 1
                     end
                 end
+                set bm25_tp_last_raw to bm25_tp_item
+                set bm25_tp_last_result to bm25_tp_cached_result
             end
-        end
-        give back {clean: bm25_et_token, keep: bm25_et_keep}
-    end
-
-    // Escape cache field names as injective ASCII identifiers when raw token
-    // names cannot safely be passed directly to collections.namedtuple.
-    set _bm25_token_cache_escaped_names to to(names)
-        set bm25_tcen_out to []
-        set bm25_tcen_total to 0
-        for each bm25_tcen_name in names
-            set bm25_tcen_encoded to _bm25_hex_encode_name(bm25_tcen_name)
-            set bm25_tcen_total to bm25_tcen_total + length(bm25_tcen_encoded)
-            if bm25_tcen_total > BM25_MAX_ESCAPED_FIELD_CHARS then
-                _bm25_fail("token cache field names require more than " + to_text(BM25_MAX_ESCAPED_FIELD_CHARS) + " escaped characters")
-            end
-            append("bm25_tcen_out", bm25_tcen_encoded)
-        end
-        give back bm25_tcen_out
-    end
-
-    // Build a verified record-backed token cache. Unique raw tokens become
-    // fields, falling back to injective ASCII field names when raw names are
-    // unsafe; construction and record integrity are verified and fail closed.
-    set _bm25_build_token_cache to to(raw_tokens, prepared, label)
-        set bm25_btc_unique to []
-        if length(raw_tokens) > 0 then
-            set bm25_btc_counts to collections.counter(raw_tokens).counts
-            if length(bm25_btc_counts) > BM25_MAX_TOKEN_CACHE_FIELDS then
-                _bm25_fail("token cache requires at most " + to_text(BM25_MAX_TOKEN_CACHE_FIELDS) + " unique tokens")
-            end
-            for each bm25_btc_entry in bm25_btc_counts
-                append("bm25_btc_unique", bm25_btc_entry[0])
-            end
-        end
-        set bm25_btc_values to []
-        for each bm25_btc_raw in bm25_btc_unique
-            append("bm25_btc_values", _bm25_evaluate_token(bm25_btc_raw, prepared, label))
-        end
-        set bm25_btc_record to nothing
-        set bm25_btc_escaped to no
-        if _bm25_field_names_ok(bm25_btc_unique) then
-            set bm25_btc_record to _bm25_verified_frequency_record(bm25_btc_unique, bm25_btc_values)
-        end
-        if bm25_btc_record is nothing then
-            set bm25_btc_escaped_names to nothing
-            try
-                set bm25_btc_escaped_names to _bm25_token_cache_escaped_names(bm25_btc_unique)
-            catch problem
-                set bm25_btc_escaped_names to nothing
-            end
-            if bm25_btc_escaped_names is not nothing then
-                set bm25_btc_record to _bm25_verified_frequency_record(bm25_btc_escaped_names, bm25_btc_values)
-                if bm25_btc_record is not nothing then
-                    set bm25_btc_escaped to yes
-                end
-            end
-        end
-        if bm25_btc_record is nothing then
-            _bm25_fail("token cache records could not be represented safely")
-        end
-        give back {record: bm25_btc_record, escaped: bm25_btc_escaped}
-    end
-
-    set _bm25_token_cache_lookup to to(cache, raw)
-        set bm25_tcl_key to raw
-        if cache.escaped then
-            set bm25_tcl_key to _bm25_hex_encode_name(raw)
-        end
-        set bm25_tcl_entry to nothing
-        try
-            set bm25_tcl_entry to collections.field(cache.record, bm25_tcl_key)
-        catch problem
-            _bm25_fail("token cache entry could not be represented safely")
-        end
-        if not is_record(bm25_tcl_entry) then
-            _bm25_fail("token cache entry could not be represented safely")
-        end
-        give back bm25_tcl_entry
-    end
-
-    set _bm25_terms_from_raw to to(raw, prepared)
-        set bm25_tp_cache to _bm25_build_token_cache(raw, prepared, "text token")
-        set bm25_tp_out to []
-        for each bm25_tp_item in raw
-            set bm25_tp_cached_result to _bm25_token_cache_lookup(bm25_tp_cache, bm25_tp_item)
             if bm25_tp_cached_result.keep then
                 append("bm25_tp_out", bm25_tp_cached_result.clean)
             end
@@ -1442,32 +1675,53 @@ module ai_bm25_rank
         give back _bm25_terms_prepared(value, _bm25_prepare(options))
     end
 
-    // Order-preserving deduplication backed by the built-in counter, which
-    // preserves first-appearance order in linear time.
+    // Order-preserving deduplication backed by a hash map: membership is O(1)
+    // per token (plus its length) instead of an O(n) list scan, so large
+    // repeated queries cannot force quadratic string comparisons.
     set _bm25_unique to to(values)
         set bm25_u_out to []
-        if length(values) > 0 then
-            set bm25_u_counts to collections.counter(values).counts
-            for each bm25_u_entry in bm25_u_counts
-                append("bm25_u_out", bm25_u_entry[0])
+        set bm25_u_seen to collections.defaultdict(no)
+        for each bm25_u_item in values
+            set bm25_u_flag to collections.get(bm25_u_seen, _bm25_cache_key(bm25_u_item))
+            if bm25_u_flag.value is no then
+                set bm25_u_seen to collections.put(bm25_u_seen, _bm25_cache_key(bm25_u_item), yes)
+                append("bm25_u_out", bm25_u_item)
             end
         end
         give back bm25_u_out
     end
 
     set _bm25_tf_entries to to(terms)
-        set bm25_te_groups to []
-        if length(terms) > 0 then
-            set bm25_te_counts to collections.counter(terms).counts
-            for each bm25_te_entry in bm25_te_counts
-                append("bm25_te_groups", {
-                    term: bm25_te_entry[0],
-                    count: bm25_te_entry[1],
-                    first: 0
-                })
+        // Count terms with keyed maps, then byte-order sort only the distinct
+        // terms under the exact per-comparison budget. first records the first
+        // appearance position so the final list stays in first-appearance order.
+        set bm25_te_counts to collections.defaultdict(0)
+        set bm25_te_firsts to collections.defaultdict(nothing)
+        set bm25_te_unique to []
+        set bm25_te_index to 0
+        for each bm25_te_term in terms
+            set bm25_te_key to _bm25_cache_key(bm25_te_term)
+            set bm25_te_found to collections.get(bm25_te_counts, bm25_te_key)
+            if bm25_te_found.value is 0 then
+                append("bm25_te_unique", bm25_te_term)
+                set bm25_te_firsts to collections.put(bm25_te_firsts, bm25_te_key, bm25_te_index)
+                set bm25_te_counts to collections.put(bm25_te_counts, bm25_te_key, 1)
+            else
+                set bm25_te_counts to collections.put(bm25_te_counts, bm25_te_key, bm25_te_found.value + 1)
             end
+            set bm25_te_index to bm25_te_index + 1
         end
-        give back bm25_te_groups
+        set bm25_te_sorted to _bm25_sort_values_budgeted(bm25_te_unique, "term frequency sorting", nothing)
+        set bm25_te_groups to []
+        for each bm25_te_term in bm25_te_sorted
+            set bm25_te_key to _bm25_cache_key(bm25_te_term)
+            append("bm25_te_groups", {
+                term: bm25_te_term,
+                count: collections.get(bm25_te_counts, bm25_te_key).value,
+                first: collections.get(bm25_te_firsts, bm25_te_key).value
+            })
+        end
+        give back sort(bm25_te_groups, "first")
     end
 
     set _bm25_documents to to(corpus, prepared)
@@ -1477,37 +1731,50 @@ module ai_bm25_rank
         if length(corpus) > BM25_MAX_DOCUMENTS then
             _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_DOCUMENTS) + " documents")
         end
-        // Type-only prepass: malformed document/token types fail before any
-        // per-document size budgeting or normalization work on earlier docs.
-        for each bm25_d_type_item in corpus
-            if is_list(bm25_d_type_item) then
-                for each bm25_d_type_token in bm25_d_type_item
-                    if not is_text(bm25_d_type_token) then
-                        _bm25_fail("corpus must be a list of documents")
-                    end
-                end
-            else if not is_text(bm25_d_type_item) then
-                _bm25_fail("corpus must be a list of documents")
-            end
-        end
-        set bm25_d_pre_raw to 0
-        set bm25_d_pre_tokens to []
-        set bm25_d_pre_chars to 0
-        set bm25_d_pre_norm to 0
-        set bm25_d_pre_stop_checks to 0
-        set bm25_d_pre_stop_chars to 0
-        set bm25_d_pre_stop_cost to prepared.stop_cost
-        set bm25_d_pre_stop_factor to prepared.stop_cost + 4
-        set bm25_d_pre_stop_max_len to prepared.stop_max_len
+        // Bounded type preflight: validate nested token types (and per-document
+        // token caps) before any earlier document's character/normalization
+        // budgets can fail, while capping how many nested tokens this pass may
+        // visit. Once the aggregate raw-token ceiling is crossed the pass stops
+        // descending into token lists and reports the raw-token budget error.
+        set bm25_d_type_raw to 0
+        set bm25_d_type_over to no
         for each bm25_d_pre_item in corpus
             if is_list(bm25_d_pre_item) then
                 if length(bm25_d_pre_item) > BM25_MAX_TOKENS then
                     _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
                 end
-                // Validate nested token types and charge all documented corpus,
-                // normalization, and stopword budgets before any token cache
-                // normalization work is started.
+                if bm25_d_type_over is no then
+                    for each bm25_d_pre_token in bm25_d_pre_item
+                        if not is_text(bm25_d_pre_token) then
+                            _bm25_fail("corpus must be a list of documents")
+                        end
+                        if bm25_d_type_over is no then
+                            set bm25_d_type_raw to bm25_d_type_raw + 1
+                            if bm25_d_type_raw > BM25_MAX_CORPUS_RAW_TOKENS then
+                                set bm25_d_type_over to yes
+                            end
+                        end
+                    end
+                end
+            else if not is_text(bm25_d_pre_item) then
+                _bm25_fail("corpus must be a list of documents")
+            end
+        end
+        if bm25_d_type_over then
+            _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
+        end
+        set bm25_d_pre_raw to 0
+        set bm25_d_pre_chars to 0
+        set bm25_d_pre_norm_ops to 0
+        for each bm25_d_pre_item in corpus
+            if is_list(bm25_d_pre_item) then
+                if length(bm25_d_pre_item) > BM25_MAX_TOKENS then
+                    _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
+                end
                 set bm25_d_pre_doc_chars to 0
+                // Enforce type, token/raw/document/corpus character,
+                // normalization, and containment budgets before any UTF-8
+                // scan or byte-list allocation on untrusted list tokens.
                 for each bm25_d_pre_token in bm25_d_pre_item
                     if not is_text(bm25_d_pre_token) then
                         _bm25_fail("corpus must be a list of documents")
@@ -1516,67 +1783,31 @@ module ai_bm25_rank
                     if bm25_d_pre_token_len > BM25_MAX_TOKEN_CHARS then
                         _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
                     end
-                    _bm25_validate_utf8(bm25_d_pre_token)
-                    append("bm25_d_pre_tokens", bm25_d_pre_token)
-                    set bm25_d_pre_doc_chars to bm25_d_pre_doc_chars + bm25_d_pre_token_len
-                    if bm25_d_pre_doc_chars > BM25_MAX_INPUT_CHARS then
-                        _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
-                    end
-                    set bm25_d_pre_chars to bm25_d_pre_chars + bm25_d_pre_token_len
-                    if bm25_d_pre_chars > BM25_MAX_CORPUS_CHARS then
-                        _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_CHARS) + " characters")
-                    end
-                    if bm25_d_pre_token_len > 0 then
-                        set bm25_d_pre_norm to bm25_d_pre_norm + bm25_d_pre_token_len * BM25_NORMALIZE_OPS_PER_CHAR
-                        _bm25_guard_normalize_work(bm25_d_pre_norm)
-                    end
-                    if prepared.stop_count > 0 then
-                        set bm25_d_pre_stop_bound to bm25_d_pre_token_len * 12
-                        if bm25_d_pre_stop_max_len < bm25_d_pre_stop_bound then
-                            set bm25_d_pre_stop_bound to bm25_d_pre_stop_max_len
-                        end
-                        set bm25_d_pre_stop_checks to bm25_d_pre_stop_checks + 1
-                        set bm25_d_pre_stop_chars to bm25_d_pre_stop_chars + bm25_d_pre_stop_factor * (1 + bm25_d_pre_stop_bound)
-                        _bm25_guard_stop_budget(bm25_d_pre_stop_checks, bm25_d_pre_stop_chars, bm25_d_pre_stop_cost)
-                    end
-                end
-                set bm25_d_pre_raw to bm25_d_pre_raw + length(bm25_d_pre_item)
-                if bm25_d_pre_raw > BM25_MAX_CORPUS_RAW_TOKENS then
-                    _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
-                end
-            else if is_text(bm25_d_pre_item) then
-                set bm25_d_pre_item_len to length(bm25_d_pre_item)
-                if bm25_d_pre_item_len > BM25_MAX_INPUT_CHARS then
-                    _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
-                end
-                set bm25_d_pre_chars to bm25_d_pre_chars + bm25_d_pre_item_len
-                if bm25_d_pre_chars > BM25_MAX_CORPUS_CHARS then
-                    _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_CHARS) + " characters")
-                end
-                if bm25_d_pre_item_len > 0 then
-                    _bm25_validate_utf8(bm25_d_pre_item)
-                    _bm25_guard_text_token_count(bm25_d_pre_item, "corpus document")
-                    set bm25_d_pre_text_raw to _bm25_nonempty_tokens(regex.split(bm25_d_pre_item, SPLIT_PATTERN))
-                    if length(bm25_d_pre_text_raw) > BM25_MAX_TOKENS then
-                        _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_TOKENS) + " tokens")
-                    end
-                    set bm25_d_pre_raw to bm25_d_pre_raw + length(bm25_d_pre_text_raw)
+                    set bm25_d_pre_raw to bm25_d_pre_raw + 1
                     if bm25_d_pre_raw > BM25_MAX_CORPUS_RAW_TOKENS then
                         _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_RAW_TOKENS) + " raw tokens")
                     end
-                    set bm25_d_pre_norm to bm25_d_pre_norm + _bm25_normalize_work(bm25_d_pre_text_raw)
-                    _bm25_guard_normalize_work(bm25_d_pre_norm)
-                    if prepared.stop_count > 0 then
-                        set bm25_d_pre_stop_checks to bm25_d_pre_stop_checks + length(bm25_d_pre_text_raw)
-                        set bm25_d_pre_stop_chars to bm25_d_pre_stop_chars + _bm25_stop_work(bm25_d_pre_text_raw, prepared)
-                        _bm25_guard_stop_budget(bm25_d_pre_stop_checks, bm25_d_pre_stop_chars, bm25_d_pre_stop_cost)
+                    if bm25_d_pre_token_len > 0 then
+                        set bm25_d_pre_norm_ops to bm25_d_pre_norm_ops + bm25_d_pre_token_len * BM25_NORMALIZE_OPS_PER_CHAR
                     end
+                    set bm25_d_pre_doc_chars to bm25_d_pre_doc_chars + bm25_d_pre_token_len
+                    set bm25_d_pre_chars to bm25_d_pre_chars + bm25_d_pre_token_len
+                    if bm25_d_pre_doc_chars > BM25_MAX_INPUT_CHARS then
+                        // Oversized documents fail normalization first when
+                        // both budgets trip on the same token.
+                        _bm25_guard_normalize_work(bm25_d_pre_norm_ops)
+                        _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
+                    end
+                    if bm25_d_pre_chars > BM25_MAX_CORPUS_CHARS then
+                        _bm25_fail("corpus must contain at most " + to_text(BM25_MAX_CORPUS_CHARS) + " characters")
+                    end
+                    _bm25_guard_normalize_work(bm25_d_pre_norm_ops)
+                    _bm25_validate_utf8(bm25_d_pre_token)
                 end
-            else
+            else if not is_text(bm25_d_pre_item) then
                 _bm25_fail("corpus must be a list of documents")
             end
         end
-        set bm25_d_token_cache to _bm25_build_token_cache(bm25_d_pre_tokens, prepared, "corpus token")
         set bm25_d_out to []
         set bm25_d_total to 0
         set bm25_d_raw_total to 0
@@ -1584,12 +1815,14 @@ module ai_bm25_rank
         set bm25_d_stop_checks to 0
         set bm25_d_stop_chars to 0
         set bm25_d_norm_chars to 0
-        set bm25_d_stop_count to prepared.stop_count
-        set bm25_d_stop_cost to prepared.stop_cost
-        set bm25_d_stop_max_len to prepared.stop_max_len
-        set bm25_d_stop_factor to prepared.stop_cost + 4
-        set bm25_d_last_stop_len to nothing
-        set bm25_d_last_stop_cost to 0
+        // Per-call memo for repeated list tokens: normalization and filtering
+        // depend only on the raw token and the prepared options, so repeated
+        // tokens can reuse the exact prior result. Bounded so unique-token
+        // corpora do not retain an unbounded record cache.
+        set bm25_d_cache to collections.defaultdict(no)
+        set bm25_d_cache_size to 0
+        set bm25_d_last_raw to nothing
+        set bm25_d_last_result to nothing
         for each bm25_d_item in corpus
             set bm25_d_raw to []
             set bm25_d_empty_doc to no
@@ -1614,10 +1847,10 @@ module ai_bm25_rank
                     end
                     set bm25_d_norm_chars to bm25_d_norm_chars + _bm25_normalize_work(bm25_d_raw)
                     _bm25_guard_normalize_work(bm25_d_norm_chars)
-                    if bm25_d_stop_count > 0 then
+                    if prepared.stop_count > 0 then
                         set bm25_d_stop_checks to bm25_d_stop_checks + length(bm25_d_raw)
                         set bm25_d_stop_chars to bm25_d_stop_chars + _bm25_stop_work(bm25_d_raw, prepared)
-                        _bm25_guard_stop_budget(bm25_d_stop_checks, bm25_d_stop_chars, bm25_d_stop_cost)
+                        _bm25_guard_stop_budget(bm25_d_stop_checks, bm25_d_stop_chars, prepared.stop_cost)
                     end
                     set bm25_d_empty_doc to no
                 end
@@ -1636,6 +1869,11 @@ module ai_bm25_rank
                         _bm25_fail("corpus must be a list of documents")
                     end
                     set bm25_d_token_raw_len to length(bm25_d_token)
+                    if bm25_d_token_raw_len > BM25_MAX_TOKEN_CHARS then
+                        _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
+                    end
+                    // Validate UTF-8 before any normalization/regex work on list tokens.
+                    _bm25_validate_utf8(bm25_d_token)
                     // Guard normalization work incrementally before the token
                     // is normalized, matching the incremental stopword budget.
                     // Empty tokens skip normalization entirely and cost zero.
@@ -1649,31 +1887,83 @@ module ai_bm25_rank
                     if bm25_d_item_chars > BM25_MAX_INPUT_CHARS then
                         _bm25_fail("corpus document must contain at most " + to_text(BM25_MAX_INPUT_CHARS) + " characters")
                     end
-                    if bm25_d_stop_count > 0 then
-                        if bm25_d_token_raw_len is bm25_d_last_stop_len then
-                            set bm25_d_stop_checks to bm25_d_stop_checks + 1
-                            set bm25_d_stop_chars to bm25_d_stop_chars + bm25_d_last_stop_cost
-                        else
-                            set bm25_d_stop_bound to bm25_d_token_raw_len * 12
-                            if bm25_d_stop_max_len < bm25_d_stop_bound then
-                                set bm25_d_stop_bound to bm25_d_stop_max_len
-                            end
-                            set bm25_d_last_stop_len to bm25_d_token_raw_len
-                            set bm25_d_last_stop_cost to bm25_d_stop_factor * (1 + bm25_d_stop_bound)
-                            set bm25_d_stop_checks to bm25_d_stop_checks + 1
-                            set bm25_d_stop_chars to bm25_d_stop_chars + bm25_d_last_stop_cost
+                    if prepared.stop_count > 0 then
+                        set bm25_d_stop_checks to bm25_d_stop_checks + 1
+                        set bm25_d_stop_bound to bm25_d_token_raw_len * 12
+                        if prepared.stop_max_len < bm25_d_stop_bound then
+                            set bm25_d_stop_bound to prepared.stop_max_len
+                        end
+                        set bm25_d_stop_chars to bm25_d_stop_chars + (prepared.stop_cost + 4) * (1 + bm25_d_stop_bound)
+                        if bm25_d_stop_checks * prepared.stop_cost > BM25_MAX_WORK_CELLS then
+                            _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_WORK_CELLS) + " comparisons")
+                        end
+                        if bm25_d_stop_chars > BM25_MAX_COMPARE_CHARS then
+                            _bm25_fail("stopword filtering requires more than " + to_text(BM25_MAX_COMPARE_CHARS) + " byte comparisons")
                         end
                     end
-                    set bm25_d_token_result to _bm25_token_cache_lookup(bm25_d_token_cache, bm25_d_token)
-                    if bm25_d_token_result.keep then
-                        append("bm25_d_terms", bm25_d_token_result.clean)
+                    // An empty raw token is valid UTF-8 and can never yield a
+                    // kept term; skip normalization calls so large empty-token
+                    // documents stay linear without per-token allocation.
+                    if bm25_d_token_raw_len > 0 then
+                        set bm25_d_cached_result to nothing
+                        if bm25_d_token is bm25_d_last_raw then
+                            set bm25_d_cached_result to bm25_d_last_result
+                        else
+                            set bm25_d_cached_found to collections.get(bm25_d_cache, _bm25_cache_key(bm25_d_token))
+                            if bm25_d_cached_found.value is not no then
+                                set bm25_d_cached_result to bm25_d_cached_found.value
+                            else
+                                set bm25_d_token_clean to _bm25_normalize_token(bm25_d_token, prepared.lower)
+                                set bm25_d_token_len to length(bm25_d_token_clean)
+                                if bm25_d_token_len > BM25_MAX_TOKEN_CHARS then
+                                    _bm25_fail("corpus token must contain at most " + to_text(BM25_MAX_TOKEN_CHARS) + " characters")
+                                end
+                                set bm25_d_keep to no
+                                if bm25_d_token_len > 0 then
+                                    if bm25_d_token_len >= prepared.min_length then
+                                        set bm25_d_has_content to regex.is_match(bm25_d_token_clean, ASCII_ALNUM_PATTERN)
+                                        if bm25_d_has_content is no then
+                                            set bm25_d_has_content to _bm25_has_content(bm25_d_token_clean)
+                                        end
+                                        if bm25_d_has_content then
+                                            set bm25_d_keep to yes
+                                            if prepared.keep_numbers is no then
+                                                set bm25_d_is_number to no
+                                                if not regex.is_match(bm25_d_token_clean, ASCII_LETTER_PATTERN) then
+                                                    if regex.is_match(bm25_d_token_clean, ASCII_DIGITS_PATTERN) then
+                                                        set bm25_d_is_number to yes
+                                                    else if regex.is_match(bm25_d_token_clean, NUMBER_PATTERN) then
+                                                        set bm25_d_is_number to yes
+                                                    end
+                                                end
+                                                if bm25_d_is_number then
+                                                    set bm25_d_keep to no
+                                                end
+                                            end
+                                            if bm25_d_keep then
+                                                if _bm25_is_stopword(prepared, bm25_d_token_clean) then
+                                                    set bm25_d_keep to no
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                                set bm25_d_cached_result to {clean: bm25_d_token_clean, keep: bm25_d_keep}
+                                if bm25_d_cache_size < 4096 then
+                                    set bm25_d_cache to collections.put(bm25_d_cache, _bm25_cache_key(bm25_d_token), bm25_d_cached_result)
+                                    set bm25_d_cache_size to bm25_d_cache_size + 1
+                                end
+                            end
+                            set bm25_d_last_raw to bm25_d_token
+                            set bm25_d_last_result to bm25_d_cached_result
+                        end
+                        if bm25_d_cached_result.keep then
+                            append("bm25_d_terms", bm25_d_cached_result.clean)
+                        end
                     end
                 end
                 // Every raw list token was UTF-8 validated up front in the
                 // preflight pass, before any trim/normalize/regex work.
-                if bm25_d_stop_count > 0 then
-                    _bm25_guard_stop_budget(bm25_d_stop_checks, bm25_d_stop_chars, bm25_d_stop_cost)
-                end
                 _bm25_guard_normalize_work(bm25_d_norm_chars)
                 set bm25_d_chars to bm25_d_chars + bm25_d_item_chars
                 if bm25_d_chars > BM25_MAX_CORPUS_CHARS then
@@ -1926,59 +2216,75 @@ module ai_bm25_rank
     end
 
     set _bm25_k1 to to(options)
-        set bm25_k1_value to _bm25_option(options, ["k1"], DEFAULT_K1)
-        if bm25_k1_value is yes then
-            _bm25_fail("k1 must be a number")
+        set bm25_k1_values to _bm25_option_values(options, ["k1"])
+        if length(bm25_k1_values) is 0 then
+            give back DEFAULT_K1
         end
-        if bm25_k1_value is no then
-            _bm25_fail("k1 must be a number")
+        for each bm25_k1_value in bm25_k1_values
+            if bm25_k1_value is yes then
+                _bm25_fail("k1 must be a number")
+            end
+            if bm25_k1_value is no then
+                _bm25_fail("k1 must be a number")
+            end
+            if not is_number(bm25_k1_value) then
+                _bm25_fail("k1 must be a number")
+            end
+            if not _bm25_is_finite(bm25_k1_value) then
+                _bm25_fail("k1 must be a finite number")
+            end
+            if bm25_k1_value < 0 then
+                _bm25_fail("k1 must not be negative")
+            end
+            if bm25_k1_value > BM25_MAX_K1 then
+                _bm25_fail("k1 must be at most " + to_text(BM25_MAX_K1))
+            end
         end
-        if not is_number(bm25_k1_value) then
-            _bm25_fail("k1 must be a number")
-        end
-        if not _bm25_is_finite(bm25_k1_value) then
-            _bm25_fail("k1 must be a finite number")
-        end
-        if bm25_k1_value < 0 then
-            _bm25_fail("k1 must not be negative")
-        end
-        if bm25_k1_value > BM25_MAX_K1 then
-            _bm25_fail("k1 must be at most " + to_text(BM25_MAX_K1))
-        end
-        give back bm25_k1_value
+        give back bm25_k1_values[0]
     end
 
     set _bm25_b to to(options)
-        set bm25_b_value to _bm25_option(options, ["b", "b_param"], DEFAULT_B)
-        if bm25_b_value is yes then
-            _bm25_fail("b must be a number")
+        set bm25_b_values to _bm25_option_values(options, ["b", "b_param"])
+        if length(bm25_b_values) is 0 then
+            give back DEFAULT_B
         end
-        if bm25_b_value is no then
-            _bm25_fail("b must be a number")
+        for each bm25_b_value in bm25_b_values
+            if bm25_b_value is yes then
+                _bm25_fail("b must be a number")
+            end
+            if bm25_b_value is no then
+                _bm25_fail("b must be a number")
+            end
+            if not is_number(bm25_b_value) then
+                _bm25_fail("b must be a number")
+            end
+            if not _bm25_is_finite(bm25_b_value) then
+                _bm25_fail("b must be a finite number")
+            end
+            if bm25_b_value < 0 then
+                _bm25_fail("b must be between 0 and 1")
+            end
+            if bm25_b_value > 1 then
+                _bm25_fail("b must be between 0 and 1")
+            end
         end
-        if not is_number(bm25_b_value) then
-            _bm25_fail("b must be a number")
-        end
-        if not _bm25_is_finite(bm25_b_value) then
-            _bm25_fail("b must be a finite number")
-        end
-        if bm25_b_value < 0 then
-            _bm25_fail("b must be between 0 and 1")
-        end
-        if bm25_b_value > 1 then
-            _bm25_fail("b must be between 0 and 1")
-        end
-        give back bm25_b_value
+        give back bm25_b_values[0]
     end
 
     set _bm25_use_idf to to(options)
-        give back _bm25_yes_no(_bm25_option(options, ["use_idf", "idf"], yes), "use_idf")
+        set bm25_ui_values to _bm25_option_values(options, ["use_idf", "idf"])
+        if length(bm25_ui_values) is 0 then
+            give back yes
+        end
+        for each bm25_ui_value in bm25_ui_values
+            _bm25_yes_no(bm25_ui_value, "use_idf")
+        end
+        give back bm25_ui_values[0]
     end
 
     set _bm25_limit to to(options)
         set bm25_l_names to ["limit", "top_k", "topk"]
-        set bm25_l_found to no
-        set bm25_l_value to nothing
+        set bm25_l_candidates to []
         if is_record(options) then
             set bm25_l_keys to keys(options)
             for each bm25_l_name in bm25_l_names
@@ -1987,18 +2293,24 @@ module ai_bm25_rank
                     if bm25_l_candidate is nothing then
                         _bm25_fail("limit must be a whole number")
                     end
-                    if bm25_l_found is no then
-                        set bm25_l_value to bm25_l_candidate
-                        set bm25_l_found to yes
-                    end
+                    append("bm25_l_candidates", bm25_l_candidate)
                 end
             end
         end
-        if bm25_l_found is no then
+        if length(bm25_l_candidates) is 0 then
             give back nothing
         end
-        set bm25_l_int to _bm25_count(bm25_l_value, "limit")
-        give back bm25_l_int
+        // Validate every present alias before selecting the canonical one.
+        set bm25_l_selected to nothing
+        set bm25_l_first to yes
+        for each bm25_l_value in bm25_l_candidates
+            set bm25_l_int to _bm25_count(bm25_l_value, "limit")
+            if bm25_l_first then
+                set bm25_l_selected to bm25_l_int
+                set bm25_l_first to no
+            end
+        end
+        give back bm25_l_selected
     end
 
     set _bm25_tf_component to to(term_frequency, k1, base)
@@ -2127,6 +2439,7 @@ module ai_bm25_rank
     // handing attacker-controlled text to collections.namedtuple. Unsafe names
     // always take the injective ASCII escaped fallback.
     set _bm25_field_names_ok to to(names)
+        set bm25_fno_seen to collections.defaultdict(no)
         set bm25_fno_total to 0
         for each bm25_fno_name in names
             if not is_text(bm25_fno_name) then
@@ -2145,11 +2458,11 @@ module ai_bm25_rank
             if _bm25_name_is_reserved(bm25_fno_name) then
                 give back no
             end
-        end
-        if length(names) > 1 then
-            if length(collections.counter(names).counts) is not length(names) then
+            set bm25_fno_found to collections.get(bm25_fno_seen, _bm25_cache_key(bm25_fno_name))
+            if bm25_fno_found.value is yes then
                 give back no
             end
+            set bm25_fno_seen to collections.put(bm25_fno_seen, _bm25_cache_key(bm25_fno_name), yes)
         end
         give back yes
     end
@@ -2179,6 +2492,9 @@ module ai_bm25_rank
                 // value is emitted at most once.
                 set bm25_fen_encoded to bm25_fen_encoded + "_" + to_text(bm25_fen_index)
                 set bm25_fen_index to bm25_fen_index + 1
+                if length(bm25_fen_encoded) > BM25_MAX_FIELD_NAME_CHARS then
+                    _bm25_fail("term frequency field name is too long to escape")
+                end
                 if collections.get(bm25_fen_seen, _bm25_cache_key(bm25_fen_encoded)).value is yes then
                     _bm25_fail("term frequency field names could not be escaped uniquely")
                 end
