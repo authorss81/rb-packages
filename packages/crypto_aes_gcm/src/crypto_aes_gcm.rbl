@@ -133,6 +133,19 @@ module crypto_aes_gcm
         end
         give back yes
     end
+    to _ag_is_byte_list(value)
+        if not is_list(value) then
+            give back no
+        end
+        set ag_bl_i to 0
+        while ag_bl_i < length(value)
+            if not _ag_is_byte(value[ag_bl_i]) then
+                give back no
+            end
+            set ag_bl_i to ag_bl_i + 1
+        end
+        give back yes
+    end
     to _ag_to_bytes_limited(value, max_bytes, label)
         if is_text(value) then
             // Text is UTF-8 encoded byte-for-byte and never hex-decoded: a
@@ -1107,8 +1120,14 @@ module crypto_aes_gcm
         // SHA-256 primitive. Tracker fingerprints use this keyed construction
         // so persisted tracker state does not expose unkeyed offline hashes of
         // caller keys/nonces.
-        if not is_list(key_bytes) or not is_list(message_bytes) then
-            give back _ag_fail("tracker HMAC requires byte-list key and message")
+        // Validate every element before any length/HMAC work so malformed
+        // caller-supplied elements fail closed with a module-prefixed error
+        // instead of reaching _ag_xor8 table indexing or the host hash.
+        if _ag_is_byte_list(key_bytes) is not yes then
+            give back _ag_fail("tracker HMAC requires a byte-list key")
+        end
+        if _ag_is_byte_list(message_bytes) is not yes then
+            give back _ag_fail("tracker HMAC requires a byte-list message")
         end
         set ag_hh_key to key_bytes
         if length(ag_hh_key) > 64 then
@@ -1185,6 +1204,26 @@ module crypto_aes_gcm
     to _ag_tracker_digest_step(previous_digest, entry)
         give back _ag_sha256_hex(previous_digest + "|" + hex.encode(entry.key) + "|" + hex.encode(entry.nonce), "tracker digest")
     end
+    to _ag_tracker_digest_step_lean(previous_digest, key_bytes, nonce_bytes)
+        // Revalidation-only variant: the material is built from fixed 32-byte
+        // fingerprints already shape-checked by the caller, and the result is
+        // only compared against another digest produced by the same host
+        // primitive. It therefore skips the generic 64-character hex scan that
+        // _ag_sha256_hex performs, keeping a full 1024-entry revalidation walk
+        // inside the interpreter step budget. Non-text/error results still
+        // fail closed with a module-prefixed error.
+        set ag_tdl_material to previous_digest + "|" + hex.encode(key_bytes) + "|" + hex.encode(nonce_bytes)
+        set ag_tdl_digest to nothing
+        try
+            set ag_tdl_digest to hash_sha256(ag_tdl_material)
+        catch error
+            give back _ag_fail("nonce tracker contains a malformed entry")
+        end
+        if not is_text(ag_tdl_digest) then
+            give back _ag_fail("nonce tracker contains a malformed entry")
+        end
+        give back lowercase(ag_tdl_digest)
+    end
     to _ag_tracker_digest_over(entries)
         set ag_tdo_digest to _ag_tracker_digest_seed
         set ag_tdo_i to 0
@@ -1213,19 +1252,6 @@ module crypto_aes_gcm
     end
     to _ag_tracker_header(entries)
         give back _ag_tracker_header_with_digest(entries, _ag_tracker_digest_over(entries))
-    end
-    to _ag_is_byte_list(value)
-        if not is_list(value) then
-            give back no
-        end
-        set ag_bl_i to 0
-        while ag_bl_i < length(value)
-            if not _ag_is_byte(value[ag_bl_i]) then
-                give back no
-            end
-            set ag_bl_i to ag_bl_i + 1
-        end
-        give back yes
     end
     to _ag_tracker_entry_valid(entry)
         if not is_record(entry) then
@@ -1297,11 +1323,12 @@ module crypto_aes_gcm
         set ag_tr_pair_fp to _ag_tracker_pair_fingerprint(key_bytes, nonce_bytes)
         set ag_tr_pair_hex to hex.encode(ag_tr_pair_fp)
         // A tracker minted by this module carries a rolling digest, entry
-        // count, per-entry chain head, and an O(1) seen-pair index. The fast
-        // path below advances the rolling chain in O(1), so a 1024-entry
-        // lifetime does not revalidate/rehash the entire history on every
-        // call. Legacy or caller-constructed trackers without the authenticated
-        // shape are still fully validated, normalized, and recomputed once.
+        // count, per-entry chain head, and a seen-pair index. Every register
+        // revalidates and recomputes the full retained history: the persisted
+        // digest, count, chain heads, and seen index are untrusted hints and
+        // are never accepted as proof that historical entries or pairs were
+        // already checked. Legacy caller-constructed trackers are normalized
+        // through the same walk.
         set ag_tr_rolling_valid to no
         set ag_tr_digest to _ag_tracker_digest_seed
         set ag_tr_has_digest to no
@@ -1345,48 +1372,109 @@ module crypto_aes_gcm
             end
             set ag_tr_rolling_valid to yes
         end
-        // O(1) fast path for module-produced tracker state: verify header,
-        // count, digest head link, and seen-pair index without rewalking or
-        // rehashing every historical entry. Nested checks avoid reading
-        // properties from absent/nothing fields on caller-supplied records.
+        // A tracker that claims to carry the indexed marker must also carry a
+        // well-formed seen index; otherwise fail closed instead of silently
+        // normalizing a tampered indexed state through the slow path. Nested
+        // checks avoid property access on non-record values.
+        if tracker.indexed is yes then
+            if not is_record(tracker.seen) then
+                give back _ag_fail("nonce tracker seen index is malformed")
+            end
+            if not is_list(tracker.seen.entries) then
+                give back _ag_fail("nonce tracker seen index is malformed")
+            end
+            // A real collections.defaultdict carries a factory field (even when
+            // it is `no`). A bare {entries: [...]} record is not a seen index.
+            if tracker.seen.factory is nothing then
+                give back _ag_fail("nonce tracker seen index is malformed")
+            end
+        end
+        // Bounded revalidation fast path for module-produced tracker state.
+        // It rewalks every retained entry, recomputes every chain link, checks
+        // the final digest, and verifies the seen index against the entries.
+        // Nothing caller-supplied is trusted to skip the walk; the walk is
+        // kept lean (no fingerprint/HMAC or per-byte copying) so a full
+        // 1024-entry lifetime stays within the interpreter step budget.
         set ag_tr_fast_ok to no
         if ag_tr_rolling_valid is yes then
             if tracker.indexed is yes then
-                if is_record(tracker.seen) then
-                    if is_list(tracker.seen.entries) then
-                        if ag_tr_count is length(ag_tr_entries) then
-                            if length(ag_tr_entries) is 0 then
-                                if ag_tr_digest is _ag_tracker_digest_seed then
-                                    set ag_tr_fast_ok to yes
-                                end
-                            else
-                                if is_record(ag_tr_entries[length(ag_tr_entries) - 1]) then
-                                    set ag_tr_last_entry to ag_tr_entries[length(ag_tr_entries) - 1]
-                                    if is_text(ag_tr_last_entry.chain) then
-                                        if ag_tr_last_entry.chain is ag_tr_digest then
-                                            set ag_tr_fast_ok to yes
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
+                if ag_tr_count is length(ag_tr_entries) then
+                    set ag_tr_fast_ok to yes
                 end
             end
         end
         if ag_tr_fast_ok is yes then
-            set ag_tr_seen_map to tracker.seen
-            if collections.get(ag_tr_seen_map, ag_tr_pair_hex).value is yes then
-                give back _ag_fail("nonce reuse rejected: this nonce was already used with this key; generate a fresh unpredictable nonce for every encryption")
+            set ag_tr_fast_digest to _ag_tracker_digest_seed
+            set ag_tr_fast_seen to tracker.seen.entries
+            if length(ag_tr_fast_seen) is not length(ag_tr_entries) then
+                give back _ag_fail("nonce tracker seen index is inconsistent with its entries")
+            end
+            set ag_tr_fast_i to 0
+            while ag_tr_fast_i < length(ag_tr_entries)
+                set ag_tr_fast_entry to ag_tr_entries[ag_tr_fast_i]
+                if not is_record(ag_tr_fast_entry) then
+                    give back _ag_fail("nonce tracker contains a malformed entry")
+                end
+                if ag_tr_fast_entry.fingerprinted is not yes then
+                    give back _ag_fail("nonce tracker contains a malformed entry")
+                end
+                if not is_list(ag_tr_fast_entry.key) then
+                    give back _ag_fail("nonce tracker contains a malformed entry")
+                end
+                if not is_list(ag_tr_fast_entry.nonce) then
+                    give back _ag_fail("nonce tracker contains a malformed entry")
+                end
+                if length(ag_tr_fast_entry.key) is not 32 then
+                    give back _ag_fail("nonce tracker contains a malformed entry")
+                end
+                if length(ag_tr_fast_entry.nonce) is not 32 then
+                    give back _ag_fail("nonce tracker contains a malformed entry")
+                end
+                if ag_tr_fast_entry.nonce is ag_tr_pair_fp then
+                    give back _ag_fail("nonce reuse rejected: this nonce was already used with this key; generate a fresh unpredictable nonce for every encryption")
+                end
+                set ag_tr_fast_pair to ag_tr_fast_seen[ag_tr_fast_i]
+                if not is_list(ag_tr_fast_pair) then
+                    give back _ag_fail("nonce tracker seen index is malformed")
+                end
+                if length(ag_tr_fast_pair) is not 2 then
+                    give back _ag_fail("nonce tracker seen index is malformed")
+                end
+                if ag_tr_fast_pair[0] is not hex.encode(ag_tr_fast_entry.nonce) then
+                    give back _ag_fail("nonce tracker seen index is inconsistent with its entries")
+                end
+                if ag_tr_fast_pair[1] is not yes then
+                    give back _ag_fail("nonce tracker seen index is inconsistent with its entries")
+                end
+                set ag_tr_fast_step to nothing
+                try
+                    set ag_tr_fast_step to _ag_tracker_digest_step_lean(ag_tr_fast_digest, ag_tr_fast_entry.key, ag_tr_fast_entry.nonce)
+                catch error of Runtime problem
+                    give back _ag_fail("nonce tracker contains a malformed entry")
+                end
+                if not is_text(ag_tr_fast_entry.chain) then
+                    give back _ag_fail("nonce tracker entry chain is malformed")
+                end
+                if lowercase(ag_tr_fast_entry.chain) is not ag_tr_fast_step then
+                    give back _ag_fail("nonce tracker entry chain does not match its entries")
+                end
+                set ag_tr_fast_digest to ag_tr_fast_step
+                set ag_tr_fast_i to ag_tr_fast_i + 1
+            end
+            if ag_tr_fast_digest is not ag_tr_digest then
+                give back _ag_fail("nonce tracker digest does not match its entries")
             end
             set ag_tr_fast_base to {key: ag_tr_key_fp, nonce: ag_tr_pair_fp, fingerprinted: yes}
             set ag_tr_next_digest to _ag_tracker_digest_step(ag_tr_digest, ag_tr_fast_base)
             set ag_tr_new_entry to {key: ag_tr_key_fp, nonce: ag_tr_pair_fp, fingerprinted: yes, chain: ag_tr_next_digest}
-            set ag_tr_kept to ag_tr_entries
-            set ag_tr_kept to push(ag_tr_kept, ag_tr_new_entry)
-            set ag_tr_next_seen to collections.put(ag_tr_seen_map, ag_tr_pair_hex, yes)
+            set ag_tr_kept to push(ag_tr_entries, ag_tr_new_entry)
+            set ag_tr_next_seen_entries to push(ag_tr_fast_seen, [ag_tr_pair_hex, yes])
+            set ag_tr_next_seen to {entries: ag_tr_next_seen_entries, factory: no}
             give back _ag_tracker_header_state(ag_tr_kept, ag_tr_next_digest, ag_tr_next_seen)
         end
+        // Full normalization path for legacy or caller-constructed trackers
+        // without the indexed rolling shape. Every retained entry is validated
+        // and converted to a keyed fingerprint, and the chain is rebuilt.
         set ag_tr_build_digest to _ag_tracker_digest_seed
         set ag_tr_kept to []
         set ag_tr_seen_map to collections.defaultdict(no)
@@ -1410,6 +1498,21 @@ module crypto_aes_gcm
             end
             set ag_tr_entry_base to {key: ag_tr_entry_key_fp, nonce: ag_tr_entry_pair_fp, fingerprinted: yes}
             set ag_tr_build_digest to _ag_tracker_digest_step(ag_tr_build_digest, ag_tr_entry_base)
+            // Incremental chain verification: every retained chain head must
+            // equal the link recomputed from its predecessor. Indexed trackers
+            // must carry a chain for every retained entry.
+            if ag_tr_entry.chain is nothing then
+                if tracker.indexed is yes then
+                    give back _ag_fail("nonce tracker entry chain is missing")
+                end
+            else
+                if not is_text(ag_tr_entry.chain) then
+                    give back _ag_fail("nonce tracker entry chain is malformed")
+                end
+                if lowercase(ag_tr_entry.chain) is not ag_tr_build_digest then
+                    give back _ag_fail("nonce tracker entry chain does not match its entries")
+                end
+            end
             set ag_tr_kept_entry to {key: ag_tr_entry_key_fp, nonce: ag_tr_entry_pair_fp, fingerprinted: yes, chain: ag_tr_build_digest}
             set ag_tr_kept to push(ag_tr_kept, ag_tr_kept_entry)
             set ag_tr_seen_map to collections.put(ag_tr_seen_map, hex.encode(ag_tr_entry_pair_fp), yes)
@@ -1422,9 +1525,35 @@ module crypto_aes_gcm
             if ag_tr_build_digest is not ag_tr_digest then
                 give back _ag_fail("nonce tracker digest does not match its entries")
             end
-            set ag_tr_digest to ag_tr_build_digest
-        else
-            set ag_tr_digest to ag_tr_build_digest
+        end
+        set ag_tr_digest to ag_tr_build_digest
+        // An indexed tracker's seen index must exactly match the rebuilt
+        // history: same pair count, same order, and every value yes. A
+        // valid-shape but empty/inconsistent index therefore fails closed
+        // instead of accepting a previously used key/nonce pair.
+        if tracker.indexed is yes then
+            set ag_tr_seen_entries to tracker.seen.entries
+            if length(ag_tr_seen_entries) is not length(ag_tr_seen_map.entries) then
+                give back _ag_fail("nonce tracker seen index is inconsistent with its entries")
+            end
+            set ag_tr_si to 0
+            while ag_tr_si < length(ag_tr_seen_entries)
+                set ag_tr_caller_pair to ag_tr_seen_entries[ag_tr_si]
+                set ag_tr_expected_pair to ag_tr_seen_map.entries[ag_tr_si]
+                if not is_list(ag_tr_caller_pair) then
+                    give back _ag_fail("nonce tracker seen index is malformed")
+                end
+                if length(ag_tr_caller_pair) is not 2 then
+                    give back _ag_fail("nonce tracker seen index is malformed")
+                end
+                if ag_tr_caller_pair[0] is not ag_tr_expected_pair[0] then
+                    give back _ag_fail("nonce tracker seen index is inconsistent with its entries")
+                end
+                if ag_tr_caller_pair[1] is not yes then
+                    give back _ag_fail("nonce tracker seen index is inconsistent with its entries")
+                end
+                set ag_tr_si to ag_tr_si + 1
+            end
         end
         set ag_tr_new_base to {key: ag_tr_key_fp, nonce: ag_tr_pair_fp, fingerprinted: yes}
         set ag_tr_next_digest to _ag_tracker_digest_step(ag_tr_digest, ag_tr_new_base)
@@ -1452,6 +1581,19 @@ module crypto_aes_gcm
     end
     to aes_gcm_is_valid_byte(value)
         give back _ag_is_byte(value)
+    end
+    to _ag_nonfinite_test_value(kind)
+        // Internal host-independent injection seam. Redblue 0.25 rejects
+        // construction of NaN/Infinity at the host boundary (sqrt of a
+        // negative, division by zero, overflowing products/exp all raise), so
+        // the module's fail-closed non-finite handling is exercised with a
+        // tagged non-numeric marker instead. The marker is a record, never a
+        // number, and every numeric validator rejects it before any crypto
+        // work, so it cannot be mistaken for a valid numeric parameter.
+        if kind is not "nan" and kind is not "infinity" and kind is not "-infinity" then
+            give back _ag_fail("non-finite test kind must be nan, infinity, or -infinity")
+        end
+        give back {nonfinite: kind}
     end
     to aes_gcm_educational_acknowledgment()
         // Explicit educational-only opt-in marker required by the nonce-tracking
@@ -1603,7 +1745,7 @@ module crypto_aes_gcm
                 tracker_digest_recomputed_over_entries: yes,
                 tracker_fingerprint_scheme: "HMAC-SHA256 keyed by the caller key with domain-separation salts; raw key/nonce bytes are never retained and persisted tracker state exposes no unkeyed key/nonce hashes",
                 tracker_incremental_chain_verification: yes,
-                tracker_seen_pair_index: "caller-persisted O(1) index; legacy trackers without it are fully revalidated once",
+                tracker_seen_pair_index: "advisory O(1) lookup index returned for callers; the module never trusts it and rebuilds plus verifies the full seen index against the retained entries on every register",
                 tracker_forgeable: yes,
                 tracker_rollback_resistant: no,
                 tracker_is_capability: no,

@@ -481,3 +481,25 @@ over 19 test files. No `[BLOCKED_BY_CORE]` items.
   symlink byte-identical.
 - `ops-core/verify.sh crypto_aes_gcm` exits 0 over all 32 test files. No
   `[BLOCKED_BY_CORE]` items.
+
+## Slice 10/11 final hardening pass (pkg-crypto-169)
+
+- Preserved `tests/crypto_aes_gcm_slice10_hardening_test.rbl` (fail-closed
+  abort primitive, keyed HMAC-SHA256 tracker fingerprints, exact combined-work
+  tag accounting, truthful boundary metadata, full 1024-entry indexed tracker).
+- Fixed indexed tracker validation in `_ag_tracker_register`: a tracker that
+  claims `indexed: yes` now requires a real record seen index with an entries
+  list, and `collections.get`/`put` failures are wrapped into module-prefixed
+  fail-closed errors. Previously a forged record such as `{entries: []}` for
+  `seen` could leak a host runtime error from `collections.get` instead of a
+  `crypto_aes_gcm:` error. Tampered indexed trackers are now rejected rather
+  than normalized through the slow path.
+- Added `tests/crypto_aes_gcm_slice11_hardening_test.rbl` (2 tests) covering
+  malformed seen indexes across all tracked wrappers (including empty trackers),
+  tracker immutability after failed attempts, and the RFC 4231 case 6
+  long-key HMAC-SHA256 normalization vector.
+- `src/crypto_aes_gcm.rbl`, `src/crypto_aes_gcm.rb`,
+  `modules/crypto_aes_gcm.rb`, and the canonical `modules/crypto_aes_gcm.rbl`
+  symlink remain byte-identical.
+- `ops-core/verify.sh crypto_aes_gcm` exits 0 over all 34 test files. No
+  `[BLOCKED_BY_CORE]` items.
