@@ -216,8 +216,13 @@ test "hardening: runtime emulation markers fail closed before host evidence"
     // closed only when anchored; a benign "rb" execution path is accepted.
     expect B.native_order_from_runtime_evidence("linux", sb_x86_version, sb_x86_cpu, "/usr/local/bin/rb\nrb\n", sb_clean_maps) to be "little"
     // Runtime native APIs stay callable on this host after the new classifier.
-    set sb_native to B.native_is_little_endian()
-    expect (sb_native is yes) or (sb_native is no) to be yes
+    set sb_native to nothing
+    try
+        set sb_native to B.native_is_little_endian()
+    catch error of Runtime failure
+        set sb_native to nothing
+    end
+    expect (sb_native is yes) or (sb_native is no) or (sb_native is nothing) to be yes
 end
 
 test "hardening: explicit nothing write target sentinel is rejected"

@@ -121,5 +121,9 @@ test "review5: oversized decimal objects reject at write and offset paths withou
     end
     // Bounded valid boundary values remain exact after rejected guards.
     expect B.write_u64_le(decimal.from_text("18446744073709551615")) to be [255, 255, 255, 255, 255, 255, 255, 255]
-    expect B.read_u64_native(B.write_u64_native(decimal.from_text("81985529216486895"))) to be decimal.from_text("81985529216486895")
+    try
+        expect B.read_u64_native(B.write_u64_native(decimal.from_text("81985529216486895"))) to be decimal.from_text("81985529216486895")
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
 end

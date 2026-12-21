@@ -72,62 +72,59 @@ count) are likewise capped at 65,536 units/bytes and fail closed with a
 
 ## Native order
 
-`*_native` functions detect the process byte order at runtime from
-kernel-generated architecture evidence, never from mutable rootfs loader/marker
-paths as positive proof and never from caller-supplied order tokens. The
-Windows path-separator runtime contract selects little-endian. On Linux the
-running kernel's `/proc/version` machine token and `/proc/cpuinfo` machine
-fields are parsed with anchored, validated architecture-triplet matching and
-cross-checked against each other. Proc reads are preflighted with `path.lstat`
-and bounded by hard character caps, and oversized evidence fails closed.
-Runtime detection also inspects `/proc/self/exe`, `/proc/self/comm`, and actual
-`/proc/self/maps` pathnames for anchored emulator tokens (qemu-user, Rosetta,
-box64/box86, FEX, wine); finding one fails closed as unknown so host kernel
-evidence can never stand in for an emulated guest. Map pathnames remain
-negative-only evidence and never prove an order, so attacker-created or forged
-`/lib` mappings cannot spoof detection.
-Real-world ELF triplet forms (for example `x86_64-pc-linux-gnu`,
-`aarch64-unknown-linux-gnu`, `arm-linux-gnueabihf`, `mips64-linux-gnuabi64`,
-and `gcc-13.2.0`) are anchored and validated. The pure process-map/probe
-diagnostics fail closed on valid maps, so forged rootfs `/lib` mappings cannot
-spoof or block detection. Input size, line count, token count, and line length
-are bounded before parsing (line caps are enforced before splitting). Missing,
-oversized, ambiguous, or conflicting evidence fails closed
-with a catchable `sys_byteorder:` error rather than guessing; a successful
-probe result is cached per process so repeated native calls cannot re-read or
-reparse kernel evidence, while a transient failure (for example maps briefly
-unreadable) is retried on the next call instead of permanently disabling
-native APIs. Darwin/BSD hosts without these
-kernel interfaces also fail closed at runtime instead of guessing from rootfs
-paths.
+`*_native` functions resolve the process byte order only from an authenticated
+runtime contract. The Windows path-separator runtime contract selects
+little-endian. On Linux, macOS, BSD, and all other procfs/uname-style runtimes,
+live native detection **fails closed** with the catchable error
+`sys_byteorder: native byte order cannot be determined on this runtime` instead
+of reading `/proc/version`, `/proc/cpuinfo`, `/proc/self/exe`,
+`/proc/self/comm`, or `/proc/self/maps`.
+
+This fail-closed design closes two gaps that proc-based guessing cannot: a
+renamed user-mode emulator (for example a qemu-user binary copied to a
+tokenless path such as `/opt/app`) cannot be distinguished from a native
+process by pathname scanning, so host kernel evidence could otherwise return
+the wrong guest order; and procfs pseudo-files report size zero, so reading
+them cannot be safely memory-bounded before allocation. Removing proc-based
+native guessing means a renamed emulator never receives host endianness from
+the live API. Callers that need portable behavior must use the explicit
+`_le`/`_be` APIs.
+
+The pure, I/O-free diagnostics remain available for trusted caller-supplied
+evidence: `native_order_from_evidence` applies the anchored, validated,
+bounded parser to supplied kernel evidence; `native_order_from_platform`
+classifies explicit platform/kernel scenarios (including emulated platform
+names that fail closed); `native_order_from_runtime_evidence` checks supplied
+execution markers and maps pathnames for anchored emulator tokens as
+negative-only evidence; and `native_order_from_process_maps` is a
+non-authoritative structural diagnostic. None of these diagnostics feeds live
+native detection. Real-world ELF triplet forms (for example
+`x86_64-pc-linux-gnu`, `aarch64-unknown-linux-gnu`, `arm-linux-gnueabihf`,
+`mips64-linux-gnuabi64`, `mips64el-linux-gnuabin32`, and `gcc-13.2.0`) are
+anchored and validated. MIPS N32 ABI tokens such as `mips64n32`/`mipsn32` are
+endianness-neutral and fail closed unless an explicit little-endian marker
+(`mipsel`, `mips64el`, `mips64n32el`, `mipsn32el`, or the `...el-...` board
+forms) is present; bare `mips`/`mips64` machine names and validated big-endian
+MIPS board forms follow the same fail-closed rules. Missing, oversized,
+ambiguous, or conflicting supplied evidence returns `"unknown"`/`"conflict"`
+instead of guessing.
 
 **Formal emulation-unsafe scope:** `*_native` is emulation-unsafe by contract.
 Under user-mode emulation or binary translation, host kernel evidence can
 describe a different byte order from the guest process even when the host
-kernel files are genuine. Runtime detection rejects anchored emulator markers
-(qemu-user, Rosetta, box64/box86, FEX, wine) in `/proc/self/exe`,
-`/proc/self/comm`, and `/proc/self/maps` as negative evidence, but a renamed
-or otherwise undetectable emulator cannot be distinguished from a native
-process without a positively authenticated process-arch source; in that
-situation native detection is not guaranteed. Callers that must be correct
-under emulation should use the explicit `_le`/`_be` APIs instead of `_native`.
-MIPS/MIPS64 bare `mips`/`mips64` machine names are endianness-neutral (Linux
-also reports them for little-endian kernels) and fail closed unless an
-explicit `mipsel`/`mips64el` marker or validated board name is present.
+kernel files are genuine. Because live detection no longer reads procfs, a
+renamed or otherwise undetectable emulator fails closed on non-Windows hosts
+rather than returning the host order. Callers that must be correct under
+emulation, or on any non-Windows host, should use the explicit `_le`/`_be`
+APIs instead of `_native`.
 
-**Unsupported environments (explicit contract):** native-order detection
-requires at least one readable kernel evidence file, `/proc/version` or
-`/proc/cpuinfo`. Containers, chroots, or static sandboxes that hide both files
-are unsupported for `*_native` calls: detection fails closed with the catchable
-error `sys_byteorder: native byte order cannot be determined on this runtime`
-instead of guessing from rootfs, maps, environment, or caller text. The same
-fail-closed result applies to MIPS/MIPS64 and other architectures when neither
-kernel file carries a recognized anchored machine field. There is deliberately
-no environment-variable or uname fallback because those signals are spoofable
-or describe a different execution domain (for example user-mode emulation).
-Emulator tokens in runtime execution/maps evidence force fail-closed unknown.
-Callers that need a static-binary guarantee in a no-`/proc` sandbox must use
-the explicit `_le`/`_be` APIs.
+**Unsupported environments (explicit contract):** live `*_native` detection is
+unsupported on non-Windows hosts and fails closed with the catchable error
+`sys_byteorder: native byte order cannot be determined on this runtime`; there
+is deliberately no environment-variable, procfs, rootfs, or uname fallback.
+Windows hosts resolve little-endian from the runtime path-separator contract.
+Callers that need a static-binary or no-`/proc` guarantee must use the explicit
+`_le`/`_be` APIs.
 
 `native_is_little_endian()` reports the detected order as `yes` or `no`, and
 `endian_name()` reports `"little"` or `"big"`. Neither query accepts a
@@ -141,7 +138,7 @@ evidence** (such as `/proc/version` and `/proc/cpuinfo` contents), not
 untrusted user data. The parser is bounded and anchored (for example it accepts
 validated numeric triplet groups such as `x86_64-1-2-3-4-5`), but callers must
 not expose it as an untrusted-input security boundary; runtime native detection
-only feeds it kernel procfs files and fails closed on emulator markers. ARM64 `CPU architecture : 8` is not
+does not use it or read procfs. ARM64 `CPU architecture : 8` is not
 authoritative because big-endian `aarch64_be` shares it. The third argument is
 ignored so callers and tests can verify map-path spoof resistance.
 `native_order_from_platform(platform, version_text, cpuinfo_text, maps_text)`

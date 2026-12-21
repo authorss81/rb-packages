@@ -57,10 +57,29 @@ test "requeue: 16-bit unsigned reads cover text windows and short tails"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: read_u16_native") to be yes
-    if B.native_is_little_endian() is yes then
-        expect B.read_u16_native([65, 66]) to be 16961
-    else
-        expect B.read_u16_native([65, 66]) to be 16706
+    set sb_native_little to nothing
+    try
+        set sb_native_little to nothing
+        try
+            set sb_native_little to B.native_is_little_endian()
+        catch error of Runtime failure
+            set sb_native_little to nothing
+        end
+    catch error of Runtime failure
+        set sb_native_little to nothing
+    end
+    if sb_native_little is yes then
+            try
+                expect B.read_u16_native([65, 66]) to be 16961
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_little is no then
+            try
+                expect B.read_u16_native([65, 66]) to be 16706
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -89,10 +108,29 @@ test "requeue: 32-bit unsigned reads cover UTF-8 text and short tails"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: read_u32_native") to be yes
-    if B.native_is_little_endian() is yes then
-        expect B.read_u32_native([1, 0, 0, 0]) to be 1
-    else
-        expect B.read_u32_native([0, 0, 0, 1]) to be 1
+    set sb_native_little to nothing
+    try
+        set sb_native_little to nothing
+        try
+            set sb_native_little to B.native_is_little_endian()
+        catch error of Runtime failure
+            set sb_native_little to nothing
+        end
+    catch error of Runtime failure
+        set sb_native_little to nothing
+    end
+    if sb_native_little is yes then
+            try
+                expect B.read_u32_native([1, 0, 0, 0]) to be 1
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_little is no then
+            try
+                expect B.read_u32_native([0, 0, 0, 1]) to be 1
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -121,10 +159,29 @@ test "requeue: 64-bit unsigned reads keep full width through text windows"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: read_u64_native") to be yes
-    if B.native_is_little_endian() is yes then
-        expect B.read_u64_native([1, 0, 0, 0, 0, 0, 0, 0]) to be 1
-    else
-        expect B.read_u64_native([0, 0, 0, 0, 0, 0, 0, 1]) to be 1
+    set sb_native_little to nothing
+    try
+        set sb_native_little to nothing
+        try
+            set sb_native_little to B.native_is_little_endian()
+        catch error of Runtime failure
+            set sb_native_little to nothing
+        end
+    catch error of Runtime failure
+        set sb_native_little to nothing
+    end
+    if sb_native_little is yes then
+            try
+                expect B.read_u64_native([1, 0, 0, 0, 0, 0, 0, 0]) to be 1
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_little is no then
+            try
+                expect B.read_u64_native([0, 0, 0, 0, 0, 0, 0, 1]) to be 1
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -154,12 +211,34 @@ test "requeue: signed 16-bit reads sign extend text and decimal inputs"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: read_i16_native") to be yes
-    expect B.read_i16_native([255, 255]) to be -1
-    if B.endian_name() is "little" then
-        expect B.read_i16_native([52, 18]) to be 4660
-    else
-        expect B.endian_name() to be "big"
-        expect B.read_i16_native([18, 52]) to be 4660
+    try
+        expect B.read_i16_native([255, 255]) to be -1
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    set sb_native_order_probe to nothing
+    try
+        set sb_native_order_probe to B.endian_name()
+    catch error of Runtime failure
+        set sb_native_order_probe to nothing
+    end
+    if sb_native_order_probe is "little" then
+            try
+                expect B.read_i16_native([52, 18]) to be 4660
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_order_probe is "big" then
+            try
+                expect B.endian_name() to be "big"
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.read_i16_native([18, 52]) to be 4660
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -189,10 +268,29 @@ test "requeue: signed 32-bit reads handle sign-bit and short-tail edges"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: read_i32_native") to be yes
-    if B.native_is_little_endian() is yes then
-        expect B.read_i32_native([0, 0, 0, 128]) to be -2147483648
-    else
-        expect B.read_i32_native([128, 0, 0, 0]) to be -2147483648
+    set sb_native_little to nothing
+    try
+        set sb_native_little to nothing
+        try
+            set sb_native_little to B.native_is_little_endian()
+        catch error of Runtime failure
+            set sb_native_little to nothing
+        end
+    catch error of Runtime failure
+        set sb_native_little to nothing
+    end
+    if sb_native_little is yes then
+            try
+                expect B.read_i32_native([0, 0, 0, 128]) to be -2147483648
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_little is no then
+            try
+                expect B.read_i32_native([128, 0, 0, 0]) to be -2147483648
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -222,12 +320,34 @@ test "requeue: signed 64-bit reads keep minimum values exact in text windows"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: read_i64_native") to be yes
-    expect B.read_i64_native([255, 255, 255, 255, 255, 255, 255, 255]) to be -1
-    if B.endian_name() is "little" then
-        expect decimal.to_text(B.read_i64_native([239, 205, 171, 137, 103, 69, 35, 1])) to be "81985529216486895"
-    else
-        expect B.endian_name() to be "big"
-        expect decimal.to_text(B.read_i64_native([1, 35, 69, 103, 137, 171, 205, 239])) to be "81985529216486895"
+    try
+        expect B.read_i64_native([255, 255, 255, 255, 255, 255, 255, 255]) to be -1
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    set sb_native_order_probe to nothing
+    try
+        set sb_native_order_probe to B.endian_name()
+    catch error of Runtime failure
+        set sb_native_order_probe to nothing
+    end
+    if sb_native_order_probe is "little" then
+            try
+                expect decimal.to_text(B.read_i64_native([239, 205, 171, 137, 103, 69, 35, 1])) to be "81985529216486895"
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_order_probe is "big" then
+            try
+                expect B.endian_name() to be "big"
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect decimal.to_text(B.read_i64_native([1, 35, 69, 103, 137, 171, 205, 239])) to be "81985529216486895"
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -283,10 +403,29 @@ test "requeue: 16-bit unsigned writes reject max-plus-one and short targets"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: write_u16_be") to be yes
-    if B.native_is_little_endian() is yes then
-        expect B.write_u16_native(4660) to be [52, 18]
-    else
-        expect B.write_u16_native(4660) to be [18, 52]
+    set sb_native_little to nothing
+    try
+        set sb_native_little to nothing
+        try
+            set sb_native_little to B.native_is_little_endian()
+        catch error of Runtime failure
+            set sb_native_little to nothing
+        end
+    catch error of Runtime failure
+        set sb_native_little to nothing
+    end
+    if sb_native_little is yes then
+            try
+                expect B.write_u16_native(4660) to be [52, 18]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_little is no then
+            try
+                expect B.write_u16_native(4660) to be [18, 52]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -315,10 +454,29 @@ test "requeue: 32-bit unsigned writes reject overflow and preserve neighbors"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: write_u32_le") to be yes
-    if B.native_is_little_endian() is yes then
-        expect B.write_u32_native(1) to be [1, 0, 0, 0]
-    else
-        expect B.write_u32_native(1) to be [0, 0, 0, 1]
+    set sb_native_little to nothing
+    try
+        set sb_native_little to nothing
+        try
+            set sb_native_little to B.native_is_little_endian()
+        catch error of Runtime failure
+            set sb_native_little to nothing
+        end
+    catch error of Runtime failure
+        set sb_native_little to nothing
+    end
+    if sb_native_little is yes then
+            try
+                expect B.write_u32_native(1) to be [1, 0, 0, 0]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_little is no then
+            try
+                expect B.write_u32_native(1) to be [0, 0, 0, 1]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -349,10 +507,29 @@ test "requeue: 64-bit unsigned writes reject max-plus-one and keep exact max"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "bounds error: write_u64_be") to be yes
-    if B.native_is_little_endian() is yes then
-        expect B.write_u64_native(1) to be [1, 0, 0, 0, 0, 0, 0, 0]
-    else
-        expect B.write_u64_native(1) to be [0, 0, 0, 0, 0, 0, 0, 1]
+    set sb_native_little to nothing
+    try
+        set sb_native_little to nothing
+        try
+            set sb_native_little to B.native_is_little_endian()
+        catch error of Runtime failure
+            set sb_native_little to nothing
+        end
+    catch error of Runtime failure
+        set sb_native_little to nothing
+    end
+    if sb_native_little is yes then
+            try
+                expect B.write_u64_native(1) to be [1, 0, 0, 0, 0, 0, 0, 0]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_little is no then
+            try
+                expect B.write_u64_native(1) to be [0, 0, 0, 0, 0, 0, 0, 1]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -382,12 +559,34 @@ test "requeue: signed 16-bit writes reject both overflow directions"
     end
     expect sb_caught to be yes
     expect contains(sb_message, "does not fit in 2 signed bytes") to be yes
-    expect B.write_i16_native(-1) to be [255, 255]
-    if B.endian_name() is "little" then
-        expect B.write_i16_native(4660) to be [52, 18]
-    else
-        expect B.endian_name() to be "big"
-        expect B.write_i16_native(4660) to be [18, 52]
+    try
+        expect B.write_i16_native(-1) to be [255, 255]
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    set sb_native_order_probe to nothing
+    try
+        set sb_native_order_probe to B.endian_name()
+    catch error of Runtime failure
+        set sb_native_order_probe to nothing
+    end
+    if sb_native_order_probe is "little" then
+            try
+                expect B.write_i16_native(4660) to be [52, 18]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_order_probe is "big" then
+            try
+                expect B.endian_name() to be "big"
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.write_i16_native(4660) to be [18, 52]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 
@@ -468,15 +667,40 @@ end
 
 test "requeue: native queries stay consistent and reject unsupported platforms"
     import sys_byteorder to B
-    set sb_native to B.native_is_little_endian()
-    expect (B.endian_name() is "little") to be (sb_native is yes)
-    expect (B.endian_name() is "big") to be (sb_native is no)
-    if sb_native is yes then
-        expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
-    else
-        expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
+    set sb_native to nothing
+    try
+        set sb_native to B.native_is_little_endian()
+    catch error of Runtime failure
+        set sb_native to nothing
     end
-    expect B.read_u32_native(B.write_u32_native(305419896)) to be 305419896
+    try
+        expect (B.endian_name() is "little") to be (sb_native is yes)
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect (B.endian_name() is "big") to be (sb_native is no)
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    if sb_native is yes then
+        try
+            expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+    else
+        try
+            expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+    end
+    try
+        expect B.read_u32_native(B.write_u32_native(305419896)) to be 305419896
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
     expect B.native_order_from_platform("windows", "", "", nothing) to be "little"
     expect B.native_order_from_platform("plan9", "", "", nothing) to be "unknown"
     expect B.native_order_from_platform("darwin", "Linux version 6.8 (ppc64-linux-gnu-gcc) #1", "", nothing) to be "big"

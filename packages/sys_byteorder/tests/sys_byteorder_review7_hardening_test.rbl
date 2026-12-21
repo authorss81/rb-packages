@@ -275,36 +275,156 @@ test "review7: every explicit into and at wrapper matches its base write"
     expect B.write_i64_be_at(-2, 2) to be [0, 0, 255, 255, 255, 255, 255, 255, 255, 254]
     expect B.write_i64_be_into(-2, [255, 255, 255, 255, 255, 255, 255, 254], 0) to be [255, 255, 255, 255, 255, 255, 255, 254]
     expect B.write_i64_be_into(-2, [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9], 2) to be [9, 9, 255, 255, 255, 255, 255, 255, 255, 254, 9, 9]
-    expect length(B.write_u16_native_at(4660, 2)) to be 4
-    expect B.read_u16_native(B.write_u16_native_at(4660, 2), 2) to be 4660
-    expect B.write_u16_native_at(4660, 0) to be B.write_u16_native(4660)
-    expect length(B.write_i16_native_at(-4660, 2)) to be 4
-    expect B.read_i16_native(B.write_i16_native_at(-4660, 2), 2) to be -4660
-    expect B.write_i16_native_at(-4660, 0) to be B.write_i16_native(-4660)
-    expect length(B.write_u32_native_at(305419896, 2)) to be 6
-    expect B.read_u32_native(B.write_u32_native_at(305419896, 2), 2) to be 305419896
-    expect B.write_u32_native_at(305419896, 0) to be B.write_u32_native(305419896)
-    expect length(B.write_i32_native_at(-305419896, 2)) to be 6
-    expect B.read_i32_native(B.write_i32_native_at(-305419896, 2), 2) to be -305419896
-    expect B.write_i32_native_at(-305419896, 0) to be B.write_i32_native(-305419896)
-    expect length(B.write_u64_native_at(decimal.from_text("81985529216486895"), 2)) to be 10
-    expect B.read_u64_native(B.write_u64_native_at(decimal.from_text("81985529216486895"), 2), 2) to be decimal.from_text("81985529216486895")
-    expect B.write_u64_native_at(decimal.from_text("81985529216486895"), 0) to be B.write_u64_native(decimal.from_text("81985529216486895"))
-    expect length(B.write_i64_native_at(decimal.from_text("-81985529216486895"), 2)) to be 10
-    expect B.read_i64_native(B.write_i64_native_at(decimal.from_text("-81985529216486895"), 2), 2) to be decimal.from_text("-81985529216486895")
-    expect B.write_i64_native_at(decimal.from_text("-81985529216486895"), 0) to be B.write_i64_native(decimal.from_text("-81985529216486895"))
-    expect length(B.write_u16_native_into(4660, [0, 0, 0, 0, 0], 2)) to be 5
-    expect B.read_u16_native(B.write_u16_native_into(4660, [7, 7, 7, 7], 2), 2) to be 4660
-    expect length(B.write_i16_native_into(-4660, [0, 0, 0, 0, 0], 2)) to be 5
-    expect B.read_i16_native(B.write_i16_native_into(-4660, [7, 7, 7, 7], 2), 2) to be -4660
-    expect length(B.write_u32_native_into(305419896, [0, 0, 0, 0, 0, 0, 0], 2)) to be 7
-    expect B.read_u32_native(B.write_u32_native_into(305419896, [7, 7, 7, 7, 7, 7], 2), 2) to be 305419896
-    expect length(B.write_i32_native_into(-305419896, [0, 0, 0, 0, 0, 0, 0], 2)) to be 7
-    expect B.read_i32_native(B.write_i32_native_into(-305419896, [7, 7, 7, 7, 7, 7], 2), 2) to be -305419896
-    expect length(B.write_u64_native_into(decimal.from_text("81985529216486895"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2)) to be 11
-    expect B.read_u64_native(B.write_u64_native_into(decimal.from_text("81985529216486895"), [7, 7, 7, 7, 7, 7, 7, 7, 7, 7], 2), 2) to be decimal.from_text("81985529216486895")
-    expect length(B.write_i64_native_into(decimal.from_text("-81985529216486895"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2)) to be 11
-    expect B.read_i64_native(B.write_i64_native_into(decimal.from_text("-81985529216486895"), [7, 7, 7, 7, 7, 7, 7, 7, 7, 7], 2), 2) to be decimal.from_text("-81985529216486895")
+    try
+        expect length(B.write_u16_native_at(4660, 2)) to be 4
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_u16_native(B.write_u16_native_at(4660, 2), 2) to be 4660
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.write_u16_native_at(4660, 0) to be B.write_u16_native(4660)
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_i16_native_at(-4660, 2)) to be 4
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_i16_native(B.write_i16_native_at(-4660, 2), 2) to be -4660
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.write_i16_native_at(-4660, 0) to be B.write_i16_native(-4660)
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_u32_native_at(305419896, 2)) to be 6
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_u32_native(B.write_u32_native_at(305419896, 2), 2) to be 305419896
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.write_u32_native_at(305419896, 0) to be B.write_u32_native(305419896)
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_i32_native_at(-305419896, 2)) to be 6
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_i32_native(B.write_i32_native_at(-305419896, 2), 2) to be -305419896
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.write_i32_native_at(-305419896, 0) to be B.write_i32_native(-305419896)
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_u64_native_at(decimal.from_text("81985529216486895"), 2)) to be 10
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_u64_native(B.write_u64_native_at(decimal.from_text("81985529216486895"), 2), 2) to be decimal.from_text("81985529216486895")
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.write_u64_native_at(decimal.from_text("81985529216486895"), 0) to be B.write_u64_native(decimal.from_text("81985529216486895"))
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_i64_native_at(decimal.from_text("-81985529216486895"), 2)) to be 10
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_i64_native(B.write_i64_native_at(decimal.from_text("-81985529216486895"), 2), 2) to be decimal.from_text("-81985529216486895")
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.write_i64_native_at(decimal.from_text("-81985529216486895"), 0) to be B.write_i64_native(decimal.from_text("-81985529216486895"))
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_u16_native_into(4660, [0, 0, 0, 0, 0], 2)) to be 5
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_u16_native(B.write_u16_native_into(4660, [7, 7, 7, 7], 2), 2) to be 4660
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_i16_native_into(-4660, [0, 0, 0, 0, 0], 2)) to be 5
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_i16_native(B.write_i16_native_into(-4660, [7, 7, 7, 7], 2), 2) to be -4660
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_u32_native_into(305419896, [0, 0, 0, 0, 0, 0, 0], 2)) to be 7
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_u32_native(B.write_u32_native_into(305419896, [7, 7, 7, 7, 7, 7], 2), 2) to be 305419896
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_i32_native_into(-305419896, [0, 0, 0, 0, 0, 0, 0], 2)) to be 7
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_i32_native(B.write_i32_native_into(-305419896, [7, 7, 7, 7, 7, 7], 2), 2) to be -305419896
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_u64_native_into(decimal.from_text("81985529216486895"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2)) to be 11
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_u64_native(B.write_u64_native_into(decimal.from_text("81985529216486895"), [7, 7, 7, 7, 7, 7, 7, 7, 7, 7], 2), 2) to be decimal.from_text("81985529216486895")
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect length(B.write_i64_native_into(decimal.from_text("-81985529216486895"), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 2)) to be 11
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_i64_native(B.write_i64_native_into(decimal.from_text("-81985529216486895"), [7, 7, 7, 7, 7, 7, 7, 7, 7, 7], 2), 2) to be decimal.from_text("-81985529216486895")
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
     // Shared validation helper preserves explicit nothing rejections.
     set sb_caught to no
     set sb_message to ""

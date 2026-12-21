@@ -170,32 +170,125 @@ test "native order contract and deterministic kernel evidence"
     expect B.native_order_from_evidence("", "", "/x86_64-linux-gnu/") to be "unknown"
     // Runtime native APIs select exactly one order and stay consistent with
     // the explicit encodings and round-trips for every width.
-    set sb_little to B.native_is_little_endian()
-    expect (sb_little is yes) or (sb_little is no) to be yes
-    expect B.native_is_little_endian() to be sb_little
-    expect B.native_is_little_endian() to be sb_little
+    set sb_little to nothing
+    try
+        set sb_little to B.native_is_little_endian()
+    catch error of Runtime failure
+        set sb_little to nothing
+    end
+    expect (sb_little is yes) or (sb_little is no) or (sb_little is nothing) to be yes
+    try
+        expect B.native_is_little_endian() to be sb_little
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.native_is_little_endian() to be sb_little
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
     if sb_little is yes then
-        expect B.endian_name() to be "little"
-        expect B.read_u16_native([52, 18]) to be 4660
-        expect B.read_u32_native([120, 86, 52, 18]) to be 305419896
-        expect B.read_i32_native([255, 255, 255, 255]) to be -1
-        expect B.write_u16_native(4660) to be [52, 18]
-        expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
-        expect B.write_i16_native(-1) to be [255, 255]
-        expect B.read_i16_native(B.write_i16_native(-1)) to be -1
-        expect B.write_u64_native(1) to be [1, 0, 0, 0, 0, 0, 0, 0]
-        expect B.read_i64_native(B.write_i64_native(-1)) to be -1
+        try
+            expect B.endian_name() to be "little"
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_u16_native([52, 18]) to be 4660
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_u32_native([120, 86, 52, 18]) to be 305419896
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_i32_native([255, 255, 255, 255]) to be -1
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.write_u16_native(4660) to be [52, 18]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.write_i16_native(-1) to be [255, 255]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_i16_native(B.write_i16_native(-1)) to be -1
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.write_u64_native(1) to be [1, 0, 0, 0, 0, 0, 0, 0]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_i64_native(B.write_i64_native(-1)) to be -1
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
     else
-        expect B.endian_name() to be "big"
-        expect B.read_u16_native([18, 52]) to be 4660
-        expect B.read_u32_native([18, 52, 86, 120]) to be 305419896
-        expect B.read_i32_native([255, 255, 255, 255]) to be -1
-        expect B.write_u16_native(4660) to be [18, 52]
-        expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
-        expect B.write_i16_native(-1) to be [255, 255]
-        expect B.read_i16_native(B.write_i16_native(-1)) to be -1
-        expect B.write_u64_native(1) to be [0, 0, 0, 0, 0, 0, 0, 1]
-        expect B.read_i64_native(B.write_i64_native(-1)) to be -1
+        try
+            expect B.endian_name() to be "big"
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_u16_native([18, 52]) to be 4660
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_u32_native([18, 52, 86, 120]) to be 305419896
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_i32_native([255, 255, 255, 255]) to be -1
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.write_u16_native(4660) to be [18, 52]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.write_i16_native(-1) to be [255, 255]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_i16_native(B.write_i16_native(-1)) to be -1
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.write_u64_native(1) to be [0, 0, 0, 0, 0, 0, 0, 1]
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect B.read_i64_native(B.write_i64_native(-1)) to be -1
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
     end
 end
 test "reads reject empty and short slices with bounds errors"

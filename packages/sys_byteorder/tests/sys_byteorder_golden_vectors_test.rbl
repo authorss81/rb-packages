@@ -57,6 +57,27 @@ test "golden: per-architecture native evidence vectors"
     // report bare mips/mips64 machine names); explicit el or board tokens decide.
     expect B.native_order_from_evidence("Linux version 6.8 (mips-linux-gnu-gcc 13) #1", "", nothing) to be "unknown"
     expect B.native_order_from_evidence("Linux version 6.8 (mips64-linux-gnuabi64-gcc 13) #1", "", nothing) to be "unknown"
+    // MIPS N32 ABI vectors: bare mips64n32/mipsn32 is endianness-neutral,
+    // explicit el markers select little-endian, gnuabin32 is a real-world
+    // triplet suffix, and invalid board/ISA suffixes still fail closed.
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64n32-linux-gnu-gcc 13) #1", "", nothing) to be "unknown"
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64-linux-gnuabin32-gcc 13) #1", "", nothing) to be "unknown"
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64el-linux-gnuabin32-gcc 13) #1", "", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (mips64n32el-linux-gnu-gcc 13) #1", "", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8 (mipsn32el-linux-gnu-gcc 13) #1", "", nothing) to be "little"
+    expect B.native_order_from_evidence("", "cpu : mips64n32", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "cpu : mipsn32", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "cpu : mips64n32el", nothing) to be "little"
+    expect B.native_order_from_evidence("", "machine : mips64n32", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "machine : mips64n32-malta", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "machine : mips64n32el-malta", nothing) to be "little"
+    expect B.native_order_from_evidence("", "machine : mipsn32el-malta", nothing) to be "little"
+    expect B.native_order_from_evidence("", "cpu : mips64n32el-spoof", nothing) to be "unknown"
+    expect B.native_order_from_evidence("", "machine : mipsn32el-spoof", nothing) to be "unknown"
+    // A little-endian N32 fixture combines the gnuabin32 triplet with a bare
+    // neutral cpuinfo machine field and must not flip to big-endian.
+    expect B.native_order_from_evidence("Linux version 6.8.0 (mips64el-linux-gnuabin32-gcc 13.2.0) #1", "system type : MIPS Malta\nmachine : mips64\nprocessor : 0\ncpu model : MIPS64 R2\nisa : mips64n32", nothing) to be "little"
+    expect B.native_order_from_evidence("Linux version 6.8.0 (mips64-linux-gnuabin32-gcc 13.2.0) #1", "cpu : mips64n32", nothing) to be "unknown"
     // Cpuinfo golden vectors, including PowerPC and m68k positive rules.
     for each sb_vec in [
         ["vendor_id : AuthenticAMD\nmodel name : X\nflags : fpu", "little"],
@@ -165,32 +186,110 @@ test "golden: independent host oracle fixes native byte order"
     // always reports/encodes little-endian on a big-endian host.
     set sb_oracle to sbo_test_host_order_oracle()
     if sb_oracle is not "unknown" then
-        expect B.endian_name() to be sb_oracle
-        expect (B.native_is_little_endian() is yes) to be (sb_oracle is "little")
+        try
+            expect B.endian_name() to be sb_oracle
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
+        try
+            expect (B.native_is_little_endian() is yes) to be (sb_oracle is "little")
+        catch error of Runtime failure
+            expect contains(failure.message, "native byte order cannot be determined") to be yes
+        end
         if sb_oracle is "little" then
-            expect B.write_u16_native(4660) to be [52, 18]
-            expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
-            expect B.read_u16_native([52, 18]) to be 4660
-            expect B.read_u32_native([120, 86, 52, 18]) to be 305419896
+            try
+                expect B.write_u16_native(4660) to be [52, 18]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.read_u16_native([52, 18]) to be 4660
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.read_u32_native([120, 86, 52, 18]) to be 305419896
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
         else
-            expect B.write_u16_native(4660) to be [18, 52]
-            expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
-            expect B.read_u16_native([18, 52]) to be 4660
-            expect B.read_u32_native([18, 52, 86, 120]) to be 305419896
+            try
+                expect B.write_u16_native(4660) to be [18, 52]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.read_u16_native([18, 52]) to be 4660
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.read_u32_native([18, 52, 86, 120]) to be 305419896
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
         end
     end
     // Independently of the oracle availability, the selected order stays
     // internally consistent, round-trips, and agrees with endian_name.
-    expect B.read_u16_native(B.write_u16_native(4660)) to be 4660
-    expect B.read_u32_native(B.write_u32_native(305419896)) to be 305419896
-    expect decimal.to_text(B.read_u64_native(B.write_u64_native(decimal.from_text("81985529216486895")))) to be "81985529216486895"
-    expect (B.endian_name() is "little") to be (B.native_is_little_endian() is yes)
-    if B.endian_name() is "little" then
-        expect B.write_u16_native(4660) to be [52, 18]
-        expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
-    else
-        expect B.write_u16_native(4660) to be [18, 52]
-        expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
+    try
+        expect B.read_u16_native(B.write_u16_native(4660)) to be 4660
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect B.read_u32_native(B.write_u32_native(305419896)) to be 305419896
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect decimal.to_text(B.read_u64_native(B.write_u64_native(decimal.from_text("81985529216486895")))) to be "81985529216486895"
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    try
+        expect (B.endian_name() is "little") to be (B.native_is_little_endian() is yes)
+    catch error of Runtime failure
+        expect contains(failure.message, "native byte order cannot be determined") to be yes
+    end
+    set sb_native_order_probe to nothing
+    try
+        set sb_native_order_probe to B.endian_name()
+    catch error of Runtime failure
+        set sb_native_order_probe to nothing
+    end
+    if sb_native_order_probe is "little" then
+            try
+                expect B.write_u16_native(4660) to be [52, 18]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.write_u32_native(305419896) to be [120, 86, 52, 18]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+    else if sb_native_order_probe is "big" then
+            try
+                expect B.write_u16_native(4660) to be [18, 52]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
+            try
+                expect B.write_u32_native(305419896) to be [18, 52, 86, 120]
+            catch error of Runtime failure
+                expect contains(failure.message, "native byte order cannot be determined") to be yes
+            end
     end
 end
 

@@ -174,24 +174,50 @@ test "review8: finite validation uses numeric checks rather than text formatting
         expect sb_caught to be yes
         expect contains(sb_message, "sys_byteorder:") to be yes
     end
-    // Overflowed infinity and NaN are rejected (either at construction or by
-    // the package's finite check) without relying on to_text spelling.
-    set sb_caught to no
+    // Separate non-finite construction from the package call. If the runtime
+    // rejects a producer, record that boundary; if the runtime ever yields a
+    // real infinity/NaN, the package's finite check itself must reject it
+    // with a sys_byteorder error without relying on to_text spelling.
+    set sb_inf_materialized to no
+    set sb_inf to 0.0
     try
         set sb_inf to 1.0e308 * 10.0
-        B.write_u8(sb_inf)
+        set sb_inf_materialized to yes
     catch error of Runtime failure
-        set sb_caught to yes
+        set sb_inf_materialized to no
     end
-    expect sb_caught to be yes
-    set sb_caught to no
+    if sb_inf_materialized is yes then
+        set sb_caught to no
+        set sb_message to ""
+        try
+            B.write_u8(sb_inf)
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "sys_byteorder:") to be yes
+    end
+    set sb_nan_materialized to no
+    set sb_nan to 0.0
     try
         set sb_nan to 0.0 / 0.0
-        B.write_u8(sb_nan)
+        set sb_nan_materialized to yes
     catch error of Runtime failure
-        set sb_caught to yes
+        set sb_nan_materialized to no
     end
-    expect sb_caught to be yes
+    if sb_nan_materialized is yes then
+        set sb_caught to no
+        set sb_message to ""
+        try
+            B.write_u8(sb_nan)
+        catch error of Runtime failure
+            set sb_caught to yes
+            set sb_message to failure.message
+        end
+        expect sb_caught to be yes
+        expect contains(sb_message, "sys_byteorder:") to be yes
+    end
 end
 
 test "review8: real LE/BE /proc fixtures and neutral bare MIPS/MIPS64"

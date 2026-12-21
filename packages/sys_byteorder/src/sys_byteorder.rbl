@@ -42,39 +42,30 @@
 // defensively; any UTF-8 conversion failure is wrapped as a "sys_byteorder:"
 // package error.
 //
-// Native order is derived from kernel-generated architecture evidence only,
-// never from mutable rootfs loader/marker paths or process mapping pathnames.
-// On Windows the compiled runtime path separator contract selects little-endian.
-// On Linux the running kernel's /proc/version machine token and /proc/cpuinfo
-// machine fields are parsed with anchored token/triplet validation,
-// cross-checked, and bounded before parsing. Runtime detection checks
-// /proc/self/exe, /proc/self/comm and /proc/self/maps only for boundary-anchored
-// emulator tokens (qemu-user, Rosetta, box64/box86, FEX, wine), including
-// hyphen/dot/underscore-renamed forms; those markers
-// fail closed as unknown so host kernel evidence can never be mistaken for the
-// guest process byte order. Successful probe results are cached per process,
-// while transient failures are retried. Proc reads are preflighted with lstat
-// and every path has a hard character cap; oversized evidence fails closed
-// instead of parsing a prefix. The pure process-maps/probe diagnostics fail
-// closed on valid maps because rootfs pathnames cannot authenticate a running
-// executable. Missing, oversized, ambiguous, or conflicting kernel evidence
-// fails closed with a "sys_byteorder:" error rather than guessing.
+// Native order is resolved only from an authenticated runtime contract, never
+// by reading procfs. On Windows the compiled runtime path separator contract
+// selects little-endian. On every other runtime live detection fails closed
+// instead of reading /proc/version, /proc/cpuinfo, /proc/self/exe,
+// /proc/self/comm, or /proc/self/maps: procfs pseudo-files describe the host
+// execution domain (so a renamed user-mode emulator with a tokenless path
+// would receive the wrong order), and unbounded pseudo-file reads cannot be
+// memory-bounded after the fact. Live native APIs therefore raise the
+// catchable "sys_byteorder: native byte order cannot be determined on this
+// runtime" error on non-Windows hosts, and callers needing portability must
+// use the explicit _le/_be APIs.
 // native_is_little_endian and endian_name take no caller-supplied override;
 // callers cannot force an untrusted order token. native_* is formally scoped
-// as emulation-unsafe: user-mode emulation can present host kernel evidence to
-// a guest of a different byte order, so only trustworthy non-emulated hosts
-// should rely on it; emulator markers fail closed, and callers needing an
-// emulation-safe answer must use the explicit _le/_be APIs.
-// native_order_from_evidence is
-// a pure diagnostic that applies the same anchored parser to supplied trusted
-// kernel evidence (never untrusted user data; its bounded anchored grammar
-// accepts numeric triplet groups, so it is not an untrusted-input boundary),
-// native_order_from_platform classifies emulated platform scenarios
-// without OS-only Darwin/BSD fallbacks, and native_order_from_process_maps is
-// a non-authoritative diagnostic that never feeds runtime detection.
-// Darwin/BSD targets have no kernel proc evidence available here, so runtime
-// native APIs fail closed on those hosts instead of guessing from rootfs paths.
-//
+// as emulation-unsafe because host evidence cannot authenticate the guest
+// process domain.
+// The pure diagnostics remain available for trusted, caller-supplied evidence:
+// native_order_from_evidence applies the anchored, bounded parser to supplied
+// kernel evidence (never untrusted user data as a security boundary; its
+// grammar accepts numeric triplet groups), native_order_from_platform
+// classifies explicit platform evidence without OS-only Darwin/BSD fallbacks,
+// native_order_from_runtime_evidence checks supplied execution markers and map
+// pathnames for explicit emulator tokens as negative-only evidence, and
+// native_order_from_process_maps is a non-authoritative structural diagnostic.
+// Those pure diagnostics never feed live native detection.
 // The API is modelled on the Rust byteorder crate (MIT OR Apache-2.0), the Go
 // encoding/binary package (BSD-3-Clause), and Python int.from_bytes /
 // int.to_bytes (PSF-2.0). The implementation is original pure Redblue with no
@@ -604,6 +595,9 @@ module sys_byteorder
         // Slice reads validate only bytes inside the requested window; bytes
         // outside [offset, offset+count) are never inspected (documented and
         // tested for compatibility, matching typical byte-slice APIs).
+        if little is "native" then
+            set little to _sbo_native_little()
+        end
         set sbo_r_value to _sbo_zero
         set sbo_r_index to 0
         while sbo_r_index < count
@@ -782,7 +776,6 @@ module sys_byteorder
         else
             set sbo_w_value to _sbo_unsigned_value(value, count, fname + " value")
         end
-        set sbo_w_bytes to _sbo_encode(sbo_w_value, count, little)
         set sbo_w_offset to 0
         if offset is not nothing then
             set sbo_w_offset to _sbo_offset(offset, "offset")
@@ -800,6 +793,10 @@ module sys_byteorder
             give back _sbo_fail("offset must be a whole number that is not negative")
         end
         if target is nothing then
+            if little is "native" then
+                set little to _sbo_native_little()
+            end
+            set sbo_w_bytes to _sbo_encode(sbo_w_value, count, little)
             if sbo_w_offset is 0 then
                 give back sbo_w_bytes
             end
@@ -882,6 +879,10 @@ module sys_byteorder
         else
             give back _sbo_fail("target must be a list of byte values or text")
         end
+        if little is "native" then
+            set little to _sbo_native_little()
+        end
+        set sbo_w_bytes to _sbo_encode(sbo_w_value, count, little)
         set sbo_w_out to []
         set sbo_w_index to 0
         while sbo_w_index < sbo_w_offset
@@ -977,7 +978,7 @@ module sys_byteorder
         if length(sbo_as_groups) > 6 then
             give back no
         end
-        set sbo_as_allowed to ["linux", "gnu", "musl", "gcc", "uclibc", "android", "gnueabi", "gnueabihf", "musleabi", "musleabihf", "gnuabi64", "eabi", "elf", "pc", "unknown", "redhat", "suse", "debian", "ubuntu"]
+        set sbo_as_allowed to ["linux", "gnu", "musl", "gcc", "uclibc", "android", "gnueabi", "gnueabihf", "musleabi", "musleabihf", "gnuabi64", "gnuabin32", "eabi", "elf", "pc", "unknown", "redhat", "suse", "debian", "ubuntu"]
         for each sbo_as_group in sbo_as_groups
             if length(sbo_as_group) is 0 then
                 give back no
@@ -1017,6 +1018,38 @@ module sys_byteorder
             set sbo_tha_suffix to text.slice(token, length(arch) + 1, length(token) - length(arch) - 1)
             if _sbo_arch_suffix_valid(sbo_tha_suffix) then
                 give back yes
+            end
+        end
+        // Standard GNU toolchain machine tokens such as alphaev67-linux-gnu
+        // and alphapca56-linux-gnu omit the hyphen after the base arch name.
+        // Accept only the explicit allowlisted suffix grammar, optionally
+        // followed by a validated "-" triplet tail.
+        if (arch is "alpha" or arch is "coldfire" or arch is "loongson") and length(token) > length(arch) and text.starts_with(token, arch) then
+            set sbo_tha_rest to text.slice(token, length(arch), length(token) - length(arch))
+            set sbo_tha_head to sbo_tha_rest
+            set sbo_tha_tail to nothing
+            set sbo_tha_dash to text.index_of(sbo_tha_rest, "-")
+            if sbo_tha_dash is not nothing then
+                set sbo_tha_head to text.slice(sbo_tha_rest, 0, sbo_tha_dash)
+                set sbo_tha_tail to text.slice(sbo_tha_rest, sbo_tha_dash + 1, length(sbo_tha_rest) - sbo_tha_dash - 1)
+            end
+            if length(sbo_tha_head) > 0 then
+                set sbo_tha_allowed to nothing
+                if arch is "alpha" then
+                    set sbo_tha_allowed to ["ev4", "ev45", "ev5", "ev56", "ev6", "ev67", "ev68", "ev7", "ev8", "pca56", "pca57", "tsunami", "generic"]
+                else if arch is "coldfire" then
+                    set sbo_tha_allowed to ["v2", "v3", "v3e", "v4", "v4e", "m5206", "m5206e", "m5249", "m5272", "m5282", "m5307", "m5407", "m54455", "m5475", "m5485"]
+                else if arch is "loongson" then
+                    set sbo_tha_allowed to ["1", "1a", "1b", "1c", "2", "2e", "2f", "2h", "2k", "3", "3a", "3b", "3c", "3d", "3e", "3a1000", "3a2000", "3a3000", "3a4000", "3a5000", "3a6000", "3b1000", "3b1500", "3c5000", "3c5000l", "2k1000", "2k0500", "2p0500"]
+                end
+                if sbo_tha_allowed is not nothing and _sbo_mode_suffix_allowed(sbo_tha_head, sbo_tha_allowed) then
+                    if sbo_tha_tail is nothing then
+                        give back yes
+                    end
+                    if _sbo_arch_suffix_valid(sbo_tha_tail) then
+                        give back yes
+                    end
+                end
             end
         end
         give back no
@@ -1245,8 +1278,18 @@ module sys_byteorder
             for each sbo_me_sub in text.split(sbo_me_part, "\t")
                 set sbo_me_tok to trim(sbo_me_sub)
                 if length(sbo_me_tok) > 0 then
-                    if sbo_me_tok is "mipsel" or sbo_me_tok is "mips64el" then
+                    if sbo_me_tok is "mipsel" or sbo_me_tok is "mips64el" or sbo_me_tok is "mips64n32el" or sbo_me_tok is "mipsn32el" then
                         set sbo_me_little to yes
+                    else if text.starts_with(sbo_me_tok, "mips64n32el-") then
+                        set sbo_me_suffix to text.slice(sbo_me_tok, 11, length(sbo_me_tok) - 11)
+                        if _sbo_mips_suffix_valid(sbo_me_suffix) then
+                            set sbo_me_little to yes
+                        end
+                    else if text.starts_with(sbo_me_tok, "mipsn32el-") then
+                        set sbo_me_suffix to text.slice(sbo_me_tok, 9, length(sbo_me_tok) - 9)
+                        if _sbo_mips_suffix_valid(sbo_me_suffix) then
+                            set sbo_me_little to yes
+                        end
                     else if text.starts_with(sbo_me_tok, "mips64el-") then
                         set sbo_me_suffix to text.slice(sbo_me_tok, 8, length(sbo_me_tok) - 8)
                         if _sbo_mips_suffix_valid(sbo_me_suffix) then
@@ -1257,7 +1300,7 @@ module sys_byteorder
                         if _sbo_mips_suffix_valid(sbo_me_suffix) then
                             set sbo_me_little to yes
                         end
-                    else if text.starts_with(sbo_me_tok, "mips64el") or text.starts_with(sbo_me_tok, "mipsel") then
+                    else if text.starts_with(sbo_me_tok, "mips64n32el") or text.starts_with(sbo_me_tok, "mipsn32el") or text.starts_with(sbo_me_tok, "mips64el") or text.starts_with(sbo_me_tok, "mipsel") then
                         // Reject malformed little-prefixed tokens such as
                         // mipsel32 or mipseljunk; only bare names and
                         // validated hyphen board forms are accepted.
@@ -1312,10 +1355,13 @@ module sys_byteorder
     end
 
     to _sbo_mode_suffix_allowed(suffix, allowed)
-        if not text.starts_with(suffix, "-") then
-            give back no
+        // Accept both hyphen-separated suffixes ("-ev67") and anchored
+        // hyphenless forms ("ev67") used by real cpuinfo/GNU tokens such as
+        // alphaev67, alphapca56, coldfire5206, and loongson3a1000.
+        set sbo_msa_body to suffix
+        if text.starts_with(suffix, "-") then
+            set sbo_msa_body to text.slice(suffix, 1, length(suffix) - 1)
         end
-        set sbo_msa_body to text.slice(suffix, 1, length(suffix) - 1)
         if length(sbo_msa_body) is 0 then
             give back no
         end
@@ -1341,7 +1387,7 @@ module sys_byteorder
                     give back yes
                 end
             else if mode is "alpha" then
-                if _sbo_mode_suffix_allowed(sbo_thp_suffix, ["ev4", "ev5", "ev6", "ev67", "ev68", "ev7", "ev8", "pca56", "tsunami", "generic"]) then
+                if _sbo_mode_suffix_allowed(sbo_thp_suffix, ["ev4", "ev45", "ev5", "ev56", "ev6", "ev67", "ev68", "ev7", "ev8", "pca56", "pca57", "tsunami", "generic"]) then
                     give back yes
                 end
             else if mode is "coldfire" then
@@ -1441,12 +1487,12 @@ module sys_byteorder
                     if sbo_ov_tokens_seen > _sbo_max_probe_tokens then
                         give back "conflict"
                     end
-                    for each sbo_ov_small in ["x86_64", "amd64", "i386", "i486", "i586", "i686", "aarch64", "armv5l", "armv6l", "armv7l", "armv8l", "armv9l", "arm", "ppc64le", "powerpc64le", "riscv32", "riscv64", "loongarch32", "loongarch64", "mipsel", "mips64el", "sh4", "alpha", "ia64"]
+                    for each sbo_ov_small in ["x86_64", "amd64", "i386", "i486", "i586", "i686", "aarch64", "armv5l", "armv6l", "armv7l", "armv8l", "armv9l", "arm", "ppc64le", "powerpc64le", "riscv32", "riscv64", "loongarch32", "loongarch64", "mipsel", "mips64el", "mips64n32el", "mipsn32el", "sh4", "alpha", "ia64"]
                         if _sbo_text_has_arch(sbo_ov_norm, sbo_ov_small) then
                             set sbo_ov_little to yes
                         end
                     end
-                    for each sbo_ov_large in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "sh4eb", "armeb", "armv5b", "armv6b", "armv7b", "armv8b", "armv9b", "aarch64_be", "mips64n32", "ppc64", "powerpc", "powerpc64"]
+                    for each sbo_ov_large in ["s390", "s390x", "sparc", "sparc64", "hppa", "hppa64", "parisc", "parisc64", "m68k", "sh4eb", "armeb", "armv5b", "armv6b", "armv7b", "armv8b", "armv9b", "aarch64_be", "ppc64", "powerpc", "powerpc64"]
                         if _sbo_text_has_arch(sbo_ov_norm, sbo_ov_large) then
                             set sbo_ov_big to yes
                         end
@@ -1549,7 +1595,7 @@ module sys_byteorder
                             set sbo_oc_big to yes
                         end
                     else if sbo_oc_key is "cpu" then
-                        if _sbo_tokens_has_token(sbo_oc_toks, "aarch64_be") or _sbo_tokens_has_token(sbo_oc_toks, "armeb") or _sbo_tokens_has_token(sbo_oc_toks, "sh4eb") or _sbo_tokens_has_token(sbo_oc_toks, "mips64n32") then
+                        if _sbo_tokens_has_token(sbo_oc_toks, "aarch64_be") or _sbo_tokens_has_token(sbo_oc_toks, "armeb") or _sbo_tokens_has_token(sbo_oc_toks, "sh4eb") then
                             set sbo_oc_big to yes
                         end
                         if _sbo_tokens_has_token(sbo_oc_toks, "aarch64") or _sbo_tokens_has_token(sbo_oc_toks, "arm64") or _sbo_tokens_has_token(sbo_oc_toks, "riscv64") or _sbo_tokens_has_token(sbo_oc_toks, "loongarch64") then
@@ -1777,84 +1823,42 @@ module sys_byteorder
             give back no
         end
         set sbo_rt_lower to lowercase(raw)
-        for each sbo_rt_sep in ["\n", "\r", "\t", " ", "/", "\\", ":", ";", ",", "=", "(", ")", "[", "]", "|", "&", "<", ">", "-", ".", "+", "_"]
-            set sbo_rt_lower to text.replace(sbo_rt_lower, sbo_rt_sep, " ")
+        // Tokenize on ANY non-alphanumeric boundary so unlisted separators such
+        // as "~", "@", "#", "%", or "!" cannot hide a prefixed emulator token.
+        set sbo_rt_alnum to "abcdefghijklmnopqrstuvwxyz0123456789"
+        set sbo_rt_tokens to []
+        set sbo_rt_current to ""
+        set sbo_rt_index to 0
+        while sbo_rt_index < length(sbo_rt_lower)
+            set sbo_rt_ch to text.slice(sbo_rt_lower, sbo_rt_index, 1)
+            if text.contains(sbo_rt_alnum, sbo_rt_ch) then
+                set sbo_rt_current to sbo_rt_current + sbo_rt_ch
+            else if length(sbo_rt_current) > 0 then
+                append("sbo_rt_tokens", sbo_rt_current)
+                set sbo_rt_current to ""
+                if length(sbo_rt_tokens) > _sbo_max_runtime_marker_tokens then
+                    give back yes
+                end
+            end
+            set sbo_rt_index to sbo_rt_index + 1
         end
-        set sbo_rt_tokens to text.split(sbo_rt_lower, " ")
+        if length(sbo_rt_current) > 0 then
+            append("sbo_rt_tokens", sbo_rt_current)
+        end
         if length(sbo_rt_tokens) > _sbo_max_runtime_marker_tokens then
             give back yes
         end
-        for each sbo_rt_raw_token in sbo_rt_tokens
-            set sbo_rt_token to trim(sbo_rt_raw_token)
-            if length(sbo_rt_token) > 0 then
-                for each sbo_rt_emu in ["qemu", "rosetta", "oahd", "box64", "box86", "fex", "wine"]
-                    // Prefix matching is intentional over-matching: an `fex`-prefixed
-                    // user binary is negative-only evidence, so a false positive degrades
-                    // native detection to fail-closed unknown rather than guessing wrong.
-                    if sbo_rt_token is sbo_rt_emu or text.starts_with(sbo_rt_token, sbo_rt_emu) then
-                        give back yes
-                    end
+        for each sbo_rt_token in sbo_rt_tokens
+            for each sbo_rt_emu in ["qemu", "rosetta", "oahd", "box64", "box86", "fex", "wine"]
+                // Prefix matching is intentional over-matching: an `fex`-prefixed
+                // user binary is negative-only evidence, so a false positive degrades
+                // native detection to fail-closed unknown rather than guessing wrong.
+                if sbo_rt_token is sbo_rt_emu or text.starts_with(sbo_rt_token, sbo_rt_emu) then
+                    give back yes
                 end
             end
         end
         give back no
-    end
-
-    to _sbo_read_bounded_proc(path_value, cap)
-        // Bounded proc evidence helper. lstat preflight rejects declared
-        // oversized/non-file targets before reading, and the returned text is
-        // capped again after read. Kernel procfs pseudo-files report size 0
-        // but their content is kernel-generated and bounded by the kernel ABI;
-        // every caller supplies the package character cap. Distinguishes
-        // missing (fail-closed unknown) from oversize (fail-closed error).
-        if not is_text(path_value) or length(path_value) is 0 then
-            give back {status: "missing", text: nothing}
-        end
-        set sbo_rbp_meta to nothing
-        try
-            set sbo_rbp_meta to path.lstat(path_value)
-        catch sbo_rbp_meta_problem
-            set sbo_rbp_meta to nothing
-        end
-        if not is_record(sbo_rbp_meta) then
-            give back {status: "missing", text: nothing}
-        end
-        set sbo_rbp_ok to yes
-        set sbo_rbp_size to 0
-        try
-            set sbo_rbp_kind to sbo_rbp_meta.kind
-            if sbo_rbp_kind is not "file" and sbo_rbp_kind is not "symlink" then
-                set sbo_rbp_ok to no
-            end
-            set sbo_rbp_size to sbo_rbp_meta.size
-            if not is_number(sbo_rbp_size) then
-                set sbo_rbp_ok to no
-            else if sbo_rbp_size < 0 then
-                set sbo_rbp_ok to no
-            else if sbo_rbp_size > cap then
-                give back {status: "oversize", text: nothing}
-            end
-        catch sbo_rbp_meta_field_problem
-            set sbo_rbp_ok to no
-        end
-        if sbo_rbp_ok is not yes then
-            give back {status: "missing", text: nothing}
-        end
-        // Never hand arbitrary paths to files.read: only fixed /proc targets
-        // supplied by the callers below are read, and each has a hard cap.
-        set sbo_rbp_text to nothing
-        try
-            set sbo_rbp_text to files.read(path_value)
-        catch sbo_rbp_read_problem
-            set sbo_rbp_text to nothing
-        end
-        if not is_text(sbo_rbp_text) then
-            give back {status: "missing", text: nothing}
-        end
-        if length(sbo_rbp_text) > cap then
-            give back {status: "oversize", text: nothing}
-        end
-        give back {status: "ok", text: sbo_rbp_text}
     end
 
     to native_order_from_runtime_evidence(platform_name, version_text, cpuinfo_text, execution_markers_text, untrusted_maps_text)
@@ -1970,6 +1974,13 @@ module sys_byteorder
         // emulators whose host loader looks little-endian, and token-less
         // dynamic-loader/static environments). Conflicts in kernel evidence or
         // malformed maps still propagate as "conflict".
+        // Validate maps unconditionally before classifying kernel evidence so
+        // malformed/oversized/non-text maps always propagate "conflict" even
+        // when the kernel evidence itself is absent or unknown.
+        set sbo_np_maps_check to _sbo_validate_maps_text(maps_text)
+        if sbo_np_maps_check is "conflict" then
+            give back "conflict"
+        end
         set sbo_np_evidence to native_order_from_evidence(version_text, cpuinfo_text, nothing)
         if sbo_np_evidence is "conflict" then
             give back "conflict"
@@ -1993,69 +2004,12 @@ module sys_byteorder
         catch sbo_np_windows_problem
             set sbo_np_windows_problem to nothing
         end
-        // Bounded kernel evidence: /proc/version and /proc/cpuinfo are
-        // preflighted and capped before parsing. Any declared or actual
-        // oversize evidence fails closed instead of inspecting a prefix.
-        set sbo_nf_version_res to _sbo_read_bounded_proc("/proc/version", _sbo_max_version_chars)
-        if sbo_nf_version_res.status is "oversize" then
-            give back nothing
-        end
-        set sbo_nf_cpuinfo_res to _sbo_read_bounded_proc("/proc/cpuinfo", _sbo_max_cpuinfo_chars)
-        if sbo_nf_cpuinfo_res.status is "oversize" then
-            give back nothing
-        end
-        set sbo_nf_version to nothing
-        if sbo_nf_version_res.status is "ok" then
-            set sbo_nf_version to sbo_nf_version_res.text
-        end
-        set sbo_nf_cpuinfo to nothing
-        if sbo_nf_cpuinfo_res.status is "ok" then
-            set sbo_nf_cpuinfo to sbo_nf_cpuinfo_res.text
-        end
-        if sbo_nf_version is nothing and sbo_nf_cpuinfo is nothing then
-            give back nothing
-        end
-        // Runtime emulation markers: executable link target, process comm and
-        // actual maps pathnames are negative-only evidence. They can force
-        // fail-closed unknown under qemu-user/Rosetta/box64/FEX/wine but can
-        // never prove an order. Missing maps on a procfs host fails closed.
-        set sbo_nf_maps_res to _sbo_read_bounded_proc("/proc/self/maps", _sbo_max_maps_chars)
-        if sbo_nf_maps_res.status is "oversize" then
-            give back nothing
-        end
-        if sbo_nf_maps_res.status is not "ok" then
-            give back nothing
-        end
-        set sbo_nf_markers to ""
-        set sbo_nf_exe to nothing
-        try
-            set sbo_nf_exe to path.readlink("/proc/self/exe")
-        catch sbo_nf_exe_problem
-            set sbo_nf_exe to nothing
-        end
-        if is_text(sbo_nf_exe) then
-            if length(sbo_nf_exe) > _sbo_max_runtime_marker_chars then
-                give back nothing
-            end
-            set sbo_nf_markers to sbo_nf_markers + sbo_nf_exe + "\n"
-        end
-        set sbo_nf_comm_res to _sbo_read_bounded_proc("/proc/self/comm", 256)
-        if sbo_nf_comm_res.status is "oversize" then
-            give back nothing
-        end
-        if sbo_nf_comm_res.status is "ok" then
-            set sbo_nf_markers to sbo_nf_markers + sbo_nf_comm_res.text + "\n"
-        end
-        if length(sbo_nf_markers) > _sbo_max_runtime_marker_chars then
-            give back nothing
-        end
-        set sbo_nf_order to native_order_from_runtime_evidence("linux", sbo_nf_version, sbo_nf_cpuinfo, sbo_nf_markers, sbo_nf_maps_res.text)
-        if sbo_nf_order is "little" then
-            give back yes
-        end
-        if sbo_nf_order is "big" then
-            give back no
-        end
+        // Fail closed on every procfs-based platform. Kernel proc files
+        // describe the host execution domain, not the guest process domain, so
+        // a renamed user-mode emulator with tokenless paths would receive the
+        // wrong host order. There is no positively authenticated process-arch
+        // source available here, and unbounded proc files must not be read, so
+        // native order is reported as unknown instead of guessed.
         give back nothing
     end
 
@@ -2063,10 +2017,8 @@ module sys_byteorder
         if _sbo_native_probe_done is yes then
             give back _sbo_native_probe_little
         end
-        // Cache only successful detections. A transient probe failure (for
-        // example /proc/self/maps briefly unreadable at startup) must not
-        // permanently disable native APIs for the whole process; the next
-        // native call retries detection.
+        // Cache only successful detections; a fail-closed result is retried
+        // on the next native call rather than cached as an order.
         set sbo_np_order to _sbo_native_from_platform()
         if sbo_np_order is yes or sbo_np_order is no then
             set _sbo_native_probe_done to yes
@@ -2100,7 +2052,7 @@ module sys_byteorder
     end
 
     to read_u16_native(data, offset)
-        give back _sbo_read(data, offset, 2, _sbo_native_little(), no, "read_u16_native")
+        give back _sbo_read(data, offset, 2, "native", no, "read_u16_native")
     end
 
     to read_u32_le(data, offset)
@@ -2112,7 +2064,7 @@ module sys_byteorder
     end
 
     to read_u32_native(data, offset)
-        give back _sbo_read(data, offset, 4, _sbo_native_little(), no, "read_u32_native")
+        give back _sbo_read(data, offset, 4, "native", no, "read_u32_native")
     end
 
     to read_u64_le(data, offset)
@@ -2124,7 +2076,7 @@ module sys_byteorder
     end
 
     to read_u64_native(data, offset)
-        give back _sbo_read(data, offset, 8, _sbo_native_little(), no, "read_u64_native")
+        give back _sbo_read(data, offset, 8, "native", no, "read_u64_native")
     end
 
     to read_i16_le(data, offset)
@@ -2136,7 +2088,7 @@ module sys_byteorder
     end
 
     to read_i16_native(data, offset)
-        give back _sbo_read(data, offset, 2, _sbo_native_little(), yes, "read_i16_native")
+        give back _sbo_read(data, offset, 2, "native", yes, "read_i16_native")
     end
 
     to read_i32_le(data, offset)
@@ -2148,7 +2100,7 @@ module sys_byteorder
     end
 
     to read_i32_native(data, offset)
-        give back _sbo_read(data, offset, 4, _sbo_native_little(), yes, "read_i32_native")
+        give back _sbo_read(data, offset, 4, "native", yes, "read_i32_native")
     end
 
     to read_i64_le(data, offset)
@@ -2160,7 +2112,7 @@ module sys_byteorder
     end
 
     to read_i64_native(data, offset)
-        give back _sbo_read(data, offset, 8, _sbo_native_little(), yes, "read_i64_native")
+        give back _sbo_read(data, offset, 8, "native", yes, "read_i64_native")
     end
 
     to write_u8(value, target, offset)
@@ -2185,7 +2137,7 @@ module sys_byteorder
 
     to write_u16_native(value, target, offset)
         set sbo_wu16n_args to _sbo_write_args(value, target, offset)
-        give back _sbo_write(sbo_wu16n_args.value, 2, _sbo_native_little(), no, sbo_wu16n_args.target, sbo_wu16n_args.offset, "write_u16_native")
+        give back _sbo_write(sbo_wu16n_args.value, 2, "native", no, sbo_wu16n_args.target, sbo_wu16n_args.offset, "write_u16_native")
     end
 
     to write_u32_le(value, target, offset)
@@ -2200,7 +2152,7 @@ module sys_byteorder
 
     to write_u32_native(value, target, offset)
         set sbo_wu32n_args to _sbo_write_args(value, target, offset)
-        give back _sbo_write(sbo_wu32n_args.value, 4, _sbo_native_little(), no, sbo_wu32n_args.target, sbo_wu32n_args.offset, "write_u32_native")
+        give back _sbo_write(sbo_wu32n_args.value, 4, "native", no, sbo_wu32n_args.target, sbo_wu32n_args.offset, "write_u32_native")
     end
 
     to write_u64_le(value, target, offset)
@@ -2215,7 +2167,7 @@ module sys_byteorder
 
     to write_u64_native(value, target, offset)
         set sbo_wu64n_args to _sbo_write_args(value, target, offset)
-        give back _sbo_write(sbo_wu64n_args.value, 8, _sbo_native_little(), no, sbo_wu64n_args.target, sbo_wu64n_args.offset, "write_u64_native")
+        give back _sbo_write(sbo_wu64n_args.value, 8, "native", no, sbo_wu64n_args.target, sbo_wu64n_args.offset, "write_u64_native")
     end
 
     to write_i16_le(value, target, offset)
@@ -2230,7 +2182,7 @@ module sys_byteorder
 
     to write_i16_native(value, target, offset)
         set sbo_wi16n_args to _sbo_write_args(value, target, offset)
-        give back _sbo_write(sbo_wi16n_args.value, 2, _sbo_native_little(), yes, sbo_wi16n_args.target, sbo_wi16n_args.offset, "write_i16_native")
+        give back _sbo_write(sbo_wi16n_args.value, 2, "native", yes, sbo_wi16n_args.target, sbo_wi16n_args.offset, "write_i16_native")
     end
 
     to write_i32_le(value, target, offset)
@@ -2245,7 +2197,7 @@ module sys_byteorder
 
     to write_i32_native(value, target, offset)
         set sbo_wi32n_args to _sbo_write_args(value, target, offset)
-        give back _sbo_write(sbo_wi32n_args.value, 4, _sbo_native_little(), yes, sbo_wi32n_args.target, sbo_wi32n_args.offset, "write_i32_native")
+        give back _sbo_write(sbo_wi32n_args.value, 4, "native", yes, sbo_wi32n_args.target, sbo_wi32n_args.offset, "write_i32_native")
     end
 
     to write_i64_le(value, target, offset)
@@ -2260,7 +2212,7 @@ module sys_byteorder
 
     to write_i64_native(value, target, offset)
         set sbo_wi64n_args to _sbo_write_args(value, target, offset)
-        give back _sbo_write(sbo_wi64n_args.value, 8, _sbo_native_little(), yes, sbo_wi64n_args.target, sbo_wi64n_args.offset, "write_i64_native")
+        give back _sbo_write(sbo_wi64n_args.value, 8, "native", yes, sbo_wi64n_args.target, sbo_wi64n_args.offset, "write_i64_native")
     end
 
     to write_u8_into(value, target, offset)
@@ -2305,12 +2257,12 @@ module sys_byteorder
 
     to write_u16_native_into(value, target, offset)
         _sbo_check_into_args("write_u16_native_into", target, offset)
-        give back _sbo_write(value, 2, _sbo_native_little(), no, target, offset, "write_u16_native_into")
+        give back _sbo_write(value, 2, "native", no, target, offset, "write_u16_native_into")
     end
 
     to write_u16_native_at(value, offset)
         _sbo_check_at_offset("write_u16_native_at", offset)
-        give back _sbo_write(value, 2, _sbo_native_little(), no, nothing, offset, "write_u16_native_at")
+        give back _sbo_write(value, 2, "native", no, nothing, offset, "write_u16_native_at")
     end
 
     to write_i16_le_into(value, target, offset)
@@ -2335,12 +2287,12 @@ module sys_byteorder
 
     to write_i16_native_into(value, target, offset)
         _sbo_check_into_args("write_i16_native_into", target, offset)
-        give back _sbo_write(value, 2, _sbo_native_little(), yes, target, offset, "write_i16_native_into")
+        give back _sbo_write(value, 2, "native", yes, target, offset, "write_i16_native_into")
     end
 
     to write_i16_native_at(value, offset)
         _sbo_check_at_offset("write_i16_native_at", offset)
-        give back _sbo_write(value, 2, _sbo_native_little(), yes, nothing, offset, "write_i16_native_at")
+        give back _sbo_write(value, 2, "native", yes, nothing, offset, "write_i16_native_at")
     end
 
     to write_u32_le_into(value, target, offset)
@@ -2365,12 +2317,12 @@ module sys_byteorder
 
     to write_u32_native_into(value, target, offset)
         _sbo_check_into_args("write_u32_native_into", target, offset)
-        give back _sbo_write(value, 4, _sbo_native_little(), no, target, offset, "write_u32_native_into")
+        give back _sbo_write(value, 4, "native", no, target, offset, "write_u32_native_into")
     end
 
     to write_u32_native_at(value, offset)
         _sbo_check_at_offset("write_u32_native_at", offset)
-        give back _sbo_write(value, 4, _sbo_native_little(), no, nothing, offset, "write_u32_native_at")
+        give back _sbo_write(value, 4, "native", no, nothing, offset, "write_u32_native_at")
     end
 
     to write_i32_le_into(value, target, offset)
@@ -2395,12 +2347,12 @@ module sys_byteorder
 
     to write_i32_native_into(value, target, offset)
         _sbo_check_into_args("write_i32_native_into", target, offset)
-        give back _sbo_write(value, 4, _sbo_native_little(), yes, target, offset, "write_i32_native_into")
+        give back _sbo_write(value, 4, "native", yes, target, offset, "write_i32_native_into")
     end
 
     to write_i32_native_at(value, offset)
         _sbo_check_at_offset("write_i32_native_at", offset)
-        give back _sbo_write(value, 4, _sbo_native_little(), yes, nothing, offset, "write_i32_native_at")
+        give back _sbo_write(value, 4, "native", yes, nothing, offset, "write_i32_native_at")
     end
 
     to write_u64_le_into(value, target, offset)
@@ -2425,12 +2377,12 @@ module sys_byteorder
 
     to write_u64_native_into(value, target, offset)
         _sbo_check_into_args("write_u64_native_into", target, offset)
-        give back _sbo_write(value, 8, _sbo_native_little(), no, target, offset, "write_u64_native_into")
+        give back _sbo_write(value, 8, "native", no, target, offset, "write_u64_native_into")
     end
 
     to write_u64_native_at(value, offset)
         _sbo_check_at_offset("write_u64_native_at", offset)
-        give back _sbo_write(value, 8, _sbo_native_little(), no, nothing, offset, "write_u64_native_at")
+        give back _sbo_write(value, 8, "native", no, nothing, offset, "write_u64_native_at")
     end
 
     to write_i64_le_into(value, target, offset)
@@ -2455,12 +2407,12 @@ module sys_byteorder
 
     to write_i64_native_into(value, target, offset)
         _sbo_check_into_args("write_i64_native_into", target, offset)
-        give back _sbo_write(value, 8, _sbo_native_little(), yes, target, offset, "write_i64_native_into")
+        give back _sbo_write(value, 8, "native", yes, target, offset, "write_i64_native_into")
     end
 
     to write_i64_native_at(value, offset)
         _sbo_check_at_offset("write_i64_native_at", offset)
-        give back _sbo_write(value, 8, _sbo_native_little(), yes, nothing, offset, "write_i64_native_at")
+        give back _sbo_write(value, 8, "native", yes, nothing, offset, "write_i64_native_at")
     end
 
     to native_is_little_endian()
