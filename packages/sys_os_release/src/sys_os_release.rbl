@@ -38,10 +38,11 @@ module sys_os_release
     constant MAX_PATH_BYTES to 4096
     constant MAX_LINE_NUMBER to 2147483647
     // Allowlist policy for public parse_file: exact standard os-release
-    // locations only. World-writable trees (/tmp) and the process cwd are not
+    // locations only. World-writable trees (/tmp), the process cwd and /run
+    // (a boot-writable tmpfs, also denied in DENIED_IMPLICIT_ROOTS) are not
     // implicitly trusted; callers with private fixtures must opt in through
     // parse_file_trusted(path, trusted_root).
-    constant ALLOWED_OS_RELEASE_PATHS to ["/etc/os-release", "/usr/lib/os-release", "/usr/local/lib/os-release", "/run/os-release", "/etc/initrd-release"]
+    constant ALLOWED_OS_RELEASE_PATHS to ["/etc/os-release", "/usr/lib/os-release", "/usr/local/lib/os-release", "/etc/initrd-release"]
     // Single-pass native control-character class covering the full Unicode
     // Cc category: C0 controls except horizontal tab (9), DEL (127), and the
     // C1 controls U+0080..U+009F. Scanning the whole content once as text
@@ -53,11 +54,15 @@ module sys_os_release
     // backslash, whitespace, CR or control bytes. Anything else falls back to
     // the full parser, so semantics are unchanged.
     constant SIMPLE_LINE_PATTERN to "^[A-Za-z][A-Za-z0-9_]*=[A-Za-z0-9_./:+@%,~=!?&()#;*-]*$"
-    // Key-prefix allowlist policy: the entire leading-underscore namespace is
-    // reserved for runtime/record internals, and dunder names are rejected
-    // everywhere. Ordinary keys must match [A-Za-z][A-Za-z0-9_]*. In addition
-    // to language keywords, known record/namedtuple methods are rejected so a
-    // field can never shadow the runtime's actual record internals.
+    // Syntax-level compatibility policy: the entire leading-underscore
+    // namespace is reserved for runtime/record internals, and dunder names are
+    // rejected everywhere. Ordinary keys must match [A-Za-z][A-Za-z0-9_]*;
+    // language keywords and historically reserved record/helper names keep
+    // their documented rejection behavior. This list is intentionally paired
+    // with post-construction collision validation in _osr_build_record: every
+    // built record is verified to expose exactly the requested fields in order
+    // with readable values, so a future runtime method/property collision is
+    // rejected fail-closed even if its name is not in this compatibility set.
     constant RESERVED_KEYS to [
         "count", "index", "keys", "values", "entries", "factory", "fields", "field",
         "copy", "get", "items", "pop", "popitem", "setdefault", "update", "clear",
@@ -95,7 +100,7 @@ module sys_os_release
     // filename policy below. Callers still must ensure that fixture tree is
     // not writable by untrusted users; this package cannot verify POSIX mode
     // bits through the Redblue filesystem surface.
-    constant DENIED_TRUSTED_ROOTS to ["/tmp", "/var/tmp", "/dev", "/proc", "/sys", "/run/lock", "/var/lock", "/run/user"]
+    constant DENIED_TRUSTED_ROOTS to ["/tmp", "/var/tmp", "/dev", "/dev/shm", "/proc", "/sys", "/run", "/run/lock", "/run/user", "/run/shm", "/var/run", "/var/lock"]
 
     to _osr_fail(reason)
         assert(no, "sys_os_release: " + reason)
@@ -461,32 +466,28 @@ module sys_os_release
                 set osr_pv_leading to no
             end
         end
-        // Trim unescaped trailing horizontal whitespace. Whitespace preceded by
-        // an odd number of backslashes is escaped and must be preserved.
+        // Trim unescaped trailing horizontal whitespace in one linear pass.
+        // Only the first whitespace byte of the maximal trailing whitespace
+        // suffix can be preceded by a backslash run; every later byte in that
+        // suffix is preceded by horizontal whitespace. Scan that suffix once to
+        // find its start, then scan the immediately preceding backslash run
+        // once to compute escape parity. The two scanned regions are disjoint,
+        // so adversarial backslash/whitespace runs stay O(n).
         set osr_pv_end to osr_pv_raw_total
-        set osr_pv_trimming to yes
-        while osr_pv_end > osr_pv_start and osr_pv_trimming
-            if not _osr_is_horizontal_space(osr_pv_source[osr_pv_end - 1]) then
-                set osr_pv_trimming to no
-            else
-                set osr_pv_escaped to no
-                set osr_pv_bs_index to osr_pv_end - 2
-                set osr_pv_scanning_bs to yes
-                while osr_pv_scanning_bs
-                    if osr_pv_bs_index < osr_pv_start then
-                        set osr_pv_scanning_bs to no
-                    else if osr_pv_source[osr_pv_bs_index] is 92 then
-                        set osr_pv_escaped to not osr_pv_escaped
-                        set osr_pv_bs_index to osr_pv_bs_index - 1
-                    else
-                        set osr_pv_scanning_bs to no
-                    end
-                end
-                if osr_pv_escaped then
-                    set osr_pv_trimming to no
-                else
-                    set osr_pv_end to osr_pv_end - 1
-                end
+        while osr_pv_end > osr_pv_start and _osr_is_horizontal_space(osr_pv_source[osr_pv_end - 1])
+            set osr_pv_end to osr_pv_end - 1
+        end
+        if osr_pv_end < osr_pv_raw_total and osr_pv_end > osr_pv_start then
+            set osr_pv_bs_parity to 0
+            set osr_pv_bs_index to osr_pv_end - 1
+            while osr_pv_bs_index >= osr_pv_start and osr_pv_source[osr_pv_bs_index] is 92
+                set osr_pv_bs_parity to 1 - osr_pv_bs_parity
+                set osr_pv_bs_index to osr_pv_bs_index - 1
+            end
+            if osr_pv_bs_parity is 1 then
+                // Preserve the escaped first whitespace; trim only the
+                // unescaped whitespace bytes after it.
+                set osr_pv_end to osr_pv_end + 1
             end
         end
         set osr_pv_total to osr_pv_end
@@ -742,9 +743,17 @@ module sys_os_release
     end
 
     to _osr_parse_simple_line(line, line_number)
+        // Defensive standalone contract: do not assume this helper is only
+        // reached through SIMPLE_LINE_PATTERN. A missing delimiter or key that
+        // fails full validation must raise a package-prefixed error rather than
+        // reaching text.slice with nothing.
         set osr_ps_equals to text.index_of(line, "=")
+        if osr_ps_equals is nothing then
+            _osr_fail_line("expected KEY=VALUE assignment", line_number)
+            give back nothing
+        end
         set osr_ps_key to text.slice(line, 0, osr_ps_equals)
-        if _osr_is_reserved_key(osr_ps_key) then
+        if not _osr_valid_key(osr_ps_key) then
             _osr_fail_line("invalid variable name '" + _osr_error_token(osr_ps_key) + "'", line_number)
             give back nothing
         end
@@ -801,38 +810,39 @@ module sys_os_release
             _osr_fail("record construction failed")
             give back nothing
         end
-        give back osr_br_record
-    end
-
-    // Group records already sorted by key into one record per key carrying the
-    // first occurrence's line/index and the last occurrence's value/index.
-    to _osr_group_merged_records(osr_gmr_records)
-        set osr_gmr_total to length(osr_gmr_records)
-        set osr_gmr_out to []
-        set osr_gmr_index to 0
-        while osr_gmr_index < osr_gmr_total
-            set osr_gmr_first to osr_gmr_records[osr_gmr_index]
-            set osr_gmr_last to osr_gmr_first
-            set osr_gmr_next to osr_gmr_index + 1
-            set osr_gmr_grouping to yes
-            while osr_gmr_next < osr_gmr_total and osr_gmr_grouping
-                set osr_gmr_candidate to osr_gmr_records[osr_gmr_next]
-                if osr_gmr_candidate.key is not osr_gmr_first.key then
-                    set osr_gmr_grouping to no
-                else
-                    if osr_gmr_candidate.index < osr_gmr_first.index then
-                        set osr_gmr_first to osr_gmr_candidate
-                    end
-                    if osr_gmr_candidate.last_index > osr_gmr_last.last_index then
-                        set osr_gmr_last to osr_gmr_candidate
-                    end
-                    set osr_gmr_next to osr_gmr_next + 1
-                end
-            end
-            append("osr_gmr_out", {key: osr_gmr_first.key, value: osr_gmr_last.value, line: osr_gmr_first.line, index: osr_gmr_first.index, last_index: osr_gmr_last.last_index})
-            set osr_gmr_index to osr_gmr_next
+        // Collision-proof post-construction validation against the runtime's
+        // actual record surface. Confirm the record exposes exactly the
+        // requested fields in order and that every field reads back the
+        // intended value. If a runtime method/property ever shadows or drops a
+        // field name (even one not listed in the compatibility policy), fail
+        // closed with a package-prefixed error instead of returning a
+        // corrupted record.
+        set osr_br_actual_keys to keys(osr_br_record)
+        if length(osr_br_actual_keys) is not length(osr_br_keys) then
+            _osr_fail("record construction failed")
+            give back nothing
         end
-        give back osr_gmr_out
+        set osr_br_scan to 0
+        while osr_br_scan < length(osr_br_keys)
+            set osr_br_expected_key to osr_br_keys[osr_br_scan]
+            if osr_br_actual_keys[osr_br_scan] is not osr_br_expected_key then
+                _osr_fail("record construction failed")
+                give back nothing
+            end
+            set osr_br_readback to nothing
+            try
+                set osr_br_readback to collections.field(osr_br_record, osr_br_expected_key)
+            catch problem
+                _osr_fail("record construction failed")
+                give back nothing
+            end
+            if osr_br_readback is not osr_br_values[osr_br_scan] then
+                _osr_fail("record construction failed")
+                give back nothing
+            end
+            set osr_br_scan to osr_br_scan + 1
+        end
+        give back osr_br_record
     end
 
     // Cheap overflow precheck for the bounded merge path. Distinct keys are
@@ -850,7 +860,39 @@ module sys_os_release
     end
 
     to _osr_reject_merge_overflow(keys, lines)
+        if not is_list(keys) or not is_list(lines) then
+            _osr_fail("record construction failed")
+            give back yes
+        end
         set osr_rmo_total to length(keys)
+        if osr_rmo_total is not length(lines) then
+            _osr_fail("record construction failed")
+            give back yes
+        end
+        if osr_rmo_total > MAX_ENTRIES then
+            _osr_fail("too many entries (maximum " + to_text(MAX_ENTRIES) + ")")
+            give back yes
+        end
+        set osr_rmo_validate to 0
+        while osr_rmo_validate < osr_rmo_total
+            if not is_text(keys[osr_rmo_validate]) then
+                _osr_fail("record construction failed")
+                give back yes
+            end
+            set osr_rmo_line to lines[osr_rmo_validate]
+            if is_text(osr_rmo_line) then
+                set osr_rmo_validate to osr_rmo_validate + 1
+            else if is_number(osr_rmo_line) then
+                set osr_rmo_checked_line to _osr_validate_line_number(osr_rmo_line)
+                if osr_rmo_checked_line is nothing then
+                    give back yes
+                end
+                set osr_rmo_validate to osr_rmo_validate + 1
+            else
+                _osr_fail("record construction failed")
+                give back yes
+            end
+        end
         if osr_rmo_total <= MAX_KEYS then
             give back no
         end
@@ -888,7 +930,7 @@ module sys_os_release
             end
             set osr_rmo_index to osr_rmo_offset
             while osr_rmo_index < osr_rmo_stop
-                append("osr_rmo_encoded", keys[osr_rmo_index] + "\u001f" + _osr_pad_index(osr_rmo_index))
+                append("osr_rmo_encoded", _osr_pad_index(length(keys[osr_rmo_index])) + keys[osr_rmo_index] + _osr_pad_index(osr_rmo_index))
                 set osr_rmo_index to osr_rmo_index + 1
             end
             set osr_rmo_offset to osr_rmo_stop
@@ -906,10 +948,10 @@ module sys_os_release
             set osr_rmo_index to osr_rmo_offset
             while osr_rmo_index < osr_rmo_stop
                 set osr_rmo_entry to osr_rmo_encoded[osr_rmo_index]
-                set osr_rmo_elen to length(osr_rmo_entry)
-                set osr_rmo_key to text.slice(osr_rmo_entry, 0, osr_rmo_elen - 13)
+                set osr_rmo_klen to to_number(text.slice(osr_rmo_entry, 0, 12))
+                set osr_rmo_key to text.slice(osr_rmo_entry, 12, osr_rmo_klen)
                 if not osr_rmo_has_prev or osr_rmo_key is not osr_rmo_prev_key then
-                    append("osr_rmo_first_indices", text.slice(osr_rmo_entry, osr_rmo_elen - 12, 12))
+                    append("osr_rmo_first_indices", text.slice(osr_rmo_entry, 12 + osr_rmo_klen, 12))
                     set osr_rmo_prev_key to osr_rmo_key
                     set osr_rmo_has_prev to yes
                 end
@@ -926,12 +968,50 @@ module sys_os_release
     // Merge duplicate entries in MAX_KEYS-sized windows. Memory is bounded by
     // O(MAX_KEYS) records and encoded key/index strings even for MAX_ENTRIES
     // duplicate lines; string sorts replace expensive per-record sorts.
-    to _osr_merge_duplicate_records(osr_mdr_keys, osr_mdr_values, osr_mdr_lines)
-        set osr_mdr_total to length(osr_mdr_keys)
-        if osr_mdr_total is not length(osr_mdr_values) or osr_mdr_total is not length(osr_mdr_lines) then
+    to _osr_validate_merge_element_types(keys, values, lines)
+        if not is_list(keys) or not is_list(values) or not is_list(lines) then
             _osr_fail("record construction failed")
+            give back no
+        end
+        set osr_vmet_total to length(keys)
+        if osr_vmet_total is not length(values) or osr_vmet_total is not length(lines) then
+            _osr_fail("record construction failed")
+            give back no
+        end
+        if osr_vmet_total > MAX_ENTRIES then
+            _osr_fail("too many entries (maximum " + to_text(MAX_ENTRIES) + ")")
+            give back no
+        end
+        set osr_vmet_index to 0
+        while osr_vmet_index < osr_vmet_total
+            set osr_vmet_key to keys[osr_vmet_index]
+            set osr_vmet_value to values[osr_vmet_index]
+            set osr_vmet_line to lines[osr_vmet_index]
+            if not is_text(osr_vmet_key) or not is_text(osr_vmet_value) then
+                _osr_fail("record construction failed")
+                give back no
+            end
+            if is_text(osr_vmet_line) then
+                set osr_vmet_index to osr_vmet_index + 1
+            else if is_number(osr_vmet_line) then
+                set osr_vmet_line_number to _osr_validate_line_number(osr_vmet_line)
+                if osr_vmet_line_number is nothing then
+                    give back no
+                end
+                set osr_vmet_index to osr_vmet_index + 1
+            else
+                _osr_fail("record construction failed")
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _osr_merge_duplicate_records(osr_mdr_keys, osr_mdr_values, osr_mdr_lines)
+        if not _osr_validate_merge_element_types(osr_mdr_keys, osr_mdr_values, osr_mdr_lines) then
             give back nothing
         end
+        set osr_mdr_total to length(osr_mdr_keys)
         if osr_mdr_total > MAX_ENTRIES then
             _osr_fail("too many entries (maximum " + to_text(MAX_ENTRIES) + ")")
             give back nothing
@@ -949,12 +1029,12 @@ module sys_os_release
             set osr_mdr_encoded to []
             set osr_mdr_offset to osr_mdr_start
             while osr_mdr_offset < osr_mdr_stop
-                append("osr_mdr_encoded", osr_mdr_keys[osr_mdr_offset] + "\u001f" + _osr_pad_index(osr_mdr_offset))
+                append("osr_mdr_encoded", _osr_pad_index(length(osr_mdr_keys[osr_mdr_offset])) + osr_mdr_keys[osr_mdr_offset] + _osr_pad_index(osr_mdr_offset))
                 set osr_mdr_offset to osr_mdr_offset + 1
             end
             for each osr_mdr_old in osr_mdr_accumulated
-                append("osr_mdr_encoded", osr_mdr_old.key + "\u001f" + _osr_pad_index(osr_mdr_old.index))
-                append("osr_mdr_encoded", osr_mdr_old.key + "\u001f" + _osr_pad_index(osr_mdr_old.last_index))
+                append("osr_mdr_encoded", _osr_pad_index(length(osr_mdr_old.key)) + osr_mdr_old.key + _osr_pad_index(osr_mdr_old.index))
+                append("osr_mdr_encoded", _osr_pad_index(length(osr_mdr_old.key)) + osr_mdr_old.key + _osr_pad_index(osr_mdr_old.last_index))
             end
             set osr_mdr_encoded to sort(osr_mdr_encoded)
             set osr_mdr_new_accumulated to []
@@ -965,9 +1045,9 @@ module sys_os_release
             set osr_mdr_index to 0
             while osr_mdr_index < length(osr_mdr_encoded)
                 set osr_mdr_entry to osr_mdr_encoded[osr_mdr_index]
-                set osr_mdr_elen to length(osr_mdr_entry)
-                set osr_mdr_key to text.slice(osr_mdr_entry, 0, osr_mdr_elen - 13)
-                set osr_mdr_idx to to_number(text.slice(osr_mdr_entry, osr_mdr_elen - 12, 12))
+                set osr_mdr_klen to to_number(text.slice(osr_mdr_entry, 0, 12))
+                set osr_mdr_key to text.slice(osr_mdr_entry, 12, osr_mdr_klen)
+                set osr_mdr_idx to to_number(text.slice(osr_mdr_entry, 12 + osr_mdr_klen, 12))
                 if not osr_mdr_has_group then
                     set osr_mdr_group_key to osr_mdr_key
                     set osr_mdr_group_first to osr_mdr_idx
@@ -1155,8 +1235,24 @@ module sys_os_release
         give back no
     end
 
-    to _osr_is_denied_trusted_root(root)
+    to _osr_is_denied_explicit_trusted_root(root)
         for each osr_idt_denied in DENIED_TRUSTED_ROOTS
+            if root is osr_idt_denied then
+                give back yes
+            end
+            if text.starts_with(root, osr_idt_denied + "/") then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _osr_is_denied_trusted_root(root)
+        if _osr_is_denied_explicit_trusted_root(root) then
+            give back yes
+        end
+        // Keep the older implicit-root policy active as defense in depth too.
+        for each osr_idt_denied in DENIED_IMPLICIT_ROOTS
             if root is osr_idt_denied then
                 give back yes
             end
@@ -1286,7 +1382,7 @@ module sys_os_release
     // are checked after path_resolve/realpath collapse duplicate slashes and
     // any traversal (validation also rejects '..' before this point).
     to _osr_reject_denied_trusted_target(path_value)
-        if _osr_is_denied_trusted_root(path_value) then
+        if _osr_is_denied_explicit_trusted_root(path_value) then
             _osr_fail("path is not an allowed regular file location: target must not be under a world-writable or pseudo-filesystem root")
             give back no
         end
@@ -1388,22 +1484,71 @@ module sys_os_release
         if text.starts_with(osr_atf_name, ".") then
             give back no
         end
-        // Exact fixture basenames or tightly bounded generated fixture names.
-        // Arbitrary files merely containing "os-release" or "os_release" are
-        // no longer accepted.
+        // Exact checked-in fixture basenames.
         if osr_atf_name is "os-release" then
             give back yes
         end
         if osr_atf_name is "ubuntu_22_04_os-release" then
             give back yes
         end
-        if text.starts_with(osr_atf_name, "os_release_") then
+        if osr_atf_name is "os_release_link" then
             give back yes
         end
-        if text.starts_with(osr_atf_name, "sys_os_release_") and text.ends_with(osr_atf_name, ".txt") then
+        if osr_atf_name is "os_release_escape_link" then
             give back yes
         end
-        give back no
+        if osr_atf_name is "os_release_broken_link" then
+            give back yes
+        end
+        // Generated fixtures must be bounded, lowercase identifier stems with
+        // an underscore-separated numeric suffix: sys_os_release_<stem>_<n>.txt.
+        // A bare or arbitrary prefix such as os_release_secret or
+        // sys_os_release_secret.txt is not accepted.
+        set osr_atf_prefix to "sys_os_release_"
+        if not text.starts_with(osr_atf_name, osr_atf_prefix) or not text.ends_with(osr_atf_name, ".txt") then
+            give back no
+        end
+        if length(osr_atf_name) > 112 then
+            give back no
+        end
+        set osr_atf_core_len to length(osr_atf_name) - length(osr_atf_prefix) - 4
+        if osr_atf_core_len < 3 then
+            give back no
+        end
+        set osr_atf_core to text.slice(osr_atf_name, length(osr_atf_prefix), osr_atf_core_len)
+        set osr_atf_split to text.last_index_of(osr_atf_core, "_")
+        if osr_atf_split is nothing then
+            give back no
+        end
+        if osr_atf_split <= 0 or osr_atf_split >= length(osr_atf_core) - 1 then
+            give back no
+        end
+        set osr_atf_stem to text.slice(osr_atf_core, 0, osr_atf_split)
+        set osr_atf_suffix to text.slice(osr_atf_core, osr_atf_split + 1, length(osr_atf_core) - osr_atf_split - 1)
+        set osr_atf_allowed_chars to "abcdefghijklmnopqrstuvwxyz0123456789_"
+        set osr_atf_index to 0
+        while osr_atf_index < length(osr_atf_stem)
+            if text.index_of(osr_atf_allowed_chars, text.slice(osr_atf_stem, osr_atf_index, 1)) is nothing then
+                give back no
+            end
+            set osr_atf_index to osr_atf_index + 1
+        end
+        set osr_atf_digits to "0123456789"
+        set osr_atf_dots to 0
+        set osr_atf_index to 0
+        while osr_atf_index < length(osr_atf_suffix)
+            set osr_atf_char to text.slice(osr_atf_suffix, osr_atf_index, 1)
+            if osr_atf_char is "." then
+                set osr_atf_dots to osr_atf_dots + 1
+                if osr_atf_dots > 1 or osr_atf_index is 0 or osr_atf_index is length(osr_atf_suffix) - 1 then
+                    give back no
+                end
+            else if text.index_of(osr_atf_digits, osr_atf_char) is nothing then
+                give back no
+            end
+            set osr_atf_index to osr_atf_index + 1
+        end
+        give back yes
     end
 
     // Bounded regular-file read shared by parse_file and parse_file_trusted.
@@ -1425,6 +1570,87 @@ module sys_os_release
     // supported. The contract is fail-closed detection plus fd-pinned reads;
     // parse_file_trusted roots must additionally be private fixture trees not
     // writable by untrusted users.
+    to _osr_normalize_stream_raw_lines(raw)
+        if raw is "" then
+            give back []
+        end
+        set osr_nsrl_parts to text.split(raw, "\n")
+        set osr_nsrl_count to length(osr_nsrl_parts)
+        if osr_nsrl_count > 0 and osr_nsrl_parts[osr_nsrl_count - 1] is "" then
+            set osr_nsrl_count to osr_nsrl_count - 1
+        end
+        set osr_nsrl_out to []
+        set osr_nsrl_i to 0
+        while osr_nsrl_i < osr_nsrl_count
+            set osr_nsrl_line to osr_nsrl_parts[osr_nsrl_i]
+            if text.ends_with(osr_nsrl_line, "\r") then
+                set osr_nsrl_line to text.slice(osr_nsrl_line, 0, length(osr_nsrl_line) - 1)
+            end
+            append("osr_nsrl_out", osr_nsrl_line)
+            set osr_nsrl_i to osr_nsrl_i + 1
+        end
+        give back osr_nsrl_out
+    end
+
+    // files_open_lines intentionally strips both LF and CRLF terminators, so
+    // the raw byte layout can be ambiguous from line text + total size alone
+    // (for example a 2-line LF file ending in LF versus a 2-line CRLF file
+    // without a final terminator have the same size and line text). When the
+    // handle's path still names an inode with the same normalized lines and
+    // expected byte size, return its exact raw text; otherwise fall back to
+    // bounded reconstruction from the pinned lines.
+    to _osr_stream_exact_raw_content(handle, expected_lines, expected_size)
+        if not is_number(expected_size) then
+            give back nothing
+        end
+        if expected_size < 0 or expected_size > MAX_INPUT_BYTES then
+            give back nothing
+        end
+        if expected_size % 1 is not 0 then
+            give back nothing
+        end
+        if not is_record(handle) then
+            give back nothing
+        end
+        set osr_serc_path to nothing
+        try
+            set osr_serc_path to collections.field(handle, "path")
+        catch problem
+            give back nothing
+        end
+        if not is_text(osr_serc_path) then
+            give back nothing
+        end
+        set osr_serc_raw to nothing
+        try
+            set osr_serc_raw to files_read(osr_serc_path)
+        catch problem
+            give back nothing
+        end
+        if not is_text(osr_serc_raw) then
+            give back nothing
+        end
+        set osr_serc_bytes to _osr_bytes(osr_serc_raw, "content", nothing)
+        if not is_list(osr_serc_bytes) then
+            give back nothing
+        end
+        if length(osr_serc_bytes) is not expected_size then
+            give back nothing
+        end
+        set osr_serc_lines to _osr_normalize_stream_raw_lines(osr_serc_raw)
+        if length(osr_serc_lines) is not length(expected_lines) then
+            give back nothing
+        end
+        set osr_serc_i to 0
+        while osr_serc_i < length(expected_lines)
+            if osr_serc_lines[osr_serc_i] is not expected_lines[osr_serc_i] then
+                give back nothing
+            end
+            set osr_serc_i to osr_serc_i + 1
+        end
+        give back osr_serc_raw
+    end
+
     to _osr_stream_reader_lines(handle, expected_size)
         set osr_sr_lines to []
         set osr_sr_total to 0
@@ -1477,12 +1703,26 @@ module sys_os_release
             end
         end
         if length(osr_sr_lines) is 0 then
+            if is_number(expected_size) and expected_size is not 0 then
+                _osr_fail("cannot read file: path changed during read")
+                give back nothing
+            end
             give back ""
         end
+        if is_number(expected_size) then
+            set osr_sr_exact_raw to _osr_stream_exact_raw_content(handle, osr_sr_lines, expected_size)
+            if is_text(osr_sr_exact_raw) then
+                give back osr_sr_exact_raw
+            end
+        end
         set osr_sr_content to join(osr_sr_lines, "\n")
-        // open_lines drops line terminators. Restore a trailing newline when
-        // the original stat size shows bytes beyond the reconstructed lines so
-        // trailing-blank-line accounting matches parse_os_release semantics.
+        // open_lines drops both LF and CRLF terminators (including the CR).
+        // Reconstruct the original terminator layout from the byte delta:
+        // pure LF files add at most a final LF, while pure CRLF files add one
+        // CR per line terminator (+ a final terminator when present). The
+        // joined LF reconstruction is exact for LF; CRLF cases are recognized
+        // by their exact expected_size delta so trailing blank lines are
+        // reproduced without adding or dropping lines.
         set osr_sr_join_bytes to length(_osr_bytes(osr_sr_content, "content", nothing))
         if osr_sr_join_bytes > MAX_INPUT_BYTES then
             _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
@@ -1494,18 +1734,33 @@ module sys_os_release
                 give back nothing
             end
             set osr_sr_missing_bytes to expected_size - osr_sr_join_bytes
-            // open_lines drops LF and CRLF terminators. Compared with the
-            // joined reconstruction, a raw file can account for at most one
-            // extra CR byte per line plus one trailing newline. A larger
-            // difference means stat and streamed bytes describe different
-            // inodes or a torn read, so fail closed.
+            // Compared with the joined reconstruction, a raw file can account
+            // for at most one extra CR byte per line plus one trailing
+            // newline. A larger difference means stat and streamed bytes
+            // describe different inodes or a torn read, so fail closed.
             set osr_sr_max_terminator_bytes to osr_sr_line_count + 1
             if osr_sr_missing_bytes > osr_sr_max_terminator_bytes then
                 _osr_fail("cannot read file: path changed during read")
                 give back nothing
             end
-            if osr_sr_missing_bytes > 0 then
+            if osr_sr_missing_bytes is 0 then
+                // Pure LF without a trailing newline.
+            else if osr_sr_missing_bytes is osr_sr_line_count + 1 then
+                // Pure CRLF with a trailing terminator (all lines CRLF).
+                set osr_sr_content to join(osr_sr_lines, "\r\n") + "\r\n"
+            else if osr_sr_line_count >= 3 and osr_sr_missing_bytes is osr_sr_line_count - 1 then
+                // Pure CRLF without a trailing terminator.
+                set osr_sr_content to join(osr_sr_lines, "\r\n")
+            else
+                // Pure LF with trailing newline, or mixed endings whose
+                // final-newline presence is ambiguous after line stripping;
+                // normalize to LF with one trailing newline.
                 set osr_sr_content to osr_sr_content + "\n"
+            end
+            set osr_sr_final_bytes to length(_osr_bytes(osr_sr_content, "content", nothing))
+            if osr_sr_final_bytes > MAX_INPUT_BYTES then
+                _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
+                give back nothing
             end
         end
         give back osr_sr_content
@@ -1542,7 +1797,85 @@ module sys_os_release
         give back yes
     end
 
+    // Snapshot the process fd table (Linux /proc) so a freshly opened handle
+    // can be tied to the opened file's actual inode/path. This closes the
+    // lstat/realpath -> files_open_lines pathname race: if the fixture path is
+    // swapped to an escaping symlink just before open and restored before the
+    // pathname checks, the pinned descriptor still resolves to the external
+    // target in /proc/self/fd and fails path.same_file against the validated
+    // canonical path. No FFI is used; /proc/self/fd is ordinary filesystem
+    // metadata exposed by the Redblue path builtins. Failure to inspect the
+    // fd table fails closed.
+    to _osr_fd_snapshot()
+        set osr_fds_names to nothing
+        try
+            set osr_fds_names to path.list("/proc/self/fd")
+        catch problem
+            give back nothing
+        end
+        if not is_list(osr_fds_names) then
+            give back nothing
+        end
+        set osr_fds_out to []
+        for each osr_fds_entry in osr_fds_names
+            set osr_fds_name to to_text(osr_fds_entry)
+            set osr_fds_target to "<unreadable>"
+            try
+                set osr_fds_target to to_text(path.readlink("/proc/self/fd/" + osr_fds_name))
+            catch problem
+                set osr_fds_target to "<unreadable>"
+            end
+            append("osr_fds_out", {name: osr_fds_name, target: osr_fds_target})
+        end
+        give back osr_fds_out
+    end
+
+    to _osr_fd_snapshot_target(snapshot, name)
+        for each osr_fst_entry in snapshot
+            if osr_fst_entry.name is name then
+                give back osr_fst_entry.target
+            end
+        end
+        give back nothing
+    end
+
+    to _osr_verify_handle_identity(before_snapshot, after_snapshot, canonical_path)
+        if not is_list(before_snapshot) or not is_list(after_snapshot) then
+            give back no
+        end
+        for each osr_vhi_entry in after_snapshot
+            if osr_vhi_entry.target is not "<unreadable>" and osr_vhi_entry.target is not "" then
+                set osr_vhi_before to _osr_fd_snapshot_target(before_snapshot, osr_vhi_entry.name)
+                set osr_vhi_changed to no
+                if osr_vhi_before is nothing then
+                    set osr_vhi_changed to yes
+                else if osr_vhi_before is not osr_vhi_entry.target then
+                    set osr_vhi_changed to yes
+                end
+                if osr_vhi_changed then
+                    set osr_vhi_same to no
+                    try
+                        if path.same_file("/proc/self/fd/" + osr_vhi_entry.name, canonical_path) is yes then
+                            set osr_vhi_same to yes
+                        end
+                    catch problem
+                        set osr_vhi_same to no
+                    end
+                    if osr_vhi_same then
+                        give back yes
+                    end
+                end
+            end
+        end
+        give back no
+    end
+
     to _osr_read_pinned_once(resolved_path, canonical_path, expected_size)
+        set osr_rp_before to _osr_fd_snapshot()
+        if osr_rp_before is nothing then
+            _osr_fail("cannot read file: path identity could not be verified")
+            give back nothing
+        end
         set osr_rp_handle to nothing
         try
             set osr_rp_handle to files_open_lines(canonical_path)
@@ -1556,6 +1889,17 @@ module sys_os_release
         end
         set osr_rp_content to nothing
         try
+            // Bind the pinned descriptor itself to the validated canonical
+            // inode before trusting any bytes streamed from it.
+            set osr_rp_after to _osr_fd_snapshot()
+            if osr_rp_after is nothing then
+                _osr_fail("cannot read file: path identity could not be verified")
+                give back nothing
+            end
+            if not _osr_verify_handle_identity(osr_rp_before, osr_rp_after, canonical_path) then
+                _osr_fail("cannot read file: path changed during read")
+                give back nothing
+            end
             // Revalidate path metadata while the pinned descriptor is open.
             if not _osr_verify_open_path(resolved_path, canonical_path, expected_size) then
                 give back nothing
@@ -1696,8 +2040,8 @@ module sys_os_release
             _osr_fail("trusted_root must not be the filesystem root")
             give back nothing
         end
-        if _osr_is_denied_trusted_root(osr_pft_root_in) then
-            _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location")
+        if _osr_is_denied_explicit_trusted_root(osr_pft_root_in) then
+            _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location; trusted_root is not an allowed regular file location")
             give back nothing
         end
         set osr_pft_root to _osr_realpath_file_path(osr_pft_root_in)
@@ -1708,8 +2052,8 @@ module sys_os_release
             _osr_fail("trusted_root must not be the filesystem root")
             give back nothing
         end
-        if _osr_is_denied_trusted_root(osr_pft_root_in) or _osr_is_denied_trusted_root(osr_pft_root) then
-            _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location")
+        if _osr_is_denied_explicit_trusted_root(osr_pft_root_in) or _osr_is_denied_explicit_trusted_root(osr_pft_root) then
+            _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location; trusted_root is not an allowed regular file location")
             give back nothing
         end
         set osr_pft_root_stat to _osr_lstat_file_path(osr_pft_root)
@@ -1798,16 +2142,16 @@ module sys_os_release
             give back nothing
         end
         if is_record(release) then
-            // Bound caller-supplied records with the same limits as list
-            // inputs before any field lookup.
-            set osr_gv_fields to keys(release)
-            if length(osr_gv_fields) > MAX_ENTRIES then
-                _osr_fail("too many entries (maximum " + to_text(MAX_ENTRIES) + ")")
-                give back nothing
-            end
-            if length(osr_gv_fields) > MAX_KEYS then
-                _osr_fail("too many keys (maximum " + to_text(MAX_KEYS) + ")")
-                give back nothing
+            // Direct field lookup is O(1)/bounded and never materializes a
+            // caller-supplied record's full key list, so the previous
+            // unbounded keys(release) allocation before the MAX_KEYS check is
+            // avoided entirely. Reject reserved runtime/method names before
+            // touching the record surface: they can never be valid parsed
+            // fields and must resolve to fallback rather than a runtime
+            // method/property. Records built by this package are already
+            // bounded and collision-validated at construction time.
+            if _osr_is_reserved_key(key) then
+                give back fallback
             end
             set osr_gv_field to nothing
             set osr_gv_missing to no
@@ -1880,8 +2224,12 @@ module sys_os_release
 
     to ordered_keys(release)
         if is_record(release) then
-            // Return a fresh list so callers cannot alias internal storage,
-            // but enforce the same field bounds as list inputs first.
+            // Return a fresh list so callers cannot alias internal storage.
+            // The runtime exposes no non-allocating field-count/iteration
+            // primitive, so keys(release) is the minimal required enumeration;
+            // reject oversized caller-supplied records immediately after the
+            // runtime list is materialized and validate it in place, avoiding
+            // any second output-list allocation or copy.
             set osr_ok_record_keys to keys(release)
             if length(osr_ok_record_keys) > MAX_ENTRIES then
                 _osr_fail("too many entries (maximum " + to_text(MAX_ENTRIES) + ")")
@@ -1891,15 +2239,15 @@ module sys_os_release
                 _osr_fail("too many keys (maximum " + to_text(MAX_KEYS) + ")")
                 give back nothing
             end
-            set osr_ok_out to []
-            for each osr_ok_key in osr_ok_record_keys
-                if not is_text(osr_ok_key) then
+            set osr_ok_index to 0
+            while osr_ok_index < length(osr_ok_record_keys)
+                if not is_text(osr_ok_record_keys[osr_ok_index]) then
                     _osr_fail("entry key must be text")
                     give back nothing
                 end
-                append("osr_ok_out", osr_ok_key)
+                set osr_ok_index to osr_ok_index + 1
             end
-            give back osr_ok_out
+            give back osr_ok_record_keys
         end
         if is_list(release) then
             if length(release) > MAX_ENTRIES then

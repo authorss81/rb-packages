@@ -12,7 +12,8 @@ test "round4: public parse_file accepts standard paths and symlink-to-allowed"
         end
         give back ""
     end
-    set osr_allowed_paths to ["/etc/os-release", "/usr/lib/os-release", "/usr/local/lib/os-release", "/run/os-release", "/etc/initrd-release"]
+    set osr_allowed_paths to ["/etc/os-release", "/usr/lib/os-release", "/usr/local/lib/os-release", "/etc/initrd-release"]
+    expect O._osr_is_allowed_os_release_path("/run/os-release") to be no
     set osr_checked to 0
     for each osr_allowed in osr_allowed_paths
         if files_exists(osr_allowed) then

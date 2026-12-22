@@ -96,9 +96,10 @@ parses its content. The path is resolved with `path_resolve`/`path.realpath`,
 must not contain NUL/control characters, Unicode line separators, or `..`
 segments, and both the resolved and canonical paths below must be exactly one
 of the standard locations: `/etc/os-release`, `/usr/lib/os-release`,
-`/usr/local/lib/os-release`, `/run/os-release`, `/etc/initrd-release`.
-World-writable `/tmp` paths, the current working directory and arbitrary
-`/etc`, `/proc`, `/sys` or `/dev` paths are not implicitly trusted.
+`/usr/local/lib/os-release`, `/etc/initrd-release`.
+World-writable `/tmp` paths, the boot-writable `/run` tmpfs, the current
+working directory and arbitrary `/etc`, `/proc`, `/sys` or `/dev` paths are
+not implicitly trusted.
 
 The canonical target is validated with `path.lstat` as a regular file and its
 size is bounded by the 8 MiB content limit before reading, so directories,
@@ -135,6 +136,9 @@ cannot write to. Denied roots such as `/var/tmp`, `/run/lock` and `/run/user`
 are rejected for the trusted root and for both the resolved and canonical
 target paths, and the canonical trusted root must stay inside the caller's
 working tree (which blocks unrelated absolute roots such as `/var` or `/home`).
+Target basenames must be checked-in fixture names (such as `os-release` or
+`ubuntu_22_04_os-release`) or tightly bounded generated names of the form
+`sys_os_release_<lowercase_stem>_<digits>.txt`.
 
 ```redblue
 set release to osr.parse_file_trusted("tests/fixtures/release", ".")
