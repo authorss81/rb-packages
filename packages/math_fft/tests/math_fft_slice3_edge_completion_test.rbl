@@ -4,7 +4,7 @@
 // UTF-8 malformed sample position reporting for fft, complex near-max direct
 // overflow fallback for ifft, non-BMP/control record keys for fft_shift,
 // balanced extreme hypot scaling for magnitude_spectrum, plus a regression
-// guard for the directly reachable bounded clone helper.
+// coverage for bounded fft_shift cloning and record key validation.
 
 test "slice3 edge completion: fft reports UTF-8 malformed sample by character position"
     import math_fft to F
@@ -94,32 +94,4 @@ test "slice3 edge completion: magnitude_spectrum scales balanced extreme finite 
     end
     expect caught to be yes
     expect F.magnitude_spectrum([3, 4]) to be [7, 1]
-end
-
-test "slice3 edge completion: direct bounded clone helper validates budget and returns fresh values"
-    import math_fft to F
-    set payload to [1, {label: [[2, 3]], flag: yes}]
-    set cloned to F._fft_deep_clone_budgeted(payload, {remaining: 20})
-    expect cloned.remaining to be 12
-    expect cloned.value[0] to be 1
-    expect cloned.value[1].label[0][1] to be 3
-    expect cloned.value[1].flag is yes to be yes
-    set zero_caught to no
-    try
-        F._fft_deep_clone_budgeted([1], {remaining: 0})
-    catch error of Runtime failure
-        set zero_caught to yes
-        expect contains(failure.message, "math_fft:") to be yes
-        expect contains(failure.message, "node budget") to be yes
-    end
-    expect zero_caught to be yes
-    set state_caught to no
-    try
-        F._fft_deep_clone_budgeted([1], {other: 1})
-    catch error of Runtime failure
-        set state_caught to yes
-        expect contains(failure.message, "per-invocation budget state") to be yes
-    end
-    expect state_caught to be yes
-    expect F.fft_shift([1, 2]) to be [2, 1]
 end

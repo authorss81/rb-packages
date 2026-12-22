@@ -1,25 +1,60 @@
 module math_fft
-    // Public entry points are serialized by an explicit single-flight guard so
-    // module scratch state is never observed by two invocations at once.
-    //
-    // The guard is deliberately NOT declared with a module-level `set` here:
-    // in Redblue a module-level binding shadows function writes, which would
-    // make every function read the original constant and silently disable the
-    // guard. Guard globals are created once by _fft_guard_snapshot() and are
-    // then shared by every function in the module (function assignments are
-    // module-global), so claim/release observes the same state everywhere.
-    //
-    // Direct helper calls remain detached: they never claim or release the
-    // guard, and a corrupted guard value fails closed instead of running.
-    // Hoisted once instead of rebuilding a large reserved-name list for
-    // every record key during deep cloning. Includes package keywords plus
-    // host/Python/JavaScript keywords so accepted keys stay reconstructible.
-    // The deny list is intentionally complete across every host language this
-    // package claims to run on (Redblue, Python, JavaScript, Java, C/C++,
-    // Ruby). Caller-supplied keys are reconstructed through host record
-    // constructors, so any name that is a keyword or a hazardous attribute in
-    // ANY of those hosts is rejected up front, before any budget work.
-    set fft_reserved_record_keys to ["constructor", "prototype", "toString", "toLocaleString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "__proto__", "_fields", "_field_defaults", "_replace", "_asdict", "_make", "and", "as", "back", "break", "can", "catch", "constant", "each", "else", "end", "expect", "export", "extends", "fail", "finally", "for", "from", "give", "has", "if", "import", "in", "is", "might", "mod", "module", "no", "not", "nothing", "object", "or", "print", "repeat", "return", "say", "set", "skip", "test", "then", "this", "times", "to", "try", "unless", "until", "while", "yes", "true", "false", "null", "assert", "async", "await", "class", "continue", "def", "del", "elif", "except", "global", "lambda", "nonlocal", "pass", "raise", "with", "yield", "abstract", "boolean", "byte", "case", "char", "debugger", "default", "delete", "do", "double", "enum", "eval", "final", "float", "function", "goto", "implements", "instanceof", "int", "interface", "let", "long", "native", "new", "package", "private", "protected", "public", "short", "static", "super", "switch", "synchronized", "throw", "throws", "transient", "typeof", "var", "void", "volatile", "arguments", "undefined", "NaN", "Infinity", "nil", "self", "begin", "ensure", "next", "redo", "rescue", "retry", "then", "undef", "when", "alias", "defined", "elsif", "const", "True", "False", "None"]
+    // Pure functional transforms with per-invocation state only: no module
+    // global guard, clock marker, or shared key-inspection budget exists, so
+    // a caller cannot claim, wedge, or drain shared state through helpers.
+    // Rejected invocations leave no state behind and public transforms are
+    // independently callable on every invocation.
+    // Frozen cross-host key policy: accepted fft_shift record keys are
+    // validated against this constant deny list (no per-key dynamic host
+    // probes or record-class construction). It covers Redblue, Python,
+    // JavaScript, Java, C/C++, Go, and Ruby keywords, soft keywords, and
+    // dangerous record/attribute names so reconstructed keys stay safe on
+    // every claimed host.
+    constant fft_reserved_record_keys to [
+        "constructor", "prototype", "toString", "toLocaleString", "valueOf", "hasOwnProperty",
+        "isPrototypeOf", "propertyIsEnumerable", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
+        "__proto__", "_fields", "_field_defaults", "_replace", "_asdict", "_make",
+        "and", "as", "back", "break", "can", "catch",
+        "constant", "each", "else", "end", "expect", "export",
+        "extends", "fail", "finally", "for", "from", "give",
+        "has", "if", "import", "in", "is", "might",
+        "mod", "module", "no", "not", "nothing", "object",
+        "or", "print", "repeat", "return", "say", "set",
+        "skip", "test", "then", "this", "times", "to",
+        "try", "unless", "until", "while", "yes", "False",
+        "None", "True", "assert", "async", "await", "class",
+        "continue", "def", "del", "elif", "except", "global",
+        "lambda", "nonlocal", "pass", "raise", "with", "yield",
+        "match", "case", "_", "type", "self", "cls",
+        "arguments", "debugger", "default", "delete", "do", "enum",
+        "eval", "false", "function", "get", "implements", "instanceof",
+        "interface", "let", "new", "null", "of", "package",
+        "private", "protected", "public", "static", "super", "switch",
+        "throw", "true", "typeof", "undefined", "var", "void",
+        "NaN", "Infinity", "abstract", "alignas", "alignof", "and_eq",
+        "asm", "atomic_cancel", "atomic_commit", "atomic_noexcept", "auto", "bitand",
+        "bitor", "bool", "boolean", "byte", "char", "char8_t",
+        "char16_t", "char32_t", "compl", "concept", "const", "const_cast",
+        "consteval", "constexpr", "constinit", "co_await", "co_return", "co_yield",
+        "decltype", "double", "dynamic_cast", "explicit", "extern", "final",
+        "float", "friend", "goto", "inline", "int", "long",
+        "mutable", "namespace", "native", "noexcept", "not_eq", "nullptr",
+        "operator", "or_eq", "override", "permits", "record", "reflexpr",
+        "register", "reinterpret_cast", "requires", "sealed", "short", "signed",
+        "sizeof", "static_assert", "static_cast", "strictfp", "struct", "synchronized",
+        "template", "thread_local", "throws", "transaction_safe", "transaction_safe_dynamic", "transient",
+        "typeid", "typename", "union", "unsigned", "using", "virtual",
+        "volatile", "wchar_t", "xor", "xor_eq", "func", "defer",
+        "go", "map", "chan", "range", "select", "fallthrough",
+        "complex64", "complex128", "error", "float32", "float64", "int8",
+        "int16", "int32", "int64", "rune", "string", "uint",
+        "uint8", "uint16", "uint32", "uint64", "uintptr", "iota",
+        "nil", "append", "cap", "close", "complex", "copy",
+        "len", "make", "panic", "println",
+        "recover", "BEGIN", "END", "__ENCODING__", "__FILE__", "__LINE__",
+        "alias", "begin", "defined", "elsif", "ensure", "next",
+        "redo", "rescue", "retry", "undef", "when", "__method__"
+    ]
     to _fft_pi()
         give back 3.141592653589793
     end
@@ -62,6 +97,16 @@ module math_fft
         end
         give back fft_cd_detail
     end
+    to _fft_fail_caught(caught_message, fallback_message)
+        // Package failures already carry the caller-facing reason. Re-raise
+        // them unchanged so nested catch blocks never mask real validation or
+        // overflow causes as generic host failures or stack duplicate prefixes.
+        set fft_fc_detail to _fft_clean_failure_detail(caught_message)
+        if is_text(fft_fc_detail) and starts_with(fft_fc_detail, "math_fft: ") then
+            give back _fft_fail(fft_fc_detail)
+        end
+        give back _fft_fail(fallback_message)
+    end
     to _fft_fail(message)
         // Explicit failure contract: the primary path coerces non-numeric text
         // with to_number, raising a catchable Runtime failure whose message
@@ -94,13 +139,18 @@ module math_fft
         end
         // Guaranteed non-returning fallback for hosts that return NaN from
         // to_number instead of raising. Assertions can be disabled in
-        // production builds, so the assertion is never the only fail-closed
-        // path: indexing an empty list aborts in every runtime configuration
-        // and cannot be stubbed through math or text coercion. Every validator
-        // relies on _fft_fail never returning, so this line is load-bearing.
+        // production builds, so chain three independent host failure
+        // primitives (explicit assertion, division by zero, empty index) that
+        // cannot all degrade to a return value on a conforming Redblue host.
+        // Every validator relies on _fft_fail never returning, so these lines
+        // are load-bearing. Never self-recurse here: a host where all failure
+        // primitives degrade to values would otherwise exhaust the stack.
+        // Returning nothing is still a rejected result (never a valid value)
+        // and is only reachable on a host violating every failure contract.
         assert(no, fft_fail_text)
+        set fft_fail_zero_division to 1 / 0
         set fft_fail_guard to [][0]
-        give back fft_fail_guard
+        give back nothing
     end
     to _fft_max_length()
         give back 4096
@@ -121,6 +171,12 @@ module math_fft
     end
     to _fft_is_finite_number(value)
         if not is_number(value) then
+            give back no
+        end
+        // Hosts that model booleans as numeric subtypes (Python/JS style)
+        // report yes/no as numbers; reject them explicitly so booleans can
+        // never pass as timestamps, lengths, or complex components.
+        if value is yes or value is no then
             give back no
         end
         // Redblue `is` is numeric value equality (pinned by tests): NaN and
@@ -171,7 +227,8 @@ module math_fft
     end
     to _fft_max_record_fields()
         // Bound per-record key validation and reconstruction work well below
-        // the global node budget so a wide record cannot monopolize a call.
+        // the per-invocation node budget so a wide record cannot monopolize a
+        // call.
         give back 1024
     end
     to _fft_has(record, field)
@@ -181,6 +238,9 @@ module math_fft
             give back no
         end
         if not is_text(field) then
+            give back no
+        end
+        if length(field) > 1024 then
             give back no
         end
         try
@@ -193,379 +253,9 @@ module math_fft
             give back no
         end
     end
-    to _fft_secure_equal(first, second)
-        // Constant-time-ish byte comparison for capability tokens. It always
-        // scans the longer input length without early exit and combines a
-        // length difference with a running byte-difference accumulator, so
-        // callers never branch on a matching prefix. Non-text inputs are
-        // rejected without comparing contents.
-        if not is_text(first) or not is_text(second) then
-            give back no
-        end
-        set fft_se_a to bytes.from_text(first)
-        set fft_se_b to bytes.from_text(second)
-        set fft_se_la to length(fft_se_a)
-        set fft_se_lb to length(fft_se_b)
-        set fft_se_n to fft_se_la
-        if fft_se_lb > fft_se_n then
-            set fft_se_n to fft_se_lb
-        end
-        set fft_se_diff to fft_se_la - fft_se_lb
-        if fft_se_diff < 0 then
-            set fft_se_diff to 0 - fft_se_diff
-        end
-        set fft_se_acc to fft_se_diff
-        set fft_se_index to 0
-        while fft_se_index < fft_se_n
-            set fft_se_av to 0
-            set fft_se_bv to 0
-            if fft_se_index < fft_se_la then
-                set fft_se_av to fft_se_a[fft_se_index]
-            end
-            if fft_se_index < fft_se_lb then
-                set fft_se_bv to fft_se_b[fft_se_index]
-            end
-            set fft_se_delta to fft_se_av - fft_se_bv
-            set fft_se_acc to fft_se_acc + (fft_se_delta * fft_se_delta)
-            set fft_se_index to fft_se_index + 1
-        end
-        if fft_se_acc is 0 then
-            give back yes
-        end
-        give back no
-    end
-    to _fft_is_strict_uuid_text(value)
-        // Strict RFC-4122 textual UUID shape: 36 characters, dashes at
-        // 8/13/18/23, and hexadecimal elsewhere. Both lowercase and uppercase
-        // hex are accepted because host UUID generators differ in casing;
-        // short, clock-derived, or non-UUID text is still rejected.
-        if not is_text(value) then
-            give back no
-        end
-        if length(value) is not 36 then
-            give back no
-        end
-        set fft_isu_bytes to bytes.from_text(value)
-        if length(fft_isu_bytes) is not 36 then
-            give back no
-        end
-        set fft_isu_index to 0
-        while fft_isu_index < 36
-            set fft_isu_byte to fft_isu_bytes[fft_isu_index]
-            set fft_isu_dash to no
-            if fft_isu_index is 8 or fft_isu_index is 13 or fft_isu_index is 18 or fft_isu_index is 23 then
-                set fft_isu_dash to yes
-            end
-            if fft_isu_dash is yes then
-                if fft_isu_byte is not 45 then
-                    give back no
-                end
-            else
-                set fft_isu_hex to no
-                if fft_isu_byte >= 48 and fft_isu_byte <= 57 then
-                    set fft_isu_hex to yes
-                else if fft_isu_byte >= 65 and fft_isu_byte <= 70 then
-                    set fft_isu_hex to yes
-                else if fft_isu_byte >= 97 and fft_isu_byte <= 102 then
-                    set fft_isu_hex to yes
-                end
-                if fft_isu_hex is not yes then
-                    give back no
-                end
-            end
-            set fft_isu_index to fft_isu_index + 1
-        end
-        give back yes
-    end
-    to _fft_guard_new_nonce()
-        // Capability nonce comes from a host UUID generator, never from clock
-        // nanoseconds, so a failed/regressed clock cannot make it predictable.
-        set fft_gnn_value to ""
-        try
-            set fft_gnn_value to uuid.generate()
-        catch fft_gnn_problem
-            set fft_gnn_value to ""
-        end
-        if not is_text(fft_gnn_value) then
-            give back _fft_fail("single-flight guard nonce generation failed")
-        end
-        if not _fft_is_strict_uuid_text(fft_gnn_value) then
-            give back _fft_fail("single-flight guard nonce generation failed: uniform UUID format required")
-        end
-        give back fft_gnn_value
-    end
-    to _fft_max_key_inspections()
-        // Bound total wide-record key materialization per public invocation.
-        // Records of width 2 ({real, imag}) are not charged: their total cost
-        // is already bounded by the 4096-sample length cap, and the transform
-        // passes internal {real, imag} values through this path thousands of
-        // times. Records wider than 2 fields are charged their full width, so
-        // a signal repeating one aliased 1024-field record is rejected after a
-        // bounded number of scans instead of O(signal_len * record_width).
-        give back 16384
-    end
-    to _fft_key_budget_snapshot()
-        // Returns the live per-invocation budget record ({remaining} only; the
-        // owner capability is kept in a separate module global and is never
-        // returned), or nothing when no invocation is active.
-        try
-            if is_record(fft_key_budget_state) and _fft_has(fft_key_budget_state, "remaining") then
-                give back {remaining: fft_key_budget_state.remaining}
-            end
-            give back nothing
-        catch fft_kbs_problem
-            give back nothing
-        end
-    end
-    to _fft_guard_owner_matches(candidate)
-        // Capability check without disclosure: callers can prove they already
-        // hold the live owner token, but this helper never returns it. A public
-        // helper therefore cannot harvest a live claim and reap it later.
-        if not is_text(candidate) then
-            give back no
-        end
-        if length(candidate) < 16 then
-            give back no
-        end
-        try
-            if fft_busy is yes then
-                if is_text(fft_busy_owner) then
-                    if _fft_secure_equal(fft_busy_owner, candidate) then
-                        give back yes
-                    end
-                end
-            end
-            give back no
-        catch fft_gom_problem
-            give back no
-        end
-    end
-    to _fft_live_guard_owner()
-        // Deprecated non-disclosing compatibility helper. It deliberately
-        // returns no owner capability: exposing the live token would let any
-        // public caller release or hijack an in-flight invocation.
-        give back ""
-    end
-    to _fft_key_budget_scopes()
-        // Non-disclosing compatibility view: never export live scope owner
-        // capabilities, otherwise a caller could feed one to _fft_key_budget_end
-        // and reset an in-flight budget. Internal code reads the bounded list
-        // directly below.
-        give back []
-    end
-    to _fft_key_budget_scope_add(owner)
-        // Mutating scope helpers are not part of the public contract; scope
-        // handles are created and retired only by begin_scoped/end_scoped.
-        give back _fft_fail("record key inspection scope requires an internal invocation handle")
-    end
-    to _fft_key_budget_scope_remove(owner)
-        give back _fft_fail("record key inspection scope requires an internal invocation handle")
-    end
-    to _fft_key_budget_scope_owns(owner)
-        try
-            if is_list(fft_key_budget_scope_owners) then
-                if length(fft_key_budget_scope_owners) <= 64 then
-                    for each fft_kbso_item in fft_key_budget_scope_owners
-                        if _fft_secure_equal(fft_kbso_item, owner) then
-                            give back yes
-                        end
-                    end
-                end
-            end
-            give back no
-        catch fft_kbso_problem
-            give back no
-        end
-    end
-    to _fft_key_budget_clear_stale()
-        // No tokenless public reset. Reclaiming abandoned state happens inline
-        // inside begin/begin_scoped after proving the owner is not live, so a
-        // public helper can never erase an in-flight budget or its scope.
-        give back _fft_fail("record key inspection budget cannot be cleared without an owning invocation handle")
-    end
-    to _fft_key_budget_begin(owner)
-        // Fresh caller-owned budget for exactly one invocation. The owner
-        // capability must match the live single-flight claim: arbitrary text
-        // (or a self-generated UUID) can no longer install module-global state
-        // and permanently deny every public entry point. A leftover budget from
-        // an abandoned/forged invocation is reclaimed instead of being treated
-        // as a permanent block.
-        if not is_text(owner) then
-            give back _fft_fail("record key inspection budget requires an internal invocation token")
-        end
-        if length(owner) < 16 then
-            give back _fft_fail("record key inspection budget requires an internal invocation token")
-        end
-        if _fft_guard_owner_matches(owner) is not yes then
-            give back _fft_fail("record key inspection budget requires the live invocation token")
-        end
-        set fft_kbb_existing to _fft_key_budget_snapshot()
-        if is_record(fft_kbb_existing) then
-            set fft_kbb_owner to ""
-            try
-                set fft_kbb_owner to fft_key_budget_owner
-            catch fft_kbb_problem
-                set fft_kbb_owner to ""
-            end
-            if _fft_secure_equal(fft_kbb_owner, owner) then
-                give back _fft_fail("record key inspection budget is already active; refusing to reset")
-            end
-            // Stale budget owned by nobody live: reclaim it inline so no
-            // public tokenless helper is involved.
-            set fft_key_budget_state to nothing
-            set fft_key_budget_owner to ""
-            set fft_key_budget_scope_owners to []
-        end
-        set fft_key_budget_owner to owner
-        set fft_key_budget_state to {remaining: _fft_max_key_inspections()}
-        give back yes
-    end
-    to _fft_key_budget_end(owner)
-        // Only the owning capability can release the budget. A caller that
-        // does not know the live random owner token cannot clear the cap.
-        if not is_text(owner) then
-            give back _fft_fail("record key inspection budget release requires an internal invocation token")
-        end
-        if length(owner) < 16 then
-            give back _fft_fail("record key inspection budget release requires an internal invocation token")
-        end
-        set fft_kbe_existing to _fft_key_budget_snapshot()
-        if not is_record(fft_kbe_existing) then
-            give back yes
-        end
-        set fft_kbe_owner to ""
-        try
-            set fft_kbe_owner to fft_key_budget_owner
-        catch fft_kbe_problem
-            set fft_kbe_owner to ""
-        end
-        if not _fft_secure_equal(fft_kbe_owner, owner) then
-            give back _fft_fail("record key inspection budget release requires the owning invocation token")
-        end
-        set fft_key_budget_state to nothing
-        set fft_key_budget_owner to ""
-        give back yes
-    end
-    to _fft_key_budget_begin_scoped()
-        // Direct helper calls are themselves entry points: start a fresh
-        // per-invocation budget only when no outer invocation already owns
-        // one, so nested calls share the outer allowance instead of resetting
-        // or double-charging it. The scoped owner is an unguessable nonce and
-        // is registered as an internal scope, which is what lets nested scopes
-        // be distinguished from a forged/abandoned activation.
-        set fft_kbbs_existing to _fft_key_budget_snapshot()
-        if is_record(fft_kbbs_existing) then
-            set fft_kbbs_owner to ""
-            try
-                set fft_kbbs_owner to fft_key_budget_owner
-            catch fft_kbbs_problem
-                set fft_kbbs_owner to ""
-            end
-            if _fft_key_budget_scope_owns(fft_kbbs_owner) is yes then
-                give back {owned: no}
-            end
-            if _fft_guard_owner_matches(fft_kbbs_owner) is yes then
-                give back {owned: no}
-            end
-            // Stale budget from an abandoned direct-helper scope or a forged
-            // activation: reclaim it inline. There is deliberately no public
-            // tokenless clear helper that could reset an in-flight budget.
-            set fft_key_budget_state to nothing
-            set fft_key_budget_owner to ""
-            set fft_key_budget_scope_owners to []
-        end
-        set fft_kbbs_nonce to _fft_guard_new_nonce()
-        set fft_key_budget_owner to fft_kbbs_nonce
-        set fft_key_budget_state to {remaining: _fft_max_key_inspections()}
-        set fft_kbbs_next_scopes to []
-        try
-            if is_list(fft_key_budget_scope_owners) then
-                if length(fft_key_budget_scope_owners) < 64 then
-                    for each fft_kbbs_item in fft_key_budget_scope_owners
-                        set fft_kbbs_next_scopes to push(fft_kbbs_next_scopes, fft_kbbs_item)
-                    end
-                end
-            end
-        catch fft_kbbs_problem
-            set fft_kbbs_next_scopes to []
-        end
-        set fft_kbbs_next_scopes to push(fft_kbbs_next_scopes, fft_kbbs_nonce)
-        set fft_key_budget_scope_owners to fft_kbbs_next_scopes
-        give back {owned: yes, owner: fft_kbbs_nonce}
-    end
-    to _fft_key_budget_end_scoped(scope)
-        if is_record(scope) then
-            if _fft_has(scope, "owned") then
-                if scope.owned is yes then
-                    if _fft_has(scope, "owner") then
-                        if is_text(scope.owner) then
-                            if _fft_key_budget_scope_owns(scope.owner) is not yes then
-                                give back _fft_fail("scoped record key inspection budget release requires an internal invocation token")
-                            end
-                            _fft_key_budget_end(scope.owner)
-                            set fft_kbse_next_scopes to []
-                            try
-                                if is_list(fft_key_budget_scope_owners) then
-                                    for each fft_kbse_item in fft_key_budget_scope_owners
-                                        if not _fft_secure_equal(fft_kbse_item, scope.owner) then
-                                            set fft_kbse_next_scopes to push(fft_kbse_next_scopes, fft_kbse_item)
-                                        end
-                                    end
-                                end
-                            catch fft_kbse_problem
-                                set fft_kbse_next_scopes to []
-                            end
-                            set fft_key_budget_scope_owners to fft_kbse_next_scopes
-                        else
-                            give back _fft_fail("scoped record key inspection budget release requires an internal invocation token")
-                        end
-                    else
-                        give back _fft_fail("scoped record key inspection budget release requires an internal invocation token")
-                    end
-                end
-            end
-        end
-        give back yes
-    end
-    to _fft_key_budget_charge(count)
-        if not _fft_is_nonneg_integer(count) then
-            give back _fft_fail("record key inspection budget requires a non-negative integer charge")
-        end
-        set fft_kbc_state to _fft_key_budget_snapshot()
-        if not is_record(fft_kbc_state) then
-            // Direct helper call with no active budget: one bounded record
-            // inspection is allowed, never more than the global budget.
-            if count > _fft_max_key_inspections() then
-                give back _fft_fail("record key inspection budget exceeded; maximum " + to_text(_fft_max_key_inspections()) + " keys per invocation")
-            end
-            give back yes
-        end
-        set fft_kbc_remaining to fft_kbc_state.remaining
-        if not _fft_is_nonneg_integer(fft_kbc_remaining) then
-            give back _fft_fail("record key inspection budget state is corrupted; refusing to continue")
-        end
-        if count > fft_kbc_remaining then
-            give back _fft_fail("record key inspection budget exceeded; maximum " + to_text(_fft_max_key_inspections()) + " keys per invocation (possible repeated wide-record aliasing)")
-        end
-        set fft_key_budget_state to {remaining: fft_kbc_remaining - count}
-        give back yes
-    end
-    to _fft_key_budget_refund(count)
-        // Refunds require a reservation handle issued by the owner. Without
-        // one, a public caller could inflate or reset an in-flight budget.
-        if not _fft_is_nonneg_integer(count) then
-            give back _fft_fail("record key inspection budget refund requires a non-negative integer amount")
-        end
-        if count is 0 then
-            give back yes
-        end
-        give back _fft_fail("record key inspection budget refund requires an internal reservation handle")
-    end
     to _fft_inspect_record_keys(record, label)
-        // Single bounded key materialization for one record. Narrow complex
-        // records (width <= 2) stay free so output bins can still be
-        // normalized when the wide-record allowance reaches zero. Wider
-        // records are charged their full width before callers continue.
+        // Single bounded key materialization for one record. The field-count
+        // cap below bounds work per record with no shared cross-call state.
         if not is_record(record) then
             give back _fft_fail(label + " key inspection requires a record")
         end
@@ -579,19 +269,13 @@ module math_fft
         if fft_irk_count > _fft_max_record_fields() then
             give back _fft_fail(label + " record field count " + to_text(fft_irk_count) + " exceeds maximum supported field count " + to_text(_fft_max_record_fields()))
         end
-        if fft_irk_count > 2 then
-            if _fft_key_budget_charge(fft_irk_count) is not yes then
-                give back _fft_fail("record key inspection budget validation failed")
-            end
-        end
         give back fft_irk_names
     end
     to _fft_try_inspect_record_keys(record, label)
         // Non-raising key inspection for shape predicates: every validation
-        // failure (non-record, over-wide record) and any record-key budget
-        // exhaustion collapses to `nothing` so documented `yes`/`no`
-        // predicates never throw. Uses a bare catch so no host failure class
-        // escapes with an unlabeled message.
+        // failure (non-record or over-wide record) collapses to `nothing` so
+        // documented `yes`/`no` predicates never throw. Uses a bare catch so
+        // no host failure class escapes with an unlabeled message.
         set fft_tirk_names to nothing
         try
             set fft_tirk_names to _fft_inspect_record_keys(record, label)
@@ -688,22 +372,33 @@ module math_fft
         give back _fft_complex_at(value, "value")
     end
     to _fft_complex_list(value)
-        set fft_cl_scope to _fft_key_budget_begin_scoped()
+        if not is_list(value) then
+            give back _fft_fail("signal must be a list")
+        end
+        if _fft_check_length(length(value), "signal") is not yes then
+            give back _fft_fail("signal length validation failed")
+        end
         set fft_cl_out to []
-        try
-            if not is_list(value) then
-                give back _fft_fail("signal must be a list")
+        set fft_cl_index to 0
+        for each fft_cl_item in value
+            // Inline fast path for the common finite scalar sample so a
+            // long real-signal list avoids per-sample helper calls and
+            // temporary label construction. Malformed or non-finite values
+            // still fall through to the full validating path.
+            set fft_cl_scalar_ok to no
+            if is_number(fft_cl_item) then
+                if fft_cl_item is not yes and fft_cl_item is not no then
+                    if fft_cl_item - fft_cl_item is 0 then
+                        set fft_cl_scalar_ok to yes
+                    end
+                end
             end
-            if _fft_check_length(length(value), "signal") is not yes then
-                give back _fft_fail("signal length validation failed")
+            if fft_cl_scalar_ok is yes then
+                append("fft_cl_out", {real: fft_cl_item, imag: 0})
+            else
+                append("fft_cl_out", _fft_complex_at(fft_cl_item, "signal[" + to_text(fft_cl_index) + "]"))
             end
-            set fft_cl_index to 0
-            for each fft_cl_item in value
-                set fft_cl_out to push(fft_cl_out, _fft_complex_at(fft_cl_item, "signal[" + to_text(fft_cl_index) + "]"))
-                set fft_cl_index to fft_cl_index + 1
-            end
-        finally
-            _fft_key_budget_end_scoped(fft_cl_scope)
+            set fft_cl_index to fft_cl_index + 1
         end
         give back fft_cl_out
     end
@@ -716,22 +411,56 @@ module math_fft
         end
         give back {real: real, imag: imag}
     end
+    to _fft_require_bin(value, label)
+        // Directly reachable validated helpers only accept finite complex
+        // records. Probing presence without materializing keys keeps the hot
+        // record path constant-time while ensuring malformed direct calls fail
+        // with the package-prefixed Runtime contract instead of raw host text.
+        if not is_text(label) then
+            give back _fft_fail("complex operand label must be text")
+        end
+        if not is_record(value) then
+            give back _fft_fail(label + " must be a complex record with finite real and imag fields")
+        end
+        if not _fft_has(value, "real") or not _fft_has(value, "imag") then
+            give back _fft_fail(label + " must be a complex record with finite real and imag fields")
+        end
+        if not _fft_is_finite_number(value.real) or not _fft_is_finite_number(value.imag) then
+            give back _fft_fail(label + " must be a complex record with finite real and imag fields")
+        end
+        give back yes
+    end
     to _fft_add_validated(first, second)
-        // Internal fast path for already-normalized {real, imag} operands.
-        // Avoids re-running full public operand validation in every butterfly.
-        set fft_addv_real to 0
-        set fft_addv_imag to 0
+        // Scratch-free fast path: the operands are already normalized
+        // {real, imag} records, so the sum is computed directly without any
+        // module-level temporary that another caller could observe or clobber.
+        if _fft_require_bin(first, "add first operand") is not yes then
+            give back _fft_fail("add first operand must be a complex record")
+        end
+        if _fft_require_bin(second, "add second operand") is not yes then
+            give back _fft_fail("add second operand must be a complex record")
+        end
+        set fft_av_result to nothing
+        set fft_av_failed to no
+        set fft_av_message to ""
         try
             try
-                set fft_addv_real to first.real + second.real
-                set fft_addv_imag to first.imag + second.imag
+                set fft_av_result to _fft_make_bin(first.real + second.real, first.imag + second.imag, "add result")
             catch error of Runtime failure
-                give back _fft_fail("add result is non-finite: " + to_text(failure.message))
+                set fft_av_failed to yes
+                set fft_av_message to failure.message
             end
-        catch fft_host_problem
+        catch fft_av_host_problem
+            set fft_av_failed to yes
+            set fft_av_message to ""
+        end
+        if fft_av_failed is yes then
+            if fft_av_message is not "" then
+                give back _fft_fail_caught(fft_av_message, "add result is non-finite: unexpected host arithmetic failure")
+            end
             give back _fft_fail("add result is non-finite: unexpected host arithmetic failure")
         end
-        give back _fft_make_bin(fft_addv_real, fft_addv_imag, "add result")
+        give back fft_av_result
     end
     to _fft_add(first, second)
         set fft_add_first to _fft_complex_at(first, "add first operand")
@@ -739,19 +468,33 @@ module math_fft
         give back _fft_add_validated(fft_add_first, fft_add_second)
     end
     to _fft_sub_validated(first, second)
-        set fft_subv_real to 0
-        set fft_subv_imag to 0
+        if _fft_require_bin(first, "subtract first operand") is not yes then
+            give back _fft_fail("subtract first operand must be a complex record")
+        end
+        if _fft_require_bin(second, "subtract second operand") is not yes then
+            give back _fft_fail("subtract second operand must be a complex record")
+        end
+        set fft_sv_result to nothing
+        set fft_sv_failed to no
+        set fft_sv_message to ""
         try
             try
-                set fft_subv_real to first.real - second.real
-                set fft_subv_imag to first.imag - second.imag
+                set fft_sv_result to _fft_make_bin(first.real - second.real, first.imag - second.imag, "subtract result")
             catch error of Runtime failure
-                give back _fft_fail("subtract result is non-finite: " + to_text(failure.message))
+                set fft_sv_failed to yes
+                set fft_sv_message to failure.message
             end
-        catch fft_host_problem
+        catch fft_sv_host_problem
+            set fft_sv_failed to yes
+            set fft_sv_message to ""
+        end
+        if fft_sv_failed is yes then
+            if fft_sv_message is not "" then
+                give back _fft_fail_caught(fft_sv_message, "subtract result is non-finite: unexpected host arithmetic failure")
+            end
             give back _fft_fail("subtract result is non-finite: unexpected host arithmetic failure")
         end
-        give back _fft_make_bin(fft_subv_real, fft_subv_imag, "subtract result")
+        give back fft_sv_result
     end
     to _fft_sub(first, second)
         set fft_sub_first to _fft_complex_at(first, "subtract first operand")
@@ -759,19 +502,33 @@ module math_fft
         give back _fft_sub_validated(fft_sub_first, fft_sub_second)
     end
     to _fft_mul_validated(first, second)
-        set fft_mulv_real to 0
-        set fft_mulv_imag to 0
+        if _fft_require_bin(first, "multiply first operand") is not yes then
+            give back _fft_fail("multiply first operand must be a complex record")
+        end
+        if _fft_require_bin(second, "multiply second operand") is not yes then
+            give back _fft_fail("multiply second operand must be a complex record")
+        end
+        set fft_mv_result to nothing
+        set fft_mv_failed to no
+        set fft_mv_message to ""
         try
             try
-                set fft_mulv_real to first.real * second.real - first.imag * second.imag
-                set fft_mulv_imag to first.real * second.imag + first.imag * second.real
+                set fft_mv_result to _fft_make_bin(first.real * second.real - first.imag * second.imag, first.real * second.imag + first.imag * second.real, "multiply result")
             catch error of Runtime failure
-                give back _fft_fail("multiply result is non-finite: " + to_text(failure.message))
+                set fft_mv_failed to yes
+                set fft_mv_message to failure.message
             end
-        catch fft_host_problem
+        catch fft_mv_host_problem
+            set fft_mv_failed to yes
+            set fft_mv_message to ""
+        end
+        if fft_mv_failed is yes then
+            if fft_mv_message is not "" then
+                give back _fft_fail_caught(fft_mv_message, "multiply result is non-finite: unexpected host arithmetic failure")
+            end
             give back _fft_fail("multiply result is non-finite: unexpected host arithmetic failure")
         end
-        give back _fft_make_bin(fft_mulv_real, fft_mulv_imag, "multiply result")
+        give back fft_mv_result
     end
     to _fft_mul(first, second)
         set fft_mul_first to _fft_complex_at(first, "multiply first operand")
@@ -779,34 +536,66 @@ module math_fft
         give back _fft_mul_validated(fft_mul_first, fft_mul_second)
     end
     to _fft_scale_validated(value, factor)
+        if _fft_require_bin(value, "scale operand") is not yes then
+            give back _fft_fail("scale operand must be a complex record")
+        end
         if not _fft_is_finite_number(factor) then
             give back _fft_fail("scale factor must be a finite number")
         end
-        set fft_scv_real to 0
-        set fft_scv_imag to 0
+        set fft_scv_result to nothing
+        set fft_scv_failed to no
+        set fft_scv_message to ""
         try
             try
-                set fft_scv_real to value.real * factor
-                set fft_scv_imag to value.imag * factor
+                set fft_scv_result to _fft_make_bin(value.real * factor, value.imag * factor, "scale result")
             catch error of Runtime failure
-                give back _fft_fail("scale result is non-finite: " + to_text(failure.message))
+                set fft_scv_failed to yes
+                set fft_scv_message to failure.message
             end
-        catch fft_host_problem
+        catch fft_scv_host_problem
+            set fft_scv_failed to yes
+            set fft_scv_message to ""
+        end
+        if fft_scv_failed is yes then
+            if fft_scv_message is not "" then
+                give back _fft_fail_caught(fft_scv_message, "scale result is non-finite: unexpected host arithmetic failure")
+            end
             give back _fft_fail("scale result is non-finite: unexpected host arithmetic failure")
         end
-        give back _fft_make_bin(fft_scv_real, fft_scv_imag, "scale result")
+        give back fft_scv_result
     end
     to _fft_scale(value, factor)
         set fft_scale_value to _fft_complex_at(value, "scale operand")
         give back _fft_scale_validated(fft_scale_value, factor)
     end
     to _fft_normalize_scalar(value)
-        // Redblue's "is" comparison is numeric value equality; fold -0.0 to
-        // the canonical zero so output equality is deterministic.
-        if is_number(value) then
-            if value is 0 then
-                give back 0
+        // Preserve non-numeric leaves (booleans, text, nothing) by identity.
+        // On hosts where booleans are numeric subtypes, fold only true finite
+        // numeric zero values and never coerce yes/no to 0 or 1. Non-finite
+        // numeric scalars (or arithmetic that raises while probing finiteness)
+        // fail closed instead of passing through unvalidated.
+        if value is yes or value is no or value is nothing then
+            give back value
+        end
+        if is_text(value) then
+            give back value
+        end
+        if not is_number(value) then
+            give back value
+        end
+        set fft_ns_finite to no
+        try
+            if value - value is 0 then
+                set fft_ns_finite to yes
             end
+        catch fft_ns_problem
+            set fft_ns_finite to no
+        end
+        if fft_ns_finite is not yes then
+            give back _fft_fail("numeric scalar must be a finite number")
+        end
+        if value is 0 then
+            give back 0
         end
         give back value
     end
@@ -815,7 +604,32 @@ module math_fft
         give back {real: _fft_normalize_scalar(fft_nb_value.real), imag: _fft_normalize_scalar(fft_nb_value.imag)}
     end
     to _fft_conjugate_validated(value)
-        give back {real: _fft_normalize_scalar(value.real), imag: _fft_normalize_scalar(0 - value.imag)}
+        if _fft_require_bin(value, "conjugate operand") is not yes then
+            give back _fft_fail("conjugate operand must be a complex record")
+        end
+        set fft_cjv_real to nothing
+        set fft_cjv_imag to nothing
+        set fft_cjv_failed to no
+        set fft_cjv_message to ""
+        try
+            try
+                set fft_cjv_real to _fft_normalize_scalar(value.real)
+                set fft_cjv_imag to _fft_normalize_scalar(0 - value.imag)
+            catch error of Runtime failure
+                set fft_cjv_failed to yes
+                set fft_cjv_message to failure.message
+            end
+        catch fft_cjv_host_problem
+            set fft_cjv_failed to yes
+            set fft_cjv_message to ""
+        end
+        if fft_cjv_failed is yes then
+            if fft_cjv_message is not "" then
+                give back _fft_fail_caught(fft_cjv_message, "conjugate result is non-finite: unexpected host arithmetic failure")
+            end
+            give back _fft_fail("conjugate result is non-finite: unexpected host arithmetic failure")
+        end
+        give back {real: fft_cjv_real, imag: fft_cjv_imag}
     end
     to _fft_conjugate(value)
         set fft_cj_value to _fft_complex_at(value, "conjugate operand")
@@ -827,6 +641,9 @@ module math_fft
         end
         if not is_list(values) then
             give back _fft_fail(label + " result must be a list")
+        end
+        if _fft_check_length(length(values), label + " result") is not yes then
+            give back _fft_fail(label + " result length validation failed")
         end
         set fft_fb_out to []
         set fft_fb_index to 0
@@ -846,7 +663,11 @@ module math_fft
             if not _fft_is_finite_number(fft_fb_bin.imag) then
                 give back _fft_fail(label + " produced a non-finite imaginary part at bin " + to_text(fft_fb_index) + "; input magnitude exceeds the supported finite range")
             end
-            set fft_fb_out to push(fft_fb_out, _fft_normalize_bin(fft_fb_bin))
+            // Shape and finiteness are already proven above, so normalize the
+            // two scalar fields directly instead of re-validating the record
+            // through _fft_complex_at (which would also materialize keys for
+            // every output bin on the hot path).
+            append("fft_fb_out", {real: _fft_normalize_scalar(fft_fb_bin.real), imag: _fft_normalize_scalar(fft_fb_bin.imag)})
             set fft_fb_index to fft_fb_index + 1
         end
         give back fft_fb_out
@@ -855,23 +676,33 @@ module math_fft
         give back 64
     end
     to _fft_max_clone_nodes()
-        give back 100000
+        // Composite node/key work budget for fft_shift deep copies. It bounds
+        // both record-key validation/copy work and container-node expansion
+        // while preserving the supported 2048 x 17-field aliased record scale.
+        give back 45056
     end
     to _fft_is_clone_leaf(value)
-        if is_number(value) then
+        // Booleans and nothing keep their exact types even on hosts where
+        // boolean values also satisfy numeric predicates. Text (including
+        // unicode) is always an immutable leaf. Finite numbers are leaves;
+        // non-finite numerics and predicate arithmetic failures are rejected
+        // so callers can distinguish them from unsupported mutable/opaque
+        // values without ever misclassifying NaN/Infinity as finite leaves.
+        if value is yes or value is no or value is nothing then
             give back yes
         end
         if is_text(value) then
             give back yes
         end
-        if value is yes then
-            give back yes
-        end
-        if value is no then
-            give back yes
-        end
-        if value is nothing then
-            give back yes
+        if is_number(value) then
+            try
+                if value - value is 0 then
+                    give back yes
+                end
+            catch fft_icl_problem
+                give back no
+            end
+            give back no
         end
         give back no
     end
@@ -950,209 +781,10 @@ module math_fft
         if _fft_is_dangerous_record_key(key) is yes then
             give back _fft_fail("fft_shift record key uses a reserved or dangerous name")
         end
-        // Preflight the exact host reconstruction constraint for every key
-        // (leading underscores and host keywords vary by implementation) so an
-        // accepted key never fails later after budget work is consumed.
-        try
-            set fft_ck_probe to collections.namedtuple([key], [0])
-        catch fft_ck_problem
-            give back _fft_fail("fft_shift record key is rejected by host record reconstruction")
-        end
+        // Accepted ASCII identifiers outside the frozen cross-host deny list
+        // are reconstructible by the host record constructor without invoking
+        // any per-key dynamic class probe.
         give back yes
-    end
-    to _fft_clone_budget_acquire()
-        // Direct compatibility helper: returns a detached handle only and
-        // never activates, resets, or leaks shared budget state. Public
-        // fft_shift calls keep their budget in a per-invocation record.
-        give back "fft-budget-detached:" + to_text(_fft_max_clone_nodes())
-    end
-    to _fft_clone_budget_release(token)
-        // Non-failing no-op: there is no shared budget handle to clear.
-        give back yes
-    end
-    to _fft_clone_budget_begin(token)
-        if not is_text(token) then
-            give back _fft_fail("clone budget helper requires an internal invocation token")
-        end
-        if token is not _fft_clone_budget_acquire() then
-            give back _fft_fail("clone budget helper requires an internal invocation token")
-        end
-        // A detached handle is accepted as an inert compatibility call and
-        // cannot alter any in-flight per-invocation budget.
-        give back yes
-    end
-    to _fft_clone_budget_end(token)
-        if not is_text(token) then
-            give back _fft_fail("clone budget helper requires an internal invocation token")
-        end
-        if token is not _fft_clone_budget_acquire() then
-            give back _fft_fail("clone budget helper requires an internal invocation token")
-        end
-        give back yes
-    end
-    to _fft_deep_clone_budgeted_impl(value, state)
-        // Iterative deep copy of arbitrary values for fft_shift output.
-        // Redblue module variables are shared, so an explicit work stack is
-        // used instead of recursion. Numbers normalize signed zero. Opaque or
-        // mutable container values are rejected instead of being aliased.
-        // The node budget lives in the caller-owned state record: public
-        // fft_shift shares one fresh budget across its slots, while direct
-        // calls receive a fresh local budget and can never reset another
-        // invocation's allowance.
-        if not is_record(state) or not _fft_has(state, "remaining") then
-            give back _fft_fail("clone budget helper requires a per-invocation budget state")
-        end
-        set fft_dc_remaining to state.remaining
-        if not _fft_is_nonneg_integer(fft_dc_remaining) then
-            give back _fft_fail("clone budget helper requires a non-negative integer node budget")
-        end
-        if fft_dc_remaining > _fft_max_clone_nodes() then
-            give back _fft_fail("clone budget helper budget exceeds maximum supported node budget " + to_text(_fft_max_clone_nodes()))
-        end
-        set fft_dc_result to nothing
-        set fft_dc_work to collections.deque([["visit", value, 0]])
-        set fft_dc_results to collections.deque([])
-        set fft_dc_max_depth to _fft_max_clone_depth()
-        try
-            if fft_dc_remaining < 1 then
-                give back _fft_fail("fft_shift deep copy exceeds maximum node budget " + to_text(_fft_max_clone_nodes()) + " (possible cycle or shared-alias blowup)")
-            end
-            set fft_dc_remaining to fft_dc_remaining - 1
-            while length(fft_dc_work) > 0
-                set fft_dc_popped to collections.pop_right(fft_dc_work)
-                set fft_dc_work to fft_dc_popped.deque
-                set fft_dc_task to fft_dc_popped.value
-                set fft_dc_kind to fft_dc_task[0]
-                if fft_dc_kind is "visit" then
-                    set fft_dc_item to fft_dc_task[1]
-                    set fft_dc_depth to fft_dc_task[2]
-                    if fft_dc_depth > fft_dc_max_depth then
-                        give back _fft_fail("fft_shift deep copy exceeds maximum nesting depth " + to_text(fft_dc_max_depth) + " (possible cycle)")
-                    end
-                    if is_list(fft_dc_item) then
-                        set fft_dc_count to length(fft_dc_item)
-                        if fft_dc_remaining < fft_dc_count then
-                            give back _fft_fail("fft_shift deep copy exceeds maximum node budget " + to_text(_fft_max_clone_nodes()) + " (possible cycle or shared-alias blowup)")
-                        end
-                        set fft_dc_remaining to fft_dc_remaining - fft_dc_count
-                        set fft_dc_work to collections.push_right(fft_dc_work, ["build_list", fft_dc_count])
-                        set fft_dc_index to fft_dc_count - 1
-                        while fft_dc_index >= 0
-                            set fft_dc_work to collections.push_right(fft_dc_work, ["visit", fft_dc_item[fft_dc_index], fft_dc_depth + 1])
-                            set fft_dc_index to fft_dc_index - 1
-                        end
-                    else if is_record(fft_dc_item) then
-                        // Refuse before materializing any key list when even the
-                        // base record node cannot fit the remaining budget.
-                        if fft_dc_remaining < 1 then
-                            give back _fft_fail("fft_shift deep copy exceeds maximum node budget " + to_text(_fft_max_clone_nodes()) + " (possible cycle or shared-alias blowup)")
-                        end
-                        set fft_dc_names to nothing
-                        try
-                            set fft_dc_names to keys(fft_dc_item)
-                        catch fft_dc_key_problem
-                            give back _fft_fail("fft_shift could not inspect record keys safely")
-                        end
-                        set fft_dc_count to length(fft_dc_names)
-                        // Budget-check before per-key validation or enqueueing
-                        // so oversized records win over key errors and no
-                        // validation work runs until the field count is paid.
-                        if fft_dc_remaining < fft_dc_count then
-                            give back _fft_fail("fft_shift deep copy exceeds maximum node budget " + to_text(_fft_max_clone_nodes()) + " (possible cycle or shared-alias blowup)")
-                        end
-                        if fft_dc_count > _fft_max_record_fields() then
-                            give back _fft_fail("fft_shift record field count " + to_text(fft_dc_count) + " exceeds maximum supported field count " + to_text(_fft_max_record_fields()))
-                        end
-                        // Charge wide-record key materialization against the
-                        // per-invocation budget. The scan above is the only
-                        // unbounded one and is capped by the field-count check;
-                        // every repeat of an aliased wide record pays here, so
-                        // total work stays bounded instead of growing with
-                        // signal_len * record_width.
-                        if fft_dc_count > 2 then
-                            if _fft_key_budget_charge(fft_dc_count) is not yes then
-                                give back _fft_fail("record key inspection budget validation failed")
-                            end
-                        end
-                        set fft_dc_remaining to fft_dc_remaining - fft_dc_count
-                        set fft_dc_key_index to 0
-                        while fft_dc_key_index < fft_dc_count
-                            if _fft_check_record_key(fft_dc_names[fft_dc_key_index]) is not yes then
-                                give back _fft_fail("fft_shift record key validation failed")
-                            end
-                            set fft_dc_key_index to fft_dc_key_index + 1
-                        end
-                        set fft_dc_work to collections.push_right(fft_dc_work, ["build_record", fft_dc_names])
-                        set fft_dc_index to fft_dc_count - 1
-                        while fft_dc_index >= 0
-                            set fft_dc_work to collections.push_right(fft_dc_work, ["visit", collections.field(fft_dc_item, fft_dc_names[fft_dc_index]), fft_dc_depth + 1])
-                            set fft_dc_index to fft_dc_index - 1
-                        end
-                    else if _fft_is_clone_leaf(fft_dc_item) then
-                        set fft_dc_results to collections.push_right(fft_dc_results, _fft_normalize_scalar(fft_dc_item))
-                    else
-                        give back _fft_fail("fft_shift deep copy does not support mutable or opaque values")
-                    end
-                else if fft_dc_kind is "build_list" then
-                    set fft_dc_count to fft_dc_task[1]
-                    set fft_dc_values to []
-                    set fft_dc_index to 0
-                    while fft_dc_index < fft_dc_count
-                        set fft_dc_result_popped to collections.pop_right(fft_dc_results)
-                        set fft_dc_results to fft_dc_result_popped.deque
-                        set fft_dc_values to push(fft_dc_values, fft_dc_result_popped.value)
-                        set fft_dc_index to fft_dc_index + 1
-                    end
-                    set fft_dc_results to collections.push_right(fft_dc_results, reverse(fft_dc_values))
-                else if fft_dc_kind is "build_record" then
-                    set fft_dc_names to fft_dc_task[1]
-                    if length(fft_dc_names) is 0 then
-                        // Empty records {} have no fields to reconstruct; a
-                        // literal keeps the clone valid on hosts where
-                        // namedtuple([], []) is rejected.
-                        set fft_dc_results to collections.push_right(fft_dc_results, {})
-                    else
-                        set fft_dc_values to []
-                        set fft_dc_index to 0
-                        while fft_dc_index < length(fft_dc_names)
-                            set fft_dc_result_popped to collections.pop_right(fft_dc_results)
-                            set fft_dc_results to fft_dc_result_popped.deque
-                            set fft_dc_values to push(fft_dc_values, fft_dc_result_popped.value)
-                            set fft_dc_index to fft_dc_index + 1
-                        end
-                        set fft_dc_ordered_values to reverse(fft_dc_values)
-                        set fft_dc_built to nothing
-                        try
-                            set fft_dc_built to collections.namedtuple(fft_dc_names, fft_dc_ordered_values)
-                        catch fft_dc_problem
-                            give back _fft_fail("fft_shift could not reconstruct record safely: record reconstruction rejected by host")
-                        end
-                        set fft_dc_results to collections.push_right(fft_dc_results, fft_dc_built)
-                    end
-                end
-            end
-            set fft_dc_final to collections.pop_right(fft_dc_results)
-            set fft_dc_result to fft_dc_final.value
-        finally
-            // Budget state is caller-owned; no shared cleanup is required.
-            set fft_dc_cleanup to yes
-        end
-        give back {value: fft_dc_result, remaining: fft_dc_remaining}
-    end
-    to _fft_deep_clone_budgeted(value, state)
-        set fft_dc_scope to _fft_key_budget_begin_scoped()
-        set fft_dc_scoped_result to nothing
-        try
-            set fft_dc_scoped_result to _fft_deep_clone_budgeted_impl(value, state)
-        finally
-            _fft_key_budget_end_scoped(fft_dc_scope)
-        end
-        give back fft_dc_scoped_result
-    end
-    to _fft_deep_clone(value)
-        set fft_dc_fresh_state to {remaining: _fft_max_clone_nodes()}
-        set fft_dc_fresh_clone to _fft_deep_clone_budgeted(value, fft_dc_fresh_state)
-        give back fft_dc_fresh_clone.value
     end
     to _fft_hypot(real, imag)
         if not _fft_is_finite_number(real) then
@@ -1259,9 +891,16 @@ module math_fft
         // Shape validation for the internal fast paths, which remain directly
         // reachable through the module import. Only real/imag are probed, so a
         // wide record costs O(1) per sample and never materializes key lists or
-        // charges the key-inspection budget twice.
+        // scans every field repeatedly. The length cap is enforced here as well
+        // so no direct helper can bypass it.
+        if not is_text(label) then
+            give back _fft_fail("validated bins label must be text")
+        end
         if not is_list(values) then
             give back _fft_fail(label + " input must be a list")
+        end
+        if _fft_check_length(length(values), label + " input") is not yes then
+            give back _fft_fail(label + " input length validation failed")
         end
         for each fft_cvb_item in values
             if not is_record(fft_cvb_item) then
@@ -1295,43 +934,115 @@ module math_fft
             give back _fft_fail("radix2 input element validation failed")
         end
         set fft_r2v_bits to _fft_log2(fft_r2v_n)
+        // Bit-reversed input stored in parallel real/imag scalar lists. The
+        // butterfly stages stay scalar/inline (twiddles precomputed once per
+        // stage, each product computed once and reused for both outputs)
+        // instead of allocating a record and calling validated helpers per
+        // operation; finiteness is verified once on the finished bins. This
+        // keeps 4096-point transforms well inside the timing budget while
+        // preserving overflow rejection at the result boundary.
         set fft_r2v_work to []
-        set fft_r2v_index to 0
-        while fft_r2v_index < fft_r2v_n
-            set fft_r2v_source to _fft_bit_reverse(fft_r2v_index, fft_r2v_bits)
-            set fft_r2v_work to push(fft_r2v_work, values[fft_r2v_source])
-            set fft_r2v_index to fft_r2v_index + 1
+        set fft_r2v_failed to no
+        set fft_r2v_message to ""
+        try
+            try
+                set fft_r2v_re to []
+                set fft_r2v_im to []
+                set fft_r2v_index to 0
+                while fft_r2v_index < fft_r2v_n
+                    // Inline the already-validated bit reversal to avoid per-element
+                    // helper validation and trig/pow setup for every index.
+                    set fft_r2v_source to 0
+                    set fft_r2v_temp to fft_r2v_index
+                    set fft_r2v_pos to 0
+                    while fft_r2v_pos < fft_r2v_bits
+                        set fft_r2v_source to fft_r2v_source * 2 + fft_r2v_temp % 2
+                        set fft_r2v_temp to math.floor(fft_r2v_temp / 2)
+                        set fft_r2v_pos to fft_r2v_pos + 1
+                    end
+                    set fft_r2v_sample to values[fft_r2v_source]
+                    append("fft_r2v_re", fft_r2v_sample.real)
+                    append("fft_r2v_im", fft_r2v_sample.imag)
+                    set fft_r2v_index to fft_r2v_index + 1
+                end
+                set fft_r2v_size to 2
+                while fft_r2v_size <= fft_r2v_n
+                    set fft_r2v_half to math.floor(fft_r2v_size / 2)
+                    set fft_r2v_angle_step to (0 - 2) * _fft_pi() / fft_r2v_size
+                    set fft_r2v_tw_re to []
+                    set fft_r2v_tw_im to []
+                    set fft_r2v_k to 0
+                    while fft_r2v_k < fft_r2v_half
+                        set fft_r2v_angle to fft_r2v_angle_step * fft_r2v_k
+                        append("fft_r2v_tw_re", math.cos(fft_r2v_angle))
+                        append("fft_r2v_tw_im", math.sin(fft_r2v_angle))
+                        set fft_r2v_k to fft_r2v_k + 1
+                    end
+                    set fft_r2v_next_re to []
+                    set fft_r2v_next_im to []
+                    set fft_r2v_start to 0
+                    while fft_r2v_start < fft_r2v_n
+                        set fft_r2v_lo to fft_r2v_start
+                        set fft_r2v_hi to fft_r2v_start + fft_r2v_half
+                        set fft_r2v_k to 0
+                        while fft_r2v_k < fft_r2v_half
+                            set fft_r2v_ar to fft_r2v_re[fft_r2v_lo]
+                            set fft_r2v_ai to fft_r2v_im[fft_r2v_lo]
+                            set fft_r2v_br to fft_r2v_re[fft_r2v_hi]
+                            set fft_r2v_bi to fft_r2v_im[fft_r2v_hi]
+                            set fft_r2v_wr to fft_r2v_tw_re[fft_r2v_k]
+                            set fft_r2v_wi to fft_r2v_tw_im[fft_r2v_k]
+                            set fft_r2v_tr to fft_r2v_wr * fft_r2v_br - fft_r2v_wi * fft_r2v_bi
+                            set fft_r2v_ti to fft_r2v_wr * fft_r2v_bi + fft_r2v_wi * fft_r2v_br
+                            append("fft_r2v_next_re", fft_r2v_ar + fft_r2v_tr)
+                            append("fft_r2v_next_im", fft_r2v_ai + fft_r2v_ti)
+                            set fft_r2v_lo to fft_r2v_lo + 1
+                            set fft_r2v_hi to fft_r2v_hi + 1
+                            set fft_r2v_k to fft_r2v_k + 1
+                        end
+                        set fft_r2v_lo to fft_r2v_start
+                        set fft_r2v_hi to fft_r2v_start + fft_r2v_half
+                        set fft_r2v_k to 0
+                        while fft_r2v_k < fft_r2v_half
+                            set fft_r2v_ar to fft_r2v_re[fft_r2v_lo]
+                            set fft_r2v_ai to fft_r2v_im[fft_r2v_lo]
+                            set fft_r2v_br to fft_r2v_re[fft_r2v_hi]
+                            set fft_r2v_bi to fft_r2v_im[fft_r2v_hi]
+                            set fft_r2v_wr to fft_r2v_tw_re[fft_r2v_k]
+                            set fft_r2v_wi to fft_r2v_tw_im[fft_r2v_k]
+                            set fft_r2v_tr to fft_r2v_wr * fft_r2v_br - fft_r2v_wi * fft_r2v_bi
+                            set fft_r2v_ti to fft_r2v_wr * fft_r2v_bi + fft_r2v_wi * fft_r2v_br
+                            append("fft_r2v_next_re", fft_r2v_ar - fft_r2v_tr)
+                            append("fft_r2v_next_im", fft_r2v_ai - fft_r2v_ti)
+                            set fft_r2v_lo to fft_r2v_lo + 1
+                            set fft_r2v_hi to fft_r2v_hi + 1
+                            set fft_r2v_k to fft_r2v_k + 1
+                        end
+                        set fft_r2v_start to fft_r2v_start + fft_r2v_size
+                    end
+                    set fft_r2v_re to fft_r2v_next_re
+                    set fft_r2v_im to fft_r2v_next_im
+                    set fft_r2v_size to fft_r2v_size * 2
+                end
+                set fft_r2v_work to []
+                set fft_r2v_index to 0
+                while fft_r2v_index < fft_r2v_n
+                    append("fft_r2v_work", {real: fft_r2v_re[fft_r2v_index], imag: fft_r2v_im[fft_r2v_index]})
+                    set fft_r2v_index to fft_r2v_index + 1
+                end
+            catch error of Runtime failure
+                set fft_r2v_failed to yes
+                set fft_r2v_message to failure.message
+            end
+        catch fft_r2v_host_problem
+            set fft_r2v_failed to yes
+            set fft_r2v_message to ""
         end
-        set fft_r2v_size to 2
-        while fft_r2v_size <= fft_r2v_n
-            set fft_r2v_half to math.floor(fft_r2v_size / 2)
-            set fft_r2v_angle_step to (0 - 2) * _fft_pi() / fft_r2v_size
-            set fft_r2v_twiddles to []
-            set fft_r2v_k to 0
-            while fft_r2v_k < fft_r2v_half
-                set fft_r2v_angle to fft_r2v_angle_step * fft_r2v_k
-                set fft_r2v_twiddles to push(fft_r2v_twiddles, {real: math.cos(fft_r2v_angle), imag: math.sin(fft_r2v_angle)})
-                set fft_r2v_k to fft_r2v_k + 1
+        if fft_r2v_failed is yes then
+            if fft_r2v_message is not "" then
+                give back _fft_fail_caught(fft_r2v_message, "radix2 transform produced a non-finite result or arithmetic overflow: unexpected host failure")
             end
-            set fft_r2v_next to []
-            set fft_r2v_start to 0
-            while fft_r2v_start < fft_r2v_n
-                set fft_r2v_k to 0
-                while fft_r2v_k < fft_r2v_half
-                    set fft_r2v_t to _fft_mul_validated(fft_r2v_twiddles[fft_r2v_k], fft_r2v_work[fft_r2v_start + fft_r2v_k + fft_r2v_half])
-                    set fft_r2v_next to push(fft_r2v_next, _fft_add_validated(fft_r2v_work[fft_r2v_start + fft_r2v_k], fft_r2v_t))
-                    set fft_r2v_k to fft_r2v_k + 1
-                end
-                set fft_r2v_k to 0
-                while fft_r2v_k < fft_r2v_half
-                    set fft_r2v_t to _fft_mul_validated(fft_r2v_twiddles[fft_r2v_k], fft_r2v_work[fft_r2v_start + fft_r2v_k + fft_r2v_half])
-                    set fft_r2v_next to push(fft_r2v_next, _fft_sub_validated(fft_r2v_work[fft_r2v_start + fft_r2v_k], fft_r2v_t))
-                    set fft_r2v_k to fft_r2v_k + 1
-                end
-                set fft_r2v_start to fft_r2v_start + fft_r2v_size
-            end
-            set fft_r2v_work to fft_r2v_next
-            set fft_r2v_size to fft_r2v_size * 2
+            give back _fft_fail("radix2 transform produced a non-finite result or arithmetic overflow: unexpected host failure")
         end
         give back _fft_ensure_finite_bins(fft_r2v_work, "radix2 transform")
     end
@@ -1368,8 +1079,8 @@ module math_fft
     to _fft_direct_validated(values)
         // Fast internal direct DFT for already-validated complex records.
         // Directly reachable, so enforce list shape, non-empty length, the
-        // global length cap, the quadratic work budget, and element
-        // finiteness before any twiddle table or O(n^2) work begins.
+        // length cap, the quadratic work budget, and element finiteness before
+        // any twiddle table or O(n^2) work begins.
         if not is_list(values) then
             give back _fft_fail("direct input must be a list")
         end
@@ -1389,6 +1100,8 @@ module math_fft
         // Twiddles are precomputed once and the phase index is reduced modulo
         // n before indexing them, keeping both work and angle precision tight.
         set fft_dv_result to []
+        set fft_dv_failed to no
+        set fft_dv_message to ""
         try
             try
                 set fft_dv_twiddle_real to []
@@ -1396,8 +1109,8 @@ module math_fft
             set fft_dv_t to 0
             while fft_dv_t < fft_dv_n
                 set fft_dv_angle to (0 - 2) * _fft_pi() * fft_dv_t / fft_dv_n
-                set fft_dv_twiddle_real to push(fft_dv_twiddle_real, math.cos(fft_dv_angle))
-                set fft_dv_twiddle_imag to push(fft_dv_twiddle_imag, math.sin(fft_dv_angle))
+                append("fft_dv_twiddle_real", math.cos(fft_dv_angle))
+                append("fft_dv_twiddle_imag", math.sin(fft_dv_angle))
                 set fft_dv_t to fft_dv_t + 1
             end
             set fft_dv_k to 0
@@ -1418,14 +1131,22 @@ module math_fft
                     end
                     set fft_dv_j to fft_dv_j + 1
                 end
-                set fft_dv_result to push(fft_dv_result, _fft_make_bin(fft_dv_sum_real, fft_dv_sum_imag, "direct transform"))
+                append("fft_dv_result", _fft_make_bin(fft_dv_sum_real, fft_dv_sum_imag, "direct transform"))
                 set fft_dv_k to fft_dv_k + 1
             end
             set fft_dv_result to _fft_ensure_finite_bins(fft_dv_result, "direct transform")
-        catch error of Runtime failure
-            give back _fft_fail("direct transform produced a non-finite result or arithmetic overflow: " + to_text(failure.message))
+            catch error of Runtime failure
+                set fft_dv_failed to yes
+                set fft_dv_message to failure.message
+            end
+        catch fft_dv_host_problem
+            set fft_dv_failed to yes
+            set fft_dv_message to ""
         end
-        catch fft_host_problem
+        if fft_dv_failed is yes then
+            if fft_dv_message is not "" then
+                give back _fft_fail_caught(fft_dv_message, "direct transform produced a non-finite result or arithmetic overflow: unexpected host failure")
+            end
             give back _fft_fail("direct transform produced a non-finite result or arithmetic overflow: unexpected host failure")
         end
         give back fft_dv_result
@@ -1467,9 +1188,21 @@ module math_fft
         give back _fft_direct_validated(fft_d_values)
     end
     to _fft_conjugated_validated(values)
+        // Directly reachable helper: self-validate list shape, length cap, and
+        // element records before conjugating so oversized or malformed inputs
+        // cannot bypass public entry checks.
+        if not is_list(values) then
+            give back _fft_fail("conjugated input must be a list")
+        end
+        if _fft_check_length(length(values), "conjugated input") is not yes then
+            give back _fft_fail("conjugated input length validation failed")
+        end
+        if _fft_check_validated_bins(values, "conjugated") is not yes then
+            give back _fft_fail("conjugated input element validation failed")
+        end
         set fft_cgv_out to []
         for each fft_cgv_item in values
-            set fft_cgv_out to push(fft_cgv_out, _fft_conjugate_validated(fft_cgv_item))
+            append("fft_cgv_out", _fft_conjugate_validated(fft_cgv_item))
         end
         give back fft_cgv_out
     end
@@ -1494,477 +1227,6 @@ module math_fft
         set fft_cg_values to _fft_complex_list(values)
         give back _fft_conjugated_validated(fft_cg_values)
     end
-    to _fft_max_clock_seconds()
-        // Absolute ceiling for a trustworthy host timestamp. Real monotonic
-        // clocks are far below this; anything above it is a poisoned value
-        // that would otherwise pin the shared regression marker forever.
-        give back 10000000000000
-    end
-    to _fft_max_clock_advance_seconds()
-        // Maximum forward jump accepted between consecutive readings. A host
-        // timestamp a week ahead of the last observation is treated as poison
-        // (or a broken clock) instead of permanently advancing the marker.
-        give back 604800
-    end
-    to _fft_clock_seconds_from(clock)
-        // Validate a host timestamp snapshot before using it for guard health.
-        // Malformed or non-finite clock data fails explicitly instead of
-        // collapsing to 0 (which would make leases and nonces predictable).
-        if not is_record(clock) then
-            give back _fft_fail("monotonic clock returned a malformed timestamp")
-        end
-        if not _fft_has(clock, "seconds") or not _fft_has(clock, "nanoseconds") then
-            give back _fft_fail("monotonic clock timestamp is missing seconds or nanoseconds")
-        end
-        set fft_csf_seconds to collections.field(clock, "seconds")
-        set fft_csf_nanos to collections.field(clock, "nanoseconds")
-        if not _fft_is_finite_number(fft_csf_seconds) or not _fft_is_finite_number(fft_csf_nanos) then
-            give back _fft_fail("monotonic clock timestamp is not finite")
-        end
-        if fft_csf_seconds < 0 or fft_csf_nanos < 0 or fft_csf_nanos >= 1000000000 then
-            give back _fft_fail("monotonic clock timestamp is out of range")
-        end
-        if fft_csf_seconds > _fft_max_clock_seconds() then
-            give back _fft_fail("monotonic clock timestamp is too large to be trusted")
-        end
-        if fft_csf_seconds - math.floor(fft_csf_seconds) > 0 or fft_csf_nanos - math.floor(fft_csf_nanos) > 0 then
-            give back _fft_fail("monotonic clock timestamp requires integer seconds and nanoseconds")
-        end
-        set fft_csf_total to fft_csf_seconds + fft_csf_nanos / 1000000000
-        if not _fft_is_finite_number(fft_csf_total) then
-            give back _fft_fail("monotonic clock timestamp is not finite")
-        end
-        give back fft_csf_total
-    end
-    to _fft_host_clock_seconds_or_nothing()
-        // Trusted host reading used only to decide whether a shared marker is
-        // future-poisoned. Never raises: callers fall back to fail-closed.
-        set fft_hc_clock to nothing
-        try
-            set fft_hc_clock to time.now()
-        catch fft_hc_problem
-            give back nothing
-        end
-        set fft_hc_value to nothing
-        try
-            set fft_hc_value to _fft_clock_seconds_from(fft_hc_clock)
-        catch fft_hc_problem
-            give back nothing
-        end
-        if not _fft_is_finite_number(fft_hc_value) then
-            give back nothing
-        end
-        give back fft_hc_value
-    end
-    to _fft_monotonic_seconds_from(clock)
-        // Monotonic clock wrapper: time.now can be reserved or fail; genuine
-        // regressions are rejected explicitly so leases cannot be rewound.
-        // The marker is self-healing: a marker left far in the future by an
-        // earlier accepted advance cannot permanently poison real host reads,
-        // and a rejected step-back re-anchors so the next sane reading works.
-        set fft_msf_raw to _fft_clock_seconds_from(clock)
-        if not _fft_is_finite_number(fft_msf_raw) then
-            give back _fft_fail("monotonic clock value is not finite")
-        end
-        set fft_msf_initialized to no
-        try
-            set fft_msf_marker to fft_clock_last_seconds
-            set fft_msf_initialized to yes
-        catch fft_msf_problem
-            set fft_msf_initialized to no
-        end
-        if fft_msf_initialized is not yes then
-            set fft_clock_last_seconds to fft_msf_raw
-            give back fft_msf_raw
-        end
-        if not _fft_is_finite_number(fft_clock_last_seconds) then
-            // Corrupt shared state is recoverable: re-anchor to this validated
-            // reading instead of wedging every future call.
-            set fft_clock_last_seconds to fft_msf_raw
-            give back fft_msf_raw
-        end
-        if fft_msf_raw > fft_clock_last_seconds + _fft_max_clock_advance_seconds() then
-            give back _fft_fail("monotonic clock jumped forward from " + to_text(fft_clock_last_seconds) + " to " + to_text(fft_msf_raw) + "; refusing to evaluate single-flight guard")
-        end
-        if fft_msf_raw < fft_clock_last_seconds then
-            set fft_msf_host to _fft_host_clock_seconds_or_nothing()
-            if _fft_is_finite_number(fft_msf_host) then
-                if fft_clock_last_seconds > fft_msf_host + _fft_max_clock_advance_seconds() then
-                    // The marker itself was pushed into the future by earlier
-                    // incremental advances; trust the validated host reading
-                    // and self-heal instead of rejecting forever.
-                    set fft_clock_last_seconds to fft_msf_raw
-                    give back fft_msf_raw
-                end
-                if fft_msf_raw >= fft_msf_host - _fft_max_clock_advance_seconds() then
-                    // A plausible step-back: reject this reading but re-anchor
-                    // to it so the next sane reading recovers immediately.
-                    set fft_clock_last_seconds to fft_msf_raw
-                else
-                    // Implausibly ancient value: keep recovery anchored to the
-                    // trusted host clock so later real readings still work.
-                    set fft_clock_last_seconds to fft_msf_host
-                end
-            end
-            give back _fft_fail("monotonic clock regressed from " + to_text(fft_msf_marker) + " to " + to_text(fft_msf_raw) + "; refusing to evaluate single-flight guard")
-        end
-        if fft_msf_raw > fft_clock_last_seconds then
-            set fft_clock_last_seconds to fft_msf_raw
-        end
-        give back fft_msf_raw
-    end
-    to _fft_now_seconds()
-        set fft_now_clock to nothing
-        try
-            set fft_now_clock to time.now()
-        catch fft_now_problem
-            give back _fft_fail("monotonic clock unavailable: host clock failure")
-        end
-        give back _fft_monotonic_seconds_from(fft_now_clock)
-    end
-    to _fft_guard_lease_seconds()
-        // Lease keeps a crashed/abandoned claim from wedging the module forever
-        // while still rejecting genuine concurrent/reentrant invocations.
-        give back 30
-    end
-    to _fft_guard_snapshot_at(now)
-        // Single source of truth for the single-flight guard. Returns the live
-        // owner token, "" when free, "expired" for a lapsed lease, or
-        // "corrupted" for any unexpected value. The first call also creates the
-        // guard globals: module-level bindings would shadow function writes and
-        // make the guard read-only.
-        if not _fft_is_finite_number(now) or now < 0 then
-            give back _fft_fail("single-flight guard timestamp must be a non-negative finite number")
-        end
-        set fft_gsa_initialized to no
-        try
-            set fft_gsa_marker to fft_busy_generation
-            set fft_gsa_initialized to yes
-        catch fft_gsa_problem
-            set fft_gsa_initialized to no
-        end
-        if fft_gsa_initialized is not yes then
-            set fft_busy to no
-            set fft_busy_owner to ""
-            set fft_busy_generation to 0
-            set fft_busy_expires to 0
-            set fft_busy_issued to 0
-            give back ""
-        end
-        if not _fft_is_nonneg_integer(fft_busy_generation) then
-            // Free-state corruption is safe to self-heal: no live owner can
-            // exist when the busy flag is clear and the owner field is empty.
-            if fft_busy is no then
-                if is_text(fft_busy_owner) then
-                    if length(fft_busy_owner) is 0 then
-                        set fft_busy_generation to 0
-                        set fft_busy_expires to 0
-                        set fft_busy_issued to 0
-                        give back ""
-                    end
-                end
-            end
-            give back "corrupted"
-        end
-        if fft_busy is yes then
-            if not is_text(fft_busy_owner) then
-                give back "corrupted"
-            end
-            if length(fft_busy_owner) is 0 then
-                give back "corrupted"
-            end
-            if not _fft_is_finite_number(fft_busy_expires) then
-                give back "corrupted"
-            end
-            if not _fft_is_finite_number(fft_busy_issued) then
-                give back "corrupted"
-            end
-            if now < fft_busy_issued then
-                // A timestamp earlier than the claim itself is a clock
-                // regression; fail closed rather than trusting the lease.
-                give back "corrupted"
-            end
-            if now > fft_busy_expires then
-                give back "expired"
-            end
-            give back fft_busy_owner
-        end
-        if fft_busy is no then
-            if is_text(fft_busy_owner) then
-                if length(fft_busy_owner) is 0 then
-                    // Idle guard: repair stale auxiliary fields instead of
-                    // making a single bad write permanently disable entries.
-                    if not _fft_is_finite_number(fft_busy_expires) then
-                        set fft_busy_expires to 0
-                    else if fft_busy_expires is not 0 then
-                        set fft_busy_expires to 0
-                    end
-                    if not _fft_is_finite_number(fft_busy_issued) then
-                        set fft_busy_issued to 0
-                    else if fft_busy_issued is not 0 then
-                        set fft_busy_issued to 0
-                    end
-                    give back ""
-                end
-            end
-            give back "corrupted"
-        end
-        give back "corrupted"
-    end
-    to _fft_guard_snapshot()
-        set fft_gs_now to _fft_now_seconds()
-        give back _fft_guard_snapshot_at(fft_gs_now)
-    end
-    to _fft_guard_claim_confirm(token)
-        // Verifies that this invocation still owns the live guard. Used both as
-        // the read-back half of the optimistic claim and as an end-of-call
-        // check so a clobbered invocation fails closed instead of returning
-        // results computed from shared scratch state another caller mutated.
-        if not is_text(token) then
-            give back no
-        end
-        try
-            if fft_busy is yes then
-                if is_text(fft_busy_owner) then
-                    if _fft_secure_equal(fft_busy_owner, token) then
-                        give back yes
-                    end
-                end
-            end
-            give back no
-        catch fft_gcc_problem
-            give back no
-        end
-    end
-    to _fft_busy_claim_at(label, now, nonce)
-        if not is_text(label) then
-            give back _fft_fail("busy guard label must be text")
-        end
-        if not _fft_is_finite_number(now) or now < 0 then
-            give back _fft_fail("busy guard claim requires a non-negative finite timestamp")
-        end
-        if not is_text(nonce) then
-            give back _fft_fail("busy guard claim requires an unforgeable nonce capability")
-        end
-        if length(nonce) < 16 then
-            give back _fft_fail("busy guard claim requires an unforgeable nonce capability")
-        end
-        // Optimistic claim with bounded retry: snapshot, write our owner token,
-        // then read it back. If another writer interleaved, the last write wins
-        // and only that writer observes its own token, so the loser retries
-        // (and then fails closed) instead of both callers entering the critical
-        // section. This is the strongest CAS emulation available without a host
-        // atomic primitive; end-of-call ownership verification below makes any
-        // remaining interleaving fail closed rather than corrupt results.
-        set fft_claim_attempts to 0
-        while fft_claim_attempts < 4
-            set fft_claim_holder to _fft_guard_snapshot_at(now)
-            if fft_claim_holder is "corrupted" then
-                give back _fft_fail("single-flight guard state is corrupted; refusing to start " + label)
-            end
-            if fft_claim_holder is "expired" then
-                // A caller-supplied timestamp can say "expired" while the real
-                // host clock has not reached the lease end. Reaping a live
-                // claim that way is a concurrent hijack, so only the trusted
-                // host clock may expire a live lease.
-                if not _fft_is_finite_number(fft_busy_expires) then
-                    give back _fft_fail("single-flight guard state is corrupted; refusing to start " + label)
-                end
-                set fft_claim_reap_now to _fft_host_clock_seconds_or_nothing()
-                if not _fft_is_finite_number(fft_claim_reap_now) then
-                    give back _fft_fail("single-flight guard lease expiry requires a trusted host clock; refusing to start " + label)
-                end
-                if fft_claim_reap_now <= fft_busy_expires then
-                    give back _fft_fail("concurrent or reentrant " + label + " invocation is not supported; the live claim lease has not expired by the host clock")
-                end
-                // Inline the expired-state reset so no tokenless clear helper is
-                // exposed on the module surface.
-                set fft_busy to no
-                set fft_busy_owner to ""
-                set fft_busy_expires to 0
-                set fft_busy_issued to 0
-                set fft_claim_holder to ""
-            end
-            if fft_claim_holder is not "" then
-                give back _fft_fail("concurrent or reentrant " + label + " invocation is not supported; calls must be serialized")
-            end
-            set fft_claim_generation to fft_busy_generation + 1
-            set fft_claim_token to label + "#" + to_text(fft_claim_generation) + "#" + nonce
-            set fft_busy_generation to fft_claim_generation
-            set fft_busy_owner to fft_claim_token
-            set fft_busy to yes
-            set fft_busy_issued to now
-            set fft_busy_expires to now + _fft_guard_lease_seconds()
-            if _fft_guard_claim_confirm(fft_claim_token) is yes then
-                if fft_busy_generation is fft_claim_generation then
-                    if _fft_guard_claim_confirm(fft_claim_token) is yes then
-                        give back fft_busy_owner
-                    end
-                end
-            end
-            set fft_claim_attempts to fft_claim_attempts + 1
-        end
-        give back _fft_fail("concurrent or reentrant " + label + " invocation is not supported; calls must be serialized")
-    end
-    to _fft_busy_claim_from_clock(label, clock)
-        // Testable/manual clock entry point: validates and advances the
-        // monotonic wrapper before any guard mutation or token creation.
-        if not is_text(label) then
-            give back _fft_fail("busy guard label must be text")
-        end
-        set fft_cfc_now to _fft_monotonic_seconds_from(clock)
-        set fft_cfc_nonce to _fft_guard_new_nonce()
-        give back _fft_busy_claim_at(label, fft_cfc_now, fft_cfc_nonce)
-    end
-    to _fft_busy_claim(label)
-        // Fail-closed claim: one owner capability per invocation, a random
-        // nonce, a monotonic lease, and explicit clock failure (never 0).
-        if not is_text(label) then
-            give back _fft_fail("busy guard label must be text")
-        end
-        set fft_claim_clock to nothing
-        try
-            set fft_claim_clock to time.now()
-        catch fft_claim_problem
-            give back _fft_fail("monotonic clock unavailable: host clock failure")
-        end
-        give back _fft_busy_claim_from_clock(label, fft_claim_clock)
-    end
-    to _fft_busy_unclaim(token)
-        // Release only the exact owner capability. Matching the stored owner
-        // token releases even if the lease expired or auxiliary guard fields
-        // were damaged, giving a token-authenticated recovery path without a
-        // tokenless clear. Lease expiry on release is always non-fatal.
-        if not is_text(token) then
-            give back _fft_fail("busy guard release requires an internal invocation token")
-        end
-        set fft_unclaim_initialized to no
-        try
-            set fft_unclaim_marker to fft_busy_generation
-            set fft_unclaim_initialized to yes
-        catch fft_unclaim_problem
-            set fft_unclaim_initialized to no
-        end
-        if fft_unclaim_initialized is not yes then
-            set fft_busy to no
-            set fft_busy_owner to ""
-            set fft_busy_generation to 0
-            set fft_busy_expires to 0
-            set fft_busy_issued to 0
-            give back _fft_fail("busy guard release requires a live invocation token")
-        end
-        if fft_busy is yes then
-            if not is_text(fft_busy_owner) then
-                give back _fft_fail("single-flight guard state is corrupted; refusing to release")
-            end
-            if length(fft_busy_owner) is 0 then
-                give back _fft_fail("single-flight guard state is corrupted; refusing to release")
-            end
-            if _fft_secure_equal(fft_busy_owner, token) then
-                set fft_busy to no
-                set fft_busy_owner to ""
-                set fft_busy_expires to 0
-                set fft_busy_issued to 0
-                if not _fft_is_nonneg_integer(fft_busy_generation) then
-                    set fft_busy_generation to 0
-                end
-                give back yes
-            end
-            give back _fft_fail("busy guard release requires the owning invocation token")
-        end
-        if fft_busy is no then
-            if not is_text(fft_busy_owner) then
-                give back _fft_fail("single-flight guard state is corrupted; refusing to release")
-            end
-            if length(fft_busy_owner) is not 0 then
-                give back _fft_fail("single-flight guard state is corrupted; refusing to release")
-            end
-            if not _fft_is_nonneg_integer(fft_busy_generation) then
-                set fft_busy_generation to 0
-            end
-            if not _fft_is_finite_number(fft_busy_expires) then
-                set fft_busy_expires to 0
-            else if fft_busy_expires is not 0 then
-                set fft_busy_expires to 0
-            end
-            if not _fft_is_finite_number(fft_busy_issued) then
-                set fft_busy_issued to 0
-            else if fft_busy_issued is not 0 then
-                set fft_busy_issued to 0
-            end
-            give back _fft_fail("busy guard release requires a live invocation token")
-        end
-        give back _fft_fail("single-flight guard state is corrupted; refusing to release")
-    end
-    to _fft_busy_check_at(label, now)
-        if not is_text(label) then
-            give back _fft_fail("busy guard label must be text")
-        end
-        set fft_check_holder to _fft_guard_snapshot_at(now)
-        if fft_check_holder is "corrupted" then
-            give back _fft_fail("single-flight guard state is corrupted; refusing to run " + label)
-        end
-        if fft_check_holder is "expired" then
-            // Only the trusted host clock may reap a live lease; a public
-            // helper passing a future timestamp must not clear an active claim.
-            if not _fft_is_finite_number(fft_busy_expires) then
-                give back _fft_fail("single-flight guard state is corrupted; refusing to run " + label)
-            end
-            set fft_check_reap_now to _fft_host_clock_seconds_or_nothing()
-            if not _fft_is_finite_number(fft_check_reap_now) then
-                give back _fft_fail("single-flight guard lease expiry requires a trusted host clock; refusing to run " + label)
-            end
-            if fft_check_reap_now <= fft_busy_expires then
-                give back _fft_fail("concurrent or reentrant " + label + " invocation is not supported; the live claim lease has not expired by the host clock")
-            end
-            set fft_busy to no
-            set fft_busy_owner to ""
-            set fft_busy_expires to 0
-            set fft_busy_issued to 0
-            give back yes
-        end
-        if fft_check_holder is not "" then
-            give back _fft_fail("concurrent or reentrant " + label + " invocation is not supported; calls must be serialized")
-        end
-        give back yes
-    end
-    to _fft_busy_check(label)
-        if not is_text(label) then
-            give back _fft_fail("busy guard label must be text")
-        end
-        set fft_check_now to _fft_now_seconds()
-        give back _fft_busy_check_at(label, fft_check_now)
-    end
-    to _fft_busy_acquire(label)
-        // Direct compatibility helper: returns a detached descriptive handle
-        // and never mutates the shared busy flag. Public wrappers claim the real
-        // single-flight guard through _fft_busy_claim.
-        if not is_text(label) then
-            give back _fft_fail("busy guard label must be text")
-        end
-        give back "fft-invoke-detached:" + label
-    end
-    to _fft_busy_release(token)
-        // Non-failing no-op: detached handles never own shared busy state.
-        give back yes
-    end
-    to _fft_busy_enter(label, token)
-        if not is_text(label) then
-            give back _fft_fail("busy guard label must be text")
-        end
-        if not is_text(token) then
-            give back _fft_fail("busy guard helper requires an internal invocation token")
-        end
-        // Detached tokens from direct acquire calls are not live public
-        // invocation capabilities and cannot toggle or wedge the guard.
-        give back _fft_fail("busy guard helper requires an internal invocation token")
-    end
-    to _fft_busy_exit(token)
-        if not is_text(token) then
-            give back _fft_fail("busy guard helper requires an internal invocation token")
-        end
-        give back _fft_fail("busy guard helper requires an internal invocation token")
-    end
     to _fft_core(signal)
         // Self-validating transform core; shared by fft and magnitude_spectrum.
         if not is_list(signal) then
@@ -1988,6 +1250,8 @@ module math_fft
         end
         set fft_values to _fft_complex_list(signal)
         set fft_result to []
+        set fft_core_failed to no
+        set fft_core_message to ""
         try
             try
                 if fft_is_radix then
@@ -1996,309 +1260,287 @@ module math_fft
                     set fft_result to _fft_direct_validated(fft_values)
                 end
             catch error of Runtime failure
-                give back _fft_fail("transform failed with a non-finite result or arithmetic overflow: " + to_text(failure.message))
+                set fft_core_failed to yes
+                set fft_core_message to failure.message
             end
-        catch fft_host_problem
+        catch fft_core_host_problem
+            set fft_core_failed to yes
+            set fft_core_message to ""
+        end
+        if fft_core_failed is yes then
+            if fft_core_message is not "" then
+                give back _fft_fail_caught(fft_core_message, "transform failed with a non-finite result or arithmetic overflow: unexpected host failure")
+            end
             give back _fft_fail("transform failed with a non-finite result or arithmetic overflow: unexpected host failure")
         end
-        give back _fft_ensure_finite_bins(fft_result, "fft")
+        // Both validated transform paths already enforce finiteness and
+        // canonical signed-zero normalization on every output bin, so avoid
+        // re-validating and re-allocating the result a second time.
+        give back fft_result
     end
     to fft(signal)
-        set fft_claim_token to _fft_busy_claim("transform")
-        set fft_budget_active to no
-        try
-            _fft_key_budget_begin(fft_claim_token)
-            set fft_budget_active to yes
-        catch fft_budget_start_error
-            _fft_busy_unclaim(fft_claim_token)
-            give back _fft_fail("record key inspection budget is already active; refusing to continue")
-        end
-        set fft_guard_result to []
-        set fft_guard_failed to no
-        set fft_guard_error to ""
-        try
-            try
-                try
-                    set fft_guard_result to _fft_core(signal)
-                catch error of Runtime failure
-                    set fft_guard_failed to yes
-                    set fft_guard_error to failure.message
-                end
-            catch fft_host_problem
-                set fft_guard_failed to yes
-                set fft_guard_error to "transform failed with an unexpected host failure"
-            end
-        catch fft_g_caught_error
-            set fft_guard_failed to yes
-            set fft_guard_error to "transform failed with an unexpected runtime error"
-        finally
-            if fft_budget_active is yes then
-                try
-                    _fft_key_budget_end(fft_claim_token)
-                catch fft_budget_end_error
-                    set fft_guard_failed to yes
-                    set fft_guard_error to "single-flight guard ownership was lost during transform; concurrent invocation detected"
-                end
-            end
-            if _fft_guard_claim_confirm(fft_claim_token) is yes then
-                _fft_busy_unclaim(fft_claim_token)
-            else
-                // Never return results built from scratch state another caller
-                // may have clobbered, and never clear a claim we no longer own.
-                set fft_guard_failed to yes
-                set fft_guard_error to "single-flight guard ownership was lost during transform; concurrent invocation detected"
-            end
-        end
-        if fft_guard_failed is yes then
-            give back _fft_fail(fft_guard_error)
-        end
-        give back fft_guard_result
+        give back _fft_core(signal)
     end
     to ifft(spectrum)
         // Validate once; pre-scale conjugated inputs by 1/N before
         // transforming so finite near-max spectra never overflow intermediate
         // sums, then normalize signed zero on every output bin.
-        set fft_if_claim_token to _fft_busy_claim("inverse transform")
-        set fft_if_budget_active to no
-        try
-            _fft_key_budget_begin(fft_if_claim_token)
-            set fft_if_budget_active to yes
-        catch fft_budget_start_error
-            _fft_busy_unclaim(fft_if_claim_token)
-            give back _fft_fail("record key inspection budget is already active; refusing to continue")
+        if not is_list(spectrum) then
+            give back _fft_fail("signal must be a list")
         end
-        set fft_if_guard_result to []
-        set fft_if_guard_failed to no
-        set fft_if_guard_error to ""
+        set fft_if_n to length(spectrum)
+        if _fft_check_length(fft_if_n, "signal") is not yes then
+            give back _fft_fail("signal length validation failed")
+        end
+        if fft_if_n is 0 then
+            give back []
+        end
+        set fft_if_is_radix to _fft_is_power_of_two(fft_if_n)
+        if not fft_if_is_radix then
+            if _fft_check_direct_work(fft_if_n) is not yes then
+                give back _fft_fail("direct transform work budget validation failed")
+            end
+        end
+        set fft_if_values to _fft_complex_list(spectrum)
+        set fft_if_out to []
+        set fft_if_failed to no
+        set fft_if_message to ""
         try
             try
-                try
-                    if not is_list(spectrum) then
-                        give back _fft_fail("signal must be a list")
-                    end
-                    set fft_if_n to length(spectrum)
-                    if _fft_check_length(fft_if_n, "signal") is not yes then
-                        give back _fft_fail("signal length validation failed")
-                    end
-                    if fft_if_n is 0 then
-                        set fft_if_guard_result to []
-                    else
-                        set fft_if_is_radix to _fft_is_power_of_two(fft_if_n)
-                        if not fft_if_is_radix then
-                            if _fft_check_direct_work(fft_if_n) is not yes then
-                                give back _fft_fail("direct transform work budget validation failed")
-                            end
-                        end
-                        set fft_if_values to _fft_complex_list(spectrum)
-                        set fft_if_out to []
-                        try
-                            try
-                                set fft_if_transformed to []
-                                set fft_if_conjugated to _fft_conjugated_validated(fft_if_values)
-                                set fft_if_scale to 1 / fft_if_n
-                                // Normal path: transform unscaled and post-scale by
-                                // 1/N so tiny finite inputs do not lose precision to
-                                // denormal underflow during pre-scaling.
-                                set fft_if_overflowed to no
-                                try
-                                    if fft_if_is_radix then
-                                        set fft_if_transformed to _fft_radix2_validated(fft_if_conjugated)
-                                    else
-                                        set fft_if_transformed to _fft_direct_validated(fft_if_conjugated)
-                                    end
-                                catch fft_if_host_problem
-                                    set fft_if_overflowed to yes
-                                end
-                                if fft_if_overflowed is yes then
-                                    // Overflow-safe fallback for near-max spectra:
-                                    // pre-scale conjugated inputs by 1/N so finite
-                                    // near-max sums never overflow, then only
-                                    // conjugate the already-scaled output.
-                                    set fft_if_scaled to []
-                                    for each fft_if_item in fft_if_conjugated
-                                        set fft_if_scaled to push(fft_if_scaled, _fft_scale_validated(fft_if_item, fft_if_scale))
-                                    end
-                                    if fft_if_is_radix then
-                                        set fft_if_transformed to _fft_radix2_validated(fft_if_scaled)
-                                    else
-                                        set fft_if_transformed to _fft_direct_validated(fft_if_scaled)
-                                    end
-                                    for each fft_if_item in fft_if_transformed
-                                        set fft_if_out to push(fft_if_out, _fft_conjugate_validated(fft_if_item))
-                                    end
-                                else
-                                    for each fft_if_item in fft_if_transformed
-                                        set fft_if_out to push(fft_if_out, _fft_scale_validated(_fft_conjugate_validated(fft_if_item), fft_if_scale))
-                                    end
-                                end
-                            catch error of Runtime failure
-                                give back _fft_fail("inverse transform failed with a non-finite result or arithmetic overflow: " + to_text(failure.message))
-                            end
-                        catch fft_host_problem
-                            give back _fft_fail("inverse transform failed with a non-finite result or arithmetic overflow: unexpected host failure")
-                        end
-                        set fft_if_guard_result to _fft_ensure_finite_bins(fft_if_out, "inverse transform")
-                    end
-                catch error of Runtime failure
-                    set fft_if_guard_failed to yes
-                    set fft_if_guard_error to failure.message
+                set fft_if_transformed to []
+            set fft_if_conjugated to _fft_conjugated_validated(fft_if_values)
+            set fft_if_scale to 1 / fft_if_n
+            // Normal path: transform unscaled and post-scale by 1/N so
+            // tiny finite inputs do not lose precision to denormal
+            // underflow during pre-scaling.
+            set fft_if_overflowed to no
+            try
+                if fft_if_is_radix then
+                    set fft_if_transformed to _fft_radix2_validated(fft_if_conjugated)
+                else
+                    set fft_if_transformed to _fft_direct_validated(fft_if_conjugated)
                 end
-            catch fft_host_problem
-                set fft_if_guard_failed to yes
-                set fft_if_guard_error to "inverse transform failed with an unexpected host failure"
+            catch fft_if_first_problem
+                set fft_if_overflowed to yes
             end
-        catch fft_if_caught_error
-            set fft_if_guard_failed to yes
-            set fft_if_guard_error to "inverse transform failed with an unexpected runtime error"
-        finally
-            if fft_if_budget_active is yes then
-                try
-                    _fft_key_budget_end(fft_if_claim_token)
-                catch fft_if_budget_end_error
-                    set fft_if_guard_failed to yes
-                    set fft_if_guard_error to "single-flight guard ownership was lost during inverse transform; concurrent invocation detected"
+            if fft_if_overflowed is yes then
+                // Overflow-safe fallback for near-max spectra: pre-scale
+                // conjugated inputs by 1/N so finite near-max sums never
+                // overflow, then only conjugate the already-scaled output.
+                set fft_if_scaled to []
+                for each fft_if_item in fft_if_conjugated
+                    append("fft_if_scaled", _fft_scale_validated(fft_if_item, fft_if_scale))
                 end
-            end
-            if _fft_guard_claim_confirm(fft_if_claim_token) is yes then
-                _fft_busy_unclaim(fft_if_claim_token)
+                if fft_if_is_radix then
+                    set fft_if_transformed to _fft_radix2_validated(fft_if_scaled)
+                else
+                    set fft_if_transformed to _fft_direct_validated(fft_if_scaled)
+                end
+                for each fft_if_item in fft_if_transformed
+                    append("fft_if_out", _fft_conjugate_validated(fft_if_item))
+                end
             else
-                set fft_if_guard_failed to yes
-                set fft_if_guard_error to "single-flight guard ownership was lost during inverse transform; concurrent invocation detected"
+                for each fft_if_item in fft_if_transformed
+                    append("fft_if_out", _fft_scale_validated(_fft_conjugate_validated(fft_if_item), fft_if_scale))
+                end
             end
+            catch error of Runtime failure
+                set fft_if_failed to yes
+                set fft_if_message to failure.message
+            end
+        catch fft_if_host_problem
+            set fft_if_failed to yes
+            set fft_if_message to ""
         end
-        if fft_if_guard_failed is yes then
-            give back _fft_fail(fft_if_guard_error)
+        if fft_if_failed is yes then
+            if fft_if_message is not "" then
+                give back _fft_fail_caught(fft_if_message, "inverse transform failed with a non-finite result or arithmetic overflow: unexpected host failure")
+            end
+            give back _fft_fail("inverse transform failed with a non-finite result or arithmetic overflow: unexpected host failure")
         end
-        give back fft_if_guard_result
+        give back _fft_ensure_finite_bins(fft_if_out, "inverse transform")
     end
     to fft_shift(spectrum)
-        set fft_s_claim_token to _fft_busy_claim("fft_shift")
-        set fft_s_budget_active to no
-        try
-            _fft_key_budget_begin(fft_s_claim_token)
-            set fft_s_budget_active to yes
-        catch fft_budget_start_error
-            _fft_busy_unclaim(fft_s_claim_token)
-            give back _fft_fail("record key inspection budget is already active; refusing to continue")
+            to clone_budgeted_impl(value, state)
+            // Iterative deep copy of arbitrary values for fft_shift output.
+            // Redblue module variables are shared, so an explicit work stack is
+            // used instead of recursion. Numbers normalize signed zero. Opaque or
+            // mutable container values are rejected instead of being aliased.
+            // The node budget lives in the caller-owned state record: public
+            // fft_shift shares one fresh budget across its slots, while direct
+            // calls receive a fresh local budget and can never reset another
+            // invocation's allowance.
+            if not is_record(state) or not _fft_has(state, "remaining") then
+                give back _fft_fail("clone budget helper requires a per-invocation budget state")
+            end
+            set fft_dc_remaining to state.remaining
+            if not _fft_is_nonneg_integer(fft_dc_remaining) then
+                give back _fft_fail("clone budget helper requires a non-negative integer node budget")
+            end
+            if fft_dc_remaining > _fft_max_clone_nodes() then
+                give back _fft_fail("clone budget helper budget exceeds maximum supported node budget " + to_text(_fft_max_clone_nodes()))
+            end
+            set fft_dc_result to nothing
+            set fft_dc_work to collections.deque([["visit", value, 0]])
+            set fft_dc_results to collections.deque([])
+            set fft_dc_max_depth to _fft_max_clone_depth()
+            try
+                if fft_dc_remaining < 1 then
+                    give back _fft_fail("fft_shift deep copy exceeds maximum node budget " + to_text(_fft_max_clone_nodes()) + " (possible cycle or shared-alias blowup)")
+                end
+                set fft_dc_remaining to fft_dc_remaining - 1
+                while length(fft_dc_work) > 0
+                    set fft_dc_popped to collections.pop_right(fft_dc_work)
+                    set fft_dc_work to fft_dc_popped.deque
+                    set fft_dc_task to fft_dc_popped.value
+                    set fft_dc_kind to fft_dc_task[0]
+                    if fft_dc_kind is "visit" then
+                        set fft_dc_item to fft_dc_task[1]
+                        set fft_dc_depth to fft_dc_task[2]
+                        if fft_dc_depth > fft_dc_max_depth then
+                            give back _fft_fail("fft_shift deep copy exceeds maximum nesting depth " + to_text(fft_dc_max_depth) + " (possible cycle)")
+                        end
+                        if is_list(fft_dc_item) then
+                            set fft_dc_count to length(fft_dc_item)
+                            if fft_dc_remaining < fft_dc_count then
+                                give back _fft_fail("fft_shift deep copy exceeds maximum node budget " + to_text(_fft_max_clone_nodes()) + " (possible cycle or shared-alias blowup)")
+                            end
+                            set fft_dc_remaining to fft_dc_remaining - fft_dc_count
+                            set fft_dc_work to collections.push_right(fft_dc_work, ["build_list", fft_dc_count])
+                            set fft_dc_index to fft_dc_count - 1
+                            while fft_dc_index >= 0
+                                set fft_dc_work to collections.push_right(fft_dc_work, ["visit", fft_dc_item[fft_dc_index], fft_dc_depth + 1])
+                                set fft_dc_index to fft_dc_index - 1
+                            end
+                        else if is_record(fft_dc_item) then
+                            // Refuse before materializing any key list unless the
+                            // remaining composite budget can cover a worst-case
+                            // supported record (record node plus all fields).
+                            if fft_dc_remaining < _fft_max_record_fields() + 1 then
+                                give back _fft_fail("fft_shift deep copy exceeds maximum node budget " + to_text(_fft_max_clone_nodes()) + " (possible cycle or shared-alias blowup)")
+                            end
+                            set fft_dc_names to nothing
+                            try
+                                set fft_dc_names to keys(fft_dc_item)
+                            catch fft_dc_key_problem
+                                give back _fft_fail("fft_shift could not inspect record keys safely")
+                            end
+                            set fft_dc_count to length(fft_dc_names)
+                            if fft_dc_count > _fft_max_record_fields() then
+                                give back _fft_fail("fft_shift record field count " + to_text(fft_dc_count) + " exceeds maximum supported field count " + to_text(_fft_max_record_fields()))
+                            end
+                            // Budget-check before per-key validation or enqueueing
+                            // so no validation work runs until every field key is
+                            // paid from the composite budget.
+                            if fft_dc_remaining < fft_dc_count + 1 then
+                                give back _fft_fail("fft_shift deep copy exceeds maximum node budget " + to_text(_fft_max_clone_nodes()) + " (possible cycle or shared-alias blowup)")
+                            end
+                            set fft_dc_remaining to fft_dc_remaining - fft_dc_count - 1
+                            set fft_dc_key_index to 0
+                            while fft_dc_key_index < fft_dc_count
+                                if _fft_check_record_key(fft_dc_names[fft_dc_key_index]) is not yes then
+                                    give back _fft_fail("fft_shift record key validation failed")
+                                end
+                                set fft_dc_key_index to fft_dc_key_index + 1
+                            end
+                            set fft_dc_work to collections.push_right(fft_dc_work, ["build_record", fft_dc_names])
+                            set fft_dc_index to fft_dc_count - 1
+                            while fft_dc_index >= 0
+                                set fft_dc_work to collections.push_right(fft_dc_work, ["visit", collections.field(fft_dc_item, fft_dc_names[fft_dc_index]), fft_dc_depth + 1])
+                                set fft_dc_index to fft_dc_index - 1
+                            end
+                        else if _fft_is_clone_leaf(fft_dc_item) then
+                            set fft_dc_results to collections.push_right(fft_dc_results, _fft_normalize_scalar(fft_dc_item))
+                        else if is_number(fft_dc_item) then
+                            give back _fft_fail("fft_shift deep copy does not support non-finite numbers")
+                        else
+                            give back _fft_fail("fft_shift deep copy does not support mutable or opaque values")
+                        end
+                    else if fft_dc_kind is "build_list" then
+                        set fft_dc_count to fft_dc_task[1]
+                        set fft_dc_values to []
+                        set fft_dc_index to 0
+                        while fft_dc_index < fft_dc_count
+                            set fft_dc_result_popped to collections.pop_right(fft_dc_results)
+                            set fft_dc_results to fft_dc_result_popped.deque
+                            append("fft_dc_values", fft_dc_result_popped.value)
+                            set fft_dc_index to fft_dc_index + 1
+                        end
+                        set fft_dc_results to collections.push_right(fft_dc_results, reverse(fft_dc_values))
+                    else if fft_dc_kind is "build_record" then
+                        set fft_dc_names to fft_dc_task[1]
+                        if length(fft_dc_names) is 0 then
+                            // Empty records {} have no fields to reconstruct; a
+                            // literal keeps the clone valid on hosts where
+                            // namedtuple([], []) is rejected.
+                            set fft_dc_results to collections.push_right(fft_dc_results, {})
+                        else
+                            set fft_dc_values to []
+                            set fft_dc_index to 0
+                            while fft_dc_index < length(fft_dc_names)
+                                set fft_dc_result_popped to collections.pop_right(fft_dc_results)
+                                set fft_dc_results to fft_dc_result_popped.deque
+                                append("fft_dc_values", fft_dc_result_popped.value)
+                                set fft_dc_index to fft_dc_index + 1
+                            end
+                            set fft_dc_ordered_values to reverse(fft_dc_values)
+                            set fft_dc_built to nothing
+                            try
+                                set fft_dc_built to collections.namedtuple(fft_dc_names, fft_dc_ordered_values)
+                            catch fft_dc_problem
+                                give back _fft_fail("fft_shift could not reconstruct record safely: record reconstruction rejected by host")
+                            end
+                            set fft_dc_results to collections.push_right(fft_dc_results, fft_dc_built)
+                        end
+                    end
+                end
+                set fft_dc_final to collections.pop_right(fft_dc_results)
+                set fft_dc_result to fft_dc_final.value
+            finally
+                // Budget state is caller-owned; no shared cleanup is required.
+                set fft_dc_cleanup to yes
+            end
+            give back {value: fft_dc_result, remaining: fft_dc_remaining}
+        end
+        to clone_budgeted(value, state)
+            // Caller-owned budget state only; this helper is nested and not
+            // importable from the module surface.
+            give back clone_budgeted_impl(value, state)
+        end
+        if not is_list(spectrum) then
+            give back _fft_fail("spectrum must be a list")
+        end
+        set fft_s_n to length(spectrum)
+        if _fft_check_length(fft_s_n, "spectrum") is not yes then
+            give back _fft_fail("spectrum length validation failed")
+        end
+        if fft_s_n is 0 then
+            give back []
         end
         set fft_s_budget_state to {remaining: _fft_max_clone_nodes()}
-        set fft_s_guard_result to []
-        set fft_s_guard_failed to no
-        set fft_s_guard_error to ""
-        try
-            try
-                try
-                    if not is_list(spectrum) then
-                        give back _fft_fail("spectrum must be a list")
-                    end
-                    set fft_s_n to length(spectrum)
-                    if _fft_check_length(fft_s_n, "spectrum") is not yes then
-                        give back _fft_fail("spectrum length validation failed")
-                    end
-                    if fft_s_n is 0 then
-                        set fft_s_guard_result to []
-                    else
-                        set fft_s_shift to math.floor(fft_s_n / 2)
-                        set fft_s_out to []
-                        set fft_s_index to 0
-                        while fft_s_index < fft_s_n
-                            set fft_s_source to fft_s_index - fft_s_shift
-                            while fft_s_source < 0
-                                set fft_s_source to fft_s_source + fft_s_n
-                            end
-                            set fft_s_source to fft_s_source % fft_s_n
-                            set fft_s_cloned to _fft_deep_clone_budgeted(spectrum[fft_s_source], fft_s_budget_state)
-                            set fft_s_budget_state to {remaining: fft_s_cloned.remaining}
-                            set fft_s_out to push(fft_s_out, fft_s_cloned.value)
-                            set fft_s_index to fft_s_index + 1
-                        end
-                        set fft_s_guard_result to fft_s_out
-                    end
-                catch error of Runtime failure
-                    set fft_s_guard_failed to yes
-                    set fft_s_guard_error to failure.message
-                end
-            catch fft_host_problem
-                set fft_s_guard_failed to yes
-                set fft_s_guard_error to "fft_shift failed with an unexpected host failure"
+        set fft_s_shift to math.floor(fft_s_n / 2)
+        set fft_s_out to []
+        set fft_s_index to 0
+        while fft_s_index < fft_s_n
+            set fft_s_source to fft_s_index - fft_s_shift
+            while fft_s_source < 0
+                set fft_s_source to fft_s_source + fft_s_n
             end
-        catch fft_s_caught_error
-            set fft_s_guard_failed to yes
-            set fft_s_guard_error to "fft_shift failed with an unexpected runtime error"
-        finally
-            if fft_s_budget_active is yes then
-                try
-                    _fft_key_budget_end(fft_s_claim_token)
-                catch fft_s_budget_end_error
-                    set fft_s_guard_failed to yes
-                    set fft_s_guard_error to "single-flight guard ownership was lost during fft_shift; concurrent invocation detected"
-                end
-            end
-            if _fft_guard_claim_confirm(fft_s_claim_token) is yes then
-                _fft_busy_unclaim(fft_s_claim_token)
-            else
-                set fft_s_guard_failed to yes
-                set fft_s_guard_error to "single-flight guard ownership was lost during fft_shift; concurrent invocation detected"
-            end
+            set fft_s_source to fft_s_source % fft_s_n
+            set fft_s_cloned to clone_budgeted(spectrum[fft_s_source], fft_s_budget_state)
+            set fft_s_budget_state to {remaining: fft_s_cloned.remaining}
+            append("fft_s_out", fft_s_cloned.value)
+            set fft_s_index to fft_s_index + 1
         end
-        if fft_s_guard_failed is yes then
-            give back _fft_fail(fft_s_guard_error)
-        end
-        give back fft_s_guard_result
+        give back fft_s_out
     end
     to magnitude_spectrum(signal)
-        set fft_ms_claim_token to _fft_busy_claim("magnitude spectrum")
-        set fft_ms_budget_active to no
-        try
-            _fft_key_budget_begin(fft_ms_claim_token)
-            set fft_ms_budget_active to yes
-        catch fft_budget_start_error
-            _fft_busy_unclaim(fft_ms_claim_token)
-            give back _fft_fail("record key inspection budget is already active; refusing to continue")
+        set fft_ms_values to _fft_core(signal)
+        set fft_ms_out to []
+        for each fft_ms_item in fft_ms_values
+            append("fft_ms_out", _fft_hypot(fft_ms_item.real, fft_ms_item.imag))
         end
-        set fft_ms_guard_result to []
-        set fft_ms_guard_failed to no
-        set fft_ms_guard_error to ""
-        try
-            try
-                try
-                    set fft_ms_values to _fft_core(signal)
-                    set fft_ms_out to []
-                    for each fft_ms_item in fft_ms_values
-                        set fft_ms_out to push(fft_ms_out, _fft_hypot(fft_ms_item.real, fft_ms_item.imag))
-                    end
-                    set fft_ms_guard_result to fft_ms_out
-                catch error of Runtime failure
-                    set fft_ms_guard_failed to yes
-                    set fft_ms_guard_error to failure.message
-                end
-            catch fft_host_problem
-                set fft_ms_guard_failed to yes
-                set fft_ms_guard_error to "magnitude spectrum failed with an unexpected host failure"
-            end
-        catch fft_ms_caught_error
-            set fft_ms_guard_failed to yes
-            set fft_ms_guard_error to "magnitude spectrum failed with an unexpected runtime error"
-        finally
-            if fft_ms_budget_active is yes then
-                try
-                    _fft_key_budget_end(fft_ms_claim_token)
-                catch fft_ms_budget_end_error
-                    set fft_ms_guard_failed to yes
-                    set fft_ms_guard_error to "single-flight guard ownership was lost during magnitude spectrum; concurrent invocation detected"
-                end
-            end
-            if _fft_guard_claim_confirm(fft_ms_claim_token) is yes then
-                _fft_busy_unclaim(fft_ms_claim_token)
-            else
-                set fft_ms_guard_failed to yes
-                set fft_ms_guard_error to "single-flight guard ownership was lost during magnitude spectrum; concurrent invocation detected"
-            end
-        end
-        if fft_ms_guard_failed is yes then
-            give back _fft_fail(fft_ms_guard_error)
-        end
-        give back fft_ms_guard_result
+        give back fft_ms_out
     end
     export fft, ifft, fft_shift, magnitude_spectrum
 end

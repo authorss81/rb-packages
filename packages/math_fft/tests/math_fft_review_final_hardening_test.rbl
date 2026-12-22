@@ -1,83 +1,8 @@
 // Final review hardening tests for math_fft.
 //
-// Covers token-protected guard/budget helpers, fail-fast oversized record
-// rejection before per-key validation, host-reserved record field names, and
-// recovery after forged helper invocations.
-
-test "final review: internal guard and budget mutators reject forged tokens without wedging state"
-    import math_fft to F
-    set forged_entries to [["x", "forged"], ["x", nothing], [no, "forged"]]
-    for each probe in forged_entries
-        set caught to no
-        try
-            F._fft_busy_enter(probe[0], probe[1])
-        catch error of Runtime failure
-            set caught to yes
-            expect contains(failure.message, "math_fft:") to be yes
-        end
-        expect caught to be yes
-    end
-    set exit_caught to no
-    try
-        F._fft_busy_exit("forged")
-    catch error of Runtime failure
-        set exit_caught to yes
-        expect contains(failure.message, "math_fft:") to be yes
-    end
-    expect exit_caught to be yes
-    set budget_begin_caught to no
-    try
-        F._fft_clone_budget_begin("forged")
-    catch error of Runtime failure
-        set budget_begin_caught to yes
-        expect contains(failure.message, "math_fft:") to be yes
-    end
-    expect budget_begin_caught to be yes
-    set budget_end_caught to no
-    try
-        F._fft_clone_budget_end("forged")
-    catch error of Runtime failure
-        set budget_end_caught to yes
-        expect contains(failure.message, "math_fft:") to be yes
-    end
-    expect budget_end_caught to be yes
-    // All public entry points remain usable and shared state was untouched.
-    expect F.fft([1])[0].real to be 1
-    expect F.ifft(F.fft([1, 2]))[0].real to be 1
-    expect F.fft_shift([1, 2]) to be [2, 1]
-    expect F.magnitude_spectrum([3, 4]) to be [7, 1]
-end
-
-test "final review: oversized record fails fast on node budget before key validation"
-    import math_fft to F
-    // First key is invalid so validation-before-budget would report the key
-    // error. The record's key count exceeds the caller's remaining node
-    // budget, so the budget error must win before any per-key work is run.
-    set names to ["bad-key", "a", "b", "c", "d", "e", "f", "g", "h", "i"]
-    set values to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-    set record to collections.namedtuple(names, values)
-    set caught to no
-    try
-        F._fft_deep_clone_budgeted(record, {remaining: 5})
-    catch error of Runtime failure
-        set caught to yes
-        expect contains(failure.message, "math_fft:") to be yes
-        expect contains(failure.message, "node budget") to be yes
-        expect contains(failure.message, "valid ASCII identifier") to be no
-    end
-    expect caught to be yes
-    // The public path still rejects the malformed key with its own reason and
-    // the custom budget never leaks into later invocations.
-    set key_caught to no
-    try
-        F.fft_shift([record])
-    catch error of Runtime failure
-        set key_caught to yes
-        expect contains(failure.message, "valid ASCII identifier") to be yes
-    end
-    expect key_caught to be yes
-    expect F.fft_shift([1, 2]) to be [2, 1]
-end
+// Covers host-reserved and namedtuple-internal record field names,
+// host-keyword acceptance/rejection boundaries, and recovery after rejected
+// fft_shift calls.
 
 test "final review: host-reserved and namedtuple-internal record field names are rejected or safely preserved"
     import math_fft to F

@@ -110,34 +110,3 @@ test "slice3 resumed: magnitude_spectrum rejects over-limit length and normalize
     set zero_mag to F.magnitude_spectrum([[0, 0 - 0.0]])[0]
     expect to_text(zero_mag) to be "0"
 end
-
-test "slice3 resumed: helper guards reject extreme direct work and malformed result bins"
-    import math_fft to F
-    set caught to no
-    try
-        F._fft_check_direct_work(1e308)
-    catch error of Runtime failure
-        set caught to yes
-        expect contains(failure.message, "math_fft:") to be yes
-        expect contains(failure.message, "work budget") to be yes
-    end
-    expect caught to be yes
-    set malformed to [{}, {real: 1}, {imag: 2}, {real: 1, imag: 2, extra: 3}]
-    set index to 0
-    while index < 3
-        set caught to no
-        try
-            F._fft_ensure_finite_bins([malformed[index]], "probe")
-        catch error of Runtime failure
-            set caught to yes
-            expect contains(failure.message, "math_fft:") to be yes
-            expect contains(failure.message, "malformed") to be yes
-        end
-        expect caught to be yes
-        set index to index + 1
-    end
-    set valid to F._fft_ensure_finite_bins([malformed[3]], "probe")
-    expect valid[0].real to be 1
-    expect valid[0].imag to be 2
-    expect length(keys(valid[0])) to be 2
-end

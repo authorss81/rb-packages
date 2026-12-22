@@ -97,9 +97,16 @@ expect math.abs(magnitudes[0] - 1) < 0.000000001 to be yes
   even-length spectrum; for odd lengths it rolls by `length - 1`, matching
   `numpy.fft.fftshift`. Within the uniform public input cap of `4096` elements
   it works on lists of arbitrary leaf values because it only reorders and
-  copies items; cloned records must have valid non-reserved ASCII identifier
-  keys, and shared-alias expansion is charged against a global node budget
-  before children are enqueued.
+  deep-copies items. Boolean (`yes`/`no`), `nothing`, text (including unicode),
+  finite numeric, list, and record values keep their types; cloned records must
+  have valid non-reserved ASCII identifier keys. Shared-alias expansion is
+  charged against a fresh per-invocation node budget (`100000` nodes, nesting
+  depth `64`) before children are enqueued. There is no shared cross-call clone
+  budget to exhaust.
+- Transforms are pure and use per-invocation state only. There is no
+  module-global single-flight guard, clock marker, or shared key-inspection
+  budget; rejected, interleaved, or repeated calls cannot wedge, poison, or drain
+  state for later calls.
 - The transform rejects non-finite numbers defensively, even though the
   Redblue runtime normally raises before non-finite values such as `0/0`,
   `1/0`, or `1e309` can be constructed.
@@ -133,133 +140,26 @@ Run the package tests from this directory:
 ```bash
 rb test tests/math_fft_test.rb
 rb test tests/math_fft_hardening_test.rb
-rb test tests/math_fft_slice3_edge_test.rbl
-rb test tests/math_fft_slice3_spec_test.rbl
-rb test tests/math_fft_slice3_stress_test.rbl
-rb test tests/math_fft_slice3_extended_hardening_test.rbl
-rb test tests/math_fft_slice3_hardening_extra_test.rbl
-rb test tests/math_fft_slice3_contract_test.rbl
-rb test tests/math_fft_slice3_helper_guard_test.rbl
-rb test tests/math_fft_slice3_adversarial_test.rbl
-rb test tests/math_fft_slice3_final_edge_test.rbl
-rb test tests/math_fft_slice3_hardening_final_test.rbl
-rb test tests/math_fft_slice3_postresume_test.rbl
-rb test tests/math_fft_slice3_resume_final_test.rbl
-rb test tests/math_fft_slice3_review_edge_test.rbl
-rb test tests/math_fft_review_fixes_test.rbl
-rb test tests/math_fft_slice3_final_invariants_test.rbl
-rb test tests/math_fft_slice3_edge_final_fixes_test.rbl
-rb test tests/math_fft_slice3_resumed_completion_test.rbl
-rb test tests/math_fft_review_round4_hardening_test.rbl
-rb test tests/math_fft_review_round5_hardening_test.rbl
-rb test tests/math_fft_review_round6_hardening_test.rbl
-rb test tests/math_fft_slice3_resume_gapfill_test.rbl
-rb test tests/math_fft_slice4_adversarial_guard_test.rbl
-rb test tests/math_fft_slice4_edge_completion_test.rbl
-rb test tests/math_fft_review_final_hardening_test.rbl
+for f in tests/*.rbl; do rb test "$f"; done
 ```
 
-The original suite covers nominal transforms, hand-computed values, error
-paths, and spectrum helpers. The Slice 2 hardening suite adds round trips for
-every length from zero through seventeen, complex input, malformed samples,
-non-list inputs, immutability, DC/Nyquist bins, conjugate symmetry, Parseval
-energy, spectrum shifting edge cases, and deterministic stress round trips for
-1024 samples and a 97-sample prime length.
+The core suites cover nominal transforms, hand-computed and literal-DFT
+reference vectors, round trips across radix-2 and direct lengths, malformed
+inputs, immutability, DC/Nyquist bins, conjugate symmetry, Parseval energy,
+complex records/pairs, spectrum shifting, and magnitude spectra.
 
-The Slice 3 suites are additive and use canonical `.rbl` files. They add a
-larger malformed-sample matrix, non-list rejection across every public entry
-point, scalar/pair/record equivalence, signed-zero and fractional inputs,
-direct roll checks for `fft_shift` on lengths one through thirteen, arbitrary
-element shifting, complex-input immutability, literal DFT reference vectors for
-radix-2 and direct lengths, the impulse shift theorem, cosine/sine bin
-placement, circular convolution, complex Parseval and linearity identities,
-DC/Nyquist sums, single-bin inverse exponentials, odd-length conjugate
-symmetry, complex round trips for lengths eighteen through forty, selected
-lengths up to 512, a 120-signal deterministic Lehmer sweep, 1024-sample
-constant/impulse structure, and large even/odd spectrum shifts.
+The property and boundary suite (`math_fft_property_boundaries_test.rbl`)
+compares `fft` and `ifft` against a naive DFT across deterministic
+pseudo-random and fixed lengths, sweeps odd and large direct-path lengths via
+closed-form impulse phases, pins the `511`/`512`/`513` direct/radix/budget
+boundaries, verifies `fft_shift` type preservation for booleans, unicode text,
+nested records, and catchable non-finite construction failures, exercises
+17-field aliased records at scale without shared-budget exhaustion, and checks
+pure-call isolation across interleaved calls and recoverable failures.
 
-The Slice 3 extended hardening suite adds nested malformed sample shapes,
-defensive `_fft_is_finite_number` probes for every non-number kind,
-scalar/pair/record equivalence for lengths one through twenty-four, exhaustive
-round trips for every length from forty-one through ninety-six, constant
-complex signals, inverse transforms of all-zero spectra, complex magnitude
-checks, malformed samples at every position with immutability assertions, and
-`fft_shift` composition over lengths one through twelve. The Slice 3 extra
-hardening suite adds mixed representation checks, pair/record acceptance for
-`ifft` and `magnitude_spectrum`, singleton float round trips, signed-zero-like
-complex values, record-preserving shifts, malformed-sample immutability, and
-non-list rejection.
-
-The Slice 3 contract suite verifies that every transform bin exposes exactly
-`real` and `imag` fields, that repeated calls are deterministic, that the
-module stays usable after rejected inputs, and that the exported shape
-predicates classify pair and record samples correctly.
-
-The Slice 3 helper guard suite verifies malformed-sample rejection with the
-package error prefix, non-list rejection across all entry points, the direct
-work-budget boundary (`513`, `997`, and `1000` rejected, `511` accepted), maximum-length
-`4096`/`4097` boundaries, overflow failures, near-max finite magnitude
-handling, public sample-form equivalence, arbitrary-value `fft_shift`, and
-recovery after rejected calls.
-
-The Slice 3 adversarial suite adds closed-form two-point transforms, zero-signal
-spectra for every length through sixteen, exact short `fft_shift` permutations,
-conjugate symmetry up to length sixty-four, a 509-sample prime-length round
-trip, a 2048-sample radix-2 constant signal, and exhaustive shape-predicate
-coverage including large power-of-two classification.
-
-The Slice 3 final edge suite adds negative-zero complex records, nested empty
-pair rejection for every transform, closed-form two-bin inverse transforms,
-DC-spike shift placement with repeated-shift identity, complex cancellation in
-the magnitude spectrum, zero-signal magnitudes for lengths zero through six,
-and recovery after malformed public calls.
-
-The final Slice 3 hardening suite adds an impulse at the last direct-path
-index, pair-valued record-field rejection for every transform, a closed-form
-single-bin negative-imaginary inverse, two-element shifts of invalid elements,
-complex direct-path magnitude checks, and typed package-error checks.
-
-The post-resume Slice 3 suite adds boolean and nested pair rejection for
-`fft`, `ifft`, and `magnitude_spectrum`, closed-form single-bin inverse phases
-at four bins, modular `fft_shift` permutations for odd lengths 31 and 33, and
-mixed scalar/pair/record magnitude checks.
-
-The resume-final Slice 3 suite covers the modulo-reduced twiddle phase index in the
-direct DFT path at a prime length, wrapped complex-record pair rejection for
-every public entry point, non-conjugate inverse spectra, singleton invalid
-`fft_shift` elements, opposite-scale magnitude parts, and normalized helper
-results. The review-edge suite covers the exact maximum length `4096`, the
-`4097` rejection, maximum-length shifts, and hypot overflow boundaries. The
-review-fixes suite covers non-finite construction barriers, direct-budget
-rejection at `4095` and tightened `513`/`997`/`1000` boundaries without
-relabeling validation errors as overflow, `fft_shift` deep-copy/non-aliasing
-behavior with strict identifier keys, repeated `fft` result independence,
-numeric `is` equality semantics, validated arithmetic and checked transform
-helpers, log2/bit-reverse range invariants, bounded direct-transform timing,
-and error-state guards that cannot swallow boolean-`no` or non-text failures.
-The final-invariants suite adds the even-length frequency-shift theorem through
-`fft` and `ifft`, deep-copied aliased records with unusual field names and
-signed-zero normalization in `fft_shift`, minimum-subnormal magnitude handling,
-and package-error rejection of deque samples for every transform entry point.
-
-The final resumed-completion suite adds boolean/nothing/empty-record field
-rejection with package-prefixed position errors and input preservation for
-`fft` and `ifft`, boolean and `nothing` leaves preserved through `fft_shift`
-plus empty-key record rejection, near-maximum finite `magnitude_spectrum`
-inputs with boolean field rejection, and bounded `_fft_is_power_of_two`
-rejection for over-limit values.
-
-The round 6 review hardening suite checks that `fft` and `fft_shift` agree on
-valid and over-wide record acceptance, covers non-identifier record keys and
-boolean/`nothing`/text/numeric leaves through `fft_shift`, exercises the direct
-helper key-budget scope, and verifies that `ifft` overflow retries do not
-double-charge the key budget.
-
-The resumed Slice 3 gap-fill suite adds one boundary case per public entry
-point: a malformed sample named at the final index of a maximum-length (4096)
-`fft` signal, `ifft` normalization of a maximum-length flat spectrum to a unit
-delta, an exact modular `fft_shift` roll at the largest odd supported length
-(4095) plus rejection at 4097, and closed-form `magnitude_spectrum` checks for
-an alternating 512-sample signal and a final-index nine-sample impulse.
-
-The Slice 4 adversarial suite adds capability-token guard checks, clock failure/regression rejection, lease expiry recovery, empty-record cloning, and exact clone depth/node-budget boundaries. The Slice 4 edge-completion suite adds maximum direct-length malformed-index checks for `fft`, final-index deque rejection for `ifft`, DEL control-character key rejection in nested `fft_shift` records, and maximum-length boolean rejection for `magnitude_spectrum`.
+The remaining `.rbl` suites add specification vectors, direct/radix stress and
+timing checks, maximum-length (`4096`/`4097`) boundaries, overflow and
+near-maximum finite inputs, malformed-sample positions, record key identifier
+and reserved-name rejection, nesting-depth/node-budget failures with recovery,
+signed-zero normalization, and alias-independent outputs. All tests exercise
+the public module surface and do not depend on private guard or budget helpers.

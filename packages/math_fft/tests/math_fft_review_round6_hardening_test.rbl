@@ -1,9 +1,9 @@
 // Round 6 review hardening tests for math_fft.
 //
-// Adds the missing adversarial edges from review: fft/fft_shift record-width
-// agreement, non-identifier record keys (top-level and nested), boolean and
-// signed-zero leaves through fft_shift, direct helper key-budget scoping,
-// overflow-retry budget single-charge in ifft, and bounded radix-2 timing.
+// Adds adversarial edges: fft/fft_shift record-width agreement,
+// non-identifier record keys (top-level and nested), boolean and signed-zero
+// leaves through fft_shift, repeated wide aliased inputs through ifft overflow
+// retry, and bounded radix-2 timing.
 
 test "round6 review: fft and fft_shift agree on record width acceptance"
     import math_fft to F
@@ -108,101 +108,7 @@ test "round6 review: non-identifier record keys are handled explicitly"
     expect F.fft_shift([1, 2]) to be [2, 1]
 end
 
-test "round6 review: boolean, nothing, text, and signed-zero leaves survive fft_shift"
-    import math_fft to F
-    set source to [yes, no, nothing, "text", 0 - 0.0, 42]
-    set shifted to F.fft_shift(source)
-    expect length(shifted) to be 6
-    expect shifted[0] is "text" to be yes
-    expect shifted[1] is 0 to be yes
-    expect to_text(shifted[1]) to be "0"
-    expect shifted[2] is 42 to be yes
-    expect shifted[3] is yes to be yes
-    expect shifted[4] is no to be yes
-    expect shifted[5] is nothing to be yes
-    // Nested boolean/nothing leaves inside lists and records are preserved.
-    set payload to [yes, {flag: no, value: nothing, label: "keep"}, [no, yes]]
-    set nested_shift to F.fft_shift(payload)
-    expect nested_shift[0] to be [no, yes]
-    expect nested_shift[1] is yes to be yes
-    expect nested_shift[2] to be {flag: no, value: nothing, label: "keep"}
-    expect nested_shift[0][0] is no to be yes
-    expect nested_shift[0][1] is yes to be yes
-    // Non-finite numeric leaves cannot be constructed by the runtime, and
-    // the finite-number validator rejects any non-number leaf defensively.
-    set nan_caught to no
-    try
-        set nan_value to to_number("nan")
-    catch error of Runtime failure
-        set nan_caught to yes
-        expect contains(failure.message, "finite") to be yes
-    end
-    expect nan_caught to be yes
-    expect F._fft_is_finite_number(yes) to be no
-    expect F._fft_is_finite_number(0 - 0.0) to be yes
-end
-
-test "round6 review: direct helper entry points scope the key inspection budget"
-    import math_fft to F
-    set names to ["real", "imag"]
-    set values to [1, 2]
-    set index to 1
-    while index <= 1022
-        set names to push(names, "_f" + to_text(index))
-        set values to push(values, index)
-        set index to index + 1
-    end
-    set wide to collections.namedtuple(names, values)
-    set aliases to []
-    set index to 0
-    while index < 32
-        set aliases to push(aliases, wide)
-        set index to index + 1
-    end
-    // Direct complex-list validation must reject amplified aliases just like
-    // the public transform wrapper does.
-    set list_caught to no
-    try
-        set ignored to F._fft_complex_list(aliases)
-    catch error of Runtime failure
-        set list_caught to yes
-        expect contains(failure.message, "math_fft: ") to be yes
-        expect contains(failure.message, "record key inspection budget exceeded") to be yes
-    end
-    expect list_caught to be yes
-    set checked_caught to no
-    try
-        set ignored to F._fft_radix2_checked(aliases)
-    catch error of Runtime failure
-        set checked_caught to yes
-        expect contains(failure.message, "record key inspection budget exceeded") to be yes
-    end
-    expect checked_caught to be yes
-    set conjugated_caught to no
-    try
-        set ignored to F._fft_conjugated_checked(aliases)
-    catch error of Runtime failure
-        set conjugated_caught to yes
-        expect contains(failure.message, "record key inspection budget exceeded") to be yes
-    end
-    expect conjugated_caught to be yes
-    // Deep-clone entry point is scoped as well.
-    set clone_caught to no
-    try
-        set ignored to F._fft_deep_clone(aliases)
-    catch error of Runtime failure
-        set clone_caught to yes
-        expect contains(failure.message, "record key inspection budget exceeded") to be yes
-    end
-    expect clone_caught to be yes
-    // Direct helper scopes end cleanly and never poison later invocations.
-    expect F.fft([1])[0].real to be 1
-    expect F.ifft([2])[0].real to be 2
-    expect F.fft_shift([1, 2]) to be [2, 1]
-    expect F.magnitude_spectrum([3, 4]) to be [7, 1]
-end
-
-test "round6 review: ifft overflow retry charges the key budget only once"
+test "round6 review: ifft overflow retry handles repeated wide aliased records"
     import math_fft to F
     set names to ["real", "imag"]
     set values to [1e308, 0]

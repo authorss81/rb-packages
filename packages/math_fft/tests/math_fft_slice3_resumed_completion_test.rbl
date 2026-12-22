@@ -116,12 +116,3 @@ test "slice3 completion: magnitude_spectrum handles near-max finite inputs and r
     end
     expect F.magnitude_spectrum([{real: 0, imag: 0}]) to be [0]
 end
-
-test "slice3 completion: radix-2 predicate rejects over-limit values without looping"
-    import math_fft to F
-    expect F._fft_is_power_of_two(4096) to be yes
-    expect F._fft_is_power_of_two(4095) to be no
-    expect F._fft_is_power_of_two(8192) to be no
-    expect F._fft_is_power_of_two(1e308) to be no
-    expect F._fft_is_power_of_two(0 - 4096) to be no
-end

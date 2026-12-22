@@ -1,4 +1,4 @@
-// Public-contract guard tests for math_fft.
+// Public-contract validation tests for math_fft.
 //
 // Validation paths assert the package error contract and input immutability,
 // and hardening checks cover length/work limits and overflow-safe failures.
