@@ -34,13 +34,18 @@ module ai_tiktoken
     // byte streams cannot amplify memory with millions of tiny list entries.
     constant MAX_DECODE_BUFFER_CHARS to 8192
     constant MAX_RISKY_PATTERN_INPUT to 256
+    // Whitespace-only delimiter patterns (for example \s{4096,}) are
+    // auto-detected and historically supported up to this lower bound. The
+    // input-length work guard still applies to them on large inputs.
+    constant MAX_WHITESPACE_UNBOUNDED_LOWER to 4096
     // Any finite bounded repeat product above this threshold is treated as a
     // risky pattern and must pass the safe-input guard before execution.
     constant MAX_SAFE_BOUNDED_REPEAT_PRODUCT to 4
-    // Upper bound on (bounded quantifier product * input length) work allowed
-    // without proving linearity. Keeps cheap bounded repeats usable while
-    // blocking bound-amplified backtracking on large inputs.
-    constant MAX_BOUNDED_PATTERN_WORK to 4000000
+    // Upper bound on (repeat lower/upper bound product * input length) work
+    // allowed without proving linearity. Keeps cheap bounded repeats and the
+    // supported whitespace delimiter probes usable while blocking
+    // bound-amplified backtracking on large inputs.
+    constant MAX_BOUNDED_PATTERN_WORK to 20000000
     // Probe used to detect whether the host text length()/text.slice() model
     // is code-point indexed. Redblue is code-point indexed; the helpers below
     // still normalize offsets defensively for alternative/embedded hosts.
@@ -219,9 +224,76 @@ module ai_tiktoken
         give back tk_pb_value
     end
 
+    // Sanitize any reflected diagnostic text before it reaches a runtime
+    // error. Control, line-separator, and Unicode format characters are
+    // replaced so hostile keys/arguments cannot spoof logs or terminal output.
+    to _tk_safe_error_text(reason)
+        if not is_text(reason) then
+            give back "validation failed"
+        end
+        set tk_set_data to nothing
+        try
+            set tk_set_data to bytes.from_text(reason)
+        catch problem
+            give back "validation failed"
+        end
+        set tk_set_out to []
+        set tk_set_i to 0
+        set tk_set_len to length(tk_set_data)
+        while tk_set_i < tk_set_len
+            set tk_set_b0 to tk_set_data[tk_set_i]
+            if tk_set_b0 < 128 then
+                if tk_set_b0 < 32 or tk_set_b0 is 127 then
+                    append("tk_set_out", 63)
+                else
+                    append("tk_set_out", tk_set_b0)
+                end
+                set tk_set_i to tk_set_i + 1
+            else
+                set tk_set_n to 1
+                if tk_set_b0 >= 240 then
+                    set tk_set_n to 4
+                else if tk_set_b0 >= 224 then
+                    set tk_set_n to 3
+                else if tk_set_b0 >= 192 then
+                    set tk_set_n to 2
+                end
+                if tk_set_i + tk_set_n > tk_set_len then
+                    set tk_set_n to 1
+                end
+                set tk_set_code to -1
+                if tk_set_n is 2 then
+                    set tk_set_code to (tk_set_b0 - 192) * 64 + (tk_set_data[tk_set_i + 1] - 128)
+                else if tk_set_n is 3 then
+                    set tk_set_code to (tk_set_b0 - 224) * 4096 + (tk_set_data[tk_set_i + 1] - 128) * 64 + (tk_set_data[tk_set_i + 2] - 128)
+                else if tk_set_n is 4 then
+                    set tk_set_code to (tk_set_b0 - 240) * 262144 + (tk_set_data[tk_set_i + 1] - 128) * 4096 + (tk_set_data[tk_set_i + 2] - 128) * 64 + (tk_set_data[tk_set_i + 3] - 128)
+                end
+                if (tk_set_code >= 128 and tk_set_code <= 159) or tk_set_code is 8232 or tk_set_code is 8233 or _tk_is_format_codepoint(tk_set_code) then
+                    append("tk_set_out", 63)
+                else
+                    set tk_set_j to 0
+                    while tk_set_j < tk_set_n
+                        append("tk_set_out", tk_set_data[tk_set_i + tk_set_j])
+                        set tk_set_j to tk_set_j + 1
+                    end
+                end
+                set tk_set_i to tk_set_i + tk_set_n
+            end
+        end
+        give back bytes.text(tk_set_out)
+    end
+
     to _tk_fail(reason)
-        assert(no, "ai_tiktoken: " + reason)
-        give back nothing
+        set tk_f_message to "ai_tiktoken: " + _tk_safe_error_text(reason)
+        // Unconditional, assertion-independent failure. Converting the
+        // non-numeric package-prefixed text with to_number raises Redblue's
+        // catchable Runtime failure on every conforming host, with the reason
+        // reflected in the message. An out-of-bounds list read is a second
+        // structurally non-returning guard if a host coerces text leniently.
+        set tk_f_result to to_number(tk_f_message)
+        set tk_f_guard to [][0]
+        give back tk_f_result + tk_f_guard
     end
 
     to _tk_text(value, label)
@@ -282,13 +354,26 @@ module ai_tiktoken
     end
 
     to _tk_is_format_codepoint(code)
-        // Unicode format / bidi / zero-width / invisible characters that can
-        // spoof reflected error text or terminal output. Rejected for option
-        // keys and record field names before they are interpolated anywhere.
+        // Complete Unicode Cf (format), bidi-control, line-separator, tag,
+        // variation-selector, and invisible-filler classification used to
+        // reject option/record keys and sanitize reflected diagnostic text.
+        // Keep this table aligned with Unicode General_Category=Cf plus the
+        // vertical/zero-width fillers historically used for log spoofing.
         if code is 173 or code is 847 or code is 1564 or code is 4447 or code is 4448 or code is 6068 or code is 6069 or code is 6158 or code is 12644 or code is 65440 then
             give back yes
         end
+        // Arabic/Syriac/Kaithi and other Cf format controls.
+        if code >= 1536 and code <= 1541 then
+            give back yes
+        end
+        if code is 1757 or code is 1807 or (code >= 2192 and code <= 2193) or code is 2274 then
+            give back yes
+        end
+        // General punctuation format/bidi controls and line/paragraph separators.
         if code >= 8203 and code <= 8207 then
+            give back yes
+        end
+        if code is 8232 or code is 8233 then
             give back yes
         end
         if code >= 8234 and code <= 8238 then
@@ -297,10 +382,29 @@ module ai_tiktoken
         if code >= 8288 and code <= 8303 then
             give back yes
         end
+        // Deprecated/annotation format controls and BOM.
+        if code >= 65529 and code <= 65531 then
+            give back yes
+        end
         if code is 65279 then
             give back yes
         end
-        if code >= 65529 and code <= 65531 then
+        if code >= 65024 and code <= 65039 then
+            // Variation selectors U+FE00..U+FE0F are invisible modifiers.
+            give back yes
+        end
+        // Astral Cf blocks: Kaithi, Egyptian hieroglyph format controls,
+        // shorthand format controls, and musical symbol format controls.
+        if code is 69821 or code is 69837 then
+            give back yes
+        end
+        if code >= 78896 and code <= 78933 then
+            give back yes
+        end
+        if code >= 113824 and code <= 113827 then
+            give back yes
+        end
+        if code >= 119155 and code <= 119162 then
             give back yes
         end
         if code >= 917504 and code <= 917631 then
@@ -1090,6 +1194,11 @@ module ai_tiktoken
         else if text.index_of(value, "\t") is not nothing then
             set tk_sm_sep to "\t"
         end
+        // Count separators in a bounded scan before splitting so separator
+        // floods can never materialize a huge part list.
+        if text.count(value, tk_sm_sep) is not 1 then
+            _tk_fail("merge pair key must contain exactly two tokens")
+        end
         set tk_sm_parts to text.split(value, tk_sm_sep)
         if length(tk_sm_parts) is not 2 then
             _tk_fail("merge pair key must contain exactly two tokens")
@@ -1556,7 +1665,10 @@ module ai_tiktoken
                     give back no
                 end
                 set tk_lp_esc to text.slice(pattern, tk_lp_i, 1)
-                if regex.is_match(tk_lp_esc, "\\pL") or regex.is_match(tk_lp_esc, "\\pN") then
+                // Escaped letters/digits/control/space characters are regex
+                // escape classes, boundaries, backreferences, or shorthand
+                // not literal delimiters (for example \d, \w, \S, \b).
+                if regex.is_match(tk_lp_esc, "\\pL") or regex.is_match(tk_lp_esc, "\\pN") or regex.is_match(tk_lp_esc, "\\pM") or regex.is_match(tk_lp_esc, "\\pZ") or regex.is_match(tk_lp_esc, "\\pC") then
                     give back no
                 end
             else
@@ -1884,7 +1996,7 @@ module ai_tiktoken
             set tk_facr_mid to floor((lo + hi) / 2)
             set tk_facr_pattern to _tk_codepoint_range_pattern(lo, tk_facr_mid)
             set tk_facr_stripped to regex.replace(value, tk_facr_pattern, "")
-            set tk_facr_left to value_chars - length(tk_facr_stripped)
+            set tk_facr_left to value_chars - _tk_codepoint_length(tk_facr_stripped)
             set tk_facr_left_size to tk_facr_mid - lo + 1
             if tk_facr_left < tk_facr_left_size then
                 set hi to tk_facr_mid
@@ -1936,7 +2048,7 @@ module ai_tiktoken
                 give back tk_as_candidate
             end
         end
-        set tk_as_chars to length(value)
+        set tk_as_chars to _tk_codepoint_length(value)
         if tk_as_chars <= MAX_INPUT_LENGTH then
             // Search only safe scalar ranges: exclude '$' (36) and '\\' (92),
             // which have special meaning in replacement strings, and exclude
@@ -1948,7 +2060,7 @@ module ai_tiktoken
                 set tk_as_hi to tk_as_range[1]
                 set tk_as_size to tk_as_hi - tk_as_lo + 1
                 set tk_as_stripped to regex.replace(value, _tk_codepoint_range_pattern(tk_as_lo, tk_as_hi), "")
-                set tk_as_occ to tk_as_chars - length(tk_as_stripped)
+                set tk_as_occ to tk_as_chars - _tk_codepoint_length(tk_as_stripped)
                 if tk_as_occ < tk_as_size then
                     set tk_as_code to _tk_find_absent_codepoint_range(value, tk_as_chars, tk_as_lo, tk_as_hi, tk_as_occ)
                     if _tk_sentinel_code_safe(tk_as_code) is yes then
@@ -4415,6 +4527,50 @@ module ai_tiktoken
         give back ""
     end
 
+    to _tk_pattern_unbounded_lower_risky(pattern)
+        // Reject lower-bound unbounded quantifiers ({m,}) whose minimum is
+        // beyond the safe guard window before the host regex can run. Pure
+        // whitespace delimiter forms keep their bounded legacy support.
+        set tk_pul_ws to _tk_is_whitespace_pattern(pattern)
+        set tk_pul_in_class to no
+        set tk_pul_escaped to no
+        set tk_pul_i to 0
+        set tk_pul_n to length(pattern)
+        while tk_pul_i < tk_pul_n
+            set tk_pul_ch to text.slice(pattern, tk_pul_i, 1)
+            if tk_pul_escaped is yes then
+                set tk_pul_escaped to no
+            else if tk_pul_in_class is yes then
+                if tk_pul_ch is "\\" then
+                    set tk_pul_escaped to yes
+                else if tk_pul_ch is "]" then
+                    set tk_pul_in_class to no
+                end
+            else if tk_pul_ch is "\\" then
+                set tk_pul_escaped to yes
+            else if tk_pul_ch is "[" then
+                set tk_pul_in_class to yes
+            else if tk_pul_ch is "{" then
+                set tk_pul_q to _tk_brace_quantifier(pattern, tk_pul_i)
+                if tk_pul_q.valid is yes then
+                    if tk_pul_q.comma is yes and length(tk_pul_q.max) is 0 and length(tk_pul_q.min) > 0 then
+                        set tk_pul_lower to _tk_parse_bounded_digits(tk_pul_q.min, MAX_QUANTIFIER)
+                        if tk_pul_ws is yes then
+                            if tk_pul_lower > MAX_WHITESPACE_UNBOUNDED_LOWER then
+                                give back yes
+                            end
+                        else if tk_pul_lower > MAX_RISKY_PATTERN_INPUT then
+                            give back yes
+                        end
+                    end
+                    set tk_pul_i to tk_pul_q.close
+                end
+            end
+            set tk_pul_i to tk_pul_i + 1
+        end
+        give back no
+    end
+
     to _tk_validate_pattern(pattern)
         if length(pattern) > MAX_PATTERN_LENGTH then
             _tk_fail("split pattern exceeds the maximum length of " + to_text(MAX_PATTERN_LENGTH))
@@ -4448,6 +4604,9 @@ module ai_tiktoken
         end
         if _tk_pattern_group_alt_quant_risk(pattern) is yes then
             _tk_fail("split pattern contains ambiguous alternation")
+        end
+        if _tk_pattern_unbounded_lower_risky(pattern) is yes then
+            _tk_fail("split pattern with unbounded quantifiers exceeds the safe input length of " + to_text(MAX_RISKY_PATTERN_INPUT))
         end
         try
             regex.match("", pattern)
@@ -4870,6 +5029,11 @@ module ai_tiktoken
                 if tk_bpl_q.valid is no or length(tk_bpl_q.min) is 0 or tk_bpl_q.comma is no or length(tk_bpl_q.max) > 0 then
                     give back no
                 end
+                // Only {1,} is equivalent to +. Larger lower bounds still
+                // retry long failing runs from every start offset.
+                if _tk_parse_bounded_digits(tk_bpl_q.min, MAX_QUANTIFIER) is not 1 then
+                    give back no
+                end
                 set tk_bpl_k to tk_bpl_q.close + 1
                 if tk_bpl_k < tk_bpl_n then
                     if text.slice(branch, tk_bpl_k, 1) is "?" then
@@ -4963,6 +5127,26 @@ module ai_tiktoken
                                 give back yes
                             end
                         end
+                    else
+                        // Lower-bound unbounded {m,}: any m > 1 is risky on
+                        // long inputs unless it is one of the supported
+                        // whitespace delimiter forms within the legacy bound.
+                        set tk_prs_lower to 0
+                        if length(tk_prs_q.min) > 0 then
+                            set tk_prs_lower to _tk_parse_bounded_digits(tk_prs_q.min, MAX_QUANTIFIER)
+                        end
+                        if tk_prs_lower > 1 then
+                            if tk_prs_lower > MAX_RISKY_PATTERN_INPUT then
+                                if _tk_is_whitespace_pattern(pattern) is no then
+                                    give back yes
+                                end
+                                if tk_prs_lower > MAX_WHITESPACE_UNBOUNDED_LOWER then
+                                    give back yes
+                                end
+                            else if _tk_is_whitespace_pattern(pattern) is no then
+                                give back yes
+                            end
+                        end
                     end
                     if _tk_quantifier_followed_by_atom(pattern, tk_prs_i, tk_prs_q.stop, tk_prs_bounded) then
                         give back yes
@@ -5003,22 +5187,27 @@ module ai_tiktoken
             else if tk_bwp_ch is "{" then
                 set tk_bwp_q to _tk_brace_quantifier(pattern, tk_bwp_i)
                 if tk_bwp_q.valid is yes then
+                    set tk_bwp_upper to 0
                     if tk_bwp_q.comma is no or length(tk_bwp_q.max) > 0 then
-                        set tk_bwp_upper to 0
                         if length(tk_bwp_q.max) > 0 then
                             set tk_bwp_upper to _tk_parse_bounded_digits(tk_bwp_q.max, MAX_QUANTIFIER)
                         else if length(tk_bwp_q.min) > 0 then
                             set tk_bwp_upper to _tk_parse_bounded_digits(tk_bwp_q.min, MAX_QUANTIFIER)
                         end
-                        if tk_bwp_upper > 1 then
-                            set tk_bwp_found to yes
+                    else if length(tk_bwp_q.min) > 0 then
+                        // Count the lower bound of unbounded {m,} forms in
+                        // the work budget as well; m copies are mandatory per
+                        // attempted match.
+                        set tk_bwp_upper to _tk_parse_bounded_digits(tk_bwp_q.min, MAX_QUANTIFIER)
+                    end
+                    if tk_bwp_upper > 1 then
+                        set tk_bwp_found to yes
+                        if tk_bwp_product > MAX_BOUNDED_PATTERN_WORK then
+                            set tk_bwp_product to MAX_BOUNDED_PATTERN_WORK + 1
+                        else
+                            set tk_bwp_product to tk_bwp_product * tk_bwp_upper
                             if tk_bwp_product > MAX_BOUNDED_PATTERN_WORK then
                                 set tk_bwp_product to MAX_BOUNDED_PATTERN_WORK + 1
-                            else
-                                set tk_bwp_product to tk_bwp_product * tk_bwp_upper
-                                if tk_bwp_product > MAX_BOUNDED_PATTERN_WORK then
-                                    set tk_bwp_product to MAX_BOUNDED_PATTERN_WORK + 1
-                                end
                             end
                         end
                     end

@@ -3,22 +3,9 @@ test "distinct supplementary character budget boundary and split entry point"
     to tk_supp_ch(code)
         give back bytes.text([240 + floor(code / 262144), 128 + floor(code / 4096) % 64, 128 + floor(code / 64) % 64, 128 + code % 64])
     end
-    // Off-by-one boundary via the internal state record: budget is a hard cap
-    // of 8192 distinct misses, not 8191.
-    set ok_state to [collections.defaultdict(nothing), 8192, 8191]
-    set ok_entry to T._tk_char_kind_state("a", ok_state, "probe")
-    expect ok_entry.kind to be "letter"
-    expect ok_entry.state[2] to be 8192
-    set bad_state to [collections.defaultdict(nothing), 8192, 8192]
-    set boundary_msg to ""
-    try
-        T._tk_char_kind_state("a", bad_state, "probe")
-    catch error of Runtime failure
-        set boundary_msg to failure.message
-    end
-    expect contains(boundary_msg, "ai_tiktoken:") to be yes
-    expect contains(boundary_msg, "distinct non-ASCII character budget") to be yes
-
+    // Public contract boundary: the 8192 distinct-character budget is enforced
+    // through split_pattern itself, and a rejected call must not poison cache
+    // state for later calls.
     set bad_parts to []
     set i to 0
     while i < 8193
