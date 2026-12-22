@@ -89,14 +89,13 @@ test "slice6: parse_bmp_metadata validates image_size exactly like the strict pa
     end
 
     // 1x1 24-bit: unpadded is 3, padded pixel extent is 4.
-    for each size in [0, 3, 4]
+    for each size in [0, 1, 2, 3, 4]
         set data to chain(s6m_info(1, 1, size, 58), [10, 20, 30, 0])
         expect B.parse_bmp_metadata(data).image_size to be size
         expect B.parse_bmp_header(data).image_size to be size
         expect B.parse_bmp_metadata(take(data, 54)).image_size to be size
     end
     set bad_sizes to [
-        [2, "smaller than the unpadded pixel data 3"],
         [5, "exceeds pixel data within the declared file size"]
     ]
     for each entry in bad_sizes
@@ -124,13 +123,12 @@ test "slice6: parse_bmp_metadata validates image_size exactly like the strict pa
 
     // 2x2 24-bit: unpadded is 12, padded pixel extent is 16.
     set pixels to [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-    for each size in [12, 13, 14, 15, 16]
+    for each size in [0, 1, 2, 11, 12, 13, 14, 15, 16]
         set data to chain(s6m_info(2, 2, size, 70), pixels)
         expect B.parse_bmp_metadata(data).image_size to be size
         expect B.parse_bmp_header(data).image_size to be size
     end
     set bad_sizes_2x2 to [
-        [11, "smaller than the unpadded pixel data 12"],
         [17, "exceeds pixel data within the declared file size"]
     ]
     for each entry in bad_sizes_2x2

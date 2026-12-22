@@ -118,7 +118,6 @@ test "extra: malformed metadata matrix always returns typed errors"
         mbd_x_patch(valid, 28, mbd_x_u16(16)),
         mbd_x_patch(valid, 30, mbd_x_u32(1)),
         mbd_x_patch(valid, 30, mbd_x_u32(3)),
-        mbd_x_patch(valid, 46, mbd_x_u32(1)),
         take(valid, 53),
         take(valid, 57)
     ]

@@ -82,7 +82,10 @@ expect B.row_stride(5, 24) to be 16
 
 Validates the complete file and decodes it to top-down RGBA. File rows are
 bottom-up unless the signed height is negative; 24-bit `BGR` rows become
-`R,G,B,255`, and 32-bit `B,G,R,A` rows keep their alpha byte.
+`R,G,B,255`, and 32-bit `B,G,R,A` rows keep their alpha byte verbatim.
+Under `BI_RGB` the format defines no separate alpha mask, so the fourth byte is
+preserved exactly as stored, including `0` and `255`; it is never rewritten to
+opaque.
 
 The result is a record with:
 

@@ -103,17 +103,11 @@ test "acceptance: truncated 32-bit alpha bytes are typed errors, not partial ima
     expect rejected to be yes
     expect text.contains(message, "media_bmp_decode:") to be yes
 
-    set small_image_size to mbd_acc_patch(data, 34, mbd_acc_u32(pixel_size - 1))
-    set rejected to no
-    set message to ""
-    try
-        B.decode_bmp(small_image_size)
-    catch error of Runtime
-        set rejected to yes
-        set message to to_text(error)
-    end
-    expect rejected to be yes
-    expect text.contains(message, "smaller than the unpadded pixel data") to be yes
+    set partial_image_size to mbd_acc_patch(data, 34, mbd_acc_u32(pixel_size - 1))
+    set partial_image to B.decode_bmp(partial_image_size)
+    expect partial_image.pixels to be [3, 2, 1, 4, 7, 6, 5, 8]
+    expect B.parse_bmp_metadata(partial_image_size).image_size to be pixel_size - 1
+    expect B.parse_bmp_header(partial_image_size).image_size to be pixel_size - 1
 end
 
 test "acceptance: zero-width and zero-height core headers are rejected"

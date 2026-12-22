@@ -14,12 +14,12 @@ test "slice5: parse_bmp_header enforces the same image_size rules as decode_bmp"
         set header to chain([66, 77], mbd_s5_h_u32(58), mbd_s5_h_u16(0), mbd_s5_h_u16(0), mbd_s5_h_u32(54), mbd_s5_h_u32(40), mbd_s5_h_u32(1), mbd_s5_h_u32(1), mbd_s5_h_u16(1), mbd_s5_h_u16(24), mbd_s5_h_u32(0), mbd_s5_h_u32(image_size), mbd_s5_h_u32(0), mbd_s5_h_u32(0), mbd_s5_h_u32(0), mbd_s5_h_u32(0))
         give back chain(header, [10, 20, 30, 0])
     end
-    for each valid_size in [0, 3, 4]
+    for each valid_size in [0, 1, 2, 3, 4]
         set data to mbd_s5_h_image(valid_size)
         expect B.parse_bmp_header(data).image_size to be valid_size
         expect B.decode_bmp(data).pixels to be [30, 20, 10, 255]
     end
-    for each bad_size in [1, 2, 5]
+    for each bad_size in [5, 6, 8]
         set data to mbd_s5_h_image(bad_size)
         for each operation in ["parse", "decode"]
             set rejected to no

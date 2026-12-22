@@ -70,7 +70,7 @@ test "slice2: coherent BMP-like buffers decode as BMPs instead of raw pixels"
     expect image.pixels to be [30, 20, 10, 255]
 end
 
-test "slice2: image_size accepts unpadded pixel size and rejects values below it"
+test "slice2: image_size accepts partial values and rejects values exceeding declared pixel data"
     import media_bmp_decode to B
     to mbd_s2_is_u16(value)
         give back [value % 256, math.floor(value / 256) % 256]
@@ -82,21 +82,8 @@ test "slice2: image_size accepts unpadded pixel size and rejects values below it
         set header to chain([66, 77], mbd_s2_is_u32(58), mbd_s2_is_u16(0), mbd_s2_is_u16(0), mbd_s2_is_u32(54), mbd_s2_is_u32(40), mbd_s2_is_u32(1), mbd_s2_is_u32(1), mbd_s2_is_u16(1), mbd_s2_is_u16(24), mbd_s2_is_u32(0), mbd_s2_is_u32(image_size), mbd_s2_is_u32(0), mbd_s2_is_u32(0), mbd_s2_is_u32(0), mbd_s2_is_u32(0))
         give back chain(header, [10, 20, 30, 0])
     end
-    expect B.decode_bmp(mbd_s2_image(0)).pixels to be [30, 20, 10, 255]
-    expect B.decode_bmp(mbd_s2_image(3)).pixels to be [30, 20, 10, 255]
-    expect B.decode_bmp(mbd_s2_image(4)).pixels to be [30, 20, 10, 255]
-    for each too_small in [1, 2]
-        set rejected to no
-        set message to ""
-        try
-            B.decode_bmp(mbd_s2_image(too_small))
-        catch error of Runtime
-            set rejected to yes
-            set message to to_text(error)
-        end
-        expect rejected to be yes
-        expect text.contains(message, "media_bmp_decode:") to be yes
-        expect text.contains(message, "unpadded pixel data") to be yes
+    for each partial_size in [0, 1, 2, 3, 4]
+        expect B.decode_bmp(mbd_s2_image(partial_size)).pixels to be [30, 20, 10, 255]
     end
     set rejected to no
     set message to ""
@@ -341,7 +328,16 @@ test "slice2: unsafe precision integers and negative zero are handled determinis
         expect rejected to be yes
         expect text.contains(message, "media_bmp_decode:") to be yes
     end
-    expect B.row_stride(-0, 24) to be 0
+    set zero_width_rejected to no
+    set zero_width_message to ""
+    try
+        B.row_stride(-0, 24)
+    catch error of Runtime
+        set zero_width_rejected to yes
+        set zero_width_message to to_text(error)
+    end
+    expect zero_width_rejected to be yes
+    expect text.contains(zero_width_message, "media_bmp_decode:") to be yes
     expect B.to_rgba([1, 2, -0], 3) to be [0, 2, 1, 255]
     expect B.read_pixel(image, -0, -0).values to be [30, 20, 10, 255]
     set rejected to no

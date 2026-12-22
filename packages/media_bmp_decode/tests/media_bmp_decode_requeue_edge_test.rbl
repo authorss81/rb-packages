@@ -355,7 +355,13 @@ test "row_stride honours the bpp key and the exact maximum stride boundary"
     expect B.row_stride(1000000, 32) to be 4000000
     expect B.row_stride(1000000, 24) to be 3000000
     expect B.row_stride(4, nothing) to be 12
-    expect B.row_stride(0, 32) to be 0
+    set zero_rejected to no
+    try
+        B.row_stride(0, 32)
+    catch error of Runtime
+        set zero_rejected to yes
+    end
+    expect zero_rejected to be yes
     set rejected to no
     try
         B.row_stride(1000001, 32)

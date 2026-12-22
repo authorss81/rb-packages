@@ -187,7 +187,16 @@ test "slice3: extended DIB headers validate masks, color space, and profile fiel
         end
         expect decode_rejected to be yes
     end
-    set os2_extra to mbd_s3_e_bmp(64, [[40, 1]])
+    // OS/2 v2 usUnits (offset 40) and ulIdentifier (offset 60) are
+    // informational fields that legitimate files populate; reserved and
+    // color-encoding fields remain rejected when non-zero.
+    set os2_units to mbd_s3_e_bmp(64, [[40, 1]])
+    expect B.parse_bmp_header(os2_units).dib_header_size to be 64
+    expect B.decode_bmp(os2_units).pixels to be [30, 20, 10, 255]
+    set os2_identifier to mbd_s3_e_bmp(64, [[60, 305419896]])
+    expect B.parse_bmp_header(os2_identifier).dib_header_size to be 64
+    expect B.decode_bmp(os2_identifier).pixels to be [30, 20, 10, 255]
+    set os2_extra to mbd_s3_e_bmp(64, [[48, 1]])
     set rejected to no
     try
         B.parse_bmp_header(os2_extra)

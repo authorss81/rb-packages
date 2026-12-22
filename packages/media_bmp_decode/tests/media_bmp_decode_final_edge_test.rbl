@@ -103,7 +103,7 @@ test "finaledge: parse_bmp_metadata rejects structural failures but accepts head
     end
 end
 
-test "finaledge: row_stride rejects missing record fields and keeps zero-width stride zero"
+test "finaledge: row_stride rejects missing record fields and zero width"
     import media_bmp_decode to B
     set bad_records to [
         {bit_count: 24},
@@ -124,8 +124,19 @@ test "finaledge: row_stride rejects missing record fields and keeps zero-width s
         expect rejected to be yes
         expect text.contains(message, "media_bmp_decode:") to be yes
     end
-    expect B.row_stride(0, 24) to be 0
-    expect B.row_stride(0, 32) to be 0
+    for each bits in [24, 32]
+        set rejected to no
+        set message to ""
+        try
+            B.row_stride(0, bits)
+        catch error of Runtime
+            set rejected to yes
+            set message to to_text(error)
+        end
+        expect rejected to be yes
+        expect text.contains(message, "media_bmp_decode:") to be yes
+        expect text.contains(message, "positive") to be yes
+    end
 end
 
 test "finaledge: decode_bmp keeps top-down orientation with nonzero row padding and rejects truncation"
