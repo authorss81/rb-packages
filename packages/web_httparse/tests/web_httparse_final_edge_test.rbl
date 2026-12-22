@@ -101,7 +101,7 @@ test "header_values preserves equal duplicates and skips nested malformed lists"
     set headers to [{name: "X", value: "same"}, {name: "x", value: "same"}, {name: "X", value: "other"}]
     expect H.header_values(headers, "X") to be ["same", "same", "other"]
     expect H.header_values(headers, " X") to be []
-    expect H.header_values({headers: ["bad", {name: "X", value: "v"}]}, "x") to be ["v"]
+    expect H.header_values({headers: ["bad", {name: "X", value: "v"}]}, "x") to be []
     expect H.header_values([{name: "X", value: "v"}], "x-extra") to be []
 end
 
@@ -130,7 +130,8 @@ test "content_length rejects trailing empty list items and non-exact names"
     import web_httparse to H
     expect H.content_length([{name: "Content-Length", value: "5,\t"}]).error_code to be "invalid_content_length"
     expect H.content_length([{name: " Content-Length ", value: "5"}]).present to be no
-    expect H.content_length({headers: "bad"}).present to be no
+    expect H.content_length({headers: "bad"}).ok to be no
+    expect H.content_length({headers: "bad"}).error_code to be "malformed_headers"
     set dup to H.content_length([{name: "Content-Length", value: "5, 5"}, {name: "x", value: "9"}, {name: "content-length", value: " 5 "}])
     expect dup.ok to be yes
     expect dup.value to be 5
@@ -141,7 +142,7 @@ end
 test "has_transfer_encoding treats unicode fields as non-empty"
     import web_httparse to H
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "\u00A0"}]) to be yes
-    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "\t "}]) to be no
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "\t "}]) to be yes
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "gzip"}, {name: "Transfer-Encoding", value: ""}]) to be yes
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: 42}]) to be yes
 end

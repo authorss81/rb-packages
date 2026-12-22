@@ -94,7 +94,7 @@ test "byte list inputs reject fractional, out-of-range, and non-byte elements"
     expect H.parse_request_line([71, 69, 84, 32, 47, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10]).status to be "complete"
 end
 
-test "find_header and header_values skip malformed non-text records without raising"
+test "find_header and header_values fail closed on malformed non-text records"
     import web_httparse to H
     set malformed to [
         {name: nothing, value: "x"},
@@ -107,15 +107,17 @@ test "find_header and header_values skip malformed non-text records without rais
     ]
     expect H.find_header(malformed, "x") to be nothing
     expect H.find_header(malformed, "x-bad") to be nothing
-    expect H.find_header(malformed, "x-good").value to be "ok"
+    expect H.find_header(malformed, "x-good") to be nothing
+    expect H.lookup_header(malformed, "x-good").ok to be no
+    expect H.lookup_header(malformed, "x-good").error_code to be "malformed_headers"
     expect H.find_header([{name: nothing, value: "x"}], "x") to be nothing
     expect H.find_header([{name: 42, value: "x"}], "x") to be nothing
     expect H.find_header("not-a-list", "x") to be nothing
     expect H.find_header(nothing, "x") to be nothing
     expect H.header_values(malformed, "x-bad") to be []
-    expect H.header_values(malformed, "x-good") to be ["ok"]
+    expect H.header_values(malformed, "x-good") to be []
     set mixed to [{name: nothing, value: "x"}, {name: "X", value: 42}, {name: "X", value: ""}, {name: "X", value: "two"}]
-    expect H.header_values(mixed, "x") to be ["", "two"]
+    expect H.header_values(mixed, "x") to be []
     expect H.header_values({headers: [{name: "X", value: "v"}]}, "x") to be ["v"]
     expect H.header_values({headers: "bad"}, "x") to be []
     expect H.header_values(nothing, "x") to be []

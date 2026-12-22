@@ -126,11 +126,12 @@ test "header_values filters malformed values and non-text lookup names"
         {name: 42, value: "skip"},
         {name: "x", value: "two"}
     ]
-    expect H.header_values(headers, "X") to be ["one", "two"]
+    expect H.header_values(headers, "X") to be []
     expect H.header_values(headers, 42) to be []
     expect H.header_values(headers, nothing) to be []
     expect H.header_values("not-headers", "x") to be []
-    expect H.header_values({headers: headers}, "X") to be ["one", "two"]
+    set clean to [{name: "X", value: "one"}, {name: "x", value: "two"}]
+    expect H.header_values({headers: clean}, "X") to be ["one", "two"]
 end
 
 test "validate_token rejects empty input and accepts full RFC token punctuation"
@@ -161,8 +162,9 @@ end
 test "content_length rejects empty values and propagates overflow"
     import web_httparse to H
     set malformed to H.content_length("not-headers")
-    expect malformed.ok to be yes
+    expect malformed.ok to be no
     expect malformed.present to be no
+    expect malformed.error_code to be "malformed_headers"
     set empty to H.content_length([{name: "Content-Length", value: ""}])
     expect empty.ok to be no
     expect empty.error_code to be "invalid_content_length"
@@ -178,12 +180,14 @@ test "content_length rejects empty values and propagates overflow"
     expect H.content_length(parsed).error_code to be "conflicting_content_length"
 end
 
-test "has_transfer_encoding ignores whitespace-only and fails closed on malformed records"
+test "has_transfer_encoding treats empty/OWS as present and fails closed on malformed records"
     import web_httparse to H
-    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "\t  "}]) to be no
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "\t  "}]) to be yes
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: ""}]) to be yes
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "chunked"}, {name: "transfer-encoding", value: ""}]) to be yes
-    expect H.has_transfer_encoding([{name: 42, value: "chunked"}]) to be no
-    expect H.has_transfer_encoding("bad") to be no
+    expect H.has_transfer_encoding([{name: 42, value: "chunked"}]) to be yes
+    expect H.has_transfer_encoding("bad") to be yes
+    expect H.has_transfer_encoding([]) to be no
     expect H.has_transfer_encoding({headers: [{name: "Transfer-Encoding", value: "gzip, chunked"}]}) to be yes
 end
 
@@ -199,15 +203,17 @@ test "smuggling_conflicts validates multi-header transfer-encoding and overflow"
     expect early.error_code to be "chunked_not_final"
     set overflowed to H.smuggling_conflicts([{name: "Content-Length", value: "9007199254740992"}])
     expect overflowed.error_code to be "content_length_overflow"
-    expect H.smuggling_conflicts(nothing).ok to be yes
+    expect H.smuggling_conflicts(nothing).ok to be no
+    expect H.smuggling_conflicts(nothing).error_code to be "malformed_headers"
     expect H.smuggling_conflicts({headers: [{name: "Content-Length", value: "1"}, {name: "Transfer-Encoding", value: "chunked"}]}).error_code to be "transfer_encoding_and_content_length"
 end
 
-test "validate_framing_headers reports framing errors and accepts malformed input safely"
+test "validate_framing_headers reports framing errors and fails closed on malformed input"
     import web_httparse to H
     set safe to H.validate_framing_headers("not-headers")
-    expect safe.ok to be yes
-    expect safe.status to be "ok"
+    expect safe.ok to be no
+    expect safe.status to be "error"
+    expect safe.error_code to be "malformed_headers"
     expect safe.content_length to be nothing
     set overflowed to H.validate_framing_headers([{name: "Content-Length", value: "9007199254740992"}])
     expect overflowed.ok to be no
@@ -221,7 +227,7 @@ test "validate_framing_headers reports framing errors and accepts malformed inpu
     expect bad_te.count to be 1
 end
 
-test "validate_framing alias detects duplicate chunked and ignores empty header input"
+test "validate_framing alias detects duplicate chunked and fails closed on malformed input"
     import web_httparse to H
     set dup to H.validate_framing([{name: "Transfer-Encoding", value: "chunked, chunked"}])
     expect dup.ok to be no
@@ -229,7 +235,8 @@ test "validate_framing alias detects duplicate chunked and ignores empty header 
     expect dup.error_code to be "duplicate_chunked"
     expect dup.conflicts[0].code to be "duplicate_chunked"
     set none to H.validate_framing("bad")
-    expect none.ok to be yes
+    expect none.ok to be no
+    expect none.error_code to be "malformed_headers"
     expect none.has_transfer_encoding to be no
     expect none.chunked to be no
     set parsed to H.parse_headers("Content-Length: 0\r\n\r\n")

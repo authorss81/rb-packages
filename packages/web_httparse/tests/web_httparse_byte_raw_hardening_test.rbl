@@ -12,7 +12,7 @@ test "framing helpers inspect raw bytes for invalid UTF-8 transfer-encoding"
     expect H.has_transfer_encoding(parsed) to be yes
     expect H.has_transfer_encoding(parsed.headers) to be yes
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "", value_bytes: [255]}]) to be yes
-    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "", value_bytes: [32, 9]}]) to be no
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "", value_bytes: [32, 9]}]) to be yes
     set conflict to H.smuggling_conflicts(parsed)
     expect conflict.ok to be no
     expect conflict.error_code to be "invalid_transfer_encoding"

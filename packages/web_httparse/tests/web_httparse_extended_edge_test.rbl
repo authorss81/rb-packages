@@ -53,20 +53,25 @@ test "parse_headers floors fractional limits and ignores whitespace-only continu
     expect folded.headers[1].value to be "two"
 end
 
-test "find_header skips malformed entries and requires an exact name match"
+test "find_header fails closed on malformed entries and requires an exact name match"
     import web_httparse to H
     set mixed to ["junk", 42, {value: "x"}, {name: "X-Tag", value: "v"}, {name: "X-Tag2", value: "w"}]
-    expect H.find_header(mixed, "x-tag").value to be "v"
-    expect H.find_header(mixed, "X-TAG2").value to be "w"
-    expect H.find_header(mixed, "x-ta") to be nothing
-    expect H.find_header(mixed, "") to be nothing
+    expect H.find_header(mixed, "x-tag") to be nothing
+    expect H.find_header(mixed, "X-TAG2") to be nothing
+    set clean to [{name: "X-Tag", value: "v"}, {name: "X-Tag2", value: "w"}]
+    expect H.find_header(clean, "x-tag").value to be "v"
+    expect H.find_header(clean, "X-TAG2").value to be "w"
+    expect H.find_header(clean, "x-ta") to be nothing
+    expect H.find_header(clean, "") to be nothing
     expect H.find_header({a: 1}, "x") to be nothing
 end
 
-test "header_values skips malformed entries and preserves empty duplicate values"
+test "header_values fails closed on malformed entries and preserves empty duplicate values"
     import web_httparse to H
     set mixed to [{name: "X", value: ""}, {name: "X"}, "junk", {value: "orphan"}, {name: "x", value: "two"}]
-    expect H.header_values(mixed, "x") to be ["", "two"]
+    expect H.header_values(mixed, "x") to be []
+    set clean to [{name: "X", value: ""}, {name: "x", value: "two"}]
+    expect H.header_values(clean, "x") to be ["", "two"]
     expect H.header_values({headers: "bad"}, "x") to be []
     expect H.header_values([{name: "Y", value: "y"}], "") to be []
 end
