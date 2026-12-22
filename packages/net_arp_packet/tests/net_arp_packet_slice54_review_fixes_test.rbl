@@ -1,0 +1,102 @@
+// Slice 54 review fixes for net_arp_packet (pkg-fix-331).
+// Covers bounded record admission for arbitrary-name/anchor-plus-wide DoS
+// records and nested record-payload EtherType/framing smuggling regressions.
+
+test "slice54 anchor-plus-wide arbitrary records fail admission before enumeration"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set names to ["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip"]
+    set values to [1, mac_s, same_ip, mac_t, same_ip]
+    set index to 0
+    while index < 4096
+        set names to push(names, "k" + to_text(index))
+        set values to push(values, index)
+        set index to index + 1
+    end
+    set anchor_wide to collections.namedtuple(names, values)
+    expect net_arp_packet._npa_capped_keys(anchor_wide) is nothing to be yes
+    expect net_arp_packet._npa_record_within_cap(anchor_wide) to be no
+    expect net_arp_packet.checksum_valid(anchor_wide) to be no
+    expect net_arp_packet.is_gratuitous_arp(anchor_wide) to be no
+    set caught_arp to no
+    try
+        net_arp_packet.build_arp(anchor_wide)
+    catch wide_arp_error
+        set caught_arp to yes
+    end
+    expect caught_arp to be yes
+    set caught_eth to no
+    try
+        net_arp_packet.build_ethernet(anchor_wide)
+    catch wide_eth_error
+        set caught_eth to yes
+    end
+    expect caught_eth to be yes
+end
+
+test "slice54 anchor-plus-wide custom-prefix records also fail closed"
+    import net_arp_packet
+    set names to ["opcode", "raw"]
+    set values to [1, [0, 1]]
+    set index to 0
+    while index < 300
+        set names to push(names, "arbitrary_" + to_text(index))
+        set values to push(values, index)
+        set index to index + 1
+    end
+    set wide to collections.namedtuple(names, values)
+    expect net_arp_packet._npa_capped_keys(wide) is nothing to be yes
+    expect net_arp_packet.checksum_valid(wide) to be no
+    expect net_arp_packet.is_gratuitous_arp(wide) to be no
+end
+
+test "slice54 record-wrapped ARP payloads cannot smuggle through non-ARP wrappers"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_s to [10, 0, 0, 2]
+    set ip_t to [10, 0, 0, 2]
+    set arp_record to {opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t}
+    set arp_bytes to net_arp_packet.build_arp(arp_record)
+    set inner_frame to net_arp_packet.build_ethernet({
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        payload: arp_bytes
+    })
+    for each payload_value in [{raw: inner_frame}, {bytes: inner_frame}, {raw: arp_bytes}, {payload: {bytes: inner_frame}}]
+        for each bad_type in [2048, 34525, 34915]
+            set wrapper to {
+                destination: mac_t,
+                source: mac_s,
+                ethertype: bad_type,
+                payload: payload_value
+            }
+            expect net_arp_packet.is_gratuitous_arp(wrapper) to be no
+            expect net_arp_packet.checksum_valid(wrapper) to be no
+            set caught to no
+            try
+                net_arp_packet.build_ethernet(wrapper)
+            catch smuggle_error
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+    end
+    // Partial wrappers that only declare an EtherType cannot bypass either.
+    for each partial in [{ethertype: 2048, payload: {raw: inner_frame}}, {ethertype: 2048, bytes: inner_frame}]
+        expect net_arp_packet.checksum_valid(partial) to be no
+        expect net_arp_packet.is_gratuitous_arp(partial) to be no
+    end
+    // Legitimate ARP wrapping and nested ARP records still resolve.
+    set outer_frame to net_arp_packet.build_ethernet({
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        payload: arp_record
+    })
+    expect net_arp_packet.is_gratuitous_arp(outer_frame) to be yes
+    expect net_arp_packet.checksum_valid(outer_frame) to be yes
+end

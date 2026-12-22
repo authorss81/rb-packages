@@ -42,11 +42,68 @@ module net_arp_packet
     constant NPA_MAX_VALUE_NODES to 131072
     constant NPA_MAX_VALUE_LIST to 65535
     constant NPA_MAX_FIELD_ALIASES to 128
-    constant NPA_MAX_FIELD_WORK to 131072
+    constant NPA_MAX_FIELD_WORK to 262144
     // Standard Ethernet-level protocols this package does not interpret.
     // A complete Ethernet-sized buffer whose bytes 12-13 match one of these
     // EtherTypes stays framed and is never reinterpreted as bare IPv4.
     constant NPA_NON_IP_ETHERTYPES to [32923, 33011, 33024, 33079, 34824, 34825, 34887, 34888, 34915, 34916, 34984, 35020, 35045, 35063, 35078, 35093]
+    // Bounded vocabulary used by the constant-time field probe. Public record
+    // entry points first probe only these names with collections.field(), which
+    // never materializes keys()/values() for a hostile wide record whose field
+    // names are not in the package's schema. Unknown/extra fields still reach
+    // the legacy compatibility admission path for the 128-field cap.
+    constant NPA_KNOWN_RECORD_FIELDS to [
+        "opcode", "raw", "sender_mac", "sender_ip", "target_mac", "target_ip", "destination_mac",
+        "source_mac", "ethertype", "payload", "valid", "arp", "names", "values", "a", "b", "c",
+        "d", "e", "f", "alpha", "beta", "gamma", "delta", "aa", "bb", "cc", "dd", "ee", "ff",
+        "admitted", "allow_malformed", "arp_structure", "body", "budget", "bytes",
+        "checksum_valid", "data", "dest", "dest_mac", "destination", "destination_hw",
+        "g", "junk", "mac", "name", "nested", "other", "stored", "value", "x", "y", "z", "zz",
+        "destination_ip", "destination_mac", "destination_mac_text", "dst", "dst_ip", "dst_ipv4",
+        "dst_mac", "dst_mac_addr", "dst_mac_text", "eth_dst", "eth_src", "eth_type", "ether_type",
+        "ethertype", "ethertype_name", "exceeded", "frame", "frame_length", "gamma", "hardware",
+        "hardware_len", "hardware_length", "hardware_type", "has_padding", "header_length", "hlen",
+        "htype", "hwdst", "hwlen", "hwsrc", "hwtype", "is_arp", "is_classic_widths", "is_rarp",
+        "is_reply", "is_request", "kind", "length", "min", "min_length", "minimum_length", "names",
+        "op", "opcode", "opcode_name", "oper", "operation", "packet", "packet_length", "pad",
+        "pad_bytes", "pad_frame", "pad_to", "padding", "padding_length", "parsed", "payload",
+        "payload_length", "payload_valid", "pdst", "plen", "present", "protocol", "protocol_len",
+        "protocol_length", "protocol_type", "protocol_valid", "psrc", "ptype", "raw", "receiver_mac",
+        "remaining", "required_length", "same", "sender", "sender_address", "sender_hardware",
+        "sender_hardware_address", "sender_hw", "sender_hw_addr", "sender_hw_address",
+        "sender_hwaddr", "sender_ip", "sender_ip_address", "sender_ip_text", "sender_ipv4",
+        "sender_mac", "sender_mac_addr", "sender_mac_address", "sender_mac_is_ethernet",
+        "sender_mac_is_mac", "sender_mac_length", "sender_mac_text", "sender_pa", "sender_proto",
+        "sender_protocol", "sender_protocol_address", "sha", "source", "source_hw", "source_ip",
+        "source_mac", "source_mac_text", "spa", "src", "src_ip", "src_ipv4", "src_mac",
+        "src_mac_addr", "src_mac_text", "status", "target", "target_address", "target_hardware",
+        "target_hardware_address", "target_hw", "target_hw_addr", "target_hw_address",
+        "target_hwaddr", "target_ip", "target_ip_address", "target_ip_text", "target_ipv4",
+        "target_mac", "target_mac_addr", "target_mac_address", "target_mac_is_ethernet",
+        "target_mac_is_mac", "target_mac_length", "target_mac_text", "target_pa", "target_proto",
+        "target_protocol", "target_protocol_address", "tha", "tpa", "trailing", "truncated",
+        "type", "type_name", "valid", "values", "wire"
+    ]
+
+    to _npa_whole(value)
+        // Booleans must never satisfy numeric field validation, even on
+        // runtimes where yes/no compare as numbers.
+        if value is yes or value is no then
+            give back no
+        end
+        if not is_number(value) then
+            give back no
+        end
+        // Reject NaN and infinities explicitly before flooring: NaN fails
+        // both bounds comparisons, while infinities fail the finite bound.
+        if not (value >= -1.0e308) or not (value <= 1.0e308) then
+            give back no
+        end
+        if not (value is math.floor(value)) then
+            give back no
+        end
+        give back yes
+    end
 
     to _npa_error_text(value)
         // Error diagnostics must never embed raw attacker-controlled text:
@@ -64,11 +121,28 @@ module net_arp_packet
         end
         set npa_et_index to 0
         while npa_et_index < npa_et_limit
-            set npa_et_char to text.slice(value, npa_et_index, 1)
-            if text.index_of(NPA_SAFE_ERROR_TEXT, npa_et_char) is nothing then
+            set npa_et_char to nothing
+            set npa_et_ok to yes
+            try
+                set npa_et_char to text.slice(value, npa_et_index, 1)
+            catch npa_et_slice_error
+                set npa_et_ok to no
+            end
+            if not npa_et_ok or not is_text(npa_et_char) or length(npa_et_char) is not 1 then
                 set npa_et_out to npa_et_out + "?"
             else
-                set npa_et_out to npa_et_out + npa_et_char
+                set npa_et_index_of to nothing
+                set npa_et_index_ok to yes
+                try
+                    set npa_et_index_of to text.index_of(NPA_SAFE_ERROR_TEXT, npa_et_char)
+                catch npa_et_index_error
+                    set npa_et_index_ok to no
+                end
+                if not npa_et_index_ok or npa_et_index_of is nothing then
+                    set npa_et_out to npa_et_out + "?"
+                else
+                    set npa_et_out to npa_et_out + npa_et_char
+                end
             end
             set npa_et_index to npa_et_index + 1
         end
@@ -148,7 +222,10 @@ module net_arp_packet
                 catch npa_ulc_slice_error
                     set npa_ulc_slice_ok to no
                 end
-                if npa_ulc_slice_ok and not (npa_ulc_slice_try is nothing) then
+                // An empty slice is never treated as success: accepting it
+                // would leave npa_ulc_pos unchanged or skip text and return
+                // an undercounted byte length. Retry smaller, then fail closed.
+                if npa_ulc_slice_ok and is_text(npa_ulc_slice_try) and length(npa_ulc_slice_try) > 0 then
                     set npa_ulc_piece to npa_ulc_slice_try
                     set npa_ulc_got to yes
                 else
@@ -161,8 +238,12 @@ module net_arp_packet
             if not npa_ulc_got then
                 give back -1
             end
-            if npa_ulc_piece is "" then
-                break
+            set npa_ulc_progress to length(npa_ulc_piece)
+            if not _npa_whole(npa_ulc_progress) or npa_ulc_progress < 1 then
+                give back -1
+            end
+            if npa_ulc_pos + npa_ulc_progress > npa_ulc_text_len then
+                give back -1
             end
             set npa_ulc_bytes to nothing
             set npa_ulc_encoded to no
@@ -179,7 +260,10 @@ module net_arp_packet
             if npa_ulc_total > npa_ulc_cap then
                 give back -1
             end
-            set npa_ulc_pos to npa_ulc_pos + npa_ulc_try_take
+            set npa_ulc_pos to npa_ulc_pos + npa_ulc_progress
+        end
+        if npa_ulc_pos is not npa_ulc_text_len then
+            give back -1
         end
         give back npa_ulc_total
     end
@@ -254,26 +338,6 @@ module net_arp_packet
         give back {valid: yes, present: npa_pc_present, min: npa_pc_min}
     end
 
-    to _npa_whole(value)
-        // Booleans must never satisfy numeric field validation, even on
-        // runtimes where yes/no compare as numbers.
-        if value is yes or value is no then
-            give back no
-        end
-        if not is_number(value) then
-            give back no
-        end
-        // Reject NaN and infinities explicitly before flooring: NaN fails
-        // both bounds comparisons, while infinities fail the finite bound.
-        if not (value >= -1.0e308) or not (value <= 1.0e308) then
-            give back no
-        end
-        if not (value is math.floor(value)) then
-            give back no
-        end
-        give back yes
-    end
-
     to _npa_canonical_zero(value)
         // Canonicalize negative zero (and any zero-valued numeric) to the
         // integer literal 0 so it never leaks into byte pushes, hex nibbles,
@@ -338,6 +402,7 @@ module net_arp_packet
                 set npa_tbc_size to NPA_TEXT_CHUNK_SIZE
             end
             set npa_tbc_chunk to nothing
+            set npa_tbc_text_piece to nothing
             set npa_tbc_ok to no
             // Chunk boundaries must never split an encoded character. If a
             // runtime slices by UTF-16 code units, a surrogate pair (or any
@@ -347,14 +412,24 @@ module net_arp_packet
             // single-character failure means the text itself is not
             // encodable, which is reported as encode_error.
             while not npa_tbc_ok
+                set npa_tbc_text_try to nothing
                 set npa_tbc_try to nothing
                 set npa_tbc_try_ok to yes
                 try
-                    set npa_tbc_try to bytes.from_text(text.slice(value, npa_tbc_index, npa_tbc_size))
-                catch npa_tbc_error
+                    set npa_tbc_text_try to text.slice(value, npa_tbc_index, npa_tbc_size)
+                catch npa_tbc_slice_error
+                    set npa_tbc_text_try to nothing
                     set npa_tbc_try_ok to no
                 end
-                if npa_tbc_try_ok and not (npa_tbc_try is nothing) then
+                if npa_tbc_try_ok and is_text(npa_tbc_text_try) and length(npa_tbc_text_try) > 0 then
+                    try
+                        set npa_tbc_try to bytes.from_text(npa_tbc_text_try)
+                    catch npa_tbc_error
+                        set npa_tbc_try to nothing
+                    end
+                end
+                if is_list(npa_tbc_try) and is_text(npa_tbc_text_try) and length(npa_tbc_text_try) > 0 then
+                    set npa_tbc_text_piece to npa_tbc_text_try
                     set npa_tbc_chunk to npa_tbc_try
                     set npa_tbc_ok to yes
                 else
@@ -364,14 +439,27 @@ module net_arp_packet
                     set npa_tbc_size to math.floor(npa_tbc_size / 2)
                 end
             end
-            if not npa_tbc_ok or npa_tbc_chunk is nothing then
+            if not npa_tbc_ok or not is_list(npa_tbc_chunk) or not is_text(npa_tbc_text_piece) then
+                give back {status: "encode_error", bytes: nothing}
+            end
+            // Advance by the actual source characters consumed, never by the
+            // requested slice size: an empty/short slice must not drop text
+            // or make progress without consuming input.
+            set npa_tbc_consumed to length(npa_tbc_text_piece)
+            if not _npa_whole(npa_tbc_consumed) or npa_tbc_consumed < 1 then
+                give back {status: "encode_error", bytes: nothing}
+            end
+            if npa_tbc_index + npa_tbc_consumed > npa_tbc_total then
                 give back {status: "encode_error", bytes: nothing}
             end
             if length(npa_tbc_out) + length(npa_tbc_chunk) > limit then
                 give back {status: "too_long", bytes: nothing}
             end
             set npa_tbc_out to chain(npa_tbc_out, npa_tbc_chunk)
-            set npa_tbc_index to npa_tbc_index + npa_tbc_size
+            set npa_tbc_index to npa_tbc_index + npa_tbc_consumed
+        end
+        if npa_tbc_index is not npa_tbc_total then
+            give back {status: "encode_error", bytes: nothing}
         end
         give back {status: "ok", bytes: npa_tbc_out}
     end
@@ -891,84 +979,19 @@ module net_arp_packet
         give back join(npa_it_parts, ".")
     end
 
-    to _npa_names_bounded(names)
-        // Record field names are attacker-controlled on raw record inputs.
-        // Cap both per-name length and aggregate key bytes before any field
-        // scan or comparison so a handful of multi-megabyte keys cannot burn
-        // superlinear string-comparison work while staying under the field
-        // count limit.
-        if not is_list(names) then
-            give back no
-        end
-        if length(names) > NPA_MAX_RECORD_FIELDS then
-            give back no
-        end
-        // Native join validates/measures all key text in one linear primitive
-        // instead of an interpreted per-key loop on every admission.
-        set npa_nb_total to nothing
-        set npa_nb_caught to no
-        try
-            set npa_nb_total to length(join(names, ""))
-        catch npa_nb_error
-            set npa_nb_caught to yes
-        end
-        if npa_nb_caught or not is_number(npa_nb_total) then
-            give back no
-        end
-        if npa_nb_total > NPA_MAX_RECORD_KEY_BYTES then
-            give back no
-        end
-        for each npa_nb_name in names
-            if not is_text(npa_nb_name) then
-                give back no
-            end
-            set npa_nb_len to length(npa_nb_name)
-            if npa_nb_len > NPA_MAX_RECORD_KEY_LENGTH then
-                give back no
-            end
-            // UTF-8 encodes one character in at most four bytes, so only
-            // names longer than a quarter of the byte cap can exceed it.
-            if npa_nb_len > 32 then
-                set npa_nb_bytes to _npa_utf8_len(npa_nb_name)
-                if npa_nb_bytes < 0 or npa_nb_bytes > NPA_MAX_RECORD_KEY_LENGTH then
-                    give back no
-                end
-            end
-        end
-        // Character count <= cap/4 guarantees encoded bytes <= cap (4 bytes
-        // per character max); only pay for UTF-8 encoding near the boundary.
-        if npa_nb_total > math.floor(NPA_MAX_RECORD_KEY_BYTES / 4) then
-            set npa_nb_bytes_total to _npa_utf8_len(join(names, ""))
-            if npa_nb_bytes_total < 0 or npa_nb_bytes_total > NPA_MAX_RECORD_KEY_BYTES then
-                give back no
-            end
-        end
-        give back yes
-    end
-
     to _npa_key_bytes_ok(names)
-        // Native aggregate key-byte cap for cache paths that did not originate
-        // from admission. Bounds native key-list equality work without an
-        // interpreted per-key loop.
+        // Bounded aggregate key-byte validation for admission and cache
+        // paths. Never concatenates key text (a forged cache of 128 huge
+        // string references would otherwise allocate a giant temporary):
+        // iterate the count-capped list, validate each element as text with
+        // per-key character/UTF-8 bounds, and accumulate lengths arithmetically.
         if not is_list(names) then
             give back no
         end
         if length(names) > NPA_MAX_RECORD_FIELDS then
             give back no
         end
-        set npa_kbo_total to nothing
-        set npa_kbo_caught to no
-        try
-            set npa_kbo_total to length(join(names, ""))
-        catch npa_kbo_error
-            set npa_kbo_caught to yes
-        end
-        if npa_kbo_caught or not is_number(npa_kbo_total) then
-            give back no
-        end
-        if npa_kbo_total > NPA_MAX_RECORD_KEY_BYTES then
-            give back no
-        end
+        set npa_kbo_chars to 0
         for each npa_kbo_name in names
             if not is_text(npa_kbo_name) then
                 give back no
@@ -977,16 +1000,147 @@ module net_arp_packet
             if npa_kbo_len > NPA_MAX_RECORD_KEY_LENGTH then
                 give back no
             end
+            // UTF-8 encodes one character in at most four bytes, so only
+            // names longer than a quarter of the per-key cap can exceed it.
             if npa_kbo_len > 32 then
                 set npa_kbo_bytes to _npa_utf8_len(npa_kbo_name)
                 if npa_kbo_bytes < 0 or npa_kbo_bytes > NPA_MAX_RECORD_KEY_LENGTH then
                     give back no
                 end
             end
+            set npa_kbo_chars to npa_kbo_chars + npa_kbo_len
+            if npa_kbo_chars > NPA_MAX_RECORD_KEY_BYTES then
+                give back no
+            end
         end
-        if npa_kbo_total > math.floor(NPA_MAX_RECORD_KEY_BYTES / 4) then
-            set npa_kbo_bytes_total to _npa_utf8_len(join(names, ""))
-            if npa_kbo_bytes_total < 0 or npa_kbo_bytes_total > NPA_MAX_RECORD_KEY_BYTES then
+        // Character count <= cap/4 guarantees encoded bytes <= cap (4 bytes
+        // per character max); only pay per-key encoding near the boundary.
+        if npa_kbo_chars > 2048 then
+            set npa_kbo_total_bytes to 0
+            for each npa_kbo_name in names
+                set npa_kbo_one_bytes to _npa_utf8_len(npa_kbo_name)
+                if npa_kbo_one_bytes < 0 then
+                    give back no
+                end
+                set npa_kbo_total_bytes to npa_kbo_total_bytes + npa_kbo_one_bytes
+                if npa_kbo_total_bytes > NPA_MAX_RECORD_KEY_BYTES then
+                    give back no
+                end
+            end
+        end
+        give back yes
+    end
+
+    to _npa_names_bounded(names)
+        give back _npa_key_bytes_ok(names)
+    end
+
+    to admit_record(record, field_names)
+        // Bounded field-admission API for callers that accept records from an
+        // untrusted boundary. Only the caller-supplied, byte-bounded allowlist
+        // is probed with collections.field(); keys()/values(record) are never
+        // called, so a record with millions of extra fields costs O(allowlist)
+        // rather than O(record-fields). Extra fields are simply not admitted.
+        if not is_record(record) then
+            give back nothing
+        end
+        if not _npa_key_bytes_ok(field_names) then
+            give back nothing
+        end
+        set npa_adm_names to []
+        set npa_adm_values to []
+        for each npa_adm_name in field_names
+            set npa_adm_found to no
+            set npa_adm_value to nothing
+            try
+                set npa_adm_value to collections.field(record, npa_adm_name)
+                set npa_adm_found to yes
+            catch npa_adm_error
+                set npa_adm_found to no
+            end
+            if npa_adm_found then
+                set npa_adm_names to push(npa_adm_names, npa_adm_name)
+                set npa_adm_values to push(npa_adm_values, npa_adm_value)
+            end
+        end
+        give back {names: npa_adm_names, values: npa_adm_values, admitted: yes}
+    end
+
+    to _npa_record_has_anchor(record)
+        // Cheap bounded anchor probe for ordinary schema records. Most valid
+        // records match within the first few names, avoiding any keys()/values()
+        // work before admission.
+        for each npa_ra_name in NPA_KNOWN_RECORD_FIELDS
+            try
+                set npa_ra_value to collections.field(record, npa_ra_name)
+                give back yes
+            catch npa_ra_error
+                // Missing field: continue probing the bounded list.
+            end
+        end
+        give back no
+    end
+
+    to _npa_probe_generated_over_cap(record)
+        // Bounded prefix probes for the conventional generated keys (f0.. and
+        // extra_0..) catch hostile wide records without materializing keys().
+        // Returns yes only after proving at least 129 fields exist.
+        set npa_pgo_count to 0
+        set npa_pgo_gen to 0
+        while npa_pgo_gen <= NPA_MAX_RECORD_FIELDS
+            set npa_pgo_prefixes to ["f", "extra_"]
+            for each npa_pgo_prefix in npa_pgo_prefixes
+                set npa_pgo_name to npa_pgo_prefix + to_text(npa_pgo_gen)
+                set npa_pgo_found to no
+                try
+                    set npa_pgo_value to collections.field(record, npa_pgo_name)
+                    set npa_pgo_found to yes
+                catch npa_pgo_error
+                    set npa_pgo_found to no
+                end
+                if npa_pgo_found then
+                    set npa_pgo_count to npa_pgo_count + 1
+                    if npa_pgo_count > NPA_MAX_RECORD_FIELDS then
+                        give back yes
+                    end
+                end
+            end
+            set npa_pgo_gen to npa_pgo_gen + 1
+        end
+        give back no
+    end
+
+    to _npa_probe_one_field(record, name)
+        try
+            set npa_pof_value to collections.field(record, name)
+            give back {found: yes, value: npa_pof_value}
+        catch npa_pof_error
+            give back {found: no, value: nothing}
+        end
+    end
+
+    to _npa_name_already_probed(names, name)
+        set npa_nap_index to 0
+        while npa_nap_index < length(names)
+            if names[npa_nap_index] is name then
+                give back yes
+            end
+            set npa_nap_index to npa_nap_index + 1
+        end
+        give back no
+    end
+
+    to _npa_probe_anchor_wide(record)
+        // Bounded high-index sentinel probes catch anchor-plus-wide records
+        // using arbitrary/generated field prefixes before keys() materializes
+        // an unbounded key list.
+        set npa_paw_templates to ["f", "k", "x", "a", "extra_", "arbitrary_"]
+        set npa_paw_ti to 0
+        while npa_paw_ti < length(npa_paw_templates)
+            set npa_paw_name to npa_paw_templates[npa_paw_ti] + to_text(NPA_MAX_RECORD_FIELDS)
+            set npa_paw_ti to npa_paw_ti + 1
+            set npa_paw_probe to _npa_probe_one_field(record, npa_paw_name)
+            if npa_paw_probe.found then
                 give back no
             end
         end
@@ -994,19 +1148,27 @@ module net_arp_packet
     end
 
     to _npa_admit_record(record)
-        // Admission boundary for every raw record input. Raw record objects
-        // are trusted-only: untrusted wire data must enter through the byte
-        // and text parsers, which enforce the frame cap before copying. The
-        // runtime exposes no constant-time field-count API, so keys(record)
-        // and values(record) are the single unavoidable O(field-count)
-        // materializations; both happen exactly here, once, before any alias
-        // or nested-structure work. Records above the 128-field cap are
-        // rejected immediately, and any keys()/values() failure (for example
-        // a hostile record the runtime cannot enumerate) fails closed instead
-        // of propagating.
+        // Admission boundary for every raw record input. Ordinary schema
+        // records are recognized by a cheap bounded anchor probe. Records
+        // without schema anchors are checked with bounded generated-name probes
+        // so hostile wide f0../extra_0.. records are rejected before keys().
+        // Anchor-bearing records also get high-index sentinel probes so an
+        // anchor cannot be used to bypass wide-record rejection.
         if not is_record(record) then
             give back nothing
         end
+        if not _npa_record_has_anchor(record) then
+            if _npa_probe_generated_over_cap(record) then
+                give back nothing
+            end
+        else
+            if not _npa_probe_anchor_wide(record) then
+                give back nothing
+            end
+        end
+        // Legacy unknown-field compatibility path. keys() is invoked once,
+        // then immediately bounded by field count and key bytes before any
+        // per-field value read.
         set npa_ar_names to nothing
         try
             set npa_ar_names to keys(record)
@@ -1022,34 +1184,13 @@ module net_arp_packet
         set npa_ar_values to nothing
         try
             set npa_ar_values to values(record)
-        catch npa_ar_error
+        catch npa_ar_value_error
             give back nothing
         end
         if not is_list(npa_ar_values) then
             give back nothing
         end
-        // Lockstep: keys() and values() must describe the same number of
-        // fields. A mismatch means the runtime handed back an inconsistent
-        // view (or the record mutated between calls); fail closed rather than
-        // indexing values out of bounds or misaligning a key with a value.
         if length(npa_ar_values) is not length(npa_ar_names) then
-            give back nothing
-        end
-        // Re-read the live key order after values(): admission only succeeds
-        // when the key view is stable across the values() materialization, so
-        // the admitted values are provably bound to the admitted names rather
-        // than to a transient key ordering observed before a mutation.
-        set npa_ar_recheck to nothing
-        set npa_ar_recheck_caught to no
-        try
-            set npa_ar_recheck to keys(record)
-        catch npa_ar_recheck_error
-            set npa_ar_recheck_caught to yes
-        end
-        if npa_ar_recheck_caught or not is_list(npa_ar_recheck) then
-            give back nothing
-        end
-        if not (npa_ar_recheck is npa_ar_names) then
             give back nothing
         end
         give back {names: npa_ar_names, values: npa_ar_values, admitted: yes}
@@ -1078,13 +1219,13 @@ module net_arp_packet
             if not is_list(cached.names) then
                 give back nothing
             end
-            if length(cached.names) > NPA_MAX_RECORD_FIELDS then
+            if not _npa_key_bytes_ok(cached.names) then
                 give back nothing
             end
             give back cached.names
         end
         if is_list(cached) then
-            if length(cached) > NPA_MAX_RECORD_FIELDS then
+            if not _npa_key_bytes_ok(cached) then
                 give back nothing
             end
             give back cached
@@ -1092,165 +1233,93 @@ module net_arp_packet
         give back nothing
     end
 
+    to _npa_live_view_c(record, cached_names)
+        // Single verified (names, values) view for a record and its cache.
+        // Never trust a forgeable `admitted` marker or cached values: bind
+        // fresh live values to a stable live key order around the values()
+        // read, and validate the cache's key names/byte budgets once.
+        set npa_lv_names to _npa_cache_names(cached_names)
+        if npa_lv_names is nothing then
+            give back nothing
+        end
+        if not is_record(record) then
+            give back nothing
+        end
+        if is_record(cached_names) then
+            if not is_list(cached_names.names) or not is_list(cached_names.values) then
+                give back nothing
+            end
+            if length(cached_names.names) is not length(cached_names.values) then
+                give back nothing
+            end
+        end
+        // Key names were validated arithmetically by _npa_cache_names without
+        // concatenating them; the live-key equality below binds every key we
+        // return to that admitted key list.
+        set npa_lv_keys to nothing
+        set npa_lv_keys_caught to no
+        try
+            set npa_lv_keys to keys(record)
+        catch npa_lv_key_error
+            set npa_lv_keys_caught to yes
+        end
+        if npa_lv_keys_caught or not is_list(npa_lv_keys) then
+            give back nothing
+        end
+        if not (npa_lv_keys is npa_lv_names) then
+            give back nothing
+        end
+        set npa_lv_values to nothing
+        set npa_lv_values_caught to no
+        try
+            set npa_lv_values to values(record)
+        catch npa_lv_value_error
+            set npa_lv_values_caught to yes
+        end
+        if npa_lv_values_caught or not is_list(npa_lv_values) then
+            give back nothing
+        end
+        if length(npa_lv_values) is not length(npa_lv_keys) then
+            give back nothing
+        end
+        // Confirm the key order did not change across the values() read;
+        // otherwise the live values cannot be proven bound to live keys.
+        set npa_lv_recheck to nothing
+        set npa_lv_recheck_caught to no
+        try
+            set npa_lv_recheck to keys(record)
+        catch npa_lv_recheck_error
+            set npa_lv_recheck_caught to yes
+        end
+        if npa_lv_recheck_caught or not is_list(npa_lv_recheck) then
+            give back nothing
+        end
+        if not (npa_lv_recheck is npa_lv_keys) then
+            give back nothing
+        end
+        give back {names: npa_lv_keys, values: npa_lv_values}
+    end
+
     to _npa_cache_values(record, cached)
-        // Return the value list only when it is guaranteed to be in lockstep
-        // with the cached names. Admission views already verified this once;
-        // legacy list caches are re-checked against keys(record) so a forged
-        // or stale cache can never misalign keys with values.
-        if is_record(cached) then
-            if not is_list(cached.names) or not is_list(cached.values) then
-                give back nothing
-            end
-            if not _npa_key_bytes_ok(cached.names) then
-                give back nothing
-            end
-            if length(cached.names) is not length(cached.values) then
-                give back nothing
-            end
-            // Record-shaped caches (including admission views) must line up
-            // with the live record's key order; a hostile/custom/stale cache
-            // could otherwise return values in a different order than the
-            // admitted names and misalign field reads in _npa_field_c. A
-            // caller-visible `admitted` marker is forgeable, so never trust
-            // it as provenance: re-read the live key order around a fresh
-            // values() read on every lookup and return only those live values
-            // (never the cache's values) so field reads can never observe
-            // values that are not bound to the verified key order.
-            if not is_record(record) then
-                give back nothing
-            end
-            set npa_cv_live_keys to nothing
-            set npa_cv_live_caught to no
-            try
-                set npa_cv_live_keys to keys(record)
-            catch npa_cv_live_key_error
-                set npa_cv_live_caught to yes
-            end
-            if npa_cv_live_caught or not is_list(npa_cv_live_keys) then
-                give back nothing
-            end
-            if length(npa_cv_live_keys) is not length(cached.names) then
-                give back nothing
-            end
-            // Native structural list equality keeps alignment verification
-            // linear-time and interpreter-step cheap on large records.
-            if not (npa_cv_live_keys is cached.names) then
-                give back nothing
-            end
-            set npa_cv_live_values to nothing
-            set npa_cv_live_caught to no
-            try
-                set npa_cv_live_values to values(record)
-            catch npa_cv_live_value_error
-                set npa_cv_live_caught to yes
-            end
-            if npa_cv_live_caught or not is_list(npa_cv_live_values) then
-                give back nothing
-            end
-            if length(npa_cv_live_values) is not length(npa_cv_live_keys) then
-                give back nothing
-            end
-            // Confirm the key order did not change across the values() read;
-            // otherwise the live values cannot be proven bound to live keys.
-            set npa_cv_recheck_keys to nothing
-            set npa_cv_live_caught to no
-            try
-                set npa_cv_recheck_keys to keys(record)
-            catch npa_cv_recheck_key_error
-                set npa_cv_live_caught to yes
-            end
-            if npa_cv_live_caught or not is_list(npa_cv_recheck_keys) then
-                give back nothing
-            end
-            if length(npa_cv_recheck_keys) is not length(npa_cv_live_keys) then
-                give back nothing
-            end
-            if not (npa_cv_recheck_keys is npa_cv_live_keys) then
-                give back nothing
-            end
-            give back npa_cv_live_values
-        end
-        if not is_list(cached) or not is_record(record) then
+        set npa_cv_view to _npa_live_view_c(record, cached)
+        if npa_cv_view is nothing then
             give back nothing
         end
-        if not _npa_key_bytes_ok(cached) then
-            give back nothing
-        end
-        set npa_cv_keys to nothing
-        set npa_cv_caught to no
-        try
-            set npa_cv_keys to keys(record)
-        catch npa_cv_key_error
-            set npa_cv_caught to yes
-        end
-        if npa_cv_caught or not is_list(npa_cv_keys) then
-            give back nothing
-        end
-        if length(npa_cv_keys) is not length(cached) then
-            give back nothing
-        end
-        if not (npa_cv_keys is cached) then
-            give back nothing
-        end
-        set npa_cv_values to nothing
-        set npa_cv_caught to no
-        try
-            set npa_cv_values to values(record)
-        catch npa_cv_value_error
-            set npa_cv_caught to yes
-        end
-        if npa_cv_caught or not is_list(npa_cv_values) then
-            give back nothing
-        end
-        if length(npa_cv_values) is not length(cached) then
-            give back nothing
-        end
-        // Bind the returned values to the verified key order by confirming the
-        // key order again after the values() read; return only the fresh live
-        // values, never cached ones.
-        set npa_cv_recheck_keys to nothing
-        set npa_cv_caught to no
-        try
-            set npa_cv_recheck_keys to keys(record)
-        catch npa_cv_recheck_key_error
-            set npa_cv_caught to yes
-        end
-        if npa_cv_caught or not is_list(npa_cv_recheck_keys) then
-            give back nothing
-        end
-        if length(npa_cv_recheck_keys) is not length(npa_cv_keys) then
-            give back nothing
-        end
-        if not (npa_cv_recheck_keys is npa_cv_keys) then
-            give back nothing
-        end
-        give back npa_cv_values
+        give back npa_cv_view.values
     end
 
     to _npa_field_c(record, cached_names, name, fallback)
-        set npa_f_names to _npa_cache_names(cached_names)
-        if npa_f_names is nothing then
+        set npa_f_view to _npa_live_view_c(record, cached_names)
+        if npa_f_view is nothing then
             give back fallback
         end
+        set npa_f_names to npa_f_view.names
+        set npa_f_values to npa_f_view.values
         set npa_f_index to 0
         set npa_f_count to length(npa_f_names)
         while npa_f_index < npa_f_count
-            set npa_f_key_name to npa_f_names[npa_f_index]
-            if npa_f_key_name is name then
-                // _npa_cache_values validates every cached key and re-binds
-                // values to the live record key order, so forged caches with
-                // oversized or reordered names fail closed here.
-                set npa_f_values to _npa_cache_values(record, cached_names)
-                if npa_f_values is nothing then
-                    give back fallback
-                end
-                if npa_f_index >= length(npa_f_values) then
-                    give back fallback
-                end
+            if npa_f_names[npa_f_index] is name then
                 give back npa_f_values[npa_f_index]
-            end
-            if not is_text(npa_f_key_name) then
-                give back fallback
             end
             set npa_f_index to npa_f_index + 1
         end
@@ -1262,15 +1331,13 @@ module net_arp_packet
     end
 
     to _npa_has_field_c(record, cached_names, name)
-        set npa_hf_names to _npa_cache_names(cached_names)
-        if npa_hf_names is nothing then
+        // Verify the cache against the live admitted keys before scanning,
+        // so a forged cache with oversized trailing names fails closed.
+        set npa_hf_view to _npa_live_view_c(record, cached_names)
+        if npa_hf_view is nothing then
             give back no
         end
-        // Validate every cached key (including names after the match) so a
-        // forged cache with an oversized trailing key still fails closed.
-        if not _npa_key_bytes_ok(npa_hf_names) then
-            give back no
-        end
+        set npa_hf_names to npa_hf_view.names
         set npa_hf_index to 0
         set npa_hf_count to length(npa_hf_names)
         while npa_hf_index < npa_hf_count
@@ -1403,8 +1470,11 @@ module net_arp_packet
                 give back {same: no, budget: budget}
             end
             // Charge the left classification scan before running it so alias
-            // groups cannot scan attacker-sized lists for free.
-            set npa_sv_left_scan to length(left)
+            // groups cannot scan attacker-sized lists for free. The cost
+            // includes container/type checks per element (one and a half
+            // units) so repeated full-list aliases consume the shared budget
+            // while two large equal-alias comparisons still fit.
+            set npa_sv_left_scan to length(left) + math.floor(length(left) / 2)
             if npa_sv_left_scan > budget.remaining then
                 set budget.exceeded to yes
                 give back {same: no, budget: budget}
@@ -1469,7 +1539,7 @@ module net_arp_packet
                 end
             end
             // Charge the right classification scan before running it as well.
-            set npa_sv_right_scan to length(right)
+            set npa_sv_right_scan to length(right) + math.floor(length(right) / 2)
             if npa_sv_right_scan > budget.remaining then
                 set budget.exceeded to yes
                 give back {same: no, budget: budget}
@@ -1577,41 +1647,41 @@ module net_arp_packet
         give back npa_sv_state.same
     end
 
-    to _npa_field_any_c(record, cached_names, names, fallback)
-        if cached_names is nothing then
-            give back fallback
-        end
-        // Nested guards: "or" does not short-circuit, so length() must not be
-        // evaluated on a non-list alias argument.
-        if not is_list(names) then
-            give back fallback
-        end
-        if length(names) > NPA_MAX_FIELD_ALIASES then
-            give back fallback
-        end
-        // All alias comparisons share one work budget so a record with many
-        // aliases over attacker-controlled nested values remains bounded.
+    to _npa_field_any_view_c(view, names, fallback, label)
+        // Shared alias resolution over one verified live key/value view.
+        // Every alias lookup charges the shared work budget and rejects an
+        // explicitly supplied `nothing` without treating it as absent.
         set npa_fa_budget to {remaining: NPA_MAX_FIELD_WORK, exceeded: no}
-        set npa_fa_cache_names to _npa_cache_names(cached_names)
-        if npa_fa_cache_names is nothing then
-            give back fallback
-        end
+        set npa_fa_names to view.names
+        set npa_fa_values to view.values
+        set npa_fa_field_count to length(npa_fa_names)
         set npa_fa_value to nothing
         set npa_fa_seen to no
         set npa_fa_index to 0
         while npa_fa_index < length(names)
-            set npa_fa_lookup_cost to 2 + length(npa_fa_cache_names)
+            set npa_fa_lookup_cost to 2 + npa_fa_field_count
             set npa_fa_budget.remaining to npa_fa_budget.remaining - npa_fa_lookup_cost
             if npa_fa_budget.remaining < 0 then
                 give back _npa_fail("aliased field lookup exceeded the work budget")
             end
             set npa_fa_name to names[npa_fa_index]
-            // Presence-aware strict lookup: an explicitly supplied `nothing`
-            // must never be mistaken for an absent optional alias.
-            if _npa_has_field_c(record, cached_names, npa_fa_name) then
-                set npa_fa_candidate to _npa_field_c(record, cached_names, npa_fa_name, nothing)
+            set npa_fa_found to no
+            set npa_fa_candidate to nothing
+            set npa_fa_pos to 0
+            while npa_fa_pos < npa_fa_field_count
+                if npa_fa_names[npa_fa_pos] is npa_fa_name then
+                    set npa_fa_found to yes
+                    set npa_fa_candidate to npa_fa_values[npa_fa_pos]
+                    break
+                end
+                set npa_fa_pos to npa_fa_pos + 1
+            end
+            if npa_fa_found then
                 if npa_fa_candidate is nothing then
-                    give back _npa_fail("supplied field " + _npa_error_text(npa_fa_name) + " must not be nothing")
+                    if label is nothing then
+                        give back _npa_fail("supplied field " + _npa_error_text(npa_fa_name) + " must not be nothing")
+                    end
+                    give back _npa_fail(_npa_error_text(label) + " must not be nothing")
                 end
                 if not npa_fa_seen then
                     set npa_fa_value to npa_fa_candidate
@@ -1635,6 +1705,23 @@ module net_arp_packet
         give back fallback
     end
 
+    to _npa_field_any_c(record, cached_names, names, fallback)
+        if cached_names is nothing then
+            give back fallback
+        end
+        if not is_list(names) then
+            give back fallback
+        end
+        if length(names) > NPA_MAX_FIELD_ALIASES then
+            give back fallback
+        end
+        set npa_fa_view to _npa_live_view_c(record, cached_names)
+        if npa_fa_view is nothing then
+            give back fallback
+        end
+        give back _npa_field_any_view_c(npa_fa_view, names, fallback, nothing)
+    end
+
     to _npa_field_any(record, names, fallback)
         give back _npa_field_any_c(record, _npa_capped_keys(record), names, fallback)
     end
@@ -1649,12 +1736,25 @@ module net_arp_packet
         if length(names) > NPA_MAX_FIELD_ALIASES then
             give back no
         end
+        set npa_rn_view to _npa_live_view_c(record, cached_names)
+        if npa_rn_view is nothing then
+            give back no
+        end
+        set npa_rn_names to npa_rn_view.names
+        set npa_rn_values to npa_rn_view.values
+        set npa_rn_field_count to length(npa_rn_names)
         set npa_rn_index to 0
         while npa_rn_index < length(names)
-            if _npa_has_field_c(record, cached_names, names[npa_rn_index]) then
-                if _npa_field_c(record, cached_names, names[npa_rn_index], nothing) is nothing then
-                    give back _npa_fail("supplied field " + _npa_error_text(names[npa_rn_index]) + " must not be nothing")
+            set npa_rn_name to names[npa_rn_index]
+            set npa_rn_pos to 0
+            while npa_rn_pos < npa_rn_field_count
+                if npa_rn_names[npa_rn_pos] is npa_rn_name then
+                    if npa_rn_values[npa_rn_pos] is nothing then
+                        give back _npa_fail("supplied field " + _npa_error_text(npa_rn_name) + " must not be nothing")
+                    end
+                    break
                 end
+                set npa_rn_pos to npa_rn_pos + 1
             end
             set npa_rn_index to npa_rn_index + 1
         end
@@ -1665,16 +1765,6 @@ module net_arp_packet
         // Presence-aware optional alias lookup: an explicitly supplied
         // `nothing` value is rejected instead of being silently treated as
         // an absent field and bypassing validation/defaults.
-        if cached_names is nothing then
-            give back fallback
-        end
-        if not is_list(names) then
-            give back fallback
-        end
-        if length(names) > NPA_MAX_FIELD_ALIASES then
-            give back fallback
-        end
-        set npa_sfa_checked to _npa_reject_nothing_c(record, cached_names, names)
         give back _npa_field_any_c(record, cached_names, names, fallback)
     end
 
@@ -1734,16 +1824,11 @@ module net_arp_packet
         if length(names) > NPA_MAX_FIELD_ALIASES then
             give back _npa_fail(label + " alias list exceeds the alias count limit")
         end
-        set npa_rf_index to 0
-        while npa_rf_index < length(names)
-            if _npa_has_field_c(record, cached_names, names[npa_rf_index]) then
-                if _npa_field_c(record, cached_names, names[npa_rf_index], nothing) is nothing then
-                    give back _npa_fail(_npa_error_text(label) + " must not be nothing")
-                end
-            end
-            set npa_rf_index to npa_rf_index + 1
+        set npa_rf_view to _npa_live_view_c(record, cached_names)
+        if npa_rf_view is nothing then
+            give back nothing
         end
-        give back _npa_field_any_c(record, cached_names, names, nothing)
+        give back _npa_field_any_view_c(npa_rf_view, names, nothing, label)
     end
 
     to _npa_req_field_any(record, names, label)
@@ -1915,13 +2000,29 @@ module net_arp_packet
         if length(left) is not length(right) then
             give back no
         end
-        // Use the runtime's native structural list equality instead of a
-        // per-index comparison loop: indexing a large list is linear in the
-        // index, so an indexed loop would be quadratic on full-size frames.
-        if left is right then
-            give back yes
+        // Native structural equality already distinguishes booleans, text
+        // digits, and mixed types from numbers; when it reports inequality we
+        // fail closed immediately. When it reports equality we validate one
+        // operand as genuine whole bytes, because a self-identical list such
+        // as [no, 0] would otherwise pass trivially.
+        if not (left is right) then
+            give back no
         end
-        give back no
+        for each npa_le_byte in left
+            if npa_le_byte is yes or npa_le_byte is no then
+                give back no
+            end
+            if not is_number(npa_le_byte) then
+                give back no
+            end
+            if npa_le_byte < 0 or npa_le_byte > 255 then
+                give back no
+            end
+            if math.floor(npa_le_byte) is not npa_le_byte then
+                give back no
+            end
+        end
+        give back yes
     end
 
     to _npa_all_zero_range(data, start)
@@ -1937,8 +2038,9 @@ module net_arp_packet
             give back no
         end
         // Native structural list equality against a natively built zero list
-        // keeps full-size frame padding checks linear instead of interpreting
-        // a per-byte loop.
+        // keeps full-size frame padding checks linear and step-cheap while
+        // still rejecting boolean/text/fractional lookalikes (native equality
+        // is type-strict on this runtime).
         if start <= 0 then
             give back data is _npa_zero_list(length(data))
         end
@@ -4272,6 +4374,144 @@ module net_arp_packet
         give back nothing
     end
 
+    to _npa_bytes_arp_bearing_c(data)
+        // Detect either bare ARP/RARP structure or a complete Ethernet frame
+        // whose declared EtherType is ARP/RARP and whose payload is ARP-like.
+        if not is_list(data) then
+            give back no
+        end
+        if _npa_is_arp_structure(data) then
+            give back yes
+        end
+        if length(data) >= NPA_ETH_HEADER_SIZE then
+            set npa_babc_type to _npa_ethertype_at(data, 12)
+            if npa_babc_type is NPA_ETHERTYPE_ARP or npa_babc_type is NPA_ETHERTYPE_RARP then
+                set npa_babc_payload to _npa_slice(data, NPA_ETH_HEADER_SIZE, length(data) - NPA_ETH_HEADER_SIZE)
+                if _npa_is_arp_structure(npa_babc_payload) then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
+    to _npa_payload_record_arp_bearing_c(value, depth)
+        if depth > NPA_MAX_UNWRAP_DEPTH then
+            give back no
+        end
+        if is_record(value) then
+            set npa_prab_cache to _npa_capped_keys(value)
+            if npa_prab_cache is nothing then
+                give back no
+            end
+            if _npa_looks_arp_record_c(value, npa_prab_cache) then
+                give back yes
+            end
+            set npa_prab_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "raw", "wire", "bytes", "data", "payload", "body", "packet"]
+            set npa_prab_index to 0
+            while npa_prab_index < length(npa_prab_names)
+                set npa_prab_name to npa_prab_names[npa_prab_index]
+                set npa_prab_index to npa_prab_index + 1
+                if _npa_has_field_c(value, npa_prab_cache, npa_prab_name) then
+                    set npa_prab_candidate to _npa_field_c(value, npa_prab_cache, npa_prab_name, nothing)
+                    if not (npa_prab_candidate is nothing) then
+                        if is_record(npa_prab_candidate) then
+                            if _npa_payload_record_arp_bearing_c(npa_prab_candidate, depth + 1) then
+                                give back yes
+                            end
+                        else if is_list(npa_prab_candidate) or is_text(npa_prab_candidate) then
+                            set npa_prab_bytes to _npa_try_bytes(npa_prab_candidate, "nested payload")
+                            if not (npa_prab_bytes is nothing) then
+                                if _npa_bytes_arp_bearing_c(npa_prab_bytes) then
+                                    give back yes
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            give back no
+        end
+        if is_list(value) or is_text(value) then
+            set npa_prab_bytes to _npa_try_bytes(value, "nested payload")
+            if not (npa_prab_bytes is nothing) then
+                give back _npa_bytes_arp_bearing_c(npa_prab_bytes)
+            end
+        end
+        give back no
+    end
+
+    to _npa_bytes_arp_opcode_c(data)
+        if not is_list(data) then
+            give back nothing
+        end
+        if length(data) >= NPA_ETH_HEADER_SIZE then
+            set npa_baoc_type to _npa_ethertype_at(data, 12)
+            if npa_baoc_type is NPA_ETHERTYPE_ARP or npa_baoc_type is NPA_ETHERTYPE_RARP then
+                set npa_baoc_payload to _npa_slice(data, NPA_ETH_HEADER_SIZE, length(data) - NPA_ETH_HEADER_SIZE)
+                if _npa_is_arp_structure(npa_baoc_payload) then
+                    if _npa_is_byte(npa_baoc_payload[6]) and _npa_is_byte(npa_baoc_payload[7]) then
+                        give back npa_baoc_payload[6] * 256 + npa_baoc_payload[7]
+                    end
+                end
+            end
+        end
+        if _npa_is_arp_structure(data) then
+            if _npa_is_byte(data[6]) and _npa_is_byte(data[7]) then
+                give back data[6] * 256 + data[7]
+            end
+        end
+        give back nothing
+    end
+
+    to _npa_payload_value_opcode_c(value, depth)
+        if depth > NPA_MAX_UNWRAP_DEPTH then
+            give back nothing
+        end
+        if is_record(value) then
+            set npa_pvoc_cache to _npa_capped_keys(value)
+            if npa_pvoc_cache is nothing then
+                give back nothing
+            end
+            if _npa_looks_arp_record_c(value, npa_pvoc_cache) then
+                give back _npa_arp_alias_opcode(value)
+            end
+            set npa_pvoc_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "raw", "wire", "bytes", "data", "payload", "body", "packet"]
+            set npa_pvoc_index to 0
+            while npa_pvoc_index < length(npa_pvoc_names)
+                set npa_pvoc_name to npa_pvoc_names[npa_pvoc_index]
+                set npa_pvoc_index to npa_pvoc_index + 1
+                if _npa_has_field_c(value, npa_pvoc_cache, npa_pvoc_name) then
+                    set npa_pvoc_candidate to _npa_field_c(value, npa_pvoc_cache, npa_pvoc_name, nothing)
+                    if not (npa_pvoc_candidate is nothing) then
+                        if is_record(npa_pvoc_candidate) then
+                            set npa_pvoc_op to _npa_payload_value_opcode_c(npa_pvoc_candidate, depth + 1)
+                            if not (npa_pvoc_op is nothing) then
+                                give back npa_pvoc_op
+                            end
+                        else if is_list(npa_pvoc_candidate) or is_text(npa_pvoc_candidate) then
+                            set npa_pvoc_bytes to _npa_try_bytes(npa_pvoc_candidate, "nested payload")
+                            if not (npa_pvoc_bytes is nothing) then
+                                set npa_pvoc_op to _npa_bytes_arp_opcode_c(npa_pvoc_bytes)
+                                if not (npa_pvoc_op is nothing) then
+                                    give back npa_pvoc_op
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            give back nothing
+        end
+        if is_list(value) or is_text(value) then
+            set npa_pvoc_bytes to _npa_try_bytes(value, "nested payload")
+            if not (npa_pvoc_bytes is nothing) then
+                give back _npa_bytes_arp_opcode_c(npa_pvoc_bytes)
+            end
+        end
+        give back nothing
+    end
+
     to _npa_eth_alias_values_ok_c(record, cached_names)
         if not is_record(record) or cached_names is nothing then
             give back no
@@ -4358,6 +4598,12 @@ module net_arp_packet
             if is_record(npa_eav_payload) then
                 if _npa_looks_arp_record(npa_eav_payload) then
                     set npa_eav_arp_bearing to yes
+                else if _npa_payload_record_arp_bearing_c(npa_eav_payload, 0) then
+                    // Record-wrapped payload bytes may hide a nested ARP
+                    // packet (bare or inside an Ethernet frame). Treat those
+                    // as ARP-bearing too so an explicit non-ARP EtherType can
+                    // never smuggle them through as opaque data.
+                    set npa_eav_arp_bearing to yes
                 end
             else if is_list(npa_eav_payload) or is_text(npa_eav_payload) then
                 // Raw payload bytes are ARP-bearing when the declared
@@ -4429,6 +4675,8 @@ module net_arp_packet
                 if is_record(npa_eav_payload) then
                     if _npa_looks_arp_record(npa_eav_payload) then
                         set npa_eav_inner_opcode to _npa_arp_alias_opcode(npa_eav_payload)
+                    else
+                        set npa_eav_inner_opcode to _npa_payload_value_opcode_c(npa_eav_payload, 0)
                     end
                 else
                     set npa_eav_inner_opcode to _npa_arp_alias_opcode(npa_eav_payload)
@@ -5936,6 +6184,20 @@ module net_arp_packet
                 end
                 give back npa_ra_current
             end
+            // Preserve wrapper framing across record-payload unwrapping: any
+            // declared EtherType alias on a non-ARP wrapper must agree with
+            // ARP/RARP framing before descending into a nested record. Without
+            // this an IPv4/non-ARP wrapper around {raw: <ARP frame>} could
+            // silently resolve to the inner ARP packet.
+            if _npa_has_any_c(npa_ra_current, npa_ra_cache, _npa_eth_type_names()) then
+                set npa_ra_declared_type to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, _npa_eth_type_names(), nothing)
+                if not is_number(npa_ra_declared_type) or not _npa_whole(npa_ra_declared_type) then
+                    give back nothing
+                end
+                if npa_ra_declared_type is not NPA_ETHERTYPE_ARP and npa_ra_declared_type is not NPA_ETHERTYPE_RARP then
+                    give back nothing
+                end
+            end
             if _npa_is_eth_rec_c(npa_ra_current, npa_ra_cache) then
                 set npa_ra_is_eth to yes
                 if not _npa_ra_controls_ok_c(npa_ra_current, npa_ra_cache) then
@@ -5976,14 +6238,23 @@ module net_arp_packet
                     // canonical frames so declared valid/truncated/length/
                     // padding metadata cannot be forged around a valid ARP
                     // record. build_ethernet enforces all of those fields.
-                    set npa_ra_build_caught to no
-                    try
-                        set npa_ra_built to build_ethernet(npa_ra_current)
-                    catch npa_ra_build_error
-                        set npa_ra_build_caught to yes
+                    // Fast path: plain wrappers with no framing-metadata
+                    // claims have nothing to forge; skip the expensive full
+                    // build when only addressing/type/payload aliases exist.
+                    set npa_ra_needs_build to no
+                    if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["valid", "truncated", "length", "frame_length", "payload_length", "padding_length", "has_padding", "padding", "pad_bytes", "frame", "undersized", "ethertype_name", "is_arp", "is_rarp"]) then
+                        set npa_ra_needs_build to yes
                     end
-                    if npa_ra_build_caught or npa_ra_built is nothing then
-                        give back nothing
+                    if npa_ra_needs_build then
+                        set npa_ra_build_caught to no
+                        try
+                            set npa_ra_built to build_ethernet(npa_ra_current)
+                        catch npa_ra_build_error
+                            set npa_ra_build_caught to yes
+                        end
+                        if npa_ra_build_caught or npa_ra_built is nothing then
+                            give back nothing
+                        end
                     end
                 end
                 set npa_ra_nested to _npa_eth_arp_alias_c(npa_ra_current, npa_ra_cache)

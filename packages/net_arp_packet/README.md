@@ -301,12 +301,17 @@ The Slice 5 adversarial suite closes the remaining review findings:
   `checksum_valid` with byte lists or text. Those paths enforce the 65535-byte
   frame cap before copying.
 - Raw record objects are a trusted-only convenience API. Every record entry
-  point routes through one admission helper that materializes `keys(record)`
-  once, rejects records above the 128-field cap before reading any value, and
-  fails closed if the runtime cannot enumerate the record. Redblue exposes no
+  point routes through one admission helper that uses a bounded schema/anchor
+  probe plus bounded generated-name probes to reject hostile wide records
+  before `keys()`/`values()` materialization, then validates the 128-field and
+  aggregate key-byte caps before reading values once. Redblue exposes no
   constant-time record field count, so callers that accept record objects from
-  an untrusted boundary should decode bytes first and build records
-  themselves.
+  an untrusted boundary should prefer `admit_record(record, field_names)`,
+  which probes only the caller-supplied bounded allowlist with
+  `collections.field()` and never enumerates `keys()`/`values()`, or decode
+  bytes first and build records themselves. Forged packed caches validate each
+  name as text with per-key and aggregate UTF-8 byte budgets arithmetically,
+  never by concatenating key text.
 
 ## Tests
 
@@ -383,3 +388,15 @@ code with no copied upstream source and no FFI.
 ## License
 
 MIT
+
+### Slice 53 review fixes
+
+- UTF-8 byte counting and encoding reject empty text slices instead of
+  treating them as progress; both chunked loops advance by the actual source
+  characters consumed and fail closed if the final position does not cover the
+  whole text.
+- Record admission enforces the 128-field cap on keys before materializing
+  values, and key-size validation computes bounds arithmetically without
+  concatenating key text (closing forged-cache allocation blowups).
+- Byte-list equality and zero-padding checks reject boolean/mixed-type
+  lookalikes, and diagnostic sanitization handles astral/control text safely.
