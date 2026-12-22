@@ -102,7 +102,7 @@ def decomp_block(version):
         "    // Full canonical decomposition table (NFD) generated from Unicode",
         "    // %s Character Database. Keys are sorted by codepoint and values are" % version,
         "    // fixed-width slots (width %d) padded with U+0000. Hangul syllables are" % width,
-        "    // excluded because composition is algorithmic. Decomposing before",
+        "    // excluded because decomposition/composition is algorithmic. Decomposing before",
         "    // reordering makes canonically equivalent tokens (for example precomposed",
         "    // e-acute plus dot-below and e-dot-below plus acute) converge to one",
         "    // normalized form.",

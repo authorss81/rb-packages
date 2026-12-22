@@ -313,6 +313,7 @@ rb test tests/ai_bm25_rank_slice25_resume_edge_test.rbl
 rb test tests/ai_bm25_rank_slice26_review_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice27_review_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice28_edge_matrix_test.rbl
+rb test tests/ai_bm25_rank_slice29_edge_completion_test.rbl
 ```
 
 ## Attribution

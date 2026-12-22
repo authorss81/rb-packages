@@ -11,6 +11,11 @@ test "canonical: tokenization splits separators and preserves Unicode marks"
     set decomposed to "cafe" + bytes.text([204, 129])
     expect B.tokenize(decomposed) to be ["café"]
     expect B.tokenize("हिन्दी") to be ["हिन्दी"]
+    // Algorithmic Hangul canonical equivalence covers LV precomposed
+    // syllables followed by a trailing jamo as well as full jamo sequences.
+    expect B.tokenize("\uAC00\u11A8", {lowercase: no}) to be ["\uAC01"]
+    expect B.tokenize("\u1100\u1161\u11A8", {lowercase: no}) to be ["\uAC01"]
+    expect B.tokenize("\uAC01", {lowercase: no}) to be ["\uAC01"]
 end
 test "canonical: tokenization options control case length stopwords and numbers"
     import ai_bm25_rank to B

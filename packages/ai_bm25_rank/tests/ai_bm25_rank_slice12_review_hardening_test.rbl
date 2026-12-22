@@ -182,7 +182,9 @@ test "slice12: expanded Unicode normalization folds documented equivalents"
     set cedilla to "\u0327"
     set dot_below to "\u0323"
     expect B.tokenize("a" + acute + cedilla, {lowercase: no}) to be B.tokenize("a" + cedilla + acute, {lowercase: no})
-    expect B.tokenize("a" + acute + cedilla, {lowercase: no}) to be ["a" + cedilla + acute]
+    // Canonical composition composes a with the unblocked acute (ccc 230)
+    // even though the lower-class cedilla (ccc 202) does not compose.
+    expect B.tokenize("a" + acute + cedilla, {lowercase: no}) to be ["\u00E1" + cedilla]
     expect B.tokenize("o" + acute + dot_below, {lowercase: no}) to be B.tokenize("o" + dot_below + acute, {lowercase: no})
     expect B.tokenize("o" + "\u0302" + acute, {lowercase: no}) to be ["ố"]
     expect B.tokenize("a" + "\u0302" + acute, {lowercase: no}) to be ["ấ"]
