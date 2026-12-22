@@ -446,7 +446,7 @@ test "slice3: records conversion handles sparse scalar and malformed inputs"
         end
         give back no
     end
-    set dcth_table to C.from_records([{a: yes, b: no, c: nothing, d: 1.5}, {a: "x"}])
+    set dcth_table to C.from_records([{a: yes, b: no, c: nothing, d: 1.5}, {a: "x"}], {allow_lossy_projection: yes})
     expect dcth_table.header to be ["a", "b", "c", "d"]
     expect dcth_table.rows to be [["true", "false", "", "1.5"], ["x", "", "", ""]]
     expect C.to_csv(dcth_table, {line_ending: "lf"}) to be "a,b,c,d\ntrue,false,,1.5\nx,,,\n"

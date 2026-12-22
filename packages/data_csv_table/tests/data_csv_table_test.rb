@@ -315,7 +315,7 @@ test "to_csv quotes special fields and round-trips unicode data"
     import data_csv_table to C
     set table to C.from_rows([["name", "note"], ["Ada", "a,b"], ["Bob", "say \"hi\""], ["Cy", "line1\r\nline2"], ["Dee", " padded "], ["Eve", "tab\there"], ["Fay", "café 😀"]])
     set rendered to C.to_csv(table)
-    expect rendered to be "name,note\r\nAda,\"a,b\"\r\nBob,\"say \"\"hi\"\"\"\r\nCy,\"line1\r\nline2\"\r\nDee,\" padded \"\r\nEve,tab\there\r\nFay,café 😀\r\n"
+    expect rendered to be "name,note\r\nAda,\"a,b\"\r\nBob,\"say \"\"hi\"\"\"\r\nCy,\"line1\r\nline2\"\r\nDee,\" padded \"\r\nEve,\"tab\there\"\r\nFay,café 😀\r\n"
     set again to C.parse_csv(rendered)
     expect again.header to be table.header
     expect again.rows to be table.rows
@@ -412,7 +412,7 @@ test "to_records and from_records round-trip record-shaped data"
     set rebuilt to C.from_records(records)
     expect rebuilt.header to be ["name", "age"]
     expect rebuilt.rows to be table.rows
-    set sparse to C.from_records([{name: "Ada"}, {name: "Bob", age: 40}])
+    set sparse to C.from_records([{name: "Ada"}, {name: "Bob", age: 40}], {allow_lossy_projection: yes})
     expect sparse.header to be ["name", "age"]
     expect sparse.rows to be [["Ada", ""], ["Bob", "40"]]
     set empty_records to C.from_records([])
@@ -915,6 +915,17 @@ test "parser handles empty fields, delimiter-only rows, and zero-column tables"
     end
     expect zero_width_rejected to be yes
     expect C.to_csv(blank_columns, {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n"
+    set quoted_empty to C.parse_csv("\"\"\n")
+    expect quoted_empty.header to be []
+    expect quoted_empty.rows to be [[]]
+    expect quoted_empty.options.zero_width_rows to be yes
+    expect C.to_csv(quoted_empty, {line_ending: "lf"}) to be "\"\"\n"
+    set quoted_empty_multi to C.parse_csv("\"\"\n\"\"\n")
+    expect quoted_empty_multi.header to be []
+    expect quoted_empty_multi.rows to be [[], []]
+    expect quoted_empty_multi.options.zero_width_rows to be yes
+    expect C.to_csv(quoted_empty_multi, {line_ending: "lf"}) to be "\"\"\n\"\"\n"
+    expect C.parse_rows("\"\"\n") to be [[""]]
     set empty_name to C.from_rows([[""], [""]])
     expect empty_name.header to be [""]
     expect C.to_csv(empty_name, {line_ending: "lf"}) to be "\n\n"
@@ -1186,7 +1197,7 @@ test "mutations preserve options and allow documented duplicate columns"
 end
 test "record conversion handles sparse, scalar, wide, and invalid records"
     import data_csv_table to C
-    set table to C.from_records([{a: yes, b: no, c: nothing, d: 1.5}, {a: "x"}])
+    set table to C.from_records([{a: yes, b: no, c: nothing, d: 1.5}, {a: "x"}], {allow_lossy_projection: yes})
     expect table.header to be ["a", "b", "c", "d"]
     expect table.rows to be [["true", "false", "", "1.5"], ["x", "", "", ""]]
     expect C.to_csv(table, {line_ending: "lf"}) to be "a,b,c,d\ntrue,false,,1.5\nx,,,\n"

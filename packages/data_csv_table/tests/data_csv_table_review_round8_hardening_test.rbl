@@ -105,7 +105,7 @@ test "review8: Unicode format characters cannot hide formula triggers"
     set dangerous to ["\u00ad=1+1", "\u180e+2", "\u206a-3", "\u206f@cmd", "\u061c=4", "\u00ad\u206a+5", "\ufff9=6", "\u206b+7"]
     for each payload in dangerous
         set rendered to C.to_csv([["h"], [payload]], {line_ending: "lf", neutralize_formulas: yes})
-        expect starts_with(rendered, "h\n'") to be yes
+        expect starts_with(rendered, "h\n\"'") to be yes
         set unneutralized to C.to_csv([["h"], [payload]], {line_ending: "lf", neutralize_formulas: no})
         expect contains(unneutralized, payload) to be yes
     end
@@ -212,7 +212,7 @@ test "review8: corrected Unicode Cf ranges neutralize formulas and sanitize erro
     end
     for each payload in payloads
         set rendered to C.to_csv([["h"], [payload]], {line_ending: "lf", neutralize_formulas: yes})
-        expect starts_with(rendered, "h\n'") to be yes
+        expect starts_with(rendered, "h\n\"'") to be yes
         set unneutralized to C.to_csv([["h"], [payload]], {line_ending: "lf", neutralize_formulas: no})
         expect contains(unneutralized, payload) to be yes
     end

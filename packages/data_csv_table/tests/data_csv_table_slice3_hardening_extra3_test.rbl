@@ -173,7 +173,7 @@ test "slice3 extra3: empty projections and record headers preserve shape"
     expect empty_projection.rows to be [[], []]
     expect C.row_count(empty_projection) to be 2
     expect C.column_count(empty_projection) to be 0
-    set explicit to C.from_records([{a: "1", b: "2"}], {has_header: no, header: ["b", "a", "c"]})
+    set explicit to C.from_records([{a: "1", b: "2"}], {has_header: no, header: ["b", "a", "c"], allow_lossy_projection: yes})
     expect explicit.header to be ["b", "a", "c"]
     expect explicit.rows to be [["2", "1", ""]]
     set scalars to C.from_records([{a: yes, b: nothing, c: 1.5}], {header: ["a", "b", "c"]})

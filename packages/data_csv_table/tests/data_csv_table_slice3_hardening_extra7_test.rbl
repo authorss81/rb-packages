@@ -315,9 +315,9 @@ test "slice3 extra7: record conversion handles empty and sparse record sets"
     expect C.to_records([]) to be []
     expect C.from_records([]).header to be []
     expect C.from_records([]).rows to be []
-    expect C.from_records([{a: "1"}], {header: ["a", "b"]}).rows to be [["1", ""]]
-    expect C.from_records([{a: "1"}, {a: "2", b: "3"}]).rows to be [["1", ""], ["2", "3"]]
-    expect C.from_records([{a: "1"}, {}], {header: ["a"]}).rows to be [["1"], [""]]
+    expect C.from_records([{a: "1"}], {header: ["a", "b"], allow_lossy_projection: yes}).rows to be [["1", ""]]
+    expect C.from_records([{a: "1"}, {a: "2", b: "3"}], {allow_lossy_projection: yes}).rows to be [["1", ""], ["2", "3"]]
+    expect C.from_records([{a: "1"}, {}], {header: ["a"], allow_lossy_projection: yes}).rows to be [["1"], [""]]
     expect dct7_raises(to
         C.from_records("bad")
     end) to be yes

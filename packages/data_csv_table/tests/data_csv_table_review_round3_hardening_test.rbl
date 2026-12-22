@@ -125,6 +125,12 @@ test "review3: skip_empty_lines drops blank lines but preserves quoted empty fie
     expect C.parse_rows("a\n   \n\"\"\n", {skip_empty_lines: yes, trim_fields: yes}) to be [["a"], [""]]
     expect C.parse_rows("\"\"\n\n\"\"\n", {skip_empty_lines: yes, zero_width_rows: yes}) to be [[], []]
     expect C.parse_rows("\"\"\n", {skip_empty_lines: yes, zero_width_rows: yes}) to be [[]]
+    set empty_single to C.from_rows([["h"], [""]], {skip_empty_lines: yes})
+    set rendered_empty to C.to_csv(empty_single, {line_ending: "lf", skip_empty_lines: yes})
+    expect rendered_empty to be "h\n\"\"\n"
+    expect C.parse_csv(rendered_empty, {line_ending: "lf", skip_empty_lines: yes}).rows to be [[""]]
+    expect C.parse_rows(rendered_empty, {skip_empty_lines: yes}) to be [["h"], [""]]
+    expect C.to_csv(C.from_rows([["h"], ["x"], [""]]), {line_ending: "lf", skip_empty_lines: yes}) to be "h\nx\n\"\"\n"
 end
 
 test "review3: zero-width rows require zero_width_rows even for empty headers"

@@ -160,9 +160,15 @@ test "review7: from_records rejects unknown keys unless lossy projection is expl
     set blank to C.from_records([{a: "1"}], {header: [], allow_lossy_projection: yes})
     expect blank.header to be []
     expect blank.rows to be [[]]
-    expect C.from_records([{a: "1"}], {header: ["a", "b"]}).rows to be [["1", ""]]
+    expect raises(to ()
+        C.from_records([{a: "1"}], {header: ["a", "b"]})
+    end) to be yes
+    expect C.from_records([{a: "1"}], {header: ["a", "b"], allow_lossy_projection: yes}).rows to be [["1", ""]]
     expect C.from_records([], {header: ["a"]}).rows to be []
-    expect C.from_records([{a: "1"}, {}], {header: ["a"]}).rows to be [["1"], [""]]
+    expect raises(to ()
+        C.from_records([{a: "1"}, {}], {header: ["a"]})
+    end) to be yes
+    expect C.from_records([{a: "1"}, {}], {header: ["a"], allow_lossy_projection: yes}).rows to be [["1"], [""]]
 end
 
 test "review7: raw-list max_rows counts every emitted row"

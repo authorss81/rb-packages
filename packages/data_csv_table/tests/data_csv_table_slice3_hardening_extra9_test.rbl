@@ -252,10 +252,10 @@ test "slice3 extra9: record conversion gaps and failures"
         end
         give back no
     end
-    set records to C.from_records([{b: 2, a: 1}, {a: 3}])
+    set records to C.from_records([{b: 2, a: 1}, {a: 3}], {allow_lossy_projection: yes})
     expect records.header to be ["b", "a"]
     expect records.rows to be [["2", "1"], ["", "3"]]
-    expect length(C.to_records([["a", "b"], ["1"]])) to be 1
+    expect length(C.to_records(C.from_rows([["a", "b"], ["1"]], {allow_lossy_projection: yes}))) to be 1
     expect dct9_raises(to
         C.from_records(["not a record"])
     end) to be yes

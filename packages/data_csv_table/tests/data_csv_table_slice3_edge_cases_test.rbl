@@ -34,7 +34,7 @@ test "slice3 edge: explicit record headers handle duplicates and sparse keys"
         give back no
     end
     set records to [{a: "1", b: "2"}, {b: "3"}]
-    set table to C.from_records(records, {header: ["a", "a", "b"], allow_duplicate_headers: yes})
+    set table to C.from_records(records, {header: ["a", "a", "b"], allow_duplicate_headers: yes, allow_lossy_projection: yes})
     expect table.header to be ["a", "a", "b"]
     expect table.rows to be [["1", "1", "2"], ["", "", "3"]]
     expect C.select_col(table, "a") to be ["1", ""]

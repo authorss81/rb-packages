@@ -108,7 +108,10 @@ test "final review: records conversion rejects malformed records and bad flags"
     expect dctfr_raises(to
         C.from_records([{a: "1"}], {header: ["a"], allow_lossy_projection: "maybe"})
     end) to be yes
-    set out to C.from_records([{a: "1"}], {header: ["a", "b"]})
+    expect dctfr_raises(to
+        C.from_records([{a: "1"}], {header: ["a", "b"]})
+    end) to be yes
+    set out to C.from_records([{a: "1"}], {header: ["a", "b"], allow_lossy_projection: yes})
     expect out.rows to be [["1", ""]]
     expect C.to_records(out)[0].b to be ""
 end

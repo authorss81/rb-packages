@@ -414,12 +414,12 @@ test "resume edge: to_records and from_records reject malformed records and pad 
         end
         give back no
     end
-    set t to C.from_rows([["a", "b"], ["1", "2"], ["3"]])
+    set t to C.from_rows([["a", "b"], ["1", "2"], ["3"]], {allow_lossy_projection: yes})
     set records to C.to_records(t)
     expect records[0].b to be "2"
     expect records[1].b to be ""
     expect C.to_records(C.from_rows([])) to be []
-    set filled to C.from_records([{a: "1"}, {b: "2"}])
+    set filled to C.from_records([{a: "1"}, {b: "2"}], {allow_lossy_projection: yes})
     expect filled.header to be ["a", "b"]
     expect filled.rows to be [["1", ""], ["", "2"]]
     expect C.from_records([], {header: ["a"]}).header to be ["a"]

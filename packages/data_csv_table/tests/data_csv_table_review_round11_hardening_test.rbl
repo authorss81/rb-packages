@@ -61,7 +61,7 @@ test "review11: from_records enforces total budgets during first pass"
     expect raises_with(to ()
         C.from_records([{a: "12345"}, {a: "6"}], {header: ["a"], max_total_chars: 6})
     end, "max_total_chars") to be yes
-    set projected to C.from_records([{a: "1", extra: "123456789"}], {header: ["a"], allow_lossy_projection: yes, max_total_cells: 2, max_total_chars: 2})
+    set projected to C.from_records([{a: "1", extra: "x"}], {header: ["a"], allow_lossy_projection: yes, max_total_cells: 3, max_total_chars: 3})
     expect projected.rows to be [["1"]]
 end
 

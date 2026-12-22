@@ -45,18 +45,22 @@ test "review13: formula prefixing succeeds at max_field_chars boundary"
         end
         give back no
     end
-    set table to C.from_rows([["h"], ["-123456789"]], {max_field_chars: 10})
+    set table to C.from_rows([["h"], ["-123456789"]], {max_field_chars: 11})
     expect C.to_csv(table, {line_ending: "lf"}) to be "h\n'-123456789\n"
     expect C.to_csv(table, {line_ending: "lf", max_output_chars: 14}) to be "h\n'-123456789\n"
     expect raises_with(to ()
         C.to_csv(table, {line_ending: "lf", max_output_chars: 13})
     end, "max_output_chars") to be yes
-    set equals to C.from_rows([["h"], ["=123456789"]], {max_field_chars: 10})
+    set equals to C.from_rows([["h"], ["=123456789"]], {max_field_chars: 11})
     expect C.to_csv(equals, {line_ending: "lf"}) to be "h\n'=123456789\n"
-    set plus to C.from_rows([["h"], ["+123456789"]], {max_field_chars: 10})
+    set plus to C.from_rows([["h"], ["+123456789"]], {max_field_chars: 11})
     expect C.to_csv(plus, {line_ending: "lf"}) to be "h\n'+123456789\n"
-    set at to C.from_rows([["h"], ["@123456789"]], {max_field_chars: 10})
+    set at to C.from_rows([["h"], ["@123456789"]], {max_field_chars: 11})
     expect C.to_csv(at, {line_ending: "lf"}) to be "h\n'@123456789\n"
+    set too_long to C.from_rows([["h"], ["-123456789"]], {max_field_chars: 10})
+    expect raises_with(to ()
+        C.to_csv(too_long, {line_ending: "lf"})
+    end, "max_field_chars") to be yes
 end
 
 test "review13: output accessors enforce output and total budgets"
@@ -167,8 +171,9 @@ test "review13: explicit lossy projection gates missing and ragged shapes"
     end, "not in header") to be yes
     set projected to C.from_records([{a: "1"}], {header: ["a", "b"], allow_lossy_projection: yes})
     expect projected.rows to be [["1", ""]]
-    set legacy to C.from_records([{a: "1"}], {header: ["a", "b"]})
-    expect legacy.rows to be [["1", ""]]
+    expect raises_with(to ()
+        C.from_records([{a: "1"}], {header: ["a", "b"]})
+    end, "missing header column") to be yes
     set short to C.from_rows([["a", "b"], ["1"]], {allow_lossy_projection: no})
     expect raises_with(to ()
         C.to_records(short)
@@ -181,8 +186,9 @@ test "review13: explicit lossy projection gates missing and ragged shapes"
     set records to C.to_records(allow_ragged)
     expect collections.field(records[0], "a") to be "1"
     expect collections.field(records[0], "b") to be "2"
-    set legacy_ragged to C.to_records(C.from_rows([["a", "b"], ["1"]]))
-    expect collections.field(legacy_ragged[0], "b") to be ""
+    expect raises_with(to ()
+        C.to_records(C.from_rows([["a", "b"], ["1"]]))
+    end, "row width") to be yes
 end
 
 test "review13: set_cell pads short rows within max_columns and budgets"

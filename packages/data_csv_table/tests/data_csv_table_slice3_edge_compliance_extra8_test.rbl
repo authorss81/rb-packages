@@ -310,3 +310,31 @@ test "slice3 extra8: writer handles headerless output, aliases, and failures"
         C.format_csv(t, {delimiter: "ab"})
     end) to be yes
 end
+
+test "slice3 extra8: from_records counts projected-away record fields against work budgets"
+    import data_csv_table to C
+    to dct8_raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
+            give back yes
+        end
+        give back no
+    end
+    set ignored_records to []
+    set rec_idx to 0
+    while rec_idx < 4
+        set row_map to {a: "1", ignored_0: "value0", ignored_1: "value1", ignored_2: "value2", ignored_3: "value3", ignored_4: "value4", ignored_5: "value5"}
+        set ignored_records to push(ignored_records, row_map)
+        set rec_idx to rec_idx + 1
+    end
+    expect dct8_raises(to
+        C.from_records(ignored_records, {header: ["a"], allow_lossy_projection: yes, max_total_cells: 8})
+    end) to be yes
+    expect dct8_raises(to
+        C.from_records(ignored_records, {header: ["a"], allow_lossy_projection: yes, max_total_chars: 24})
+    end) to be yes
+    set ok_records to [{a: "1", extra: "z"}]
+    expect C.from_records(ok_records, {header: ["a"], allow_lossy_projection: yes, max_total_cells: 4}).rows to be [["1"]]
+end

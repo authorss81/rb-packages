@@ -601,7 +601,8 @@ test "slice3 extra6: to_records raw rows, normalized headers, and duplicate fail
         end
         give back no
     end
-    expect C.to_records([["a", "b"], [1], [2, yes]]) to be [{a: "1", b: ""}, {a: "2", b: "true"}]
+    set ragged to C.from_rows([["a", "b"], [1], [2, yes]], {allow_lossy_projection: yes})
+    expect C.to_records(ragged) to be [{a: "1", b: ""}, {a: "2", b: "true"}]
     set manual to {version: 2, index: collections.namedtuple(["1", "a"], [0, 1]), kind: "data_csv_table.table", header: [1, "a"], rows: [[yes, no]], options: {}, headers: [1, "a"], columns: [1, "a"], names: [1, "a"], data: [[yes, no]]}
     set records to C.to_records(manual)
     expect length(records) to be 1
@@ -626,7 +627,7 @@ test "slice3 extra6: from_records normalization, normalized duplicates, and fail
         end
         give back no
     end
-    set table to C.from_records([{a: 1, b: yes}, {b: no, c: nothing}])
+    set table to C.from_records([{a: 1, b: yes}, {b: no, c: nothing}], {allow_lossy_projection: yes})
     expect table.header to be ["a", "b", "c"]
     expect table.rows to be [["1", "true", ""], ["", "false", ""]]
     expect C.from_records([{a: "1", b: "2"}], {header: ["a", "a"], allow_duplicate_headers: yes, allow_lossy_projection: yes}).rows to be [["1", "1"]]

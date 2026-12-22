@@ -231,7 +231,7 @@ end
 
 test "slice3 spec: records support sparse, subset, and overridden headers"
     import data_csv_table to C
-    set s3h_source to C.from_records([{name: "Ada", age: 36}, {age: 40, city: "Paris"}])
+    set s3h_source to C.from_records([{name: "Ada", age: 36}, {age: 40, city: "Paris"}], {allow_lossy_projection: yes})
     expect s3h_source.header to be ["name", "age", "city"]
     expect s3h_source.rows to be [["Ada", "36", ""], ["", "40", "Paris"]]
     set s3h_subset to C.from_records([{name: "Ada", age: 36, city: "London"}], {header: ["city", "name", "missing"], allow_lossy_projection: yes})

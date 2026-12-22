@@ -82,7 +82,7 @@ end
 
 test "review14: case-insensitive column lookup keeps first-match semantics"
     import data_csv_table to C
-    set table to C.from_rows([["A", "a", "B"], ["first", "second", "third"]], {case_sensitive: no})
+    set table to C.from_rows([["A", "a", "B"], ["first", "second", "third"]], {case_sensitive: no, allow_duplicate_headers: yes})
     expect C.select_col(table, "a") to be ["first"]
     expect C.select_col(table, "A") to be ["first"]
     expect C.select_col(table, "b") to be ["third"]

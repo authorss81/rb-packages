@@ -194,3 +194,42 @@ test "slice3 stress: adversarial quote and escape runs fail without hanging"
     end) to be yes
     expect C.parse_rows("\"" + dcts_letters + "\"") to be [[dcts_letters]]
 end
+
+test "slice3 stress: compacted quote and escape chunks stay bounded and exact"
+    import data_csv_table to C
+    to dcts_repeat(piece, count)
+        set dcts_parts to []
+        set dcts_pos to 0
+        while dcts_pos < count
+            set dcts_parts to push(dcts_parts, piece)
+            set dcts_pos to dcts_pos + 1
+        end
+        give back text.join(dcts_parts, "")
+    end
+    to dctc_raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "data_csv_table:") to be yes
+            give back yes
+        end
+        give back no
+    end
+    set dctc_pairs to 12000
+    set dctc_quotes to dcts_repeat("\"\"", dctc_pairs)
+    set dctc_expected to dcts_repeat("\"", dctc_pairs)
+    set dctc_table to C.parse_csv("h\n\"" + dctc_quotes + "\"")
+    expect dctc_table.header to be ["h"]
+    expect length(dctc_table.rows[0][0]) to be dctc_pairs
+    expect dctc_table.rows[0][0] to be dctc_expected
+    expect C.to_csv(dctc_table, {line_ending: "lf"}) to be "h\n\"" + dctc_quotes + "\"\n"
+    set dctc_escapes to dcts_repeat("\\\"", dctc_pairs)
+    set dctc_escaped_table to C.parse_csv("h\n\"" + dctc_escapes + "\"", {escape: "\\"})
+    expect length(dctc_escaped_table.rows[0][0]) to be dctc_pairs
+    expect dctc_escaped_table.rows[0][0] to be dctc_expected
+    // A quote run above max_field_chars still fails at the exact boundary
+    // after periodic chunk compaction.
+    expect dctc_raises(to ()
+        C.parse_csv("h\n\"" + dctc_quotes + "\"", {max_field_chars: 10000})
+    end) to be yes
+end

@@ -69,6 +69,8 @@ test "final review: parser chunk budgets and skipped row exceptions stay exact"
     end, "max_total_chars") to be yes
     expect C.parse_rows("   \n   \n", {trim_fields: yes, skip_empty_lines: yes, max_total_cells: 0, max_total_chars: 0}) to be []
     expect C.parse_rows("\"\"", {zero_width_rows: yes, max_total_cells: 0, max_total_chars: 0}) to be [[]]
+    expect C.parse_rows("\"\"", {zero_width_rows: yes, max_columns: 0, max_total_cells: 0, max_total_chars: 0}) to be [[]]
+    expect C.parse_rows("\"\"\n", {zero_width_rows: yes, max_columns: 0, max_total_cells: 0, max_total_chars: 0}) to be [[]]
     expect raises_with(to ()
         C.parse_rows("\"a\"", {zero_width_rows: yes, max_total_cells: 0, max_total_chars: 0})
     end, "max_total_cells") to be yes

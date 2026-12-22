@@ -260,10 +260,10 @@ test "slice3 extra: from_records preserves header order and normalizes scalar va
         end
         give back no
     end
-    set table to C.from_records([{b: 2, a: 1}, {a: 3, c: yes}])
+    set table to C.from_records([{b: 2, a: 1}, {a: 3, c: yes}], {allow_lossy_projection: yes})
     expect table.header to be ["b", "a", "c"]
     expect table.rows to be [["2", "1", ""], ["", "3", "true"]]
-    set explicit to C.from_records([{name: "Ada", age: 36}], {header: ["age", "name", "extra"]})
+    set explicit to C.from_records([{name: "Ada", age: 36}], {header: ["age", "name", "extra"], allow_lossy_projection: yes})
     expect explicit.header to be ["age", "name", "extra"]
     expect explicit.rows to be [["36", "Ada", ""]]
     expect C.to_records(explicit) to be [{age: "36", name: "Ada", extra: ""}]

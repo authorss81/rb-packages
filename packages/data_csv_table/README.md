@@ -116,6 +116,7 @@ keys are ignored and preserved by table operations.
 | `has_header` | `yes` | Treat the first row as the header. |
 | `header` | `nothing` | Explicit header list; when set with `has_header: yes`, all rows are data. |
 | `include_header` | same as `has_header` | Emit the header row from `to_csv`. |
+| `zero_width_rows` | `no` | Enable `""` zero-width rows in parser/table/writer round-trips. Zero-column tables with rows require this option for `to_csv`; quote-empty-only documents parse back as zero-column tables with zero-width data rows instead of consuming the first row as a header. |
 | `strict_width` | `no` | Reject rows whose width differs from the header width. |
 | `allow_duplicate_headers` | `no` | Permit duplicate names; lookups use the first occurrence. |
 | `allow_space_after_quote` | `no` | Ignore spaces and tabs between a closing quote and the delimiter. |
@@ -143,12 +144,19 @@ lossy record.
 
 Formula neutralization is enabled by default and prefixes output fields whose
 first non-whitespace character is `=`, `+`, `-`, or `@`, or that begin with a
-tab, CR, or LF, with `formula_prefix` (default `'`). Parsed and in-memory table
-values are left unchanged; pass `{neutralize_formulas: no}` only for a trusted
-raw-output path. All numeric resource caps must be safe non-negative whole numbers within the documented upper bounds and
-fail fast with a normal runtime failure when an input, row, column, field, or
-output boundary is exceeded. For raw row lists, `max_rows` counts data rows
-after the first header row, matching constructor, reader, and table semantics. Error fragments quoting untrusted names escape
+tab, CR, or LF, with `formula_prefix` (default `'`). The prefix counts toward
+`max_field_chars`, so neutralized output stays within the same field cap and
+round-trips through `parse_csv` with the same options. Parsed and in-memory
+table values are left unchanged; pass `{neutralize_formulas: no}` only for a
+trusted raw-output path. All numeric resource caps must be safe non-negative
+whole numbers within the documented upper bounds and fail fast with a normal
+runtime failure when an input, row, column, field, or output boundary is
+exceeded. For raw row lists, constructor and reader `max_rows` counts data rows
+after the first header row, matching table semantics. The raw-list `to_csv`
+form writes every raw row as data (including the first, and an explicit
+`header` is emitted separately), so its `max_rows` counts every row in the raw
+list. Explicit `header` values supplied to `to_csv` enforce the duplicate
+header policy just like constructors. Error fragments quoting untrusted names escape
 control, ANSI, C1, bidi, and invisible format characters as `\xNN`, `\uNNNN`,
 or `\UNNNNNNNN` sequences.
 

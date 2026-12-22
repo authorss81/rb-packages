@@ -263,7 +263,7 @@ test "slice3 extra11: record conversion guards invalid inputs and key collisions
     set normalized to C.from_records([{a: 1}])
     expect normalized.header to be ["a"]
     expect normalized.rows to be [["1"]]
-    set ragged to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"]]}
+    set ragged to {version: 2, index: collections.namedtuple(["a", "b"], [0, 1]), kind: "data_csv_table.table", header: ["a", "b"], rows: [["1"]], options: {allow_lossy_projection: yes}, headers: ["a", "b"], columns: ["a", "b"], names: ["a", "b"], data: [["1"]]}
     set recs to C.to_records(ragged)
     expect collections.field(recs[0], "a") to be "1"
     expect collections.field(recs[0], "b") to be ""
