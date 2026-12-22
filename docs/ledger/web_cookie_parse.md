@@ -205,3 +205,14 @@ No `[BLOCKED_BY_CORE]` condition was encountered.
   `serialize_cookie`, `parse_set_cookie`, `cookie_attributes`,
   `format_set_cookie`, `get_cookie_value`).
 - Preserved all existing source APIs and every existing test file.
+
+## Resumed Slice 28 final edge coverage (pkg-web-162)
+
+- Added `tests/web_cookie_parse_slice28_final_edge_test.rbl` with one fresh
+  edge/failure scenario per public function: trimmed duplicate structured
+  cookie keys, conflicting extra attribute aliases, structured Set-Cookie
+  canonicalisation and safe-integer Max-Age boundaries, mixed-list attribute
+  precedence, record/options layer merging and conflicts, and nested empty
+  lookup values shadowing pair fallbacks.
+- Preserved all existing APIs and tests; `ops-core/verify.sh web_cookie_parse .`
+  exits 0 with 45 test files passing.

@@ -229,14 +229,22 @@ Specific behaviours:
   any observed `Domain` (even empty or malformed) disqualifies `__Host-`, and
   parsed wire or structured `Partitioned` without `Secure` is dropped.
   Serialization adds `Secure` whenever `Partitioned` is emitted.
+- Bare value-required known extras (`Path`, `Domain`, `Expires`, `Max-Age`,
+  `SameSite`, `Priority`) fail closed instead of silently disappearing, while
+  flags and unknown extension tokens remain valid. Requested options made only
+  of forbidden control bytes (`CR`, `LF`, `VT`, `FF`) fail closed. Oversized raw names are rejected before trimming, and the
+  raw-node budget is shared across an entire public call so repeated aliases
+  cannot multiply traversal work. Every cookie-count overflow path (single
+  header, header list, Set-Cookie list, and structured record) fails closed and
+  returns an empty result; exact-cap inputs are still accepted.
 - Record-form `serialize_cookie` merges record, nested `options`, and explicit
   option layers and fails closed on conflicting concrete values.
 - Raw input byte accounting uses a bounded iterative node budget so aliased or
   deeply nested containers cannot cause fan-out work, while deeply nested but
   small containers drop only the invalid attribute rather than rejecting the
-  whole record. A single header or attribute source that overflows the byte or
-  cookie count caps fails closed instead of returning a partial record, and
-  attribute maps use direct key lookup rather than linear scans.
+  whole record. A single header, list, or attribute source that overflows the
+  byte or cookie count caps fails closed instead of returning a partial record,
+  and attribute maps use direct key lookup rather than linear scans.
 
 The test suite exercises large Cookie headers, thousands of duplicate names,
 20 KB values, hundreds of attributes, and large Set-Cookie lists. Slice 3 adds
@@ -291,7 +299,10 @@ suites (`slice3_final_resume_test.rbl` and `slice3_resume_edge_test.rbl`), plus
 review-hardening suites for Unicode byte caps, structured-input validation,
 control-byte rejection, cookie-prefix invariants, overflow boundaries, and
 adversarial input budgets. Slice 11 adds ambiguous alias-record rejection and
-cross-checking for every public function.
+cross-checking for every public function. The resumed Slice 24 suite adds
+quoted empty/whitespace preservation, raw option aliases, `__Host-` positive
+and invalid-Domain paths, Partitioned wire filtering, record-form formatting
+round trips, and malformed nested lookup fallbacks.
 
 ## License
 

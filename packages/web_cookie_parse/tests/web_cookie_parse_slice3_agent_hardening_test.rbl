@@ -19,7 +19,8 @@ end
 test "agent hardening: cookie_attributes ignores malformed nested attribute shapes safely"
     import web_cookie_parse to W
     set bad_text to W.cookie_attributes({name: "a", value: "b", attributes: "Cookie: x=1; y=2", path: "/fallback"})
-    expect length(keys(bad_text)) to be 0
+    expect keys(bad_text) to be ["path"]
+    expect bad_text.path to be "/fallback"
     set bad_number to W.cookie_attributes({name: "a", value: "b", attributes: 42, path: "/p"})
     expect bad_number.path to be "/p"
     expect bad_number.name is nothing to be yes

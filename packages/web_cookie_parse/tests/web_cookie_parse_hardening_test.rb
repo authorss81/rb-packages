@@ -222,7 +222,8 @@ end
 test "web_cookie_parse hardening: serializer trims textual attributes and omits blank ones"
     import web_cookie_parse as W
     expect W.serialize_cookie("a", "b", {path: " /p ", domain: "  ", expires: " E "}) to be "a=b; Path=/p; Expires=E"
-    expect W.serialize_cookie("a", "b", {path: "   ", domain: "\t", expires: "\n"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {path: "   ", domain: "\t", expires: "  "}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {expires: "\n"}) to be ""
     expect W.serialize_cookie("a", "b", {max_age: " 60 "}) to be "a=b; Max-Age=60"
 end
 
@@ -357,12 +358,7 @@ end
 
 test "web_cookie_parse hardening: very long values survive serialize and parse"
     import web_cookie_parse as W
-    set long_value to ""
-    set index to 0
-    while index < 2000
-        set long_value to long_value + "abcdefghij"
-        set index to index + 1
-    end
+    set long_value to text.pad("", 20000, "abcdefghij")
     expect length(long_value) to be 20000
     set header to W.serialize_cookie("big", long_value, {})
     set parsed to W.parse_set_cookie(header)
@@ -467,15 +463,13 @@ end
 
 test "web_cookie_parse hardening: ten thousand duplicate cookies stay bounded"
     import web_cookie_parse as W
-    set header to ""
+    set header_parts to []
     set index to 0
     while index < 10000
-        if index > 0 then
-            set header to header + "; "
-        end
-        set header to header + "dup=1"
+        set header_parts to push(header_parts, "dup=1")
         set index to index + 1
     end
+    set header to text.join(header_parts, "; ")
     expect length(header) is less than 131072 to be yes
     set cookies to W.parse_cookie_header(header)
     expect length(keys(cookies)) to be 1
@@ -484,15 +478,13 @@ end
 
 test "web_cookie_parse hardening: thousands of unique cookies parse in linear time"
     import web_cookie_parse as W
-    set header to ""
+    set header_parts to []
     set index to 0
     while index < 6400
-        if index > 0 then
-            set header to header + "; "
-        end
-        set header to header + "c" + to_text(index) + "=v" + to_text(index)
+        set header_parts to push(header_parts, "c" + to_text(index) + "=v" + to_text(index))
         set index to index + 1
     end
+    set header to text.join(header_parts, "; ")
     expect length(header) is less than 131072 to be yes
     set cookies to W.parse_cookie_header(header)
     expect length(keys(cookies)) to be 6400
@@ -504,24 +496,14 @@ end
 
 test "web_cookie_parse hardening: oversized headers and values are rejected before scanning"
     import web_cookie_parse as W
-    set huge to ""
-    set index to 0
-    while index < 14000
-        set huge to huge + "abcdefghij"
-        set index to index + 1
-    end
+    set huge to text.pad("", 140000, "abcdefghij")
     expect length(huge) to be 140000
     set cookies to W.parse_cookie_header("a=" + huge)
     expect length(keys(cookies)) to be 0
     set cookie to W.parse_set_cookie("a=" + huge)
     expect cookie.name to be ""
     expect length(keys(cookie.attributes)) to be 0
-    set huge_value to ""
-    set value_index to 0
-    while value_index < 7000
-        set huge_value to huge_value + "abcdefghij"
-        set value_index to value_index + 1
-    end
+    set huge_value to text.pad("", 70000, "abcdefghij")
     expect length(huge_value) to be 70000
     expect W.serialize_cookie("big", huge_value, {}) to be ""
     set parsed_value to W.parse_set_cookie("big=" + huge_value)

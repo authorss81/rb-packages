@@ -37,16 +37,19 @@ test "final edges parse_set_cookie: whitespace around quoted name and attribute 
     expect W.parse_set_cookie("a=bad" + bytes.text([0]) + "value; Path=/").name to be ""
 end
 
-test "final edges cookie_attributes: nested attribute containers win and repair None without top-level bleed"
+test "final edges cookie_attributes: sibling attributes merge with nested containers first-wins"
     import web_cookie_parse to W
     set attrs to W.cookie_attributes({attributes: {max_age: " 60 ", same_site: "none"}, path: "/ignored", secure: no, http_only: yes})
-    expect keys(attrs) to be ["max_age", "same_site", "secure"]
+    expect keys(attrs) to be ["path", "secure", "http_only", "max_age", "same_site"]
+    expect attrs.path to be "/ignored"
     expect attrs.max_age to be "60"
     expect attrs.same_site to be "None"
     expect attrs.secure to be yes
-    expect attrs.http_only is nothing to be yes
+    expect attrs.http_only to be yes
     set empty_nested to W.cookie_attributes({attributes: {}, path: "/ignored", secure: yes})
-    expect length(keys(empty_nested)) to be 0
+    expect keys(empty_nested) to be ["path", "secure"]
+    expect empty_nested.path to be "/ignored"
+    expect empty_nested.secure to be yes
 end
 
 test "final edges format_set_cookie: alias rejects conflicting option layers and trims enum values"

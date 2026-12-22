@@ -7,22 +7,12 @@
 
 test "slice6 review: get_cookie_value fallback applies canonical validation and caps"
     import web_cookie_parse to W
-    set long_value to ""
-    set value_index to 0
-    while value_index < 65537
-        set long_value to long_value + "x"
-        set value_index to value_index + 1
-    end
+    set long_value to text.pad("", 65537, "x")
     expect W.get_cookie_value({pairs: [["a", long_value]]}, "a") is nothing to be yes
     expect W.get_cookie_value([["a", long_value]], "a") is nothing to be yes
     expect W.get_cookie_value({pairs: [["$a", "1"]]}, "$a") is nothing to be yes
     expect W.get_cookie_value({pairs: [["a\u0000b", "1"]]}, "a\u0000b") is nothing to be yes
-    set long_name to ""
-    set name_index to 0
-    while name_index < 1025
-        set long_name to long_name + "a"
-        set name_index to name_index + 1
-    end
+    set long_name to text.pad("", 1025, "a")
     expect W.get_cookie_value({pairs: [[long_name, "1"]]}, long_name) is nothing to be yes
     expect W.get_cookie_value({pairs: [{name: long_name, value: "1"}]}, long_name) is nothing to be yes
     expect W.get_cookie_value({pairs: [["a", "1"], ["a", "2"]]}, "a") to be "2"
@@ -100,19 +90,9 @@ test "slice6 review: serialize_cookie enforces a total output cap with chunked j
     expect parsed.name to be "a"
     expect parsed.value to be "b"
     expect parsed.attributes.x_0 is not nothing to be yes
-    set huge_unicode to ""
-    set unicode_index to 0
-    while unicode_index < 50000
-        set huge_unicode to huge_unicode + "é"
-        set unicode_index to unicode_index + 1
-    end
+    set huge_unicode to text.pad("", 50000, "é")
     expect W.serialize_cookie("a", huge_unicode, {}) to be ""
-    set exact_ascii to ""
-    set ascii_index to 0
-    while ascii_index < 65528
-        set exact_ascii to exact_ascii + "z"
-        set ascii_index to ascii_index + 1
-    end
+    set exact_ascii to text.pad("", 65528, "z")
     expect length(bytes.from_text(exact_ascii)) to be 65528
     set ascii_header to W.serialize_cookie("a", exact_ascii, {path: "/"})
     expect length(bytes.from_text(ascii_header)) is less than 131073 to be yes
@@ -168,20 +148,10 @@ test "slice6 review: record passthrough is validated and never aliases caller da
     expect parsed.good to be "ok"
     expect length(keys(source)) to be 5
     expect collections.field(source, "bad") to be "x\u0000y"
-    set long_value to ""
-    set value_index to 0
-    while value_index < 65537
-        set long_value to long_value + "x"
-        set value_index to value_index + 1
-    end
+    set long_value to text.pad("", 65537, "x")
     set oversized to W.parse_cookie_header({ok: "1", big: long_value})
     expect keys(oversized) to be ["ok"]
-    set long_name to ""
-    set name_index to 0
-    while name_index < 1025
-        set long_name to long_name + "a"
-        set name_index to name_index + 1
-    end
+    set long_name to text.pad("", 1025, "a")
     set long_record to collections.namedtuple([long_name, "ok"], ["v", "1"])
     set long_named to W.parse_cookie_header(long_record)
     expect keys(long_named) to be ["ok"]

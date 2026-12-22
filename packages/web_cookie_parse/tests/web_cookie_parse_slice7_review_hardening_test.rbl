@@ -65,12 +65,7 @@ test "slice7 review: direct and nested lookups reject malformed and oversized va
     import web_cookie_parse to W
     expect W.get_cookie_value({a: "bad\u0000"}, "a") is nothing to be yes
     expect W.get_cookie_value({cookies: {a: "bad\u0000"}}, "a") is nothing to be yes
-    set oversized to ""
-    set index to 0
-    while index < 65537
-        set oversized to oversized + "x"
-        set index to index + 1
-    end
+    set oversized to text.pad("", 65537, "x")
     expect W.get_cookie_value({a: oversized}, "a") is nothing to be yes
     expect W.get_cookie_value({cookies: {a: oversized}}, "a") is nothing to be yes
     expect W.get_cookie_value({a: ["x"]}, "a") is nothing to be yes
@@ -132,12 +127,7 @@ end
 
 test "slice7 review: input byte budgets fail closed across list and record shapes"
     import web_cookie_parse to W
-    set value to ""
-    set index to 0
-    while index < 8192
-        set value to value + "x"
-        set index to index + 1
-    end
+    set value to text.pad("", 8192, "x")
     set extras to []
     set extra_index to 0
     while extra_index < 140
@@ -236,24 +226,14 @@ end
 
 test "slice7 review: SameSite=None rolls back when Secure cannot fit the byte cap"
     import web_cookie_parse to W
-    set big to ""
-    set index to 0
-    while index < 16384
-        set big to big + "x"
-        set index to index + 1
-    end
+    set big to text.pad("", 16384, "x")
     set fillers to []
     set index to 0
     while index < 7
         set fillers to push(fillers, ["F" + to_text(index), big])
         set index to index + 1
     end
-    set tail to ""
-    set index to 0
-    while index < 16319
-        set tail to tail + "y"
-        set index to index + 1
-    end
+    set tail to text.pad("", 16319, "y")
     set fillers to push(fillers, ["F7", tail])
     set extras to push(fillers, ["SameSite=None"])
     set rolled_back to W.serialize_cookie("a", "b", {attributes: extras})

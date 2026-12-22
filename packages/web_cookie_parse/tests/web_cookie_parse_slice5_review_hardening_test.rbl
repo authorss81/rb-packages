@@ -88,7 +88,7 @@ test "slice5 review: UTF-8 header and attribute byte caps are exact"
     expect contains(serialized_path, "%C3%A9") to be yes
     set dropped_path to W.parse_set_cookie("a=b; Path=" + path_over)
     expect dropped_path.path is nothing to be yes
-    expect W.serialize_cookie("a", "b", {path: path_over}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {path: path_over}) to be ""
     set attrs to W.cookie_attributes("a=b; Path=" + path_ok)
     expect attrs.path is nothing to be yes
     set attrs_over to W.cookie_attributes("a=b; Path=" + path_over)
@@ -187,7 +187,7 @@ test "slice5 review: record and list inputs are validated without aliasing"
     set source to {name: " direct ", value: " v ", path: " /x ", max_age: "abc", secure: "on", attributes: {same_site: "none", http_only: yes}}
     set direct to W.parse_set_cookie(source)
     expect direct.name to be "direct"
-    expect direct.value to be " v "
+    expect direct.value to be "v"
     expect direct.path to be "/x"
     expect direct.max_age is nothing to be yes
     expect direct.secure to be yes
@@ -241,16 +241,19 @@ test "slice5 review: SameSite None records and lists expose secure yes"
     expect from_record.attributes.secure to be yes
 end
 
-test "slice5 review: parse_set_cookie list output cap is exact"
+test "slice5 review: parse_set_cookie list cap accepts exact and fails closed over"
     import web_cookie_parse to W
     set entries to []
     set index to 0
-    while index < 32770
+    while index < 32768
         append("entries", {name: "a", value: "1"})
         set index to index + 1
     end
-    set cookies to W.parse_set_cookie(entries)
-    expect length(cookies) to be 32768
-    expect cookies[0].name to be "a"
-    expect cookies[32767].value to be "1"
+    set exact to W.parse_set_cookie(entries)
+    expect length(exact) to be 32768
+    expect exact[0].name to be "a"
+    expect exact[32767].value to be "1"
+    append("entries", {name: "a", value: "1"})
+    set overflowed to W.parse_set_cookie(entries)
+    expect length(overflowed) to be 0
 end

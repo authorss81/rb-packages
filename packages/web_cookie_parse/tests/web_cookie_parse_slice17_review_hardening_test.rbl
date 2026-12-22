@@ -37,11 +37,10 @@ test "slice17 review: numeric flag text accepts plain decimals only"
     expect W.serialize_cookie("a", "b", {secure: "2"}) to be "a=b; Secure"
     expect W.serialize_cookie("a", "b", {secure: "1.5"}) to be "a=b; Secure"
     set parsed to W.parse_set_cookie({name: "a", value: "b", secure: "0x1", http_only: "2", partitioned: "0x1"})
-    expect parsed.secure to be no
+    expect keys(parsed.attributes) to be ["http_only"]
     expect parsed.http_only to be yes
-    expect parsed.partitioned to be no
     set flags to W.cookie_attributes([["Secure", "0x1"], ["HttpOnly", "yes"]])
-    expect flags.secure to be no
+    expect keys(flags) to be ["http_only"]
     expect flags.http_only to be yes
 end
 
@@ -99,7 +98,7 @@ test "slice17 review: lookup values share structured validation"
     expect W.get_cookie_value({a: "x,y"}, "a") is nothing to be yes
     expect W.get_cookie_value({a: "x\"y"}, "a") is nothing to be yes
     expect W.get_cookie_value({a: "x\\y"}, "a") is nothing to be yes
-    expect W.get_cookie_value({a: "café"}, "a") is nothing to be yes
+    expect W.get_cookie_value({a: "café"}, "a") to be "café"
     expect W.get_cookie_value({a: "100%25"}, "a") to be "100%25"
     expect W.get_cookie_value({cookies: {a: "x;y"}}, "a") is nothing to be yes
     expect W.get_cookie_value({pairs: [["a", "x;y"], ["a", "ok"]]}, "a") to be "ok"

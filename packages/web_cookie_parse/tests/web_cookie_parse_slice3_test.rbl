@@ -188,9 +188,9 @@ test "slice3: pair and record extras cannot inject header structure"
     expect contains(header, "\n") to be no
     expect contains(header, "\r\nSet-Cookie:") to be no
     expect contains(header, "; Set-Cookie") to be no
-    expect contains(header, "X%0D%0AY=1") to be yes
+    expect contains(header, "X%0D%0AY=1") to be no
+    expect contains(header, "P%0D%0AQ=3") to be no
     expect contains(header, "Z=2%0D%0ASet-Cookie: evil%3D1") to be yes
-    expect contains(header, "P%0D%0AQ=3") to be yes
     set name_header to W.serialize_cookie("n\r\nX", "v", {})
     expect contains(name_header, "\r") to be no
     expect contains(name_header, "\n") to be no

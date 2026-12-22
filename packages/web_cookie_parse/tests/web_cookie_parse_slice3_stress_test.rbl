@@ -59,7 +59,7 @@ test "slice3 stress: path and extra attribute length caps are exact"
     end
     expect length(path_ok) to be 16384
     expect W.serialize_cookie("a", "b", {path: path_ok}) to be "a=b; Path=" + path_ok
-    expect W.serialize_cookie("a", "b", {path: path_ok + "x"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {path: path_ok + "x"}) to be ""
     set extra_ok to "X=" + text.slice(path_ok, 0, 16382)
     expect length(extra_ok) to be 16384
     expect W.serialize_cookie("a", "b", {attributes: [extra_ok]}) to be "a=b; " + extra_ok

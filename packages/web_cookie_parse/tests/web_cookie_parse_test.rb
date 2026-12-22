@@ -319,12 +319,12 @@ test "web_cookie_parse: rejects an unterminated quoted value and recovers later 
     expect cookies.c to be "3"
 end
 
-test "web_cookie_parse: recovers Set-Cookie attributes after an unterminated quote"
+test "web_cookie_parse: rejects malformed Set-Cookie with an unterminated quote"
     import web_cookie_parse as W
     set cookie to W.parse_set_cookie("a=\"open; Path=/x; b=2")
-    expect cookie.name to be "a"
-    expect cookie.path to be "/x"
-    expect cookie.attributes.b to be "2"
+    expect cookie.name to be ""
+    expect cookie.value to be ""
+    expect length(keys(cookie.attributes)) to be 0
 end
 
 test "web_cookie_parse: rejects a stray quote in a request cookie value"

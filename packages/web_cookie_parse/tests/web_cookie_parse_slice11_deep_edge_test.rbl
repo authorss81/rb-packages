@@ -64,8 +64,9 @@ test "slice11: cookie_attributes handles quoted delimiters, nested precedence, a
     expect attrs.secure to be yes
     expect attrs.priority to be "High"
     set nested to W.cookie_attributes({attributes: {path: " /n "}, path: "/outer", Secure: yes})
-    expect keys(nested) to be ["path"]
-    expect nested.path to be "/n"
+    expect keys(nested) to be ["path", "secure"]
+    expect nested.path to be "/outer"
+    expect nested.secure to be yes
     set request_labeled to W.cookie_attributes("Cookie: sid=1; Path=/evil")
     expect length(keys(request_labeled)) to be 0
     set spaced_label to W.cookie_attributes("Set-Cookie : a=b; Path=/")

@@ -39,7 +39,7 @@ test "slice14 parse_set_cookie: last duplicate flag wins and structured whitespa
     expect no_secure.secure to be yes
     set structured to W.parse_set_cookie({name: " a ", value: " b c ", path: " /p "})
     expect structured.name to be "a"
-    expect structured.value to be " b c "
+    expect structured.value to be "b c"
     expect structured.path to be "/p"
     set labeled_attrs to W.parse_set_cookie("Set-Cookie: HttpOnly=1; Path=/")
     expect labeled_attrs.name to be "HttpOnly"

@@ -49,7 +49,7 @@ test "slice4 serialize_cookie: exact value and attribute boundaries"
     end
     expect length(attr) to be 16384
     expect W.serialize_cookie("a", "b", {path: attr}) to be "a=b; Path=" + attr
-    expect W.serialize_cookie("a", "b", {path: attr + "x"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {path: attr + "x"}) to be ""
 end
 
 test "slice4 parse_set_cookie: junk list entries and oversized headers fail safely"

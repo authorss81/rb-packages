@@ -50,7 +50,7 @@ test "final resume cookie_attributes: control-wrapped flags, None repair, and un
     set nel to bytes.text([194, 133])
     set ctrl_attrs to W.cookie_attributes({secure: "yes\r\n", http_only: "1" + nel})
     expect "secure" is in keys(ctrl_attrs) to be no
-    expect ctrl_attrs.http_only to be no
+    expect "http_only" is in keys(ctrl_attrs) to be no
     set repaired to W.cookie_attributes({same_site: "none", secure: no, max_age: "60"})
     expect repaired.same_site to be "None"
     expect repaired.secure to be yes
