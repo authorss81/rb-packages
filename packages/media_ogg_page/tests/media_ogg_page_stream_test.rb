@@ -233,7 +233,7 @@ end
 
 test "serial, sequence, and unsigned granule boundaries round-trip"
     import media_ogg_page to P
-    set page to P.build_page({body: [1], segments: [1], serial: 4294967295, sequence: 4294967295, granule_position: decimal.from_text("18446744073709551615")})
+    set page to P.build_page({body: [1], segments: [1], serial: 4294967295, sequence: 4294967295, granule_position: decimal.from_text("18446744073709551615"), unsigned_granule: yes})
     set header to P.parse_page_header(page)
     expect header.ok to be yes
     expect header.serial to be 4294967295

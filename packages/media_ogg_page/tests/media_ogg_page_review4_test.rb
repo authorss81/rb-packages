@@ -118,7 +118,10 @@ test "strict single-page mode rejects concatenated or trailing page data"
     expect P.validate_single_page(stream) to be no
     expect P.validate_crc_chunks([stream]) to be yes
     expect P.validate_crc_chunks([stream], yes) to be no
-    expect P.validate_crc_chunks([first, second], yes) to be yes
+    // single_page requires exactly one page across the entire assembled stream,
+    // so two page-aligned chunks under single_page must be rejected.
+    expect P.validate_crc_chunks([first, second], yes) to be no
+    expect P.validate_crc_chunks([first, second]) to be yes
     expect P.is_ogg_page(first) to be yes
     expect P.is_ogg_page(stream) to be no
     expect P.parse_page_header(stream).ok to be no

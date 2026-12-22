@@ -115,6 +115,7 @@ test "build_page still accepts exact boundary decimal and text options"
         serial: decimal.from_text("4294967295"),
         sequence: decimal.from_text("1"),
         granule_position: decimal.from_text("18446744073709551615"),
+        unsigned_granule: yes,
         version: decimal.from_text("0"),
         header_type: decimal.from_text("0")
     })

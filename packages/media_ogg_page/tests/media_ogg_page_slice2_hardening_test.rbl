@@ -39,11 +39,11 @@ test "stream validation enforces granule sentinel, EOS granule, and monotonic u6
     set high_unsigned to decimal.from_text("9223372036854775808")
     set near_max to decimal.from_text("18446744073709551614")
     set hi0 to P.build_page({body: [1], segments: [1], granule_position: max_signed, bos: yes, sequence: 0, serial: 82})
-    set hi1 to P.build_page({body: [1], segments: [1], granule_position: high_unsigned, sequence: 1, serial: 82})
+    set hi1 to P.build_page({body: [1], segments: [1], granule_position: high_unsigned, sequence: 1, serial: 82, unsigned_granule: yes})
     expect P.validate_stream([hi0, hi1], {require_eos: no}) to be yes
     set hi2_regress to P.build_page({body: [1], segments: [1], granule_position: max_signed, eos: yes, sequence: 2, serial: 82})
     expect P.validate_stream([hi0, hi1, hi2_regress]) to be no
-    set hi2_near to P.build_page({body: [1], segments: [1], granule_position: near_max, eos: yes, sequence: 2, serial: 82})
+    set hi2_near to P.build_page({body: [1], segments: [1], granule_position: near_max, eos: yes, sequence: 2, serial: 82, unsigned_granule: yes})
     expect P.validate_stream([hi0, hi1, hi2_near]) to be yes
 
     // A -1 sentinel continuation page must not reset the monotonic baseline.
