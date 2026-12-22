@@ -117,9 +117,9 @@ module net_arp_packet
         end
         set npa_ulc_total to 0
         set npa_ulc_pos to 0
+        set npa_ulc_text_len to length(value)
         set npa_ulc_step to 4096
-        set npa_ulc_done to no
-        while npa_ulc_done is no
+        while npa_ulc_pos < npa_ulc_text_len
             set npa_ulc_take to npa_ulc_step
             set npa_ulc_remaining to npa_ulc_cap - npa_ulc_total + 1
             if npa_ulc_remaining < 1 then
@@ -128,40 +128,58 @@ module net_arp_packet
             if npa_ulc_take > npa_ulc_remaining then
                 set npa_ulc_take to npa_ulc_remaining
             end
+            set npa_ulc_left to npa_ulc_text_len - npa_ulc_pos
+            if npa_ulc_take > npa_ulc_left then
+                set npa_ulc_take to npa_ulc_left
+            end
             if npa_ulc_take < 1 then
                 set npa_ulc_take to 1
             end
-            set npa_ulc_piece to ""
+            // Chunk boundaries must never split an encoded character. Retry
+            // with a smaller slice so the boundary lands on a character edge.
+            set npa_ulc_piece to nothing
             set npa_ulc_got to no
-            try
-                set npa_ulc_piece to text.slice(value, npa_ulc_pos, npa_ulc_take)
-                set npa_ulc_got to yes
-            catch npa_ulc_slice_error
-                set npa_ulc_got to no
+            set npa_ulc_try_take to npa_ulc_take
+            while not npa_ulc_got
+                set npa_ulc_slice_try to nothing
+                set npa_ulc_slice_ok to yes
+                try
+                    set npa_ulc_slice_try to text.slice(value, npa_ulc_pos, npa_ulc_try_take)
+                catch npa_ulc_slice_error
+                    set npa_ulc_slice_ok to no
+                end
+                if npa_ulc_slice_ok and not (npa_ulc_slice_try is nothing) then
+                    set npa_ulc_piece to npa_ulc_slice_try
+                    set npa_ulc_got to yes
+                else
+                    if npa_ulc_try_take <= 1 then
+                        break
+                    end
+                    set npa_ulc_try_take to math.floor(npa_ulc_try_take / 2)
+                end
             end
             if not npa_ulc_got then
                 give back -1
             end
             if npa_ulc_piece is "" then
-                set npa_ulc_done to yes
-            else
-                set npa_ulc_bytes to nothing
-                set npa_ulc_encoded to no
-                try
-                    set npa_ulc_bytes to bytes.from_text(npa_ulc_piece)
-                    set npa_ulc_encoded to yes
-                catch npa_ulc_encode_error
-                    set npa_ulc_encoded to no
-                end
-                if not npa_ulc_encoded or not is_list(npa_ulc_bytes) then
-                    give back -1
-                end
-                set npa_ulc_total to npa_ulc_total + length(npa_ulc_bytes)
-                if npa_ulc_total > npa_ulc_cap then
-                    give back -1
-                end
-                set npa_ulc_pos to npa_ulc_pos + npa_ulc_take
+                break
             end
+            set npa_ulc_bytes to nothing
+            set npa_ulc_encoded to no
+            try
+                set npa_ulc_bytes to bytes.from_text(npa_ulc_piece)
+                set npa_ulc_encoded to yes
+            catch npa_ulc_encode_error
+                set npa_ulc_encoded to no
+            end
+            if not npa_ulc_encoded or not is_list(npa_ulc_bytes) then
+                give back -1
+            end
+            set npa_ulc_total to npa_ulc_total + length(npa_ulc_bytes)
+            if npa_ulc_total > npa_ulc_cap then
+                give back -1
+            end
+            set npa_ulc_pos to npa_ulc_pos + npa_ulc_try_take
         end
         give back npa_ulc_total
     end
