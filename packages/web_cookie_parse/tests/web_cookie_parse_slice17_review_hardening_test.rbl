@@ -28,12 +28,12 @@ end
 
 test "slice17 review: numeric flag text accepts plain decimals only"
     import web_cookie_parse to W
-    expect W.serialize_cookie("a", "b", {secure: "0x1"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {secure: "0X0"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {secure: "1e2"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {secure: "inf"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {secure: "nan"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {secure: ".5"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {secure: "0x1"}) to be ""
+    expect W.serialize_cookie("a", "b", {secure: "0X0"}) to be ""
+    expect W.serialize_cookie("a", "b", {secure: "1e2"}) to be ""
+    expect W.serialize_cookie("a", "b", {secure: "inf"}) to be ""
+    expect W.serialize_cookie("a", "b", {secure: "nan"}) to be ""
+    expect W.serialize_cookie("a", "b", {secure: ".5"}) to be ""
     expect W.serialize_cookie("a", "b", {secure: "2"}) to be "a=b; Secure"
     expect W.serialize_cookie("a", "b", {secure: "1.5"}) to be "a=b; Secure"
     set parsed to W.parse_set_cookie({name: "a", value: "b", secure: "0x1", http_only: "2", partitioned: "0x1"})

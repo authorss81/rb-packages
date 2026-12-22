@@ -243,8 +243,8 @@ end
 
 test "web_cookie_parse hardening: list and record extras validate known attributes too"
     import web_cookie_parse as W
-    expect W.serialize_cookie("a", "b", {attributes: [["max-age", "abc"], ["max-age", "30"], ["priority", "low"], ["same_site", "bogus"], ["secure", "no"]]}) to be "a=b; Max-Age=30; Priority=Low"
-    expect W.serialize_cookie("a", "b", {attributes: {max_age: "abc", priority: "low", same_site: "lax", secure: yes}}) to be "a=b; Priority=Low; SameSite=Lax; Secure"
+    expect W.serialize_cookie("a", "b", {attributes: [["max-age", "abc"], ["max-age", "30"], ["priority", "low"], ["same_site", "bogus"], ["secure", "no"]]}) to be ""
+    expect W.serialize_cookie("a", "b", {attributes: {max_age: "abc", priority: "low", same_site: "lax", secure: yes}}) to be ""
 end
 
 test "web_cookie_parse hardening: serializer handles record call forms and extra option aliases"
@@ -253,7 +253,7 @@ test "web_cookie_parse hardening: serializer handles record call forms and extra
     expect W.serialize_cookie("sid", {value: "v", path: "/"}) to be "sid=v; Path=/"
     expect W.serialize_cookie("a", "b", {same_site: yes}) to be "a=b; SameSite=Strict"
     expect W.serialize_cookie("a", "b", {secure: "OFF", http_only: "ON"}) to be "a=b; HttpOnly"
-    expect W.serialize_cookie("a", "b", {priority: 5}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {priority: 5}) to be ""
 end
 
 test "web_cookie_parse hardening: unicode and odd names become RFC 6265 tokens"

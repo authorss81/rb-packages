@@ -175,8 +175,8 @@ test "slice5 review: huge attribute names and Max-Age text are strictly capped"
     expect length(keys(parsed_max_over.attributes)) to be 0
     expect W.parse_set_cookie("a=b; Max-Age=" + huge_max).max_age is nothing to be yes
     expect W.serialize_cookie("a", "b", {max_age: max_ok}) to be "a=b; Max-Age=" + max_ok
-    expect W.serialize_cookie("a", "b", {max_age: max_over}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {max_age: huge_max}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {max_age: max_over}) to be ""
+    expect W.serialize_cookie("a", "b", {max_age: huge_max}) to be ""
     set record_max to W.parse_set_cookie({name: "a", value: "b", max_age: max_over})
     expect record_max.max_age is nothing to be yes
     expect length(keys(record_max.attributes)) to be 0

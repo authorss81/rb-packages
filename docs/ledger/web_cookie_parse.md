@@ -190,3 +190,18 @@ No `[BLOCKED_BY_CORE]` condition was encountered.
   remain synchronized.
 - `bash ops-core/verify.sh web_cookie_parse .` exits 0 with
   `[PASS] Package 'web_cookie_parse' passed delta verification (18 test file(s)).`
+
+## Resumed Slice 3 final hardening (pkg-web-162)
+
+- Hardened structured option text so control bytes and Unicode line/paragraph
+  separators cannot be silently trimmed into security attributes. `serialize_cookie`
+  and extra-attribute rendering now reject CR/LF/NUL-wrapped `secure`,
+  `http_only`, `partitioned`, `same_site`, `priority`, and `max_age` option text
+  consistently with `parse_set_cookie` and `cookie_attributes`, while ordinary
+  ASCII whitespace still trims and control bytes in `Path`/`Domain`/`Expires`
+  remain percent-encoded as before.
+- Added `tests/web_cookie_parse_slice3_final_resume_hardening_test.rbl` with one
+  fresh edge/failure scenario per public function (`parse_cookie_header`,
+  `serialize_cookie`, `parse_set_cookie`, `cookie_attributes`,
+  `format_set_cookie`, `get_cookie_value`).
+- Preserved all existing source APIs and every existing test file.

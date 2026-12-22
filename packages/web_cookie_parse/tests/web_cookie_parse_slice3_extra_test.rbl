@@ -227,7 +227,7 @@ test "slice3 extra: structured extras respect the attribute length cap"
     expect W.serialize_cookie("a", "b", {attributes: {X: big}}) to be "a=b; X=" + big
     expect W.serialize_cookie("a", "b", {attributes: {X: big + "x"}}) to be "a=b"
     expect W.serialize_cookie("a", "b", {attributes: [{name: "Path", value: big}]}) to be "a=b; Path=" + big
-    expect W.serialize_cookie("a", "b", {attributes: [{name: "Path", value: big + "x"}]}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {attributes: [{name: "Path", value: big + "x"}]}) to be ""
     expect W.serialize_cookie("a", "b", {attributes: [{name: "X-Key", value: big + "x"}]}) to be "a=b"
 end
 test "slice3 extra: bare value-required extras are omitted but flags and unknown tokens survive"

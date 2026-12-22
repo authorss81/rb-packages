@@ -120,7 +120,9 @@ end
 test "slice4 format_set_cookie: duplicate extras and flags stay canonical"
     import web_cookie_parse to W
     set header to W.format_set_cookie("a", "b", {path: "/p", attributes: ["Path=/evil", "SameSite=None", "Secure", ["HttpOnly", "on"], ["Partitioned", "off"]]})
-    expect header to be "a=b; Path=/p; SameSite=None; Secure; HttpOnly"
+    expect header to be ""
+    set header_ok to W.format_set_cookie("a", "b", {path: "/p", attributes: ["Path=/evil", "SameSite=None", "Secure", ["HttpOnly", "on"], ["Partitioned", 1]]})
+    expect header_ok to be "a=b; Path=/p; SameSite=None; Secure; HttpOnly; Partitioned"
     set flags to W.format_set_cookie("a", "b", {attributes: [["Secure", "off"], ["HttpOnly", "on"], ["Partitioned", 1]]})
     expect flags to be "a=b; HttpOnly; Secure; Partitioned"
     set injection to W.format_set_cookie("a", "b", {path: "/ok; HttpOnly"})

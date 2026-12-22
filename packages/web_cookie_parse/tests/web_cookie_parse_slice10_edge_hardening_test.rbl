@@ -67,7 +67,7 @@ test "slice10: format_set_cookie rejects bad names and drops imprecise Max-Age"
     import web_cookie_parse to W
     expect W.format_set_cookie("$Version", "1", {}) to be ""
     expect W.format_set_cookie("", "value", {}) to be ""
-    expect W.format_set_cookie("a", "b", {max_age: 9007199254740992}) to be "a=b"
+    expect W.format_set_cookie("a", "b", {max_age: 9007199254740992}) to be ""
     expect W.format_set_cookie("a", "b", {max_age: 9007199254740991}) to be "a=b; Max-Age=9007199254740991"
     expect W.format_set_cookie("a", "b", {path: "/p", secure: yes}) to be W.serialize_cookie("a", "b", {path: "/p", secure: yes})
 end

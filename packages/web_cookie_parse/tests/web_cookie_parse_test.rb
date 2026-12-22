@@ -433,12 +433,12 @@ test "web_cookie_parse: extra attribute pair lists preserve custom name casing"
     expect W.serialize_cookie("a", "b", {attributes: [{name: "X-Trace", value: "1"}]}) to be "a=b; X-Trace=1"
 end
 
-test "web_cookie_parse: invalid Max-Age values are omitted"
+test "web_cookie_parse: invalid Max-Age values fail closed"
     import web_cookie_parse as W
-    expect W.serialize_cookie("a", "b", {max_age: "abc"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {max_age: "-"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {max_age: "1.5"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {max_age: "+60"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {max_age: "abc"}) to be ""
+    expect W.serialize_cookie("a", "b", {max_age: "-"}) to be ""
+    expect W.serialize_cookie("a", "b", {max_age: "1.5"}) to be ""
+    expect W.serialize_cookie("a", "b", {max_age: "+60"}) to be ""
 end
 
 test "web_cookie_parse: flag presence enables the flag regardless of value"

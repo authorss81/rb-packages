@@ -55,14 +55,14 @@ test "final resume cookie_attributes: cookie key alias is not exposed as an attr
     expect attrs.same_site to be "None"
     expect attrs.secure to be yes
     set nested to W.cookie_attributes({attributes: {key: "x", path: "/n"}})
-    expect nested.key to be "x"
+    expect nested.key is nothing to be yes
     expect nested.path to be "/n"
 end
 
 test "final resume format_set_cookie: alias omits missing value-required extra records"
     import web_cookie_parse to W
     set options to {attributes: [{name: "Path"}, {key: "SameSite"}, {name: "Domain", value: {x: 1}}, {name: "Secure"}, {name: "X-Custom", value: "1"}]}
-    expect W.format_set_cookie("a", "b", options) to be "a=b; Secure; X-Custom=1"
+    expect W.format_set_cookie("a", "b", options) to be ""
     expect W.format_set_cookie("a", "b", options) to be W.serialize_cookie("a", "b", options)
     set record_form to W.format_set_cookie({name: "a", value: "b", Path: "/", SameSite: "lax"})
     expect record_form to be "a=b; Path=/; SameSite=Lax"

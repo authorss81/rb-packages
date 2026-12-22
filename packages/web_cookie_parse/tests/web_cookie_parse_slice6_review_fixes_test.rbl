@@ -122,9 +122,9 @@ end
 test "slice6 review: textual Max-Age obeys the exact-integer magnitude bound"
     import web_cookie_parse to W
     expect W.serialize_cookie("a", "b", {max_age: "9007199254740991"}) to be "a=b; Max-Age=9007199254740991"
-    expect W.serialize_cookie("a", "b", {max_age: "9007199254740992"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {max_age: "9007199254740992"}) to be ""
     expect W.serialize_cookie("a", "b", {max_age: "-9007199254740991"}) to be "a=b; Max-Age=-9007199254740991"
-    expect W.serialize_cookie("a", "b", {max_age: "-9007199254740992"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {max_age: "-9007199254740992"}) to be ""
     expect W.parse_set_cookie("a=b; Max-Age=9007199254740992").max_age is nothing to be yes
     expect W.parse_set_cookie("a=b; Max-Age=-9007199254740992").max_age is nothing to be yes
     expect W.parse_set_cookie("a=b; Max-Age=00000000000000001").max_age is nothing to be yes

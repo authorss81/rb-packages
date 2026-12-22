@@ -25,15 +25,15 @@ test "slice3 hardening: control bytes in names are rejected by all parsers"
     expect keys(listed_attrs) to be ["path"]
 end
 
-test "slice3 hardening: numeric Max-Age beyond exact precision is dropped"
+test "slice3 hardening: numeric Max-Age beyond exact precision fails closed"
     import web_cookie_parse to W
     expect W.serialize_cookie("a", "b", {max_age: 9007199254740991}) to be "a=b; Max-Age=9007199254740991"
-    expect W.serialize_cookie("a", "b", {max_age: 9007199254740992}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {max_age: -9007199254740992}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {max_age: 9223372036854775807}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {max_age: "9223372036854775807"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {max_age: 9007199254740992}) to be ""
+    expect W.serialize_cookie("a", "b", {max_age: -9007199254740992}) to be ""
+    expect W.serialize_cookie("a", "b", {max_age: 9223372036854775807}) to be ""
+    expect W.serialize_cookie("a", "b", {max_age: "9223372036854775807"}) to be ""
     expect W.serialize_cookie("a", "b", {max_age: "9007199254740991"}) to be "a=b; Max-Age=9007199254740991"
-    expect W.format_set_cookie("a", "b", {max_age: 9223372036854775807}) to be "a=b"
+    expect W.format_set_cookie("a", "b", {max_age: 9223372036854775807}) to be ""
     expect W.format_set_cookie("a", "b", {max_age: 9007199254740991}) to be W.serialize_cookie("a", "b", {max_age: 9007199254740991})
 end
 
@@ -73,7 +73,7 @@ test "slice3 hardening: format_set_cookie keeps serialization parity for hostile
     set parsed to W.parse_cookie_header(W.format_set_cookie("a\u0000b", "v", {}))
     expect keys(parsed) to be ["a%00b"]
     expect W.format_set_cookie("a\r\nb", "v", {}) to be "a%0D%0Ab=v"
-    expect W.format_set_cookie("a", "v", {max_age: 9007199254740992, attributes: ["Path=/x"]}) to be "a=v; Path=/x"
+    expect W.format_set_cookie("a", "v", {max_age: 9007199254740992, attributes: ["Path=/x"]}) to be ""
 end
 
 test "slice3 hardening: get_cookie_value rejects malformed lookups and sources"

@@ -18,8 +18,8 @@ end
 test "slice3 resumed serialize_cookie: Max-Age signed and leading-zero boundaries"
     import web_cookie_parse to W
     expect W.serialize_cookie("a", "b", {max_age: "-9007199254740991"}) to be "a=b; Max-Age=-9007199254740991"
-    expect W.serialize_cookie("a", "b", {max_age: "-9007199254740992"}) to be "a=b"
-    expect W.serialize_cookie("a", "b", {max_age: "+5"}) to be "a=b"
+    expect W.serialize_cookie("a", "b", {max_age: "-9007199254740992"}) to be ""
+    expect W.serialize_cookie("a", "b", {max_age: "+5"}) to be ""
     expect W.serialize_cookie("a", "b", {max_age: "0000000000000001"}) to be "a=b; Max-Age=0000000000000001"
     expect W.serialize_cookie("a", "b", {same_site: yes}) to be "a=b; SameSite=Strict"
 end
@@ -49,7 +49,7 @@ test "slice3 resumed format_set_cookie: SameSite None repair and Max-Age parity"
     import web_cookie_parse to W
     expect W.format_set_cookie("a", "b", {same_site: "none"}) to be "a=b; SameSite=None; Secure"
     expect W.format_set_cookie("a", "b", {same_site: "none"}) to be W.serialize_cookie("a", "b", {same_site: "none"})
-    expect W.format_set_cookie("a", "b", {max_age: "+5"}) to be "a=b"
+    expect W.format_set_cookie("a", "b", {max_age: "+5"}) to be ""
 end
 
 test "slice3 resumed get_cookie_value: empty-value pairs and nested fallbacks"

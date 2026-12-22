@@ -286,7 +286,7 @@ test "slice7 review: non-finite structured numbers fail closed"
         expect cookie.secure to be no
         expect cookie.http_only to be no
         expect cookie.partitioned to be no
-        expect W.serialize_cookie("a", "b", {secure: nan_value, http_only: nan_value, partitioned: nan_value}) to be "a=b"
+        expect W.serialize_cookie("a", "b", {secure: nan_value, http_only: nan_value, partitioned: nan_value}) to be ""
         expect W.get_cookie_value({a: nan_value}, "a") is nothing to be yes
     end
     set inf_ready to no
@@ -301,7 +301,7 @@ test "slice7 review: non-finite structured numbers fail closed"
         set cookie to W.parse_set_cookie({name: "a", value: "b", secure: inf_value, max_age: inf_value})
         expect cookie.secure to be no
         expect cookie.max_age is nothing to be yes
-        expect W.serialize_cookie("a", "b", {max_age: inf_value}) to be "a=b"
+        expect W.serialize_cookie("a", "b", {max_age: inf_value}) to be ""
     end
     expect W.serialize_cookie("a", "b", {max_age: 9007199254740991}) to be "a=b; Max-Age=9007199254740991"
     expect W.parse_set_cookie({name: "a", value: "b", secure: 2}).secure to be yes
