@@ -71,28 +71,20 @@ module sys_shellexpand
     constant SSE_FULLWIDTH_FROM to "\uFF01\uFF02\uFF03\uFF04\uFF05\uFF06\uFF07\uFF08\uFF09\uFF0A\uFF0B\uFF0C\uFF0D\uFF0E\uFF0F\uFF10\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19\uFF1A\uFF1B\uFF1C\uFF1D\uFF1E\uFF1F\uFF20\uFF21\uFF22\uFF23\uFF24\uFF25\uFF26\uFF27\uFF28\uFF29\uFF2A\uFF2B\uFF2C\uFF2D\uFF2E\uFF2F\uFF30\uFF31\uFF32\uFF33\uFF34\uFF35\uFF36\uFF37\uFF38\uFF39\uFF3A\uFF3B\uFF3C\uFF3D\uFF3E\uFF3F\uFF40\uFF41\uFF42\uFF43\uFF44\uFF45\uFF46\uFF47\uFF48\uFF49\uFF4A\uFF4B\uFF4C\uFF4D\uFF4E\uFF4F\uFF50\uFF51\uFF52\uFF53\uFF54\uFF55\uFF56\uFF57\uFF58\uFF59\uFF5A\uFF5B\uFF5C\uFF5D\uFF5E"
     constant SSE_FULLWIDTH_TO to "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     constant SSE_FULLWIDTH_PATTERN to "[\\uFF01-\\uFF5E]"
+    constant SSE_UNSUPPORTED_NFKC_BMP_PATTERN to "[\\u00A8\\u00AA\\u00AF\\u00B2-\\u00B5\\u00B8-\\u00BA\\u00BC-\\u00BE\\u0132\\u0133\\u013F\\u0140\\u0149\\u017F\\u01C4-\\u01CC\\u01F1-\\u01F3\\u02B0-\\u02B8\\u02D8-\\u02DD\\u02E0-\\u02E4\\u0340\\u0341\\u0343\\u0344\\u0374\\u037A\\u037E\\u0384\\u0385\\u0387\\u03D0-\\u03D6\\u03F0-\\u03F2\\u03F4\\u03F5\\u03F9\\u0587\\u0675-\\u0678\\u0958-\\u095F\\u09DC\\u09DD\\u09DF\\u0A33\\u0A36\\u0A59-\\u0A5B\\u0A5E\\u0B5C\\u0B5D\\u0E33\\u0EB3\\u0EDC\\u0EDD\\u0F0C\\u0F43\\u0F4D\\u0F52\\u0F57\\u0F5C\\u0F69\\u0F73\\u0F75-\\u0F79\\u0F81\\u0F93\\u0F9D\\u0FA2\\u0FA7\\u0FAC\\u0FB9\\u10FC\\u1D2C-\\u1D2E\\u1D30-\\u1D3A\\u1D3C-\\u1D4D\\u1D4F-\\u1D6A\\u1D78\\u1D9B-\\u1DBF\\u1E9A\\u1E9B\\u1F71\\u1F73\\u1F75\\u1F77\\u1F79\\u1F7B\\u1F7D\\u1FBB\\u1FBD-\\u1FC1\\u1FC9\\u1FCB\\u1FCD-\\u1FCF\\u1FD3\\u1FDB\\u1FDD-\\u1FDF\\u1FE3\\u1FEB\\u1FED-\\u1FEF\\u1FF9\\u1FFB\\u1FFD\\u1FFE\\u2011\\u2017\\u2033\\u2034\\u2036\\u2037\\u203C\\u203E\\u2047-\\u2049\\u2057\\u2070\\u2071\\u2074-\\u208E\\u2090-\\u209C\\u20A8\\u2100-\\u2103\\u2105-\\u2107\\u2109-\\u2113\\u2115\\u2116\\u2119-\\u211D\\u2120-\\u2122\\u2124\\u2126\\u2128\\u212A-\\u212D\\u212F-\\u2131\\u2133-\\u2139\\u213B-\\u2140\\u2145-\\u2149\\u2150-\\u217F\\u2189\\u222C\\u222D\\u222F\\u2230\\u2329\\u232A\\u2460-\\u24EA\\u2A0C\\u2A75\\u2A76\\u2ADC\\u2C7C\\u2C7D\\u2D6F\\u2E9F\\u2EF3\\u2F00-\\u2FD5\\u3036\\u3038-\\u303A\\u309B\\u309C\\u309F\\u30FF\\u3131-\\u3163\\u3165-\\u318E\\u3192-\\u319F\\u3200-\\u321E\\u3220-\\u3247\\u3250-\\u327E\\u3280-\\u33FF\\uA69C\\uA69D\\uA770\\uA7F2-\\uA7F4\\uA7F8\\uA7F9\\uAB5C-\\uAB5F\\uAB69\\uF900-\\uFA0D\\uFA10\\uFA12\\uFA15-\\uFA1E\\uFA20\\uFA22\\uFA25\\uFA26\\uFA2A-\\uFA6D\\uFA70-\\uFAD9\\uFB00-\\uFB06\\uFB13-\\uFB17\\uFB1D\\uFB1F-\\uFB36\\uFB38-\\uFB3C\\uFB3E\\uFB40\\uFB41\\uFB43\\uFB44\\uFB46-\\uFBB1\\uFBD3-\\uFD3D\\uFD50-\\uFD8F\\uFD92-\\uFDC7\\uFDF0-\\uFDFC\\uFE10\\uFE11\\uFE14-\\uFE18\\uFE31-\\uFE44\\uFE47-\\uFE51\\uFE54\\uFE56-\\uFE66\\uFE69-\\uFE6B\\uFE70-\\uFE72\\uFE74\\uFE76-\\uFEFC\\uFF5F\\uFF60\\uFF62-\\uFF9F\\uFFA1-\\uFFBE\\uFFC2-\\uFFC7\\uFFCA-\\uFFCF\\uFFD2-\\uFFD7\\uFFDA-\\uFFDC\\uFFE0-\\uFFE6\\uFFE8-\\uFFEE]"
+    constant SSE_UNSUPPORTED_NFKC_ASTRAL_PATTERN to "[𐞁-𐞅𐞇-𐞰𐞲-𐞺𜳖-𜳹𝅗𝅥-𝅘𝅥𝅲𝆹𝅥-𝆺𝅥𝅯𝐀-𝑔𝑖-𝒜𝒞𝒟𝒢𝒥𝒦𝒩-𝒬𝒮-𝒹𝒻𝒽-𝓃𝓅-𝔅𝔇-𝔊𝔍-𝔔𝔖-𝔜𝔞-𝔹𝔻-𝔾𝕀-𝕄𝕆𝕊-𝕐𝕒-𝚥𝚨-𝟋𝟎-𝟿𞀰-𞁭𞸀-𞸃𞸅-𞸟𞸡𞸢𞸤𞸧𞸩-𞸲𞸴-𞸷𞸹𞸻𞹂𞹇𞹉𞹋𞹍-𞹏𞹑𞹒𞹔𞹗𞹙𞹛𞹝𞹟𞹡𞹢𞹤𞹧-𞹪𞹬-𞹲𞹴-𞹷𞹹-𞹼𞹾𞺀-𞺉𞺋-𞺛𞺡-𞺣𞺥-𞺩𞺫-𞺻🄀-🄊🄐-🄮🄰-🅏🅪-🅬🆐🈀-🈂🈐-🈻🉀-🉈🉐🉑🯰-🯹丽-𪘀]"
 
-    // Opaque capability secret: generated from host CSPRNG material when
-    // available, mixed with runtime randomness, and never serialized into a
-    // prepared-environment record. Prepared records carry only a closure
-    // capability that answers secret-probed requests.
-    set _sse_prepared_seed to ""
-    set _sse_prepared_seed_try to 0
-    while _sse_prepared_seed_try < 4
-        try
-            set _sse_prepared_uuid to uuid_generate()
-            if is_text(_sse_prepared_uuid) and length(_sse_prepared_uuid) > 0 then
-                set _sse_prepared_seed to _sse_prepared_seed + "|" + _sse_prepared_uuid
-            end
-        catch error of Runtime failure
-            set _sse_prepared_seed to _sse_prepared_seed
-        end
-        set _sse_prepared_seed to _sse_prepared_seed + "|" + to_text(random_number()) + ":" + to_text(_sse_prepared_seed_try)
-        set _sse_prepared_seed_try to _sse_prepared_seed_try + 1
-    end
-    set _sse_prepared_secret to hash_sha256("sys_shellexpand|prepared|" + _sse_prepared_seed)
+    // Opaque capability secret: derived only from host CSPRNG UUID material
+    // (two independently validated, distinct UUIDs), never from predictable
+    // non-cryptographic randomness. If strong material is unavailable the
+    // prepared capability layer fails closed instead of minting guessable
+    // tokens. The secret is rotated for every fresh scope and never serialized
+    // into a prepared-environment record.
+    set _sse_prepared_secret to ""
+    set _sse_prepared_secret_ok to no
     set _sse_prepared_ids to []
     set _sse_prepared_states to []
+    set _sse_prepared_digests to []
     set _sse_prepared_index to collections.defaultdict(nothing)
     set _sse_prepared_counter to 0
     // Bounded per-call fold caches + precomputed fullwidth lookup pairs for
@@ -124,17 +116,44 @@ module sys_shellexpand
         give back sse_fail_guard[length(sse_fail_guard) + 1]
     end
 
+    to _sse_prepared_rotate_secret()
+        // Every fresh scope receives a new strongly random secret. Any CSPRNG
+        // failure, malformed UUID, or repeated UUID material fails closed by
+        // marking the prepared capability layer unavailable.
+        set _sse_prepared_secret to ""
+        set _sse_prepared_secret_ok to no
+        set sse_prrs_try to 0
+        while sse_prrs_try < 4 and _sse_prepared_secret_ok is not yes
+            try
+                set sse_prrs_uuid_a to uuid_generate()
+                set sse_prrs_uuid_b to uuid_generate()
+                set sse_prrs_parsed_a to uuid_parse(sse_prrs_uuid_a)
+                set sse_prrs_parsed_b to uuid_parse(sse_prrs_uuid_b)
+                if is_text(sse_prrs_uuid_a) and is_text(sse_prrs_uuid_b) and length(sse_prrs_uuid_a) > 0 and length(sse_prrs_uuid_b) > 0 and sse_prrs_uuid_a is not sse_prrs_uuid_b and sse_prrs_parsed_a is sse_prrs_uuid_a and sse_prrs_parsed_b is sse_prrs_uuid_b then
+                    set _sse_prepared_secret to hash_sha256("sys_shellexpand|prepared|scope|" + sse_prrs_uuid_a + "|" + sse_prrs_uuid_b)
+                    set _sse_prepared_secret_ok to yes
+                end
+            catch error of Runtime failure
+                set _sse_prepared_secret_ok to no
+            end
+            set sse_prrs_try to sse_prrs_try + 1
+        end
+        give back _sse_prepared_secret_ok
+    end
+
     to _sse_prepared_scope_clear()
         // Prepared environments and path-fold caches are call-local: every
         // public entry point clears them on entry and in a finally block so
         // caller environments and path strings never remain retained.
         set _sse_prepared_ids to []
         set _sse_prepared_states to []
+        set _sse_prepared_digests to []
         set _sse_prepared_index to collections.defaultdict(nothing)
         set _sse_prepared_counter to 0
         set _sse_ff_cache to collections.defaultdict(nothing)
         set _sse_fa_cache to collections.defaultdict(nothing)
         set _sse_fold_cache_count to 0
+        _sse_prepared_rotate_secret()
     end
 
     to _sse_fail_capability()
@@ -1465,6 +1484,40 @@ module sys_shellexpand
         give back nothing
     end
 
+    to _sse_prepared_state_digest(state)
+        try
+            set sse_psd_json to json_stringify(state)
+            if is_text(sse_psd_json) then
+                give back hash_sha256("sys_shellexpand|state|" + sse_psd_json)
+            end
+        catch error of Runtime failure
+            set sse_psd_json to ""
+        end
+        set sse_psd_fallback to "list=" + to_text(_sse_field_or(state, "list", "?")) + "|encoded=" + to_text(_sse_field_or(state, "encoded", "?")) + "|allow=" + to_text(_sse_field_or(state, "allow_controls", "?"))
+        give back hash_sha256("sys_shellexpand|state|fallback|" + sse_psd_fallback)
+    end
+
+    to _sse_prepared_binding_digest(token_id)
+        if not is_text(token_id) or not is_list(_sse_prepared_ids) or not is_list(_sse_prepared_digests) then
+            give back ""
+        end
+        set sse_pbd_index to 0
+        set sse_pbd_total to length(_sse_prepared_ids)
+        while sse_pbd_index < sse_pbd_total
+            if _sse_prepared_ids[sse_pbd_index] is token_id then
+                if sse_pbd_index < length(_sse_prepared_digests) then
+                    set sse_pbd_digest to _sse_prepared_digests[sse_pbd_index]
+                    if is_text(sse_pbd_digest) then
+                        give back sse_pbd_digest
+                    end
+                end
+                give back ""
+            end
+            set sse_pbd_index to sse_pbd_index + 1
+        end
+        give back ""
+    end
+
     to _sse_prepared_valid(environment)
         // A prepared record carries an opaque capability id backed by a
         // module-private registry entry. Forged, mutated or evicted
@@ -1512,6 +1565,17 @@ module sys_shellexpand
             give back no
         end
         if _sse_field_or(sse_pv_state, "allow_controls", nothing) is not sse_pv_allow then
+            give back no
+        end
+        // The capability token is bound to a cryptographic digest of the
+        // private prepared state. If the registry binding or state digest is
+        // missing or no longer matches, fail closed rather than accepting a
+        // token that only happens to match the public flag fields.
+        set sse_pv_binding to _sse_prepared_binding_digest(sse_pv_capability)
+        if not is_text(sse_pv_binding) or length(sse_pv_binding) is 0 then
+            give back no
+        end
+        if sse_pv_binding is not _sse_prepared_state_digest(sse_pv_state) then
             give back no
         end
         give back yes
@@ -1587,11 +1651,46 @@ module sys_shellexpand
         give back {found: yes, value: _sse_field_or(sse_pnl_result, "value", "")}
     end
 
+    to _sse_prepared_strong_nonce()
+        try
+            set sse_psn_uuid to uuid_generate()
+            set sse_psn_parsed to uuid_parse(sse_psn_uuid)
+            if is_text(sse_psn_uuid) and length(sse_psn_uuid) > 0 and sse_psn_parsed is sse_psn_uuid then
+                give back sse_psn_uuid
+            end
+        catch error of Runtime failure
+            set sse_psn_uuid to ""
+        end
+        _sse_fail_capability()
+        give back ""
+    end
+
     to _sse_make_prepared_capability(state)
+        if _sse_prepared_secret_ok is not yes or not is_text(_sse_prepared_secret) or length(_sse_prepared_secret) is 0 then
+            _sse_prepared_rotate_secret()
+        end
+        if _sse_prepared_secret_ok is not yes or not is_text(_sse_prepared_secret) or length(_sse_prepared_secret) is 0 then
+            _sse_fail_capability()
+        end
+        set sse_mc_digest to _sse_prepared_state_digest(state)
+        set sse_mc_token_id to ""
+        set sse_mc_try to 0
+        while sse_mc_try < 4
+            set sse_mc_nonce to _sse_prepared_strong_nonce()
+            set sse_mc_candidate to hash_sha256(_sse_prepared_secret + "|capability|scope|" + to_text(_sse_prepared_counter + 1) + "|nonce|" + sse_mc_nonce + "|state|" + sse_mc_digest)
+            if collections.get(_sse_prepared_index, sse_mc_candidate).value is nothing then
+                set sse_mc_token_id to sse_mc_candidate
+                break
+            end
+            set sse_mc_try to sse_mc_try + 1
+        end
+        if sse_mc_token_id is "" then
+            _sse_fail_capability()
+        end
         set _sse_prepared_counter to _sse_prepared_counter + 1
-        set sse_mc_token_id to hash_sha256(_sse_prepared_secret + "|capability|" + to_text(_sse_prepared_counter) + "|" + to_text(random_number()))
         set _sse_prepared_ids to push(_sse_prepared_ids, sse_mc_token_id)
         set _sse_prepared_states to push(_sse_prepared_states, state)
+        set _sse_prepared_digests to push(_sse_prepared_digests, sse_mc_digest)
         set _sse_prepared_index to collections.put(_sse_prepared_index, sse_mc_token_id, state)
         // Evict the oldest capability when the bounded registry is full.
         if length(_sse_prepared_ids) > SSE_MAX_PREPARED_TOKENS or length(_sse_prepared_states) > SSE_MAX_PREPARED_TOKENS then
@@ -1605,16 +1704,21 @@ module sys_shellexpand
             end
             set sse_mc_ids_trimmed to []
             set sse_mc_states_trimmed to []
+            set sse_mc_digests_trimmed to []
             set sse_mc_reg_index to 0
             while sse_mc_reg_index < sse_mc_total
                 if sse_mc_reg_index >= sse_mc_keep_from then
                     append("sse_mc_ids_trimmed", _sse_prepared_ids[sse_mc_reg_index])
                     append("sse_mc_states_trimmed", _sse_prepared_states[sse_mc_reg_index])
+                    if sse_mc_reg_index < length(_sse_prepared_digests) then
+                        append("sse_mc_digests_trimmed", _sse_prepared_digests[sse_mc_reg_index])
+                    end
                 end
                 set sse_mc_reg_index to sse_mc_reg_index + 1
             end
             set _sse_prepared_ids to sse_mc_ids_trimmed
             set _sse_prepared_states to sse_mc_states_trimmed
+            set _sse_prepared_digests to sse_mc_digests_trimmed
             set _sse_prepared_index to collections.defaultdict(nothing)
             set sse_mc_rebuild_index to 0
             while sse_mc_rebuild_index < length(_sse_prepared_ids)
@@ -2029,6 +2133,10 @@ module sys_shellexpand
             // Decoding can introduce leading Unicode padding or compatibility
             // aliases; re-trim and re-fold before every structural check so
             // "%20%2e%2e" and "%EF%BC%8E%EF%BC%8E" cannot hide traversal.
+            set sse_pg_decoded_compat to _sse_path_compatibility_error(sse_pg_current, source, value_text)
+            if sse_pg_decoded_compat is not nothing then
+                give back sse_pg_decoded_compat
+            end
             set sse_pg_checked to _sse_trim_path_guard_chars(sse_pg_current)
             if _sse_is_file_url_like(sse_pg_checked) then
                 give back _sse_error("unsafe_home", "expanded path must not use a file URL", {input: source, value: value_text})
@@ -2077,16 +2185,87 @@ module sys_shellexpand
     constant SSE_FOLD_CHUNK_CHARS to 4096
     constant SSE_FOLD_CACHE_MAX to 16
 
+    to _sse_has_unsupported_nfkc_path(path)
+        // Complete NFKC compatibility guard: every code point whose NFKC form
+        // differs from itself (outside the explicitly folded fullwidth forms,
+        // alias table, and guard padding/control classes) is rejected in
+        // guarded path operands instead of silently bypassing structural
+        // checks through a host normalization step.
+        if not is_text(path) then
+            give back no
+        end
+        if regex.is_match(path, SSE_UNSUPPORTED_NFKC_BMP_PATTERN) then
+            give back yes
+        end
+        if regex.is_match(path, SSE_UNSUPPORTED_NFKC_ASTRAL_PATTERN) then
+            give back yes
+        end
+        give back no
+    end
+
+    constant SSE_COMPAT_FOLD_MAX_MATCHES to 4096
+    constant SSE_COMPAT_FOLD_LENGTH_GUARD to 8192
+
+    to _sse_compatibility_heavy_path(path, pattern)
+    // True when a path mixes more compatibility characters than the bounded
+    // fold budget allows (uniform repetitions are folded in closed form).
+        if not is_text(path) or length(path) <= SSE_COMPAT_FOLD_LENGTH_GUARD then
+            give back no
+        end
+        if not regex.is_match(path, pattern) then
+            give back no
+        end
+        set sse_chp_stripped to regex.replace(path, pattern, "")
+        if length(path) - length(sse_chp_stripped) <= SSE_COMPAT_FOLD_MAX_MATCHES then
+            give back no
+        end
+        set sse_chp_first to text.slice(path, 0, 1)
+        if text.replace(path, sse_chp_first, "") is "" then
+            give back no
+        end
+        give back yes
+    end
+
+    to _sse_path_compatibility_error(path, source, value_text)
+        if _sse_has_unsupported_nfkc_path(path) then
+            give back _sse_error("unsafe_home", "expanded path must not contain unsupported Unicode compatibility characters", {input: source, value: value_text})
+        end
+        if _sse_compatibility_heavy_path(path, SSE_FULLWIDTH_PATTERN) or _sse_compatibility_heavy_path(path, SSE_PATH_ALIAS_PATTERN) then
+            give back _sse_error("unsafe_home", "expanded path contains excessive Unicode compatibility folding", {input: source, value: value_text})
+        end
+        give back nothing
+    end
+
     to _sse_fold_with_table(path, pattern, pairs)
         // Fold compatibility characters in one linear pass over bounded
         // chunks. Only chunks that actually contain a compatibility character
         // run the lookup table, so sparse-fullwidth maximum-length paths stay
-        // linear instead of rescanning the whole string 94 times.
+        // linear instead of rescanning the whole string 94 times. Mixed
+        // compatibility-heavy paths beyond the bounded fold budget fail closed;
+        // uniform repetitions are folded in a single closed-form replace.
         if not is_text(path) then
             give back path
         end
         if not regex.is_match(path, pattern) then
             give back path
+        end
+        if length(path) > SSE_COMPAT_FOLD_LENGTH_GUARD then
+            set sse_fwt_stripped to regex.replace(path, pattern, "")
+            if length(path) - length(sse_fwt_stripped) > SSE_COMPAT_FOLD_MAX_MATCHES then
+                set sse_fwt_first to text.slice(path, 0, 1)
+                if text.replace(path, sse_fwt_first, "") is not "" then
+                    _sse_fail("path contains excessive Unicode compatibility folding")
+                end
+                set sse_fwt_pair_index to 0
+                while sse_fwt_pair_index < length(pairs)
+                    set sse_fwt_pair to pairs[sse_fwt_pair_index]
+                    if sse_fwt_pair[0] is sse_fwt_first then
+                        give back text.replace(path, sse_fwt_first, sse_fwt_pair[1])
+                    end
+                    set sse_fwt_pair_index to sse_fwt_pair_index + 1
+                end
+                give back path
+            end
         end
         set sse_fwt_chunks to []
         set sse_fwt_total to length(path)
@@ -2489,11 +2668,7 @@ module sys_shellexpand
             give back no
         end
         for each sse_ia_segment in text.split(sse_ia_norm, "/")
-            set sse_ia_check to sse_ia_segment
-            if _sse_ends_with(sse_ia_check, ":") then
-                set sse_ia_check to text.slice(sse_ia_check, 0, length(sse_ia_check) - 1)
-            end
-            if text.index_of(sse_ia_check, ":") is not nothing then
+            if text.index_of(sse_ia_segment, ":") is not nothing then
                 give back yes
             end
         end
@@ -2542,21 +2717,20 @@ module sys_shellexpand
         set sse_rn_norm to _sse_normalize_path_slashes(path)
         set sse_rn_reserved to ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9", "conin$", "conout$", "com\u00B9", "com\u00B2", "com\u00B3", "lpt\u00B9", "lpt\u00B2", "lpt\u00B3"]
         for each sse_rn_segment in text.split(sse_rn_norm, "/")
-            if length(sse_rn_segment) < 3 then
-                skip
-            end
-            set sse_rn_segment to _sse_trim_path_guard_chars(sse_rn_segment)
-            set sse_rn_segment to _sse_trim_trailing_reserved_padding(sse_rn_segment)
-            set sse_rn_segment to _sse_strip_guard_padding(sse_rn_segment)
-            set sse_rn_name to text.lowercase(sse_rn_segment)
-            set sse_rn_dot to text.index_of(sse_rn_name, ".")
-            if sse_rn_dot is not nothing then
-                set sse_rn_name to text.slice(sse_rn_name, 0, sse_rn_dot)
-            end
-            set sse_rn_name to _sse_trim_trailing_reserved_padding(sse_rn_name)
-            if length(sse_rn_name) >= 3 and length(sse_rn_name) <= 7 then
-                if sse_rn_name is in sse_rn_reserved then
-                    give back yes
+            for each sse_rn_piece in text.split(sse_rn_segment, ":")
+                set sse_rn_piece to _sse_trim_path_guard_chars(sse_rn_piece)
+                set sse_rn_piece to _sse_trim_trailing_reserved_padding(sse_rn_piece)
+                set sse_rn_piece to _sse_strip_guard_padding(sse_rn_piece)
+                set sse_rn_name to text.lowercase(sse_rn_piece)
+                set sse_rn_dot to text.index_of(sse_rn_name, ".")
+                if sse_rn_dot is not nothing then
+                    set sse_rn_name to text.slice(sse_rn_name, 0, sse_rn_dot)
+                end
+                set sse_rn_name to _sse_trim_trailing_reserved_padding(sse_rn_name)
+                if length(sse_rn_name) >= 3 and length(sse_rn_name) <= 7 then
+                    if sse_rn_name is in sse_rn_reserved then
+                        give back yes
+                    end
                 end
             end
         end
@@ -2694,6 +2868,10 @@ module sys_shellexpand
     end
 
     to _sse_path_entry_structural(entry, source, value_text)
+        set sse_pes_compat to _sse_path_compatibility_error(entry, source, value_text)
+        if sse_pes_compat is not nothing then
+            give back sse_pes_compat
+        end
         set sse_pes_entry to _sse_trim_path_guard_chars(entry)
         if _sse_is_file_url_like(sse_pes_entry) then
             give back _sse_error("unsafe_home", "expanded path must not use a file URL", {input: source, value: value_text})
@@ -2733,6 +2911,10 @@ module sys_shellexpand
         // consumer that trims the value cannot turn "\n//host" into a UNC
         // path or "\t/device/x" into a device path. Full Unicode White_Space
         // and format/control characters are classified consistently.
+        set sse_pg_compat to _sse_path_compatibility_error(path, source, value_text)
+        if sse_pg_compat is not nothing then
+            give back sse_pg_compat
+        end
         set sse_pg_path to _sse_trim_path_guard_chars(path)
         set sse_pg_percent to _sse_percent_guard_problem(sse_pg_path, source, value_text)
         if sse_pg_percent is not nothing then
@@ -2749,6 +2931,9 @@ module sys_shellexpand
         end
         if _sse_has_parent_segment(sse_pg_path) then
             give back _sse_error("path_traversal", "expanded path must not traverse to a parent directory", {input: source, value: value_text})
+        end
+        if _sse_is_reserved_windows_name(sse_pg_path) then
+            give back _sse_error("unsafe_home", "expanded path must not use a reserved Windows device name", {input: source, value: value_text})
         end
         if text.index_of(sse_pg_path, "/") is nothing and _sse_ends_with(sse_pg_path, ":") then
             give back _sse_error("unsafe_home", "expanded path must not contain an alternate data stream", {input: source, value: value_text})
@@ -2796,6 +2981,12 @@ module sys_shellexpand
         end
         if allow_controls is not yes and _sse_has_unicode_controls(home) then
             give back "home must not contain control characters"
+        end
+        if guard_path and _sse_has_unsupported_nfkc_path(home) then
+            give back "home must not contain unsupported Unicode compatibility characters"
+        end
+        if guard_path and (_sse_compatibility_heavy_path(home, SSE_FULLWIDTH_PATTERN) or _sse_compatibility_heavy_path(home, SSE_PATH_ALIAS_PATTERN)) then
+            give back "home contains excessive Unicode compatibility folding"
         end
         if guard_path and _sse_is_unc_path(home) then
             give back "home must not be a UNC path"
@@ -4549,31 +4740,121 @@ module sys_shellexpand
         set sse_erp_token to collections.field(environment, "capability")
         set sse_erp_ids to []
         set sse_erp_states to []
+        set sse_erp_digests to []
         set sse_erp_index to collections.defaultdict(nothing)
         set sse_erp_i to 0
         while sse_erp_i < length(_sse_prepared_ids)
             if _sse_prepared_ids[sse_erp_i] is not sse_erp_token then
                 append("sse_erp_ids", _sse_prepared_ids[sse_erp_i])
                 append("sse_erp_states", _sse_prepared_states[sse_erp_i])
+                if sse_erp_i < length(_sse_prepared_digests) then
+                    append("sse_erp_digests", _sse_prepared_digests[sse_erp_i])
+                end
                 set sse_erp_index to collections.put(sse_erp_index, _sse_prepared_ids[sse_erp_i], _sse_prepared_states[sse_erp_i])
             end
             set sse_erp_i to sse_erp_i + 1
         end
         set _sse_prepared_ids to sse_erp_ids
         set _sse_prepared_states to sse_erp_states
+        set _sse_prepared_digests to sse_erp_digests
         set _sse_prepared_index to sse_erp_index
         give back {ok: yes, found: yes, released: yes}
+    end
+
+    to _sse_tilde_selected_environment(sse_pt_value)
+        // Identify only the home keys the leading tilde actually selects.
+        // These keys may defer control-character rejection to the structured
+        // unsafe_home check; every other environment entry must satisfy the
+        // caller's allow_controls setting eagerly.
+        set sse_tse_result to {names: [], users: []}
+        if not is_text(sse_pt_value) or not text.starts_with(sse_pt_value, "~") then
+            give back sse_tse_result
+        end
+        set sse_tse_rest to text.slice(sse_pt_value, 1, length(sse_pt_value) - 1)
+        set sse_tse_slash to text.index_of(sse_tse_rest, "/")
+        set sse_tse_user to sse_tse_rest
+        if sse_tse_slash is not nothing then
+            set sse_tse_user to text.slice(sse_tse_rest, 0, sse_tse_slash)
+        end
+        if sse_tse_user is "" then
+            set sse_tse_result to {names: ["HOME"], users: []}
+        else if sse_tse_user is "+" then
+            set sse_tse_result to {names: ["PWD"], users: []}
+        else if sse_tse_user is "-" then
+            set sse_tse_result to {names: ["OLDPWD"], users: []}
+        else
+            set sse_tse_result to {names: ["~" + sse_tse_user, "home_" + sse_tse_user, "HOME_" + sse_tse_user, "user:" + sse_tse_user], users: [sse_tse_user]}
+        end
+        give back sse_tse_result
+    end
+
+    to _sse_validate_tilde_environment_controls(environment, allow_controls, selected)
+        // Reject ANSI/bidi/log-injection controls in every non-selected
+        // environment entry before recursive tilde expansion can consult or
+        // retain it. Selected home values still reach _sse_safe_home so they
+        // report their structured unsafe_home failure.
+        if allow_controls is yes or environment is nothing then
+            give back nothing
+        end
+        if not is_record(environment) and not is_list(environment) then
+            give back nothing
+        end
+        if is_record(environment) then
+            if "__sse_prepared" is in keys(environment) then
+                give back nothing
+            end
+        end
+        set sse_vtec_names to _sse_field_or(selected, "names", [])
+        set sse_vtec_users to _sse_field_or(selected, "users", [])
+        if is_record(environment) then
+            for each sse_vtec_name in keys(environment)
+                set sse_vtec_raw to collections.field(environment, sse_vtec_name)
+                if is_text(sse_vtec_raw) then
+                    if not (sse_vtec_name is in sse_vtec_names) and _sse_has_value_controls(sse_vtec_raw) then
+                        _sse_require_environment_value(sse_vtec_name, sse_vtec_raw, "environment value for '" + sse_vtec_name + "'", no)
+                    end
+                else if is_record(sse_vtec_raw) and sse_vtec_name is in ["users", "USERS", "homes", "HOMES"] then
+                    for each sse_vtec_subname in keys(sse_vtec_raw)
+                        set sse_vtec_subraw to collections.field(sse_vtec_raw, sse_vtec_subname)
+                        if is_text(sse_vtec_subraw) then
+                            if not (sse_vtec_subname is in sse_vtec_users) and _sse_has_value_controls(sse_vtec_subraw) then
+                                _sse_require_environment_value(sse_vtec_name + "." + sse_vtec_subname, sse_vtec_subraw, "environment value for '" + sse_vtec_name + "." + sse_vtec_subname + "'", no)
+                            end
+                        end
+                    end
+                end
+            end
+            give back nothing
+        end
+        for each sse_vtec_entry in environment
+            if is_text(sse_vtec_entry) then
+                set sse_vtec_equals to text.index_of(sse_vtec_entry, "=")
+                if sse_vtec_equals is not nothing and sse_vtec_equals > 0 then
+                    set sse_vtec_list_name to text.slice(sse_vtec_entry, 0, sse_vtec_equals)
+                    set sse_vtec_list_value to text.slice(sse_vtec_entry, sse_vtec_equals + 1, length(sse_vtec_entry) - sse_vtec_equals - 1)
+                    if not (sse_vtec_list_name is in sse_vtec_names) and _sse_has_value_controls(sse_vtec_list_value) then
+                        _sse_require_environment_value(sse_vtec_list_name, sse_vtec_list_value, "environment value for '" + sse_vtec_list_name + "'", no)
+                    end
+                end
+            end
+        end
+        give back nothing
     end
 
     to _sse_entry_expand_tilde(value, environment, options)
         set sse_pt_value to _sse_require_source_text(value, "value")
         set sse_pt_options to _sse_options(options, no, no, yes)
         // Tilde expansion only reads HOME/PWD/OLDPWD/user homes. Validate the
-        // map structure here; only those keys keep the control-character
-        // exemption so _sse_safe_home can report a structured unsafe_home
-        // record for the selected home. Every other entry is rejected eagerly
-        // with the normal strict control-character validation.
-        _sse_validate_environment(environment, yes, yes)
+        // map structure and reject controls in every non-selected entry per
+        // the caller's allow_controls setting; only the selected home keeps
+        // the exemption so _sse_safe_home can report structured unsafe_home.
+        if sse_pt_options.allow_controls is yes then
+            _sse_validate_environment(environment, yes, no)
+        else
+            _sse_validate_environment(environment, yes, yes)
+        end
+        set sse_pt_selected to _sse_tilde_selected_environment(sse_pt_value)
+        _sse_validate_tilde_environment_controls(environment, sse_pt_options.allow_controls, sse_pt_selected)
         set sse_pt_env to _sse_env_prepare_with_controls(environment, sse_pt_options.allow_controls)
         // Tilde-only expansion ignores environment references by default, but
         // recursive/full options (and the partial-reporting policies that
@@ -4590,17 +4871,27 @@ module sys_shellexpand
                 end
                 give back sse_pt_result
             end
+            if sse_pt_options.allow_controls is not yes and _sse_has_value_controls(sse_pt_result) then
+                _sse_fail("expanded text must not contain control characters")
+            end
             set sse_pt_expanded to _sse_expand_iterative(sse_pt_result, sse_pt_env, sse_pt_recursive_options, no)
             if is_record(sse_pt_expanded) then
                 if _sse_field_or(sse_pt_expanded, "ok", yes) is no then
                     give back _sse_error_with_origin(sse_pt_expanded, sse_pt_value, sse_pt_env, sse_pt_options)
                 end
+                give back sse_pt_expanded
+            end
+            if sse_pt_options.allow_controls is not yes and _sse_has_value_controls(sse_pt_expanded) then
+                _sse_fail("expanded text must not contain control characters")
             end
             give back sse_pt_expanded
         end
         set sse_pt_result to _sse_expand_tilde_impl(sse_pt_value, sse_pt_env, sse_pt_options)
         if is_record(sse_pt_result) then
             give back sse_pt_result
+        end
+        if sse_pt_options.allow_controls is not yes and _sse_has_value_controls(sse_pt_result) then
+            _sse_fail("expanded text must not contain control characters")
         end
         if length(sse_pt_result) > SSE_MAX_TEXT then
             give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: sse_pt_value})
