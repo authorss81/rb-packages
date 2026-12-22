@@ -720,7 +720,7 @@ test "fix339 review: every module-visible branchless helper fails closed on malf
     end
 end
 
-test "fix339 review: ladder branchless seam rejects malformed scalars and noncanonical u"
+test "fix339 review: ladder boundary rejects malformed scalars and noncanonical u"
     import crypto_x25519 to X
     set m to 16777215
     set p_exact to [16777197, m, m, m, m, m, m, m, m, m, 32767]
@@ -733,19 +733,34 @@ test "fix339 review: ladder branchless seam rejects malformed scalars and noncan
     set long_scalar to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set bad_byte_scalar to [256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set nonnumeric_scalar to ["a", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    // Boundary entry points validate before entering the validation-free core.
     for each bad_scalar in ["notalist", short_scalar, long_scalar, bad_byte_scalar, nonnumeric_scalar, unclamped]
         set caught to no
         try
-            X._x_ladder_branchless(bad_scalar, base_canonical)
+            X._x_ladder_core(bad_scalar, base_canonical)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_ladder_core_unchecked(bad_scalar, base_canonical)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
     end
-    for each bad_u in ["notalist", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], p_exact, [m, m, m, m, m, m, m, m, m, m, m]]
+    for each bad_u in ["notalist", [0, 0, 0, 0, 0, 0, 0, 0, 0], p_exact, [m, m, m, m, m, m, m, m, m, m, m]]
         set caught to no
         try
-            X._x_ladder_branchless(clamped, bad_u)
+            X._x_ladder_core(clamped, bad_u)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_ladder_core_unchecked(clamped, bad_u)
         catch error of Runtime problem
             set caught to "error"
         end
@@ -753,5 +768,5 @@ test "fix339 review: ladder branchless seam rejects malformed scalars and noncan
     end
     set expected to hex.decode("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
     expect X._x_ladder_branchless(clamped, base_canonical) to be expected
+    expect X._x_ladder_core(clamped, base_canonical) to be expected
 end
-

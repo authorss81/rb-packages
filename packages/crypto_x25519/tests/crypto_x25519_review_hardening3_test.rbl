@@ -122,15 +122,15 @@ test "hardening3: shared-secret rejection fails closed for malformed output"
     expect X._x_shared_secret_rejected(zero32) to be yes
     expect X._x_shared_secret_rejected(one32) to be no
     // The exported predicate keeps its documented non-scanning contract.
-    expect X.x25519_is_all_zero([0, 0, 0]) to be no
-    expect X.x25519_is_all_zero(zero32) to be yes
+    expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
+    expect X.x25519_is_all_zero_total(zero32) to be yes
 end
 
 test "hardening3: CSPRNG seam exposes exact failure reasons and bounded retry"
     import crypto_x25519 to X
-    set u1 to "123e4567-e89b-42d3-a456-426614174000"
-    set u2 to "123e4567-e89b-42d3-a456-426614174001"
-    set u3 to "123e4567-e89b-42d3-a456-426614174002"
+    set u1 to "01234567-89ab-4cde-8f01-23456789abcd"
+    set u2 to "fedcba98-7654-4321-9abc-def012345678"
+    set u3 to "0f1e2d3c-4b5a-4968-8776-655443322110"
     set good to X._x_secure_random_check([u1, u2, u3])
     expect good.ok to be 1
     expect length(good.bytes) to be 32
@@ -147,7 +147,7 @@ test "hardening3: CSPRNG seam exposes exact failure reasons and bounded retry"
     expect repeated.ok to be 0
     expect repeated.reason to be "operating system random source returned a repeated UUID"
     // Case variants count as duplicates after canonicalization.
-    set upper to X._x_secure_random_check([u1, "123E4567-E89B-42D3-A456-426614174000", u3])
+    set upper to X._x_secure_random_check([u1, "01234567-89AB-4CDE-8F01-23456789ABCD", u3])
     expect upper.ok to be 0
     expect upper.reason to be "operating system random source returned a repeated UUID"
     // The asserting seam still raises the generic catchable error kind.

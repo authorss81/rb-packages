@@ -98,8 +98,8 @@ test "hardening6: hex parsing fails closed without partially decoded bytes"
     end
     expect caught to be "error"
     // Public keys with an invalid hex record fail closed.
-    expect X.x25519_is_all_zero(bad_hex) to be no
-    expect X.x25519_is_all_zero(upper_hex) to be no
+    expect X.x25519_is_all_zero_total(bad_hex) to be no
+    expect X.x25519_is_all_zero_total(upper_hex) to be no
 end
 
 test "hardening6: explicit-record zero material is rejected fail-closed"
@@ -139,13 +139,13 @@ test "hardening6: explicit-record zero material is rejected fail-closed"
     set mixed to [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1]
     expect X._x_shared_secret_rejected(mixed) to be yes
     // Documented public predicate contract is unchanged and never throws.
-    expect X.x25519_is_all_zero(zero32) to be yes
-    expect X.x25519_is_all_zero(one32) to be no
-    expect X.x25519_is_all_zero({bytes: zero32}) to be no
-    expect X.x25519_is_all_zero({hex: zero_hex}) to be no
-    expect X.x25519_is_all_zero({text: nul_text}) to be no
-    expect X.x25519_is_all_zero(malformed) to be no
-    expect X.x25519_is_all_zero(mixed) to be no
+    expect X.x25519_is_all_zero_total(zero32) to be yes
+    expect X.x25519_is_all_zero_total(one32) to be no
+    expect X.x25519_is_all_zero_total({bytes: zero32}) to be no
+    expect X.x25519_is_all_zero_total({hex: zero_hex}) to be no
+    expect X.x25519_is_all_zero_total({text: nul_text}) to be no
+    expect X.x25519_is_all_zero_total(malformed) to be no
+    expect X.x25519_is_all_zero_total(mixed) to be no
     // The byte mask only accepts exact whole numbers in [0, 255].
     expect X._x_is_byte_mask(0) to be 1
     expect X._x_is_byte_mask(255) to be 1

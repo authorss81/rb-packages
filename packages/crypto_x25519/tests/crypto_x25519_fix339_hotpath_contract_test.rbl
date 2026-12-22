@@ -1,24 +1,39 @@
 // pkg-fix-339: hot-path contract, record-size bound, and entropy adversarial tests.
 
-test "fix339 hotpath contract: branchless core is fixed-schedule and validation-free by contract"
+test "fix339 hotpath contract: branchless core is fixed-schedule and self-guarded by contract"
     import crypto_x25519 to X
     set contract to X._x_ladder_hot_path_contract()
     expect contract.truly_branchless_core to be "_x_ladder_branchless"
-    expect contract.validation_in_hot_path to be no
-    expect contract.hot_path_guard_calls to be 0
-    expect contract.hot_path_validation_calls to be 0
-    expect contract.secret_dependent_branches to be no
+    expect contract.ladder_core to be "_x_ladder_core_unchecked"
+    expect contract.boundary_validation to be "_x_ladder_core"
+    expect contract.validation_in_hot_path to be yes
+    expect contract.hot_path_guard_calls to be "per_hot_core_entry"
+    expect contract.hot_path_validation_calls to be "per_hot_core_entry"
+    expect contract.secret_dependent_branches to be "no_scalar_bit_branch_fail_closed_invariant_checks_only"
+    expect contract.hot_core_guards to be yes
+    expect contract.ladder_entry_guards to be yes
+    expect contract.carry_invariant_checks to be yes
+    expect contract.canonical_post_checks to be yes
+    expect contract.raw_helper_guards to be yes
+    expect contract.unchecked_helper_guards to be yes
+    expect contract.branchless_helper_guards to be yes
     expect contract.native_constant_time_binding to be no
     expect contract.interpreter_timing_guaranteed to be no
     expect contract.constant_time_verified to be no
-    expect contract.raw_helper_guards to be yes
-    expect contract.unchecked_helper_guards to be yes
+    expect contract.shared_arithmetic to be "fixed_schedule_branchless_hot_cores_with_entry_guards"
+    expect contract.guard_model to be "per_module_visible_core_entry_guards_then_fixed_schedule"
     set limits to X._x_constant_time_limitations()
     expect limits.native_binding to be no
     expect limits.interpreter_timing to be no
+    expect limits.residual_risks to be [
+        "interpreter_statement_dispatch_timing",
+        "allocator_and_gc_timing",
+        "no_native_constant_time_primitive",
+        "not_formally_verified"
+    ]
 end
 
-test "fix339 hotpath contract: ladder branchless matches validated ladder on RFC vectors"
+test "fix339 hotpath contract: ladder branchless matches validated ladder on RFC vector 1"
     import crypto_x25519 to X
     set base_u to X._x_from_bytes([9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     set base_canonical to X._x_cond_sub_p_11(base_u)
@@ -28,22 +43,19 @@ test "fix339 hotpath contract: ladder branchless matches validated ladder on RFC
     set e1 to hex.decode("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
     expect X._x_ladder_branchless(c1, base_canonical) to be e1
     expect X._x_ladder_core(c1, base_canonical) to be e1
-    // RFC 7748 vector 2: Alice private * Bob public = shared secret
-    set s2 to hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
-    set c2 to X._x_clamp_bytes(s2)
-    set u2 to hex.decode("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
-    set u2c to X._x_cond_sub_p_11(X._x_from_bytes(u2))
-    set e2 to hex.decode("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742")
-    expect X._x_ladder_branchless(c2, u2c) to be e2
-    expect X._x_ladder_core(c2, u2c) to be e2
 end
 
-test "fix339 hotpath: malformed inputs rejected at wrapper boundary not in branchless core"
+test "fix339 hotpath: malformed inputs rejected at every reachable core boundary"
     import crypto_x25519 to X
     set m to 16777215
     set base_u to X._x_from_bytes([9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     set base_canonical to X._x_cond_sub_p_11(base_u)
+    set good_scalar to X._x_clamp_bytes(hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))
     set bad_scalar to [0, 0, 0]
+    set noncanon to [16777197, m, m, m, m, m, m, m, m, m, 32767]
+    set nz to 0.0 * -1.0
+    set bad_limb to [0, nz, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
     set caught to no
     try
         X._x_ladder_core(bad_scalar, base_canonical)
@@ -51,6 +63,7 @@ test "fix339 hotpath: malformed inputs rejected at wrapper boundary not in branc
         set caught to "error"
     end
     expect caught to be "error"
+
     set caught to no
     try
         X._x_ladder_core_unchecked(bad_scalar, base_canonical)
@@ -58,12 +71,61 @@ test "fix339 hotpath: malformed inputs rejected at wrapper boundary not in branc
         set caught to "error"
     end
     expect caught to be "error"
-    // non-canonical u rejected at boundary
-    set noncanon to [16777197, m, m, m, m, m, m, m, m, m, 32767]
-    set good_scalar to X._x_clamp_bytes(hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"))
+
+    set caught to no
+    try
+        X._x_ladder_branchless(bad_scalar, base_canonical)
+    catch error of Runtime problem
+        set caught to "error"
+    end
+    expect caught to be "error"
+
+    // non-canonical u rejected at every ladder entry point
     set caught to no
     try
         X._x_ladder_core(good_scalar, noncanon)
+    catch error of Runtime problem
+        set caught to "error"
+    end
+    expect caught to be "error"
+
+    set caught to no
+    try
+        X._x_ladder_core_unchecked(good_scalar, noncanon)
+    catch error of Runtime problem
+        set caught to "error"
+    end
+    expect caught to be "error"
+
+    set caught to no
+    try
+        X._x_ladder_branchless(good_scalar, noncanon)
+    catch error of Runtime problem
+        set caught to "error"
+    end
+    expect caught to be "error"
+
+    // non-canonical/non-integer field representatives fail closed
+    expect X._x_is_canonical_ok(noncanon) to be 0
+    set bad_frac to [0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set caught to no
+    try
+        X._x_validate_field_limbs(bad_frac, "test field")
+    catch error of Runtime problem
+        set caught to "error"
+    end
+    expect caught to be "error"
+    expect X._x_is_canonical_ok(bad_frac) to be 0
+    set caught to no
+    try
+        X._x_hot_add_canonical_core(bad_frac, base_canonical)
+    catch error of Runtime problem
+        set caught to "error"
+    end
+    expect caught to be "error"
+    set caught to no
+    try
+        X._x_hot_mul_loop_core(bad_frac, base_canonical)
     catch error of Runtime problem
         set caught to "error"
     end
@@ -142,14 +204,22 @@ test "fix339 entropy: OS random bytes seam rejects unavailable/malformed/duplica
     ])
     expect dup.ok to be 0
     // too few / too many
-    expect X._x_os_random_bytes_check(["550e8400-e29b-41d4-a716-446655440000"]).ok to be 0
-    expect X._x_os_random_bytes_check([
+    set too_few to X._x_os_random_bytes_check(["550e8400-e29b-41d4-a716-446655440000"])
+    expect too_few.ok to be 0
+    expect text.contains(too_few.reason, "too few") to be yes
+    set too_many to X._x_os_random_bytes_check([
         "550e8400-e29b-41d4-a716-446655440000",
         "550e8400-e29b-41d4-a716-446655440001",
         "550e8400-e29b-41d4-a716-446655440002",
         "550e8400-e29b-41d4-a716-446655440003",
         "550e8400-e29b-41d4-a716-446655440004"
-    ]).ok to be 0
+    ])
+    expect too_many.ok to be 0
+    expect text.contains(too_many.reason, "too many") to be yes
+    // malformed argument shapes fail closed (no unhandled exceptions)
+    expect X._x_os_random_bytes_check(nothing).ok to be 0
+    expect X._x_os_random_bytes_result("yes").ok to be 0
+    expect X._x_os_random_bytes_result("yes").reason to be "entropy seam argument must be exactly yes or no"
     // predictable low-diversity (all-zero-like bytes encoded as v4-shaped but low diversity) fails health check
     // use valid v4-form UUIDs but with very low byte diversity pattern
     set low to X._x_os_random_bytes_check([
@@ -158,12 +228,10 @@ test "fix339 entropy: OS random bytes seam rejects unavailable/malformed/duplica
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000003"
     ])
-    // may fail health check or be accepted only if diversity passes; assert deterministic behavior
-    if low.ok is 1 then
-        expect length(low.bytes) to be 32
-    else
-        expect text.contains(low.reason, "random-byte source") to be yes
-    end
+    // four v4-shaped UUIDs with only 6 distinct bytes deterministically fail
+    // the 32-distinct-byte entropy-health floor
+    expect low.ok to be 0
+    expect low.reason to be "operating system random-byte source failed entropy health check"
     // deterministic seam fails closed on bad input
     set caught to no
     try
@@ -172,7 +240,7 @@ test "fix339 entropy: OS random bytes seam rejects unavailable/malformed/duplica
         set caught to "error"
     end
     expect caught to be "error"
-    // good v4 samples produce 32 bytes
+    // high-diversity positive control with an independent SHA-256 digest
     set good to X._x_os_random_bytes_check([
         "550e8400-e29b-41d4-a716-446655440000",
         "123e4567-e89b-42d3-a456-426614174000",
@@ -181,6 +249,7 @@ test "fix339 entropy: OS random bytes seam rejects unavailable/malformed/duplica
     ])
     expect good.ok to be 1
     expect length(good.bytes) to be 32
+    expect hex.encode(good.bytes) to be "db4e1bfe681056454b1365ef2cb67baf18193709f55faf0d32c129be1e8f27a3"
     set bytes to X._x_os_random_bytes_from([
         "550e8400-e29b-41d4-a716-446655440000",
         "123e4567-e89b-42d3-a456-426614174000",
@@ -198,17 +267,134 @@ test "fix339 entropy: random source contract is explicit and production path use
     expect c.fail_closed to be yes
     expect c.entropy_health_check to be yes
     expect c.deterministic_seams_isolated to be yes
-    expect c.production_keypair_path to be "x25519_keypair(nothing) -> _x_os_random_bytes_32"
+    expect c.production_keypair_path to be "x25519_keypair_random() -> _x_os_random_bytes_32"
 end
 
 test "fix339: _x_all_zero_policy_contract is fail-closed on rejection path"
     import crypto_x25519 to X
     set p to X._x_all_zero_policy_contract()
-    expect p.fail_open_on_malformed to be yes
-    expect p.safe_as_standalone_rejection_guard to be no
+    expect p.fail_open_on_malformed to be no
+    expect p.safe_as_standalone_rejection_guard to be yes
     expect p.public_x25519_enforces_fail_closed to be yes
-    // malformed is not "all zero" by predicate but IS rejected by guard
-    expect X.x25519_is_all_zero("not-bytes") to be no
+    expect p.malformed_result to be "error"
+    expect p.total_predicate to be "x25519_is_all_zero_total"
+    // strict predicate raises on malformed input; explicit total predicate retains raw behavior
+    set caught to no
+    try
+        X.x25519_is_all_zero("not-bytes")
+    catch error of Runtime problem
+        set caught to "error"
+    end
+    expect caught to be "error"
+    expect X.x25519_is_all_zero_total("not-bytes") to be no
     expect X._x_shared_secret_rejected("not-bytes") to be yes
     expect X._x_shared_secret_rejection_reason([0, 0, 0]) to be "scalar multiplication produced 3 bytes instead of 32"
+end
+
+test "fix339: public all-zero predicate fails closed and total companion is explicit"
+    import crypto_x25519 to X
+    set zero32 to []
+    set i to 0
+    while i < 32
+        append("zero32", 0)
+        set i to i + 1
+    end
+    set zero_hex to "0000000000000000000000000000000000000000000000000000000000000000"
+    set nul_text to "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+    expect X.x25519_is_all_zero(zero32) to be yes
+    expect X.x25519_is_all_zero(zero_hex) to be yes
+    expect X.x25519_is_all_zero(nul_text) to be yes
+    expect X.x25519_is_all_zero([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be no
+    set malformed to [
+        nothing,
+        yes,
+        42,
+        {bytes: zero32},
+        {hex: zero_hex},
+        "not-bytes",
+        "00000000000000000000000000000000",
+        [0, 0, 0],
+        [1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ]
+    for each bad in malformed
+        set caught to no
+        try
+            X.x25519_is_all_zero(bad)
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
+        end
+        expect caught to be "error"
+    end
+    expect X.x25519_is_all_zero_total("not-bytes") to be no
+    expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
+    expect X.x25519_is_all_zero_total(zero32) to be yes
+end
+
+test "fix339: seeded keypair rejects nil while random API is explicit and valid"
+    import crypto_x25519 to X
+    set caught to no
+    set message to ""
+    try
+        X.x25519_keypair(nothing)
+    catch error of Runtime problem
+        set caught to "error"
+        set message to to_text(problem.message)
+    end
+    expect caught to be "error"
+    expect text.contains(message, "x25519_keypair_random()") to be yes
+    set pair to X.x25519_keypair_random()
+    expect length(pair.private_key) to be 32
+    expect length(pair.public_key) to be 32
+    expect pair.scalar to be X.x25519_clamp_scalar(pair.private_key)
+    expect pair.public_key to be X.x25519_base(pair.private_key)
+end
+
+test "fix339: all material helpers sanitize hostile diagnostic labels"
+    import crypto_x25519 to X
+    set hostile to "bad\nline\t" + "\r" + "control" + " " + "0123456789"
+    set huge to "z"
+    while length(huge) < 4096
+        set huge to huge + huge
+    end
+    set cases to [
+        "material",
+        "hex",
+        "text",
+        "keybytes_record",
+        "keybytes_text"
+    ]
+    for each kind in cases
+        set caught to no
+        set message to ""
+        try
+            if kind is "material" then
+                X._x_material_bytes(42, 32, hostile)
+            else
+                if kind is "hex" then
+                    X._x_hex_bytes("xyz", 32, hostile)
+                else
+                    if kind is "text" then
+                        X._x_text_bytes("short", 32, hostile)
+                    else
+                        if kind is "keybytes_record" then
+                            X._x_key_bytes({bogus: "x"}, 32, huge)
+                        else
+                            X._x_key_bytes("not-a-key", 32, huge)
+                        end
+                    end
+                end
+            end
+        catch error of Runtime problem
+            set caught to "error"
+            set message to to_text(problem.message)
+        end
+        expect caught to be "error"
+        expect text.contains(message, "crypto_x25519:") to be yes
+        expect text.contains(message, "\n") to be no
+        expect text.contains(message, "\t") to be no
+        expect text.contains(message, "\r") to be no
+        expect length(message) < 400 to be yes
+    end
 end

@@ -13,8 +13,8 @@ end
 
 test "x25519_is_all_zero treats ambiguous 32-char hex-looking text as not all zero"
     import crypto_x25519 to X
-    expect X.x25519_is_all_zero("00000000000000000000000000000000") to be no
-    expect X.x25519_is_all_zero("0123456789abcdef0123456789abcdef") to be no
+    expect X.x25519_is_all_zero_total("00000000000000000000000000000000") to be no
+    expect X.x25519_is_all_zero_total("0123456789abcdef0123456789abcdef") to be no
 end
 
 test "x25519 rejects scalar record with unsupported field"

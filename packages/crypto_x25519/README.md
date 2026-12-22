@@ -68,14 +68,18 @@ set bob_public to hex.decode("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dad
 expect hex.encode(X.x25519(alice_private, bob_public)) to be "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
 ```
 
-### `x25519_keypair(seed)`
+### `x25519_keypair(seed)` and `x25519_keypair_random()`
 
-Returns a record with `private_key`, `secret_key`, and `seed` (the raw 32-byte
-input), `scalar`, `clamped_scalar`, and `private_key_clamped` (the clamped
-scalar), plus `public_key` and `public` (the Curve25519 public key). Each field
-is an independent copy. When `seed` is omitted, 32 bytes are derived via
-SHA-256 from operating-system CSPRNG random UUID samples. The live path reads
-`/proc/sys/kernel/random/uuid` (the Linux kernel CSPRNG text interface) and
+`x25519_keypair(seed)` requires an explicit 32-byte seed and returns a record
+with `private_key`, `secret_key`, and `seed` (the raw 32-byte input), `scalar`,
+`clamped_scalar`, and `private_key_clamped` (the clamped scalar), plus
+`public_key` and `public` (the Curve25519 public key). Each field is an
+independent copy. A nil/missing seed fails closed with a catchable error rather
+than silently generating random material; use `x25519_keypair_random()` when
+fresh operating-system randomness is desired.
+
+`x25519_keypair_random()` derives 32 bytes via SHA-256 from operating-system
+CSPRNG random UUID samples. The live path reads the host CSPRNG binding and
 requires strictly canonical UUIDv4 output; there is no `uuid_generate()`
 fallback because that API is not guaranteed CSPRNG-backed across hosts and may
 emit predictable time/MAC-based UUIDv1 values. Three distinct v4 samples are
@@ -95,34 +99,31 @@ expect hex.encode(keypair.public_key) to be "8520f0098930a754748b7ddcb43ef75a0db
 expect keypair.private_key to be keypair.seed
 ```
 
-### `x25519_is_all_zero(value)`
+### `x25519_is_all_zero(value)` and `x25519_is_all_zero_total(value)`
 
-Returns `yes` when `value` is an exactly 32-byte list, text, or 64-character
-hexadecimal text whose bytes are all zero, and `no` otherwise.
-
-> **Fail-open predicate (not a rejection guard).** Malformed, wrong-width,
-> non-byte, or unsupported inputs return `no` and this helper never raises.
-> A standalone check like `if x25519_is_all_zero(secret)` would therefore
-> ACCEPT a malformed value as "not all zero". Never use this predicate as a
-> standalone rejection guard. The public `x25519()` path enforces the
-> fail-closed guard (`_x_shared_secret_rejected` / `_x_shared_secret_rejection_reason`)
-> and rejects malformed/wrong-width/non-byte/all-zero outputs as errors.
-> Use `x25519_is_all_zero` only to inspect already-validated 32-byte values.
+`x25519_is_all_zero(value)` returns `yes` when `value` is an exactly 32-byte
+list, 32 ASCII bytes of text, or 64-character hexadecimal text whose bytes are
+all zero, and `no` for a valid non-zero value. It fails closed: malformed,
+wrong-width, non-byte, ambiguous, explicit-record, or unsupported inputs raise
+a catchable `crypto_x25519:` error instead of returning `no`, so
+`if not x25519_is_all_zero(secret)` is safe as a standalone rejection guard.
 
 A 32-character hex-looking string is ambiguous (raw 32-byte text versus a
-16-byte hex form) and is therefore reported as `no` rather than being guessed.
-This predicate is deliberately total and never raises, so it differs from the
-key-parsing entry points (`x25519`, `x25519_base`, `x25519_clamp_scalar`,
-`x25519_keypair`), which reject that same ambiguous implicit text with a
-catchable error; use explicit records with this predicate too if you need to
-avoid the ambiguity. Shorter or longer containers are rejected without scanning.
+16-byte hex form) and is therefore rejected with an error rather than guessed.
 Explicit `{hex:...}`, `{text:...}`, and `{bytes:...}` records are intentionally
-not unwrapped by this predicate and return `no`; pass the record's contained
-list or text directly.
+not unwrapped by this predicate and fail closed; pass the contained list or
+text directly.
+
+`x25519_is_all_zero_total(value)` is the explicitly named legacy total/raw
+predicate: it returns `no` for malformed, wrong-width, ambiguous, or record
+inputs without raising, and never scans invalid containers. Use it only when a
+non-raising raw probe is specifically required; the public `x25519()` path
+continues to use `_x_shared_secret_rejected` / `_x_shared_secret_rejection_reason`
+for fail-closed rejection decisions.
 
 ```redblue
 expect X.x25519_is_all_zero(hex.decode("0000000000000000000000000000000000000000000000000000000000000000")) to be yes
-expect X.x25519_is_all_zero([0, 0, 0]) to be no
+expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
 ```
 
 ## Behavior and errors
@@ -131,8 +132,9 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   functions raise catchable `crypto_x25519:` runtime errors for invalid types,
   shapes, lengths, ranges, record conflicts, low-order all-zero shared
   secrets, and entropy failures; they do not return `nothing` as a success
-  sentinel. `x25519_is_all_zero` is the one documented non-raising public
-  predicate and returns `no` for malformed input. Module-visible internal
+  sentinel. `x25519_is_all_zero` also fails closed and raises on malformed
+  input; `x25519_is_all_zero_total` is the explicit non-raising raw companion.
+  Module-visible internal
   helpers are unexported test/hot-path seams: most validate their exact inputs
   and raise via the same `_x_fail` helper, while a few defensive internal
   guards return `nothing` only if an internal invariant is unexpectedly
@@ -170,46 +172,46 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   the interpreter does not promise data-independent execution timing, so fixed
   loop counts and fixed list widths reduce algorithmic leakage but do not prove
   timing invariance of the interpreter itself.
-- The Montgomery ladder hot path (`_x_ladder_core_unchecked`) shares single
-  maintained guard-free fixed-width `_x_*_noguard` arithmetic cores with the
-  validated `*_raw` wrappers; the `*_raw` names below are the module-visible
-  entry points for that same arithmetic
-  (`_x_add_canonical_raw`, `_x_sub_canonical_raw`, `_x_mul_loop_raw`,
-  `_x_sq_loop_raw`, `_x_sq_n_loop_raw`, `_x_mul_scalar_loop_raw`,
-  `_x_inv_loop_raw`, `_x_cswap_loop_raw`, `_x_fold_255_fixed_raw`,
-  `_x_cond_sub_p_11_raw_noguard`, `_x_encode_limbs_ladder_raw`,
-  `_x_carry_11_extra1_raw`, `_x_carry_12_extra1_raw`,
-  `_x_carry_21_extra2_raw`, `_x_reduce_product_21_raw`, and
-  `_x_reduce_scalar_raw`). The older `*_unchecked` names remain as validated
-  compatibility cores. Because Redblue has no module privacy, every
-  module-visible `*_raw` and `*_unchecked` helper enforces its own public-shape
-  precondition guard before its fixed schedule: list width, whole-number limb
-  or coefficient range (limbs strictly below `2^24`, coefficients at or below
-  the exactness bound, bounded counts/factors/swap bits), and fixed-width
-  carry/fold/canonicality invariants where the core truncates or folds. These
-  guards depend only on public structure/range and fail closed on malformed
-  direct calls instead of indexing out of bounds or emitting silently wrong
-  arithmetic; valid ladder inputs keep the fixed 255-step schedule and
-  arithmetic conditional swaps. Input clamping and canonicalization still
-  happen at the `_x_ladder` boundary wrapper, and both the module-visible
-  `_x_ladder_core` and `_x_guard_ladder_inputs` reject non-canonical
-  u-coordinates before the ladder arithmetic. `_x_ladder_hot_path_contract()`
-  reports this structural contract (`raw_helper_guards: yes`,
-  `unchecked_helper_guards: yes`, `guard_model: "fixed_shape_public_only"`, and that no native constant-time
-  binding, no interpreter timing guarantee, and no formal verification is
-  claimed; `constant_time_verified` is explicitly `no`), and
-  `_x_constant_time_limitations()` enumerates the residual risks
-  (`interpreter_statement_dispatch_timing`, `allocator_and_gc_timing`,
-  `no_native_constant_time_primitive`, `not_formally_verified`). Callers that
-  require a verified constant-time primitive must wrap this package in a native
-  implementation; the enforceable properties here are fixed schedules,
-  fixed-width reductions, arithmetic conditional swaps, and no secret-value
-  branches once inputs pass the public-shape guards. `_x_copy` rejects
-  non-lists and widths above 4096. Caller-controlled record field names in
-  diagnostics are rendered through `_x_diag_text`, which bounds the input
-  length before UTF-8 encoding, caps output at 32 printable-ASCII characters,
-  and replaces control characters, quotes, and backslashes, so megabyte-scale
-  or hostile key names cannot inflate or inject into error messages. The
+- The Montgomery ladder hot path (`_x_ladder_branchless`) fixes the 255-step
+  schedule and arithmetic conditional swaps, and because Redblue has no module
+  privacy every reachable seam enforces its own public boundary directly:
+  `_x_ladder_branchless` validates the 32 clamped scalar bytes and canonical
+  `u` coordinate at entry, every module-visible `_x_hot_*_core` validates its
+  exact limb widths, finite/integer ranges, and canonical inputs at entry,
+  hot reduction/fold cores reject non-zero residual carries and extra-limb
+  overflow fail-closed instead of discarding them, and every hot core
+  post-checks that its result is canonical. The `*_branchless`, `*_raw`,
+  `*_noguard`, and `*_unchecked` compatibility seams are independently guarded
+  at their own boundaries as well. `_x_ladder_hot_path_contract()` reports
+  `validation_in_hot_path: yes`, `hot_path_guard_calls: "per_hot_core_entry"`,
+  `hot_path_validation_calls: "per_hot_core_entry"`,
+  `secret_dependent_branches:
+  "no_scalar_bit_branch_fail_closed_invariant_checks_only"`,
+  `truly_branchless_core: "_x_ladder_branchless"`, `hot_core_guards: yes`,
+  `ladder_entry_guards: yes`, `carry_invariant_checks: yes`,
+  `canonical_post_checks: yes`, `raw_helper_guards: yes`, and
+  `unchecked_helper_guards: yes`, with no native constant-time binding, no
+  interpreter timing guarantee, and no formal verification
+  (`constant_time_verified: no`). `_x_constant_time_limitations()` enumerates
+  the residual risks (`interpreter_statement_dispatch_timing`,
+  `allocator_and_gc_timing`, `no_native_constant_time_primitive`,
+  `not_formally_verified`). Callers that require a verified constant-time
+  primitive must wrap this package in a native implementation; the enforceable
+  properties here are fixed schedules, fixed-width reductions, arithmetic
+  conditional swaps, fail-closed invariant checks that never branch on scalar
+  bit values, and entry guards at every module-visible seam. Validated
+  internal hot-path calls dispatch through the sealed
+  `_x_hot_*_core_impl(..., _x_hot_seal)` helpers so the fixed 255-step ladder
+  stays within the interpreter step budget; the `_x_hot_*_core` entry points
+  always validate, and any non-sealed `_impl` call runs the same fail-closed
+  guards.
+  `_x_copy` rejects non-lists and widths above 4096. Caller-controlled
+  diagnostic labels in `_x_material_bytes`, `_x_hex_bytes`, `_x_text_bytes`,
+  and `_x_key_bytes` are sanitized and bounded through `_x_diag_text(label, 64)`
+  before interpolation; `_x_diag_text` bounds the input length before UTF-8
+  encoding, caps output at printable ASCII, and replaces control characters,
+  quotes, and backslashes, so megabyte-scale or hostile labels cannot inflate
+  or inject into error messages. The
   existing module-visible checked wrappers (`_x_mul_loop`, `_x_sq_loop`,
   `_x_cswap_loop`, `_x_add_canonical_loop`, `_x_sub_canonical_loop`,
   `_x_encode_limbs_ladder`, etc.) remain as validating entry points and still
@@ -218,11 +220,12 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   such as `-1.0e308..1.0e308` cannot overflow to infinity and produce false
   negatives.
 - `x25519_is_all_zero` accepts exactly 32 bytes (or a 64-character hexadecimal
-  string) and returns `no` for short, oversized, malformed containers, and
-  explicit `{hex:...}`/`{text:...}`/`{bytes:...}` records without scanning
-  them. Scalar multiplication uses a fail-closed rejection check whose reason
-  distinguishes malformed/wrong-width/non-byte ladder output from a genuine
-  low-order all-zero shared secret instead of conflating the causes.
+  string) and raises for short, oversized, malformed containers, ambiguous
+  implicit text, and explicit `{hex:...}`/`{text:...}`/`{bytes:...}` records
+  without scanning them; `x25519_is_all_zero_total` is the explicit non-raising
+  raw companion. Scalar multiplication uses a fail-closed rejection check whose
+  reason distinguishes malformed/wrong-width/non-byte ladder output from a
+  genuine low-order all-zero shared secret instead of conflating the causes.
 - Hex validation (`_x_is_hex_text`) rejects text longer than 128 characters
   before allocating or scanning bytes, and numeric helpers (`_x_between_mask`,
   `_x_hex_nibble`) fail closed to `0` for non-numbers and inverted bounds
@@ -233,14 +236,21 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   matches the Curve25519 base-point multiplication of the clamped scalar.
   Record arguments are resolved once per call, so validation adds at most one
   base-point ladder before the requested operation.
-- The deterministic CSPRNG seam and the live path both accept exactly three
-  canonical v4 UUIDs, reject non-v4/time-based versions and case-insensitive
-  duplicates, and hash lowercase canonical hex. The entropy seam accepts only
-  literal `yes` or `no` and rejects other values such as `1` or `"yes"` with a
-  distinct error instead of falling through to the live path. The live path
-  reads only the
-  kernel CSPRNG source `/proc/sys/kernel/random/uuid`, retries malformed,
-  non-v4, or duplicate host samples a bounded four times, and fails closed.
+- All reachable random seams share one validation and entropy-health helper
+  (`_x_random_samples_check`): the production keypair path draws exactly four
+  strict canonical v4 UUIDs (64 raw bytes) from the runtime's getrandom-backed
+  `uuid.generate()` binding and requires at least 32 distinct byte values; the
+  deterministic/live compatibility seam (`_x_secure_random_check`,
+  `_x_secure_random_check_live`, `_x_secure_random_from`,
+  `_x_secure_random_bytes_from`, `_x_secure_random_bytes_result`) draws exactly
+  three v4 UUIDs (48 raw bytes) and requires the proportional 24-distinct-byte
+  floor from the same helper before hashing lowercase canonical hex with
+  SHA-256. Both reject non-v4/time-based versions and case-insensitive
+  duplicates, and all low-diversity/all-zero/repeated/sequential sample sets
+  fail closed. The entropy seam accepts only literal `yes` or `no` and rejects
+  other values such as `1` or `"yes"` with a distinct error instead of falling
+  through to the live path. Malformed, non-v4, duplicate, or low-diversity
+  host samples are retried a bounded four times and then fail closed.
   Candidate UUID text passed to `_x_os_random_uuid_from` is length-bounded to
   128 characters before `trim()` so an oversized caller-controlled whitespace
   string cannot force an unbounded trim/copy. Keypair construction from raw
@@ -269,10 +279,13 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   values at or above `p` or `2^255`, matching the maintained canonical encoder.
   `_x_ladder` parses its scalar through the same key parser as `x25519`, so
   ambiguous 32-character hex-looking implicit text is rejected identically.
-  Record validation caps caller-supplied records at 16 fields before alias or
-  field-name scans on every `keys(record)` path (`_x_key_bytes`,
-  `_x_is_material_record`, `_x_is_keypair_record`, `_x_scalar_value`, and
-  `_x_public_value`). `_x_cond_sub_p_11_fast`/`_x_cond_sub_p_11_fast_core`
+  Public record validation never calls `keys(record)` on caller-controlled
+  records: `_x_key_bytes`, `_x_is_material_record`, `_x_is_keypair_record`,
+  `_x_scalar_value`, and `_x_public_value` probe only known canonical fields
+  and verify exact shapes with constant-count equality, so oversized arbitrary
+  records fail closed before any field enumeration. The module-visible
+  `_x_bounded_record_names` compatibility seam likewise recognizes only known
+  exact shapes with constant probes and returns `nothing` for all others. `_x_cond_sub_p_11_fast`/`_x_cond_sub_p_11_fast_core`
   route through the canonicalizing fold so bounded inputs at or above `2p`
   cannot escape non-canonical. `_x_ladder` canonicalizes its `u` input at the
   boundary and copies its `_x_one`/`_x_zero` constants instead of aliasing
@@ -306,7 +319,9 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   branchless at the bytecode level and are not advertised as constant-time
   secret decoding. Callers requiring timing guarantees should account for the
   interpreter itself; the package makes no formal constant-time claim.
-- Only the five public functions are exported; implementation constants are
+- The seven public API functions (`x25519_clamp_scalar`, `x25519_is_all_zero`,
+  `x25519_is_all_zero_total`, `x25519`, `x25519_base`, `x25519_keypair`, and
+  `x25519_keypair_random`) are exported; implementation constants are
   module-level immutable `constant` values.
 
 ## Attribution

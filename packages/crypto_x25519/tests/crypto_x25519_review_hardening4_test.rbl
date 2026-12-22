@@ -310,10 +310,10 @@ test "hardening4: is_all_zero rejects explicit records by documented contract"
     set zero32 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     set zero_hex to "0000000000000000000000000000000000000000000000000000000000000000"
     set nul_text to "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
-    expect X.x25519_is_all_zero({hex: zero_hex}) to be no
-    expect X.x25519_is_all_zero({bytes: zero32}) to be no
-    expect X.x25519_is_all_zero({text: nul_text}) to be no
-    expect X.x25519_is_all_zero(zero32) to be yes
-    expect X.x25519_is_all_zero(zero_hex) to be yes
-    expect X.x25519_is_all_zero(nul_text) to be yes
+    expect X.x25519_is_all_zero_total({hex: zero_hex}) to be no
+    expect X.x25519_is_all_zero_total({bytes: zero32}) to be no
+    expect X.x25519_is_all_zero_total({text: nul_text}) to be no
+    expect X.x25519_is_all_zero_total(zero32) to be yes
+    expect X.x25519_is_all_zero_total(zero_hex) to be yes
+    expect X.x25519_is_all_zero_total(nul_text) to be yes
 end

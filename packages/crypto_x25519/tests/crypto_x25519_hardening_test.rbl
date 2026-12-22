@@ -186,7 +186,7 @@ test "hardening keypair rejects malformed seeds"
 end
 test "hardening unseeded keypairs use whole byte values and match the base point"
     import crypto_x25519 to X
-    set pair to X.x25519_keypair()
+    set pair to X.x25519_keypair_random()
     expect length(pair.private_key) to be 32
     expect length(pair.public_key) to be 32
     set index to 0
@@ -202,20 +202,20 @@ test "hardening unseeded keypairs use whole byte values and match the base point
 end
 test "hardening all-zero detector rejects invalid byte containers"
     import crypto_x25519 to X
-    expect X.x25519_is_all_zero([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be yes
-    expect X.x25519_is_all_zero("0000000000000000000000000000000000000000000000000000000000000000") to be yes
-    expect X.x25519_is_all_zero([0]) to be no
-    expect X.x25519_is_all_zero([0, 0]) to be no
-    expect X.x25519_is_all_zero([0, 0, 0]) to be no
-    expect X.x25519_is_all_zero("\u0000") to be no
-    expect X.x25519_is_all_zero("00000000000000000000000000000000") to be no
-    expect X.x25519_is_all_zero("00000000000000000000000000000000000000000000000000000000000000AA") to be no
-    expect X.x25519_is_all_zero([-1]) to be no
-    expect X.x25519_is_all_zero([256]) to be no
-    expect X.x25519_is_all_zero([1.5]) to be no
-    expect X.x25519_is_all_zero(["0"]) to be no
-    expect X.x25519_is_all_zero([[0]]) to be no
-    expect X.x25519_is_all_zero("") to be no
-    expect X.x25519_is_all_zero("000000000000000000000000000000000000000000000000000000000000000") to be no
-    expect X.x25519_is_all_zero("00000000000000000000000000000000000000000000000000000000000000000") to be no
+    expect X.x25519_is_all_zero_total([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be yes
+    expect X.x25519_is_all_zero_total("0000000000000000000000000000000000000000000000000000000000000000") to be yes
+    expect X.x25519_is_all_zero_total([0]) to be no
+    expect X.x25519_is_all_zero_total([0, 0]) to be no
+    expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
+    expect X.x25519_is_all_zero_total("\u0000") to be no
+    expect X.x25519_is_all_zero_total("00000000000000000000000000000000") to be no
+    expect X.x25519_is_all_zero_total("00000000000000000000000000000000000000000000000000000000000000AA") to be no
+    expect X.x25519_is_all_zero_total([-1]) to be no
+    expect X.x25519_is_all_zero_total([256]) to be no
+    expect X.x25519_is_all_zero_total([1.5]) to be no
+    expect X.x25519_is_all_zero_total(["0"]) to be no
+    expect X.x25519_is_all_zero_total([[0]]) to be no
+    expect X.x25519_is_all_zero_total("") to be no
+    expect X.x25519_is_all_zero_total("000000000000000000000000000000000000000000000000000000000000000") to be no
+    expect X.x25519_is_all_zero_total("00000000000000000000000000000000000000000000000000000000000000000") to be no
 end

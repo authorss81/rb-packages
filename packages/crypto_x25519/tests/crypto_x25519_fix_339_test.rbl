@@ -188,7 +188,7 @@ end
 test "fix339: is_all_zero remains deliberately total for ambiguous 32-char hex text"
     import crypto_x25519 to X
     set ambiguous to "0123456789abcdef0123456789abcdef"
-    expect X.x25519_is_all_zero(ambiguous) to be no
+    expect X.x25519_is_all_zero_total(ambiguous) to be no
     // Key parsing still rejects the same implicit text as ambiguous, so the
     // two public entry points intentionally differ: is_all_zero is total.
     set caught to no

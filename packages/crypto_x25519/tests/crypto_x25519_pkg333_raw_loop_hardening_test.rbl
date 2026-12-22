@@ -501,13 +501,13 @@ test "pkg333 raw loops: expected widths and zero-byte scans fail closed"
         append("neg_zero32", -0.0)
         set i to i + 1
     end
-    expect X.x25519_is_all_zero(zero32) to be yes
-    expect X.x25519_is_all_zero(neg_zero32) to be yes
+    expect X.x25519_is_all_zero_total(zero32) to be yes
+    expect X.x25519_is_all_zero_total(neg_zero32) to be yes
     expect X._x_shared_secret_rejected(zero32) to be yes
     expect X._x_shared_secret_rejected(neg_zero32) to be yes
     set one_bytes to X._x_copy(zero32)
     set one_bytes to X._x_list_replace(one_bytes, 31, 1)
-    expect X.x25519_is_all_zero(one_bytes) to be no
+    expect X.x25519_is_all_zero_total(one_bytes) to be no
     expect X._x_shared_secret_rejected(one_bytes) to be no
     set bad_bytes_to_check to [
         {slot: 0, value: 256},
@@ -518,18 +518,18 @@ test "pkg333 raw loops: expected widths and zero-byte scans fail closed"
     ]
     for each bad in bad_bytes_to_check
         set malformed to X._x_list_replace(zero32, bad.slot, bad.value)
-        expect X.x25519_is_all_zero(malformed) to be no
+        expect X.x25519_is_all_zero_total(malformed) to be no
         expect X._x_shared_secret_rejected(malformed) to be yes
         set one_malformed to X._x_list_replace(one_bytes, bad.slot, bad.value)
-        expect X.x25519_is_all_zero(one_malformed) to be no
+        expect X.x25519_is_all_zero_total(one_malformed) to be no
         expect X._x_shared_secret_rejected(one_malformed) to be yes
     end
     set last_255 to X._x_list_replace(zero32, 31, 255)
-    expect X.x25519_is_all_zero(last_255) to be no
+    expect X.x25519_is_all_zero_total(last_255) to be no
     expect X._x_shared_secret_rejected(last_255) to be no
-    expect X.x25519_is_all_zero([0, 0, 0]) to be no
+    expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
     expect X._x_shared_secret_rejected([0, 0, 0]) to be yes
-    expect X.x25519_is_all_zero(nothing) to be no
+    expect X.x25519_is_all_zero_total(nothing) to be no
     expect X._x_shared_secret_rejected(nothing) to be yes
     // Public error contract: malformed public inputs raise, not return nothing.
     set caught to no

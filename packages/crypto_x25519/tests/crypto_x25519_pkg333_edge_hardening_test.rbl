@@ -275,7 +275,7 @@ test "pkg333 edge: live entropy fails closed on non-v4 UUID versions and accepts
         set unavailable_caught to no
         set unavailable_message to ""
         try
-            X.x25519_keypair(nothing)
+            X.x25519_keypair_random()
         catch error of Runtime problem
             set unavailable_caught to "error"
             set unavailable_message to to_text(problem.message)
@@ -288,7 +288,7 @@ test "pkg333 edge: live entropy fails closed on non-v4 UUID versions and accepts
         expect X._x_is_uuid_v4_text(os_uuid) to be yes
         expect os_uuid to be lowercase(os_uuid)
         // Live key generation succeeds from the validated v4 OS path.
-        set live_pair to X.x25519_keypair(nothing)
+        set live_pair to X.x25519_keypair_random()
         expect is_record(live_pair) to be yes
         expect length(live_pair.private_key) to be 32
         expect length(live_pair.public_key) to be 32

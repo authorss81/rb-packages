@@ -53,16 +53,16 @@ end
 
 test "final: is_all_zero treats hex-looking 32-char text as non-zero and raw NUL text as zero"
     import crypto_x25519 to X
-    expect X.x25519_is_all_zero("00000000000000000000000000000000") to be no
-    expect X.x25519_is_all_zero("0000000000000000000000000000000a") to be no
+    expect X.x25519_is_all_zero_total("00000000000000000000000000000000") to be no
+    expect X.x25519_is_all_zero_total("0000000000000000000000000000000a") to be no
     set nul_text to "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
     expect length(nul_text) to be 32
-    expect X.x25519_is_all_zero(nul_text) to be yes
-    expect X.x25519_is_all_zero({hex: "0000000000000000000000000000000000000000000000000000000000000000"}) to be no
+    expect X.x25519_is_all_zero_total(nul_text) to be yes
+    expect X.x25519_is_all_zero_total({hex: "0000000000000000000000000000000000000000000000000000000000000000"}) to be no
     set with_fraction to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5]
-    expect X.x25519_is_all_zero(with_fraction) to be no
+    expect X.x25519_is_all_zero_total(with_fraction) to be no
     set too_long to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    expect X.x25519_is_all_zero(too_long) to be no
+    expect X.x25519_is_all_zero_total(too_long) to be no
 end
 
 test "final: x25519 handles unclamped all-0xFF scalar over canonical and p+9 non-canonical peers"

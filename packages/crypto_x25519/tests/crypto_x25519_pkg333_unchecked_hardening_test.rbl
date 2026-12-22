@@ -446,10 +446,10 @@ end
 test "pkg333 unchecked: ladder hot-path contract and every unchecked core guard behavior"
     import crypto_x25519 to X
     set contract to X._x_ladder_hot_path_contract()
-    expect contract.validation_in_hot_path to be no
+    expect contract.validation_in_hot_path to be yes
     expect contract.ladder_core to be "_x_ladder_core_unchecked"
     expect contract.boundary_validation to be "_x_ladder_core"
-    expect length(contract.arithmetic) to be 16
+    expect length(contract.arithmetic) to be 17
     for each name in contract.arithmetic
         expect text.contains(name, "_raw") to be yes
     end
@@ -457,7 +457,7 @@ test "pkg333 unchecked: ladder hot-path contract and every unchecked core guard 
     // The contract must stay honest: no native binding, no interpreter timing
     // guarantee, no "verified" claim, but explicit helper guards.
     expect contract.unchecked_helper_guards to be yes
-    expect contract.constant_time_model to be "fixed_schedule_arithmetic_no_secret_branches"
+    expect contract.constant_time_model to be "fixed_schedule_arithmetic_with_fail_closed_invariants"
     expect contract.constant_time_verified to be no
     expect contract.native_constant_time_binding to be no
     expect contract.interpreter_timing_guaranteed to be no

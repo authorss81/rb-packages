@@ -169,8 +169,8 @@ end
 test "edge: all-zero detector rejects full-width invalid lists records and malformed hex"
     import crypto_x25519 to X
     set zero_list to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    expect X.x25519_is_all_zero(zero_list) to be yes
-    expect X.x25519_is_all_zero({bytes: zero_list}) to be no
+    expect X.x25519_is_all_zero_total(zero_list) to be yes
+    expect X.x25519_is_all_zero_total({bytes: zero_list}) to be no
     set corrupt_cases to [
         [1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         [256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -179,8 +179,8 @@ test "edge: all-zero detector rejects full-width invalid lists records and malfo
         [yes, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     ]
     for each bad in corrupt_cases
-        expect X.x25519_is_all_zero(bad) to be no
+        expect X.x25519_is_all_zero_total(bad) to be no
     end
-    expect X.x25519_is_all_zero("00000000000000000000000000000000000000000000000000000000000000zz") to be no
-    expect X.x25519_is_all_zero("000000000000000000000000000000000000000000000000000000000000000\u0000") to be no
+    expect X.x25519_is_all_zero_total("00000000000000000000000000000000000000000000000000000000000000zz") to be no
+    expect X.x25519_is_all_zero_total("000000000000000000000000000000000000000000000000000000000000000\u0000") to be no
 end

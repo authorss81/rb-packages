@@ -338,12 +338,12 @@ end
 test "hardening2: is_all_zero handles mixed-case and malformed hex predictably"
     import crypto_x25519 to X
     set zeros64 to "0000000000000000000000000000000000000000000000000000000000000000"
-    expect X.x25519_is_all_zero(zeros64) to be yes
-    expect X.x25519_is_all_zero("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF") to be no
-    expect X.x25519_is_all_zero("00000000000000000000000000000000000000000000000000000000000000AA") to be no
-    expect X.x25519_is_all_zero("00000000000000000000000000000000000000000000000000000000000000aA") to be no
-    expect X.x25519_is_all_zero("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") to be no
-    expect X.x25519_is_all_zero("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") to be no
+    expect X.x25519_is_all_zero_total(zeros64) to be yes
+    expect X.x25519_is_all_zero_total("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF") to be no
+    expect X.x25519_is_all_zero_total("00000000000000000000000000000000000000000000000000000000000000AA") to be no
+    expect X.x25519_is_all_zero_total("00000000000000000000000000000000000000000000000000000000000000aA") to be no
+    expect X.x25519_is_all_zero_total("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") to be no
+    expect X.x25519_is_all_zero_total("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") to be no
     set malformed64s to [
         "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
         "000000000000000000000000000000000000000000000000000000000000000g",
@@ -353,7 +353,7 @@ test "hardening2: is_all_zero handles mixed-case and malformed hex predictably"
     for each malformed in malformed64s
         set caught to no
         try
-            set outcome to X.x25519_is_all_zero(malformed)
+            set outcome to X.x25519_is_all_zero_total(malformed)
         catch error of Runtime problem
             set caught to "error"
             expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
@@ -364,5 +364,5 @@ test "hardening2: is_all_zero handles mixed-case and malformed hex predictably"
             expect outcome to be no
         end
     end
-    expect X.x25519_is_all_zero("世界世界世界世界世界世界世界世界世界世界世界世界世界世界世界世界") to be no
+    expect X.x25519_is_all_zero_total("世界世界世界世界世界世界世界世界世界世界世界世界世界世界世界世界") to be no
 end
