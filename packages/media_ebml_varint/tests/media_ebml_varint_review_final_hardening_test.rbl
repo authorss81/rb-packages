@@ -60,15 +60,41 @@ end
 test "nested forged view records hit a bounded recursion limit"
     import media_ebml_varint to E
     set view to E.buffer_view([128, 129])
-    set current to {kind: "media_ebml_varint.buffer_view", token: view.token, scope: "default", length: 2}
+    set current to {
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        scope: "default",
+        session: "default",
+        length: 2,
+        size: 2,
+        data: [128, 129],
+        bytes: [128, 129],
+        buffer: [128, 129],
+        binding: view.binding,
+        token: view.token,
+        view_token: view.token,
+        handle: view.token
+    }
     set depth to 0
     while depth < 12
         set current to {
             kind: "media_ebml_varint.buffer_view",
-            token: view.token,
+            view: yes,
+            validated: yes,
+            immutable: yes,
             scope: "default",
+            session: "default",
             length: 2,
-            data: current
+            size: 2,
+            data: current,
+            bytes: [128, 129],
+            buffer: [128, 129],
+            binding: view.binding,
+            token: view.token,
+            view_token: view.token,
+            handle: view.token
         }
         set depth to depth + 1
     end
@@ -160,12 +186,7 @@ test "per-scope quotas prevent cursor and view starvation across scopes"
     set one_mib to bytes.from_text(one_mib_text)
     set source_view to E.buffer_view(one_mib, {scope: "starvation-source"})
     // Reuse the validated source handle so quota tests do not rescan 1 MiB.
-    set source_handle to {
-        kind: "media_ebml_varint.buffer_view",
-        token: source_view.token,
-        scope: "starvation-source",
-        length: 1048576
-    }
+    set source_handle to source_view
     // A cursor hog is bounded by its own-scope byte quota and cannot consume
     // the global byte budget needed by other scopes.
     set hog_cursors to []
@@ -212,26 +233,45 @@ test "per-scope quotas prevent cursor and view starvation across scopes"
     expect E.release_view(source_view).released to be yes
 end
 
-test "global registry pressure cannot evict another tenant's live handles"
+test "global registry pressure preserves reservations and tenant handles"
     import media_ebml_varint to E
+    E.reset_registry()
     set protected_view to E.buffer_view([128, 129], {scope: "protected-tenant"})
-    set index to 0
-    set failed_early to no
-    while index < 900 and failed_early is no
-        try
-            set filler to E.buffer_view([255], {scope: "filler-" + to_text(index % 10)})
-        catch error of Runtime failure
-            set failed_early to yes
+    set filler_views to []
+    // Fill existing-scope capacity: 6 scopes of 64 plus one scope of 63.
+    set scope_index to 0
+    while scope_index < 6
+        set item_index to 0
+        while item_index < 64
+            append("filler_views", E.buffer_view([255], {scope: "filler-" + to_text(scope_index)}))
+            set item_index to item_index + 1
         end
-        set index to index + 1
+        set scope_index to scope_index + 1
     end
-    expect failed_early to be no
-    // Filling the global entry cap must not displace another tenant's handle
-    // and must not steal its bytes.
-    expect E.verify_view(protected_view).ok to be yes
-    expect E.read_vint_at(protected_view, 1).value to be 1
-    // A fresh scope with no entries of its own cannot evict anyone else's:
-    // registration fails closed at the global cap.
+    set item_index to 0
+    while item_index < 63
+        append("filler_views", E.buffer_view([255], {scope: "filler-6"}))
+        set item_index to item_index + 1
+    end
+    expect length(filler_views) to be 447
+    expect E.registry_status().entries to be 448
+    // Fresh scopes can still consume the global reserved slice.
+    set reserve_views to []
+    set step to 0
+    while step < 64
+        append("reserve_views", E.buffer_view([191], {scope: "reserved-tenant-" + to_text(step)}))
+        set step to step + 1
+    end
+    expect E.registry_status().entries to be 512
+    // Existing scopes cannot expand beyond their share and cannot evict tenant
+    // handles; a new scope at the global cap also fails closed.
+    set existing_caught to no
+    try
+        set extra_existing to E.buffer_view([192], {scope: "filler-0"})
+    catch error of Runtime failure
+        set existing_caught to yes
+    end
+    expect existing_caught to be yes
     set fresh_caught to no
     set fresh_message to ""
     try
@@ -243,4 +283,8 @@ test "global registry pressure cannot evict another tenant's live handles"
     expect fresh_caught to be yes
     expect contains(fresh_message, "media_ebml_varint:") to be yes
     expect E.verify_view(protected_view).ok to be yes
+    expect E.read_vint_at(protected_view, 1).value to be 1
+    // Explicit cleanup restores the process-global registry for later tests.
+    expect E.reset_registry().cleared to be 512
+    expect E.registry_status().entries to be 0
 end

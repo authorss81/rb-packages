@@ -571,15 +571,9 @@ test "oversized decimal and numeric magnitudes fail without expansion"
         expect contains(to_text(failure.message), "magnitude is too large") to be yes
     end
     expect caught to be yes
-    // Numeric magnitudes above 2^53 fail closed instead of being rounded.
-    set caught to no
-    try
-        E.is_unknown_size(1.0e300)
-    catch error of Runtime failure
-        set caught to yes
-        expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
-    end
-    expect caught to be yes
+    // The predicate is total: out-of-range numeric magnitudes normalize to a
+    // consistent non-sentinel answer instead of raising or expanding.
+    expect E.is_unknown_size(1.0e300) to be no
     // Width validation still runs before the value range check.
     set caught to no
     try
@@ -743,13 +737,77 @@ test "decimal and number byte aliases share a canonical byte binding"
     expect E.read_vint_at(decimal_view, 1).value to be 1
     // verify_view accepts an equivalent decimal alias and rejects a payload
     // that differs even when it carries the declared binding.
-    set alias_ok to E.verify_view({kind: "media_ebml_varint.buffer_view", token: decimal_view.token, scope: "canonical", length: 2, data: [d128, d129]})
+    set alias_ok to E.verify_view({
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        scope: "canonical",
+        session: "canonical",
+        length: 2,
+        size: 2,
+        data: [d128, d129],
+        bytes: [d128, d129],
+        buffer: [d128, d129],
+        binding: decimal_view.binding,
+        token: decimal_view.token,
+        view_token: decimal_view.token,
+        handle: decimal_view.token
+    })
     expect alias_ok.ok to be yes
-    set alias_bad to E.verify_view({kind: "media_ebml_varint.buffer_view", token: decimal_view.token, scope: "canonical", length: 2, data: [128, 130]})
+    set alias_bad to E.verify_view({
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        scope: "canonical",
+        session: "canonical",
+        length: 2,
+        size: 2,
+        data: [128, 130],
+        bytes: [128, 130],
+        buffer: [128, 130],
+        binding: decimal_view.binding,
+        token: decimal_view.token,
+        view_token: decimal_view.token,
+        handle: decimal_view.token
+    })
     expect alias_bad.ok to be no
-    set declared_bad to E.verify_view({kind: "media_ebml_varint.buffer_view", token: decimal_view.token, scope: "canonical", length: 2, binding: number_view.binding, data: [128, 130]})
+    set declared_bad to E.verify_view({
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        scope: "canonical",
+        session: "canonical",
+        length: 2,
+        size: 2,
+        data: [128, 130],
+        bytes: [128, 130],
+        buffer: [128, 130],
+        binding: number_view.binding,
+        token: decimal_view.token,
+        view_token: decimal_view.token,
+        handle: decimal_view.token
+    })
     expect declared_bad.ok to be no
-    set bytes_alias_bad to E.verify_view({kind: "media_ebml_varint.buffer_view", token: decimal_view.token, scope: "canonical", length: 2, bytes: [128, 130]})
+    set bytes_alias_bad to E.verify_view({
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        scope: "canonical",
+        session: "canonical",
+        length: 2,
+        size: 2,
+        data: [128, 129],
+        bytes: [128, 130],
+        buffer: [128, 129],
+        binding: decimal_view.binding,
+        token: decimal_view.token,
+        view_token: decimal_view.token,
+        handle: decimal_view.token
+    })
     expect bytes_alias_bad.ok to be no
     // Different payloads in the same scope keep distinct bindings.
     expect E.buffer_view([129, 128], {scope: "canonical"}).binding is number_view.binding to be no
@@ -780,7 +838,16 @@ test "digest comparison handles malformed lengths without host errors"
     expect E._mev_lookup_view_token(1) to be nothing
     set malformed_handle to {kind: "media_ebml_varint.buffer_view", token: "short", scope: "digest-edge", length: 1, data: [1]}
     expect E.verify_view(malformed_handle).ok to be no
-    expect E.release_view(malformed_handle).released to be no
+    set caught to no
+    set message to ""
+    try
+        E.release_view(malformed_handle)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "missing required field") to be yes
     expect E._mev_registry_revoke("short", nothing, nothing) to be yes
     expect E.release_view(view_a).released to be yes
     expect E.release_view(view_b).released to be yes

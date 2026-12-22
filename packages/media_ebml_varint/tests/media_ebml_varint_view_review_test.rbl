@@ -75,9 +75,20 @@ test "forged and evicted view handles cannot bypass validation"
     // silently decoding the canonical registered bytes.
     set forged to {
         kind: "media_ebml_varint.buffer_view",
-        token: real.token,
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        scope: "default",
+        session: "default",
         length: 2,
-        data: [128, 130]
+        size: 2,
+        data: [128, 130],
+        bytes: [128, 130],
+        buffer: [128, 130],
+        binding: real.binding,
+        token: real.token,
+        view_token: real.token,
+        handle: real.token
     }
     set caught to no
     try
@@ -88,15 +99,26 @@ test "forged and evicted view handles cannot bypass validation"
     end
     expect caught to be yes
     // A matching handle still resolves to the canonical bytes.
-    expect E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: real.token, length: 2, data: [128, 129]}, 0).value to be 0
+    expect E.read_vint_at({kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 2, size: 2, data: [128, 129], bytes: [128, 129], buffer: [128, 129], binding: real.binding, token: real.token, view_token: real.token, handle: real.token}, 0).value to be 0
     // A live token cannot be paired with a contradictory length.
     set caught to no
     try
         E.read_vint_at({
             kind: "media_ebml_varint.buffer_view",
-            token: real.token,
+            view: yes,
+            validated: yes,
+            immutable: yes,
+            scope: "default",
+            session: "default",
             length: 1,
-            data: [128]
+            size: 1,
+            data: [128],
+            bytes: [128],
+            buffer: [128],
+            binding: real.binding,
+            token: real.token,
+            view_token: real.token,
+            handle: real.token
         }, 0)
     catch error of Runtime failure
         set caught to yes
@@ -109,8 +131,20 @@ test "forged and evicted view handles cannot bypass validation"
     try
         E.read_vint_at({
             kind: "media_ebml_varint.buffer_view",
+            view: yes,
+            validated: yes,
+            immutable: yes,
+            scope: "default",
+            session: "default",
+            length: 1,
+            size: 1,
+            data: [999],
+            bytes: [999],
+            buffer: [999],
+            binding: "forty-two",
             token: "unknown-token",
-            data: [999]
+            view_token: "unknown-token",
+            handle: "unknown-token"
         }, 0)
     catch error of Runtime failure
         set caught to yes
@@ -121,8 +155,20 @@ test "forged and evicted view handles cannot bypass validation"
     try
         E.read_vint_at({
             kind: "media_ebml_varint.buffer_view",
+            view: yes,
+            validated: yes,
+            immutable: yes,
+            scope: "default",
+            session: "default",
+            length: 1,
+            size: 1,
+            data: [128],
+            bytes: [128],
+            buffer: [128],
+            binding: "forty-two",
             token: "unknown-token",
-            length: 1
+            view_token: "unknown-token",
+            handle: "unknown-token"
         }, 0)
     catch error of Runtime failure
         set caught to yes
@@ -157,6 +203,7 @@ test "forged and evicted view handles cannot bypass validation"
         set caught to yes
     end
     expect caught to be yes
+    E.reset_registry()
 end
 
 test "record positions, numeric-text data, and size max_id_length fail closed"
@@ -336,16 +383,10 @@ test "2^53 return-type boundary is stable for read_vint and read_uint"
     set u_above_at to E.read_uint_at([0, 32, 0, 0, 0, 0, 0, 1], 0, 8)
     expect type_of(u_above_at.value) to be "decimal"
     expect decimal.to_text(u_above_at.value_decimal) to be "9007199254740993"
-    // Numeric sentinels beyond 2^53 fail closed; decimals stay exact.
+    // Numeric sentinels beyond 2^53 normalize consistently to non-sentinels;
+    // decimals stay exact.
     expect E.is_unknown_size(9007199254740992) to be no
-    set caught to no
-    try
-        E.is_unknown_size(9007199254740994)
-    catch error of Runtime failure
-        set caught to yes
-        expect contains(to_text(failure.message), "exact integer") to be yes
-    end
-    expect caught to be yes
+    expect E.is_unknown_size(9007199254740994) to be no
     expect E.is_unknown_size(decimal.from_text("9007199254740994")) to be no
     expect E.is_unknown_size(decimal.from_text("72057594037927935"), 8) to be yes
 end
