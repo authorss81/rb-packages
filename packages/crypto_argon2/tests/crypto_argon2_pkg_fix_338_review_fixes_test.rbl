@@ -86,8 +86,16 @@ test "security profile and wipe document secret retention without erasure claim"
     expect secret to be [1, 2, 3, 255]
     expect wiped is not secret to be yes
     expect A.argon2_wipe([]) to be []
-    expect A.argon2_wipe("not-a-list") to be []
-    expect A.argon2_wipe(nothing) to be []
+    for each bad_wipe in ["not-a-list", nothing, "secret-text"]
+        set raised to 0
+        try
+            set ignored to A.argon2_wipe(bad_wipe)
+        catch error of Runtime problem
+            expect contains(problem.message, "crypto_argon2: bad_type:") to be yes
+            set raised to raised + 1
+        end
+        expect raised to be 1
+    end
 end
 
 test "central bounded conversion agrees across chunk boundaries and fast path"

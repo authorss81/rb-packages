@@ -122,10 +122,15 @@ test "production facade export surface matches policy and pure-VM names are unre
         end
         expect expected_found to be yes
     end
-    // Every pure-VM/non-production entry point named by policy must be
-    // absent from the facade export surface and fail at runtime lookup.
-    set non_prod_names to isolation.non_production_entry_points
-    expect length(non_prod_names) to be 15
+    // Every pure-VM-only entry point named by policy must be absent from the
+    // facade export surface and fail at runtime lookup. The full
+    // non-production module inventory is checked separately for exact export
+    // parity (including shared/guard exports).
+    expect length(isolation.non_production_entry_points) to be 29
+    expect length(isolation.non_production_module_exports) to be 29
+    expect length(isolation.non_production_exclusive_entry_points) to be 17
+    set non_prod_names to isolation.non_production_exclusive_entry_points
+    expect length(non_prod_names) to be 17
     for each forbidden in non_prod_names
         set forbidden_found to no
         for each actual_name in exported
