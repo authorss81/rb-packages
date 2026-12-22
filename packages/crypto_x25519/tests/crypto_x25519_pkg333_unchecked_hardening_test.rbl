@@ -666,7 +666,7 @@ test "pkg333 unchecked: ladder hot-path contract and every unchecked core guard 
     expect X._x_is_canonical_ok(X._x_fold_255_fixed_unchecked(max12)) to be 1
     // Maximal valid ladder-encoder shape: limb 10 must stay below 2^16 so the
     // two-byte top-limb write never truncates bits.
-    set ladder_max to X._x_list_replace(max11, 10, 65535)
+    set ladder_max to X._x_list_replace(max11, 10, 16383)
     set encoded_max to X._x_encode_limbs_ladder_unchecked(ladder_max)
     expect length(encoded_max) to be 32
     expect encoded_max[0] is max_limb % 256 to be yes

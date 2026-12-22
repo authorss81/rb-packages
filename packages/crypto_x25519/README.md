@@ -161,8 +161,10 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   the interpreter does not promise data-independent execution timing, so fixed
   loop counts and fixed list widths reduce algorithmic leakage but do not prove
   timing invariance of the interpreter itself.
-- The Montgomery ladder hot path (`_x_ladder_core_unchecked`) delegates every
-  secret-derived operation to guard-free fixed-width `*_raw` cores
+- The Montgomery ladder hot path (`_x_ladder_core_unchecked`) shares single
+  maintained guard-free fixed-width `_x_*_noguard` arithmetic cores with the
+  validated `*_raw` wrappers; the `*_raw` names below are the module-visible
+  entry points for that same arithmetic
   (`_x_add_canonical_raw`, `_x_sub_canonical_raw`, `_x_mul_loop_raw`,
   `_x_sq_loop_raw`, `_x_sq_n_loop_raw`, `_x_mul_scalar_loop_raw`,
   `_x_inv_loop_raw`, `_x_cswap_loop_raw`, `_x_fold_255_fixed_raw`,
@@ -252,7 +254,16 @@ expect X.x25519_is_all_zero([0, 0, 0]) to be no
   fixed 12-limb width with zero top limb, and canonical output; scalar
   reduction shares its checked body with `_x_reduce_scalar_loop`.
   `_x_encode_limbs` and `_x_encode_limbs_ladder` reject non-canonical limbs
-  instead of truncating them. `_x_cond_sub_p_11_fast`/`_x_cond_sub_p_11_fast_core`
+  instead of truncating them; every module-visible ladder encoder
+  (`_x_encode_limbs_ladder_unchecked`, `_x_encode_limbs_ladder_core`,
+  `_x_encode_limbs_ladder_raw`, and `_x_encode_limbs_ladder`) fails closed on
+  values at or above `p` or `2^255`, matching the maintained canonical encoder.
+  `_x_ladder` parses its scalar through the same key parser as `x25519`, so
+  ambiguous 32-character hex-looking implicit text is rejected identically.
+  Record validation caps caller-supplied records at 16 fields before alias or
+  field-name scans on every `keys(record)` path (`_x_key_bytes`,
+  `_x_is_material_record`, `_x_is_keypair_record`, `_x_scalar_value`, and
+  `_x_public_value`). `_x_cond_sub_p_11_fast`/`_x_cond_sub_p_11_fast_core`
   route through the canonicalizing fold so bounded inputs at or above `2p`
   cannot escape non-canonical. `_x_ladder` canonicalizes its `u` input at the
   boundary and copies its `_x_one`/`_x_zero` constants instead of aliasing

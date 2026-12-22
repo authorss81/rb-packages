@@ -18,6 +18,11 @@ module crypto_x25519
     // privacy), so the bound lives inside the helper itself and does not rely
     // on callers checking the length first.
     constant _x_max_hex_chars to 128
+    // Hard bound on caller-supplied record field counts. Record validation
+    // enumerates field names before checking shape/aliases, so oversized
+    // records fail closed immediately instead of driving unbounded key-list
+    // copies and repeated alias scans. Real records use at most 8 fields.
+    constant _x_max_record_fields to 16
     constant _x_carry_extra_limbs to 1
     // Exactness bound for limb scaling: limbs are below 2^24, so any factor
     // up to 2^29 keeps every product below 2^53 and therefore exact in IEEE-754
@@ -50,7 +55,11 @@ module crypto_x25519
     constant _x_max_sq_count to 1024
 
     to _x_fail(reason)
-        assert(no, "crypto_x25519: " + reason)
+        if is_text(reason) then
+            assert(no, "crypto_x25519: " + reason)
+        else
+            assert(no, "crypto_x25519: invalid failure reason")
+        end
         give back nothing
     end
 
@@ -94,6 +103,9 @@ module crypto_x25519
     // compares equal to 0 and passes _x_is_byte/_x_is_byte_mask, so adding
     // +0.0 turns it into positive zero before it can enter an output list.
     to _x_norm_byte(value)
+        if not _x_is_byte(value) then
+            give back _x_fail("byte value must be a whole number between 0 and 255")
+        end
         give back value + 0
     end
 
@@ -171,6 +183,21 @@ module crypto_x25519
     // structure, never on secret values, so they add no secret-dependent
     // branch to the fixed-schedule hot path.
     to _x_guard_limbs(value, width, max_value, label)
+        if not is_text(label) then
+            give back _x_fail("limb guard label must be text")
+        end
+        if not _x_is_finite_number(width) then
+            give back _x_fail("limb guard width must be a whole number between 1 and 64")
+        end
+        if width < 1 or width > 64 or width % 1 is not 0 then
+            give back _x_fail("limb guard width must be a whole number between 1 and 64")
+        end
+        if not _x_is_finite_number(max_value) then
+            give back _x_fail("limb guard maximum must be a non-negative whole number")
+        end
+        if max_value < 0 or max_value % 1 is not 0 then
+            give back _x_fail("limb guard maximum must be a non-negative whole number")
+        end
         if not is_list(value) then
             give back _x_fail(label + " must be a list of exactly " + to_text(width) + " limbs")
         end
@@ -180,7 +207,7 @@ module crypto_x25519
         set xgl_i to 0
         while xgl_i < width
             set xgl_v to value[xgl_i]
-            if not _x_is_finite_number(xgl_v) then
+            if not is_number(xgl_v) then
                 give back _x_fail(label + " limbs must be whole numbers between 0 and " + to_text(max_value))
             end
             if xgl_v < 0 or xgl_v > max_value or xgl_v % 1 is not 0 then
@@ -213,6 +240,13 @@ module crypto_x25519
         if _x_nz_mask(xgli_bad) is 1 then
             give back _x_fail("ladder core scalar bytes must be whole numbers between 0 and 255")
         end
+        set xgli_clamped to _x_clamp_bytes(scalar_clamped)
+        if not is_list(xgli_clamped) then
+            give back _x_fail("ladder core scalar bytes must already be clamped")
+        end
+        if not _x_list_equals(scalar_clamped, xgli_clamped) then
+            give back _x_fail("ladder core scalar bytes must already be clamped")
+        end
         if _x_guard_limbs(u_canonical, _x_limbs, _x_base - 1, "ladder core u-coordinate") is not 1 then
             give back nothing
         end
@@ -227,7 +261,32 @@ module crypto_x25519
         give back 1
     end
 
+    to _x_validate_widths(min_len, max_len, label)
+        if not is_text(label) then
+            give back _x_fail("limb validator label must be text")
+        end
+        if not _x_is_finite_number(min_len) then
+            give back _x_fail("limb validator minimum width must be a whole number between 1 and 64")
+        end
+        if min_len < 1 or min_len > 64 or min_len % 1 is not 0 then
+            give back _x_fail("limb validator minimum width must be a whole number between 1 and 64")
+        end
+        if not _x_is_finite_number(max_len) then
+            give back _x_fail("limb validator maximum width must be a whole number between 1 and 64")
+        end
+        if max_len < 1 or max_len > 64 or max_len % 1 is not 0 then
+            give back _x_fail("limb validator maximum width must be a whole number between 1 and 64")
+        end
+        if min_len > max_len then
+            give back _x_fail("limb validator minimum width must not exceed maximum width")
+        end
+        give back 1
+    end
+
     to _x_validate_limbs(values, min_len, max_len, label)
+        if _x_validate_widths(min_len, max_len, label) is not 1 then
+            give back nothing
+        end
         if not is_list(values) then
             give back _x_fail(label + " must be a list of limbs")
         end
@@ -260,6 +319,9 @@ module crypto_x25519
     // Canonical field element bounds: exactly 11 limbs, each a whole number in
     // [0, 2^24). Every internal arithmetic helper validates this before work.
     to _x_validate_field_limbs(values, label)
+        if not is_text(label) then
+            give back _x_fail("field limb validator label must be text")
+        end
         if not is_list(values) then
             give back _x_fail(label + " must be a list of exactly " + to_text(_x_limbs) + " limbs")
         end
@@ -435,6 +497,9 @@ module crypto_x25519
     // Bounded whole-limb validator: finite non-negative whole numbers strictly
     // below _x_base. Used by field-style internal helpers and public inputs.
     to _x_validate_bounded_limbs(values, min_len, max_len, label)
+        if _x_validate_widths(min_len, max_len, label) is not 1 then
+            give back nothing
+        end
         if not is_list(values) then
             give back _x_fail(label + " must be a list of limbs")
         end
@@ -468,6 +533,9 @@ module crypto_x25519
     // entries may exceed one base limb but must remain exact integers at or
     // below _x_max_coeff so reciprocal-to-base-2^24 normalization is exact.
     to _x_validate_coeffs(values, min_len, max_len, label)
+        if _x_validate_widths(min_len, max_len, label) is not 1 then
+            give back nothing
+        end
         if not is_list(values) then
             give back _x_fail(label + " must be a list of coefficients")
         end
@@ -648,6 +716,9 @@ module crypto_x25519
     // negative, zero, and oversized expectations instead of silently
     // accepting a malformed width.
     to _x_validate_expected_length(expected, label)
+        if not is_text(label) then
+            give back _x_fail("expected length label must be text")
+        end
         if not is_number(expected) then
             give back _x_fail(label + " expected byte length must be a whole number between 1 and 64")
         end
@@ -806,6 +877,15 @@ module crypto_x25519
     end
 
     to _x_name_in(names, target)
+        if not is_list(names) then
+            give back _x_fail("name list must be a list")
+        end
+        if length(names) > 64 then
+            give back _x_fail("name list must contain at most 64 names")
+        end
+        if not is_text(target) then
+            give back _x_fail("name target must be text")
+        end
         set xni_i to 0
         while xni_i < length(names)
             if names[xni_i] is target then
@@ -817,6 +897,9 @@ module crypto_x25519
     end
 
     to _x_text_bytes(value, expected, label)
+        if _x_validate_expected_length(expected, label) is not 1 then
+            give back nothing
+        end
         if not is_text(value) then
             give back _x_fail(label + " text form must be text")
         end
@@ -831,8 +914,14 @@ module crypto_x25519
     end
 
     to _x_key_bytes(value, expected, label)
+        if _x_validate_expected_length(expected, label) is not 1 then
+            give back nothing
+        end
         if is_record(value) then
             set xk_names to keys(value)
+            if length(xk_names) > _x_max_record_fields then
+                give back _x_fail(label + " record must contain at most " + to_text(_x_max_record_fields) + " fields")
+            end
             if length(xk_names) is not 1 then
                 give back _x_fail(label + " record must contain exactly one of hex, text, or bytes")
             end
@@ -876,6 +965,9 @@ module crypto_x25519
             give back no
         end
         set xim_names to keys(value)
+        if length(xim_names) > _x_max_record_fields then
+            give back no
+        end
         if length(xim_names) is not 1 then
             give back no
         end
@@ -896,170 +988,15 @@ module crypto_x25519
             give back no
         end
         set xik_names to keys(record)
+        if length(xik_names) > _x_max_record_fields then
+            give back no
+        end
         if length(xik_names) is not 8 then
             give back no
         end
         set xik_shape to _x_name_in(xik_names, "private_key") and _x_name_in(xik_names, "secret_key") and _x_name_in(xik_names, "seed") and _x_name_in(xik_names, "scalar") and _x_name_in(xik_names, "clamped_scalar") and _x_name_in(xik_names, "private_key_clamped")
         set xik_shape to xik_shape and _x_name_in(xik_names, "public_key") and _x_name_in(xik_names, "public")
         give back xik_shape
-    end
-
-    // Accept the exact canonical keypair record shape only after verifying
-    // that every alias is present, internally consistent, and matches the
-    // clamped scalar / base-point public key. All other multi-field records
-    // fail closed instead of silently choosing a precedence winner.
-    // Internal record-validation seam, not part of the public API. Exposed to
-    // tests only because Redblue has no module privacy; callers reach it
-    // through x25519*/keypair record arguments. The exact eight-field shape
-    // and the single alias-consistency ladder are the amplification bound.
-    to _x_keypair_record_parts(value)
-        set xkp_raw to _x_key_bytes(value.private_key, 32, "scalar")
-        if not is_list(xkp_raw) then
-            give back nothing
-        end
-        set xkp_raw2 to _x_key_bytes(value.secret_key, 32, "scalar")
-        if not is_list(xkp_raw2) then
-            give back _x_fail("scalar record has conflicting private key aliases")
-        end
-        if not _x_list_equals(xkp_raw, xkp_raw2) then
-            give back _x_fail("scalar record has conflicting private key aliases")
-        end
-        set xkp_raw3 to _x_key_bytes(value.seed, 32, "scalar")
-        if not is_list(xkp_raw3) then
-            give back _x_fail("scalar record has conflicting private key aliases")
-        end
-        if not _x_list_equals(xkp_raw, xkp_raw3) then
-            give back _x_fail("scalar record has conflicting private key aliases")
-        end
-        set xkp_clamped to _x_key_bytes(value.scalar, 32, "scalar")
-        if not is_list(xkp_clamped) then
-            give back nothing
-        end
-        set xkp_clamped2 to _x_key_bytes(value.clamped_scalar, 32, "scalar")
-        if not is_list(xkp_clamped2) then
-            give back _x_fail("scalar record has conflicting clamped scalar aliases")
-        end
-        if not _x_list_equals(xkp_clamped, xkp_clamped2) then
-            give back _x_fail("scalar record has conflicting clamped scalar aliases")
-        end
-        set xkp_clamped3 to _x_key_bytes(value.private_key_clamped, 32, "scalar")
-        if not is_list(xkp_clamped3) then
-            give back _x_fail("scalar record has conflicting clamped scalar aliases")
-        end
-        if not _x_list_equals(xkp_clamped, xkp_clamped3) then
-            give back _x_fail("scalar record has conflicting clamped scalar aliases")
-        end
-        if not _x_list_equals(xkp_clamped, _x_clamp_bytes(xkp_raw)) then
-            give back _x_fail("scalar record raw seed conflicts with clamped scalar")
-        end
-        set xkp_public to _x_key_bytes(value.public_key, 32, "public key")
-        if not is_list(xkp_public) then
-            give back nothing
-        end
-        set xkp_public2 to _x_key_bytes(value.public, 32, "public key")
-        if not is_list(xkp_public2) then
-            give back _x_fail("scalar record has conflicting public key aliases")
-        end
-        if not _x_list_equals(xkp_public, xkp_public2) then
-            give back _x_fail("scalar record has conflicting public key aliases")
-        end
-        set xkp_expected_public to _x_ladder(xkp_clamped, _x_from_bytes(_x_base_u))
-        if not is_list(xkp_expected_public) then
-            give back _x_fail("scalar record public key does not match its private key")
-        end
-        if not _x_list_equals(xkp_public, xkp_expected_public) then
-            give back _x_fail("scalar record public key does not match its private key")
-        end
-        give back {raw: xkp_raw, clamped: xkp_clamped, public: xkp_public}
-    end
-
-    to _x_scalar_value(value)
-        if not is_record(value) then
-            give back value
-        end
-        set xs_names to keys(value)
-        if _x_is_material_record(value) then
-            give back value
-        end
-        if _x_is_keypair_record(value) then
-            set xs_parts to _x_keypair_record_parts(value)
-            if not is_record(xs_parts) then
-                give back nothing
-            end
-            give back xs_parts.clamped
-        end
-        if length(xs_names) is not 1 then
-            give back _x_fail("scalar record must contain exactly one scalar alias field and no conflicting or unknown fields")
-        end
-        set xs_name to xs_names[0]
-        if xs_name is "scalar" then
-            give back value.scalar
-        end
-        if xs_name is "clamped_scalar" then
-            give back value.clamped_scalar
-        end
-        if xs_name is "private_key_clamped" then
-            give back value.private_key_clamped
-        end
-        if xs_name is "private_key" then
-            give back value.private_key
-        end
-        if xs_name is "secret_key" then
-            give back value.secret_key
-        end
-        if xs_name is "seed" then
-            give back value.seed
-        end
-        if xs_name is "hex" then
-            give back value
-        end
-        if xs_name is "text" then
-            give back value
-        end
-        if xs_name is "bytes" then
-            give back value
-        end
-        give back _x_fail("scalar record has unsupported field '" + _x_diag_text(xs_name, 32) + "'")
-    end
-
-    to _x_public_value(value)
-        if not is_record(value) then
-            give back value
-        end
-        set xp_names to keys(value)
-        if _x_is_material_record(value) then
-            give back value
-        end
-        if _x_is_keypair_record(value) then
-            set xp_parts to _x_keypair_record_parts(value)
-            if not is_record(xp_parts) then
-                give back nothing
-            end
-            give back xp_parts.public
-        end
-        if length(xp_names) is not 1 then
-            give back _x_fail("public key record must contain exactly one public key alias field and no conflicting or unknown fields")
-        end
-        set xp_name to xp_names[0]
-        if xp_name is "public_key" then
-            give back value.public_key
-        end
-        if xp_name is "public" then
-            give back value.public
-        end
-        if xp_name is "u" then
-            give back value.u
-        end
-        if xp_name is "hex" then
-            give back value
-        end
-        if xp_name is "text" then
-            give back value
-        end
-        if xp_name is "bytes" then
-            give back value
-        end
-        give back _x_fail("public key record has unsupported field '" + _x_diag_text(xp_name, 32) + "'")
     end
 
     to _x_clamp_bytes(data)
@@ -1565,6 +1502,9 @@ module crypto_x25519
     // borrow means value < 2p. No loop bound or iteration count depends on the
     // limb values, so the schedule is identical for every input.
     to _x_is_below_2p(values)
+        if _x_guard_limbs(values, _x_limbs, _x_base - 1, "below-2p operand") is not 1 then
+            give back nothing
+        end
         set xb2_borrow to 0
         set xb2_i to 0
         while xb2_i < _x_limbs
@@ -3521,17 +3461,39 @@ module crypto_x25519
         give back _x_encode_limbs(value)
     end
 
-    // Ladder-output conversion. Canonical bounds are enforced at this
-    // module-visible entry point as well as in the ladder, while encoding uses
+    // Ladder-output conversion. Canonical bounds are enforced at every
+    // module-visible ladder encoder (_unchecked, _core, _raw, and checked)
+    // as well as in the ladder guard, while the internal _noguard encoder uses
     // a fixed 10+1 limb loop over already validated canonical limbs. Redblue
     // interpreter timing is not guaranteed data-independent; the fixed loop
     // shape is an algorithmic property, not a formal constant-time claim.
-    // Branch-free fixed-width ladder output encoder. Assumes validated limbs;
-    // no canonicality or value comparisons occur on the hot path. The body
-    // writes limb 10 as exactly two bytes, so it requires a top limb below
-    // 2^16 (no truncation of limb bits); the ladder always supplies a
-    // canonical (< 2^255) value, and a direct caller that violates the bound
-    // fails closed instead of silently aliasing onto a different encoding.
+    // Guard-free fixed-width ladder output encoder used only after the ladder
+    // boundary guard has validated its inputs. Its body writes limb 10 as
+    // exactly two bytes and performs no canonicality or value comparisons.
+    to _x_encode_limbs_ladder_noguard(value)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "noguard ladder output limbs") is not 1 then
+            give back nothing
+        end
+        if value[10] >= 65536 then
+            give back _x_fail("noguard ladder output limbs must have a top limb below 65536")
+        end
+        if _x_is_canonical_ok(value) is not 1 then
+            give back _x_fail("noguard ladder output limbs must be a canonical field element below p")
+        end
+        set xelr_u_out to []
+        set xelr_u_i to 0
+        while xelr_u_i < 10
+            set xelr_u_v to value[xelr_u_i]
+            append("xelr_u_out", (xelr_u_v % 256) + 0)
+            append("xelr_u_out", (xelr_u_v - xelr_u_v % 256) / 256 % 256 + 0)
+            append("xelr_u_out", (xelr_u_v - xelr_u_v % 65536) / 65536 % 256 + 0)
+            set xelr_u_i to xelr_u_i + 1
+        end
+        append("xelr_u_out", (value[10] % 256) + 0)
+        append("xelr_u_out", (value[10] - value[10] % 256) / 256 + 0)
+        give back xelr_u_out
+    end
+
     to _x_encode_limbs_ladder_unchecked(value)
         if _x_guard_limbs(value, _x_limbs, _x_base - 1, "ladder output limbs") is not 1 then
             give back nothing
@@ -3539,18 +3501,10 @@ module crypto_x25519
         if value[10] >= 65536 then
             give back _x_fail("ladder output limbs must have a top limb below 65536")
         end
-        set xel_u_out to []
-        set xel_u_i to 0
-        while xel_u_i < 10
-            set xel_u_v to value[xel_u_i]
-            append("xel_u_out", (xel_u_v % 256) + 0)
-            append("xel_u_out", (math.floor(xel_u_v / 256) % 256) + 0)
-            append("xel_u_out", (math.floor(xel_u_v / 65536) % 256) + 0)
-            set xel_u_i to xel_u_i + 1
+        if _x_is_canonical_ok(value) is not 1 then
+            give back _x_fail("ladder output limbs must be a canonical field element below p")
         end
-        append("xel_u_out", (value[10] % 256) + 0)
-        append("xel_u_out", (math.floor(value[10] / 256) % 256) + 0)
-        give back xel_u_out
+        give back _x_encode_limbs_ladder_noguard(value)
     end
 
     to _x_encode_limbs_ladder(value)
@@ -3885,12 +3839,15 @@ module crypto_x25519
     // errors".
     //
     // Structural contract for the Montgomery ladder hot path. The ladder core
-    // delegates every secret-derived operation to the guard-free fixed-width
-    // *_raw cores listed here (fixed loop schedules and limb widths, arithmetic
-    // conditional swap, no caller validation/canonicality/swap-bit branches).
-    // The only caller value validation occurs in the _x_ladder boundary wrapper
-    // before the core is called. Redblue still offers no formal interpreter-level
-    // timing claim.
+    // shares the single maintained guard-free fixed-schedule arithmetic
+    // implementations (_x_*_noguard) with the validated *_raw core wrappers
+    // listed here (fixed loop schedules and limb widths, arithmetic conditional
+    // swap, no caller value-dependent branches). Because Redblue has no module
+    // privacy, every module-visible _x_*_noguard entry point also enforces its
+    // own fail-closed public shape/range/canonicality guards, including the
+    // bounded repeated-squaring count; those guards depend only on structural
+    // bounds and fail closed before indexing. Redblue still offers no formal
+    // interpreter-level timing claim.
     to _x_ladder_hot_path_contract()
         give back {
             iteration_bits: 255,
@@ -3916,6 +3873,7 @@ module crypto_x25519
             validation_in_hot_path: no,
             ladder_core: "_x_ladder_core_unchecked",
             boundary_validation: "_x_ladder_core",
+            shared_arithmetic: "guarded_noguard_implementations",
             // Every module-visible raw helper enforces its own public-shape/
             // width preconditions before its fixed schedule.
             raw_helper_guards: yes,
@@ -3958,12 +3916,92 @@ module crypto_x25519
         }
     end
 
-    // Guard-free fixed-schedule arithmetic cores used only inside the ladder
-    // hot path after its boundary guard has validated the scalar bytes and
-    // canonical u-coordinate. Public *_unchecked helpers keep their own guards
-    // for direct callers; these internal cores remove repeated per-operation
-    // validation while preserving identical fixed-width arithmetic.
-    to _x_carry_11_extra1_core(v)
+    to _x_cond_sub_p_11_noguard(values)
+        // Module-visible core: direct callers get public shape/range and
+        // < 2p precondition checks, and the returned value is post-validated
+        // as a canonical field element below p. Internal ladder calls always
+        // satisfy these preconditions, so the arithmetic schedule is fixed.
+        if _x_guard_limbs(values, _x_limbs, _x_base - 1, "noguard conditional subtraction operand") is not 1 then
+            give back nothing
+        end
+        set xcng_b2_borrow to 0
+        set xcng_b2_i to 0
+        while xcng_b2_i < _x_limbs
+            set xcng_b2_t to values[xcng_b2_i] - _x_p2[xcng_b2_i] - xcng_b2_borrow
+            set xcng_b2_q to math.floor(xcng_b2_t / _x_base)
+            set xcng_b2_borrow to 0 - xcng_b2_q
+            set xcng_b2_i to xcng_b2_i + 1
+        end
+        if xcng_b2_borrow is not 1 then
+            give back _x_fail("noguard conditional subtraction operand must be below 2p")
+        end
+        set xcng_borrow to 0
+        set xcng_r to ((values[0] - 16777197 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[0] - 16777197 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d0 to xcng_r
+        set xcng_r to ((values[1] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[1] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d1 to xcng_r
+        set xcng_r to ((values[2] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[2] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d2 to xcng_r
+        set xcng_r to ((values[3] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[3] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d3 to xcng_r
+        set xcng_r to ((values[4] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[4] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d4 to xcng_r
+        set xcng_r to ((values[5] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[5] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d5 to xcng_r
+        set xcng_r to ((values[6] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[6] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d6 to xcng_r
+        set xcng_r to ((values[7] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[7] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d7 to xcng_r
+        set xcng_r to ((values[8] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[8] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d8 to xcng_r
+        set xcng_r to ((values[9] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[9] - 16777215 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d9 to xcng_r
+        set xcng_r to ((values[10] - 32767 - xcng_borrow) % _x_base + _x_base) % _x_base
+        set xcng_q to (values[10] - 32767 - xcng_borrow - xcng_r) / _x_base
+        set xcng_borrow to 0 - xcng_q
+        set xcng_d10 to xcng_r
+        set xcng_o0 to xcng_d0 * (1 - xcng_borrow) + values[0] * xcng_borrow
+        set xcng_o1 to xcng_d1 * (1 - xcng_borrow) + values[1] * xcng_borrow
+        set xcng_o2 to xcng_d2 * (1 - xcng_borrow) + values[2] * xcng_borrow
+        set xcng_o3 to xcng_d3 * (1 - xcng_borrow) + values[3] * xcng_borrow
+        set xcng_o4 to xcng_d4 * (1 - xcng_borrow) + values[4] * xcng_borrow
+        set xcng_o5 to xcng_d5 * (1 - xcng_borrow) + values[5] * xcng_borrow
+        set xcng_o6 to xcng_d6 * (1 - xcng_borrow) + values[6] * xcng_borrow
+        set xcng_o7 to xcng_d7 * (1 - xcng_borrow) + values[7] * xcng_borrow
+        set xcng_o8 to xcng_d8 * (1 - xcng_borrow) + values[8] * xcng_borrow
+        set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + values[9] * xcng_borrow
+        set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + values[10] * xcng_borrow
+        set xcng_out to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
+        if _x_is_canonical_ok(xcng_out) is not 1 then
+            give back _x_fail("noguard conditional subtraction did not produce a canonical field element")
+        end
+        give back xcng_out
+    end
+
+    to _x_carry_11_extra1_noguard(v)
+        if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "noguard carry coefficients") is not 1 then
+            give back nothing
+        end
         set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
         set xch_r0 to v[0] - xch_k0 * _x_base
         set xch_c1 to v[1] + xch_k0
@@ -3998,13 +4036,13 @@ module crypto_x25519
         set xch_r10 to xch_c10 - xch_k10 * _x_base
         set xch_r11 to xch_k10 % _x_base
         set xch_k11 to (xch_k10 - xch_r11) / _x_base
-        if xch_k11 is not 0 then
-            give back _x_fail("limb carry propagation exceeded its fixed width")
-        end
-        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11]
+        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_k11]
     end
 
-    to _x_carry_11_extra2_core(v)
+    to _x_carry_11_extra2_noguard(v)
+        if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "noguard carry coefficients") is not 1 then
+            give back nothing
+        end
         set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
         set xch_r0 to v[0] - xch_k0 * _x_base
         set xch_c1 to v[1] + xch_k0
@@ -4041,13 +4079,13 @@ module crypto_x25519
         set xch_k11 to (xch_k10 - xch_r11) / _x_base
         set xch_r12 to xch_k11 % _x_base
         set xch_k12 to (xch_k11 - xch_r12) / _x_base
-        if xch_k12 is not 0 then
-            give back _x_fail("limb carry propagation exceeded its fixed width")
-        end
-        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12]
+        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_k12]
     end
 
-    to _x_carry_12_extra1_core(v)
+    to _x_carry_12_extra1_noguard(v)
+        if _x_guard_limbs(v, _x_limbs + 1, _x_max_coeff, "noguard carry coefficients") is not 1 then
+            give back nothing
+        end
         set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
         set xch_r0 to v[0] - xch_k0 * _x_base
         set xch_c1 to v[1] + xch_k0
@@ -4085,13 +4123,13 @@ module crypto_x25519
         set xch_r11 to xch_c11 - xch_k11 * _x_base
         set xch_r12 to xch_k11 % _x_base
         set xch_k12 to (xch_k11 - xch_r12) / _x_base
-        if xch_k12 is not 0 then
-            give back _x_fail("limb carry propagation exceeded its fixed width")
-        end
-        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12]
+        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_k12]
     end
 
-    to _x_carry_21_extra2_core(v)
+    to _x_carry_21_extra2_noguard(v)
+        if _x_guard_limbs(v, 21, _x_max_coeff, "noguard carry coefficients") is not 1 then
+            give back nothing
+        end
         set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
         set xch_r0 to v[0] - xch_k0 * _x_base
         set xch_c1 to v[1] + xch_k0
@@ -4158,100 +4196,69 @@ module crypto_x25519
         set xch_k21 to (xch_k20 - xch_r21) / _x_base
         set xch_r22 to xch_k21 % _x_base
         set xch_k22 to (xch_k21 - xch_r22) / _x_base
-        if xch_k22 is not 0 then
-            give back _x_fail("limb carry propagation exceeded its fixed width")
-        end
-        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_r13, xch_r14, xch_r15, xch_r16, xch_r17, xch_r18, xch_r19, xch_r20, xch_r21, xch_r22]
+        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_r13, xch_r14, xch_r15, xch_r16, xch_r17, xch_r18, xch_r19, xch_r20, xch_r21, xch_r22, xch_k22]
     end
 
-    to _x_cond_sub_p_11_raw_noguard(values)
-        // Module-visible raw core: direct callers still get the public shape
-        // and < 2p precondition checks. Internal ladder calls always satisfy
-        // them, so the fixed arithmetic schedule below is unchanged.
-        if _x_guard_limbs(values, _x_limbs, _x_base - 1, "raw conditional subtraction operand") is not 1 then
+    to _x_fold_255_fixed_noguard(values)
+        // Accept the 12-limb public shape or the 13-limb carry output produced
+        // internally by _x_carry_11_extra1_noguard, whose extra limb must be
+        // zero, and validate every limb before indexing.
+        if not is_list(values) then
+            give back _x_fail("noguard folded limbs must be a list of 12 or 13 limbs")
+        end
+        if length(values) is not _x_limbs + 1 and length(values) is not _x_limbs + 2 then
+            give back _x_fail("noguard folded limbs must be a list of 12 or 13 limbs")
+        end
+        if length(values) is _x_limbs + 2 then
+            if not _x_is_finite_number(values[12]) then
+                give back _x_fail("noguard folded limbs extra limb must be zero")
+            end
+            if values[12] is not 0 then
+                give back _x_fail("noguard folded limbs extra limb must be zero")
+            end
+        end
+        if _x_guard_limbs(values, length(values), _x_base - 1, "noguard folded limbs") is not 1 then
             give back nothing
         end
-        if _x_is_below_2p(values) is not 1 then
-            give back _x_fail("raw conditional subtraction operand must be below 2p")
-        end
-        set xcng_borrow to 0
-        set xcng_r to ((values[0] - 16777197 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[0] - 16777197 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d0 to xcng_r
-        set xcng_r to ((values[1] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[1] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d1 to xcng_r
-        set xcng_r to ((values[2] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[2] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d2 to xcng_r
-        set xcng_r to ((values[3] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[3] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d3 to xcng_r
-        set xcng_r to ((values[4] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[4] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d4 to xcng_r
-        set xcng_r to ((values[5] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[5] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d5 to xcng_r
-        set xcng_r to ((values[6] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[6] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d6 to xcng_r
-        set xcng_r to ((values[7] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[7] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d7 to xcng_r
-        set xcng_r to ((values[8] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[8] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d8 to xcng_r
-        set xcng_r to ((values[9] - 16777215 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[9] - 16777215 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d9 to xcng_r
-        set xcng_r to ((values[10] - 32767 - xcng_borrow) % _x_base + _x_base) % _x_base
-        set xcng_q to (values[10] - 32767 - xcng_borrow - xcng_r) / _x_base
-        set xcng_borrow to 0 - xcng_q
-        set xcng_d10 to xcng_r
-        set xcng_o0 to xcng_d0 * (1 - xcng_borrow) + values[0] * xcng_borrow
-        set xcng_o1 to xcng_d1 * (1 - xcng_borrow) + values[1] * xcng_borrow
-        set xcng_o2 to xcng_d2 * (1 - xcng_borrow) + values[2] * xcng_borrow
-        set xcng_o3 to xcng_d3 * (1 - xcng_borrow) + values[3] * xcng_borrow
-        set xcng_o4 to xcng_d4 * (1 - xcng_borrow) + values[4] * xcng_borrow
-        set xcng_o5 to xcng_d5 * (1 - xcng_borrow) + values[5] * xcng_borrow
-        set xcng_o6 to xcng_d6 * (1 - xcng_borrow) + values[6] * xcng_borrow
-        set xcng_o7 to xcng_d7 * (1 - xcng_borrow) + values[7] * xcng_borrow
-        set xcng_o8 to xcng_d8 * (1 - xcng_borrow) + values[8] * xcng_borrow
-        set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + values[9] * xcng_borrow
-        set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + values[10] * xcng_borrow
-        give back [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-    end
-
-    to _x_fold_255_fixed_core(values)
         set xfr_limb11 to values[11]
         set xfr_high to (values[10] - values[10] % 32768) / 32768
         set xfr_low0 to values[0] + 19 * xfr_high + 9728 * xfr_limb11
         set xfr_low to [xfr_low0, values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10] % 32768]
-        set xfr_fold_out to _x_carry_11_extra1_core(xfr_low)
-        if xfr_fold_out[11] is not 0 then
-            give back _x_fail("folded field value overflowed the fixed 12-limb width")
-        end
+        set xfr_fold_out to _x_carry_11_extra1_noguard(xfr_low)
         set xfr_11 to [xfr_fold_out[0], xfr_fold_out[1], xfr_fold_out[2], xfr_fold_out[3], xfr_fold_out[4], xfr_fold_out[5], xfr_fold_out[6], xfr_fold_out[7], xfr_fold_out[8], xfr_fold_out[9], xfr_fold_out[10]]
-        give back _x_cond_sub_p_11_raw_noguard(xfr_11)
+        give back _x_cond_sub_p_11_noguard(xfr_11)
     end
 
-    to _x_add_canonical_core(left, right)
-        set xacr_raw to _x_carry_11_extra1_core([left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]])
-        give back _x_fold_255_fixed_core(xacr_raw)
+    to _x_add_canonical_noguard(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "noguard addition left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "noguard addition right operand") is not 1 then
+            give back nothing
+        end
+        if _x_is_canonical_ok(left) is not 1 then
+            give back _x_fail("noguard addition left operand must be a canonical field element")
+        end
+        if _x_is_canonical_ok(right) is not 1 then
+            give back _x_fail("noguard addition right operand must be a canonical field element")
+        end
+        set xacr_raw to _x_carry_11_extra1_noguard([left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]])
+        give back _x_fold_255_fixed_noguard(xacr_raw)
     end
 
-    to _x_sub_canonical_core(left, right)
+    to _x_sub_canonical_noguard(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "noguard subtraction left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "noguard subtraction right operand") is not 1 then
+            give back nothing
+        end
+        if _x_is_canonical_ok(left) is not 1 then
+            give back _x_fail("noguard subtraction left operand must be a canonical field element")
+        end
+        if _x_is_canonical_ok(right) is not 1 then
+            give back _x_fail("noguard subtraction right operand must be a canonical field element")
+        end
         set xscr_carry to 0
         set xscr_t0 to left[0] + 16777197 + xscr_carry
         set xscr_carry to (xscr_t0 - xscr_t0 % _x_base) / _x_base
@@ -4331,27 +4338,33 @@ module crypto_x25519
         set xscr_q to (xscr_t - ((xscr_t % _x_base + _x_base) % _x_base)) / _x_base
         set xscr_borrow to 0 - xscr_q
         set xscr_d10 to xscr_t - xscr_q * _x_base
-        give back _x_cond_sub_p_11_raw_noguard([xscr_d0, xscr_d1, xscr_d2, xscr_d3, xscr_d4, xscr_d5, xscr_d6, xscr_d7, xscr_d8, xscr_d9, xscr_d10])
+        give back _x_cond_sub_p_11_noguard([xscr_d0, xscr_d1, xscr_d2, xscr_d3, xscr_d4, xscr_d5, xscr_d6, xscr_d7, xscr_d8, xscr_d9, xscr_d10])
     end
 
-    to _x_reduce_product_21_raw_core(coeffs)
-        set xrpr_c23 to _x_carry_21_extra2_core(coeffs)
+    to _x_reduce_product_21_noguard(coeffs)
+        if _x_guard_limbs(coeffs, 21, _x_max_coeff, "noguard product coefficients") is not 1 then
+            give back nothing
+        end
+        set xrpr_c23 to _x_carry_21_extra2_noguard(coeffs)
         set xrpr_stage1 to [xrpr_c23[0] + 9728 * xrpr_c23[11], xrpr_c23[1] + 9728 * xrpr_c23[12], xrpr_c23[2] + 9728 * xrpr_c23[13], xrpr_c23[3] + 9728 * xrpr_c23[14], xrpr_c23[4] + 9728 * xrpr_c23[15], xrpr_c23[5] + 9728 * xrpr_c23[16], xrpr_c23[6] + 9728 * xrpr_c23[17], xrpr_c23[7] + 9728 * xrpr_c23[18], xrpr_c23[8] + 9728 * xrpr_c23[19], xrpr_c23[9] + 9728 * xrpr_c23[20], xrpr_c23[10] + 9728 * xrpr_c23[21], 9728 * xrpr_c23[22]]
-        set xrpr_c13 to _x_carry_12_extra1_core(xrpr_stage1)
+        set xrpr_c13 to _x_carry_12_extra1_noguard(xrpr_stage1)
         set xrpr_stage2 to [xrpr_c13[0] + 9728 * xrpr_c13[11], xrpr_c13[1] + 9728 * xrpr_c13[12], xrpr_c13[2], xrpr_c13[3], xrpr_c13[4], xrpr_c13[5], xrpr_c13[6], xrpr_c13[7], xrpr_c13[8], xrpr_c13[9], xrpr_c13[10]]
-        set xrpr_c12 to _x_carry_11_extra1_core(xrpr_stage2)
+        set xrpr_c12 to _x_carry_11_extra1_noguard(xrpr_stage2)
         set xrpr_high to (xrpr_c12[10] - xrpr_c12[10] % 32768) / 32768
         set xrpr_low0 to xrpr_c12[0] + 19 * xrpr_high + 9728 * xrpr_c12[11]
         set xrpr_low to [xrpr_low0, xrpr_c12[1], xrpr_c12[2], xrpr_c12[3], xrpr_c12[4], xrpr_c12[5], xrpr_c12[6], xrpr_c12[7], xrpr_c12[8], xrpr_c12[9], xrpr_c12[10] % 32768]
-        set xrpr_fold_out to _x_carry_11_extra1_core(xrpr_low)
-        if xrpr_fold_out[11] is not 0 then
-            give back _x_fail("folded field value overflowed the fixed 12-limb width")
-        end
+        set xrpr_fold_out to _x_carry_11_extra1_noguard(xrpr_low)
         set xrpr_11 to [xrpr_fold_out[0], xrpr_fold_out[1], xrpr_fold_out[2], xrpr_fold_out[3], xrpr_fold_out[4], xrpr_fold_out[5], xrpr_fold_out[6], xrpr_fold_out[7], xrpr_fold_out[8], xrpr_fold_out[9], xrpr_fold_out[10]]
-        give back _x_cond_sub_p_11_raw_noguard(xrpr_11)
+        give back _x_cond_sub_p_11_noguard(xrpr_11)
     end
 
-    to _x_mul_loop_core(left, right)
+    to _x_mul_loop_noguard(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "noguard multiplication left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "noguard multiplication right operand") is not 1 then
+            give back nothing
+        end
         set xmr_c0 to left[0] * right[0]
         set xmr_c1 to left[0] * right[1] + left[1] * right[0]
         set xmr_c2 to left[0] * right[2] + left[1] * right[1] + left[2] * right[0]
@@ -4374,10 +4387,13 @@ module crypto_x25519
         set xmr_c19 to left[9] * right[10] + left[10] * right[9]
         set xmr_c20 to left[10] * right[10]
         set xmr_coeffs to [xmr_c0, xmr_c1, xmr_c2, xmr_c3, xmr_c4, xmr_c5, xmr_c6, xmr_c7, xmr_c8, xmr_c9, xmr_c10, xmr_c11, xmr_c12, xmr_c13, xmr_c14, xmr_c15, xmr_c16, xmr_c17, xmr_c18, xmr_c19, xmr_c20]
-        give back _x_reduce_product_21_raw_core(xmr_coeffs)
+        give back _x_reduce_product_21_noguard(xmr_coeffs)
     end
 
-    to _x_sq_loop_core(value)
+    to _x_sq_loop_noguard(value)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "noguard squaring operand") is not 1 then
+            give back nothing
+        end
         set xsr_c0 to value[0] * value[0]
         set xsr_c1 to 2 * value[0] * value[1]
         set xsr_c2 to 2 * value[0] * value[2] + value[1] * value[1]
@@ -4400,66 +4416,105 @@ module crypto_x25519
         set xsr_c19 to 2 * value[9] * value[10]
         set xsr_c20 to value[10] * value[10]
         set xsr_coeffs to [xsr_c0, xsr_c1, xsr_c2, xsr_c3, xsr_c4, xsr_c5, xsr_c6, xsr_c7, xsr_c8, xsr_c9, xsr_c10, xsr_c11, xsr_c12, xsr_c13, xsr_c14, xsr_c15, xsr_c16, xsr_c17, xsr_c18, xsr_c19, xsr_c20]
-        give back _x_reduce_product_21_raw_core(xsr_coeffs)
+        give back _x_reduce_product_21_noguard(xsr_coeffs)
     end
 
-    to _x_reduce_scalar_core(coeffs)
-        set xrsr_c13_out to _x_carry_11_extra2_core(coeffs)
+    to _x_reduce_scalar_noguard(coeffs)
+        if _x_guard_limbs(coeffs, _x_limbs, _x_max_coeff, "noguard scalar coefficients") is not 1 then
+            give back nothing
+        end
+        set xrsr_c13_out to _x_carry_11_extra2_noguard(coeffs)
         set xrsr_stage to [xrsr_c13_out[0] + 9728 * xrsr_c13_out[11], xrsr_c13_out[1] + 9728 * xrsr_c13_out[12], xrsr_c13_out[2], xrsr_c13_out[3], xrsr_c13_out[4], xrsr_c13_out[5], xrsr_c13_out[6], xrsr_c13_out[7], xrsr_c13_out[8], xrsr_c13_out[9], xrsr_c13_out[10]]
-        set xrsr_c12_out to _x_carry_11_extra1_core(xrsr_stage)
+        set xrsr_c12_out to _x_carry_11_extra1_noguard(xrsr_stage)
         set xrsr_high to (xrsr_c12_out[10] - xrsr_c12_out[10] % 32768) / 32768
         set xrsr_low0 to xrsr_c12_out[0] + 19 * xrsr_high + 9728 * xrsr_c12_out[11]
         set xrsr_low to [xrsr_low0, xrsr_c12_out[1], xrsr_c12_out[2], xrsr_c12_out[3], xrsr_c12_out[4], xrsr_c12_out[5], xrsr_c12_out[6], xrsr_c12_out[7], xrsr_c12_out[8], xrsr_c12_out[9], xrsr_c12_out[10] % 32768]
-        set xrsr_fold_out to _x_carry_11_extra1_core(xrsr_low)
-        if xrsr_fold_out[11] is not 0 then
-            give back _x_fail("folded field value overflowed the fixed 12-limb width")
-        end
+        set xrsr_fold_out to _x_carry_11_extra1_noguard(xrsr_low)
         set xrsr_11 to [xrsr_fold_out[0], xrsr_fold_out[1], xrsr_fold_out[2], xrsr_fold_out[3], xrsr_fold_out[4], xrsr_fold_out[5], xrsr_fold_out[6], xrsr_fold_out[7], xrsr_fold_out[8], xrsr_fold_out[9], xrsr_fold_out[10]]
-        give back _x_cond_sub_p_11_raw_noguard(xrsr_11)
+        give back _x_cond_sub_p_11_noguard(xrsr_11)
     end
 
-    to _x_mul_scalar_loop_core(value, factor)
+    to _x_mul_scalar_loop_noguard(value, factor)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "noguard scalar field limbs") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(factor) then
+            give back _x_fail("noguard scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
+        if factor < 0 or factor > _x_max_scale_factor or factor % 1 is not 0 then
+            give back _x_fail("noguard scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
         set xmsr_coeffs to [value[0] * factor, value[1] * factor, value[2] * factor, value[3] * factor, value[4] * factor, value[5] * factor, value[6] * factor, value[7] * factor, value[8] * factor, value[9] * factor, value[10] * factor]
-        give back _x_reduce_scalar_core(xmsr_coeffs)
+        give back _x_reduce_scalar_noguard(xmsr_coeffs)
     end
 
-    to _x_sq_n_loop_core(value, count)
+    to _x_sq_n_loop_noguard(value, count)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "noguard repeated squaring operand") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(count) then
+            give back _x_fail("noguard repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
+        end
+        if count < 0 or count > _x_max_sq_count or count % 1 is not 0 then
+            give back _x_fail("noguard repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
+        end
         set xsnr_result to value
         set xsnr_i to 0
         while xsnr_i < count
-            set xsnr_result to _x_sq_loop_core(xsnr_result)
+            set xsnr_result to _x_sq_loop_noguard(xsnr_result)
             set xsnr_i to xsnr_i + 1
         end
         give back xsnr_result
     end
 
-    to _x_inv_loop_core(z)
-        set xir_t0 to _x_sq_loop_core(z)
-        set xir_t1 to _x_sq_n_loop_core(xir_t0, 2)
-        set xir_t1 to _x_mul_loop_core(z, xir_t1)
-        set xir_t0 to _x_mul_loop_core(xir_t0, xir_t1)
-        set xir_t2 to _x_sq_loop_core(xir_t0)
-        set xir_t1 to _x_mul_loop_core(xir_t1, xir_t2)
-        set xir_t2 to _x_sq_loop_core(xir_t1)
-        set xir_t2 to _x_sq_n_loop_core(xir_t2, 4)
-        set xir_t1 to _x_mul_loop_core(xir_t2, xir_t1)
-        set xir_t2 to _x_sq_n_loop_core(xir_t1, 10)
-        set xir_t2 to _x_mul_loop_core(xir_t2, xir_t1)
-        set xir_t3 to _x_sq_n_loop_core(xir_t2, 20)
-        set xir_t2 to _x_mul_loop_core(xir_t3, xir_t2)
-        set xir_t2 to _x_sq_n_loop_core(xir_t2, 10)
-        set xir_t1 to _x_mul_loop_core(xir_t1, xir_t2)
-        set xir_t2 to _x_sq_n_loop_core(xir_t1, 50)
-        set xir_t2 to _x_mul_loop_core(xir_t2, xir_t1)
-        set xir_t3 to _x_sq_n_loop_core(xir_t2, 100)
-        set xir_t2 to _x_mul_loop_core(xir_t3, xir_t2)
-        set xir_t2 to _x_sq_n_loop_core(xir_t2, 50)
-        set xir_t1 to _x_mul_loop_core(xir_t1, xir_t2)
-        set xir_t1 to _x_sq_n_loop_core(xir_t1, 5)
-        give back _x_mul_loop_core(xir_t1, xir_t0)
+    to _x_inv_loop_noguard(z)
+        if _x_guard_limbs(z, _x_limbs, _x_base - 1, "noguard inversion operand") is not 1 then
+            give back nothing
+        end
+        set xir_t0 to _x_sq_loop_noguard(z)
+        set xir_t1 to _x_sq_n_loop_noguard(xir_t0, 2)
+        set xir_t1 to _x_mul_loop_noguard(z, xir_t1)
+        set xir_t0 to _x_mul_loop_noguard(xir_t0, xir_t1)
+        set xir_t2 to _x_sq_loop_noguard(xir_t0)
+        set xir_t1 to _x_mul_loop_noguard(xir_t1, xir_t2)
+        set xir_t2 to _x_sq_loop_noguard(xir_t1)
+        set xir_t2 to _x_sq_n_loop_noguard(xir_t2, 4)
+        set xir_t1 to _x_mul_loop_noguard(xir_t2, xir_t1)
+        set xir_t2 to _x_sq_n_loop_noguard(xir_t1, 10)
+        set xir_t2 to _x_mul_loop_noguard(xir_t2, xir_t1)
+        set xir_t3 to _x_sq_n_loop_noguard(xir_t2, 20)
+        set xir_t2 to _x_mul_loop_noguard(xir_t3, xir_t2)
+        set xir_t2 to _x_sq_n_loop_noguard(xir_t2, 10)
+        set xir_t1 to _x_mul_loop_noguard(xir_t1, xir_t2)
+        set xir_t2 to _x_sq_n_loop_noguard(xir_t1, 50)
+        set xir_t2 to _x_mul_loop_noguard(xir_t2, xir_t1)
+        set xir_t3 to _x_sq_n_loop_noguard(xir_t2, 100)
+        set xir_t2 to _x_mul_loop_noguard(xir_t3, xir_t2)
+        set xir_t2 to _x_sq_n_loop_noguard(xir_t2, 50)
+        set xir_t1 to _x_mul_loop_noguard(xir_t1, xir_t2)
+        set xir_t1 to _x_sq_n_loop_noguard(xir_t1, 5)
+        give back _x_mul_loop_noguard(xir_t1, xir_t0)
     end
 
-    to _x_cswap_loop_core(x2, x3, z2, z3, bit)
+    to _x_cswap_loop_noguard(x2, x3, z2, z3, bit)
+        if _x_guard_limbs(x2, _x_limbs, _x_base - 1, "noguard swap x2") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(x3, _x_limbs, _x_base - 1, "noguard swap x3") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(z2, _x_limbs, _x_base - 1, "noguard swap z2") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(z3, _x_limbs, _x_base - 1, "noguard swap z3") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(bit) then
+            give back _x_fail("noguard swap bit must be 0 or 1")
+        end
+        if bit is not 0 and bit is not 1 then
+            give back _x_fail("noguard swap bit must be 0 or 1")
+        end
         set xcsr_dx0 to x3[0] - x2[0]
         set xcsr_dx1 to x3[1] - x2[1]
         set xcsr_dx2 to x3[2] - x2[2]
@@ -4490,21 +4545,190 @@ module crypto_x25519
         }
     end
 
-    to _x_encode_limbs_ladder_core(value)
-        set xelr_u_out to []
-        set xelr_u_i to 0
-        while xelr_u_i < 10
-            set xelr_u_v to value[xelr_u_i]
-            append("xelr_u_out", (xelr_u_v % 256) + 0)
-            append("xelr_u_out", (xelr_u_v - xelr_u_v % 256) / 256 % 256 + 0)
-            append("xelr_u_out", (xelr_u_v - xelr_u_v % 65536) / 65536 % 256 + 0)
-            set xelr_u_i to xelr_u_i + 1
-        end
-        append("xelr_u_out", (value[10] % 256) + 0)
-        append("xelr_u_out", (value[10] - value[10] % 256) / 256 + 0)
-        give back xelr_u_out
-    end
 
+    // Guard-free fixed-schedule arithmetic cores used only inside the ladder
+    // hot path after its boundary guard has validated the scalar bytes and
+    // canonical u-coordinate. Public *_unchecked helpers keep their own guards
+    // for direct callers; these internal cores remove repeated per-operation
+    // validation while preserving identical fixed-width arithmetic.
+    to _x_carry_11_extra1_core(v)
+        if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "carry coefficients") is not 1 then
+            give back nothing
+        end
+        set xch_core_out to _x_carry_11_extra1_noguard(v)
+        if xch_core_out[12] is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        give back [xch_core_out[0], xch_core_out[1], xch_core_out[2], xch_core_out[3], xch_core_out[4], xch_core_out[5], xch_core_out[6], xch_core_out[7], xch_core_out[8], xch_core_out[9], xch_core_out[10], xch_core_out[11]]
+    end
+    to _x_carry_11_extra2_core(v)
+        if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "carry coefficients") is not 1 then
+            give back nothing
+        end
+        set xch_core_out to _x_carry_11_extra2_noguard(v)
+        if xch_core_out[13] is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        give back [xch_core_out[0], xch_core_out[1], xch_core_out[2], xch_core_out[3], xch_core_out[4], xch_core_out[5], xch_core_out[6], xch_core_out[7], xch_core_out[8], xch_core_out[9], xch_core_out[10], xch_core_out[11], xch_core_out[12]]
+    end
+    to _x_carry_12_extra1_core(v)
+        if _x_guard_limbs(v, _x_limbs + 1, _x_max_coeff, "carry coefficients") is not 1 then
+            give back nothing
+        end
+        set xch_core_out to _x_carry_12_extra1_noguard(v)
+        if xch_core_out[13] is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        give back [xch_core_out[0], xch_core_out[1], xch_core_out[2], xch_core_out[3], xch_core_out[4], xch_core_out[5], xch_core_out[6], xch_core_out[7], xch_core_out[8], xch_core_out[9], xch_core_out[10], xch_core_out[11], xch_core_out[12]]
+    end
+    to _x_carry_21_extra2_core(v)
+        if _x_guard_limbs(v, 21, _x_max_coeff, "carry coefficients") is not 1 then
+            give back nothing
+        end
+        set xch_core_out to _x_carry_21_extra2_noguard(v)
+        if xch_core_out[23] is not 0 then
+            give back _x_fail("limb carry propagation exceeded its fixed width")
+        end
+        give back [xch_core_out[0], xch_core_out[1], xch_core_out[2], xch_core_out[3], xch_core_out[4], xch_core_out[5], xch_core_out[6], xch_core_out[7], xch_core_out[8], xch_core_out[9], xch_core_out[10], xch_core_out[11], xch_core_out[12], xch_core_out[13], xch_core_out[14], xch_core_out[15], xch_core_out[16], xch_core_out[17], xch_core_out[18], xch_core_out[19], xch_core_out[20], xch_core_out[21], xch_core_out[22]]
+    end
+    to _x_cond_sub_p_11_raw_noguard(values)
+        // Module-visible raw core: direct callers still get the public shape
+        // and < 2p precondition checks. Internal ladder calls go straight to
+        // the shared guard-free _x_cond_sub_p_11_noguard implementation.
+        if _x_guard_limbs(values, _x_limbs, _x_base - 1, "raw conditional subtraction operand") is not 1 then
+            give back nothing
+        end
+        if _x_is_below_2p(values) is not 1 then
+            give back _x_fail("raw conditional subtraction operand must be below 2p")
+        end
+        give back _x_cond_sub_p_11_noguard(values)
+    end
+    to _x_fold_255_fixed_core(values)
+        if _x_guard_limbs(values, _x_limbs + 1, _x_base - 1, "folded limbs") is not 1 then
+            give back nothing
+        end
+        give back _x_fold_255_fixed_noguard(values)
+    end
+    to _x_add_canonical_core(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "canonical addition left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "canonical addition right operand") is not 1 then
+            give back nothing
+        end
+        if _x_is_canonical_ok(left) is not 1 then
+            give back _x_fail("canonical addition left operand must be a canonical field element")
+        end
+        if _x_is_canonical_ok(right) is not 1 then
+            give back _x_fail("canonical addition right operand must be a canonical field element")
+        end
+        give back _x_add_canonical_noguard(left, right)
+    end
+    to _x_sub_canonical_core(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "canonical subtraction left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "canonical subtraction right operand") is not 1 then
+            give back nothing
+        end
+        if _x_is_canonical_ok(left) is not 1 then
+            give back _x_fail("canonical subtraction left operand must be a canonical field element")
+        end
+        if _x_is_canonical_ok(right) is not 1 then
+            give back _x_fail("canonical subtraction right operand must be a canonical field element")
+        end
+        give back _x_sub_canonical_noguard(left, right)
+    end
+    to _x_reduce_product_21_raw_core(coeffs)
+        if _x_guard_limbs(coeffs, 21, _x_max_coeff, "product coefficients") is not 1 then
+            give back nothing
+        end
+        give back _x_reduce_product_21_noguard(coeffs)
+    end
+    to _x_mul_loop_core(left, right)
+        if _x_guard_limbs(left, _x_limbs, _x_base - 1, "multiplication left operand") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(right, _x_limbs, _x_base - 1, "multiplication right operand") is not 1 then
+            give back nothing
+        end
+        give back _x_mul_loop_noguard(left, right)
+    end
+    to _x_sq_loop_core(value)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "squaring operand") is not 1 then
+            give back nothing
+        end
+        give back _x_sq_loop_noguard(value)
+    end
+    to _x_reduce_scalar_core(coeffs)
+        if _x_guard_limbs(coeffs, _x_limbs, _x_max_coeff, "scalar coefficients") is not 1 then
+            give back nothing
+        end
+        give back _x_reduce_scalar_noguard(coeffs)
+    end
+    to _x_mul_scalar_loop_core(value, factor)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "scalar field limbs") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(factor) then
+            give back _x_fail("scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
+        if factor < 0 or factor > _x_max_scale_factor or factor % 1 is not 0 then
+            give back _x_fail("scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
+        give back _x_mul_scalar_loop_noguard(value, factor)
+    end
+    to _x_sq_n_loop_core(value, count)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "repeated squaring operand") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(count) then
+            give back _x_fail("repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
+        end
+        if count < 0 or count > _x_max_sq_count or count % 1 is not 0 then
+            give back _x_fail("repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
+        end
+        give back _x_sq_n_loop_noguard(value, count)
+    end
+    to _x_inv_loop_core(z)
+        if _x_guard_limbs(z, _x_limbs, _x_base - 1, "inversion operand") is not 1 then
+            give back nothing
+        end
+        give back _x_inv_loop_noguard(z)
+    end
+    to _x_cswap_loop_core(x2, x3, z2, z3, bit)
+        if _x_guard_limbs(x2, _x_limbs, _x_base - 1, "swap x2") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(x3, _x_limbs, _x_base - 1, "swap x3") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(z2, _x_limbs, _x_base - 1, "swap z2") is not 1 then
+            give back nothing
+        end
+        if _x_guard_limbs(z3, _x_limbs, _x_base - 1, "swap z3") is not 1 then
+            give back nothing
+        end
+        if not _x_is_finite_number(bit) then
+            give back _x_fail("swap bit must be 0 or 1")
+        end
+        if bit is not 0 and bit is not 1 then
+            give back _x_fail("swap bit must be 0 or 1")
+        end
+        give back _x_cswap_loop_noguard(x2, x3, z2, z3, bit)
+    end
+    to _x_encode_limbs_ladder_core(value)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, "ladder output limbs") is not 1 then
+            give back nothing
+        end
+        if value[10] >= 65536 then
+            give back _x_fail("ladder output limbs must have a top limb below 65536")
+        end
+        if _x_is_canonical_ok(value) is not 1 then
+            give back _x_fail("ladder output limbs must be a canonical field element below p")
+        end
+        give back _x_encode_limbs_ladder_noguard(value)
+    end
     to _x_carry_11_extra1_raw(v)
         if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "raw carry coefficients") is not 1 then
             give back nothing
@@ -4546,6 +4770,15 @@ module crypto_x25519
         end
         if _x_guard_limbs(right, _x_limbs, _x_base - 1, "raw addition right operand") is not 1 then
             give back nothing
+        end
+        // Match _x_sub_canonical_raw: a "canonical" raw operand must be a
+        // canonical field element below p, not merely an in-base limb list.
+        // Bound-check first so these predicates receive validated shapes.
+        if _x_is_canonical_ok(left) is not 1 then
+            give back _x_fail("raw addition left operand must be a canonical field element")
+        end
+        if _x_is_canonical_ok(right) is not 1 then
+            give back _x_fail("raw addition right operand must be a canonical field element")
         end
         give back _x_add_canonical_core(left, right)
     end
@@ -4662,6 +4895,9 @@ module crypto_x25519
         if value[10] >= 65536 then
             give back _x_fail("ladder output limbs must have a top limb below 65536")
         end
+        if _x_is_canonical_ok(value) is not 1 then
+            give back _x_fail("ladder output limbs must be a canonical field element below p")
+        end
         give back _x_encode_limbs_ladder_core(value)
     end
 
@@ -4694,33 +4930,33 @@ module crypto_x25519
             set xl_bit_i to xl_i % 8
             set xl_bit to math.floor(scalar_clamped[xl_byte_i] / _x_pow2[xl_bit_i]) % 2
             set xl_swap to xl_swap + xl_bit - 2 * xl_swap * xl_bit
-            set xl_pair to _x_cswap_loop_core(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
+            set xl_pair to _x_cswap_loop_noguard(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
             set xl_x2 to xl_pair.x2
             set xl_x3 to xl_pair.x3
             set xl_z2 to xl_pair.z2
             set xl_z3 to xl_pair.z3
             set xl_swap to xl_bit
-            set xl_a to _x_add_canonical_core(xl_x2, xl_z2)
-            set xl_aa to _x_sq_loop_core(xl_a)
-            set xl_b to _x_sub_canonical_core(xl_x2, xl_z2)
-            set xl_bb to _x_sq_loop_core(xl_b)
-            set xl_e to _x_sub_canonical_core(xl_aa, xl_bb)
-            set xl_c to _x_add_canonical_core(xl_x3, xl_z3)
-            set xl_d to _x_sub_canonical_core(xl_x3, xl_z3)
-            set xl_da to _x_mul_loop_core(xl_d, xl_a)
-            set xl_cb to _x_mul_loop_core(xl_c, xl_b)
-            set xl_x3 to _x_sq_loop_core(_x_add_canonical_core(xl_da, xl_cb))
-            set xl_z3 to _x_mul_loop_core(xl_x1, _x_sq_loop_core(_x_sub_canonical_core(xl_da, xl_cb)))
-            set xl_x2 to _x_mul_loop_core(xl_aa, xl_bb)
-            set xl_z2 to _x_mul_loop_core(xl_e, _x_add_canonical_core(xl_aa, _x_mul_scalar_loop_core(xl_e, _x_a24)))
+            set xl_a to _x_add_canonical_noguard(xl_x2, xl_z2)
+            set xl_aa to _x_sq_loop_noguard(xl_a)
+            set xl_b to _x_sub_canonical_noguard(xl_x2, xl_z2)
+            set xl_bb to _x_sq_loop_noguard(xl_b)
+            set xl_e to _x_sub_canonical_noguard(xl_aa, xl_bb)
+            set xl_c to _x_add_canonical_noguard(xl_x3, xl_z3)
+            set xl_d to _x_sub_canonical_noguard(xl_x3, xl_z3)
+            set xl_da to _x_mul_loop_noguard(xl_d, xl_a)
+            set xl_cb to _x_mul_loop_noguard(xl_c, xl_b)
+            set xl_x3 to _x_sq_loop_noguard(_x_add_canonical_noguard(xl_da, xl_cb))
+            set xl_z3 to _x_mul_loop_noguard(xl_x1, _x_sq_loop_noguard(_x_sub_canonical_noguard(xl_da, xl_cb)))
+            set xl_x2 to _x_mul_loop_noguard(xl_aa, xl_bb)
+            set xl_z2 to _x_mul_loop_noguard(xl_e, _x_add_canonical_noguard(xl_aa, _x_mul_scalar_loop_noguard(xl_e, _x_a24)))
             set xl_i to xl_i - 1
         end
-        set xl_pair to _x_cswap_loop_core(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
+        set xl_pair to _x_cswap_loop_noguard(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
         set xl_x2 to xl_pair.x2
         set xl_x3 to xl_pair.x3
         set xl_z2 to xl_pair.z2
         set xl_z3 to xl_pair.z3
-        give back _x_encode_limbs_ladder_core(_x_mul_loop_core(xl_x2, _x_inv_loop_core(xl_z2)))
+        give back _x_encode_limbs_ladder_noguard(_x_mul_loop_noguard(xl_x2, _x_inv_loop_noguard(xl_z2)))
     end
 
     to _x_ladder_core(scalar_clamped, u_canonical)
@@ -4751,7 +4987,10 @@ module crypto_x25519
     end
 
     to _x_ladder(scalar, u)
-        set xl_scalar_data to _x_material_bytes(scalar, _x_max_key_bytes, "ladder scalar")
+        // Route scalar parsing through the same public key parser as x25519 so
+        // the ambiguous 32-character hex-looking implicit-text guard cannot be
+        // bypassed through this module-visible seam.
+        set xl_scalar_data to _x_key_bytes(scalar, _x_max_key_bytes, "ladder scalar")
         if not is_list(xl_scalar_data) then
             give back nothing
         end
@@ -4778,6 +5017,178 @@ module crypto_x25519
         // keeps that assumption from silently becoming a correctness bug if a
         // future helper mutates its argument in place.
         give back _x_ladder_core_unchecked(xl_scalar_clamped, xl_u_canonical)
+    end
+
+    // Accept the exact canonical keypair record shape only after verifying
+    // that every alias is present, internally consistent, and matches the
+    // clamped scalar / base-point public key. All other multi-field records
+    // fail closed instead of silently choosing a precedence winner.
+    // Internal record-validation seam, not part of the public API. Exposed to
+    // tests only because Redblue has no module privacy; callers reach it
+    // through x25519*/keypair record arguments. The exact eight-field shape
+    // and the single alias-consistency ladder are the amplification bound.
+    to _x_keypair_record_parts(value)
+        if not is_record(value) then
+            give back _x_fail("keypair record must be a record")
+        end
+        if not _x_is_keypair_record(value) then
+            give back _x_fail("keypair record must contain exactly the eight canonical scalar and public fields")
+        end
+        set xkp_raw to _x_key_bytes(value.private_key, 32, "scalar")
+        if not is_list(xkp_raw) then
+            give back nothing
+        end
+        set xkp_raw2 to _x_key_bytes(value.secret_key, 32, "scalar")
+        if not is_list(xkp_raw2) then
+            give back _x_fail("scalar record has conflicting private key aliases")
+        end
+        if not _x_list_equals(xkp_raw, xkp_raw2) then
+            give back _x_fail("scalar record has conflicting private key aliases")
+        end
+        set xkp_raw3 to _x_key_bytes(value.seed, 32, "scalar")
+        if not is_list(xkp_raw3) then
+            give back _x_fail("scalar record has conflicting private key aliases")
+        end
+        if not _x_list_equals(xkp_raw, xkp_raw3) then
+            give back _x_fail("scalar record has conflicting private key aliases")
+        end
+        set xkp_clamped to _x_key_bytes(value.scalar, 32, "scalar")
+        if not is_list(xkp_clamped) then
+            give back nothing
+        end
+        set xkp_clamped2 to _x_key_bytes(value.clamped_scalar, 32, "scalar")
+        if not is_list(xkp_clamped2) then
+            give back _x_fail("scalar record has conflicting clamped scalar aliases")
+        end
+        if not _x_list_equals(xkp_clamped, xkp_clamped2) then
+            give back _x_fail("scalar record has conflicting clamped scalar aliases")
+        end
+        set xkp_clamped3 to _x_key_bytes(value.private_key_clamped, 32, "scalar")
+        if not is_list(xkp_clamped3) then
+            give back _x_fail("scalar record has conflicting clamped scalar aliases")
+        end
+        if not _x_list_equals(xkp_clamped, xkp_clamped3) then
+            give back _x_fail("scalar record has conflicting clamped scalar aliases")
+        end
+        set xkp_expected_clamped to _x_clamp_bytes(xkp_raw)
+        if not _x_list_equals(xkp_clamped, xkp_expected_clamped) then
+            give back _x_fail("scalar record raw seed conflicts with clamped scalar")
+        end
+        set xkp_public to _x_key_bytes(value.public_key, 32, "public key")
+        if not is_list(xkp_public) then
+            give back nothing
+        end
+        set xkp_public2 to _x_key_bytes(value.public, 32, "public key")
+        if not is_list(xkp_public2) then
+            give back _x_fail("scalar record has conflicting public key aliases")
+        end
+        if not _x_list_equals(xkp_public, xkp_public2) then
+            give back _x_fail("scalar record has conflicting public key aliases")
+        end
+        set xkp_base_u to _x_from_bytes(_x_base_u)
+        set xkp_expected_public to _x_ladder(xkp_clamped, xkp_base_u)
+        if not is_list(xkp_expected_public) then
+            give back _x_fail("scalar record public key does not match its private key")
+        end
+        if not _x_list_equals(xkp_public, xkp_expected_public) then
+            give back _x_fail("scalar record public key does not match its private key")
+        end
+        give back {raw: xkp_raw, clamped: xkp_clamped, public: xkp_public}
+    end
+
+    to _x_scalar_value(value)
+        if not is_record(value) then
+            give back value
+        end
+        set xs_names to keys(value)
+        if length(xs_names) > _x_max_record_fields then
+            give back _x_fail("scalar record must contain at most " + to_text(_x_max_record_fields) + " fields")
+        end
+        if _x_is_material_record(value) then
+            give back value
+        end
+        if _x_is_keypair_record(value) then
+            set xs_parts to _x_keypair_record_parts(value)
+            if not is_record(xs_parts) then
+                give back nothing
+            end
+            give back xs_parts.clamped
+        end
+        if length(xs_names) is not 1 then
+            give back _x_fail("scalar record must contain exactly one scalar alias field and no conflicting or unknown fields")
+        end
+        set xs_name to xs_names[0]
+        if xs_name is "scalar" then
+            give back value.scalar
+        end
+        if xs_name is "clamped_scalar" then
+            give back value.clamped_scalar
+        end
+        if xs_name is "private_key_clamped" then
+            give back value.private_key_clamped
+        end
+        if xs_name is "private_key" then
+            give back value.private_key
+        end
+        if xs_name is "secret_key" then
+            give back value.secret_key
+        end
+        if xs_name is "seed" then
+            give back value.seed
+        end
+        if xs_name is "hex" then
+            give back value
+        end
+        if xs_name is "text" then
+            give back value
+        end
+        if xs_name is "bytes" then
+            give back value
+        end
+        give back _x_fail("scalar record has unsupported field '" + _x_diag_text(xs_name, 32) + "'")
+    end
+
+    to _x_public_value(value)
+        if not is_record(value) then
+            give back value
+        end
+        set xp_names to keys(value)
+        if length(xp_names) > _x_max_record_fields then
+            give back _x_fail("public key record must contain at most " + to_text(_x_max_record_fields) + " fields")
+        end
+        if _x_is_material_record(value) then
+            give back value
+        end
+        if _x_is_keypair_record(value) then
+            set xp_parts to _x_keypair_record_parts(value)
+            if not is_record(xp_parts) then
+                give back nothing
+            end
+            give back xp_parts.public
+        end
+        if length(xp_names) is not 1 then
+            give back _x_fail("public key record must contain exactly one public key alias field and no conflicting or unknown fields")
+        end
+        set xp_name to xp_names[0]
+        if xp_name is "public_key" then
+            give back value.public_key
+        end
+        if xp_name is "public" then
+            give back value.public
+        end
+        if xp_name is "u" then
+            give back value.u
+        end
+        if xp_name is "hex" then
+            give back value
+        end
+        if xp_name is "text" then
+            give back value
+        end
+        if xp_name is "bytes" then
+            give back value
+        end
+        give back _x_fail("public key record has unsupported field '" + _x_diag_text(xp_name, 32) + "'")
     end
 
     to _x_is_uuid_text(value, strict_v4)
@@ -4832,6 +5243,9 @@ module crypto_x25519
     end
 
     to _x_uuid_hex_from_valid_text(value)
+        if not _x_is_canonical_uuid_text(value) then
+            give back _x_fail("UUID text must be a canonical 36-character hyphenated UUID")
+        end
         give back text.slice(value, 0, 8) + text.slice(value, 9, 4) + text.slice(value, 14, 4) + text.slice(value, 19, 4) + text.slice(value, 24, 12)
     end
 

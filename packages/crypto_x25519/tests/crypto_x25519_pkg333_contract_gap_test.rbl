@@ -179,7 +179,7 @@ test "pkg333 contract: ladder encoder refuses a top limb that would truncate"
         append("top_max", low10[i])
         set i to i + 1
     end
-    append("top_max", 65535)
+    append("top_max", 16383)
     // Independent expected encoding: little-endian base-2^24 limbs, with the
     // top limb written as exactly two bytes.
     set encoded to X._x_encode_limbs_ladder_unchecked(top_max)
@@ -190,12 +190,19 @@ test "pkg333 contract: ladder encoder refuses a top limb that would truncate"
     expect encoded[27] to be 10
     expect encoded[29] to be 0
     expect encoded[30] to be 255
-    expect encoded[31] to be 255
-    // A top limb of 32768 still fits the two-byte write, so it stays accepted.
-    set accepted_top to X._x_encode_limbs_ladder_unchecked([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32768])
-    expect length(accepted_top) to be 32
-    expect accepted_top[30] to be 0
-    expect accepted_top[31] to be 128
+    expect encoded[31] to be 63
+    // A top limb of 32768 reaches >= 2^255 and is non-canonical, so the
+    // module-visible unchecked encoder must fail closed rather than alias.
+    set caught_top to no
+    set top_message to ""
+    try
+        X._x_encode_limbs_ladder_unchecked([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32768])
+    catch error of Runtime problem
+        set caught_top to "error"
+        set top_message to to_text(problem.message)
+    end
+    expect caught_top to be "error"
+    expect text.contains(top_message, "canonical") to be yes
     set bad_tops to [
         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 65536],
         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16777215],
