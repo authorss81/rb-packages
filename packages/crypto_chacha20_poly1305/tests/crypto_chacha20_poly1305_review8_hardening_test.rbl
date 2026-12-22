@@ -171,7 +171,7 @@ test "post-registration encryption failures preserve consumed-nonce tracker stat
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
     set tracker0 to C.chacha20_poly1305_nonce_tracker()
-    set failed to C.chacha20_poly1305_tracked_encrypt_result(tracker0, key, nonce, [999], [])
+    set failed to C.chacha20_poly1305_tracked_encrypt_result(tracker0, key, nonce, [999], [], C.chacha20_poly1305_non_production_acknowledgment())
     expect failed.ok to be no
     expect failed.error_code to be "invalid_data"
     expect failed.ciphertext to be []
@@ -182,18 +182,18 @@ test "post-registration encryption failures preserve consumed-nonce tracker stat
     expect length(failed.tracker.entries) to be 1
     expect failed.tracker.entries[0].nonce to be hex.encode(nonce)
     // Reusing the nonce against the preserved tracker is rejected.
-    set replay to C.chacha20_poly1305_tracked_encrypt_result(failed.tracker, key, nonce, "ok", [])
+    set replay to C.chacha20_poly1305_tracked_encrypt_result(failed.tracker, key, nonce, "ok", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect replay.ok to be no
     expect replay.error_code to be "nonce_reuse"
     // Seal path preserves the same consumed-nonce tracker state.
-    set seal_failed to C.chacha20_poly1305_tracked_seal_result(tracker0, key, nonce, [999], [])
+    set seal_failed to C.chacha20_poly1305_tracked_seal_result(tracker0, key, nonce, [999], [], C.chacha20_poly1305_non_production_acknowledgment())
     expect seal_failed.ok to be no
     expect seal_failed.error_code to be "invalid_data"
     expect length(seal_failed.tracker.entries) to be 1
-    expect C.chacha20_poly1305_tracked_seal_result(seal_failed.tracker, key, nonce, "ok", []).error_code to be "nonce_reuse"
+    expect C.chacha20_poly1305_tracked_seal_result(seal_failed.tracker, key, nonce, "ok", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
     // Unique-seal post-registration failures preserve the consumed-nonce
     // tracker state and reject replay of that minted nonce.
-    set unique_failed to C.chacha20_poly1305_tracked_seal_unique(tracker0, key, [999], [])
+    set unique_failed to C.chacha20_poly1305_tracked_seal_unique(tracker0, key, [999], [], C.chacha20_poly1305_non_production_acknowledgment())
     expect unique_failed.ok to be no
     expect unique_failed.error_code to be "invalid_data"
     expect unique_failed.sealed to be []
@@ -201,19 +201,19 @@ test "post-registration encryption failures preserve consumed-nonce tracker stat
     expect length(unique_failed.tracker.entries) to be 1
     set unique_nonce_hex to unique_failed.tracker.entries[0].nonce
     set unique_nonce to hex.decode(unique_nonce_hex)
-    expect C.chacha20_poly1305_tracked_seal(unique_failed.tracker, key, unique_nonce, "x", []).error_code to be "nonce_reuse"
-    expect C.chacha20_poly1305_tracked_seal_unique(unique_failed.tracker, key, [999], []).tracker.entries[0].nonce to be unique_nonce_hex
+    expect C.chacha20_poly1305_tracked_seal(unique_failed.tracker, key, unique_nonce, "x", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
+    expect C.chacha20_poly1305_tracked_seal_unique(unique_failed.tracker, key, [999], [], C.chacha20_poly1305_non_production_acknowledgment()).tracker.entries[0].nonce to be unique_nonce_hex
     // Pre-registration failures echo the caller's tracker unchanged instead
     // of returning an empty fail-open tracker. A malformed tracker is echoed
     // verbatim; a valid tracker with a bad key retains its consumed entries.
     set malformed_tracker to {kind: tracker0.kind, version: tracker0.version, entries: [nothing]}
-    expect C.chacha20_poly1305_tracked_encrypt_result(malformed_tracker, key, nonce, "x", []).tracker to be malformed_tracker
-    expect C.chacha20_poly1305_tracked_seal_result(malformed_tracker, key, nonce, "x", []).tracker to be malformed_tracker
-    expect C.chacha20_poly1305_tracked_seal_unique(malformed_tracker, key, "x", []).tracker to be malformed_tracker
-    set bad_key_failed to C.chacha20_poly1305_tracked_encrypt_result(failed.tracker, [1, 2], nonce, "x", [])
+    expect C.chacha20_poly1305_tracked_encrypt_result(malformed_tracker, key, nonce, "x", [], C.chacha20_poly1305_non_production_acknowledgment()).tracker to be malformed_tracker
+    expect C.chacha20_poly1305_tracked_seal_result(malformed_tracker, key, nonce, "x", [], C.chacha20_poly1305_non_production_acknowledgment()).tracker to be malformed_tracker
+    expect C.chacha20_poly1305_tracked_seal_unique(malformed_tracker, key, "x", [], C.chacha20_poly1305_non_production_acknowledgment()).tracker to be malformed_tracker
+    set bad_key_failed to C.chacha20_poly1305_tracked_encrypt_result(failed.tracker, [1, 2], nonce, "x", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect bad_key_failed.error_code to be "invalid_key"
     expect bad_key_failed.tracker to be failed.tracker
-    expect C.chacha20_poly1305_tracked_encrypt_result(failed.tracker, key, nonce, "ok", []).error_code to be "nonce_reuse"
+    expect C.chacha20_poly1305_tracked_encrypt_result(failed.tracker, key, nonce, "ok", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
     set profile to C.chacha20_poly1305_security_profile()
     expect profile.nonce_policy.tracker_post_registration_error_preserves_tracker_state to be yes
 end
@@ -223,22 +223,22 @@ test "foreign-key tracker entries are authenticated when owning key is supplied"
     set key_a to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set key_b to hex.decode("1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100")
     set nonce to hex.decode("0102030405060708090a0b0c")
-    set seeded_a to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key_a, nonce, "a", [])
+    set seeded_a to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key_a, nonce, "a", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect seeded_a.ok to be yes
     // Add key B entry to tracker containing key A entry.
-    set two_keys to C.chacha20_poly1305_tracked_seal(seeded_a.tracker, key_b, nonce, "b", [])
+    set two_keys to C.chacha20_poly1305_tracked_seal(seeded_a.tracker, key_b, nonce, "b", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect two_keys.ok to be yes
     expect length(two_keys.tracker.entries) to be 2
     // When key A is supplied later, its foreign entry is authenticated and
     // replay is rejected with nonce_reuse.
-    expect C.chacha20_poly1305_tracked_seal(two_keys.tracker, key_a, nonce, "replay", []).error_code to be "nonce_reuse"
+    expect C.chacha20_poly1305_tracked_seal(two_keys.tracker, key_a, nonce, "replay", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
     // A tampered entry belonging to the supplied key fails header/entry
     // authentication (no exported re-authentication oracle can re-sign it).
     set entry_a to two_keys.tracker.entries[0]
     set bad_mac to "0000000000000000000000000000000000000000000000000000000000000000"
     set tampered_entries to [{key_id: entry_a.key_id, nonce: entry_a.nonce, mac: bad_mac}, two_keys.tracker.entries[1]]
     set tampered to {kind: two_keys.tracker.kind, version: two_keys.tracker.version, secret: two_keys.tracker.secret, entries: tampered_entries, mac: two_keys.tracker.mac}
-    expect C.chacha20_poly1305_tracked_seal(tampered, key_a, nonce, "x", []).error_code to be "invalid_tracker"
+    expect C.chacha20_poly1305_tracked_seal(tampered, key_a, nonce, "x", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_tracker"
     set profile to C.chacha20_poly1305_security_profile()
     expect profile.nonce_policy.tracker_foreign_key_entries_authenticated_when_their_key_is_supplied to be yes
     expect profile.nonce_policy.tracker_hmac_rejects_non_byte_values to be yes

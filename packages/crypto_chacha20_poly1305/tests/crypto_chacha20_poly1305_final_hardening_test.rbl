@@ -135,9 +135,9 @@ test "assertion-independent abort path raises a catchable runtime error"
     // The package still functions normally after the abort path is exercised.
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
-    set round_trip to C.chacha20_poly1305_encrypt(key, nonce, "after abort", "aad")
+    set round_trip to C.chacha20_poly1305_encrypt(key, nonce, "after abort", "aad", C.chacha20_poly1305_non_production_acknowledgment())
     expect length(round_trip.tag) to be 16
-    expect C.chacha20_poly1305_decrypt(key, nonce, round_trip.ciphertext, round_trip.tag, "aad") to be bytes.from_text("after abort")
+    expect C.chacha20_poly1305_decrypt(key, nonce, round_trip.ciphertext, round_trip.tag, "aad", C.chacha20_poly1305_non_production_acknowledgment()) to be bytes.from_text("after abort")
 end
 
 test "accepted plaintext API is distinct from the framing ceiling"
@@ -176,14 +176,14 @@ test "maximum work-budget Poly1305 and AEAD known-answer vectors"
         set poly_short to push(poly_short, index % 256)
         set index to index + 1
     end
-    expect hex.encode(C.poly1305_mac(key, poly_message)) to be "13497a48cf6ce3aa337d30122c440f64"
-    expect hex.encode(C.poly1305_mac(key, poly_short)) to be "98cbfcca51ef652db6ffb294aec6913e"
-    expect hex.encode(C.poly1305_mac(key, [])) to be "101112131415161718191a1b1c1d1e1f"
+    expect hex.encode(C.poly1305_mac(key, poly_message, C.chacha20_poly1305_non_production_acknowledgment())) to be "13497a48cf6ce3aa337d30122c440f64"
+    expect hex.encode(C.poly1305_mac(key, poly_short, C.chacha20_poly1305_non_production_acknowledgment())) to be "98cbfcca51ef652db6ffb294aec6913e"
+    expect hex.encode(C.poly1305_mac(key, [], C.chacha20_poly1305_non_production_acknowledgment())) to be "101112131415161718191a1b1c1d1e1f"
     // AEAD with a 4096-byte plaintext and empty AAD.
-    set aead_tag to C.chacha20_poly1305_encrypt(key, nonce, poly_message, [])
+    set aead_tag to C.chacha20_poly1305_encrypt(key, nonce, poly_message, [], C.chacha20_poly1305_non_production_acknowledgment())
     expect hex.encode(aead_tag.tag) to be "04d74a14d8d66e7a8fc021ce443b858b"
     expect length(aead_tag.ciphertext) to be 4096
-    expect C.chacha20_poly1305_decrypt(key, nonce, aead_tag.ciphertext, aead_tag.tag, []) to be poly_message
+    expect C.chacha20_poly1305_decrypt(key, nonce, aead_tag.ciphertext, aead_tag.tag, [], C.chacha20_poly1305_non_production_acknowledgment()) to be poly_message
     // AEAD with a 4096-byte AAD and empty plaintext.
     set aad_message to []
     set index to 0
@@ -191,7 +191,7 @@ test "maximum work-budget Poly1305 and AEAD known-answer vectors"
         set aad_message to push(aad_message, (index + 5) % 256)
         set index to index + 1
     end
-    set aad_only to C.chacha20_poly1305_encrypt(key, nonce, [], aad_message)
+    set aad_only to C.chacha20_poly1305_encrypt(key, nonce, [], aad_message, C.chacha20_poly1305_non_production_acknowledgment())
     expect hex.encode(aad_only.tag) to be "b4ad45bc8638161b64b5ca70efffddf5"
     expect length(aad_only.ciphertext) to be 0
     // AEAD with the budget split exactly between AAD (2048) and plaintext
@@ -204,17 +204,17 @@ test "maximum work-budget Poly1305 and AEAD known-answer vectors"
         set split_plain to push(split_plain, (index + 7) % 256)
         set index to index + 1
     end
-    set split to C.chacha20_poly1305_encrypt(key, nonce, split_plain, split_aad)
+    set split to C.chacha20_poly1305_encrypt(key, nonce, split_plain, split_aad, C.chacha20_poly1305_non_production_acknowledgment())
     expect hex.encode(split.tag) to be "ddf17a939470e55431fda9914520e296"
-    expect C.chacha20_poly1305_decrypt(key, nonce, split.ciphertext, split.tag, split_aad) to be split_plain
-    set over_plain_budget to C.chacha20_poly1305_encrypt_result(key, nonce, chain(split_plain, [0]), split_aad)
+    expect C.chacha20_poly1305_decrypt(key, nonce, split.ciphertext, split.tag, split_aad, C.chacha20_poly1305_non_production_acknowledgment()) to be split_plain
+    set over_plain_budget to C.chacha20_poly1305_encrypt_result(key, nonce, chain(split_plain, [0]), split_aad, C.chacha20_poly1305_non_production_acknowledgment())
     expect over_plain_budget.ok to be no
     expect over_plain_budget.error_code to be "work_limit"
-    set over_aad_budget to C.chacha20_poly1305_encrypt_result(key, nonce, split_plain, chain(split_aad, [0]))
+    set over_aad_budget to C.chacha20_poly1305_encrypt_result(key, nonce, split_plain, chain(split_aad, [0]), C.chacha20_poly1305_non_production_acknowledgment())
     expect over_aad_budget.ok to be no
     expect over_aad_budget.error_code to be "work_limit"
     // One byte over the standalone Poly1305 budget is rejected before MAC work.
-    set over_poly to C.poly1305_mac_result(key, chain(poly_message, [0]))
+    set over_poly to C.poly1305_mac_result(key, chain(poly_message, [0]), C.chacha20_poly1305_non_production_acknowledgment())
     expect over_poly.ok to be no
     expect over_poly.error_code to be "work_limit"
     expect over_poly.tag to be []
@@ -238,25 +238,25 @@ test "host evaluator rejects non-finite expressions before package entry (host i
         set rejected to rejected + 1
     end
     try
-        set inf_encrypt to C.chacha20_poly1305_encrypt_result(key, nonce, to_number("Infinity"), [])
+        set inf_encrypt to C.chacha20_poly1305_encrypt_result(key, nonce, to_number("Infinity"), [], C.chacha20_poly1305_non_production_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "is not a finite number") to be yes
         set rejected to rejected + 1
     end
     try
-        set neg_inf_mac to C.poly1305_mac_result(key, to_number("-Infinity"))
+        set neg_inf_mac to C.poly1305_mac_result(key, to_number("-Infinity"), C.chacha20_poly1305_non_production_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "is not a finite number") to be yes
         set rejected to rejected + 1
     end
     try
-        set nan_counter to C.chacha20_block_result(key, to_number("NaN"), nonce)
+        set nan_counter to C.chacha20_block_result(key, to_number("NaN"), nonce, C.chacha20_poly1305_non_production_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "is not a finite number") to be yes
         set rejected to rejected + 1
     end
     try
-        set overflow_probe to C.chacha20_xor_result(key, 1e308 * 10.0, nonce, [1, 2, 3])
+        set overflow_probe to C.chacha20_xor_result(key, 1e308 * 10.0, nonce, [1, 2, 3], C.chacha20_poly1305_non_production_acknowledgment())
     catch error of Runtime problem
         expect contains(problem.message, "is not a finite number") to be yes
         set rejected to rejected + 1
@@ -269,7 +269,7 @@ test "host evaluator rejects non-finite expressions before package entry (host i
     end
     expect rejected to be 6
     // Normal finite calls still succeed and round-trip after the probes.
-    set normal to C.chacha20_poly1305_encrypt(key, nonce, "finite", [])
+    set normal to C.chacha20_poly1305_encrypt(key, nonce, "finite", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect length(normal.tag) to be 16
-    expect C.chacha20_poly1305_decrypt(key, nonce, normal.ciphertext, normal.tag, []) to be bytes.from_text("finite")
+    expect C.chacha20_poly1305_decrypt(key, nonce, normal.ciphertext, normal.tag, [], C.chacha20_poly1305_non_production_acknowledgment()) to be bytes.from_text("finite")
 end

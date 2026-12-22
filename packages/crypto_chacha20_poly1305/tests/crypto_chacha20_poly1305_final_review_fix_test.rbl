@@ -20,13 +20,13 @@ test "Poly1305 framing ceiling is exactly 131088 bytes in text and list form"
     expect length(big) to be 131090
     set exact to text.slice(big, 0, 131088)
     expect length(exact) to be 131088
-    set exact_result to C.poly1305_mac_result(key, exact)
+    set exact_result to C.poly1305_mac_result(key, exact, C.chacha20_poly1305_non_production_acknowledgment())
     expect exact_result.ok to be no
     expect exact_result.error_code to be "work_limit"
     expect exact_result.tag to be []
     set over to text.slice(big, 0, 131089)
     expect length(over) to be 131089
-    set over_result to C.poly1305_mac_result(key, over)
+    set over_result to C.poly1305_mac_result(key, over, C.chacha20_poly1305_non_production_acknowledgment())
     expect over_result.ok to be no
     expect over_result.error_code to be "length_limit"
     // Multibyte text uses byte length, not code-point count, at the ceiling.
@@ -43,16 +43,16 @@ test "Poly1305 framing ceiling is exactly 131088 bytes in text and list form"
     expect length(bytes.from_text(wide)) to be 131090
     set exact_wide to text.slice(wide, 0, 65544)
     expect length(bytes.from_text(exact_wide)) to be 131088
-    expect C.poly1305_mac_result(key, exact_wide).error_code to be "work_limit"
-    expect C.poly1305_mac_result(key, text.slice(wide, 0, 65545)).error_code to be "length_limit"
+    expect C.poly1305_mac_result(key, exact_wide, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "work_limit"
+    expect C.poly1305_mac_result(key, text.slice(wide, 0, 65545), C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "length_limit"
     // List framing uses the same ceiling boundary (bulk conversion avoids a
     // slow element-by-element list build in the test itself).
     set exact_list to bytes.from_text(text.slice(big, 0, 131088))
     expect length(exact_list) to be 131088
-    expect C.poly1305_mac_result(key, exact_list).error_code to be "work_limit"
+    expect C.poly1305_mac_result(key, exact_list, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "work_limit"
     set over_list to bytes.from_text(text.slice(big, 0, 131089))
     expect length(over_list) to be 131089
-    expect C.poly1305_mac_result(key, over_list).error_code to be "length_limit"
+    expect C.poly1305_mac_result(key, over_list, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "length_limit"
 end
 
 test "long ASCII text enforces work and framing limits before full conversion"
@@ -72,21 +72,21 @@ test "long ASCII text enforces work and framing limits before full conversion"
     expect length(ascii) to be 65560
     // 4096 is accepted, 4097 is rejected by the work budget.
     set exact_work to text.slice(ascii, 0, 4096)
-    set accepted to C.chacha20_poly1305_encrypt_result(key, nonce, exact_work, [])
+    set accepted to C.chacha20_poly1305_encrypt_result(key, nonce, exact_work, [], C.chacha20_poly1305_non_production_acknowledgment())
     expect accepted.ok to be yes
     expect length(accepted.ciphertext) to be 4096
-    expect C.chacha20_poly1305_encrypt_result(key, nonce, text.slice(ascii, 0, 4097), []).error_code to be "work_limit"
+    expect C.chacha20_poly1305_encrypt_result(key, nonce, text.slice(ascii, 0, 4097), [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "work_limit"
     // Long framing-valid ASCII is still work_limit, while one byte past the
     // framing ceiling remains length_limit.
-    expect C.chacha20_poly1305_encrypt_result(key, nonce, text.slice(ascii, 0, 65536), []).error_code to be "work_limit"
-    expect C.chacha20_poly1305_encrypt_result(key, nonce, text.slice(ascii, 0, 65537), []).error_code to be "length_limit"
+    expect C.chacha20_poly1305_encrypt_result(key, nonce, text.slice(ascii, 0, 65536), [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "work_limit"
+    expect C.chacha20_poly1305_encrypt_result(key, nonce, text.slice(ascii, 0, 65537), [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "length_limit"
     set dummy_tag to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-    expect C.chacha20_poly1305_decrypt_result(key, nonce, text.slice(ascii, 0, 65536), dummy_tag, []).error_code to be "work_limit"
-    expect C.chacha20_poly1305_decrypt_result(key, nonce, text.slice(ascii, 0, 65537), dummy_tag, []).error_code to be "length_limit"
-    expect C.chacha20_poly1305_open_result(key, nonce, text.slice(ascii, 0, 65552), []).error_code to be "work_limit"
-    expect C.chacha20_poly1305_open_result(key, nonce, text.slice(ascii, 0, 65553), []).error_code to be "length_limit"
-    expect C.chacha20_xor_result(key, 0, nonce, text.slice(ascii, 0, 4097)).error_code to be "work_limit"
-    expect C.poly1305_mac_result(key, text.slice(ascii, 0, 4097)).error_code to be "work_limit"
+    expect C.chacha20_poly1305_decrypt_result(key, nonce, text.slice(ascii, 0, 65536), dummy_tag, [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "work_limit"
+    expect C.chacha20_poly1305_decrypt_result(key, nonce, text.slice(ascii, 0, 65537), dummy_tag, [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "length_limit"
+    expect C.chacha20_poly1305_open_result(key, nonce, text.slice(ascii, 0, 65552), [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "work_limit"
+    expect C.chacha20_poly1305_open_result(key, nonce, text.slice(ascii, 0, 65553), [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "length_limit"
+    expect C.chacha20_xor_result(key, 0, nonce, text.slice(ascii, 0, 4097), C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "work_limit"
+    expect C.poly1305_mac_result(key, text.slice(ascii, 0, 4097), C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "work_limit"
 end
 
 test "sensitive inputs remain immutable and zeroization is not claimed"
@@ -99,8 +99,8 @@ test "sensitive inputs remain immutable and zeroization is not claimed"
     set plaintext_before to bytes.from_text("sensitive payload")
     set aad to bytes.from_text("aad")
     set aad_before to bytes.from_text("aad")
-    set sealed to C.chacha20_poly1305_encrypt(key, nonce, plaintext, aad)
-    expect C.chacha20_poly1305_decrypt(key, nonce, sealed.ciphertext, sealed.tag, aad) to be plaintext_before
+    set sealed to C.chacha20_poly1305_encrypt(key, nonce, plaintext, aad, C.chacha20_poly1305_non_production_acknowledgment())
+    expect C.chacha20_poly1305_decrypt(key, nonce, sealed.ciphertext, sealed.tag, aad, C.chacha20_poly1305_non_production_acknowledgment()) to be plaintext_before
     // Redblue values are immutable: processing copies inputs and cannot
     // overwrite or erase caller-owned secret buffers in place.
     expect hex.encode(key) to be key_before

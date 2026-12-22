@@ -23,7 +23,24 @@ byte values from `0` to `255`.
 
 ## API
 
-### `chacha20_poly1305_encrypt(key, nonce, plaintext, aad)`
+### Non-production acknowledgment token
+
+Every raw cryptographic entry point (block, XOR, Poly1305, AEAD, detached and
+combined variants, result companions, unique-nonce helpers, and tracked
+encryption helpers) requires the exact trailing `non_production_ack` token
+returned by `chacha20_poly1305_non_production_acknowledgment()`:
+
+```redblue
+set ack to C.chacha20_poly1305_non_production_acknowledgment()
+```
+
+Missing, malformed, guessed, or wrong tokens fail closed. Throwing entry points
+raise `non_production_acknowledgment_required`; result companions and tracked
+wrappers return `error_code: "non_production_acknowledgment_required"` with
+safe empty output fields. Production entry points remain fail-closed separately
+through the hardened-backend gate and never execute the pure interpreter path.
+
+### `chacha20_poly1305_encrypt(key, nonce, plaintext, aad, non_production_ack)`
 
 Encrypts `plaintext` and returns a record with `ciphertext` and `tag`, both byte
 lists. `aad` is optional; omit it or pass `nothing` for no additional data. The
@@ -34,23 +51,24 @@ payload encryption starts at counter `1`.
 set key to hex.decode("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")
 set nonce to hex.decode("070000004041424344454647")
 set aad to hex.decode("50515253c0c1c2c3c4c5c6c7")
-set result to C.chacha20_poly1305_encrypt(key, nonce, "message", aad)
+set ack to C.chacha20_poly1305_non_production_acknowledgment()
+set result to C.chacha20_poly1305_encrypt(key, nonce, "message", aad, ack)
 expect length(result.tag) to be 16
 ```
 
-### `chacha20_poly1305_decrypt(key, nonce, ciphertext, tag, aad)`
+### `chacha20_poly1305_decrypt(key, nonce, ciphertext, tag, aad, non_production_ack)`
 
 Verifies the 16-byte tag and returns the plaintext as a byte list. On any
 authentication failure it raises a catchable `authentication_failed` error and
 never returns unauthenticated plaintext. Tag comparison does not exit early.
 
-### `chacha20_block(key, counter, nonce)`
+### `chacha20_block(key, counter, nonce, non_production_ack)`
 
 Returns one 64-byte ChaCha20 keystream block for a 32-byte key, a 12-byte
 nonce, and a 32-bit counter from `0` to `4294967295`. Counters outside that
 range raise `counter_overflow` or `invalid_counter`.
 
-### `chacha20_xor(key, counter, nonce, data)`
+### `chacha20_xor(key, counter, nonce, data, non_production_ack)`
 
 XORs `data` with the ChaCha20 keystream starting at the supplied 32-bit
 `counter` and returns a byte list. The whole message must fit in the remaining
@@ -58,7 +76,7 @@ counter space; otherwise it raises `counter_overflow`. `chacha20_xor_result`
 exposes the same operation as a non-throwing `{ok, bytes, error_code, error}`
 record.
 
-### `poly1305_mac(key, message)`
+### `poly1305_mac(key, message, non_production_ack)`
 
 Returns the 16-byte Poly1305 tag for a 32-byte one-time key and a text or byte
 list message.
@@ -249,8 +267,8 @@ mutating finalize seam:
   counter or repeat history, so its guarantee covers only a fresh unpredictable
   sample per call; forks, sticky RNGs, and concurrent processes must still
   enforce uniqueness with a tracker or trusted datastore.
-- `chacha20_poly1305_encrypt_unique(key, plaintext, aad)` and
-  `chacha20_poly1305_seal_unique(key, plaintext, aad)` mint a fresh nonce,
+- `chacha20_poly1305_encrypt_unique(key, plaintext, aad, non_production_ack)` and
+  `chacha20_poly1305_seal_unique(key, plaintext, aad, non_production_ack)` mint a fresh nonce,
   encrypt, and return `{nonce, ciphertext, tag}` or `{nonce, sealed}`. Callers
   must persist the returned nonce with the ciphertext/tag.
 - `chacha20_poly1305_nonce_tracker()` creates caller-threaded immutable
@@ -266,7 +284,11 @@ mutating finalize seam:
   authenticator (`mac`), never raw key material. Independent 32-byte subkeys
   for `key_id` and `entry_mac` are derived from the AEAD key through a
   domain-separated HMAC-SHA256 KDF; the AEAD key is never used directly as an
-  HMAC key. Key fingerprints are deterministic, so AEAD keys MUST have at least
+  HMAC key. The per-tracker secret is combined with the module-private process
+  secret when authenticating or re-authenticating tracker headers, so copying
+  `tracker.secret` alone is not sufficient to forge a valid header; no external
+  header-signing, runtime-secret, provenance-minting, or generator-state-MAC
+  signing oracle helper is exposed. Key fingerprints are deterministic, so AEAD keys MUST have at least
   128 bits of unpredictable entropy; low-entropy keys permit offline guessing
   of `key_id`.
 - Malformed trackers/headers, wrong kind/version, non-canonical hex,

@@ -60,6 +60,18 @@ preserved. Remediation changes are backwards compatible:
   `over_work` or a byte count above the 4096-byte operational budget, BEFORE any
   UTF-8 text conversion occurs. They are exported for direct unit coverage so
   the bounded-conversion invariant cannot regress through dead code.
+- Raw cryptographic APIs fail closed unless the exact
+  `chacha20_poly1305_non_production_acknowledgment()` token is supplied; result
+  companions and tracked wrappers report
+  `non_production_acknowledgment_required` with safe empty outputs. The
+  exported secret/signing-oracle helpers (`_cp_runtime_secret_bytes`,
+  `_cp_tracker_header_mac`, `_cp_tracker_header`, `_cp_nonce_provenance_mac`,
+  `_cp_nonce_provenance_wrap`) were removed and generator-state MAC signing was
+  inlined behind the process secret. `_cp_hex_equal_ct` now rejects malformed,
+  non-canonical, and oversized equal-length inputs fail-closed without raw host
+  errors; limb/rotate helpers validate caller operands; and tracker/generator
+  authentication helpers validate canonical history, nonce identifiers, subkeys,
+  and text conversions before use.
 
 ## Tests
 
@@ -96,6 +108,12 @@ AAD/plaintext, AAD/ciphertext, and AAD/sealed text block-budget boundaries
 boundary, the 65537-byte framing boundary, over-budget byte lists, malformed
 types, and accepted boundary conversions.
 
+`tests/crypto_chacha20_poly1305_review13_adversarial_boundary_test.rbl` adds
+public-boundary tests for missing/wrong acknowledgment tokens, retired helper
+seams and forging attempts, malformed provenance/generator state, malformed
+arithmetic/limb/hex helper inputs, oversized equal-length hex, and tracker entry
+MAC helper validation.
+
 ## Verification
 
 - `rb test packages/crypto_chacha20_poly1305/tests/crypto_chacha20_poly1305_test.rbl`:
@@ -105,7 +123,7 @@ types, and accepted boundary conversions.
 - `rb test packages/crypto_chacha20_poly1305/tests/crypto_chacha20_poly1305_vectors_test.rbl`:
   1/1 passing.
 - `rb lint` on the canonical source and all three test files: exit 0.
-- `ops-core/verify.sh crypto_chacha20_poly1305 target-repo`: exit 0, 7 test
-  files passed (4/19/8/3/11/4/1 tests across the suite).
+- `ops-core/verify.sh crypto_chacha20_poly1305 target-repo`: exit 0, all package
+  test files passed (including the review13 adversarial boundary suite).
 - No `[BLOCKED_BY_CORE]` items: all required primitives are available in
   Redblue v0.16.1.

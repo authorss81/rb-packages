@@ -32,7 +32,7 @@ test "tracker authenticators use RFC 2104 HMAC-SHA256"
     // is distinct from the legacy raw prefix-hash construction.
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
-    set seeded_entry to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key, nonce, "seed", [])
+    set seeded_entry to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key, nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect seeded_entry.ok to be yes
     set entry to seeded_entry.tracker.entries[0]
     set nonce_id to hex.encode(nonce)
@@ -56,10 +56,10 @@ test "tracker authenticators use RFC 2104 HMAC-SHA256"
     expect profile.nonce_policy.tracker_max_entries_prechecked_before_scan to be yes
     expect profile.nonce_policy.tracker_duplicate_detection is not "" to be yes
     // Freshly generated trackers still verify and replay under the new MAC.
-    set sealed to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key, nonce, "payload", [])
+    set sealed to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key, nonce, "payload", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect sealed.ok to be yes
     expect sealed.tracker.entries[0].mac to be expected_mac
-    expect C.chacha20_poly1305_tracked_seal(sealed.tracker, key, nonce, "again", []).error_code to be "nonce_reuse"
+    expect C.chacha20_poly1305_tracked_seal(sealed.tracker, key, nonce, "again", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
 end
 
 test "oversized hostile trackers fail closed before scanning"
@@ -67,7 +67,7 @@ test "oversized hostile trackers fail closed before scanning"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
     set template to C.chacha20_poly1305_nonce_tracker()
-    set base to C.chacha20_poly1305_tracked_seal(template, key, nonce, "seed", [])
+    set base to C.chacha20_poly1305_tracked_seal(template, key, nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect base.ok to be yes
     set valid_entry to base.tracker.entries[0]
     // 1025 copies of an otherwise valid entry: the pre-check must reject on
@@ -79,7 +79,7 @@ test "oversized hostile trackers fail closed before scanning"
         set index to index + 1
     end
     set tracker_1025 to {kind: template.kind, version: template.version, secret: template.secret, entries: entries_1025, mac: template.mac}
-    set result_1025 to C.chacha20_poly1305_tracked_encrypt_result(tracker_1025, key, nonce, "blocked", [])
+    set result_1025 to C.chacha20_poly1305_tracked_encrypt_result(tracker_1025, key, nonce, "blocked", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect result_1025.ok to be no
     expect result_1025.error_code to be "invalid_tracker"
     expect contains(result_1025.error, "exceeds its maximum") to be yes
@@ -94,7 +94,7 @@ test "oversized hostile trackers fail closed before scanning"
         set index to index + 1
     end
     set tracker_2048 to {kind: template.kind, version: template.version, secret: template.secret, entries: entries_2048, mac: template.mac}
-    set result_2048 to C.chacha20_poly1305_tracked_seal_result(tracker_2048, key, nonce, "blocked", [])
+    set result_2048 to C.chacha20_poly1305_tracked_seal_result(tracker_2048, key, nonce, "blocked", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect result_2048.ok to be no
     expect result_2048.error_code to be "invalid_tracker"
     expect contains(result_2048.error, "exceeds its maximum") to be yes
@@ -109,12 +109,12 @@ test "oversized hostile trackers fail closed before scanning"
         set index to index + 1
     end
     set replay_tracker to {kind: template.kind, version: template.version, secret: template.secret, entries: replay_entries, mac: template.mac}
-    expect C.chacha20_poly1305_tracked_encrypt(replay_tracker, key, nonce, "x", []).error_code to be "invalid_tracker"
+    expect C.chacha20_poly1305_tracked_encrypt(replay_tracker, key, nonce, "x", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_tracker"
     // Exactly 1024 entries remains within the cap and still scans normally:
     // duplicate detection and replay detection both report their specific
     // diagnostics rather than tracker_limit or oversized-tracker errors.
     set other_nonce to [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]
-    set seeded_other to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key, other_nonce, "seed", [])
+    set seeded_other to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key, other_nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect seeded_other.ok to be yes
     set duplicate_entry to seeded_other.tracker.entries[0]
     set entries_1024 to []
@@ -126,7 +126,7 @@ test "oversized hostile trackers fail closed before scanning"
     // Duplicate entries without a valid process-keyed header MAC are rejected
     // at the header authentication gate before duplicate scanning.
     set dup_tracker to {kind: template.kind, version: template.version, secret: template.secret, entries: entries_1024, mac: template.mac}
-    set dup_result to C.chacha20_poly1305_tracked_encrypt(dup_tracker, key, nonce, "blocked", [])
+    set dup_result to C.chacha20_poly1305_tracked_encrypt(dup_tracker, key, nonce, "blocked", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect dup_result.error_code to be "invalid_tracker"
     expect contains(dup_result.error, "header authentication failed") to be yes
     // A tracker of exactly 1024 distinct entries accepts the existing replay
@@ -142,12 +142,12 @@ test "oversized hostile trackers fail closed before scanning"
     expect exact_registered.ok to be yes
     set exact_tracker to exact_registered.tracker
     expect length(exact_tracker.entries) to be 1024
-    set replay_first to C.chacha20_poly1305_tracked_encrypt_result(exact_tracker, key, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "x", [])
+    set replay_first to C.chacha20_poly1305_tracked_encrypt_result(exact_tracker, key, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "x", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect replay_first.error_code to be "nonce_reuse"
-    set fresh_at_cap to C.chacha20_poly1305_tracked_encrypt_result(exact_tracker, key, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0], "x", [])
+    set fresh_at_cap to C.chacha20_poly1305_tracked_encrypt_result(exact_tracker, key, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0], "x", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect fresh_at_cap.error_code to be "tracker_limit"
     // Malformed tracker container still fails with normal invalid_tracker.
-    expect C.chacha20_poly1305_tracked_encrypt({kind: template.kind, version: template.version, entries: "not-list"}, key, nonce, "x", []).error_code to be "invalid_tracker"
+    expect C.chacha20_poly1305_tracked_encrypt({kind: template.kind, version: template.version, entries: "not-list"}, key, nonce, "x", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_tracker"
 end
 
 test "production entry points route through always-failing hardened backend gate"
@@ -209,6 +209,6 @@ test "production entry points route through always-failing hardened backend gate
         set index to index + 1
     end
     // Pure non-production APIs remain fully functional and are unchanged.
-    set sealed to C.chacha20_poly1305_seal(key, nonce, "still works", "aad")
-    expect C.chacha20_poly1305_open(key, nonce, sealed, "aad") to be bytes.from_text("still works")
+    set sealed to C.chacha20_poly1305_seal(key, nonce, "still works", "aad", C.chacha20_poly1305_non_production_acknowledgment())
+    expect C.chacha20_poly1305_open(key, nonce, sealed, "aad", C.chacha20_poly1305_non_production_acknowledgment()) to be bytes.from_text("still works")
 end

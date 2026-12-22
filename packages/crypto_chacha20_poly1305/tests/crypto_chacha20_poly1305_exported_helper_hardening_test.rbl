@@ -8,7 +8,7 @@ test "_cp_counter_xor validates byte lists and enforces work/framing caps"
     set nonce to hex.decode("0102030405060708090a0b0c")
     set valid to C._cp_counter_xor(key, 1, nonce, [1, 2, 3])
     expect length(valid) to be 3
-    expect valid to be C.chacha20_xor(key, 1, nonce, [1, 2, 3])
+    expect valid to be C.chacha20_xor(key, 1, nonce, [1, 2, 3], C.chacha20_poly1305_non_production_acknowledgment())
     // Malformed byte values fail typed before _cp_xor8 arithmetic.
     set bad_lists to [[-1], [256], [1.5], ["1"], [nothing], [1, 2, 300], [[1]]]
     set index to 0
@@ -48,7 +48,7 @@ test "_cp_tag validates AAD and ciphertext byte values before MAC"
     set nonce to hex.decode("0102030405060708090a0b0c")
     set baseline to C._cp_tag(key, nonce, [], [])
     expect length(baseline) to be 16
-    set sealed to C.chacha20_poly1305_encrypt_result(key, nonce, "hello", [])
+    set sealed to C.chacha20_poly1305_encrypt_result(key, nonce, "hello", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect C._cp_tag(key, nonce, [], sealed.ciphertext) to be sealed.tag
     set bad_values to [[-1], [256], [1.5], ["1"], [nothing], [[1]]]
     set index to 0

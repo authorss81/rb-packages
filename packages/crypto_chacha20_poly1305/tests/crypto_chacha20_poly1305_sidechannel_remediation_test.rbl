@@ -20,11 +20,11 @@ test "table-free XOR matches a 256-byte reference and is involutive"
         set plaintext to push(plaintext, index)
         set index to index + 1
     end
-    set sealed to C.chacha20_poly1305_encrypt_result(key, nonce, plaintext, [])
+    set sealed to C.chacha20_poly1305_encrypt_result(key, nonce, plaintext, [], C.chacha20_poly1305_non_production_acknowledgment())
     expect sealed.ok to be yes
     expect hex.encode(sealed.ciphertext) to be "89fa0a032d12a347bf8a35f89410006cd961a0f44561bbaefe8e35de69ddb823cca10ed0c23b97bf1f1b5cf349b9a10c4eb59b47c91d8eac2a81e33cac72a0e93939fe8ea1516aae8c5f07f7543192be8a8f15613b3fa669560eaa5584205ce02dbf0e9093bc4193d93299dccefcd9ef991e244bfd28368f37144ea40542c13921e7413e2db659ebc19af5f1a0b1e5b524e015e19ffa5ac9aa783daa38863ea69f18234b19e1324126d7ccbbcb1c41af6ee514f9a3eecca260a6542adb8b2aaf19869d4ca738c9d8e581efc5018ba3c2b20917efb2da7980cef0f67e27c7a2228ca2e8536a55e3073213e2ad47f57a6300ae590b9f8e5c69467991201900ffdd"
     expect hex.encode(sealed.tag) to be "559f14da99d444acaab252c1b2a87dc1"
-    expect C.chacha20_xor(key, 1, nonce, sealed.ciphertext) to be plaintext
+    expect C.chacha20_xor(key, 1, nonce, sealed.ciphertext, C.chacha20_poly1305_non_production_acknowledgment()) to be plaintext
     // All-0xff key/nonce exercises high-bit XOR operands and involution.
     set ff_key to []
     set index to 0
@@ -38,9 +38,9 @@ test "table-free XOR matches a 256-byte reference and is involutive"
         set ff_nonce to push(ff_nonce, 255)
         set index to index + 1
     end
-    set once to C.chacha20_xor(ff_key, 0, ff_nonce, plaintext)
+    set once to C.chacha20_xor(ff_key, 0, ff_nonce, plaintext, C.chacha20_poly1305_non_production_acknowledgment())
     expect length(once) to be 256
-    expect C.chacha20_xor(ff_key, 0, ff_nonce, once) to be plaintext
+    expect C.chacha20_xor(ff_key, 0, ff_nonce, once, C.chacha20_poly1305_non_production_acknowledgment()) to be plaintext
 end
 
 test "Poly1305 reduction stress vectors at block edges and work ceiling"
@@ -69,7 +69,7 @@ test "Poly1305 reduction stress vectors at block edges and work ceiling"
             set message to push(message, 255)
             set position to position + 1
         end
-        expect hex.encode(C.poly1305_mac(ff_key, message)) to be tags[idx]
+        expect hex.encode(C.poly1305_mac(ff_key, message, C.chacha20_poly1305_non_production_acknowledgment())) to be tags[idx]
         set idx to idx + 1
     end
     // Full 256-block work ceiling with all-0xff message bytes.
@@ -79,7 +79,7 @@ test "Poly1305 reduction stress vectors at block edges and work ceiling"
         set max_message to push(max_message, 255)
         set position to position + 1
     end
-    expect hex.encode(C.poly1305_mac(ff_key, max_message)) to be "2827279b4c1d3e6b93286238199e131a"
+    expect hex.encode(C.poly1305_mac(ff_key, max_message, C.chacha20_poly1305_non_production_acknowledgment())) to be "2827279b4c1d3e6b93286238199e131a"
 end
 
 test "AEAD boundary lengths match fixed all-0xff key/nonce vectors"
@@ -131,11 +131,11 @@ test "AEAD boundary lengths match fixed all-0xff key/nonce vectors"
             set plaintext to push(plaintext, (position * 37 + 11) % 256)
             set position to position + 1
         end
-        set sealed to C.chacha20_poly1305_encrypt_result(ff_key, ff_nonce, plaintext, aad)
+        set sealed to C.chacha20_poly1305_encrypt_result(ff_key, ff_nonce, plaintext, aad, C.chacha20_poly1305_non_production_acknowledgment())
         expect sealed.ok to be yes
         expect hex.encode(sealed.ciphertext) to be expected_ct[idx]
         expect hex.encode(sealed.tag) to be expected_tag[idx]
-        expect C.chacha20_poly1305_open_result(ff_key, ff_nonce, chain(sealed.ciphertext, sealed.tag), aad).plaintext to be plaintext
+        expect C.chacha20_poly1305_open_result(ff_key, ff_nonce, chain(sealed.ciphertext, sealed.tag), aad, C.chacha20_poly1305_non_production_acknowledgment()).plaintext to be plaintext
         set idx to idx + 1
     end
 end

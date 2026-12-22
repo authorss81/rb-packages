@@ -40,7 +40,7 @@ test "externally supplied forged entries cannot obtain a valid tracker header MA
     set victim_nonce to hex.decode("0102030405060708090a0b0c")
     set fresh_nonce to hex.decode("1112131415161718191a1b1c")
     set zero_mac to "0000000000000000000000000000000000000000000000000000000000000000"
-    set seeded to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), victim_key, victim_nonce, "seed", [])
+    set seeded to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), victim_key, victim_nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect seeded.ok to be yes
     set victim_tracker to seeded.tracker
     set victim_entry to victim_tracker.entries[0]
@@ -51,7 +51,7 @@ test "externally supplied forged entries cannot obtain a valid tracker header MA
     set forged_entry to {key_id: victim_entry.key_id, nonce: hex.encode(fresh_nonce), mac: valid_entry_mac}
     set forged_entries to [victim_entry, forged_entry]
     set forged_tracker to {kind: victim_tracker.kind, version: victim_tracker.version, secret: victim_tracker.secret, entries: forged_entries, mac: victim_tracker.mac}
-    set forged_result to C.chacha20_poly1305_tracked_encrypt_result(forged_tracker, victim_key, fresh_nonce, "blocked", [])
+    set forged_result to C.chacha20_poly1305_tracked_encrypt_result(forged_tracker, victim_key, fresh_nonce, "blocked", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect forged_result.ok to be no
     expect forged_result.error_code to be "invalid_tracker"
     expect contains(forged_result.error, "header authentication failed") to be yes
@@ -60,7 +60,7 @@ test "externally supplied forged entries cannot obtain a valid tracker header MA
     // before duplicate scanning or per-entry key derivation.
     set forged_zero_entry to {key_id: victim_entry.key_id, nonce: hex.encode(fresh_nonce), mac: zero_mac}
     set forged_zero_tracker to {kind: victim_tracker.kind, version: victim_tracker.version, secret: victim_tracker.secret, entries: [victim_entry, forged_zero_entry], mac: victim_tracker.mac}
-    set forged_zero_result to C.chacha20_poly1305_tracked_seal_result(forged_zero_tracker, victim_key, fresh_nonce, "blocked", [])
+    set forged_zero_result to C.chacha20_poly1305_tracked_seal_result(forged_zero_tracker, victim_key, fresh_nonce, "blocked", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect forged_zero_result.ok to be no
     expect forged_zero_result.error_code to be "invalid_tracker"
     expect contains(forged_zero_result.error, "header authentication failed") to be yes
@@ -82,12 +82,12 @@ test "externally supplied forged entries cannot obtain a valid tracker header MA
     expect added.tracker.mac is not victim_tracker.mac to be yes
     // The batch-registered fresh nonce is consumed for the victim key, while
     // a distinct fresh nonce can still be consumed legitimately.
-    expect C.chacha20_poly1305_tracked_seal_result(added.tracker, victim_key, fresh_nonce, "replay", []).error_code to be "nonce_reuse"
+    expect C.chacha20_poly1305_tracked_seal_result(added.tracker, victim_key, fresh_nonce, "replay", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
     set another_nonce to hex.decode("222222222222222222222222")
-    set victim_fresh to C.chacha20_poly1305_tracked_seal_result(added.tracker, victim_key, another_nonce, "ok", [])
+    set victim_fresh to C.chacha20_poly1305_tracked_seal_result(added.tracker, victim_key, another_nonce, "ok", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect victim_fresh.ok to be yes
     expect length(victim_fresh.tracker.entries) to be 3
-    expect C.chacha20_poly1305_tracked_seal_result(victim_fresh.tracker, victim_key, victim_nonce, "replay", []).error_code to be "nonce_reuse"
+    expect C.chacha20_poly1305_tracked_seal_result(victim_fresh.tracker, victim_key, victim_nonce, "replay", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
     // A tampered tracker carrying a stale header MAC is refused before any
     // new batch entry can be derived or signed.
     set stale_mac_tracker to {kind: victim_tracker.kind, version: victim_tracker.version, secret: victim_tracker.secret, entries: forged_entries, mac: victim_tracker.mac}
