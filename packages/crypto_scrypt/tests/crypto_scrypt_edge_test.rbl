@@ -210,7 +210,7 @@ test "edge: scrypt_verify handles empty passwords and malformed password bytes"
     import crypto_scrypt to S
     set expected to hex.decode("eec80a460eeaab62fe1630b19497e7ba6a1ff85f50807b9cfe52a9f192e5b60c")
     expect S.scrypt_verify_result("", "salt", 16, 1, 1, expected, 1).verified to be yes
-    expect S.scrypt_verify("", "salt", 16, 1, 1, expected, 1) to be no
+    expect S.scrypt_verify("", "salt", 16, 1, 1, expected, 1) to be yes
     expect S.scrypt_verify("not-empty", "salt", 16, 1, 1, expected, 1) to be no
     expect S.scrypt_verify([0, 256], "salt", 16, 1, 1, expected, 1) to be no
 end
@@ -229,7 +229,13 @@ test "edge: PHC encode, decode, and verify known-answer vector round-trips"
     set expected_phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
     set encoded to S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16, 1)
     expect encoded to be expected_phc
-    set decoded to S.scrypt_decode_phc(expected_phc)
+    // Weak profiles are rejected by default; an explicit weak override
+    // preserves the audit trail and round-trip.
+    set decoded_default to S.scrypt_decode_phc(expected_phc)
+    expect decoded_default.ok to be no
+    expect decoded_default.kind to be "weak_parameters"
+    expect decoded_default.weak to be yes
+    set decoded to S.scrypt_decode_phc(expected_phc, 1)
     expect decoded.ok to be yes
     expect decoded.n to be 16
     expect decoded.r to be 1
@@ -241,9 +247,10 @@ test "edge: PHC encode, decode, and verify known-answer vector round-trips"
     expect hex.encode(decoded.hash) to be "b70b54e84606a28a49331cf74e65df1e"
     expect S.scrypt_verify_phc_result("password", expected_phc, 16).verified to be yes
     expect S.scrypt_verify_phc_result("password", expected_phc, 16).weak to be yes
-    expect S.scrypt_verify_phc("password", expected_phc, 16) to be no
+    expect S.scrypt_verify_phc("password", expected_phc, 16) to be yes
     expect S.scrypt_verify_phc("wrong", expected_phc, 16) to be no
     expect S.scrypt_verify_phc("password", expected_phc) to be no
+    expect S.scrypt_verify_phc_status("password", expected_phc) to be "weak_parameters"
 end
 
 test "edge: scrypt_encode_phc rejects short salts and short outputs before accepting"

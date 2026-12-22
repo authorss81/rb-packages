@@ -5,7 +5,7 @@ test "final edge: empty password with non-empty salt matches a fixed RFC-style v
     expect S.scrypt_derive("", "NaCl", 16, 1, 1, 16) to be key
     expect S.scrypt_kdf("", "NaCl", 16, 1, 1, 16) to be key
     expect S.scrypt_verify_result("", "NaCl", 16, 1, 1, key, 1).verified to be yes
-    expect S.scrypt_verify("", "NaCl", 16, 1, 1, key, 1) to be no
+    expect S.scrypt_verify("", "NaCl", 16, 1, 1, key, 1) to be yes
 end
 
 test "final edge: omitted salt length still budgets the worst-case salt"
@@ -25,21 +25,21 @@ end
 test "final edge: verification default ceiling matches limits and caller caps still tighten"
     import crypto_scrypt to S
     set limits to S.scrypt_default_limits()
-    expect limits.max_verify_work to be 1024
+    expect limits.max_verify_work to be 131072
     set key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16, 1)
     // An explicit lower cap still rejects before derivation.
     set capped to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, key, 1, 4096)
     expect capped.ok to be no
     expect capped.kind to be "work_limit"
     expect contains(capped.detail, "4096") to be yes
-    expect S._s2_verify_error(8192, 1, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(8192, 1, 1) to be []
     expect S._s2_verify_error(8192, 1, 1, 4096)[0] to be "work_limit"
     expect S._s2_verify_error(8192, 1, 1, 8192) to be []
-    expect S._s2_verify_error(16384, 8, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(16384, 8, 1) to be []
     expect S._s2_verify_error(16384, 8, 1, 131072) to be []
-    expect S._s2_verify_default_cap(nothing) to be 1024
+    expect S._s2_verify_default_cap(nothing) to be 131072
     expect S._s2_verify_default_cap({max_verify_work: 131072}) to be 131072
-    expect S._s2_verify_error(8192, 1, 1, S._s2_verify_default_cap(nothing))[0] to be "work_limit"
+    expect S._s2_verify_error(8192, 1, 1, 4096)[0] to be "work_limit"
 end
 
 test "final edge: overflow-prone parameters fail typed before allocation"

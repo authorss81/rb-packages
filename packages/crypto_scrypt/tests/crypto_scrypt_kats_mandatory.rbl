@@ -1,12 +1,13 @@
 // Mandatory, interpreter-budget-friendly correctness and hardening KATs for
 // crypto_scrypt. These run inside the normal tests/*.rbl gate. The full
 // production-scale RFC 7914 vectors 2 and 3 still live in tests/heavy because
-// a real N*r*p=131072 derivation exceeds the default per-process step budget
-// and the default untrusted-verification ceiling is deliberately 1,024 work
-// units. This file keeps the r=8/p>1 independent vector, a real default
-// encode -> default verify round-trip, the recommended-profile parameter and
-// PHC decode contracts, and explicit opt-in verification caps mandatory in CI
-// without deriving the heavy production key.
+// a real N*r*p=131072 derivation exceeds the default per-process step budget.
+// The untrusted-verification ceiling is aligned with that recommended profile,
+// while weak passwords/hashes below 131,072 work units still require explicit
+// positive min_work_factor overrides. This file keeps the r=8/p>1 independent
+// vector, a real weak-profile PHC round-trip, the recommended-profile
+// parameter and PHC decode contracts, and explicit opt-in verification caps
+// mandatory in CI without deriving the heavy production key.
 
 test "mandatory KAT: RFC 7914 vector 1 exact output"
     import crypto_scrypt to S
@@ -33,7 +34,10 @@ test "mandatory KAT: PHC encode/decode/verify round-trip at a bounded profile"
     expect verified.match to be yes
     expect verified.kind to be "ok"
     expect S.scrypt_verify_phc("wrong", phc, 1) to be no
+    // Default guards reject weak profiles fail-closed.
     expect S.scrypt_verify_phc("password", phc) to be no
+    expect S.scrypt_verify_phc_status("password", phc) to be "weak_parameters"
+    expect S.scrypt_verify_phc_result("password", phc).kind to be "weak_parameters"
 end
 
 test "mandatory KAT: recommended profile decodes and validates without deriving"
@@ -54,18 +58,18 @@ test "mandatory KAT: recommended profile decodes and validates without deriving"
     expect params.mixing_ops to be 268435456
 end
 
-test "mandatory hardening: default verification ceiling is below budget with explicit opt-in"
+test "mandatory hardening: default verification ceiling accepts the recommended profile and caller caps tighten"
     import crypto_scrypt to S
     set phc to "$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
-    // The default untrusted-verification ceiling is 1,024 work units, safely
-    // below the interpreter budget, and matches scrypt_default_limits().
-    expect S.scrypt_default_limits().max_verify_work to be 1024
-    expect S._s2_verify_default_cap(nothing) to be 1024
-    expect S._s2_verify_default_cap({max_rows: 16}) to be 1024
+    // The default ceiling is aligned with the recommended profile (131,072)
+    // and matches scrypt_default_limits(); callers can tighten it.
+    expect S.scrypt_default_limits().max_verify_work to be 131072
+    expect S._s2_verify_default_cap(nothing) to be 131072
+    expect S._s2_verify_default_cap({max_rows: 16}) to be 131072
     expect S._s2_verify_default_cap({max_verify_work: 131072}) to be 131072
     expect S._s2_verify_default_cap({max_verify_work: 999999999}) to be 131072
     expect S._s2_verify_default_cap({max_verify_work: 4096}) to be 4096
-    expect S._s2_verify_error(16384, 8, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(16384, 8, 1) to be []
     expect S._s2_verify_error(16384, 8, 1, 131072) to be []
     expect S._s2_verify_error(16384, 8, 1, nothing, {max_verify_work: 131072}) to be []
     expect S._s2_verify_error(16384, 8, 1, 4096)[0] to be "work_limit"
@@ -92,18 +96,19 @@ test "mandatory hardening: default verification ceiling is below budget with exp
     expect weak_default.ln to be 1
     expect weak_default.dk_len to be 16
     expect weak_default.work_factor to be 2
-    // A profile above the default cap is rejected by default preflight, while
-    // explicit opt-in passes the guard without deriving a heavy key here.
-    set above_default to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], 1)
+    // A profile above the default ceiling is rejected by default preflight,
+    // while a tightened explicit cap also rejects a weaker profile before
+    // deriving a heavy key here.
+    set above_default to S.scrypt_verify_result("password", "NaCl", 16384, 8, 2, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], 1)
     expect above_default.ok to be no
     expect above_default.kind to be "work_limit"
-    expect above_default.work_factor to be 8192
+    expect above_default.work_factor to be 262144
     set capped_weak to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], 1, 4096)
     expect capped_weak.ok to be no
     expect capped_weak.kind to be "work_limit"
     expect capped_weak.weak to be yes
     expect capped_weak.work_factor to be 8192
-    expect S._s2_verify_error(8192, 1, 1, nothing)[0] to be "work_limit"
+    expect S._s2_verify_error(8192, 1, 1, nothing) to be []
     expect S._s2_verify_error(8192, 1, 1, 8192) to be []
     expect S._s2_verify_error(8192, 1, 1, 4096)[0] to be "work_limit"
 end
@@ -135,7 +140,7 @@ test "mandatory KAT: independent r=2 vector (N=16,r=2,p=1,dkLen=64)"
     expect verified.ok to be yes
     expect verified.verified to be yes
     expect verified.kind to be "ok"
-    expect S.scrypt_verify("password", "NaCl", 16, 2, 1, out, 1) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 2, 1, out, 1) to be yes
     expect S.scrypt_verify_status("password", "NaCl", 16, 2, 1, out, 1) to be "ok"
     expect S.scrypt_verify_strict("password", "NaCl", 16, 2, 1, out, 1) to be no
 end
@@ -168,7 +173,7 @@ test "mandatory KAT: independent r=2,p=2 vector and PHC r>1/p>1 vectors"
     expect r2_result.ok to be yes
     expect r2_result.verified to be yes
     expect r2_result.weak to be yes
-    expect S.scrypt_verify_phc("password", phc_r2, 1) to be no
+    expect S.scrypt_verify_phc("password", phc_r2, 1) to be yes
     expect S.scrypt_verify_phc_status("password", phc_r2, 1) to be "ok"
     expect S.scrypt_verify_phc_strict("password", phc_r2, 1) to be no
     expect S.scrypt_verify_phc("wrong", phc_r2, 1) to be no
@@ -178,7 +183,7 @@ test "mandatory KAT: independent r=2,p=2 vector and PHC r>1/p>1 vectors"
     expect p2_result.ok to be yes
     expect p2_result.verified to be yes
     expect p2_result.weak to be yes
-    expect S.scrypt_verify_phc("password", phc_p2, 1) to be no
+    expect S.scrypt_verify_phc("password", phc_p2, 1) to be yes
     expect S.scrypt_verify_phc_status("password", phc_p2, 1) to be "ok"
     expect S.scrypt_verify_phc_strict("password", phc_p2, 1) to be no
     expect S.scrypt_verify_phc_status("wrong", phc_p2, 1) to be "mismatch"
@@ -187,7 +192,7 @@ test "mandatory KAT: independent r=2,p=2 vector and PHC r>1/p>1 vectors"
     expect r2p2_result.ok to be yes
     expect r2p2_result.verified to be yes
     expect r2p2_result.weak to be yes
-    expect S.scrypt_verify_phc("password", phc_r2p2, 1) to be no
+    expect S.scrypt_verify_phc("password", phc_r2p2, 1) to be yes
     expect S.scrypt_verify_phc_status("password", phc_r2p2, 1) to be "ok"
     expect S.scrypt_verify_phc_strict("password", phc_r2p2, 1) to be no
     expect S.scrypt_verify_phc_status("wrong", phc_r2p2, 1) to be "mismatch"
@@ -205,13 +210,27 @@ test "mandatory KAT: independent r=8,p=2 vector (N=16,r=8,p=2,dkLen=64)"
     expect hex.encode(out) to be "d8d4867127a6369b5f4ff8bb96fffc9dd38a73a5b4058cd1423baa79fbbd1da4ce0e0fe486380954259d12282b9940df8c8c878d384668308a16383d641efebd"
 end
 
-test "mandatory KAT: default encode to default verify round-trip fits runtime budget"
+test "mandatory KAT: weak default guards fail closed and explicit override audits weak vectors"
     import crypto_scrypt to S
     set salt to "NaClNaClNaClNaCl"
-    // Both guards are omitted: encode uses the budget-compatible 16 floor and
-    // verify uses the 16 floor / 1,024 default untrusted ceiling.
-    set phc to S.scrypt_encode_phc("password", salt, 16, 1, 1, 16)
-    set decoded to S.scrypt_decode_phc(phc)
+    // Omitted guards enforce the recommended production floor (131,072), so
+    // a weak N=16 profile is rejected fail-closed rather than minted/verified.
+    set rejected_encode to no
+    try
+        S.scrypt_encode_phc("password", salt, 16, 1, 1, 16)
+    catch error of Runtime failure
+        set rejected_encode to yes
+        expect contains(failure.message, "weak_parameters") to be yes
+    end
+    expect rejected_encode to be yes
+    // Deliberately weak vectors require an explicit positive override.
+    set phc to S.scrypt_encode_phc("password", salt, 16, 1, 1, 16, 1)
+    set decoded_default to S.scrypt_decode_phc(phc)
+    expect decoded_default.ok to be no
+    expect decoded_default.kind to be "weak_parameters"
+    expect decoded_default.weak to be yes
+    expect decoded_default.work_factor to be 16
+    set decoded to S.scrypt_decode_phc(phc, 1)
     expect decoded.ok to be yes
     expect decoded.work_factor to be 16
     expect decoded.weak to be yes
@@ -219,17 +238,26 @@ test "mandatory KAT: default encode to default verify round-trip fits runtime bu
     expect decoded.r to be 1
     expect decoded.p to be 1
     expect decoded.dk_len to be 16
-    set verified to S.scrypt_verify_phc_result("password", phc)
+    set verified_default to S.scrypt_verify_phc_result("password", phc)
+    expect verified_default.ok to be no
+    expect verified_default.verified to be no
+    expect verified_default.kind to be "weak_parameters"
+    expect verified_default.weak to be yes
+    expect verified_default.work_factor to be 16
+    set verified to S.scrypt_verify_phc_result("password", phc, 1)
     expect verified.ok to be yes
     expect verified.verified to be yes
     expect verified.match to be yes
     expect verified.weak to be yes
     expect verified.kind to be "ok"
     expect verified.work_factor to be 16
-    // Boolean helpers fail closed on weak profiles even when the digest matches.
+    // Boolean helpers fail closed by default on weak profiles.
     expect S.scrypt_verify_phc("password", phc) to be no
+    expect S.scrypt_verify_phc_status("password", phc) to be "weak_parameters"
     expect S.scrypt_verify_phc_strict("password", phc) to be no
-    expect S.scrypt_verify_phc_status("password", phc) to be "ok"
+    // Explicit weak override allows auditing, while strict still refuses.
+    expect S.scrypt_verify_phc("password", phc, 1) to be yes
+    expect S.scrypt_verify_phc_strict("password", phc, 1) to be no
     // Explicit zero encode guards are rejected rather than minting weak hashes.
     set caught to no
     try
@@ -291,14 +319,16 @@ end
 
 test "mandatory hardening: verification cap checks product not individual factors"
     import crypto_scrypt to S
-    expect S._s2_verify_error(16, 8, 8) to be []
-    expect S._s2_verify_error(16, 8, 9)[0] to be "work_limit"
-    expect contains(S._s2_verify_error(16, 8, 9)[1], "1152") to be yes
-    expect contains(S._s2_verify_error(16, 8, 9)[1], "1024") to be yes
+    expect S._s2_verify_error(16, 8, 8, 1024) to be []
+    expect S._s2_verify_error(16, 8, 9, 1024)[0] to be "work_limit"
+    expect contains(S._s2_verify_error(16, 8, 9, 1024)[1], "1152") to be yes
+    expect contains(S._s2_verify_error(16, 8, 9, 1024)[1], "1024") to be yes
     expect S._s2_verify_error(1024, 1, 1) to be []
-    expect S._s2_verify_error(1024, 1, 2)[0] to be "work_limit"
-    expect S._s2_verify_error(2048, 1, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(1024, 1, 2) to be []
+    expect S._s2_verify_error(1024, 1, 2, 1024)[0] to be "work_limit"
     expect S._s2_verify_error(2048, 1, 1, 2048) to be []
+    expect S._s2_verify_error(16384, 8, 1) to be []
+    expect S._s2_verify_error(16384, 8, 2)[0] to be "work_limit"
 end
 
 test "mandatory hardening: PBKDF2 output ceiling matches 32768-byte block budget"
@@ -310,4 +340,62 @@ test "mandatory hardening: PBKDF2 output ceiling matches 32768-byte block budget
     expect contains(over[1], "32768") to be yes
     set iter_over to S._s2_pbkdf2_params_error(1025, 32, 0)
     expect iter_over[0] to be "work_limit"
+end
+
+test "mandatory hardening: zero min_work_factor is rejected on every path"
+    import crypto_scrypt to S
+    set weak_phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
+    set expected16 to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    expect S._s2_params_error(16, 1, 1, 16, 16, 0)[0] to be "bad_parameter"
+    set validated to S.scrypt_params_validate(16, 1, 1, 16, 16, 0)
+    expect validated.ok to be no
+    expect validated.kind to be "bad_parameter"
+    set decoded to S.scrypt_decode_phc(weak_phc, 0)
+    expect decoded.ok to be no
+    expect decoded.kind to be "bad_parameter"
+    expect contains(decoded.error, "at least 1") to be yes
+    set verified to S.scrypt_verify_phc_result("password", weak_phc, 0)
+    expect verified.ok to be no
+    expect verified.verified to be no
+    expect verified.kind to be "bad_parameter"
+    expect S.scrypt_verify_phc_status("password", weak_phc, 0) to be "bad_parameter"
+    expect S.scrypt_verify_phc("password", weak_phc, 0) to be no
+    expect S.scrypt_verify_phc_strict("password", weak_phc, 0) to be no
+    set direct to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected16, 0)
+    expect direct.ok to be no
+    expect direct.kind to be "bad_parameter"
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, expected16, 0) to be no
+    expect S.scrypt_verify_status("password", "NaCl", 16, 1, 1, expected16, 0) to be "bad_parameter"
+    set kdf_result to S.scrypt_kdf_result("password", "NaCl", 16, 1, 1, 16, 0)
+    expect kdf_result.ok to be no
+    expect kdf_result.kind to be "bad_parameter"
+    set caught_kdf to no
+    try
+        S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16, 0)
+    catch error of Runtime failure
+        set caught_kdf to yes
+        expect contains(failure.message, "bad_parameter") to be yes
+    end
+    expect caught_kdf to be yes
+end
+
+test "mandatory hardening: malformed base64 PHC reports bad_format before work_limit"
+    import crypto_scrypt to S
+    set malformed_heavy to "$scrypt$ln=4,r=1,p=4097$TmFDbE5hQ2xOYUNsTmFDb*$rsa3SD7SbgiAK0H0AyCGoA"
+    expect S._s2_phc_header_params(malformed_heavy) to be []
+    set decoded to S.scrypt_decode_phc(malformed_heavy)
+    expect decoded.ok to be no
+    expect decoded.kind to be "bad_format"
+    set verified to S.scrypt_verify_phc_result("password", malformed_heavy)
+    expect verified.ok to be no
+    expect verified.verified to be no
+    expect verified.kind to be "bad_format"
+    set malformed_hash to "$scrypt$ln=4,r=1,p=4097$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGo*"
+    expect S.scrypt_decode_phc(malformed_hash).kind to be "bad_format"
+    expect S.scrypt_verify_phc_result("password", malformed_hash).kind to be "bad_format"
+    // A well-formed heavy profile still reports work_limit normally.
+    set valid_heavy to "$scrypt$ln=4,r=1,p=4097$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
+    expect length(S._s2_phc_header_params(valid_heavy)) to be 5
+    expect S.scrypt_decode_phc(valid_heavy).kind to be "work_limit"
+    expect S.scrypt_verify_phc_result("password", valid_heavy).kind to be "work_limit"
 end

@@ -125,13 +125,13 @@ test "review: verification work ceilings are caller-configurable but hard-capped
     expect contains(capped.detail, "15") to be yes
     expect S.scrypt_verify("password", "NaCl", 16, 1, 1, expected, 1, 15) to be no
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected, 1, 16).verified to be yes
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, expected, 1, 16) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, expected, 1, 16) to be yes
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected, 1, 1.5).kind to be "bad_parameter"
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected, 1, "16").kind to be "bad_parameter"
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected, 1, yes).kind to be "bad_parameter"
-    // The default ceiling is 1024; explicit opt-in can raise only up to the
-    // absolute 131,072 ceiling.
-    expect S._s2_verify_error(16384, 8, 1)[0] to be "work_limit"
+    // The default ceiling is aligned with 131,072; explicit caps can lower
+    // it, and values above the hard ceiling clamp to 131,072.
+    expect S._s2_verify_error(16384, 8, 1) to be []
     expect S._s2_verify_error(16384, 8, 1, 131072) to be []
     expect S._s2_verify_error(16384, 8, 1, 999999999) to be []
     expect S._s2_verify_error(16384, 8, 1, 131071)[0] to be "work_limit"
@@ -144,7 +144,7 @@ test "review: verification work ceilings are caller-configurable but hard-capped
     expect phc_capped.work_factor to be 16
     expect S.scrypt_verify_phc("password", weak_phc, 1, 15) to be no
     expect S.scrypt_verify_phc_result("password", weak_phc, 1, 16).verified to be yes
-    expect S.scrypt_verify_phc("password", weak_phc, 1, 16) to be no
+    expect S.scrypt_verify_phc("password", weak_phc, 1, 16) to be yes
     expect S.scrypt_verify_phc_result("password", weak_phc, 1, "16").kind to be "bad_parameter"
 end
 
@@ -152,9 +152,16 @@ test "review: PHC encoding enforces its default floor and rejects zero guards"
     import crypto_scrypt to S
     set vector_salt to "NaClNaClNaClNaCl"
     set expected_phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
-    // Omitted guard uses the budget-profile floor (16), so the N=16 vector
-    // round-trips without an explicit override.
-    expect S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16) to be expected_phc
+    // Omitted guard enforces the recommended floor (131,072), so the weak
+    // N=16 vector is rejected unless an explicit positive override is passed.
+    set default_rejected to no
+    try
+        S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16)
+    catch error of Runtime failure
+        set default_rejected to yes
+        expect contains(failure.message, "crypto_scrypt: weak_parameters:") to be yes
+    end
+    expect default_rejected to be yes
     expect S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16, 1) to be expected_phc
     // Profiles below the default floor are rejected unless explicitly relaxed.
     set caught to no

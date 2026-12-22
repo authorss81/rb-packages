@@ -92,6 +92,9 @@ On failure it returns `ok: no`, `valid: no`, and a typed `error_code`/`kind`:
   the final derived-salt byte work, or the final PBKDF2 work exceeds budget;
 - `output_overflow` when `dk_len` exceeds the 32,768-byte output ceiling;
 - `weak_parameters` when an explicit `min_work_factor` rejects `N*r*p`.
+  Rejected results preserve the computed `work_factor`, `salsa_calls`,
+  `quarter_rounds`, and `mixing_ops`, and `weak_parameters` rejections carry
+  `weak: yes` so audit callers can see the weakness without recomputing it.
 
 An optional sixth argument `min_work_factor` rejects weak parameter sets with
 `weak_parameters`; the helper `scrypt_recommended_params()` returns the
@@ -164,9 +167,18 @@ side-channel hardened. The internal verification-path comparison
 (`_s2_verify_equal_fixed`) always scans the longer operand and folds length
 and type mismatches into the same accumulator instead of stopping at the
 first differing byte, but still does not provide a strict timing boundary.
-Callers with a side-channel requirement must use a host-backed constant-time
-comparison primitive; verification APIs do not treat timing as a security
-boundary.
+Callers with a side-channel requirement must use the explicit host-backed
+comparison APIs: `scrypt_equal_bytes_with_comparator(left, right, comparator)`,
+`scrypt_verify_result_ct(..., host_comparator, ...)`,
+`scrypt_verify_ct(...)`, `scrypt_verify_phc_result_ct(...)`, and
+`scrypt_verify_phc_ct(...)`. These APIs fail closed
+(`kind: "constant_time_unavailable"` / boolean `no`) unless the caller supplies
+a working host-backed constant-time comparator callback returning `yes`/`no`.
+Portable result records report `comparison: "fixed_iteration_best_effort"` and
+`constant_time: no`; CT records report `comparison:
+"host_backed_constant_time"` and `constant_time: yes`. The portable
+comparison core has a branchless validated equal-length fold, but interpreter
+list access/type checks remain outside a hard timing boundary.
 
 ### `scrypt_verify(password, salt, N, r, p, expected, min_work_factor?, max_work_factor?, limits?)`
 
@@ -175,27 +187,27 @@ digest. `expected` must be a byte list containing at least 16 bytes (matching
 the PHC hash floor) and at most 32,768 bytes; a shorter digest is rejected as
 `bad_length` and an oversized one as `input_too_large`, so a caller cannot
 validate a 1-byte guess. The optional `min_work_factor` defaults to the
-budget-compatible verification floor `16`; parameter sets below that floor are
-rejected as `weak_parameters` unless the caller explicitly overrides the guard
-with a lower numeric threshold (including `0` or `1`). Profiles with
-`16 <= N*r*p < 131072` are flagged `weak: yes` because they are below the
-recommended production floor. Returns `yes` or `no`; the boolean helper fails
-closed whenever the result is not `ok` or its `weak` flag is `yes`, so even a
-matching weak digest returns `no`. Use `scrypt_verify_result(...)` to audit a
-weak match (`ok: yes, verified: yes, weak: yes`). Non-list, short, oversized,
-non-byte, invalid-parameter, weak-parameter, or cap-rejected inputs return
-`no`, matching `scrypt_verify_phc`, so verification never throws on rejected
-parameters.
+recommended production floor `131072`; parameter sets below the floor are
+rejected fail-closed as `weak_parameters` unless the caller explicitly
+overrides the guard with a lower numeric threshold (including `0` or `1` for
+weak-vector auditing). Profiles below the recommended `131072` work floor are
+flagged `weak: yes`. Returns `yes` or `no`; the boolean helper fails closed on
+any rejected result and also refuses successes below the absolute boolean
+floor `16`, even when an explicit lower `min_work_factor` override was passed.
+Use `scrypt_verify_result(...)` to audit a weak match (`ok: yes, verified: yes,
+weak: yes`) and `scrypt_verify_strict(...)` when a boolean must also reject
+weak matches. Non-list, short, oversized, non-byte, invalid-parameter,
+weak-parameter, or cap-rejected inputs return `no`, matching
+`scrypt_verify_phc`, so verification never throws on rejected parameters.
 
 Verification also enforces untrusted-input caps of at most `4,194,304`
 element-counted ROMix/B-buffer words before any derivation work, plus a hard
 `N*r*p <= 131072` work ceiling matching the recommended production profile
-`N=16384, r=8, p=1`. The *default* per-call verification work ceiling is
-`1024` (`scrypt_default_limits().max_verify_work`), deliberately below the
-interpreter's per-process step budget so untrusted PHC/direct input cannot
-trigger a production-scale derivation by default. Heavier profiles require
-explicit opt-in through `max_work_factor` or a `limits` record containing
-`max_verify_work` up to the hard `131072` ceiling; an explicit higher
+`N=16384, r=8, p=1`. The *default* per-call verification work ceiling is also
+`131072` (`scrypt_default_limits().max_verify_work`), aligned with the
+recommended profile so default-encoded recommendation-strength hashes verify
+coherently. Callers can tighten the ceiling with `max_work_factor` or a
+`limits` record containing `max_verify_work`; an explicit higher
 `max_work_factor` is still hard-capped at `131072`, and invalid values are
 rejected as `bad_parameter`.
 
@@ -206,18 +218,19 @@ exception containment, never throws, and returns
 `{ok, verified, match, weak, kind, error_code, detail, error, work_factor}`.
 Unexpected host/runtime failures return an `internal_error` record with the
 generic detail `unexpected internal failure`.
-`kind: "ok"` with `verified: yes` and `weak: no` is a strong match; a
-matching weak profile is `ok: yes, verified: yes, match: yes, weak: yes,
-kind: "ok"`, which the boolean helpers reject; a wrong password is
-`ok: yes, verified: no, kind: "mismatch", error_code: "mismatch"`; weak
-parameters below the guard are `ok: no, kind: "weak_parameters"`; invalid
-expected values, invalid parameters, and verification-cap rejections report
-their typed `error_code` (`bad_type`, `bad_length`, `input_too_large`,
-`weak_parameters`, `work_limit`, `memory_limit`, and so on).
-`scrypt_verify(...)` returns `yes` only when the result is `ok`, verified, and
-not weak.
+`kind: "ok"` with `verified: yes` and `weak: no` is a strong match; with an
+explicit weak override a matching weak profile is `ok: yes, verified: yes,
+match: yes, weak: yes, kind: "ok"`, which strict helpers reject; a wrong
+password is `ok: no, verified: no, match: no, kind: "mismatch", error_code:
+"mismatch"`; weak parameters below the guard (including the default `131072`
+guard) are `ok: no, kind: "weak_parameters"`; invalid expected values, invalid
+parameters, and verification-cap rejections report their typed `error_code`
+(`bad_type`, `bad_length`, `input_too_large`, `weak_parameters`, `work_limit`,
+`memory_limit`, and so on). `scrypt_verify(...)` returns `yes` only when the
+result is `ok`, verified, and at or above the absolute boolean work floor
+`16`; omitted guards already reject weak profiles as `weak_parameters`.
 
-The boolean helpers are fail-closed on weak profiles and collapse every
+The boolean helpers are fail-closed on rejected results and collapse every
 rejection, including internal faults, to `no`. Two companions make those cases
 observable: `scrypt_verify_status(...)` (and `scrypt_verify_phc_status(...)`)
 returns the typed outcome `kind` text from the result record (for example
@@ -232,16 +245,16 @@ non-weak match.
 Returns a PHC-style `$scrypt$ln=...,r=...,p=...$<salt>$<hash>` string using
 unpadded standard base64 for the salt and derived key. PHC salts must be at
 least 16 decoded bytes and PHC hashes at least 16 decoded bytes. When omitted,
-`min_work_factor` defaults to the budget-compatible floor `16`, matching
-default verification's floor and the `1024` untrusted work ceiling so a
-default encode -> default verify round-trip executes inside the interpreter
-budget. The minted hash carries `weak: yes` whenever `N*r*p < 131072`, and
-boolean verification fails closed on weak profiles while
-`scrypt_verify_phc_result(...)` reports `verified: yes, weak: yes`. An explicit
-`min_work_factor=0` is rejected as `bad_parameter` instead of silently minting
-a trivially weak hash. Callers that deliberately need a weaker test vector
-must pass an explicit positive lower guard such as `1`; production callers can
-pass `131072` to enforce the recommended profile.
+`min_work_factor` defaults to the recommended production floor `131072`, so
+weak profiles are rejected fail-closed as `weak_parameters` instead of being
+minted silently, and the recommended `N=16384, r=8, p=1` profile works
+coherently with default verification. History/documentation compatibility:
+the old budget-compatible floor `16` now requires an explicit positive
+`min_work_factor` override. The minted hash carries `weak: yes` whenever
+`N*r*p < 131072`. An explicit `min_work_factor=0` is rejected as
+`bad_parameter` instead of minting a trivially weak hash. Callers that
+deliberately need a weaker test vector must pass an explicit positive lower
+guard such as `1`; production callers can pass `131072` explicitly.
 
 ### `scrypt_decode_phc(value, min_work_factor?, limits?)`
 
@@ -255,14 +268,16 @@ decoded, and malformed `$`/`,` fields are rejected with bounded scans. PHC
 strings are capped at 45,131 characters (derived from the 1,366-character salt
 field, 43,691-character unpadded base64 hash field, 64-character parameter
 field, and fixed syntax), salt must decode to at least 16 bytes, and hashes
-must decode to at least 16 bytes. Without `min_work_factor`, weak parameters
-decode successfully with `weak: yes`; passing a numeric guard enforces the
-minimum work factor. Malformed or oversized strings return `ok: no` with
-`bad_format`, `bad_type`, `input_too_large`, `n_overflow`, `output_too_short`,
-`output_overflow`, or `weak_parameters`. A `weak_parameters` rejection carries
-`weak: yes` and preserves the parsed `n`, `N`, `r`, `p`, `ln`, `dk_len`, and
-`work_factor` so callers can audit exactly which profile was rejected without
-recomputing it.
+must decode to at least 16 bytes. Structural/base64 format validation runs
+before the weak-floor check, so malformed records still report `bad_format`.
+Without `min_work_factor`, the recommended floor `131072` is enforced and weak
+parameters are rejected as `weak_parameters`; passing an explicit lower numeric
+guard such as `1` allows auditing weak vectors with `weak: yes`. Malformed or
+oversized strings return `ok: no` with `bad_format`, `bad_type`,
+`input_too_large`, `n_overflow`, `output_too_short`, `output_overflow`, or
+`weak_parameters`. A `weak_parameters` rejection carries `weak: yes` and
+preserves the parsed `n`, `N`, `r`, `p`, `ln`, `dk_len`, and `work_factor` so
+callers can audit exactly which profile was rejected without recomputing it.
 
 ### `scrypt_base64_encode(data)` and `scrypt_base64_decode(value)`
 
@@ -278,22 +293,23 @@ input raises a catchable `crypto_scrypt:`-prefixed failure.
 
 Decodes a PHC scrypt string and verifies `password` against its stored hash
 with the verification-path comparator. The optional `min_work_factor` defaults
-to the budget-compatible verification floor `16`, so PHC parameter sets below
-that floor are rejected as `weak_parameters` unless the caller explicitly
-overrides the guard with a lower numeric threshold (including `0` or `1`).
-Profiles with `16 <= N*r*p < 131072` are flagged `weak: yes`; the boolean
-helper fails closed on weak profiles and returns `no` even on a matching
-digest. The optional `max_work_factor` sets the per-call work budget for
+to the recommended production floor `131072`, so weak PHC parameter sets are
+rejected fail-closed as `weak_parameters` by default unless the caller
+explicitly overrides the guard with a lower numeric threshold (including `0`
+or `1`). Profiles below the recommended floor are flagged `weak: yes`; the
+boolean helper also enforces the absolute boolean work floor `16` even under
+an explicit weak override, while strict helpers reject any `weak: yes` match.
+The optional `max_work_factor` sets the per-call work budget for
 attacker-controlled PHC records. When omitted, verification uses the default
-untrusted ceiling `N*r*p <= 1024` (`scrypt_default_limits().max_verify_work`),
-below the interpreter step budget; profiles above that ceiling require
-explicit opt-in through `max_work_factor` or `limits.max_verify_work`, always
-capped at the absolute `131072` ceiling. A lower explicit cap such as
-`max_work_factor=4096` can tighten the budget. Returns `yes` or `no`;
-malformed, invalid-parameter, weak-parameter, or verification-cap-rejected
-strings return `no`, and a weak matching profile also returns `no` while
-`scrypt_verify_phc_result(...)` exposes `verified: yes, weak: yes`.
-`scrypt_verify_phc_result(password, value, min_work_factor?, max_work_factor?)`
+untrusted ceiling `N*r*p <= 131072`
+(`scrypt_default_limits().max_verify_work`), aligned with the recommended
+`N=16384, r=8, p=1` profile; callers may tighten it through `max_work_factor`
+or `limits.max_verify_work`, always capped at the absolute `131072` ceiling. A
+lower explicit cap such as `max_work_factor=4096` can tighten the budget.
+Returns `yes` or `no`; malformed, invalid-parameter, weak-parameter, or
+verification-cap-rejected strings return `no`, and with an explicit weak
+override `scrypt_verify_phc_result(...)` exposes `verified: yes, weak: yes`.
+`scrypt_verify_phc_result(password, value, min_work_factor?, max_work_factor?, limits?)`
 is the typed companion with the same record fields and distinctions as
 `scrypt_verify_result`, together with the same outer exception containment, so
 callers can separate `weak_parameters`, cap rejections, malformed input, and
@@ -309,10 +325,10 @@ than trusting byte counts alone: `N <= 131,072` rows,
 production profile `N=16384, r=8, p=1`). The modeled `memory_bytes` field is
 still reported as `N*r*128`. Verification paths use untrusted-input ceilings of
 at most `4,194,304` element-counted words and a hard `N*r*p <= 131,072` work
-ceiling, with a default untrusted ceiling of `1024` work units below the
-interpreter budget. Callers explicitly opt into heavier profiles with
-`max_work_factor` or `limits.max_verify_work`; either can lower the ceiling
-below `1024` as well. Weak-parameter rejections preserve `weak: yes` and the
+ceiling, with the default untrusted ceiling aligned at `131072` work units so
+the recommended profile works coherently by default. Callers can tighten the
+ceiling through `max_work_factor` or `limits.max_verify_work`; both are
+hard-capped at `131072`. Weak-parameter rejections preserve `weak: yes` and the
 parsed PHC parameter provenance.
 
 The 16 MiB / 131,072-work / 268,435,456-mixing-op ceilings are configurable
@@ -320,16 +336,20 @@ through an optional trailing `limits` record accepted by validation,
 derivation, PHC encode/decode, and verification entry points. Supported fields
 are `max_rows`, `max_alloc_nodes`, `max_mixing_ops`, `max_verify_work`,
 `max_verify_elements`, and `max_verify_b_elements`; each must be a positive
-finite whole number. `scrypt_default_limits()` returns the default record.
-This lets applications opt into stronger profiles such as `N=32768, r=8,
-p=1` (32 MiB modeled, `N*r*p=262,144`) without weakening the defaults applied
-to untrusted PHC input. For verification, supplying a lower `max_verify_work`
+finite whole number. `scrypt_default_limits()` returns the default record,
+including `max_verify_work=131072`. Validation inspects only those six named
+fields directly and checks the record shape without materializing `keys()`, so
+oversized or unknown-field records reject in bounded work. This lets
+applications tighten resource budgets per call without weakening default
+password-hash policy. For verification, supplying a lower `max_verify_work`
 in the limits record controls the per-call verification ceiling; the default
-reported ceiling is the interpreter-safe `1024` (below the step budget) and
-`max_verify_work=131072` opts into the recommended `N=16384, r=8, p=1`
-profile up to the hard ceiling. The default verification floor is `16`. `scrypt_kdf_result` takes the limits record as its
-ninth argument after the legacy ignored provenance-token argument, and
-`scrypt_params_validate` takes it as its seventh argument.
+reported ceiling is `131072`, aligned with the recommended `N=16384, r=8, p=1`
+profile up to the hard ceiling. The default password-hash/verification
+`min_work_factor` floor is also `131072`; explicit overrides allow weak-vector
+auditing, and boolean verification still refuses work factors below `16`.
+`scrypt_kdf_result` takes the limits record as its ninth argument after the
+legacy ignored provenance-token argument, and `scrypt_params_validate` takes it
+as its seventh argument.
 All default security ceilings are declared as immutable `constant` module
 values. Import-reachable internal byte/word helpers share the same
 4,194,304-element boxed-allocation budget (`_s2_max_internal_bytes`) instead of
@@ -384,13 +404,16 @@ secret-indexed byte-XOR cache has been removed. This package still makes no
 hard constant-time guarantee: it runs on a general-purpose Redblue interpreter,
 ROMix inherently performs secret-indexed table accesses into its `V` array, and
 interpreter-level timing may vary with inputs. In particular,
-`scrypt_equal_bytes` and the internal verification comparison are explicitly
-best-effort fixed-iteration helpers, not constant-time primitives; their
-length and element-type validation branches can be observable. Treat it as a
-portable pure Redblue KDF rather than a side-channel-hardened implementation
-for an adversary that can measure fine-grained cache or interpreter timing,
-and use a host-backed constant-time comparison for verification if timing is
-in scope.
+`scrypt_equal_bytes` and the default internal verification comparison are
+explicitly best-effort fixed-iteration helpers, not constant-time primitives;
+their length and element-type validation branches can be observable. Treat
+the default APIs as a portable pure Redblue KDF rather than a
+side-channel-hardened implementation for an adversary that can measure
+fine-grained cache or interpreter timing. For timing-sensitive verification,
+use the explicit `*_ct` APIs and `scrypt_equal_bytes_with_comparator` with a
+host-backed constant-time comparator callback; those APIs fail closed with
+`constant_time_unavailable` (or boolean `no`) when no working host-backed
+comparator is supplied.
 
 This package does not explicitly zeroize secret material: converted password
 bytes, salts, derived keys, PBKDF2 intermediate pads, mixed lane buffers, and
@@ -409,23 +432,27 @@ The test suite covers:
   `tests/crypto_scrypt_kats_mandatory.rbl`);
 - mandatory recommended-profile contracts in
   `tests/crypto_scrypt_kats_mandatory.rbl` that validate and decode the exact
-  `N=16384, r=8, p=1` profile, assert the `1024` default untrusted
+  `N=16384, r=8, p=1` profile, assert the `131072` default untrusted
   verification ceiling and `scrypt_default_limits()` agreement, verify explicit
-  opt-in up to the `131072` hard ceiling, and check that default/lower caps
-  reject before heavy derivation;
-- a mandatory independent `N=16, r=8, p=2` vector and a real
-  default-encode -> default-verify PHC round-trip at a budget-compatible
-  profile, including fail-closed boolean behavior on the weak result;
+  caller caps tighten before heavy derivation, and check fail-closed rejection
+  of weak profiles unless an explicit weak override is passed;
+- a mandatory independent `N=16, r=8, p=2` vector and explicit weak-override
+  PHC round-trips, plus a dedicated
+  `tests/crypto_scrypt_pkg135_harden_default_test.rbl` asserting weak profiles
+  are rejected by default on encode/decode/verify while explicit weak
+  overrides work for auditing;
 - a mandatory bounded default-verification regression vector in
   `tests/crypto_scrypt_pkg135_review_fix2_test.rbl` that exercises the default
   verification ceiling with an independent RFC 7914 vector and fixed PHC
   vector, plus default-floor rejection with preserved work factor;
+- a very-large-field-count limits-record regression in
+  `tests/crypto_scrypt_pkg135_edge_test.rbl` confirming bounded rejection
+  without a `keys(limits)` scan;
 - RFC 7914 vectors 2 and 3 (including the exact recommended profile
   `N=16384, r=8, p=1`) and an explicit heavy-opt-in PHC encode/verify
   round-trip in `tests/heavy/rfc7914_heavy_kats.rbl`, which is run explicitly
   with `REDBLUE_MAX_STEPS` raised because those full profiles exceed the
-  interpreter's default per-process step budget and the default untrusted
-  verification ceiling;
+  interpreter's default per-process step budget;
 - the prefix property for a 32-byte output with the same RFC parameters;
 - valid derivations whose derived mixed salt exceeds 1,024 bytes
   (`N=16, r=2, p=5`);
@@ -452,10 +479,14 @@ The test suite covers:
   limits across validation, PHC decoding, and verification, hardened internal
   `_s2_fail` text bounds, and builtin SHA-256/HMAC-SHA256 known-answer tests;
 - strict marker-only typed internal failure parsing for caught derivation
-  errors, with readable legacy prefixes and direct import-reachable
-  `_s2_error_result` spoof calls failing closed and no clock/random provenance
-  token reliance, plus consistent UTF-8 byte-limit reporting across PHC,
-  base64, split, password, and salt helpers;
+  errors bound to per-call wrapper-local nonces (no module-global provenance
+  state), with readable legacy prefixes and direct import-reachable
+  `_s2_error_result` spoof calls failing closed, plus consistent UTF-8
+  byte-limit reporting across PHC, base64, split, password, and salt helpers;
+- weak-parameter validation provenance (`weak: yes`, preserved work-factor
+  cost fields), fail-closed mismatch `ok: no` records, true copy/ROMix
+  mutation-independence checks, and explicit host-backed constant-time
+  verification failure/acceptance paths;
 - unified 4,194,304-element ceilings for import-reachable byte helpers,
   non-finite runtime boundary probes across result APIs, outer containment for
   hostile verification result matrices, and fixed-shape verification compare

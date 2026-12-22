@@ -843,6 +843,7 @@ test "constant-time equality and verify helpers match references"
     expect S.scrypt_equal_bytes("text", [116]) to be no
     set key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16)
     expect hex.encode(key) to be "aec6b7483ed26e08802b41f4032086a0"
+    // Omitted guards enforce the recommended floor and reject weak profiles.
     expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key) to be no
     set weak_match to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, key, 1)
     expect weak_match.ok to be yes
@@ -850,7 +851,7 @@ test "constant-time equality and verify helpers match references"
     expect weak_match.match to be yes
     expect weak_match.weak to be yes
     expect weak_match.kind to be "ok"
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key, 1) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key, 1) to be yes
     expect S.scrypt_verify_strict("password", "NaCl", 16, 1, 1, key, 1) to be no
     expect S.scrypt_verify("wrong", "NaCl", 16, 1, 1, key, 1) to be no
     set tampered to []
@@ -883,7 +884,11 @@ test "PHC scrypt encode and decode round-trip typed records"
     expect strict_caught to be yes
     set encoded to S.scrypt_encode_phc("password", vector_salt, 16, 1, 1, 16, 1)
     expect encoded to be expected_phc
-    set decoded to S.scrypt_decode_phc(encoded)
+    set decoded_default to S.scrypt_decode_phc(encoded)
+    expect decoded_default.ok to be no
+    expect decoded_default.kind to be "weak_parameters"
+    expect decoded_default.weak to be yes
+    set decoded to S.scrypt_decode_phc(encoded, 1)
     expect decoded.ok to be yes
     expect decoded.weak to be yes
     expect decoded.work_factor to be 16
@@ -897,17 +902,18 @@ test "PHC scrypt encode and decode round-trip typed records"
     expect decoded.salt to be bytes.from_text(vector_salt)
     expect hex.encode(decoded.hash) to be "b70b54e84606a28a49331cf74e65df1e"
     expect S.scrypt_verify_phc("password", encoded) to be no
+    expect S.scrypt_verify_phc_status("password", encoded) to be "weak_parameters"
     set encoded_match to S.scrypt_verify_phc_result("password", encoded, 1)
     expect encoded_match.ok to be yes
     expect encoded_match.verified to be yes
     expect encoded_match.match to be yes
     expect encoded_match.weak to be yes
     expect encoded_match.kind to be "ok"
-    expect S.scrypt_verify_phc("password", encoded, 1) to be no
+    expect S.scrypt_verify_phc("password", encoded, 1) to be yes
     expect S.scrypt_verify_phc_strict("password", encoded, 1) to be no
     expect S.scrypt_verify_phc("wrong", encoded, 1) to be no
     expect S.scrypt_verify_phc("password", encoded, 32768) to be no
-    set decoded_vector to S.scrypt_decode_phc(expected_phc)
+    set decoded_vector to S.scrypt_decode_phc(expected_phc, 1)
     expect decoded_vector.ok to be yes
     expect decoded_vector.salt to be bytes.from_text(vector_salt)
     expect hex.encode(decoded_vector.hash) to be "b70b54e84606a28a49331cf74e65df1e"
@@ -915,7 +921,7 @@ test "PHC scrypt encode and decode round-trip typed records"
     expect vector_match.ok to be yes
     expect vector_match.verified to be yes
     expect vector_match.weak to be yes
-    expect S.scrypt_verify_phc("password", expected_phc, 1) to be no
+    expect S.scrypt_verify_phc("password", expected_phc, 1) to be yes
     expect S.scrypt_verify_phc("wrong", expected_phc, 1) to be no
     expect S.scrypt_verify_phc("password", expected_phc) to be no
     set caught to no
@@ -974,7 +980,7 @@ test "minimum work guard and recommended parameter profile reject weak requests"
     expect strong_match.ok to be yes
     expect strong_match.verified to be yes
     expect strong_match.weak to be yes
-    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key, 1) to be no
+    expect S.scrypt_verify("password", "NaCl", 16, 1, 1, strong_key, 1) to be yes
     expect S.scrypt_verify("password", "NaCl", 16, 1, 0, strong_key, 1) to be no
 end
 
@@ -1067,7 +1073,7 @@ end
 
 test "PHC base64 decoding requires canonical unpadded alphabet text"
     import crypto_scrypt to S
-    set valid to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    set valid to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 1)
     expect valid.ok to be yes
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA==$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$Tm=DbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
@@ -1092,7 +1098,7 @@ test "PHC decoder validates scrypt parameters and size boundaries before accepti
     expect S.scrypt_verify_phc("password", "$scrypt$ln=4,r=1,p=1$" + salt_1025_b64 + "$rsa3SD7SbgiAK0H0AyCGoA") to be no
     set salt_1024_text to text.slice(salt_1025_text, 0, 1024)
     set salt_1024_b64 to S._s2_b64_encode(salt_1024_text)
-    set salt_max_decoded to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$" + salt_1024_b64 + "$rsa3SD7SbgiAK0H0AyCGoA")
+    set salt_max_decoded to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$" + salt_1024_b64 + "$rsa3SD7SbgiAK0H0AyCGoA", 1)
     expect salt_max_decoded.ok to be yes
     expect length(salt_max_decoded.salt) to be 1024
     set too_long_hash to "A"
@@ -1144,7 +1150,7 @@ test "PHC decoder pre-validates ranges and bounds separators before decoding"
     set large_hash to text.slice(large_hash, 0, 43691)
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=0,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash).error_code to be "r_too_small"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=0$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash).error_code to be "p_too_small"
-    expect S.scrypt_decode_phc("$scrypt$ln=15,r=1,p=3$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash).error_code to be "work_limit"
+    expect S.scrypt_decode_phc("$scrypt$ln=15,r=1,p=3$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash, 1).error_code to be "work_limit"
     expect S.scrypt_verify_phc("password", "$scrypt$ln=4,r=1,p=0$TmFDbE5hQ2xOYUNsTmFDbA$" + large_hash) to be no
     set many_dollars to "$"
     while length(many_dollars) < 40000
@@ -1167,12 +1173,12 @@ end
 test "PHC decoder rejects records whose first PBKDF2 call exceeds the block budget"
     import crypto_scrypt to S
     // ln=1,r=1,p=256 -> p*r=256 -> exactly 1,024 first-pass blocks: accepted.
-    set boundary_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=256$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    set boundary_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=256$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 1)
     expect boundary_phc.ok to be yes
     expect boundary_phc.n to be 2
     expect boundary_phc.p to be 256
     // ln=1,r=1,p=1024 -> 4,096 first-pass blocks: decode must not accept it.
-    set over_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1024$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    set over_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1024$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 1)
     expect over_phc.ok to be no
     expect over_phc.error_code to be "work_limit"
     expect S.scrypt_verify_phc("password", "$scrypt$ln=1,r=1,p=1024$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA") to be no
@@ -1184,25 +1190,25 @@ test "PHC decoder rejects non-canonical parameters and accepts any key order"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=01,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=001$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=00,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
-    set reordered to S.scrypt_decode_phc("$scrypt$r=1,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    set reordered to S.scrypt_decode_phc("$scrypt$r=1,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 1)
     expect reordered.ok to be yes
     expect reordered.n to be 16
     expect reordered.r to be 1
     expect reordered.p to be 1
-    set reversed to S.scrypt_decode_phc("$scrypt$p=1,r=1,ln=4$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    set reversed to S.scrypt_decode_phc("$scrypt$p=1,r=1,ln=4$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 1)
     expect reversed.ok to be yes
     expect reversed.n to be 16
-    set middle to S.scrypt_decode_phc("$scrypt$ln=4,p=1,r=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    set middle to S.scrypt_decode_phc("$scrypt$ln=4,p=1,r=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 1)
     expect middle.ok to be yes
     expect middle.r to be 1
     expect middle.p to be 1
     set reordered_phc to "$scrypt$r=1,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
-    expect S.scrypt_decode_phc(reordered_phc).ok to be yes
+    expect S.scrypt_decode_phc(reordered_phc, 1).ok to be yes
     set reordered_match to S.scrypt_verify_phc_result("password", reordered_phc, 1)
     expect reordered_match.ok to be yes
     expect reordered_match.verified to be yes
     expect reordered_match.weak to be yes
-    expect S.scrypt_verify_phc("password", reordered_phc, 1) to be no
+    expect S.scrypt_verify_phc("password", reordered_phc, 1) to be yes
     expect S.scrypt_verify_phc("wrong", reordered_phc, 1) to be no
     expect S.scrypt_decode_phc("$scrypt$ln=4,ln=4,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$r=1,ln=4,r=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
@@ -1212,7 +1218,12 @@ test "PHC decoder rejects non-canonical parameters and accepts any key order"
     expect S.scrypt_decode_phc("$scrypt$LN=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=+4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "bad_format"
     expect S.scrypt_decode_phc("$scrypt$ln=0,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA").error_code to be "n_too_small"
-    set weak_decoded to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    set weak_default_decoded to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA")
+    expect weak_default_decoded.ok to be no
+    expect weak_default_decoded.kind to be "weak_parameters"
+    expect weak_default_decoded.weak to be yes
+    expect weak_default_decoded.work_factor to be 16
+    set weak_decoded to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA", 1)
     expect weak_decoded.ok to be yes
     expect weak_decoded.weak to be yes
     expect weak_decoded.work_factor to be 16
@@ -1711,11 +1722,11 @@ test "real dkLen ceiling is 32768 and the 32768/32769 output boundary derives or
         set max_hash to max_hash + max_hash
     end
     set max_hash to text.slice(max_hash, 0, 43691)
-    set max_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + max_hash)
+    set max_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + max_hash, 1)
     expect max_phc.ok to be yes
     expect max_phc.dk_len to be 32768
     expect length(max_phc.hash) to be 32768
-    set over_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + max_hash + "A")
+    set over_phc to S.scrypt_decode_phc("$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$" + max_hash + "A", 1)
     expect over_phc.ok to be no
     expect over_phc.error_code to be "output_overflow"
 end
@@ -2255,7 +2266,12 @@ end
 test "weak PHC verification is rejected unless min_work_factor is explicitly overridden"
     import crypto_scrypt to S
     set weak_phc to "$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$edgtofRpkQs5fNVEN3iskg"
-    set decoded to S.scrypt_decode_phc(weak_phc)
+    set decoded_default to S.scrypt_decode_phc(weak_phc)
+    expect decoded_default.ok to be no
+    expect decoded_default.kind to be "weak_parameters"
+    expect decoded_default.weak to be yes
+    expect decoded_default.work_factor to be 2
+    set decoded to S.scrypt_decode_phc(weak_phc, 1)
     expect decoded.ok to be yes
     expect decoded.n to be 2
     expect decoded.work_factor to be 2
@@ -2403,20 +2419,20 @@ test "verification results distinguish mismatch weak guards and verification cap
     expect ok_result.work_factor to be 16
     expect ok_result.weak to be yes
     set wrong_result to S.scrypt_verify_result("wrong", "NaCl", 16, 1, 1, key, 1)
-    expect wrong_result.ok to be yes
+    expect wrong_result.ok to be no
     expect wrong_result.verified to be no
     expect wrong_result.match to be no
     expect wrong_result.kind to be "mismatch"
     expect wrong_result.error_code to be "mismatch"
     expect S.scrypt_verify("wrong", "NaCl", 16, 1, 1, key, 1) to be wrong_result.verified
-    // The default verify floor is 16: N=16 work=16 passes the guard, derives
-    // a weak-but-matching result, and the boolean helper fails closed on weak.
+    // The default floor is the recommended 131,072: N=16 work=16 is rejected
+    // fail-closed with weak provenance, and the boolean helper returns no.
     set weak_result to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, key)
-    expect weak_result.ok to be yes
-    expect weak_result.verified to be yes
-    expect weak_result.match to be yes
-    expect weak_result.kind to be "ok"
-    expect weak_result.error_code to be ""
+    expect weak_result.ok to be no
+    expect weak_result.verified to be no
+    expect weak_result.match to be no
+    expect weak_result.kind to be "weak_parameters"
+    expect weak_result.error_code to be "weak_parameters"
     expect weak_result.weak to be yes
     expect S.scrypt_verify("password", "NaCl", 16, 1, 1, key) to be no
     // Below the default floor the result API rejects with weak provenance.
@@ -2440,12 +2456,12 @@ test "verification results distinguish mismatch weak guards and verification cap
     expect oversized_expected.ok to be no
     expect oversized_expected.kind to be "input_too_large"
     expect S.scrypt_verify_result("password", "NaCl", 3, 1, 1, key, 1).kind to be "n_not_power_of_two"
-    // The default interpretation-safe cap is 1,024; the recommended
-    // production profile requires explicit opt-in via max_work_factor or
-    // limits.max_verify_work, bounded by the 131,072 hard ceiling.
-    expect S._s2_verify_error(16384, 8, 1)[0] to be "work_limit"
-    expect S._s2_verify_error(16384, 8, 1)[1] to be "verification requires N*r*p 131072 above the verification work cap of 1024"
-    expect S._s2_verify_error(131072, 1, 1)[0] to be "work_limit"
+    // The default cap is aligned with the recommended 131,072 profile; heavy
+    // profiles above it are rejected, bounded by the hard ceiling.
+    expect S._s2_verify_error(16384, 8, 1) to be []
+    expect S._s2_verify_error(131072, 1, 1) to be []
+    expect S._s2_verify_error(131072, 1, 2)[0] to be "work_limit"
+    expect S._s2_verify_error(131072, 1, 2)[1] to be "verification requires N*r*p 262144 above the verification work cap of 131072"
     expect S._s2_verify_error(16384, 8, 1, 131072) to be []
     expect S._s2_verify_error(16384, 8, 1, nothing, {max_verify_work: 131072}) to be []
     expect S._s2_verify_error(16384, 8, 2)[0] to be "work_limit"
@@ -2486,7 +2502,7 @@ test "PHC verification results distinguish weak guard mismatch and malformed inp
     expect weak_match.weak to be yes
     expect S.scrypt_verify_phc("password", weak_phc, 1) to be no
     set weak_mismatch to S.scrypt_verify_phc_result("wrong", weak_phc, 1)
-    expect weak_mismatch.ok to be yes
+    expect weak_mismatch.ok to be no
     expect weak_mismatch.verified to be no
     expect weak_mismatch.kind to be "mismatch"
     set malformed to S.scrypt_verify_phc_result("password", "not-a-phc")
@@ -2498,7 +2514,7 @@ test "PHC verification results distinguish weak guard mismatch and malformed inp
     expect expensive.ok to be no
     expect expensive.verified to be no
     expect expensive.kind to be "work_limit"
-    expect contains(expensive.detail, "verification work cap of 1024") to be yes
+    expect contains(expensive.detail, "verification work cap of 131072") to be yes
     expect S.scrypt_verify_phc("password", expensive_phc, 1) to be no
     set expensive_opt_in to S.scrypt_verify_phc_result("password", expensive_phc, 1, 131072)
     expect expensive_opt_in.ok to be no
@@ -2561,16 +2577,16 @@ test "recommended production scrypt profile passes verification guards"
     expect recommended.min_work_factor to be 131072
     expect recommended.memory_bytes to be 16777216
     expect recommended.v_words to be 4194304
-    // Default verification rejects the heavy profile before any ROMix work
-    // starts, while explicit opt-in up to the 131,072 hard ceiling accepts it;
-    // the recommended parameter guard accepts the production profile.
-    expect S._s2_verify_error(recommended.n, recommended.r, recommended.p)[0] to be "work_limit"
+    // Default verification accepts the recommended profile at the aligned
+    // 131,072 work ceiling while a tighter cap still rejects it before ROMix.
+    expect S._s2_verify_error(recommended.n, recommended.r, recommended.p) to be []
     expect S._s2_verify_error(recommended.n, recommended.r, recommended.p, 131072) to be []
+    expect S._s2_verify_error(recommended.n, recommended.r, recommended.p, 131071)[0] to be "work_limit"
     expect S._s2_params_error(recommended.n, recommended.r, recommended.p, recommended.dk_len, 16, recommended.min_work_factor) to be []
-    // A production PHC string decodes under an explicit production guard
+    // A production PHC string decodes coherently under omitted defaults
     // instead of being rejected as weak or as over the verification cap.
     set production_phc to "$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
-    set decoded to S.scrypt_decode_phc(production_phc, 131072)
+    set decoded to S.scrypt_decode_phc(production_phc)
     expect decoded.ok to be yes
     expect decoded.weak to be no
     expect decoded.work_factor to be 131072
@@ -2586,23 +2602,26 @@ end
 test "PHC encode and verify roundtrip at a realistic r=8 profile"
     import crypto_scrypt to S
     set salt to "NaClNaClNaClNaCl"
-    set phc to S.scrypt_encode_phc("password", salt, 32, 8, 1, 32, 256)
-    set decoded to S.scrypt_decode_phc(phc, 256)
+    // Keep r=8/p=1 (four Salsa blocks per lane) while using N=16 so the
+    // round-trip exercises the real r=8 PHC encode/verify path within the
+    // default test-file timeout of an interpreted implementation.
+    set phc to S.scrypt_encode_phc("password", salt, 16, 8, 1, 32, 128)
+    set decoded to S.scrypt_decode_phc(phc, 128)
     expect decoded.ok to be yes
-    expect decoded.work_factor to be 256
+    expect decoded.work_factor to be 128
     expect decoded.weak to be yes
     expect decoded.r to be 8
     expect decoded.p to be 1
     expect decoded.dk_len to be 32
     expect decoded.salt to be bytes.from_text(salt)
-    set verified to S.scrypt_verify_phc_result("password", phc, 256)
+    set verified to S.scrypt_verify_phc_result("password", phc, 128)
     expect verified.ok to be yes
     expect verified.verified to be yes
     expect verified.match to be yes
     expect verified.kind to be "ok"
     expect verified.weak to be yes
-    expect verified.work_factor to be 256
-    expect S.scrypt_verify_phc("wrong", phc, 256) to be no
+    expect verified.work_factor to be 128
+    expect S.scrypt_verify_phc("wrong", phc, 128) to be no
     // The same PHC string is rejected by an explicit higher min-work guard,
     // and the computed weakness survives the rejection.
     set guarded to S.scrypt_verify_phc_result("password", phc, 1024)

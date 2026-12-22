@@ -88,7 +88,7 @@ test "review fix: caller limits may only tighten hard ceilings and fail closed a
     expect defaults.max_rows to be 131072
     expect defaults.max_alloc_nodes to be 4194304
     expect defaults.max_mixing_ops to be 268435456
-    expect defaults.max_verify_work to be 1024
+    expect defaults.max_verify_work to be 131072
     expect defaults.max_verify_elements to be 4194304
     set raised to {max_rows: 65536, max_alloc_nodes: 8388608, max_mixing_ops: 536870912, max_verify_work: 262144, max_verify_elements: 8388608, max_verify_b_elements: 8388608}
     set rejected to S.scrypt_params_validate(32768, 8, 1, 32, 16, 131072, raised)
@@ -105,7 +105,8 @@ test "review fix: caller limits may only tighten hard ceilings and fail closed a
     expect S._s2_verify_error(8192, 8, 1, nothing, tightened) to be []
     expect S._s2_verify_error(16384, 8, 1, nothing, {max_rows: 16384, max_verify_work: 131072}) to be []
     expect S._s2_verify_error(16384, 1, 1, nothing, {max_rows: 8192, max_verify_work: 131072})[0] to be "memory_limit"
-    expect S._s2_verify_error(4096, 8, 1, nothing, {max_rows: 16384})[0] to be "work_limit"
+    expect S._s2_verify_error(4096, 8, 1, nothing, {max_rows: 16384}) to be []
+    expect S._s2_verify_error(16384, 8, 2, nothing, {max_rows: 16384})[0] to be "work_limit"
     expect S._s2_verify_error(4096, 8, 1, nothing, {max_rows: 16384, max_verify_work: 32768}) to be []
     expect S.scrypt_params_validate(16384, 8, 1, 32, 16, 131072, tightened).ok to be yes
     expect S.scrypt_params_validate(16384, 8, 1, 32, 16, 131072, {max_rows: 8192}).error_code to be "memory_limit"

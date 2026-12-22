@@ -90,3 +90,103 @@ test "pkg-135: legacy readable failure prefixes are rejected by strict parser"
     expect contains(forged_record.detail, "forged") to be no
     expect S._s2_verify_failure_details("crypto_scrypt: weak_parameters: forged")[0] to be "internal_error"
 end
+
+test "pkg-135: base64 encode/decode reject oversized multibyte UTF-8 before materialization"
+    import crypto_scrypt to S
+    set emoji to "😀"
+    while length(emoji) < 8193
+        set emoji to emoji + emoji
+    end
+    set emoji to text.slice(emoji, 0, 8193)
+    expect length(emoji) to be 8193
+    expect length(bytes.from_text(emoji)) > 32768 to be yes
+    set public_caught to no
+    try
+        S.scrypt_base64_encode(emoji)
+    catch error of Runtime failure
+        set public_caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect public_caught to be yes
+    set internal_caught to no
+    try
+        S._s2_b64_encode(emoji)
+    catch error of Runtime failure
+        set internal_caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect internal_caught to be yes
+    // Exact 32768-byte multibyte input still round-trips.
+    set exact to text.slice(emoji, 0, 8192)
+    expect length(bytes.from_text(exact)) to be 32768
+    expect S.scrypt_base64_decode(S.scrypt_base64_encode(exact)) to be bytes.from_text(exact)
+    // Decode text with character count under the limit but UTF-8 bytes over it.
+    set wide_decode to emoji
+    while length(wide_decode) < 11000
+        set wide_decode to wide_decode + emoji
+    end
+    set wide_decode to text.slice(wide_decode, 0, 11000)
+    expect length(wide_decode) <= 43691 to be yes
+    expect length(bytes.from_text(wide_decode)) > 43691 to be yes
+    set decode_caught to no
+    try
+        S.scrypt_base64_decode(wide_decode)
+    catch error of Runtime failure
+        set decode_caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect decode_caught to be yes
+    set internal_decode_caught to no
+    try
+        S._s2_b64_decode(wide_decode)
+    catch error of Runtime failure
+        set internal_decode_caught to yes
+        expect contains(failure.message, "crypto_scrypt: input_too_large:") to be yes
+    end
+    expect internal_decode_caught to be yes
+end
+
+test "pkg-135: kdf_result positional limits record is applied and ambiguity rejected"
+    import crypto_scrypt to S
+    // A limits record in the legacy 8th position with no 9th arg tightens
+    // resource ceilings instead of being silently ignored.
+    set positional_limits to S.scrypt_kdf_result("password", "NaCl", 16, 1, 1, 16, 1, {max_rows: 8})
+    expect positional_limits.ok to be no
+    expect positional_limits.kind to be "memory_limit"
+    expect contains(positional_limits.detail, "row cap of 8") to be yes
+    set bad_positional to S.scrypt_kdf_result("password", "NaCl", 16, 1, 1, 16, 1, {forged_key: 1})
+    expect bad_positional.ok to be no
+    expect bad_positional.kind to be "bad_parameter"
+    // Supplying records in both positions is ambiguous and rejected.
+    set ambiguous to S.scrypt_kdf_result("password", "NaCl", 16, 1, 1, 16, 1, {max_rows: 8}, {max_rows: 8})
+    expect ambiguous.ok to be no
+    expect ambiguous.kind to be "bad_parameter"
+    // Ordinary legacy string tokens remain ignored and non-throwing.
+    set legacy_ok to S.scrypt_kdf_result("password", "NaCl", 16, 1, 1, 16, 1, "ignored-token")
+    expect legacy_ok.ok to be yes
+    expect legacy_ok.kind to be "ok"
+    // Ninth-position limits still work and hard ceilings still fail closed.
+    set ninth_limits to S.scrypt_kdf_result("password", "NaCl", 16, 1, 1, 16, 1, nothing, {max_rows: 8})
+    expect ninth_limits.kind to be "memory_limit"
+end
+
+
+test "pkg-135: very large field-count limits record rejects in bounded work"
+    import crypto_scrypt to S
+    // Build a 4096-field record so any keys(limits) materialization or
+    // field-by-field scan would be exposed as amplification; direct field
+    // access plus record-shape validation must reject it immediately.
+    set pieces to ["\"max_rows\":16"]
+    set index to 0
+    while index < 4095
+        set pieces to push(pieces, "\"extra_" + to_text(index) + "\":1")
+        set index to index + 1
+    end
+    set huge_record to json.parse("{" + text.join(pieces, ",") + "}")
+    set direct to S._s2_limits_error(huge_record)
+    expect direct[0] to be "bad_parameter"
+    expect contains(direct[1], "too many fields") to be yes
+    expect S.scrypt_params_validate(16, 1, 1, 16, 16, 1, huge_record).error_code to be "bad_parameter"
+    expect S.scrypt_kdf_result("password", "salt", 16, 1, 1, 16, 1, nothing, huge_record).kind to be "bad_parameter"
+    expect S.scrypt_verify_result("password", "salt", 16, 1, 1, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 1, nothing, huge_record).kind to be "bad_parameter"
+end

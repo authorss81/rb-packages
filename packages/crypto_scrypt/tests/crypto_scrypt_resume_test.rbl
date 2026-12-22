@@ -6,9 +6,9 @@ test "resume edge: scrypt_params_validate boolean parameters and explicit zero g
     expect S.scrypt_params_validate(16, 1, 1, yes).error_code to be "bad_parameter"
     expect S.scrypt_params_validate(16, 1, 1, 16, nothing, yes).error_code to be "bad_parameter"
     set zero_guard to S.scrypt_params_validate(2, 1, 1, 16, nothing, 0)
-    expect zero_guard.ok to be yes
-    expect zero_guard.weak to be yes
-    expect zero_guard.work_factor to be 2
+    expect zero_guard.ok to be no
+    expect zero_guard.kind to be "bad_parameter"
+    expect zero_guard.weak to be no
 end
 
 test "resume edge: scrypt_kdf rejects a boolean work-factor guard"
@@ -235,7 +235,7 @@ test "resume edge: scrypt_verify returns no for boolean guard and boolean expect
     expect S.scrypt_verify("password", "salt", 16, 1, 1, key, yes) to be no
     expect S.scrypt_verify("password", "salt", 16, 1, 1, [yes], 1) to be no
     expect S.scrypt_verify_result("password", "salt", 16, 1, 1, key, 1).verified to be yes
-    expect S.scrypt_verify("password", "salt", 16, 1, 1, key, 1) to be no
+    expect S.scrypt_verify("password", "salt", 16, 1, 1, key, 1) to be yes
 end
 
 test "resume edge: scrypt_verify_phc returns no for boolean guard and non-text value"
