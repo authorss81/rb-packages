@@ -22,8 +22,15 @@ module web_content_type
     constant WCT_STRUCTURAL_KEYS to ["ok", "type", "media_type", "mime_type", "essence", "subtype", "parameters", "params", "parameter_order", "duplicates", "duplicate_parameters", "error"]
 
     to _wct_fail(kind, detail)
-        assert(no, "web_content_type: " + kind + ": " + detail)
-        give back nothing
+        set wct_fail_message to "web_content_type: " + kind + ": " + detail
+        // `assert(no, ...)` raises a catchable Runtime failure carrying this
+        // package-prefixed message. Indexing an empty list below is an
+        // unconditional runtime failure primitive in every host/build mode:
+        // even a host that strips assertions cannot turn an error path into a
+        // normal return with attacker-controlled input.
+        assert(no, wct_fail_message)
+        set wct_fail_guard to [][0]
+        give back wct_fail_guard
     end
 
     to _wct_list_index(items, needle)
@@ -416,18 +423,62 @@ module web_content_type
         give back [wct_pe_essence, wct_pe_type, wct_pe_subtype]
     end
 
-    to _wct_strict_duplicates(options)
-        if _wct_field(options, ["strict", "reject_duplicates"], no) is yes then
+    to _wct_options_record(options)
+        if options is nothing then
+            give back {}
+        end
+        if not is_record(options) then
+            _wct_fail("invalid_option", "options must be a record")
+        end
+        give back options
+    end
+
+    to _wct_option_bool(options, name, fallback)
+        if not _wct_has(options, name) then
+            give back fallback
+        end
+        set wct_ob_value to collections.field(options, name)
+        if wct_ob_value is not yes and wct_ob_value is not no then
+            _wct_fail("invalid_option", name + " option must be yes or no")
+        end
+        if wct_ob_value is yes then
             give back yes
         end
-        set wct_sd_policy to _wct_field(options, ["duplicate_policy"], "")
-        if is_text(wct_sd_policy) then
-            set wct_sd_word to lowercase(_wct_trim_ows(wct_sd_policy))
-            if wct_sd_word is "error" or wct_sd_word is "reject" or wct_sd_word is "strict" then
-                give back yes
+        give back no
+    end
+
+    to _wct_strict_duplicates(options)
+        set wct_sd_options to _wct_options_record(options)
+        set wct_sd_strict to no
+        for each wct_sd_flag_name in ["strict", "reject_duplicates"]
+            if _wct_option_bool(wct_sd_options, wct_sd_flag_name, no) is yes then
+                set wct_sd_strict to yes
             end
         end
+        if wct_sd_strict is yes then
+            give back yes
+        end
+        if not _wct_has(wct_sd_options, "duplicate_policy") then
+            give back no
+        end
+        set wct_sd_policy to collections.field(wct_sd_options, "duplicate_policy")
+        if not is_text(wct_sd_policy) then
+            _wct_fail("invalid_option", "duplicate_policy option must be text")
+        end
+        set wct_sd_word to lowercase(_wct_trim_ows(wct_sd_policy))
+        if wct_sd_word is "error" or wct_sd_word is "reject" or wct_sd_word is "strict" then
+            give back yes
+        end
+        if wct_sd_word is "first" or wct_sd_word is "ignore" or wct_sd_word is "allow" or wct_sd_word is "warn" or wct_sd_word is "lenient" or wct_sd_word is "keep_first" or wct_sd_word is "keep-first" or wct_sd_word is "none" then
+            give back no
+        end
+        _wct_fail("invalid_option", "duplicate_policy option has an unknown value")
         give back no
+    end
+
+    to _wct_sort_option(options)
+        set wct_so_options to _wct_options_record(options)
+        give back _wct_option_bool(wct_so_options, "sort", no)
     end
 
     to parse_content_type(input, options)
@@ -450,6 +501,7 @@ module web_content_type
         set wct_pc_parameters to {}
         set wct_pc_order to []
         set wct_pc_duplicates to []
+        set wct_pc_segments to 0
         set wct_pc_reject_duplicates to _wct_strict_duplicates(options)
 
         while wct_pc_next < length(wct_pc_raw)
@@ -463,6 +515,13 @@ module web_content_type
             if wct_pc_next >= length(wct_pc_raw) then
                 break
             end
+            // Count every parameter segment, including duplicate occurrences,
+            // so repeated names cannot amplify parsing work or duplicate-list
+            // growth beyond the 64-parameter bound.
+            if wct_pc_segments >= WCT_MAX_PARAMETERS then
+                _wct_fail("invalid_parameter", "too many parameters (limit " + to_text(WCT_MAX_PARAMETERS) + ")")
+            end
+            set wct_pc_segments to wct_pc_segments + 1
             set wct_pc_name_start to wct_pc_next
             while wct_pc_next < length(wct_pc_raw)
                 set wct_pc_scan_char to text.slice(wct_pc_raw, wct_pc_next, 1)
@@ -644,10 +703,17 @@ module web_content_type
         if _wct_parameter_name_too_long(name) then
             _wct_fail("invalid_argument", "parameter name exceeds the " + to_text(WCT_MAX_INPUT_LENGTH) + " limit")
         end
-        set wct_gp_key to lowercase(_wct_trim_ows(name))
+        set wct_gp_key to _wct_trim_ows(name)
         if length(wct_gp_key) is 0 then
             give back fallback
         end
+        // Validate the query token before Unicode lowercasing so non-ASCII
+        // lookalikes (e.g. KELVIN SIGN), controls, and CR/LF cannot alias an
+        // ASCII parameter name. Invalid query names fail closed to fallback.
+        if not _wct_is_token_text(wct_gp_key) then
+            give back fallback
+        end
+        set wct_gp_key to lowercase(wct_gp_key)
         if not is_record(wct_gp_map) then
             give back fallback
         end
@@ -670,10 +736,16 @@ module web_content_type
         if _wct_parameter_name_too_long(name) then
             give back no
         end
-        set wct_hp_key to lowercase(_wct_trim_ows(name))
+        set wct_hp_key to _wct_trim_ows(name)
         if length(wct_hp_key) is 0 then
             give back no
         end
+        // Reject non-token names (including non-ASCII lookalikes, controls,
+        // CR/LF, and embedded whitespace) before lowercasing.
+        if not _wct_is_token_text(wct_hp_key) then
+            give back no
+        end
+        set wct_hp_key to lowercase(wct_hp_key)
         if not is_record(wct_hp_map) then
             give back no
         end
@@ -729,9 +801,36 @@ module web_content_type
         give back yes
     end
 
+    to _wct_normalize_parameter_order(order)
+        if order is nothing then
+            give back nothing
+        end
+        if not is_list(order) then
+            _wct_fail("invalid_parameter", "parameter_order must be a list")
+        end
+        if length(order) > WCT_MAX_PARAMETERS then
+            _wct_fail("invalid_parameter", "parameter order exceeds the parameter limit")
+        end
+        set wct_npo_order to []
+        for each wct_npo_entry in order
+            if not is_text(wct_npo_entry) then
+                _wct_fail("invalid_parameter", "parameter_order entries must be text")
+            end
+            if length(wct_npo_entry) > WCT_MAX_INPUT_LENGTH then
+                _wct_fail("invalid_input", "parameter name exceeds the " + to_text(WCT_MAX_INPUT_LENGTH) + " character limit")
+            end
+            _wct_check_format_name(wct_npo_entry)
+            set wct_npo_order to push(wct_npo_order, wct_npo_entry)
+        end
+        give back wct_npo_order
+    end
+
     to _wct_pairs_from(value, order)
         set wct_pf_pairs to []
         if is_record(value) then
+            if order is not nothing and not is_list(order) then
+                _wct_fail("invalid_parameter", "parameter_order must be a list")
+            end
             set wct_pf_keys to keys(value)
             if length(wct_pf_keys) > WCT_MAX_PARAMETERS then
                 _wct_fail("invalid_parameter", "too many parameters (limit " + to_text(WCT_MAX_PARAMETERS) + ")")
@@ -741,25 +840,37 @@ module web_content_type
                     _wct_fail("invalid_parameter", "parameter order exceeds the parameter limit")
                 end
                 for each wct_pf_o_key in order
-                    if is_text(wct_pf_o_key) then
-                        if length(wct_pf_o_key) > WCT_MAX_INPUT_LENGTH then
-                            _wct_fail("invalid_input", "parameter name exceeds the " + to_text(WCT_MAX_INPUT_LENGTH) + " character limit")
-                        end
-                        if _wct_has(value, wct_pf_o_key) then
-                            set wct_pf_order_seen to no
-                            for each wct_pf_pair in wct_pf_pairs
-                                if wct_pf_pair[0] is wct_pf_o_key then
-                                    set wct_pf_order_seen to yes
+                    if not is_text(wct_pf_o_key) then
+                        _wct_fail("invalid_parameter", "parameter_order entries must be text")
+                    end
+                    if length(wct_pf_o_key) > WCT_MAX_INPUT_LENGTH then
+                        _wct_fail("invalid_input", "parameter name exceeds the " + to_text(WCT_MAX_INPUT_LENGTH) + " character limit")
+                    end
+                    _wct_check_format_name(wct_pf_o_key)
+                    // Match record keys case-insensitively, consistent with
+                    // token-name parsing and getter normalization.
+                    set wct_pf_o_norm to lowercase(wct_pf_o_key)
+                    set wct_pf_match to nothing
+                    for each wct_pf_key in wct_pf_keys
+                        if is_text(wct_pf_key) and wct_pf_match is nothing then
+                            if lowercase(wct_pf_key) is wct_pf_o_norm then
+                                set wct_pf_order_seen to no
+                                for each wct_pf_pair in wct_pf_pairs
+                                    if wct_pf_pair[0] is wct_pf_key then
+                                        set wct_pf_order_seen to yes
+                                    end
+                                end
+                                if wct_pf_order_seen is no then
+                                    set wct_pf_match to wct_pf_key
                                 end
                             end
-                            if wct_pf_order_seen is no then
-                                if length(wct_pf_pairs) >= WCT_MAX_PARAMETERS then
-                                    _wct_fail("invalid_parameter", "too many parameters (limit " + to_text(WCT_MAX_PARAMETERS) + ")")
-                                end
-                                _wct_check_format_name(wct_pf_o_key)
-                                set wct_pf_pairs to push(wct_pf_pairs, [wct_pf_o_key, collections.field(value, wct_pf_o_key)])
-                            end
                         end
+                    end
+                    if wct_pf_match is not nothing then
+                        if length(wct_pf_pairs) >= WCT_MAX_PARAMETERS then
+                            _wct_fail("invalid_parameter", "too many parameters (limit " + to_text(WCT_MAX_PARAMETERS) + ")")
+                        end
+                        set wct_pf_pairs to push(wct_pf_pairs, [wct_pf_match, collections.field(value, wct_pf_match)])
                     end
                 end
                 for each wct_pf_key in wct_pf_keys
@@ -820,59 +931,63 @@ module web_content_type
         give back wct_pf_pairs
     end
 
-    to _wct_compare_text(left, right)
-        set wct_ct_left to bytes.from_text(lowercase(to_text(left)))
-        set wct_ct_right to bytes.from_text(lowercase(to_text(right)))
-        set wct_ct_limit to length(wct_ct_left)
-        if length(wct_ct_right) < wct_ct_limit then
-            set wct_ct_limit to length(wct_ct_right)
+    to _wct_compare_bytes(left, right)
+        set wct_cb_limit to length(left)
+        if length(right) < wct_cb_limit then
+            set wct_cb_limit to length(right)
         end
-        set wct_ct_index to 0
-        while wct_ct_index < wct_ct_limit
-            if wct_ct_left[wct_ct_index] < wct_ct_right[wct_ct_index] then
+        set wct_cb_index to 0
+        while wct_cb_index < wct_cb_limit
+            if left[wct_cb_index] < right[wct_cb_index] then
                 give back -1
             end
-            if wct_ct_left[wct_ct_index] > wct_ct_right[wct_ct_index] then
+            if left[wct_cb_index] > right[wct_cb_index] then
                 give back 1
             end
-            set wct_ct_index to wct_ct_index + 1
+            set wct_cb_index to wct_cb_index + 1
         end
-        if length(wct_ct_left) < length(wct_ct_right) then
+        if length(left) < length(right) then
             give back -1
         end
-        if length(wct_ct_left) > length(wct_ct_right) then
+        if length(left) > length(right) then
             give back 1
         end
         give back 0
     end
 
-    to _wct_sort_pairs(pairs)
-        set wct_sp_out to []
-        set wct_sp_remaining to pairs
-        while length(wct_sp_remaining) > 0
-            set wct_sp_best to 0
-            set wct_sp_index to 1
-            while wct_sp_index < length(wct_sp_remaining)
-                if _wct_compare_text(wct_sp_remaining[wct_sp_index][0], wct_sp_remaining[wct_sp_best][0]) < 0 then
-                    set wct_sp_best to wct_sp_index
+    to _wct_sort_entries(entries)
+        // Stable insertion sort over at most 64 prepared entries. Each entry
+        // carries its normalized UTF-8 key bytes computed once up front, so
+        // comparisons neither lowercase nor allocate.
+        set wct_se_out to []
+        for each wct_se_entry in entries
+            set wct_se_pos to length(wct_se_out)
+            while wct_se_pos > 0
+                if _wct_compare_bytes(wct_se_out[wct_se_pos - 1][0], wct_se_entry[0]) <= 0 then
+                    break
                 end
-                set wct_sp_index to wct_sp_index + 1
+                set wct_se_pos to wct_se_pos - 1
             end
-            set wct_sp_out to push(wct_sp_out, wct_sp_remaining[wct_sp_best])
-            set wct_sp_left to []
-            set wct_sp_j to 0
-            while wct_sp_j < length(wct_sp_remaining)
-                if wct_sp_j is not wct_sp_best then
-                    set wct_sp_left to push(wct_sp_left, wct_sp_remaining[wct_sp_j])
+            if wct_se_pos is length(wct_se_out) then
+                set wct_se_out to push(wct_se_out, wct_se_entry)
+            else
+                set wct_se_rebuilt to []
+                set wct_se_index to 0
+                while wct_se_index < length(wct_se_out)
+                    if wct_se_index is wct_se_pos then
+                        set wct_se_rebuilt to push(wct_se_rebuilt, wct_se_entry)
+                    end
+                    set wct_se_rebuilt to push(wct_se_rebuilt, wct_se_out[wct_se_index])
+                    set wct_se_index to wct_se_index + 1
                 end
-                set wct_sp_j to wct_sp_j + 1
+                set wct_se_out to wct_se_rebuilt
             end
-            set wct_sp_remaining to wct_sp_left
         end
-        give back wct_sp_out
+        give back wct_se_out
     end
 
     to format_content_type(value, parameters, options)
+        set wct_fc_sort_option to _wct_sort_option(options)
         set wct_fc_order to nothing
         set wct_fc_params to parameters
         if is_record(value) then
@@ -880,9 +995,7 @@ module web_content_type
             if wct_fc_params is nothing then
                 set wct_fc_params to _wct_field(value, ["parameters", "params"], nothing)
             end
-            if wct_fc_params is not nothing then
-                set wct_fc_order to _wct_field(value, ["parameter_order"], nothing)
-            end
+            set wct_fc_order to _wct_field(value, ["parameter_order"], nothing)
         else if is_text(value) then
             set wct_fc_parsed to parse_content_type(value)
             set wct_fc_type to _wct_text_field(wct_fc_parsed, ["type", "media_type", "mime_type", "essence"], nothing)
@@ -900,7 +1013,11 @@ module web_content_type
         if wct_fc_params is nothing then
             set wct_fc_params to {}
         end
-        if _wct_field(options, ["sort"], no) is yes then
+        // Validate parameter_order before the sort option can discard it so
+        // malformed ordering shapes always fail closed. Sorting defaults to
+        // yes only when the validated order is absent (nothing).
+        set wct_fc_order to _wct_normalize_parameter_order(wct_fc_order)
+        if wct_fc_sort_option is yes then
             set wct_fc_order to nothing
         end
         if is_record(wct_fc_params) is no then
@@ -911,15 +1028,18 @@ module web_content_type
             set wct_fc_sort_default to no
         end
         set wct_fc_pairs to _wct_pairs_from(wct_fc_params, wct_fc_order)
-        if _wct_field(options, ["sort"], no) is yes or wct_fc_sort_default is yes then
-            set wct_fc_pairs to _wct_sort_pairs(wct_fc_pairs)
-        end
         set wct_fc_parts to [wct_fc_essence]
         set wct_fc_length to length(wct_fc_essence)
         if wct_fc_length > WCT_MAX_OUTPUT_LENGTH then
             _wct_fail("invalid_parameter", "formatted Content-Type exceeds the output length limit")
         end
-        set wct_fc_emitted to []
+        // Prepare entries, validate names/values, and enforce the cumulative
+        // output budget BEFORE sorting. Precomputing key bytes and rejecting
+        // oversized output up front prevents P^2*L name work on adversarial
+        // inputs that can never fit in the bounded result.
+        set wct_fc_entries to []
+        set wct_fc_seen_keys to []
+        set wct_fc_seen_sizes to []
         for each wct_fc_pair in wct_fc_pairs
             set wct_fc_key to wct_fc_pair[0]
             if not is_text(wct_fc_key) then
@@ -931,6 +1051,38 @@ module web_content_type
             _wct_scan_input(wct_fc_key)
             _wct_validate_token(wct_fc_key, "parameter name")
             set wct_fc_key to lowercase(wct_fc_key)
+            set wct_fc_fragment to "; " + wct_fc_key + "=" + _wct_format_value(wct_fc_pair[1])
+            set wct_fc_fragment_length to length(wct_fc_fragment)
+            set wct_fc_seen_pos to _wct_list_index(wct_fc_seen_keys, wct_fc_key)
+            if wct_fc_seen_pos is nothing then
+                set wct_fc_seen_keys to push(wct_fc_seen_keys, wct_fc_key)
+                set wct_fc_seen_sizes to push(wct_fc_seen_sizes, wct_fc_fragment_length)
+                set wct_fc_length to wct_fc_length + wct_fc_fragment_length
+            else if wct_fc_fragment_length > wct_fc_seen_sizes[wct_fc_seen_pos] then
+                set wct_fc_length to wct_fc_length + wct_fc_fragment_length - wct_fc_seen_sizes[wct_fc_seen_pos]
+                set wct_fc_new_sizes to []
+                set wct_fc_size_index to 0
+                while wct_fc_size_index < length(wct_fc_seen_sizes)
+                    if wct_fc_size_index is wct_fc_seen_pos then
+                        set wct_fc_new_sizes to push(wct_fc_new_sizes, wct_fc_fragment_length)
+                    else
+                        set wct_fc_new_sizes to push(wct_fc_new_sizes, wct_fc_seen_sizes[wct_fc_size_index])
+                    end
+                    set wct_fc_size_index to wct_fc_size_index + 1
+                end
+                set wct_fc_seen_sizes to wct_fc_new_sizes
+            end
+            if wct_fc_length > WCT_MAX_OUTPUT_LENGTH then
+                _wct_fail("invalid_parameter", "formatted Content-Type exceeds the output length limit")
+            end
+            set wct_fc_entries to push(wct_fc_entries, [bytes.from_text(wct_fc_key), wct_fc_key, wct_fc_fragment])
+        end
+        if wct_fc_sort_option is yes or wct_fc_sort_default is yes then
+            set wct_fc_entries to _wct_sort_entries(wct_fc_entries)
+        end
+        set wct_fc_emitted to []
+        for each wct_fc_entry in wct_fc_entries
+            set wct_fc_key to wct_fc_entry[1]
             if contains(wct_fc_emitted, wct_fc_key) then
                 if _wct_is_security_parameter(wct_fc_key) then
                     _wct_fail("duplicate_parameter", "duplicate security parameter '" + wct_fc_key + "'")
@@ -940,13 +1092,7 @@ module web_content_type
                     _wct_fail("invalid_parameter", "too many parameters (limit " + to_text(WCT_MAX_PARAMETERS) + ")")
                 end
                 set wct_fc_emitted to push(wct_fc_emitted, wct_fc_key)
-                set wct_fc_pair_value to wct_fc_pair[1]
-                set wct_fc_fragment to "; " + wct_fc_key + "=" + _wct_format_value(wct_fc_pair_value)
-                set wct_fc_length to wct_fc_length + length(wct_fc_fragment)
-                if wct_fc_length > WCT_MAX_OUTPUT_LENGTH then
-                    _wct_fail("invalid_parameter", "formatted Content-Type exceeds the output length limit")
-                end
-                set wct_fc_parts to push(wct_fc_parts, wct_fc_fragment)
+                set wct_fc_parts to push(wct_fc_parts, wct_fc_entry[2])
             end
         end
         set wct_fc_out to text.join(wct_fc_parts, "")

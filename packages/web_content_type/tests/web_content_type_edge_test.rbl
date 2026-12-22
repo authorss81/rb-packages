@@ -4,25 +4,27 @@
 test "parse_content_type rejects embedded wildcards and stray separators"
     import web_content_type as C
     set values to [
-        "text/pl*ain",
-        "*/plain",
-        "text/*+json",
-        "text/plain/extra",
-        "text/plain,application/json",
-        "text/plain; x=\"a\" y=b",
-        "text/plain; x=",
-        "text/plain; x=;",
-        "text/plain; x=\"a\\\"",
-        "text/plain; x=\"a\"\"b\""
+        ["text/pl*ain", "invalid_media_type"],
+        ["*/plain", "invalid_media_type"],
+        ["text/*+json", "invalid_media_type"],
+        ["text/plain/extra", "invalid_token"],
+        ["text/plain,application/json", "invalid_token"],
+        ["text/plain; x=\"a\" y=b", "invalid_parameter"],
+        ["text/plain; x=", "invalid_parameter"],
+        ["text/plain; x=;", "invalid_token"],
+        ["text/plain; x=\"a\\\"", "malformed_quoted_string"],
+        ["text/plain; x=\"a\"\"b\"", "invalid_parameter"]
     ]
-    for each value in values
-        set caught to no
+    for each pair in values
+        set value to pair[0]
+        set expected_kind to pair[1]
+        set message to ""
         try
             C.parse_content_type(value)
         catch error of Runtime failure
-            set caught to yes
+            set message to lowercase(failure.message)
         end
-        expect caught to be yes
+        expect contains(message, "web_content_type: " + expected_kind + ":") to be yes
     end
 end
 
@@ -129,13 +131,13 @@ test "format_content_type rejects malformed parameter containers and wildcard me
         {x: yes}
     ]
     for each parameters in bad_parameters
-        set caught to no
+        set message to ""
         try
             C.format_content_type("text/plain", parameters)
         catch error of Runtime failure
-            set caught to yes
+            set message to lowercase(failure.message)
         end
-        expect caught to be yes
+        expect contains(message, "web_content_type: invalid_parameter:") to be yes
     end
 
     set wildcard_message to ""

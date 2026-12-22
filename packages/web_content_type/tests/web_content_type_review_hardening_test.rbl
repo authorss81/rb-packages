@@ -182,3 +182,128 @@ test "duplicate pairs and parameter limits are enforced"
     end
     expect contains(duplicate_message, "invalid_parameter") to be yes
 end
+
+test "malformed parameter_order shapes fail closed instead of disabling sorting"
+    import web_content_type as C
+    set bad_orders to [
+        "bogus",
+        42,
+        yes,
+        {x: "1"},
+        [42],
+        [nothing],
+        ["x", 9],
+        ["x", [1]],
+        [" x "],
+        ["bad key"]
+    ]
+    for each order in bad_orders
+        set message to ""
+        try
+            C.format_content_type({type: "text/plain", parameters: {x: "1", y: "2"}, parameter_order: order})
+        catch error of Runtime failure
+            set message to lowercase(failure.message)
+        end
+        expect contains(message, "web_content_type:") to be yes
+        expect contains(message, "invalid_") to be yes
+    end
+    // A malformed order must fail closed even when explicit sorting would
+    // otherwise discard it, and even when parameters are absent.
+    set sort_message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: {b: "2", a: "1"}, parameter_order: "bogus"}, {sort: yes})
+    catch error of Runtime failure
+        set sort_message to lowercase(failure.message)
+    end
+    expect contains(sort_message, "parameter_order") to be yes
+    set absent_message to ""
+    try
+        C.format_content_type({type: "text/plain", parameter_order: 42})
+    catch error of Runtime failure
+        set absent_message to lowercase(failure.message)
+    end
+    expect contains(absent_message, "invalid_parameter") to be yes
+    // Valid order shapes still work, including an explicit empty order.
+    expect C.format_content_type({type: "text/plain", parameters: {b: "2", a: "1"}}) to be "text/plain; a=1; b=2"
+    expect C.format_content_type({type: "text/plain", parameters: {b: "2", a: "1"}, parameter_order: []}) to be "text/plain; b=2; a=1"
+    expect C.format_content_type({type: "text/plain", parameters: {b: "2", a: "1"}, parameter_order: ["b", "a"]}) to be "text/plain; b=2; a=1"
+end
+
+test "64 long parameter names are rejected by the output budget before sorting"
+    import web_content_type as C
+    set pieces to []
+    set index to 0
+    while index < 8192
+        set pieces to push(pieces, "a")
+        set index to index + 1
+    end
+    set long_tail to text.join(pieces, "")
+    set names to []
+    set values to []
+    set index to 0
+    while index < 64
+        set prefix to "k" + to_text(index)
+        set names to push(names, prefix + text.slice(long_tail, 0, 8192 - length(prefix)))
+        set values to push(values, "v")
+        set index to index + 1
+    end
+    set parameters to collections.namedtuple(names, values)
+    set message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: parameters})
+    catch error of Runtime failure
+        set message to lowercase(failure.message)
+    end
+    expect contains(message, "web_content_type: invalid_parameter:") to be yes
+    expect contains(message, "output length limit") to be yes
+
+    // The same budget guard rejects large cumulative values before sorting.
+    set value_names to []
+    set value_values to []
+    set long_value to text.slice(long_tail, 0, 4000)
+    set index to 0
+    while index < 64
+        set value_names to push(value_names, "v" + to_text(index))
+        set value_values to push(value_values, long_value)
+        set index to index + 1
+    end
+    set big_values to collections.namedtuple(value_names, value_values)
+    set value_message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: big_values})
+    catch error of Runtime failure
+        set value_message to lowercase(failure.message)
+    end
+    expect contains(value_message, "invalid_parameter") to be yes
+    expect contains(value_message, "output length limit") to be yes
+end
+
+test "error paths abort with catchable Runtime failures on hostile input"
+    import web_content_type as C
+    set failures to 0
+    try
+        C.parse_content_type("text/plain\r\nX-Evil: yes")
+    catch error of Runtime failure
+        set failures to failures + 1
+        expect contains(lowercase(failure.message), "web_content_type: injection:") to be yes
+    end
+    try
+        C.format_content_type("text/plain", [["x\r\nY", "1"]])
+    catch error of Runtime failure
+        set failures to failures + 1
+        expect contains(lowercase(failure.message), "web_content_type: injection:") to be yes
+    end
+    try
+        C.get_parameter("text/plain", 9)
+    catch error of Runtime failure
+        set failures to failures + 1
+        expect contains(lowercase(failure.message), "web_content_type: invalid_argument:") to be yes
+    end
+    try
+        C.format_content_type({type: "text/plain", parameters: {x: "1"}, parameter_order: "bogus"})
+    catch error of Runtime failure
+        set failures to failures + 1
+        expect contains(lowercase(failure.message), "web_content_type: invalid_parameter:") to be yes
+    end
+    expect failures to be 4
+end

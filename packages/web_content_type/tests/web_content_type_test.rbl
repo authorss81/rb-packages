@@ -120,30 +120,32 @@ end
 test "invalid media types and tokens are rejected with typed errors"
     import web_content_type as C
     set values to [
-        "",
-        "   ",
-        "text",
-        "text/",
-        "/plain",
-        "text / plain",
-        "text/pl@in",
-        "text/plain extra",
-        "text/*",
-        "*/*",
-        "text/plain; charset",
-        "text/plain; =utf-8",
-        "text/plain; bad name=value",
-        "text/plain; x=a b",
-        "text/plain; x=one=two"
+        ["", "invalid_media_type"],
+        ["   ", "invalid_media_type"],
+        ["text", "invalid_media_type"],
+        ["text/", "invalid_media_type"],
+        ["/plain", "invalid_media_type"],
+        ["text / plain", "invalid_token"],
+        ["text/pl@in", "invalid_token"],
+        ["text/plain extra", "invalid_token"],
+        ["text/*", "invalid_media_type"],
+        ["*/*", "invalid_media_type"],
+        ["text/plain; charset", "invalid_parameter"],
+        ["text/plain; =utf-8", "invalid_token"],
+        ["text/plain; bad name=value", "invalid_token"],
+        ["text/plain; x=a b", "invalid_token"],
+        ["text/plain; x=one=two", "invalid_token"]
     ]
-    for each value in values
-        set caught to no
+    for each pair in values
+        set value to pair[0]
+        set expected_kind to pair[1]
+        set message to ""
         try
             C.parse_content_type(value)
         catch error of Runtime failure
-            set caught to yes
+            set message to lowercase(failure.message)
         end
-        expect caught to be yes
+        expect contains(message, "web_content_type: " + expected_kind + ":") to be yes
     end
 end
 
