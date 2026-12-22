@@ -92,14 +92,22 @@ view-shaped record and returns `ok: no` for raw text, lists, numbers, or other
 non-handle values.
 
 The package keeps a bounded process-local handle cache (at most 64 live
-non-cursor views per scope, 512 entries globally, and a 32 MiB snapshot byte
-budget). **Handles are not a security boundary or authentication tokens**:
-they are local cache keys, not secrets, and the registry is shared by the
-module process unless callers supply distinct `scope` values. Eviction only
-drops the requesting scope's own oldest non-cursor views; a registry at its
-global or byte budget fails closed with a Runtime error instead of evicting
-another tenant's handles. Unknown, evicted, detached, or redacted tokens fail
-closed on decode. Revocation is physical: `detach_view`, `redact_view`, and
+non-cursor views per scope, 512 entries globally, and 32 MiB total snapshot
+bytes split evenly between 16 MiB view and 16 MiB cursor budgets, with a
+4 MiB per-scope quota for each kind). **Handles are not a security boundary
+or authentication tokens**: they are local cache keys, not secrets, and the
+registry is shared by the module process unless callers supply distinct
+`scope` values. Eviction first drops the requesting scope's oldest non-cursor
+views, then reclaims the globally oldest non-cursor views across scopes (LRU)
+so synthetic scopes cannot permanently pin shared capacity. `clear_registry()`
+provides explicit bulk cleanup of all view and cursor registrations;
+`clear_registry(scope)` (or `clear_registry({scope: "..."})`) clears only that
+scope, and `registry_stats(scope)` reports totals without mutating anything.
+**Ownership:** the registry, issuance serial, and validation work budget are
+module-global mutable state, so this package is single-threaded-owner only.
+Hosts must serialize calls into one module instance; scopes partition the
+bounded cache but are not thread-safety primitives. Unknown,
+evicted, detached, or redacted tokens fail closed on decode. Revocation is physical: `detach_view`, `redact_view`, and
 `release_view(value)` (alias `release_handle`) remove the matching entry and
 free its slot and snapshot bytes immediately instead of retaining tombstones.
 `verify_view` never raises: malformed, non-handle, wrong-scope, detached,
@@ -108,11 +116,12 @@ redacted, evicted, nested, or contradictory handles all return
 
 Sequential cursor handles (`vint_cursor` / `element_id_cursor`) accept the same
 `{scope: "..."}` (or `{session: "..."}`) option, defaulting to `"cursor"`.
-Cursor handles are scoped and non-evicting: view-cache pressure never drops a
-live cursor, cross-scope cursor tokens fail closed, and `cursor_next` requires
-a binding that matches the live registry entry. `release_cursor(cursor)`
-physically removes a cursor so the 128-per-scope and 512-global cursor budgets
-are reusable; releasing an already-removed handle is idempotent and reports
+Cursor handles are scoped: view-cache pressure never drops a live cursor,
+per-scope cursor quotas stay fail-closed, and global cursor pressure reclaims
+the globally oldest cursor entry across scopes. Cross-scope cursor tokens fail
+closed and `cursor_next` requires a binding that matches the live registry
+entry. `release_cursor(cursor)` physically removes a cursor so the 128-per-scope
+and 512-global cursor budgets are reusable; releasing an already-removed handle is idempotent and reports
 `released: no`.
 
 Using a view is the way to decode sequentially in O(1) per read after one O(n)

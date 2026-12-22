@@ -1,0 +1,96 @@
+// Review round-10 hardening regressions:
+// - unguarded/expensive internal helpers fail fast without the capability
+// - valid uint records never raise through is_unknown_size
+// - global registry quotas reclaim oldest entries across synthetic scopes
+// - explicit bulk cleanup reclaims all shared registry state
+// - token minting is independent of UUID validation and remains unique
+
+test "internal helper guards stop unbounded work before loops"
+    import media_ebml_varint to E
+    set bad_helpers to [
+        {kind: "pow2_missing"},
+        {kind: "pow2_forged"},
+        {kind: "raw_missing"},
+        {kind: "raw_forged"},
+        {kind: "mix_missing"},
+        {kind: "mix_forged"},
+        {kind: "capture_forged"}
+    ]
+    for each call in bad_helpers
+        set caught to no
+        set message to ""
+        try
+            if call.kind is "pow2_missing" then
+                set ignored to E._mev_pow2(1000000000)
+            else if call.kind is "pow2_forged" then
+                set ignored to E._mev_pow2(1000000000, "forged")
+            else if call.kind is "raw_missing" then
+                set ignored to E._mev_raw_bytes(0, 1000000000)
+            else if call.kind is "raw_forged" then
+                set ignored to E._mev_raw_bytes(0, 1000000000, "forged")
+            else if call.kind is "mix_missing" then
+                set ignored to E._mev_mix_entropy_samples([], "probe", 0)
+            else if call.kind is "mix_forged" then
+                set ignored to E._mev_mix_entropy_samples([], "probe", 0, "forged")
+            else
+                set ignored to E._mev_capture_entropy("probe", 0, "forged")
+            end
+        catch error of Runtime failure
+            set caught to yes
+            set message to to_text(failure.message)
+        end
+        expect caught to be yes
+        expect contains(message, "media_ebml_varint:") to be yes
+    end
+end
+
+test "uint records never reinterpret raw bytes as a VINT sentinel"
+    import media_ebml_varint to E
+    expect E.is_unknown_size(E.read_uint_at([2])) to be no
+    expect E.is_unknown_size(E.read_uint_at([1, 255])) to be no
+    expect E.is_unknown_size(E.read_uint_at([255])) to be no
+    expect E.is_unknown_size(E.read_uint_at([127, 255])) to be no
+    expect E.is_unknown_size({kind: "uint", bytes: [2], width: 1}) to be no
+    expect E.is_unknown_size({kind: "uint", bytes: [0], empty: no}) to be no
+    // Witness conflicts still fail closed instead of being ignored.
+    set caught to no
+    try
+        E.is_unknown_size({kind: "uint", bytes: [2], value: 3})
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "global multi-scope view pressure reclaims and bulk cleanup works"
+    import media_ebml_varint to E
+    set first to E.buffer_view([128, 129], {scope: "pin-scope-0"})
+    set index to 0
+    while index < 540
+        set filler to E.buffer_view([191], {scope: "pin-scope-" + to_text(index % 12)})
+        set index to index + 1
+    end
+    // The shared 512-entry view cap is reclaimed by global LRU eviction;
+    // synthetic scopes cannot permanently pin it.
+    expect E.verify_view(first).ok to be no
+    set fresh to E.buffer_view([192], {scope: "pin-fresh"})
+    expect E.verify_view(fresh).ok to be yes
+    expect E.clear_registry().cleared to be yes
+    expect E.verify_view(fresh).ok to be no
+    set after_clear to E.buffer_view([193], {scope: "pin-after-clear"})
+    expect E.verify_view(after_clear).ok to be yes
+    expect E.release_view(after_clear).released to be yes
+end
+
+test "global multi-scope cursor pressure reclaims instead of pinning"
+    import media_ebml_varint to E
+    set index to 0
+    while index < 512
+        set scratch to E.vint_cursor([128], {scope: "cursor-pin-" + to_text(index % 8)})
+        set index to index + 1
+    end
+    set fresh_cursor to E.vint_cursor([129], {scope: "cursor-pin-fresh"})
+    expect E.cursor_next(fresh_cursor).record.value to be 1
+    expect E.clear_registry().cleared to be yes
+    expect E.release_cursor(fresh_cursor).released to be no
+end

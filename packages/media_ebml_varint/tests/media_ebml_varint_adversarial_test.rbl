@@ -941,6 +941,180 @@ test "forged uint records are bounded before arithmetic"
     end
     expect caught to be yes
     expect contains(message, "exceeds 64 bits") to be yes
-    expect E.is_unknown_size(E.read_uint_at([255], 0)) to be yes
+    // uint records are raw integers, not unknown-size VINTs.
+    expect E.is_unknown_size(E.read_uint_at([255], 0)) to be no
+    expect E.is_unknown_size(E.read_uint_at([2], 0)) to be no
+    expect E.is_unknown_size(E.read_uint_at([1, 255], 0)) to be no
 end
 
+
+test "is_unknown_size validates options before empty and non-finite short-circuits"
+    import media_ebml_varint to E
+    set bad_cases to [
+        {value: [], options: {offset: nothing}},
+        {value: [], options: {bogus: yes}},
+        {value: "", options: {offset: nothing}},
+        {value: "", options: {bogus: yes}},
+        {value: [], options: {width: "bad"}},
+        {value: "", options: [{width: nothing}]}
+    ]
+    for each case in bad_cases
+        set caught to no
+        set message to ""
+        try
+            E.is_unknown_size(case.value, case.options)
+        catch error of Runtime failure
+            set caught to yes
+            set message to to_text(failure.message)
+        end
+        expect caught to be yes
+        expect contains(message, "media_ebml_varint:") to be yes
+    end
+    set nan_value to nothing
+    set nan_constructed to no
+    try
+        set nan_value to 0.0 / 0.0
+        set nan_constructed to yes
+    catch error of Runtime failure
+        set nan_constructed to no
+    end
+    if nan_constructed is yes then
+        set bad_widths to [{bogus: yes}, {width: nothing}, [{width: nothing}]]
+        for each bad_width in bad_widths
+            set caught to no
+            set message to ""
+            try
+                E.is_unknown_size(nan_value, bad_width)
+            catch error of Runtime failure
+                set caught to yes
+                set message to to_text(failure.message)
+            end
+            expect caught to be yes
+            expect contains(message, "media_ebml_varint:") to be yes
+        end
+    end
+end
+
+test "element_id_cursor applies Element ID sentinel rules in is_unknown_size"
+    import media_ebml_varint to E
+    set bad_cursor to E.element_id_cursor([255], {scope: "eid-unknown-255"})
+    set caught to no
+    set message to ""
+    try
+        E.is_unknown_size(bad_cursor)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "all one") to be yes
+    expect E.release_cursor(bad_cursor).released to be yes
+    set zero_cursor to E.element_id_cursor([128], {scope: "eid-unknown-zero"})
+    set caught to no
+    set message to ""
+    try
+        E.is_unknown_size(zero_cursor)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "all zero") to be yes
+    expect E.release_cursor(zero_cursor).released to be yes
+    set good_cursor to E.element_id_cursor([129], {scope: "eid-valid"})
+    expect E.is_unknown_size(good_cursor) to be no
+    set conflict to {
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        cursor: yes,
+        cursor_kind: "element_id",
+        scope: "eid-valid",
+        session: "eid-valid",
+        length: 1,
+        size: 1,
+        offset: 0,
+        start: 0,
+        lenient: good_cursor.lenient,
+        allow_unknown: good_cursor.allow_unknown,
+        max_id_length: good_cursor.max_id_length,
+        done: no,
+        marker_included: no,
+        binding: good_cursor.binding,
+        token: good_cursor.token,
+        view_token: good_cursor.token,
+        handle: good_cursor.token
+    }
+    set caught to no
+    set message to ""
+    try
+        E.is_unknown_size(conflict)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "marker_included") to be yes
+    expect E.release_cursor(good_cursor).released to be yes
+end
+
+test "verify_view validates cursor schema state and unknown keys"
+    import media_ebml_varint to E
+    set cursor to E.vint_cursor([128, 129], {scope: "verify-cursor-schema"})
+    set first to E.cursor_next(cursor)
+    expect E.verify_view(first.cursor).ok to be yes
+    expect E.verify_view(first.cursor).verified to be yes
+    set base to {
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        cursor: yes,
+        cursor_kind: "size",
+        scope: "verify-cursor-schema",
+        session: "verify-cursor-schema",
+        length: 2,
+        size: 2,
+        offset: 1,
+        start: 1,
+        lenient: cursor.lenient,
+        allow_unknown: cursor.allow_unknown,
+        max_id_length: cursor.max_id_length,
+        done: no,
+        binding: cursor.binding,
+        token: cursor.token,
+        view_token: cursor.token,
+        handle: cursor.token
+    }
+    expect E.verify_view(base).ok to be yes
+    set tampered to [
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, offset: 0, start: 0, lenient: cursor.lenient, allow_unknown: cursor.allow_unknown, max_id_length: cursor.max_id_length, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, offset: 1, start: 0, lenient: cursor.lenient, allow_unknown: cursor.allow_unknown, max_id_length: cursor.max_id_length, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, offset: 1, start: 1, lenient: cursor.lenient, allow_unknown: cursor.allow_unknown, max_id_length: cursor.max_id_length, done: yes, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, offset: 1, start: 1, lenient: no, allow_unknown: cursor.allow_unknown, max_id_length: cursor.max_id_length, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, offset: 1, start: 1, lenient: cursor.lenient, allow_unknown: yes, max_id_length: cursor.max_id_length, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, offset: 1, start: 1, lenient: cursor.lenient, allow_unknown: cursor.allow_unknown, max_id_length: 2, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "element_id", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, offset: 1, start: 1, lenient: cursor.lenient, allow_unknown: cursor.allow_unknown, max_id_length: cursor.max_id_length, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, offset: 1, start: 1, lenient: cursor.lenient, allow_unknown: cursor.allow_unknown, max_id_length: cursor.max_id_length, done: no, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token, bogus: yes},
+        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "verify-cursor-schema", session: "verify-cursor-schema", length: 2, size: 2, binding: cursor.binding, token: cursor.token, view_token: cursor.token, handle: cursor.token}
+    ]
+    for each candidate in tampered
+        set result to nothing
+        set raised to no
+        try
+            set result to E.verify_view(candidate)
+        catch error of Runtime failure
+            set raised to yes
+        end
+        expect raised to be no
+        expect result.ok to be no
+        expect result.verified to be no
+    end
+    expect E.verify_view({kind: "media_ebml_varint.buffer_view", token: cursor.token, scope: "verify-cursor-schema", length: 2, data: [128, 129], bogus: yes}).ok to be no
+    set second to E.cursor_next(first.cursor)
+    expect second.done to be yes
+    expect E.verify_view(second.cursor).ok to be yes
+    expect E.verify_view(second.cursor).verified to be yes
+    expect E.release_cursor(cursor).released to be yes
+end

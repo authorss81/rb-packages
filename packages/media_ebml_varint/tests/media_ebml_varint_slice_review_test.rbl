@@ -260,9 +260,9 @@ test "numeric is_unknown_size is a sentinel pattern with a reported width"
     expect E.is_unknown_size(127, 1) to be yes
     expect E.is_unknown_size(127, 2) to be no
     expect E.is_unknown_size(16383, 2) to be yes
-    // read_uint_at records are inspected through their encoded bytes, never
-    // by reinterpreting the big-endian value as a sentinel pattern.
-    expect E.is_unknown_size(E.read_uint_at([127, 255])) to be yes
+    // read_uint_at records describe raw unsigned integers, not VINT sentinels.
+    expect E.is_unknown_size(E.read_uint_at([127, 255])) to be no
+    expect E.is_unknown_size(E.read_uint_at([255])) to be no
     expect E.is_unknown_size(E.read_uint_at([128])) to be no
     expect E.is_unknown_size(E.read_uint_at([128, 129])) to be no
 end

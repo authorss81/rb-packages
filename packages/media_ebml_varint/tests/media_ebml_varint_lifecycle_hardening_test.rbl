@@ -204,7 +204,7 @@ test "forged cursors without binding are rejected and release frees slots physic
     end
 end
 
-test "global cursor capacity is reclaimed across scopes after release"
+test "global cursor capacity is reclaimed across scopes by LRU"
     import media_ebml_varint to E
     set cursors to []
     set step to 0
@@ -212,22 +212,15 @@ test "global cursor capacity is reclaimed across scopes after release"
         append("cursors", E.vint_cursor([128], {scope: "global-cursor-" + to_text(step % 8)}))
         set step to step + 1
     end
-    set caught to no
-    try
-        set overflow to E.vint_cursor([128], {scope: "global-cursor-overflow"})
-    catch error of Runtime failure
-        set caught to yes
-    end
-    expect caught to be yes
-    // Release one cursor in one scope; a different scope can now allocate.
-    expect E.release_cursor(cursors[0]).released to be yes
+    // Global pressure evicts the oldest cursor instead of permanently
+    // pinning the shared cursor budget across synthetic scopes.
     set replacement to E.vint_cursor([129], {scope: "global-cursor-replacement"})
     expect E.cursor_next(replacement).record.value to be 1
+    expect E.release_cursor(cursors[0]).released to be no
     expect E.release_cursor(replacement).released to be yes
-    // Release the rest so this test leaves no lingering entries.
-    set index to 1
-    while index < 512
-        expect E.release_cursor(cursors[index]).released to be yes
-        set index to index + 1
-    end
+    // Explicit bulk cleanup reclaims all remaining registrations.
+    expect E.clear_registry().cleared to be yes
+    set recovery to E.vint_cursor([128], {scope: "global-cursor-recovery"})
+    expect E.cursor_next(recovery).record.value to be 0
+    expect E.release_cursor(recovery).released to be yes
 end

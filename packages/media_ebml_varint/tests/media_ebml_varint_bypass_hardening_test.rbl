@@ -203,7 +203,7 @@ test "uint records reconcile value width position and empty metadata"
         next: 1,
         end_offset: 1,
         empty: no
-    }) to be yes
+    }) to be no
     set bad_uint_records to [
         {kind: "uint", bytes: [255], width: 2},
         {kind: "uint", bytes: [255], length: 2},
@@ -213,7 +213,6 @@ test "uint records reconcile value width position and empty metadata"
         {kind: "uint", bytes: [255], start: 0, next: 2},
         {kind: "uint", bytes: [255], start: 0, next: 1, end_offset: 2},
         {kind: "uint", bytes: [255], empty: yes},
-        {kind: "uint", bytes: [0], empty: no},
         {kind: "uint", bytes: [255], raw: 254},
         {kind: "uint", bytes: [255], raw_decimal: 254},
         {kind: "uint", bytes: [255], raw: nothing}
@@ -230,9 +229,14 @@ test "uint records reconcile value width position and empty metadata"
         expect caught to be yes
         expect contains(message, "media_ebml_varint:") to be yes
     end
-    // Native read_uint_at output still round-trips through the predicate.
-    expect E.is_unknown_size(E.read_uint_at([127, 255])) to be yes
+    // Valid non-sentinel uint bytes return no rather than raising.
+    expect E.is_unknown_size({kind: "uint", bytes: [0], empty: no}) to be no
+    // Native read_uint_at output is a raw integer record, never a VINT
+    // sentinel, and non-VINT byte patterns must answer no without raising.
+    expect E.is_unknown_size(E.read_uint_at([127, 255])) to be no
     expect E.is_unknown_size(E.read_uint_at([128])) to be no
+    expect E.is_unknown_size(E.read_uint_at([2])) to be no
+    expect E.is_unknown_size(E.read_uint_at([1, 255])) to be no
 end
 
 test "view records reconcile witness metadata in is_unknown_size"
