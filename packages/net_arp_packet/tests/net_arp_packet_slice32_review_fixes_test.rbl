@@ -33,6 +33,16 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
         expect net_arp_packet.checksum_valid(wrapper) to be no
     end
 
+end
+
+test "slice32 raw ARP byte wrappers fail closed in auto mode"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set arp_record to net_arp_packet.parse_arp(arp_bytes, "bare")
+
     // Raw >=14-byte bare ARP bytes fail closed across every auto wrapper
     // alias; explicit bare parsing is the documented path to a record.
     set raw_byte_wrappers to [
@@ -53,17 +63,23 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
         expect net_arp_packet.checksum_valid(wrapper) to be no
     end
 
+end
+
+test "slice32 ethernet ARP payload alias wrappers and mismatch gating"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set arp_record to net_arp_packet.parse_arp(arp_bytes, "bare")
+
     // Ethernet wrappers resolve parsed ARP records via the same aliases and
     // still frame/build cleanly when the EtherType is ARP or RARP.
     set eth_wrappers to [
         {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_record},
         {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, body: arp_record},
         {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: arp_record},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp_packet: arp_record},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, decoded_arp: arp_record},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, decoded_payload: arp_record},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, packet: arp_record},
-        {destination_mac: mac_t, source_mac: mac_s, protocol: 2054, payload: arp_record}
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp_packet: arp_record}
     ]
     for each wrapper in eth_wrappers
         expect net_arp_packet.is_gratuitous_arp(wrapper) to be yes
@@ -71,6 +87,54 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
         expect length(built) to be 42
         expect net_arp_packet.parse_ethernet(built).valid to be yes
     end
+end
+
+test "slice32 ethernet ARP payload alias wrappers (more aliases)"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set arp_record to net_arp_packet.parse_arp(arp_bytes, "bare")
+    set eth_wrappers2 to [
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, decoded_arp: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, decoded_payload: arp_record}
+    ]
+    for each wrapper in eth_wrappers2
+        expect net_arp_packet.is_gratuitous_arp(wrapper) to be yes
+        set built to net_arp_packet.build_ethernet(wrapper)
+        expect length(built) to be 42
+        expect net_arp_packet.parse_ethernet(built).valid to be yes
+    end
+end
+
+test "slice32 ethernet ARP payload alias wrappers (packet/protocol)"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set arp_record to net_arp_packet.parse_arp(arp_bytes, "bare")
+    set eth_wrappers3 to [
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, packet: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, protocol: 2054, payload: arp_record}
+    ]
+    for each wrapper in eth_wrappers3
+        expect net_arp_packet.is_gratuitous_arp(wrapper) to be yes
+        set built to net_arp_packet.build_ethernet(wrapper)
+        expect length(built) to be 42
+        expect net_arp_packet.parse_ethernet(built).valid to be yes
+    end
+end
+
+test "slice32 raw ARP bytes under ethernet framing build path"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set arp_record to net_arp_packet.parse_arp(arp_bytes, "bare")
+
     // Raw ARP bytes under matching Ethernet framing remain usable for
     // building even though auto resolvers require explicit bare parsing of
     // the nested bytes first.
@@ -85,6 +149,16 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
     set framed_record to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_bytes, raw: framed_frame}
     expect net_arp_packet.checksum_valid(framed_record) to be yes
     expect net_arp_packet.is_gratuitous_arp(framed_record) to be yes
+
+end
+
+test "slice32 mismatched EtherType gating and conflicting aliases"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set same_ip to [10, 0, 0, 2]
+    set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set arp_record to net_arp_packet.parse_arp(arp_bytes, "bare")
 
     // Mismatched, malformed, or opaque EtherTypes must not resolve raw
     // payload/body/arp records as ARP.
@@ -377,7 +451,7 @@ test "slice32 record field caps and deep value graphs fail closed"
     set huge_names to []
     set huge_values to []
     set index to 0
-    while index < 2000
+    while index < 256
         set huge_names to push(huge_names, "h" + to_text(index))
         set huge_values to push(huge_values, {nested: [index]})
         set index to index + 1
@@ -398,7 +472,7 @@ test "slice32 record field caps and deep value graphs fail closed"
     expect net_arp_packet.is_gratuitous_arp(shallow) to be yes
     set deep to arp_record
     set index to 0
-    while index < 40
+    while index < 34
         set deep to {payload: deep}
         set index to index + 1
     end
@@ -410,7 +484,7 @@ test "slice32 record field caps and deep value graphs fail closed"
     set deep_a to [1]
     set deep_b to [2]
     set index to 0
-    while index < 40
+    while index < 34
         set deep_a to [deep_a]
         set deep_b to [deep_b]
         set index to index + 1

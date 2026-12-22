@@ -11,7 +11,13 @@ test "slice51 auto classification fails closed on non-byte byte lists"
     expect net_arp_packet.checksum_valid(bad_ipv4) to be no
     expect net_arp_packet.is_gratuitous_arp(bad_ipv4) to be no
     expect net_arp_packet._npa_bytes_to_arp(bad_ipv4) is nothing to be yes
-    expect net_arp_packet.parse_ethernet(bad_ipv4).valid to be no
+    set caught_eth to no
+    try
+        net_arp_packet.parse_ethernet(bad_ipv4)
+    catch parse_eth_error
+        set caught_eth to yes
+    end
+    expect caught_eth to be yes
     set caught to no
     try
         net_arp_packet.parse_arp(bad_ipv4)
@@ -46,7 +52,7 @@ test "slice51 auto classification fails closed on non-byte byte lists"
 
     // Short structurally invalid lists fail closed too.
     expect net_arp_packet._npa_auto_interpretation([0, 1, "x", 4, 6, 4, 0, 1]).kind to be "invalid"
-    expect net_arp_packet._npa_auto_interpretation([0, 1, 2, true]).kind to be "invalid"
+    expect net_arp_packet._npa_auto_interpretation([0, 1, 2, yes]).kind to be "invalid"
 
     // Valid byte frames still classify normally.
     set mac_s to [0, 1, 2, 3, 8, 0]
@@ -190,8 +196,7 @@ test "slice51 record comparison charges key text bytes"
     set right to collections.namedtuple(right_names, right_values)
     expect net_arp_packet._npa_same_value(left, right) to be yes
     // One differing value fails equality.
-    set bad_values to values(right)
-    set bad_values[0] to 999
+    set bad_values to chain([999], skip(values(right), 1))
     set bad_right to collections.namedtuple(right_names, bad_values)
     expect net_arp_packet._npa_same_value(left, bad_right) to be no
 end

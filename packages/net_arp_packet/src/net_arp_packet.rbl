@@ -100,6 +100,78 @@ module net_arp_packet
         give back yes
     end
 
+    to _npa_utf8_len_capped(value, cap)
+        // Exact encoded UTF-8 byte count bounded by cap. Encoding happens in
+        // small slices and aborts as soon as cap is exceeded, so huge text
+        // values cannot force a full-size allocation before rejection. Returns
+        // -1 when value is not encodable text or its byte length exceeds cap.
+        if not is_text(value) then
+            give back -1
+        end
+        if not _npa_whole(cap) then
+            give back -1
+        end
+        set npa_ulc_cap to math.floor(cap)
+        if npa_ulc_cap < 0 then
+            give back -1
+        end
+        set npa_ulc_total to 0
+        set npa_ulc_pos to 0
+        set npa_ulc_step to 4096
+        set npa_ulc_done to no
+        while npa_ulc_done is no
+            set npa_ulc_take to npa_ulc_step
+            set npa_ulc_remaining to npa_ulc_cap - npa_ulc_total + 1
+            if npa_ulc_remaining < 1 then
+                set npa_ulc_remaining to 1
+            end
+            if npa_ulc_take > npa_ulc_remaining then
+                set npa_ulc_take to npa_ulc_remaining
+            end
+            if npa_ulc_take < 1 then
+                set npa_ulc_take to 1
+            end
+            set npa_ulc_piece to ""
+            set npa_ulc_got to no
+            try
+                set npa_ulc_piece to text.slice(value, npa_ulc_pos, npa_ulc_take)
+                set npa_ulc_got to yes
+            catch npa_ulc_slice_error
+                set npa_ulc_got to no
+            end
+            if not npa_ulc_got then
+                give back -1
+            end
+            if npa_ulc_piece is "" then
+                set npa_ulc_done to yes
+            else
+                set npa_ulc_bytes to nothing
+                set npa_ulc_encoded to no
+                try
+                    set npa_ulc_bytes to bytes.from_text(npa_ulc_piece)
+                    set npa_ulc_encoded to yes
+                catch npa_ulc_encode_error
+                    set npa_ulc_encoded to no
+                end
+                if not npa_ulc_encoded or not is_list(npa_ulc_bytes) then
+                    give back -1
+                end
+                set npa_ulc_total to npa_ulc_total + length(npa_ulc_bytes)
+                if npa_ulc_total > npa_ulc_cap then
+                    give back -1
+                end
+                set npa_ulc_pos to npa_ulc_pos + npa_ulc_take
+            end
+        end
+        give back npa_ulc_total
+    end
+
+    to _npa_utf8_len(value)
+        // Exact encoded UTF-8 byte count for text budgets, capped at the
+        // shared value-work budget so scalar/list payloads stay bounded.
+        give back _npa_utf8_len_capped(value, NPA_MAX_VALUE_NODES)
+    end
+
     to _npa_pad_min_length(value)
         // Canonicalize the `pad`/`pad_frame` control field to the minimum
         // frame length it requests, or nothing when the value is malformed.
@@ -312,6 +384,9 @@ module net_arp_packet
             // _npa_canonical_zero) to keep large-frame validation off repeated
             // module-scope helper lookups. The guards stay sequential because
             // `or` does not short-circuit non-number comparisons.
+            if npa_b_item is yes or npa_b_item is no then
+                give back _npa_fail(label + " byte at index " + to_text(npa_b_index) + " must be a whole number between 0 and 255")
+            end
             if not is_number(npa_b_item) then
                 give back _npa_fail(label + " byte at index " + to_text(npa_b_index) + " must be a whole number between 0 and 255")
             end
@@ -363,6 +438,9 @@ module net_arp_packet
             give back nothing
         end
         for each npa_tb_item in value
+            if npa_tb_item is yes or npa_tb_item is no then
+                give back nothing
+            end
             if not is_number(npa_tb_item) then
                 give back nothing
             end
@@ -387,8 +465,18 @@ module net_arp_packet
         // Defensive copy: builders must never alias caller-provided lists,
         // even on the no-padding fast path, so later mutations cannot corrupt
         // validation state.
+        if length(values) > NPA_MAX_FRAME_LENGTH then
+            give back []
+        end
         set npa_ez_out to _npa_clone_list(values)
-        set npa_ez_remaining to target_length - length(npa_ez_out)
+        if not _npa_whole(target_length) then
+            give back npa_ez_out
+        end
+        set npa_ez_target to math.floor(target_length)
+        if npa_ez_target < 0 or npa_ez_target > NPA_MAX_FRAME_LENGTH then
+            give back npa_ez_out
+        end
+        set npa_ez_remaining to npa_ez_target - length(npa_ez_out)
         if npa_ez_remaining <= 0 then
             give back npa_ez_out
         end
@@ -446,11 +534,11 @@ module net_arp_packet
         // Build a zero byte list natively from a NUL text run: text doubling
         // plus bytes.from_text is O(log n) runtime calls and linear in bytes,
         // avoiding per-element append chains on large frames.
-        if not is_number(count) or not _npa_whole(count) then
+        if not _npa_whole(count) then
             give back []
         end
         set npa_zl_remaining to math.floor(count)
-        if npa_zl_remaining <= 0 then
+        if npa_zl_remaining <= 0 or npa_zl_remaining > NPA_MAX_FRAME_LENGTH then
             give back []
         end
         set npa_zl_text to ""
@@ -816,7 +904,24 @@ module net_arp_packet
             if not is_text(npa_nb_name) then
                 give back no
             end
-            if length(npa_nb_name) > NPA_MAX_RECORD_KEY_LENGTH then
+            set npa_nb_len to length(npa_nb_name)
+            if npa_nb_len > NPA_MAX_RECORD_KEY_LENGTH then
+                give back no
+            end
+            // UTF-8 encodes one character in at most four bytes, so only
+            // names longer than a quarter of the byte cap can exceed it.
+            if npa_nb_len > 32 then
+                set npa_nb_bytes to _npa_utf8_len(npa_nb_name)
+                if npa_nb_bytes < 0 or npa_nb_bytes > NPA_MAX_RECORD_KEY_LENGTH then
+                    give back no
+                end
+            end
+        end
+        // Character count <= cap/4 guarantees encoded bytes <= cap (4 bytes
+        // per character max); only pay for UTF-8 encoding near the boundary.
+        if npa_nb_total > math.floor(NPA_MAX_RECORD_KEY_BYTES / 4) then
+            set npa_nb_bytes_total to _npa_utf8_len(join(names, ""))
+            if npa_nb_bytes_total < 0 or npa_nb_bytes_total > NPA_MAX_RECORD_KEY_BYTES then
                 give back no
             end
         end
@@ -845,6 +950,27 @@ module net_arp_packet
         end
         if npa_kbo_total > NPA_MAX_RECORD_KEY_BYTES then
             give back no
+        end
+        for each npa_kbo_name in names
+            if not is_text(npa_kbo_name) then
+                give back no
+            end
+            set npa_kbo_len to length(npa_kbo_name)
+            if npa_kbo_len > NPA_MAX_RECORD_KEY_LENGTH then
+                give back no
+            end
+            if npa_kbo_len > 32 then
+                set npa_kbo_bytes to _npa_utf8_len(npa_kbo_name)
+                if npa_kbo_bytes < 0 or npa_kbo_bytes > NPA_MAX_RECORD_KEY_LENGTH then
+                    give back no
+                end
+            end
+        end
+        if npa_kbo_total > math.floor(NPA_MAX_RECORD_KEY_BYTES / 4) then
+            set npa_kbo_bytes_total to _npa_utf8_len(join(names, ""))
+            if npa_kbo_bytes_total < 0 or npa_kbo_bytes_total > NPA_MAX_RECORD_KEY_BYTES then
+                give back no
+            end
         end
         give back yes
     end
@@ -1089,24 +1215,13 @@ module net_arp_packet
             give back fallback
         end
         set npa_f_index to 0
-        set npa_f_key_bytes to 0
-        while npa_f_index < length(npa_f_names)
+        set npa_f_count to length(npa_f_names)
+        while npa_f_index < npa_f_count
             set npa_f_key_name to npa_f_names[npa_f_index]
-            if not is_text(npa_f_key_name) then
-                give back fallback
-            end
-            set npa_f_key_len to length(npa_f_key_name)
-            if npa_f_key_len > NPA_MAX_RECORD_KEY_LENGTH then
-                give back fallback
-            end
-            set npa_f_key_bytes to npa_f_key_bytes + npa_f_key_len
-            if npa_f_key_bytes > NPA_MAX_RECORD_KEY_BYTES then
-                give back fallback
-            end
             if npa_f_key_name is name then
-                // Values were materialized once at admission and verified to
-                // be in lockstep with the cached names, so no per-lookup
-                // values(record) call can disagree with the key order.
+                // _npa_cache_values validates every cached key and re-binds
+                // values to the live record key order, so forged caches with
+                // oversized or reordered names fail closed here.
                 set npa_f_values to _npa_cache_values(record, cached_names)
                 if npa_f_values is nothing then
                     give back fallback
@@ -1115,6 +1230,9 @@ module net_arp_packet
                     give back fallback
                 end
                 give back npa_f_values[npa_f_index]
+            end
+            if not is_text(npa_f_key_name) then
+                give back fallback
             end
             set npa_f_index to npa_f_index + 1
         end
@@ -1130,22 +1248,15 @@ module net_arp_packet
         if npa_hf_names is nothing then
             give back no
         end
+        // Validate every cached key (including names after the match) so a
+        // forged cache with an oversized trailing key still fails closed.
+        if not _npa_key_bytes_ok(npa_hf_names) then
+            give back no
+        end
         set npa_hf_index to 0
-        set npa_hf_key_bytes to 0
-        while npa_hf_index < length(npa_hf_names)
-            set npa_hf_key_name to npa_hf_names[npa_hf_index]
-            if not is_text(npa_hf_key_name) then
-                give back no
-            end
-            set npa_hf_key_len to length(npa_hf_key_name)
-            if npa_hf_key_len > NPA_MAX_RECORD_KEY_LENGTH then
-                give back no
-            end
-            set npa_hf_key_bytes to npa_hf_key_bytes + npa_hf_key_len
-            if npa_hf_key_bytes > NPA_MAX_RECORD_KEY_BYTES then
-                give back no
-            end
-            if npa_hf_key_name is name then
+        set npa_hf_count to length(npa_hf_names)
+        while npa_hf_index < npa_hf_count
+            if npa_hf_names[npa_hf_index] is name then
                 give back yes
             end
             set npa_hf_index to npa_hf_index + 1
@@ -1211,7 +1322,17 @@ module net_arp_packet
             // the aggregate key bytes (for both operands) before any native
             // key-list equality or lookup runs.
             set npa_svd_right_names to npa_svd_right_keys.names
-            set npa_svd_key_bytes to length(join(npa_svd_names, "")) + length(join(npa_svd_right_names, ""))
+            set npa_svd_left_key_bytes to _npa_utf8_len_capped(join(npa_svd_names, ""), budget.remaining)
+            if npa_svd_left_key_bytes < 0 then
+                set budget.exceeded to yes
+                give back {same: no, budget: budget}
+            end
+            set npa_svd_right_key_bytes to _npa_utf8_len_capped(join(npa_svd_right_names, ""), budget.remaining - npa_svd_left_key_bytes)
+            if npa_svd_right_key_bytes < 0 then
+                set budget.exceeded to yes
+                give back {same: no, budget: budget}
+            end
+            set npa_svd_key_bytes to npa_svd_left_key_bytes + npa_svd_right_key_bytes
             set npa_svd_cost to length(npa_svd_names) * length(npa_svd_names)
             set npa_svd_field_cost to length(npa_svd_names)
             if npa_svd_key_bytes + npa_svd_cost + npa_svd_field_cost > budget.remaining then
@@ -1282,7 +1403,16 @@ module net_arp_packet
                     set npa_sv_bytes_only to no
                 end
                 if is_text(npa_sv_item) then
-                    set npa_sv_left_text to npa_sv_left_text + length(npa_sv_item)
+                    if budget.remaining - npa_sv_left_text < 0 then
+                        set budget.exceeded to yes
+                        give back {same: no, budget: budget}
+                    end
+                    set npa_sv_item_bytes to _npa_utf8_len_capped(npa_sv_item, budget.remaining - npa_sv_left_text)
+                    if npa_sv_item_bytes < 0 then
+                        set budget.exceeded to yes
+                        give back {same: no, budget: budget}
+                    end
+                    set npa_sv_left_text to npa_sv_left_text + npa_sv_item_bytes
                 end
             end
             // Native equality scans scalar payload bytes, so charge text
@@ -1336,7 +1466,16 @@ module net_arp_packet
                     set npa_sv_bytes_only to no
                 end
                 if is_text(npa_sv_item) then
-                    set npa_sv_right_text to npa_sv_right_text + length(npa_sv_item)
+                    if budget.remaining - npa_sv_right_text < 0 then
+                        set budget.exceeded to yes
+                        give back {same: no, budget: budget}
+                    end
+                    set npa_sv_item_bytes to _npa_utf8_len_capped(npa_sv_item, budget.remaining - npa_sv_right_text)
+                    if npa_sv_item_bytes < 0 then
+                        set budget.exceeded to yes
+                        give back {same: no, budget: budget}
+                    end
+                    set npa_sv_right_text to npa_sv_right_text + npa_sv_item_bytes
                 end
             end
             if npa_sv_right_text > budget.remaining then
@@ -1388,10 +1527,20 @@ module net_arp_packet
         // equal/conflicting text aliases cannot bypass the shared work budget.
         set npa_sv_scalar_cost to 0
         if is_text(left) then
-            set npa_sv_scalar_cost to npa_sv_scalar_cost + length(left)
+            set npa_sv_left_bytes to _npa_utf8_len_capped(left, budget.remaining)
+            if npa_sv_left_bytes < 0 then
+                set budget.exceeded to yes
+                give back {same: no, budget: budget}
+            end
+            set npa_sv_scalar_cost to npa_sv_scalar_cost + npa_sv_left_bytes
         end
         if is_text(right) then
-            set npa_sv_scalar_cost to npa_sv_scalar_cost + length(right)
+            set npa_sv_right_bytes to _npa_utf8_len_capped(right, budget.remaining - npa_sv_scalar_cost)
+            if npa_sv_right_bytes < 0 then
+                set budget.exceeded to yes
+                give back {same: no, budget: budget}
+            end
+            set npa_sv_scalar_cost to npa_sv_scalar_cost + npa_sv_right_bytes
         end
         if npa_sv_scalar_cost > budget.remaining then
             set budget.exceeded to yes
@@ -2650,6 +2799,12 @@ module net_arp_packet
         // 40) is a contradiction rather than a silent override.
         if npa_rac_pad_ctrl.present and npa_rac_min_present then
             if npa_rac_pad_ctrl.min is not npa_rac_min then
+                give back no
+            end
+        end
+        if _npa_has_field_c(record, cached_names, "allow_malformed") then
+            set npa_rac_allow to _npa_field_c(record, cached_names, "allow_malformed", nothing)
+            if npa_rac_allow is not yes and npa_rac_allow is not no then
                 give back no
             end
         end
@@ -4872,6 +5027,33 @@ module net_arp_packet
             end
             give back _npa_list_equal(npa_emv_left_mac, npa_emv_right_mac)
         end
+        if name is "is_arp" or name is "is_rarp" or name is "valid" or name is "protocol_valid" or name is "payload_valid" or name is "truncated" or name is "undersized" or name is "has_padding" then
+            if npa_emv_left is not yes and npa_emv_left is not no then
+                give back no
+            end
+            if npa_emv_right is not yes and npa_emv_right is not no then
+                give back no
+            end
+            give back npa_emv_left is npa_emv_right
+        end
+        if name is "padding_length" or name is "frame_length" or name is "length" or name is "header_length" or name is "payload_length" then
+            if not _npa_whole(npa_emv_left) or not _npa_whole(npa_emv_right) then
+                give back no
+            end
+            if npa_emv_left < 0 or npa_emv_right < 0 then
+                give back no
+            end
+            if math.floor(npa_emv_left) is not math.floor(npa_emv_right) then
+                give back no
+            end
+            give back yes
+        end
+        if name is "ethertype_name" or name is "type_name" then
+            if not is_text(npa_emv_left) or not is_text(npa_emv_right) then
+                give back no
+            end
+            give back npa_emv_left is npa_emv_right
+        end
         if is_list(npa_emv_left) or is_list(npa_emv_right) then
             if not is_list(npa_emv_left) or not is_list(npa_emv_right) then
                 give back no
@@ -5054,6 +5236,16 @@ module net_arp_packet
                 give back no
             end
         end
+        // `allow_malformed` is a builder control field and must be a strict
+        // yes/no boolean (explicit nothing is rejected). Validate it here so
+        // validators and resolvers fail closed on malformed control metadata
+        // exactly like build_ethernet does.
+        if _npa_has_field_c(record, cached_names, "allow_malformed") then
+            set npa_ecm_allow to _npa_field_c(record, cached_names, "allow_malformed", nothing)
+            if npa_ecm_allow is not yes and npa_ecm_allow is not no then
+                give back no
+            end
+        end
         give back yes
     end
 
@@ -5123,6 +5315,12 @@ module net_arp_packet
         if not is_list(raw_data) then
             give back no
         end
+        // Reject malformed control metadata (including allow_malformed) before
+        // expensive alias/payload resolution so every validator path fails
+        // closed cheaply and consistently with build_ethernet.
+        if not _npa_ra_controls_ok_c(record, cached_names) then
+            give back no
+        end
         if not _npa_eth_alias_values_ok_c(record, cached_names) then
             give back no
         end
@@ -5151,12 +5349,22 @@ module net_arp_packet
         end
         set npa_erc_payload to _npa_strict_field_any_c(record, cached_names, _npa_eth_payload_names(), nothing)
         if npa_erc_payload is nothing then
+            // Mirror build_ethernet/record resolution: a raw Ethernet record
+            // may declare its ARP payload through a nested arp/arp_packet
+            // alias rather than payload/data/body/packet.
+            set npa_erc_payload to _npa_eth_arp_alias_c(record, cached_names)
+        end
+        if npa_erc_payload is nothing then
             give back no
         end
-        set npa_erc_payload_bytes to _npa_try_bytes(npa_erc_payload, "Ethernet payload")
-        if npa_erc_payload_bytes is nothing then
-            give back no
+        set npa_erc_payload_cache to nothing
+        if is_record(npa_erc_payload) then
+            set npa_erc_payload_cache to _npa_capped_keys(npa_erc_payload)
+            if npa_erc_payload_cache is nothing then
+                give back no
+            end
         end
+        set npa_erc_payload_bytes to _npa_payload_bytes_c(npa_erc_payload, npa_erc_payload_cache, "Ethernet payload")
         if not _npa_list_equal(_npa_slice(raw_data, 0, 6), npa_erc_dst_bytes) then
             give back no
         end
@@ -5342,9 +5550,6 @@ module net_arp_packet
             if npa_be_arp_like and _npa_is_eth_rec_c(npa_be_record, npa_be_cache) then
                 give back _npa_fail("ambiguous record mixes ARP and Ethernet framing fields")
             end
-            if not _npa_eth_alias_values_ok_c(npa_be_record, npa_be_cache) then
-                give back _npa_fail("conflicting or incompatible Ethernet record aliases")
-            end
             set npa_be_raw to _npa_strict_field_any_c(npa_be_record, npa_be_cache, ["raw", "wire", "bytes"], nothing)
             set npa_be_dst to _npa_req_field_any_c(npa_be_record, npa_be_cache, _npa_eth_dst_mac_names(), "destination MAC")
             set npa_be_src to _npa_req_field_any_c(npa_be_record, npa_be_cache, _npa_eth_src_mac_names(), "source MAC")
@@ -5411,6 +5616,9 @@ module net_arp_packet
             end
             if npa_be_min_length is nothing and not (npa_be_pad_min is nothing) then
                 set npa_be_min_length to npa_be_pad_min
+            end
+            if not _npa_eth_alias_values_ok_c(npa_be_record, npa_be_cache) then
+                give back _npa_fail("conflicting or incompatible Ethernet record aliases")
             end
             if npa_be_payload is nothing then
                 if npa_be_arp_like then
@@ -5712,10 +5920,10 @@ module net_arp_packet
             end
             if _npa_is_eth_rec_c(npa_ra_current, npa_ra_cache) then
                 set npa_ra_is_eth to yes
-                if not _npa_eth_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
+                if not _npa_ra_controls_ok_c(npa_ra_current, npa_ra_cache) then
                     give back nothing
                 end
-                if not _npa_ra_controls_ok_c(npa_ra_current, npa_ra_cache) then
+                if not _npa_eth_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
                     give back nothing
                 end
                 if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["bytes", "raw", "wire"]) then
@@ -6090,6 +6298,11 @@ module net_arp_packet
         end
         if length(data) < 20 then
             give back no
+        end
+        for each npa_biov_byte in data
+            if not _npa_is_byte(npa_biov_byte) then
+                give back no
+            end
         end
         if math.floor(data[0] / 16) is not 4 then
             give back no

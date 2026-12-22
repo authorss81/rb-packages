@@ -23,20 +23,31 @@ test "slice29 pad_bytes metadata parity across validators"
         set i to i + 1
     end
 
-    // Matching numeric and byte-list pad_bytes metadata agree everywhere.
-    for each good_pad in [18, zeros18]
-        set good_record to {
-            destination_mac: mac_t,
-            source_mac: mac_s,
-            ethertype: 2054,
-            payload: parsed.payload,
-            raw: frame60,
-            pad_bytes: good_pad
-        }
-        expect net_arp_packet.checksum_valid(good_record) to be yes
-        expect net_arp_packet.is_gratuitous_arp(good_record) to be yes
-        expect net_arp_packet.build_ethernet(good_record) to be frame60
-    end
+    // Matching numeric pad_bytes metadata agrees everywhere.
+    set good_record_num to {
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        payload: parsed.payload,
+        raw: frame60,
+        pad_bytes: 18
+    }
+    expect net_arp_packet.checksum_valid(good_record_num) to be yes
+    expect net_arp_packet.is_gratuitous_arp(good_record_num) to be yes
+    expect net_arp_packet.build_ethernet(good_record_num) to be frame60
+
+    // Matching byte-list pad_bytes metadata agrees everywhere.
+    set good_record_bytes to {
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        payload: parsed.payload,
+        raw: frame60,
+        pad_bytes: zeros18
+    }
+    expect net_arp_packet.checksum_valid(good_record_bytes) to be yes
+    expect net_arp_packet.is_gratuitous_arp(good_record_bytes) to be yes
+    expect net_arp_packet.build_ethernet(good_record_bytes) to be frame60
 
     // Mismatched counts/lists must be rejected by validators and builder.
     set bad_pads to [0, 1, 17, 19, -1, 18.5, 65536, [], [0], [0, 0], [9, 0]]
@@ -290,47 +301,123 @@ test "slice29 no-raw Ethernet record resolution rejects bad control metadata"
     expect net_arp_packet.is_gratuitous_arp(good) to be yes
     expect length(net_arp_packet.build_ethernet(good)) to be 60
 
-    set bad_controls to [
-        {min_length: "bad"},
-        {min_length: -1},
-        {minimum_length: 1.5},
-        {pad_to: 65536},
-        {pad: "yes"},
-        {pad_frame: -1},
-        {pad: no, min_length: 60},
-        {pad_frame: no, pad_to: 60}
-    ]
-    for each control in bad_controls
-        set record to {
+    for each bad_min in ["bad", -1, 1.5, 65536]
+        set rec to {
             destination_mac: mac_t,
             source_mac: mac_s,
             ethertype: 2054,
-            payload: arp_record
+            payload: arp_record,
+            min_length: bad_min
         }
-        for each control_key in keys(control)
-            if control_key is "min_length" then
-                set record.min_length to control.min_length
-            end
-            if control_key is "minimum_length" then
-                set record.minimum_length to control.minimum_length
-            end
-            if control_key is "pad_to" then
-                set record.pad_to to control.pad_to
-            end
-            if control_key is "pad" then
-                set record.pad to control.pad
-            end
-            if control_key is "pad_frame" then
-                set record.pad_frame to control.pad_frame
-            end
-        end
-        expect net_arp_packet.is_gratuitous_arp(record) to be no
+        expect net_arp_packet.is_gratuitous_arp(rec) to be no
         set caught to no
         try
-            net_arp_packet.build_ethernet(record)
-        catch bad_control_error
+            net_arp_packet.build_ethernet(rec)
+        catch bad_min_error
             set caught to yes
         end
         expect caught to be yes
     end
+
+    for each bad_min2 in [-1, 1.5]
+        set rec2 to {
+            destination_mac: mac_t,
+            source_mac: mac_s,
+            ethertype: 2054,
+            payload: arp_record,
+            minimum_length: bad_min2
+        }
+        expect net_arp_packet.is_gratuitous_arp(rec2) to be no
+        set caught2 to no
+        try
+            net_arp_packet.build_ethernet(rec2)
+        catch bad_min2_error
+            set caught2 to yes
+        end
+        expect caught2 to be yes
+    end
+
+    set rec_pad_to to {
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        payload: arp_record,
+        pad_to: 65536
+    }
+    expect net_arp_packet.is_gratuitous_arp(rec_pad_to) to be no
+    set caught_pad_to to no
+    try
+        net_arp_packet.build_ethernet(rec_pad_to)
+    catch bad_pad_to_error
+        set caught_pad_to to yes
+    end
+    expect caught_pad_to to be yes
+
+    for each bad_pad in ["yes", -1]
+        set rec_pad to {
+            destination_mac: mac_t,
+            source_mac: mac_s,
+            ethertype: 2054,
+            payload: arp_record,
+            pad: bad_pad
+        }
+        expect net_arp_packet.is_gratuitous_arp(rec_pad) to be no
+        set caught_pad to no
+        try
+            net_arp_packet.build_ethernet(rec_pad)
+        catch bad_pad_error
+            set caught_pad to yes
+        end
+        expect caught_pad to be yes
+    end
+
+    set rec_pad_frame to {
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        payload: arp_record,
+        pad_frame: -1
+    }
+    expect net_arp_packet.is_gratuitous_arp(rec_pad_frame) to be no
+    set caught_pf to no
+    try
+        net_arp_packet.build_ethernet(rec_pad_frame)
+    catch bad_pf_error
+        set caught_pf to yes
+    end
+    expect caught_pf to be yes
+
+    set rec_contra to {
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        payload: arp_record,
+        pad: no,
+        min_length: 60
+    }
+    expect net_arp_packet.is_gratuitous_arp(rec_contra) to be no
+    set caught_contra to no
+    try
+        net_arp_packet.build_ethernet(rec_contra)
+    catch bad_contra_error
+        set caught_contra to yes
+    end
+    expect caught_contra to be yes
+
+    set rec_contra2 to {
+        destination_mac: mac_t,
+        source_mac: mac_s,
+        ethertype: 2054,
+        payload: arp_record,
+        pad_frame: no,
+        pad_to: 60
+    }
+    expect net_arp_packet.is_gratuitous_arp(rec_contra2) to be no
+    set caught_contra2 to no
+    try
+        net_arp_packet.build_ethernet(rec_contra2)
+    catch bad_contra2_error
+        set caught_contra2 to yes
+    end
+    expect caught_contra2 to be yes
 end
