@@ -55,14 +55,14 @@ test "slice3 helper: small_primes caps work and keeps tiny limits usable"
     catch error of Runtime failure
         set message to failure.message
     end
-    expect contains(message, "math_prime_sieve: limit must be at most 1000000") to be yes
+    expect contains(message, "math_prime_sieve: limit must be at most 10000") to be yes
     set message to ""
     try
         P._mps_small_primes(9007199254740991)
     catch error of Runtime failure
         set message to failure.message
     end
-    expect contains(message, "math_prime_sieve: limit must be at most 1000000") to be yes
+    expect contains(message, "math_prime_sieve: limit must be at most 10000") to be yes
     set message to ""
     try
         P._mps_small_primes(1000000.5)

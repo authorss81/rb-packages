@@ -94,14 +94,16 @@ deterministic Miller-Rabin test with the first twelve prime bases above that
 boundary. Factorization uses trial division up to `10^12` and Brent's variant
 of Pollard's rho with batched GCDs and exact decimal modular multiplication
 above it. A prime square is detected directly from its integer square root, so
-large-prime squares factor in constant time. Each `prime_factors` call carries a
+large-prime squares factor in constant time, and small prime divisors are
+extracted directly before rho iteration starts. Each `prime_factors` call carries a
 per-call work ceiling; if it is ever exhausted, the call raises the catchable
 package-prefixed error `math_prime_sieve: factorization exceeded the work limit`
 instead of running until the VM step budget aborts. `prime_sieve` accepts
 limits up to `1,000,000`; `nth_prime` accepts one-based positions up to
 `50,000`; oversize requests raise a package-prefixed runtime error before doing
-unbounded work. The sieve collects composite multiples and scans them in sorted
-order, so it stays pure Redblue without FFI or mutable byte buffers.
+unbounded work. The sieve uses a wheel-210 candidate pattern and collects
+composite multiples for sorted scanning, so it stays pure Redblue without FFI
+or mutable byte buffers.
 
 ## Attribution
 
@@ -132,6 +134,11 @@ rb test tests/math_prime_sieve_slice3_autoremediation_test.rbl
 rb test tests/math_prime_sieve_slice3_finalization_test.rbl
 rb test tests/math_prime_sieve_slice3_conformance_test.rbl
 rb test tests/math_prime_sieve_slice2_gap_hardening_test.rbl
+rb test tests/math_prime_sieve_slice2_completion_test.rbl
+rb test tests/math_prime_sieve_review_fix_test.rbl
+rb test tests/math_prime_sieve_resume_review_test.rbl
+rb test tests/math_prime_sieve_slice3_review_hardening_test.rbl
+rb test tests/math_prime_sieve_wip_resume_hardening_test.rbl
 ```
 
 The canonical `.rbl` suites mirror the original `.rb` suites, which remain
@@ -172,7 +179,11 @@ contiguous range, and factors the repunit and cross-boundary perfect-power
 families with exact product reconstruction. Regression coverage
 includes the exact large prime square `94,381,613^2`, the close near-ceiling
 semiprime `94,063,843 * 94,689,703`, a portfolio of safe-range semiprimes, the
-50,000th prime, and rejection-message checks for every documented cap.
+50,000th prime, and rejection-message checks for every documented cap. The
+WIP-resume hardening suite adds UTF-8, whitespace, and scientific-notation
+text rejections for every entry point, exact sub-cap sieve and nth-prime
+boundaries, trillion-scale twin pairs, above-boundary small divisors, and
+canonical modular helper behavior on negative operands and zero moduli.
 
 ## License
 
