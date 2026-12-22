@@ -144,8 +144,10 @@ accepted for packed bytes only, not for unpacked code lists.
 
 A record may instead be passed as the first argument:
 `{data: bytes, min_code_size: 8, max_output: 1000000}` or
-`{codes: [4, 0, 5], min_code_size: 2, strict: yes}`. Record input cannot mix
-`codes` with `data`/`bytes`, rejects `data`/`bytes` combined with
+`{codes: [4, 0, 5], min_code_size: 2, strict: yes}`. Record input must contain
+exactly one of `codes`, `data`, or `bytes` and must supply `min` or
+`min_code_size`; those checks run before option construction. Record input
+cannot mix `codes` with `data`/`bytes`, rejects `data`/`bytes` combined with
 `unpacked: yes` (or `codes` combined with `unpacked: no`), and cannot be
 combined with a positional minimum/options argument.
 
@@ -155,6 +157,15 @@ Decodes an already-unpacked list of integer codes. This is useful for checking
 width-boundary and malformed-code handling. It accepts the same optional
 `options` record as `lzw_decode`, including `max_input` (default 266,240
 codes), `max_output`, `max_codes`, and `strict`.
+
+## Testing seam
+
+The six documented public functions above are the supported API. The
+underscore-prefixed helpers in `src/media_gif_lzw.rbl` are internal
+implementation details, but they remain reachable by direct module import as a
+stable seam for the package's direct hardening tests (notably
+`_mg_copy_list`, `_mg_write_code`, and `_mg_sanitize_token`). Renaming or
+removing them requires updating those tests.
 
 ## Example
 

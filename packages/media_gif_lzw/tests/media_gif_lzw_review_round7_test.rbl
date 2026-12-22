@@ -299,3 +299,212 @@ test "_mg_write_code does not mutate caller output on success or failure"
     expect contains(failure_message, "max_output of 3") to be yes
     expect out2 to be [9, 8]
 end
+
+test "_mg_sanitize_token validates direct-helper arguments and bounds work"
+    import media_gif_lzw to L
+    set caught to no
+    set failure_message to ""
+    try
+        L._mg_sanitize_token(42, 8, no)
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
+        set caught to yes
+        set failure_message to failure.message
+    end
+    expect caught to be yes
+    expect contains(failure_message, "token value must be text") to be yes
+    set bad_calls to [
+        {kind: "neg", max: -1, space: no},
+        {kind: "over", max: 65, space: no},
+        {kind: "text", max: "8", space: no},
+        {kind: "fraction", max: 1.5, space: no},
+        {kind: "space", max: 8, space: "yes"}
+    ]
+    for each item in bad_calls
+        set caught to no
+        set failure_message to ""
+        try
+            if item.kind is "text" then
+                L._mg_sanitize_token("abc", "8", item.space)
+            else if item.kind is "space" then
+                L._mg_sanitize_token("abc", item.max, "maybe")
+            else
+                L._mg_sanitize_token("abc", item.max, item.space)
+            end
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
+            set caught to yes
+            set failure_message to failure.message
+        end
+        expect caught to be yes
+        expect contains(failure_message, "media_gif_lzw: ") to be yes
+    end
+    expect L._mg_sanitize_token("a b", 8, yes) to be "a b"
+    expect L._mg_sanitize_token("a b", 8, no) to be "a?b"
+    expect L._mg_sanitize_token("abc", 0, no) to be "..."
+    // A very large text argument must only scan max_chars characters.
+    set big to "a"
+    set index to 0
+    while index < 18
+        set big to big + big
+        set index to index + 1
+    end
+    expect length(big) to be 262144
+    set token to L._mg_sanitize_token(big, 64, no)
+    expect length(token) to be 67
+    expect contains(token, "...") to be yes
+    expect L._mg_sanitize_token("0123456789", 64, no) to be "0123456789"
+end
+
+test "_mg_copy_list enforces a bounded source ceiling without mutating input"
+    import media_gif_lzw to L
+    set source to []
+    set index to 0
+    while index < 4096
+        append("source", index % 256)
+        set index to index + 1
+    end
+    set copy to L._mg_copy_list(source)
+    expect length(copy) to be 4096
+    expect copy[0] to be 0
+    expect copy[4095] to be 255
+    expect source[4095] to be 255
+    append("source", 1)
+    set caught to no
+    set failure_message to ""
+    try
+        L._mg_copy_list(source)
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
+        set caught to yes
+        set failure_message to failure.message
+    end
+    expect caught to be yes
+    expect contains(failure_message, "state list source exceeds ceiling") to be yes
+    expect length(source) to be 4097
+    set caught to no
+    try
+        L._mg_copy_list("not a list")
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "_mg_write_code validates code width, safe-integer bounds, and output ceiling"
+    import media_gif_lzw to L
+    set ok to L._mg_write_code([], 0, 0, 7, 3, nothing)
+    expect ok.buffer to be 7
+    expect ok.nbits to be 3
+    expect ok.out to be []
+    set ok2 to L._mg_write_code([], 0, 0, 4095, 12, nothing)
+    expect ok2.buffer to be 15
+    expect ok2.nbits to be 4
+    expect ok2.out to be [255]
+    set caught to no
+    set failure_message to ""
+    try
+        L._mg_write_code([], 0, 0, 8, 3, nothing)
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
+        set caught to yes
+        set failure_message to failure.message
+    end
+    expect caught to be yes
+    expect contains(failure_message, "less than 8") to be yes
+    set bad_buffers to [9007199254740992, 9007199254740991]
+    set index to 0
+    while index < length(bad_buffers)
+        set caught to no
+        set failure_message to ""
+        try
+            if index is 0 then
+                L._mg_write_code([], bad_buffers[index], 0, 1, 3, nothing)
+            else
+                L._mg_write_code([], bad_buffers[index], 7, 7, 3, nothing)
+            end
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
+            set caught to yes
+            set failure_message to failure.message
+        end
+        expect caught to be yes
+        expect contains(failure_message, "safe integer") to be yes
+        set index to index + 1
+    end
+    set caught to no
+    set failure_message to ""
+    try
+        L._mg_write_code([], 0, 0, 1, 3, 9007199254740992)
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
+        set caught to yes
+        set failure_message to failure.message
+    end
+    expect caught to be yes
+    expect contains(failure_message, "safe integer") to be yes
+    set out_len to [1, 2, 3]
+    set caught to no
+    set failure_message to ""
+    try
+        L._mg_write_code(out_len, 0, 0, 4, 12, 2)
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
+        set caught to yes
+        set failure_message to failure.message
+    end
+    expect caught to be yes
+    expect contains(failure_message, "max_output of 2") to be yes
+    expect out_len to be [1, 2, 3]
+    // Oversized caller output fails with a package-prefixed error before copy.
+    set huge_out to []
+    set index to 0
+    while index < 262145
+        append("huge_out", 0)
+        set index to index + 1
+    end
+    set caught to no
+    set failure_message to ""
+    try
+        L._mg_write_code(huge_out, 0, 0, 1, 3, nothing)
+    catch error of Runtime failure
+        expect contains(failure.message, "media_gif_lzw: ") to be yes
+        set caught to yes
+        set failure_message to failure.message
+    end
+    expect caught to be yes
+    expect contains(failure_message, "work ceiling") to be yes
+    expect length(huge_out) to be 262145
+end
+
+test "decode records reject missing input source and minimum code size before option construction"
+    import media_gif_lzw to L
+    set malformed to [
+        {record: {min_code_size: 2}, expected: "must contain one of codes, data, or bytes"},
+        {record: {min: 2}, expected: "must contain one of codes, data, or bytes"},
+        {record: {}, expected: "must contain one of codes, data, or bytes"},
+        {record: {codes: [4, 0, 5]}, expected: "requires min or min_code_size"},
+        {record: {data: [68, 52, 5]}, expected: "requires min or min_code_size"},
+        {record: {bytes: [68, 52, 5]}, expected: "requires min or min_code_size"},
+        {record: {codes: [4, 0, 5], strict: yes}, expected: "requires min or min_code_size"},
+        {record: {codes: [4, 0, 5], data: [68, 52, 5], min_code_size: 2}, expected: "only one of codes, data, or bytes"}
+    ]
+    for each item in malformed
+        set caught to no
+        set failure_message to ""
+        try
+            L.lzw_decode(item.record)
+        catch error of Runtime failure
+            expect contains(failure.message, "media_gif_lzw: ") to be yes
+            set caught to yes
+            set failure_message to failure.message
+        end
+        expect caught to be yes
+        expect contains(failure_message, item.expected) to be yes
+    end
+    // Valid records still decode normally after the stricter validation.
+    expect L.lzw_decode({codes: [4, 0, 5], min_code_size: 2}) to be [0]
+    expect L.lzw_decode({data: [68, 52, 5], min: 2}) to be [0, 1, 2, 3]
+    expect L.lzw_decode({bytes: [68, 52, 5], min_code_size: 2}) to be [0, 1, 2, 3]
+end
