@@ -184,9 +184,7 @@ is_safe_to_inline("image/svg+xml")   // no
 - Unicode filenames keep ASCII extension semantics; case folding is ASCII-only,
   so fullwidth or homoglyph suffixes such as `file.ＨＴＭＬ` intentionally resolve
   to `nothing` rather than being normalized to `html`. Percent-encoded dots,
-  extensions, and schemes are intentionally not decoded. Percent-encoded path
-  segments are validated as strict UTF-8: malformed or overlong encodings,
-  surrogates, and encoded C1/format/bidi controls fail closed.
+  extensions, and schemes are intentionally not decoded.
 
 ## Ambiguous extensions
 
@@ -252,8 +250,6 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice5_review_fixes_test.rb
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_authority_hardening_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_type_safety_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_resume_hardening_test.rbl
-rb test packages/web_mime_sniff/tests/web_mime_sniff_slice6_authority_percent_test.rbl
-rb test packages/web_mime_sniff/tests/web_mime_sniff_slice7_edge_hardening_test.rbl
 ```
 
 All suites use the canonical `.rbl` extension with no `.rb` mirror. Slice 3
