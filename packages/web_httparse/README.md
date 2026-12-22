@@ -69,8 +69,23 @@ line.reason            // "Not Found"
 
 Parses a bare header block up to and including the terminating empty line. It
 returns `headers`, `count`, `header_count`, and `consumed`. Each header record
-contains `name`, `value`, `name_span`, `value_span`, `name_start`, `name_end`,
-`value_start`, `value_end`, `index`, and `folded`.
+contains `name`, `value`, `name_span`, `value_span`, `value_span_kind`,
+`value_segments`, `name_start`, `name_end`, `value_start`, `value_end`, `index`,
+and `folded`.
+
+All spans and `consumed` are offsets into the decoded byte stream, not text
+character indexes. For ASCII inputs they are identical to text indexes; for
+non-ASCII text, slice `bytes.from_text(input)` (or pass a byte list) using the
+returned spans. `name_bytes`/`value_bytes` always expose the raw bytes.
+
+For a folded header, `value` and `value_bytes` are the normalized value with a
+single space between continuation segments (invalid UTF-8 values are exposed
+only through raw bytes with `value_utf8_valid: no` and `value: ""`), while `value_span` (and
+`value_start`/`value_end`) covers the contiguous raw source range including
+CRLF and fold whitespace. In that case `value_span_kind` is `"raw_folded"` and
+`value_segments` lists the contiguous spans of each non-whitespace segment that
+contributed to the normalized value. Unfolded headers have
+`value_span_kind: "exact"` and `value_span` matches `value_bytes` directly.
 
 Strict headers-only parsing is the default: start lines are not sniffed or
 silently skipped, so a forged `GET ...` or `HTTP/1.x ...` first line is rejected
@@ -78,7 +93,10 @@ as a malformed header. For complete messages, pass an explicit mode or offset:
 
 - `{skip_start_line: yes}` (or `{start_line: "skip"}`, `{mode: "message"}`) skips
   only a syntactically complete request-line or status-line prefix.
-- `{offset: byte_offset}` starts directly at an already-parsed offset.
+- `{offset: byte_offset}` starts at an already-parsed byte offset that must be
+  `0` or the start of a header line (immediately after CRLF, or after LF when
+  `allow_lf` is enabled); offsets inside a line or between CR and LF return
+  `invalid_offset`.
 - `{headers_only: yes}` forces headers-only even if `skip_start_line` is set.
 - `{allow_lf: yes}` opts into LF-only framing; otherwise a bare LF returns
   `bare_lf`.
@@ -99,7 +117,17 @@ fall back safely without raising.
 - Obs-fold continuation lines are appended to the previous header value with a
   single space in linear time. A continuation without a previous header is an
   error.
-- Oversized header lists return `error_code: "too_many_headers"`.
+- Start-line skipping fails closed: a line that is not a valid request-line or
+  status-line returns an error (`missing_colon`) instead of being reinterpreted
+  as a header; partial lines return `partial` and malformed line endings return
+  `bare_lf`/`bare_cr`.
+- Text input is converted to UTF-8 in bounded chunks and rejected with
+  `input_too_large` as soon as the byte budget is exceeded, preventing hostile
+  multi-byte text from expanding into an oversized temporary allocation.
+- Oversized header lists return `error_code: "too_many_headers"` for framing
+  validators and the parser; lookup helpers inspect the full list.
+- Partial and error results expose only committed headers, never an uncommitted
+  pending header whose value could still change with more input.
 - Non-list/non-text input and invalid byte elements return `invalid_input` or
   `invalid_byte`; malformed offsets return `invalid_offset`.
 
@@ -140,14 +168,30 @@ elements are rejected with `no`. The function never raises.
   malformed containers return `invalid_content_length`; values above
   `9007199254740991` return `content_length_overflow`.
 - `content_length(headers)` resolves duplicate headers and comma-separated lists,
-  accepts a parse-result record, skips malformed non-text records, and reports
-  `conflicting_content_length` when values disagree.
-- `has_transfer_encoding(headers)` reports `yes` only for non-empty text
-  Transfer-Encoding fields.
+  accepts a parse-result record, decodes byte-list values consistently, and
+  reports `conflicting_content_length` when values disagree. Any present but
+  malformed `Content-Length` record fails closed with `invalid_content_length`.
+- `content_length(headers)` and `has_transfer_encoding(headers)` inspect raw
+  `value_bytes` when present (falling back to text `value` or byte-list `value`),
+  so accepted invalid-UTF-8/obs-text fields are never silently treated as empty.
+  `has_transfer_encoding` returns `yes` for any non-OWS raw value byte, including
+  invalid UTF-8, and fails closed (`yes`) for malformed or oversized TE records.
+- `find_header` and `header_values` inspect every list entry without truncation,
+  skip malformed records, and refuse records with invalid-UTF-8 values rather
+  than returning a truncated text value.
+- Direct helper calls are bounded: header lists are capped at
+  `MAX_HEADER_COUNT`, values at `MAX_HEADER_VALUE_LENGTH`, comma-separated parts
+  at `MAX_CONTENT_LENGTH_PARTS`/`MAX_TRANSFER_ENCODING_PARTS`, names at
+  `MAX_HEADER_NAME_LENGTH`, and case-insensitive name comparisons never convert
+  an unbounded string. Oversized framing values return `header_value_too_long`;
+  excessive comma lists return `too_many_content_lengths` or
+  `too_many_transfer_encodings`.
 - `smuggling_conflicts(headers)` reports framing ambiguities:
   `transfer_encoding_and_content_length`, `conflicting_content_length`,
   `invalid_content_length`, `content_length_overflow`,
   `invalid_transfer_encoding`, `duplicate_chunked`, and `chunked_not_final`.
+  Transfer-Encoding framing fails closed unless the final transfer coding is
+  `chunked` (non-chunked forms such as `gzip` return `chunked_not_final`).
 - `validate_framing_headers(headers)` and its alias `validate_framing(headers)`
   summarize `content_length`, `has_content_length`, `has_transfer_encoding`,
   `chunked`, `transfer_encoding`, and `conflicts` with an `ok`/`status` result.
@@ -170,6 +214,10 @@ and can reject obs-fold with `{reject_obs_fold: yes}`,
   (`header_value_too_long`).
 - `MAX_CONTINUATION_COUNT`: obs-fold continuations per header, 1024
   (`too_many_continuations`).
+- `MAX_CONTENT_LENGTH_PARTS`: comma-separated Content-Length list parts per
+  header, 1024 (`too_many_content_lengths`).
+- `MAX_TRANSFER_ENCODING_PARTS`: comma-separated Transfer-Encoding list parts
+  per header, 1024 (`too_many_transfer_encodings`).
 
 ## Attribution
 

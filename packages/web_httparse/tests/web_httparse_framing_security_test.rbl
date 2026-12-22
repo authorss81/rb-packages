@@ -47,7 +47,11 @@ test "content_length resolves duplicates, comma lists, conflicts, and absence"
     expect H.content_length([{name: "Content-Length", value: "5, 6"}]).error_code to be "conflicting_content_length"
     expect H.content_length([{name: "Content-Length", value: "abc"}]).error_code to be "invalid_content_length"
     set malformed to [{name: 42, value: "1"}, {name: "Content-Length", value: 42}, {name: "Content-Length", value: "3"}]
-    expect H.content_length(malformed).value to be 3
+    expect H.content_length(malformed).ok to be no
+    expect H.content_length(malformed).error_code to be "invalid_content_length"
+    expect H.content_length([{name: "Content-Length", value: [53]}]).value to be 5
+    expect H.content_length([{name: "Content-Length", value: [53, 56]}]).value to be 58
+    expect H.content_length([{name: "Content-Length"}]).error_code to be "invalid_content_length"
     set parsed to H.parse_headers("Content-Length: 9\r\n\r\n")
     expect H.content_length(parsed).value to be 9
 end
@@ -60,7 +64,9 @@ test "has_transfer_encoding detects non-empty transfer-encoding fields"
     expect H.has_transfer_encoding([{name: "transfer-encoding", value: "gzip, chunked"}]) to be yes
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: ""}]) to be no
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "   "}]) to be no
-    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: 42}]) to be no
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: 42}]) to be yes
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: [99, 104, 117, 110, 107, 101, 100]}]) to be yes
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding"}]) to be yes
     set parsed to H.parse_headers("Transfer-Encoding: chunked\r\n\r\n")
     expect H.has_transfer_encoding(parsed) to be yes
 end
@@ -75,6 +81,11 @@ test "smuggling_conflicts reports framing ambiguities"
     expect clean_cl.ok to be yes
     set clean_chunked to H.smuggling_conflicts([{name: "Transfer-Encoding", value: "gzip, chunked"}])
     expect clean_chunked.ok to be yes
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding", value: "gzip"}]).ok to be no
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding", value: "gzip"}]).error_code to be "chunked_not_final"
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding", value: 42}]).error_code to be "invalid_transfer_encoding"
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding"}]).error_code to be "invalid_transfer_encoding"
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding", value: [103, 122, 105, 112]}]).error_code to be "chunked_not_final"
     set both to H.smuggling_conflicts([{name: "Content-Length", value: "5"}, {name: "Transfer-Encoding", value: "chunked"}])
     expect both.ok to be no
     expect both.has_conflict to be yes
@@ -104,6 +115,8 @@ test "validate_framing_headers and validate_framing summarize valid framing"
     set via_alias to H.validate_framing(parsed.headers)
     expect via_alias.ok to be yes
     expect via_alias.content_length to be 12
+    expect H.validate_framing_headers([{name: "Transfer-Encoding", value: "gzip"}]).ok to be no
+    expect H.validate_framing_headers([{name: "Transfer-Encoding", value: "gzip"}]).error_code to be "chunked_not_final"
     set chunked to H.validate_framing_headers(H.parse_headers("Transfer-Encoding: gzip, chunked\r\n\r\n"))
     expect chunked.ok to be yes
     expect chunked.has_transfer_encoding to be yes
@@ -138,6 +151,7 @@ test "strict and reject options enforce obs-fold and smuggling rules"
     expect H.parse_headers("Content-Length: 5\r\nContent-Length: 6\r\n\r\n", {reject_smuggling: yes}).error_code to be "conflicting_content_length"
     expect H.parse_headers("Content-Length: nope\r\n\r\n", {reject_smuggling: yes}).error_code to be "invalid_content_length"
     expect H.parse_headers("Transfer-Encoding: chunked, gzip\r\n\r\n", {strict_framing: yes}).error_code to be "chunked_not_final"
+    expect H.parse_headers("Transfer-Encoding: gzip\r\n\r\n", {strict_framing: yes}).error_code to be "chunked_not_final"
     expect H.parse_headers("Transfer-Encoding: gzip, chunked\r\n\r\n", {strict_framing: yes}).status to be "complete"
     expect H.parse_headers("Content-Length: 5\r\nHost: x\r\n\r\n", {strict: yes}).status to be "complete"
 end
@@ -238,9 +252,11 @@ test "raw bytes and UTF-8 validity are exposed for headers and status reasons"
     expect folded.headers[0].value_utf8_valid to be yes
     set folded_bad to H.parse_headers(chain(bytes.from_text("X: a\r\n "), [255, 13, 10, 13, 10]))
     expect folded_bad.status to be "complete"
-    expect folded_bad.headers[0].value to be "a"
+    expect folded_bad.headers[0].value to be ""
     expect folded_bad.headers[0].value_bytes to be [97, 32, 255]
     expect folded_bad.headers[0].value_utf8_valid to be no
+    expect H.find_header(folded_bad, "X") to be nothing
+    expect H.header_values(folded_bad, "X") to be []
     set status_bad to H.parse_status_line(chain(bytes.from_text("HTTP/1.1 200 "), [255, 13, 10]))
     expect status_bad.status to be "complete"
     expect status_bad.reason to be ""
@@ -251,4 +267,99 @@ test "raw bytes and UTF-8 validity are exposed for headers and status reasons"
     set status_ok to H.parse_status_line("HTTP/1.1 200 OK\r\n")
     expect status_ok.reason_bytes to be bytes.from_text("OK")
     expect status_ok.reason_utf8_valid to be yes
+end
+
+test "non-chunked transfer-encoding fails closed for all forms"
+    import web_httparse to H
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: "gzip"}]) to be yes
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding", value: "gzip"}]).ok to be no
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding", value: "gzip"}]).error_code to be "chunked_not_final"
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding", value: "deflate"}]).ok to be no
+    expect H.validate_framing_headers([{name: "Transfer-Encoding", value: "gzip"}]).ok to be no
+    expect H.validate_framing([{name: "Transfer-Encoding", value: "gzip"}]).ok to be no
+    expect H.parse_headers("Transfer-Encoding: gzip\r\n\r\n", {strict_framing: yes}).error_code to be "chunked_not_final"
+    expect H.parse_headers("Transfer-Encoding: gzip\r\n\r\n", {reject_smuggling: yes}).status to be "error"
+    expect H.parse_headers("Transfer-Encoding: gzip\r\nTransfer-Encoding: deflate\r\n\r\n", {strict_framing: yes}).ok to be no
+    expect H.smuggling_conflicts([{name: "Transfer-Encoding", value: "gzip"}, {name: "Transfer-Encoding", value: "chunked"}]).ok to be yes
+end
+
+test "malformed framing records decode byte lists and fail closed"
+    import web_httparse to H
+    expect H.content_length([{name: "Content-Length", value: [53]}]).value to be 5
+    expect H.content_length([{name: "Content-Length", value: [53, 44, 32, 53]}]).value to be 5
+    expect H.content_length([{name: "Content-Length", value: [53, 256]}]).error_code to be "invalid_content_length"
+    expect H.content_length([{name: "Content-Length", value: [53.5]}]).error_code to be "invalid_content_length"
+    expect H.content_length([{name: "Content-Length", value: nothing}]).error_code to be "invalid_content_length"
+    expect H.content_length([{name: "Content-Length", value: yes}]).error_code to be "invalid_content_length"
+    expect H.content_length([{name: "Content-Length"}]).error_code to be "invalid_content_length"
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: [103, 122, 105, 112]}]) to be yes
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: nothing}]) to be yes
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding"}]) to be yes
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: [256]}]) to be yes
+    set bad_te to H.smuggling_conflicts([{name: "Transfer-Encoding", value: nothing}])
+    expect bad_te.ok to be no
+    expect bad_te.error_code to be "invalid_transfer_encoding"
+    set missing_te to H.smuggling_conflicts([{name: "Transfer-Encoding"}])
+    expect missing_te.ok to be no
+    expect missing_te.error_code to be "invalid_transfer_encoding"
+    set bad_both to H.smuggling_conflicts([{name: "Content-Length", value: [53]}, {name: "Transfer-Encoding", value: "chunked"}])
+    expect bad_both.error_code to be "transfer_encoding_and_content_length"
+end
+
+test "header helpers inspect entries beyond MAX_HEADER_COUNT without silent truncation"
+    import web_httparse to H
+    set headers to [{name: "X-Filler", value: "v"}]
+    while length(headers) < 65536
+        set headers to chain(headers, headers)
+    end
+    expect length(headers) to be 65536
+    set with_te to push(headers, {name: "Transfer-Encoding", value: "chunked"})
+    expect H.has_transfer_encoding(with_te) to be yes
+    set with_host to push(headers, {name: "Host", value: "late.example"})
+    expect H.find_header(with_host, "host").value to be "late.example"
+    expect H.header_values(with_host, "host") to be ["late.example"]
+    expect H.content_length(with_host).error_code to be "too_many_headers"
+    expect H.validate_framing_headers(with_host).error_code to be "too_many_headers"
+end
+
+test "partial and error results never expose uncommitted pending headers"
+    import web_httparse to H
+    set partial to H.parse_headers("Content-Length: 1")
+    expect partial.status to be "partial"
+    expect partial.count to be 0
+    expect partial.headers to be []
+    expect H.content_length(partial).present to be no
+    set partial2 to H.parse_headers("Content-Length: 1\r\n")
+    expect partial2.status to be "partial"
+    expect partial2.count to be 0
+    expect partial2.headers to be []
+    set error_pending to H.parse_headers("Content-Length: 1\r\n bad\r\n\r\n")
+    expect error_pending.status to be "error"
+    expect error_pending.error_code to be "invalid_header_value"
+    expect error_pending.count to be 0
+    expect error_pending.headers to be []
+    set committed_then_error to H.parse_headers("Host: x\r\nBad Header: y\r\n\r\n")
+    expect committed_then_error.status to be "error"
+    expect committed_then_error.error_code to be "invalid_header_name"
+    expect committed_then_error.count to be 1
+    expect committed_then_error.headers[0].name to be "Host"
+end
+
+test "invalid UTF-8 text lookups fail closed instead of truncating values"
+    import web_httparse to H
+    set parsed to H.parse_headers(chain(bytes.from_text("X: a\r\n "), [255, 13, 10, 13, 10]))
+    expect parsed.headers[0].value to be ""
+    expect parsed.headers[0].value_utf8_valid to be no
+    expect H.find_header(parsed, "X") to be nothing
+    expect H.find_header(parsed.headers, "x") to be nothing
+    expect H.header_values(parsed, "x") to be []
+    set raw to H.parse_headers([88, 58, 32, 255, 13, 10, 13, 10])
+    expect H.find_header(raw, "X") to be nothing
+    expect H.header_values(raw, "X") to be []
+    set direct to [{name: "X", value: "truncated", value_bytes: [97, 32, 255]}]
+    expect H.find_header(direct, "X") to be nothing
+    expect H.header_values(direct, "X") to be []
+    set valid_after_bad to [{name: "X", value_utf8_valid: no, value: ""}, {name: "X", value: "ok"}]
+    expect H.find_header(valid_after_bad, "X").value to be "ok"
+    expect H.header_values(valid_after_bad, "X") to be ["ok"]
 end

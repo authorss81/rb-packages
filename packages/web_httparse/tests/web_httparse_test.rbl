@@ -126,7 +126,8 @@ test "truncated header blocks return partial instead of error"
     expect no_blank.status to be "partial"
     expect no_blank.partial to be yes
     expect no_blank.error to be nothing
-    expect no_blank.count to be 1
+    expect no_blank.count to be 0
+    expect length(no_blank.headers) to be 0
     set empty to H.parse_headers("")
     expect empty.status to be "partial"
     set partial_cr to H.parse_headers("Host: x\r\n\r")
