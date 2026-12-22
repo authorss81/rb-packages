@@ -53,7 +53,19 @@ test "slice12: to_rgba and read_pixel reject malformed image-like records consis
         {width: 1, height: 1, r: 1, g: 2, b: 3},
         {width: 1, height: 1, bit_count: 24},
         {width: 1, height: 1, rgba: [1, 2, 3, 255], bit_count: 16},
-        {height: 1, pixels: [1, 2, 3, 255]}
+        {height: 1, pixels: [1, 2, 3, 255]},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], data_offset: -1},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], data_offset: 54, pixel_offset: 55},
+        {width: 1, height: 1, pixels: [1, 2, 3, 255], pixel_offset: "bad"},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], file_size: -1},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], file_size: "bad"},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], dib_header_size: -1},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], dib_header_size: 41},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], data_offset: 54, header: {data_offset: 55}},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], file_size: 58, header: {file_size: 59}},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], dib_header_size: 40, header: {dib_header_size: 108}},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], header: {file_size: -1}},
+        {width: 1, height: 1, rgba: [1, 2, 3, 255], header: {data_offset: "bad"}}
     ]
     for each record in image_like
         for each mode in ["rgba", "read"]

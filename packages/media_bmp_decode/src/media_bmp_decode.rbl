@@ -18,6 +18,13 @@
 // Apache-2.0), and the public-domain BMP specification. This is an original
 // pure Redblue implementation with no FFI or native shims.
 module media_bmp_decode
+    // Adding +0 turns any negative-zero byte into a positive literal zero.
+    // Kept at module scope with a minimal body so passing it to map keeps
+    // per-element environment copying negligible on cap-size byte buffers.
+    to _mbd_plus_zero(value)
+        give back value + 0
+    end
+
     constant BMP_SIGNATURE_TEXT to "BM"
     constant FILE_HEADER_SIZE to 14
     constant CORE_HEADER_SIZE to 12
@@ -46,6 +53,14 @@ module media_bmp_decode
     // batch of max-size decodes cannot pin hundreds of millions of elements.
     set _mbd_decoded_registry_pixels to 0
     set _mbd_decoded_registry_pixel_limit to MAX_PIXELS
+    // Bounded cache of validated, negative-zero-normalized byte buffers.
+    // Native deep equality on immutable value-semantic lists makes repeated
+    // validation/normalization of the same cap-size flat image alias O(1) in
+    // VM steps, while the bounded entry/element caps keep retained memory flat.
+    set _mbd_normalized_cache to []
+    set _mbd_normalized_cache_entries to 4
+    set _mbd_normalized_cache_total to 0
+    set _mbd_normalized_cache_total_limit to 8000000
 
     to _mbd_fail(reason)
         set mbd_fail_message to "media_bmp_decode: " + reason
@@ -124,10 +139,21 @@ module media_bmp_decode
     end
 
     to _mbd_is_byte(value)
-        if not _mbd_is_whole(value) then
+        // Inlined finite/whole checks keep the per-byte hot path (used by
+        // nested pixel validation and buffers) within the VM step budget.
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
             give back no
         end
         if value < 0 or value > 255 then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        if value is not math.floor(value) then
             give back no
         end
         give back yes
@@ -146,7 +172,10 @@ module media_bmp_decode
         if not _mbd_is_byte(value) then
             _mbd_fail(label + " must be a finite whole number from 0 to 255")
         end
-        give back _mbd_normalize_byte(value)
+        if value is 0 then
+            give back 0
+        end
+        give back value
     end
 
     // Every attacker-supplied record is key-capped and its key list is
@@ -244,6 +273,46 @@ module media_bmp_decode
         give back yes
     end
 
+    // Cache lookup uses an O(1) head/tail/length precheck before native deep
+    // equality so mismatched large inputs never pay for a full comparison.
+    to _mbd_cached_normalized(values)
+        set mbd_cn_len to length(values)
+        for each mbd_cn_entry in _mbd_normalized_cache
+            if length(mbd_cn_entry) is mbd_cn_len then
+                if values[0] is mbd_cn_entry[0] and values[mbd_cn_len - 1] is mbd_cn_entry[mbd_cn_len - 1] then
+                    if values is mbd_cn_entry then
+                        give back mbd_cn_entry
+                    end
+                end
+            end
+        end
+        give back nothing
+    end
+
+    to _mbd_remember_normalized(values)
+        set mbd_rn_len to length(values)
+        if mbd_rn_len < 4096 then
+            give back values
+        end
+        if _mbd_cached_normalized(values) is not nothing then
+            give back values
+        end
+        set mbd_rn_trim to yes
+        while mbd_rn_trim is yes
+            if length(_mbd_normalized_cache) is 0 then
+                set mbd_rn_trim to no
+            else if length(_mbd_normalized_cache) >= _mbd_normalized_cache_entries or _mbd_normalized_cache_total + mbd_rn_len > _mbd_normalized_cache_total_limit then
+                set _mbd_normalized_cache_total to _mbd_normalized_cache_total - length(_mbd_normalized_cache[0])
+                set _mbd_normalized_cache to skip(_mbd_normalized_cache, 1)
+            else
+                set mbd_rn_trim to no
+            end
+        end
+        append("_mbd_normalized_cache", values)
+        set _mbd_normalized_cache_total to _mbd_normalized_cache_total + mbd_rn_len
+        give back values
+    end
+
     to _mbd_byte_list_valid(values)
         if not is_list(values) then
             give back no
@@ -255,19 +324,40 @@ module media_bmp_decode
         if mbd_blv_total is 0 then
             give back yes
         end
-        // Validate bounded slices so groupby only ever holds one bounded chunk
-        // in memory. Any slice with an invalid key is rejected immediately, and
-        // a valid byte list has at most 256 distinct keys per slice. This keeps
-        // validation linear without letting an adversarial list allocate
-        // grouping storage proportional to the whole input.
-        set mbd_blv_index to 0
-        while mbd_blv_index < mbd_blv_total
-            set mbd_blv_end to _mbd_chunk_end(mbd_blv_total, mbd_blv_index, 32768)
-            set mbd_blv_chunk to take(skip(values, mbd_blv_index), mbd_blv_end - mbd_blv_index)
-            if _mbd_byte_chunk_valid(mbd_blv_chunk) is no then
+        // Already-validated canonical byte buffers need no second groupby pass.
+        if mbd_blv_total >= 4096 then
+            if _mbd_cached_normalized(values) is not nothing then
+                give back yes
+            end
+        end
+        // Check a bounded head sample first so high-cardinality adversarial
+        // lists are rejected before any whole-list grouping storage is built.
+        set mbd_blv_head_end to _mbd_chunk_end(mbd_blv_total, 0, 32768)
+        if _mbd_byte_chunk_valid(take(values, mbd_blv_head_end)) is no then
+            give back no
+        end
+        if mbd_blv_total <= mbd_blv_head_end then
+            give back yes
+        end
+        // A single native groupby pass validates the whole byte list with
+        // constant VM step cost. Repeated take(skip(...)) chunking was
+        // quadratic on chain-backed maximum-size lists and blew both the
+        // wall-clock gate and the VM step budget. Any valid byte list has at
+        // most 256 distinct keys, so anything larger is rejected immediately.
+        set mbd_blv_groups to []
+        set mbd_blv_ok to yes
+        try
+            set mbd_blv_groups to groupby(values)
+        catch error
+            set mbd_blv_ok to no
+        end
+        if mbd_blv_ok is no or length(mbd_blv_groups) > 256 then
+            give back no
+        end
+        for each mbd_blv_group in mbd_blv_groups
+            if not _mbd_is_byte(mbd_blv_group.key) then
                 give back no
             end
-            set mbd_blv_index to mbd_blv_end
         end
         give back yes
     end
@@ -294,13 +384,14 @@ module media_bmp_decode
         if mbd_nbl_total is 0 then
             give back []
         end
-        // Normalize with one native linear map pass. Adding +0 turns any
-        // negative-zero byte into a positive literal zero without a per-item
-        // interpreted loop that would hit the VM iteration cap on a
-        // maximum-size buffer.
-        give back map(values, to (mbd_nbl_value)
-            give back mbd_nbl_value + 0
-        end)
+        if mbd_nbl_total >= 4096 then
+            set mbd_nbl_cached to _mbd_cached_normalized(values)
+            if mbd_nbl_cached is not nothing then
+                give back mbd_nbl_cached
+            end
+        end
+        set mbd_nbl_result to map(values, _mbd_plus_zero)
+        give back _mbd_remember_normalized(mbd_nbl_result)
     end
 
     to _mbd_validate_rgba_buffer(values, label)
@@ -431,10 +522,7 @@ module media_bmp_decode
             append("mbd_tbc_chunks", mbd_tbc_chunk_bytes)
             set mbd_tbc_index to mbd_tbc_end
         end
-        set mbd_tbc_bytes to []
-        for each mbd_tbc_chunk_part in mbd_tbc_chunks
-            set mbd_tbc_bytes to chain(mbd_tbc_bytes, mbd_tbc_chunk_part)
-        end
+        set mbd_tbc_bytes to _mbd_merge_chunks(mbd_tbc_chunks)
         if length(mbd_tbc_bytes) is not mbd_tbc_total then
             _mbd_fail(label + " text byte length changed during conversion")
         end
@@ -743,7 +831,7 @@ module media_bmp_decode
             set mbd_ved_pos to mbd_ved_base + 42
             set mbd_ved_end to mbd_ved_base + 60
             while mbd_ved_pos < mbd_ved_end
-                if data[mbd_ved_pos] is not 0 then
+                if _mbd_byte(data, mbd_ved_pos, "BMP extended DIB header") is not 0 then
                     _mbd_fail("BMP OS/2 extended DIB header fields are not supported")
                 end
                 set mbd_ved_pos to mbd_ved_pos + 1
@@ -767,7 +855,7 @@ module media_bmp_decode
             set mbd_ved_pos to mbd_ved_base + 60
             set mbd_ved_end to mbd_ved_base + 108
             while mbd_ved_pos < mbd_ved_end
-                if data[mbd_ved_pos] is not 0 then
+                if _mbd_byte(data, mbd_ved_pos, "BMP extended DIB header") is not 0 then
                     _mbd_fail("unsupported BMP V4/V5 color endpoints or gamma values")
                 end
                 set mbd_ved_pos to mbd_ved_pos + 1
@@ -889,9 +977,11 @@ module media_bmp_decode
         if mbd_info.compression is not BI_RGB then
             _mbd_fail("unsupported BMP compression " + to_text(mbd_info.compression) + " (" + _mbd_compression_name(mbd_info.compression) + ")")
         end
-        // biClrUsed is ignored for 24-bit and 32-bit BI_RGB images. Writers
-        // commonly leave stray non-zero values here; x/image/bmp ignores the
-        // field too, and it cannot affect direct-color pixel decoding.
+        // Explicit ignore policy for 24-bit and 32-bit BI_RGB direct-color
+        // images: biClrUsed/colors_used is exposed metadata only and stray
+        // non-zero values (including an offset past the nominal palette
+        // extent) are tolerated because they cannot affect direct-color
+        // decoding. This matches the documented contract in README.md.
         set mbd_stride to row_stride(mbd_info.width, mbd_info.bit_count)
         set mbd_bytes_per_pixel to math.floor(mbd_info.bit_count / 8)
         set mbd_pixel_data_size to mbd_stride * mbd_info.height
@@ -903,11 +993,14 @@ module media_bmp_decode
         set mbd_fits_file to mbd_pixel_data_end <= mbd_file_size
         set mbd_fits_input to mbd_pixel_data_end <= length(mbd_data)
         set mbd_payload_complete to mbd_fits_file and mbd_fits_input
-        // biSizeImage is optional for BI_RGB and real writers emit zero,
-        // unpadded, padded, or otherwise partial declared values. Only reject
-        // a declaration that claims more bytes than the declared pixel-data
-        // region can contain; smaller non-zero values are tolerated and never
-        // change the stride-derived decode extent.
+        // Explicit tolerance policy for biSizeImage: zero means unspecified.
+        // Real writers emit zero, unpadded, padded, or otherwise partial
+        // declared values, so any non-zero value up to the declared payload
+        // (file_size - data_offset) is accepted, including values below the
+        // unpadded or stride-padded pixel extent. Values above the declared
+        // payload are rejected. Smaller values never change the stride-derived
+        // decode extent, and this policy is shared by parse_bmp_metadata,
+        // parse_bmp_header, and decode_bmp through this single header parse.
         // image_size is a header-only declaration: validate it here so the
         // metadata-only view and the strict/decode paths cannot disagree about
         // internally inconsistent headers. Zero means "unspecified".
@@ -994,10 +1087,10 @@ module media_bmp_decode
         give back _mbd_parse_header_meta(mbd_data)
     end
 
-    to _mbd_register_decoded(data, width, height, bit_count, stride, pixel_count, data_offset)
+    to _mbd_register_decoded(data, width, height, bit_count, stride, pixel_count, data_offset, file_size, dib_header_size)
         set mbd_rdr_serial to _mbd_decoded_serial
         set _mbd_decoded_serial to mbd_rdr_serial + 1
-        set mbd_rdr_token to "mbd:" + to_text(random_number()) + ":" + to_text(mbd_rdr_serial)
+        set mbd_rdr_token to "mbd:" + uuid.generate() + ":" + to_text(mbd_rdr_serial)
         set mbd_rdr_len to pixel_count * 4
         set mbd_rdr_sig to [
             width,
@@ -1013,6 +1106,11 @@ module media_bmp_decode
             "BI_RGB",
             data_offset,
             data_offset,
+            file_size,
+            dib_header_size,
+            nothing,
+            nothing,
+            nothing,
             width,
             height,
             bit_count,
@@ -1026,6 +1124,10 @@ module media_bmp_decode
             data_offset,
             data_offset,
             data_offset,
+            file_size,
+            dib_header_size,
+            file_size,
+            dib_header_size,
             "flat",
             width,
             height,
@@ -1090,6 +1192,128 @@ module media_bmp_decode
         give back nothing
     end
 
+    // Verify that every alias carried by a token-bearing record still matches
+    // the canonical registry buffer. Full validation is used for small images
+    // and for to_rgba; the per-pixel hot path checks only the addressed pixel
+    // across every alias so repeated reads stay O(1) for large images.
+    to _mbd_token_aliases_ok(image, image_keys, canonical, width, height, base)
+        set mbd_tao_len to width * height * 4
+        set mbd_tao_aliases to []
+        if "rgba" is in image_keys then
+            if not is_list(image.rgba) or length(image.rgba) is not mbd_tao_len then
+                give back no
+            end
+            append("mbd_tao_aliases", image.rgba)
+        end
+        if "pixels" is in image_keys then
+            if not is_list(image.pixels) or length(image.pixels) is not mbd_tao_len then
+                give back no
+            end
+            append("mbd_tao_aliases", image.pixels)
+        end
+        if "data" is in image_keys then
+            if not is_list(image.data) or length(image.data) is not mbd_tao_len then
+                give back no
+            end
+            append("mbd_tao_aliases", image.data)
+        end
+        if "raw" is in image_keys then
+            if not is_list(image.raw) or length(image.raw) is not mbd_tao_len then
+                give back no
+            end
+            append("mbd_tao_aliases", image.raw)
+        end
+        if "pixel_data" is in image_keys then
+            if not is_list(image.pixel_data) or length(image.pixel_data) is not mbd_tao_len then
+                give back no
+            end
+            append("mbd_tao_aliases", image.pixel_data)
+        end
+        if "view" is in image_keys then
+            if not is_record(image.view) then
+                give back no
+            end
+            if image.view.kind is not "flat" or image.view.width is not width or image.view.height is not height then
+                give back no
+            end
+            if not is_list(image.view.data) or length(image.view.data) is not mbd_tao_len then
+                give back no
+            end
+            append("mbd_tao_aliases", image.view.data)
+        end
+        if base < 0 then
+            for each mbd_tao_alias in mbd_tao_aliases
+                if _mbd_byte_lists_equal(mbd_tao_alias, canonical) is no then
+                    _mbd_fail("image aliases do not match canonical decoded pixel data")
+                end
+            end
+            give back yes
+        end
+        set mbd_tao_c0 to canonical[base]
+        set mbd_tao_c1 to canonical[base + 1]
+        set mbd_tao_c2 to canonical[base + 2]
+        set mbd_tao_c3 to canonical[base + 3]
+        for each mbd_tao_alias in mbd_tao_aliases
+            _mbd_token_alias_pixel_ok(mbd_tao_alias, base, mbd_tao_c0, mbd_tao_c1, mbd_tao_c2, mbd_tao_c3)
+        end
+        give back yes
+    end
+
+    to _mbd_token_alias_pixel_ok(alias, base, c0, c1, c2, c3)
+        set mbd_tap_a0 to alias[base]
+        set mbd_tap_a1 to alias[base + 1]
+        set mbd_tap_a2 to alias[base + 2]
+        set mbd_tap_a3 to alias[base + 3]
+        if mbd_tap_a0 is not c0 or mbd_tap_a1 is not c1 or mbd_tap_a2 is not c2 or mbd_tap_a3 is not c3 then
+            if not _mbd_is_byte(mbd_tap_a0) or not _mbd_is_byte(mbd_tap_a1) or not _mbd_is_byte(mbd_tap_a2) or not _mbd_is_byte(mbd_tap_a3) then
+                _mbd_fail("image alias pixel values must be bytes")
+            end
+            _mbd_fail("image aliases do not match canonical decoded pixel data")
+        end
+        give back yes
+    end
+
+    to _mbd_token_pixel_ok(image, canonical, base)
+        set mbd_tp_c0 to canonical[base]
+        set mbd_tp_c1 to canonical[base + 1]
+        set mbd_tp_c2 to canonical[base + 2]
+        set mbd_tp_c3 to canonical[base + 3]
+        // Hot path: the four addressed bytes usually match verbatim. Check
+        // them inline so valid repeated reads avoid per-alias call frames.
+        set mbd_tp_alias to image.rgba
+        if mbd_tp_alias[base] is not mbd_tp_c0 or mbd_tp_alias[base + 1] is not mbd_tp_c1 or mbd_tp_alias[base + 2] is not mbd_tp_c2 or mbd_tp_alias[base + 3] is not mbd_tp_c3 then
+            _mbd_token_alias_pixel_ok(mbd_tp_alias, base, mbd_tp_c0, mbd_tp_c1, mbd_tp_c2, mbd_tp_c3)
+        end
+        set mbd_tp_alias to image.pixels
+        if mbd_tp_alias[base] is not mbd_tp_c0 or mbd_tp_alias[base + 1] is not mbd_tp_c1 or mbd_tp_alias[base + 2] is not mbd_tp_c2 or mbd_tp_alias[base + 3] is not mbd_tp_c3 then
+            _mbd_token_alias_pixel_ok(mbd_tp_alias, base, mbd_tp_c0, mbd_tp_c1, mbd_tp_c2, mbd_tp_c3)
+        end
+        set mbd_tp_alias to image.data
+        if mbd_tp_alias[base] is not mbd_tp_c0 or mbd_tp_alias[base + 1] is not mbd_tp_c1 or mbd_tp_alias[base + 2] is not mbd_tp_c2 or mbd_tp_alias[base + 3] is not mbd_tp_c3 then
+            _mbd_token_alias_pixel_ok(mbd_tp_alias, base, mbd_tp_c0, mbd_tp_c1, mbd_tp_c2, mbd_tp_c3)
+        end
+        set mbd_tp_alias to image.raw
+        if mbd_tp_alias[base] is not mbd_tp_c0 or mbd_tp_alias[base + 1] is not mbd_tp_c1 or mbd_tp_alias[base + 2] is not mbd_tp_c2 or mbd_tp_alias[base + 3] is not mbd_tp_c3 then
+            _mbd_token_alias_pixel_ok(mbd_tp_alias, base, mbd_tp_c0, mbd_tp_c1, mbd_tp_c2, mbd_tp_c3)
+        end
+        set mbd_tp_alias to image.pixel_data
+        if mbd_tp_alias[base] is not mbd_tp_c0 or mbd_tp_alias[base + 1] is not mbd_tp_c1 or mbd_tp_alias[base + 2] is not mbd_tp_c2 or mbd_tp_alias[base + 3] is not mbd_tp_c3 then
+            _mbd_token_alias_pixel_ok(mbd_tp_alias, base, mbd_tp_c0, mbd_tp_c1, mbd_tp_c2, mbd_tp_c3)
+        end
+        set mbd_tp_view to image.view
+        if not is_record(mbd_tp_view) then
+            _mbd_fail("image view must be a flat record with list data")
+        end
+        if mbd_tp_view.kind is not "flat" or not is_list(mbd_tp_view.data) then
+            _mbd_fail("image view must be a flat record with list data")
+        end
+        set mbd_tp_alias to mbd_tp_view.data
+        if mbd_tp_alias[base] is not mbd_tp_c0 or mbd_tp_alias[base + 1] is not mbd_tp_c1 or mbd_tp_alias[base + 2] is not mbd_tp_c2 or mbd_tp_alias[base + 3] is not mbd_tp_c3 then
+            _mbd_token_alias_pixel_ok(mbd_tp_alias, base, mbd_tp_c0, mbd_tp_c1, mbd_tp_c2, mbd_tp_c3)
+        end
+        give back yes
+    end
+
     to _mbd_pixel_record(red, green, blue, alpha, x, y)
         set mbd_pr_values to [red, green, blue, alpha]
         set mbd_pr_rgba to chain(mbd_pr_values, [])
@@ -1135,12 +1359,36 @@ module media_bmp_decode
             if mbd_npi_len < 3 or mbd_npi_len > 4 then
                 _mbd_fail("image pixel list needs three or four channels")
             end
-            set mbd_npi_r to _mbd_require_byte(value[0], "image pixel red")
-            set mbd_npi_g to _mbd_require_byte(value[1], "image pixel green")
-            set mbd_npi_b to _mbd_require_byte(value[2], "image pixel blue")
+            set mbd_npi_r to value[0]
+            if not _mbd_is_byte(mbd_npi_r) then
+                _mbd_fail("image pixel red must be a finite whole number from 0 to 255")
+            end
+            if mbd_npi_r is 0 then
+                set mbd_npi_r to 0
+            end
+            set mbd_npi_g to value[1]
+            if not _mbd_is_byte(mbd_npi_g) then
+                _mbd_fail("image pixel green must be a finite whole number from 0 to 255")
+            end
+            if mbd_npi_g is 0 then
+                set mbd_npi_g to 0
+            end
+            set mbd_npi_b to value[2]
+            if not _mbd_is_byte(mbd_npi_b) then
+                _mbd_fail("image pixel blue must be a finite whole number from 0 to 255")
+            end
+            if mbd_npi_b is 0 then
+                set mbd_npi_b to 0
+            end
             set mbd_npi_a to 255
             if mbd_npi_len is 4 then
-                set mbd_npi_a to _mbd_require_byte(value[3], "image pixel alpha")
+                set mbd_npi_a to value[3]
+                if not _mbd_is_byte(mbd_npi_a) then
+                    _mbd_fail("image pixel alpha must be a finite whole number from 0 to 255")
+                end
+                if mbd_npi_a is 0 then
+                    set mbd_npi_a to 0
+                end
             end
             give back {kind: "list", channels: mbd_npi_len, rgba: [mbd_npi_r, mbd_npi_g, mbd_npi_b, mbd_npi_a]}
         end
@@ -1160,11 +1408,146 @@ module media_bmp_decode
         give back {kind: "record", channels: mbd_npi_channels, rgba: [mbd_npi_rgb[0], mbd_npi_rgb[1], mbd_npi_rgb[2], mbd_npi_alpha]}
     end
 
-    to _mbd_parse_image_alias(alias_value, key, pixel_count, width, height)
+    // Validate a bounded range of nested pixels in one call and return the
+    // flattened RGBA bytes. Bounding by 4096 pixels keeps the inner loop well
+    // below VM per-loop limits while avoiding per-pixel record/list allocation
+    // on cap-size nested views and aliases.
+    to _mbd_nested_chunk_flat(data, start, stop, expected_kind, expected_channels, view_mode)
+        set mbd_ncf_out to []
+        set mbd_ncf_index to start
+        while mbd_ncf_index < stop
+            set mbd_ncf_item to data[mbd_ncf_index]
+            if expected_kind is "list" then
+                if not is_list(mbd_ncf_item) then
+                    if view_mode is yes then
+                        _mbd_fail("image view pixel at index " + to_text(mbd_ncf_index) + " does not match declared pixel_kind and pixel_channels")
+                    end
+                    _mbd_fail("image pixels must use a consistent channel count")
+                end
+                set mbd_ncf_len to length(mbd_ncf_item)
+                if mbd_ncf_len < 3 or mbd_ncf_len > 4 then
+                    _mbd_fail("image pixel list needs three or four channels")
+                end
+                if mbd_ncf_len is not expected_channels then
+                    if view_mode is yes then
+                        _mbd_fail("image view pixel at index " + to_text(mbd_ncf_index) + " does not match declared pixel_kind and pixel_channels")
+                    end
+                    _mbd_fail("image pixels must use a consistent channel count")
+                end
+                set mbd_ncf_r to mbd_ncf_item[0]
+                if mbd_ncf_r is 0 then
+                    set mbd_ncf_r to 0
+                end
+                set mbd_ncf_g to mbd_ncf_item[1]
+                if mbd_ncf_g is 0 then
+                    set mbd_ncf_g to 0
+                end
+                set mbd_ncf_b to mbd_ncf_item[2]
+                if mbd_ncf_b is 0 then
+                    set mbd_ncf_b to 0
+                end
+                set mbd_ncf_a to 255
+                if mbd_ncf_len is 4 then
+                    set mbd_ncf_a to mbd_ncf_item[3]
+                    if mbd_ncf_a is 0 then
+                        set mbd_ncf_a to 0
+                    end
+                end
+                append("mbd_ncf_out", mbd_ncf_r)
+                append("mbd_ncf_out", mbd_ncf_g)
+                append("mbd_ncf_out", mbd_ncf_b)
+                append("mbd_ncf_out", mbd_ncf_a)
+            else
+                if not is_record(mbd_ncf_item) then
+                    if view_mode is yes then
+                        _mbd_fail("image view pixel at index " + to_text(mbd_ncf_index) + " does not match declared pixel_kind and pixel_channels")
+                    end
+                    _mbd_fail("image pixels must use a consistent channel count")
+                end
+                set mbd_ncf_keys to keys(mbd_ncf_item)
+                set mbd_ncf_key_len to length(mbd_ncf_keys)
+                if mbd_ncf_key_len > MAX_RECORD_KEYS then
+                    _mbd_fail("image pixel record has " + to_text(mbd_ncf_key_len) + " fields; maximum is " + to_text(MAX_RECORD_KEYS))
+                end
+                set mbd_ncf_r to mbd_ncf_item.r
+                set mbd_ncf_g to mbd_ncf_item.g
+                set mbd_ncf_b to mbd_ncf_item.b
+                set mbd_ncf_a to mbd_ncf_item.a
+                set mbd_ncf_channels to 0
+                set mbd_ncf_fast to no
+                // Common canonical records {r,g,b} and {r,g,b,a} take a
+                // short path that still validates every present key: the key
+                // count equals the recognized field count, so no hidden
+                // aliases or extra fields can exist.
+                if mbd_ncf_r is not nothing and mbd_ncf_g is not nothing and mbd_ncf_b is not nothing then
+                    if mbd_ncf_a is not nothing and mbd_ncf_key_len is 4 then
+                        set mbd_ncf_channels to 4
+                        set mbd_ncf_fast to yes
+                    else if mbd_ncf_a is nothing and mbd_ncf_key_len is 3 then
+                        set mbd_ncf_channels to 3
+                        set mbd_ncf_a to 255
+                        set mbd_ncf_fast to yes
+                    end
+                end
+                if mbd_ncf_fast is no then
+                    if not ("r" is in mbd_ncf_keys) or not ("g" is in mbd_ncf_keys) or not ("b" is in mbd_ncf_keys) then
+                        _mbd_fail("image pixel record needs r, g, and b fields")
+                    end
+                    set mbd_ncf_rgb to _mbd_record_rgb_with_keys(mbd_ncf_item, mbd_ncf_keys, "image pixel record")
+                    set mbd_ncf_a to _mbd_record_alpha_with_keys(mbd_ncf_item, mbd_ncf_keys, "image pixel alpha")
+                    set mbd_ncf_r to mbd_ncf_rgb[0]
+                    set mbd_ncf_g to mbd_ncf_rgb[1]
+                    set mbd_ncf_b to mbd_ncf_rgb[2]
+                    set mbd_ncf_channels to 3
+                    if "a" is in mbd_ncf_keys or "alpha" is in mbd_ncf_keys then
+                        set mbd_ncf_channels to 4
+                    end
+                end
+                if mbd_ncf_channels is not expected_channels then
+                    if view_mode is yes then
+                        _mbd_fail("image view pixel at index " + to_text(mbd_ncf_index) + " does not match declared pixel_kind and pixel_channels")
+                    end
+                    _mbd_fail("image pixels must use a consistent channel count")
+                end
+                if mbd_ncf_r is 0 then
+                    set mbd_ncf_r to 0
+                end
+                if mbd_ncf_g is 0 then
+                    set mbd_ncf_g to 0
+                end
+                if mbd_ncf_b is 0 then
+                    set mbd_ncf_b to 0
+                end
+                if mbd_ncf_a is 0 then
+                    set mbd_ncf_a to 0
+                end
+                append("mbd_ncf_out", mbd_ncf_r)
+                append("mbd_ncf_out", mbd_ncf_g)
+                append("mbd_ncf_out", mbd_ncf_b)
+                append("mbd_ncf_out", mbd_ncf_a)
+            end
+            set mbd_ncf_index to mbd_ncf_index + 1
+        end
+        if _mbd_byte_list_valid(mbd_ncf_out) is no then
+            _mbd_fail("image pixel channels must be finite whole numbers from 0 to 255")
+        end
+        give back mbd_ncf_out
+    end
+
+    to _mbd_parse_image_alias(alias_value, key, pixel_count, width, height, known_flat)
         set mbd_pia_value to alias_value
         set mbd_pia_rgba_length to pixel_count * 4
         if not is_list(mbd_pia_value) then
             _mbd_fail("read_pixel image " + key + " must be a list")
+        end
+        // A byte-identical duplicate of an already validated and normalized
+        // canonical alias needs no second full validation pass. Native deep
+        // equality is O(n) with constant VM step cost, which keeps cap-size
+        // multi-alias records inside the step budget.
+        if known_flat is not nothing then
+            if mbd_pia_value is known_flat then
+                give back {kind: "flat", data: known_flat, width: width, height: height}
+            end
         end
         // Flat-vs-nested selection for `pixels` depends only on the element
         // representation (a list of per-pixel lists/records is nested, a list
@@ -1180,28 +1563,11 @@ module media_bmp_decode
                 set mbd_pia_kind to mbd_pia_first_info.kind
                 set mbd_pia_channels to mbd_pia_first_info.channels
                 set mbd_pia_chunks to []
-                set mbd_pia_chunk to []
-                set mbd_pia_chunk_pixels to 0
                 set mbd_pia_index to 0
                 while mbd_pia_index < pixel_count
-                    set mbd_pia_item_info to _mbd_nested_pixel_info(mbd_pia_value[mbd_pia_index])
-                    if mbd_pia_item_info.kind is not mbd_pia_kind or mbd_pia_item_info.channels is not mbd_pia_channels then
-                        _mbd_fail("image pixels must use a consistent channel count")
-                    end
-                    append("mbd_pia_chunk", mbd_pia_item_info.rgba[0])
-                    append("mbd_pia_chunk", mbd_pia_item_info.rgba[1])
-                    append("mbd_pia_chunk", mbd_pia_item_info.rgba[2])
-                    append("mbd_pia_chunk", mbd_pia_item_info.rgba[3])
-                    set mbd_pia_chunk_pixels to mbd_pia_chunk_pixels + 1
-                    if mbd_pia_chunk_pixels is 256 then
-                        append("mbd_pia_chunks", mbd_pia_chunk)
-                        set mbd_pia_chunk to []
-                        set mbd_pia_chunk_pixels to 0
-                    end
-                    set mbd_pia_index to mbd_pia_index + 1
-                end
-                if mbd_pia_chunk_pixels > 0 then
-                    append("mbd_pia_chunks", mbd_pia_chunk)
+                    set mbd_pia_chunk_end to _mbd_chunk_end(pixel_count, mbd_pia_index, 4096)
+                    append("mbd_pia_chunks", _mbd_nested_chunk_flat(mbd_pia_value, mbd_pia_index, mbd_pia_chunk_end, mbd_pia_kind, mbd_pia_channels, no))
+                    set mbd_pia_index to mbd_pia_chunk_end
                 end
                 set mbd_pia_flat to _mbd_merge_chunks(mbd_pia_chunks)
                 give back {kind: "nested", data: mbd_pia_value, width: width, height: height, pixel_kind: mbd_pia_kind, pixel_channels: mbd_pia_channels, flat_rgba: mbd_pia_flat}
@@ -1292,6 +1658,60 @@ module media_bmp_decode
                 if mbd_vim_stride is not mbd_vim_expected24 and mbd_vim_stride is not mbd_vim_expected32 then
                     _mbd_fail("image stride " + to_text(mbd_vim_stride) + " is inconsistent with image width " + to_text(width))
                 end
+            end
+        end
+        set mbd_vim_offset to nothing
+        if "data_offset" is in image_keys then
+            set mbd_vim_offset to _mbd_nonnegative_int(image.data_offset, "image data_offset")
+        end
+        if "pixel_offset" is in image_keys then
+            set mbd_vim_other to _mbd_nonnegative_int(image.pixel_offset, "image pixel_offset")
+            if mbd_vim_offset is not nothing and mbd_vim_offset is not mbd_vim_other then
+                _mbd_fail("image data_offset and pixel_offset aliases conflict")
+            end
+            set mbd_vim_offset to mbd_vim_other
+        end
+        if "offset" is in image_keys then
+            set mbd_vim_other to _mbd_nonnegative_int(image.offset, "image offset")
+            if mbd_vim_offset is not nothing and mbd_vim_offset is not mbd_vim_other then
+                _mbd_fail("image offset conflicts with data_offset")
+            end
+            set mbd_vim_offset to mbd_vim_other
+        end
+        if mbd_vim_offset is not nothing then
+            if mbd_vim_offset > MAX_INPUT_BYTES then
+                _mbd_fail("image data_offset must be at most " + to_text(MAX_INPUT_BYTES))
+            end
+        end
+        set mbd_vim_file_size to nothing
+        if "file_size" is in image_keys then
+            set mbd_vim_file_size to _mbd_nonnegative_int(image.file_size, "image file_size")
+        end
+        if "file_size_bytes" is in image_keys then
+            set mbd_vim_other to _mbd_nonnegative_int(image.file_size_bytes, "image file_size_bytes")
+            if mbd_vim_file_size is not nothing and mbd_vim_file_size is not mbd_vim_other then
+                _mbd_fail("image file_size and file_size_bytes aliases conflict")
+            end
+            set mbd_vim_file_size to mbd_vim_other
+        end
+        if mbd_vim_file_size is not nothing then
+            if mbd_vim_file_size > MAX_INPUT_BYTES then
+                _mbd_fail("image file_size must be at most " + to_text(MAX_INPUT_BYTES))
+            end
+        end
+        if "dib_header_size" is in image_keys then
+            set mbd_vim_dib to _mbd_nonnegative_int(image.dib_header_size, "image dib_header_size")
+            if not _mbd_dib_supported(mbd_vim_dib) then
+                _mbd_fail("image dib_header_size must be a supported BMP DIB header size")
+            end
+        end
+        if "header_size" is in image_keys then
+            set mbd_vim_other to _mbd_nonnegative_int(image.header_size, "image header_size")
+            if not _mbd_dib_supported(mbd_vim_other) then
+                _mbd_fail("image header_size must be a supported BMP DIB header size")
+            end
+            if "dib_header_size" is in image_keys and image.dib_header_size is not mbd_vim_other then
+                _mbd_fail("image dib_header_size and header_size aliases conflict")
             end
         end
         if "pixel_count" is in image_keys then
@@ -1444,6 +1864,71 @@ module media_bmp_decode
                     _mbd_fail("image pixel_offset conflicts with image header offset")
                 end
             end
+            if "offset" is in image_keys then
+                set mbd_vmh_io to _mbd_nonnegative_int(image.offset, "image offset")
+                if mbd_vmh_io is not mbd_vmh_offset then
+                    _mbd_fail("image offset conflicts with image header offset")
+                end
+            end
+        end
+        set mbd_vmh_file_size to nothing
+        if mbd_vmh_header.file_size is not nothing then
+            set mbd_vmh_file_size to _mbd_nonnegative_int(mbd_vmh_header.file_size, "image header file_size")
+        end
+        if mbd_vmh_header.file_size_bytes is not nothing then
+            set mbd_vmh_other to _mbd_nonnegative_int(mbd_vmh_header.file_size_bytes, "image header file_size_bytes")
+            if mbd_vmh_file_size is not nothing and mbd_vmh_file_size is not mbd_vmh_other then
+                _mbd_fail("image header file_size and file_size_bytes aliases conflict")
+            end
+            set mbd_vmh_file_size to mbd_vmh_other
+        end
+        if mbd_vmh_file_size is not nothing then
+            if mbd_vmh_file_size > MAX_INPUT_BYTES then
+                _mbd_fail("image header file_size must be at most " + to_text(MAX_INPUT_BYTES))
+            end
+            if "file_size" is in image_keys then
+                set mbd_vmh_io to _mbd_nonnegative_int(image.file_size, "image file_size")
+                if mbd_vmh_io is not mbd_vmh_file_size then
+                    _mbd_fail("image file_size conflicts with image header file_size")
+                end
+            end
+            if "file_size_bytes" is in image_keys then
+                set mbd_vmh_io to _mbd_nonnegative_int(image.file_size_bytes, "image file_size_bytes")
+                if mbd_vmh_io is not mbd_vmh_file_size then
+                    _mbd_fail("image file_size_bytes conflicts with image header file_size")
+                end
+            end
+        end
+        set mbd_vmh_dib to nothing
+        if mbd_vmh_header.dib_header_size is not nothing then
+            set mbd_vmh_dib to _mbd_nonnegative_int(mbd_vmh_header.dib_header_size, "image header dib_header_size")
+            if not _mbd_dib_supported(mbd_vmh_dib) then
+                _mbd_fail("image header dib_header_size must be a supported BMP DIB header size")
+            end
+        end
+        if mbd_vmh_header.header_size is not nothing then
+            set mbd_vmh_other to _mbd_nonnegative_int(mbd_vmh_header.header_size, "image header header_size")
+            if not _mbd_dib_supported(mbd_vmh_other) then
+                _mbd_fail("image header header_size must be a supported BMP DIB header size")
+            end
+            if mbd_vmh_dib is not nothing and mbd_vmh_dib is not mbd_vmh_other then
+                _mbd_fail("image header dib_header_size and header_size aliases conflict")
+            end
+            set mbd_vmh_dib to mbd_vmh_other
+        end
+        if mbd_vmh_dib is not nothing then
+            if "dib_header_size" is in image_keys then
+                set mbd_vmh_io to _mbd_nonnegative_int(image.dib_header_size, "image dib_header_size")
+                if mbd_vmh_io is not mbd_vmh_dib then
+                    _mbd_fail("image dib_header_size conflicts with image header dib_header_size")
+                end
+            end
+            if "header_size" is in image_keys then
+                set mbd_vmh_io to _mbd_nonnegative_int(image.header_size, "image header_size")
+                if mbd_vmh_io is not mbd_vmh_dib then
+                    _mbd_fail("image header_size conflicts with image header dib_header_size")
+                end
+            end
         end
         give back nothing
     end
@@ -1506,6 +1991,23 @@ module media_bmp_decode
         for each mbd_if_key in mbd_if_keys
             set mbd_if_alias to nothing
             if mbd_if_key is "view" then
+                set mbd_if_canonical to nothing
+                if mbd_if_result is not nothing then
+                    if mbd_if_result.kind is "flat" then
+                        set mbd_if_canonical to mbd_if_result.data
+                    else
+                        set mbd_if_canonical to mbd_if_result.flat_rgba
+                    end
+                end
+                if mbd_if_canonical is not nothing then
+                    // Property access must be guarded by a separate nested
+                    // check: `and` does not short-circuit on non-records.
+                    if is_record(image.view) then
+                        if image.view.kind is "flat" and is_list(image.view.data) and image.view.data is mbd_if_canonical and image.view.width is mbd_if_width and image.view.height is mbd_if_height then
+                            give back {kind: "flat", data: mbd_if_canonical, width: mbd_if_width, height: mbd_if_height}
+                        end
+                    end
+                end
                 set mbd_if_alias to _mbd_validate_view(image.view)
                 if mbd_if_alias.width is not mbd_if_width or mbd_if_alias.height is not mbd_if_height then
                     _mbd_fail("image view dimensions conflict with image dimensions")
@@ -1523,7 +2025,15 @@ module media_bmp_decode
                 else
                     set mbd_if_value to image.data
                 end
-                set mbd_if_alias to _mbd_parse_image_alias(mbd_if_value, mbd_if_key, mbd_if_pixel_count, mbd_if_width, mbd_if_height)
+                set mbd_if_canonical to nothing
+                if mbd_if_result is not nothing then
+                    if mbd_if_result.kind is "flat" then
+                        set mbd_if_canonical to mbd_if_result.data
+                    else
+                        set mbd_if_canonical to mbd_if_result.flat_rgba
+                    end
+                end
+                set mbd_if_alias to _mbd_parse_image_alias(mbd_if_value, mbd_if_key, mbd_if_pixel_count, mbd_if_width, mbd_if_height, mbd_if_canonical)
             end
             if mbd_if_result is nothing then
                 set mbd_if_result to mbd_if_alias
@@ -1636,28 +2146,11 @@ module media_bmp_decode
             set mbd_vv_check_kind to view.pixel_kind
             set mbd_vv_check_channels to mbd_vv_pixel_channels
             set mbd_vv_chunks to []
-            set mbd_vv_chunk to []
-            set mbd_vv_chunk_pixels to 0
             set mbd_vv_index to 0
             while mbd_vv_index < mbd_vv_count
-                set mbd_vv_item_info to _mbd_nested_pixel_info(view.data[mbd_vv_index])
-                if mbd_vv_item_info.kind is not mbd_vv_check_kind or mbd_vv_item_info.channels is not mbd_vv_check_channels then
-                    _mbd_fail("image view pixel at index " + to_text(mbd_vv_index) + " does not match declared pixel_kind and pixel_channels")
-                end
-                append("mbd_vv_chunk", mbd_vv_item_info.rgba[0])
-                append("mbd_vv_chunk", mbd_vv_item_info.rgba[1])
-                append("mbd_vv_chunk", mbd_vv_item_info.rgba[2])
-                append("mbd_vv_chunk", mbd_vv_item_info.rgba[3])
-                set mbd_vv_chunk_pixels to mbd_vv_chunk_pixels + 1
-                if mbd_vv_chunk_pixels is 256 then
-                    append("mbd_vv_chunks", mbd_vv_chunk)
-                    set mbd_vv_chunk to []
-                    set mbd_vv_chunk_pixels to 0
-                end
-                set mbd_vv_index to mbd_vv_index + 1
-            end
-            if mbd_vv_chunk_pixels > 0 then
-                append("mbd_vv_chunks", mbd_vv_chunk)
+                set mbd_vv_chunk_end to _mbd_chunk_end(mbd_vv_count, mbd_vv_index, 4096)
+                append("mbd_vv_chunks", _mbd_nested_chunk_flat(view.data, mbd_vv_index, mbd_vv_chunk_end, mbd_vv_check_kind, mbd_vv_check_channels, yes))
+                set mbd_vv_index to mbd_vv_chunk_end
             end
             set mbd_vv_flat to _mbd_merge_chunks(mbd_vv_chunks)
             give back {kind: "nested", data: view.data, width: mbd_vv_width, height: mbd_vv_height, pixel_kind: view.pixel_kind, pixel_channels: mbd_vv_pixel_channels, flat_rgba: mbd_vv_flat}
@@ -1767,49 +2260,112 @@ module media_bmp_decode
             set mbd_flat_chunk to []
             set mbd_flat_chunk_pixels to 0
             set mbd_flat_y to 0
-            while mbd_flat_y < mbd_height
-                set mbd_flat_src_row to mbd_flat_y
-                if mbd_header.top_down is no then
-                    set mbd_flat_src_row to mbd_height - 1 - mbd_flat_y
+            // Narrow rows avoid inner chunk-wrapper overhead per pixel;
+            // tall extreme-aspect images (e.g. 1x1,000,000) decode at the full
+            // pixel cap within the VM step budget.
+            if mbd_width <= 4096 then
+                set mbd_flat_y_start to 0
+                while mbd_flat_y_start < mbd_height
+                    set mbd_flat_y_end to _mbd_chunk_end(mbd_height, mbd_flat_y_start, 4096)
+                    while mbd_flat_y < mbd_flat_y_end
+                        set mbd_flat_src_row to mbd_flat_y
+                        if mbd_header.top_down is no then
+                            set mbd_flat_src_row to mbd_height - 1 - mbd_flat_y
+                        end
+                        set mbd_flat_row_base to mbd_offset + mbd_flat_src_row * mbd_stride
+                        set mbd_flat_x to 0
+                        while mbd_flat_x < mbd_width
+                            set mbd_flat_src to mbd_flat_row_base + mbd_flat_x * mbd_bpp_bytes
+                            // _mbd_bytes pre-validates every source byte, so direct
+                            // indexing is safe here; normalize zero channels locally.
+                            set mbd_flat_blue to mbd_data[mbd_flat_src]
+                            set mbd_flat_green to mbd_data[mbd_flat_src + 1]
+                            set mbd_flat_red to mbd_data[mbd_flat_src + 2]
+                            set mbd_flat_alpha to 255
+                            if mbd_bit_count is 32 then
+                                set mbd_flat_alpha to mbd_data[mbd_flat_src + 3]
+                            end
+                            if mbd_flat_red is 0 then
+                                set mbd_flat_red to 0
+                            end
+                            if mbd_flat_green is 0 then
+                                set mbd_flat_green to 0
+                            end
+                            if mbd_flat_blue is 0 then
+                                set mbd_flat_blue to 0
+                            end
+                            if mbd_flat_alpha is 0 then
+                                set mbd_flat_alpha to 0
+                            end
+                            append("mbd_flat_chunk", mbd_flat_red)
+                            append("mbd_flat_chunk", mbd_flat_green)
+                            append("mbd_flat_chunk", mbd_flat_blue)
+                            append("mbd_flat_chunk", mbd_flat_alpha)
+                            set mbd_flat_chunk_pixels to mbd_flat_chunk_pixels + 1
+                            if mbd_flat_chunk_pixels is 256 then
+                                append("mbd_flat_chunks", mbd_flat_chunk)
+                                set mbd_flat_chunk to []
+                                set mbd_flat_chunk_pixels to 0
+                            end
+                            set mbd_flat_x to mbd_flat_x + 1
+                        end
+                        set mbd_flat_y to mbd_flat_y + 1
+                    end
+                    set mbd_flat_y_start to mbd_flat_y_end
                 end
-                set mbd_flat_row_base to mbd_offset + mbd_flat_src_row * mbd_stride
-                set mbd_flat_x to 0
-                while mbd_flat_x < mbd_width
-                    set mbd_flat_src to mbd_flat_row_base + mbd_flat_x * mbd_bpp_bytes
-                    // _mbd_bytes pre-validates every source byte, so direct
-                    // indexing is safe here; normalize zero channels locally.
-                    set mbd_flat_blue to mbd_data[mbd_flat_src]
-                    set mbd_flat_green to mbd_data[mbd_flat_src + 1]
-                    set mbd_flat_red to mbd_data[mbd_flat_src + 2]
-                    set mbd_flat_alpha to 255
-                    if mbd_bit_count is 32 then
-                        set mbd_flat_alpha to mbd_data[mbd_flat_src + 3]
+            else
+                set mbd_flat_y_start to 0
+                while mbd_flat_y_start < mbd_height
+                    set mbd_flat_y_end to _mbd_chunk_end(mbd_height, mbd_flat_y_start, 4096)
+                    while mbd_flat_y < mbd_flat_y_end
+                        set mbd_flat_src_row to mbd_flat_y
+                        if mbd_header.top_down is no then
+                            set mbd_flat_src_row to mbd_height - 1 - mbd_flat_y
+                        end
+                        set mbd_flat_row_base to mbd_offset + mbd_flat_src_row * mbd_stride
+                        set mbd_flat_x to 0
+                        set mbd_flat_x_start to 0
+                        while mbd_flat_x_start < mbd_width
+                            set mbd_flat_x_end to _mbd_chunk_end(mbd_width, mbd_flat_x_start, 4096)
+                            while mbd_flat_x < mbd_flat_x_end
+                                set mbd_flat_src to mbd_flat_row_base + mbd_flat_x * mbd_bpp_bytes
+                                set mbd_flat_blue to mbd_data[mbd_flat_src]
+                                set mbd_flat_green to mbd_data[mbd_flat_src + 1]
+                                set mbd_flat_red to mbd_data[mbd_flat_src + 2]
+                                set mbd_flat_alpha to 255
+                                if mbd_bit_count is 32 then
+                                    set mbd_flat_alpha to mbd_data[mbd_flat_src + 3]
+                                end
+                                if mbd_flat_red is 0 then
+                                    set mbd_flat_red to 0
+                                end
+                                if mbd_flat_green is 0 then
+                                    set mbd_flat_green to 0
+                                end
+                                if mbd_flat_blue is 0 then
+                                    set mbd_flat_blue to 0
+                                end
+                                if mbd_flat_alpha is 0 then
+                                    set mbd_flat_alpha to 0
+                                end
+                                append("mbd_flat_chunk", mbd_flat_red)
+                                append("mbd_flat_chunk", mbd_flat_green)
+                                append("mbd_flat_chunk", mbd_flat_blue)
+                                append("mbd_flat_chunk", mbd_flat_alpha)
+                                set mbd_flat_chunk_pixels to mbd_flat_chunk_pixels + 1
+                                if mbd_flat_chunk_pixels is 256 then
+                                    append("mbd_flat_chunks", mbd_flat_chunk)
+                                    set mbd_flat_chunk to []
+                                    set mbd_flat_chunk_pixels to 0
+                                end
+                                set mbd_flat_x to mbd_flat_x + 1
+                            end
+                            set mbd_flat_x_start to mbd_flat_x_end
+                        end
+                        set mbd_flat_y to mbd_flat_y + 1
                     end
-                    if mbd_flat_red is 0 then
-                        set mbd_flat_red to 0
-                    end
-                    if mbd_flat_green is 0 then
-                        set mbd_flat_green to 0
-                    end
-                    if mbd_flat_blue is 0 then
-                        set mbd_flat_blue to 0
-                    end
-                    if mbd_flat_alpha is 0 then
-                        set mbd_flat_alpha to 0
-                    end
-                    append("mbd_flat_chunk", mbd_flat_red)
-                    append("mbd_flat_chunk", mbd_flat_green)
-                    append("mbd_flat_chunk", mbd_flat_blue)
-                    append("mbd_flat_chunk", mbd_flat_alpha)
-                    set mbd_flat_chunk_pixels to mbd_flat_chunk_pixels + 1
-                    if mbd_flat_chunk_pixels is 256 then
-                        append("mbd_flat_chunks", mbd_flat_chunk)
-                        set mbd_flat_chunk to []
-                        set mbd_flat_chunk_pixels to 0
-                    end
-                    set mbd_flat_x to mbd_flat_x + 1
+                    set mbd_flat_y_start to mbd_flat_y_end
                 end
-                set mbd_flat_y to mbd_flat_y + 1
             end
             if mbd_flat_chunk_pixels > 0 then
                 append("mbd_flat_chunks", mbd_flat_chunk)
@@ -1925,7 +2481,7 @@ module media_bmp_decode
         end
         // Value-semantic list bindings keep each alias isolated without eager
         // copies, so decoded pixels are not multiplied six times in memory.
-        set mbd_decoded_token to _mbd_register_decoded(mbd_rgba, mbd_width, mbd_height, mbd_bit_count, mbd_stride, mbd_pixel_count, mbd_offset)
+        set mbd_decoded_token to _mbd_register_decoded(mbd_rgba, mbd_width, mbd_height, mbd_bit_count, mbd_stride, mbd_pixel_count, mbd_offset, mbd_header.file_size, mbd_header.dib_header_size)
         give back {
             width: mbd_width,
             height: mbd_height,
@@ -2065,21 +2621,18 @@ module media_bmp_decode
 
     to read_pixel(image, x, y, bit_count)
         if is_record(image) then
-            set mbd_read_image_keys to _mbd_record_keys(image, "read_pixel image")
             // O(1) canonical fast path: a validated decode_bmp record (or an
             // equivalent marked record) reads straight from its canonical
             // RGBA buffer without re-validating every alias on each call.
-            if bit_count is nothing and "validated" is in mbd_read_image_keys and "header" is in mbd_read_image_keys and "view" is in mbd_read_image_keys and "width" is in mbd_read_image_keys and "height" is in mbd_read_image_keys and "rgba" is in mbd_read_image_keys then
-                if image.validated is yes then
-                    // O(1) fast path for canonical decoded images. The marker
-                    // fields are caller-writable, so only a token issued by
-                    // _mbd_register_decoded is accepted; the pixel is read from
-                    // the registry's canonical buffer, never from a forged alias.
-                    set mbd_fast_eidx to nothing
-                    if "mbd_internal_token" is in mbd_read_image_keys then
-                        set mbd_fast_eidx to _mbd_lookup_decoded_index(image.mbd_internal_token)
-                    end
-                    if is_number(mbd_fast_eidx) then
+            // Missing fields read as nothing, so avoid building the key list
+            // on the hot path; it is only needed by fallback validation.
+            if bit_count is nothing and image.validated is yes then
+                // O(1) fast path for canonical decoded images. The marker
+                // fields are caller-writable, so only a token issued by
+                // _mbd_register_decoded is accepted; the pixel is read from
+                // the registry's canonical buffer, never from a forged alias.
+                set mbd_fast_eidx to _mbd_lookup_decoded_index(image.mbd_internal_token)
+                if is_number(mbd_fast_eidx) then
                         set mbd_fast_cw to _mbd_decoded_registry[mbd_fast_eidx].width
                         set mbd_fast_ch to _mbd_decoded_registry[mbd_fast_eidx].height
                         set mbd_fast_cdata to _mbd_decoded_registry[mbd_fast_eidx].data
@@ -2110,6 +2663,14 @@ module media_bmp_decode
                             if not is_record(image.header) then
                                 set mbd_fast_cok to no
                             else
+                                // Alias lengths are only read after confirming
+                                // list types; partial or malformed records fall
+                                // back cleanly with package-prefixed errors.
+                                if not is_list(image.pixels) or not is_list(image.data) or not is_list(image.raw) or not is_list(image.pixel_data) then
+                                    set mbd_fast_cok to no
+                                end
+                            end
+                            if mbd_fast_cok is yes then
                                 set mbd_fast_actual to [
                                     image.width,
                                     image.height,
@@ -2124,6 +2685,11 @@ module media_bmp_decode
                                     image.compression_name,
                                     image.data_offset,
                                     image.pixel_offset,
+                                    image.file_size,
+                                    image.dib_header_size,
+                                    image.offset,
+                                    image.file_size_bytes,
+                                    image.header_size,
                                     image.header.width,
                                     image.header.height,
                                     image.header.bit_count,
@@ -2137,6 +2703,10 @@ module media_bmp_decode
                                     image.header.data_offset,
                                     image.header.pixel_offset,
                                     image.header.offset,
+                                    image.header.file_size,
+                                    image.header.dib_header_size,
+                                    image.header.file_size_bytes,
+                                    image.header.header_size,
                                     image.view.kind,
                                     image.view.width,
                                     image.view.height,
@@ -2185,6 +2755,18 @@ module media_bmp_decode
                             if mbd_fast_px is not nothing then
                                 set mbd_fast_idx to mbd_fast_py * mbd_fast_cw + mbd_fast_px
                                 set mbd_fast_base to mbd_fast_idx * 4
+                                // O(1) fast-path contract: small token records
+                                // validate every alias byte, while records
+                                // above 1024 pixels validate the addressed
+                                // pixel across every alias so repeated reads
+                                // stay O(1); to_rgba always validates the full
+                                // canonical alias buffers.
+                                if mbd_fast_cw * mbd_fast_ch <= 1024 then
+                                    set mbd_read_image_keys to _mbd_record_keys(image, "read_pixel image")
+                                    _mbd_token_aliases_ok(image, mbd_read_image_keys, mbd_fast_cdata, mbd_fast_cw, mbd_fast_ch, 0 - 1)
+                                else
+                                    _mbd_token_pixel_ok(image, mbd_fast_cdata, mbd_fast_base)
+                                end
                                 set mbd_fast_r to mbd_fast_cdata[mbd_fast_base]
                                 set mbd_fast_g to mbd_fast_cdata[mbd_fast_base + 1]
                                 set mbd_fast_b to mbd_fast_cdata[mbd_fast_base + 2]
@@ -2207,192 +2789,10 @@ module media_bmp_decode
                             end
                         end
                     end
-                    set mbd_fast_w to image.width
-                    set mbd_fast_h to image.height
-                    set mbd_fast_data to image.rgba
-                    if _mbd_is_whole(mbd_fast_w) and _mbd_is_whole(mbd_fast_h) and mbd_fast_w > 0 and mbd_fast_h > 0 and mbd_fast_w * mbd_fast_h <= MAX_PIXELS and is_list(mbd_fast_data) and length(mbd_fast_data) is mbd_fast_w * mbd_fast_h * 4 then
-                        // A validated marker must carry a well-formed flat view
-                        // and aliases of the declared length; otherwise a
-                        // forged record could skip view/alias shape validation.
-                        // Markers are caller-writable, so shape and scalar
-                        // validation always runs (no marker fast-skip).
-                        set mbd_fast_view to image.view
-                        if not is_record(mbd_fast_view) then
-                            _mbd_fail("image view must be a record")
-                        end
-                        set mbd_fast_vkeys to _mbd_record_keys(mbd_fast_view, "image view")
-                        if not ("kind" is in mbd_fast_vkeys) or not ("data" is in mbd_fast_vkeys) or not ("width" is in mbd_fast_vkeys) or not ("height" is in mbd_fast_vkeys) then
-                            _mbd_fail("image view needs kind, data, width, and height fields")
-                        end
-                        if mbd_fast_view.kind is not "flat" then
-                            _mbd_fail("validated image view kind must be flat")
-                        end
-                        if mbd_fast_view.width is not mbd_fast_w or mbd_fast_view.height is not mbd_fast_h then
-                            _mbd_fail("image view dimensions conflict with image dimensions")
-                        end
-                        set mbd_fast_expected_len to mbd_fast_w * mbd_fast_h * 4
-                        if not is_list(mbd_fast_view.data) or length(mbd_fast_view.data) is not mbd_fast_expected_len then
-                            _mbd_fail("image view data length does not match image dimensions")
-                        end
-                        if "pixels" is in mbd_read_image_keys then
-                            if not is_list(image.pixels) or length(image.pixels) is not mbd_fast_expected_len then
-                                _mbd_fail("image pixels length does not match image dimensions")
-                            end
-                        end
-                        if "data" is in mbd_read_image_keys then
-                            if not is_list(image.data) or length(image.data) is not mbd_fast_expected_len then
-                                _mbd_fail("image data length does not match image dimensions")
-                            end
-                        end
-                        if "raw" is in mbd_read_image_keys then
-                            if not is_list(image.raw) or length(image.raw) is not mbd_fast_expected_len then
-                                _mbd_fail("image raw length does not match image dimensions")
-                            end
-                        end
-                        if "pixel_data" is in mbd_read_image_keys then
-                            if not is_list(image.pixel_data) or length(image.pixel_data) is not mbd_fast_expected_len then
-                                _mbd_fail("image pixel_data length does not match image dimensions")
-                            end
-                        end
-                        // The fast path skips full alias-buffer rescans, but
-                        // scalar metadata (bit depth, stride, pixel_count,
-                        // channels, compression) must still agree so a forged
-                        // or stale validated marker cannot bypass validation.
-                        // Checks are inlined to keep per-pixel reads O(1).
-                        set mbd_fast_bits to nothing
-                        if "bit_count" is in mbd_read_image_keys then
-                            if image.bit_count is not 24 and image.bit_count is not 32 then
-                                _mbd_fail("image bit_count must be 24 or 32")
-                            end
-                            set mbd_fast_bits to image.bit_count
-                        end
-                        if "bits_per_pixel" is in mbd_read_image_keys then
-                            if image.bits_per_pixel is not 24 and image.bits_per_pixel is not 32 then
-                                _mbd_fail("image bits_per_pixel must be 24 or 32")
-                            end
-                            if mbd_fast_bits is not nothing and mbd_fast_bits is not image.bits_per_pixel then
-                                _mbd_fail("image bit_count and bits_per_pixel aliases conflict")
-                            end
-                            set mbd_fast_bits to image.bits_per_pixel
-                        end
-                        if "bpp" is in mbd_read_image_keys then
-                            if image.bpp is not 24 and image.bpp is not 32 then
-                                _mbd_fail("image bpp must be 24 or 32")
-                            end
-                            if mbd_fast_bits is not nothing and mbd_fast_bits is not image.bpp then
-                                _mbd_fail("image bit depth aliases conflict")
-                            end
-                            set mbd_fast_bits to image.bpp
-                        end
-                        if "stride" is in mbd_read_image_keys or "row_stride" is in mbd_read_image_keys then
-                            set mbd_fast_stride to nothing
-                            if "stride" is in mbd_read_image_keys then
-                                set mbd_fast_stride to image.stride
-                                if not _mbd_is_whole(mbd_fast_stride) or mbd_fast_stride <= 0 or mbd_fast_stride > MAX_STRIDE then
-                                    _mbd_fail("image stride must be a positive whole number within the stride limit")
-                                end
-                            end
-                            if "row_stride" is in mbd_read_image_keys then
-                                set mbd_fast_other to image.row_stride
-                                if not _mbd_is_whole(mbd_fast_other) or mbd_fast_other <= 0 or mbd_fast_other > MAX_STRIDE then
-                                    _mbd_fail("image row_stride must be a positive whole number within the stride limit")
-                                end
-                                if mbd_fast_stride is not nothing and mbd_fast_stride is not mbd_fast_other then
-                                    _mbd_fail("image stride and row_stride aliases conflict")
-                                end
-                                set mbd_fast_stride to mbd_fast_other
-                            end
-                            if mbd_fast_bits is not nothing then
-                                set mbd_fast_expected to row_stride(mbd_fast_w, mbd_fast_bits)
-                                if mbd_fast_stride is not mbd_fast_expected then
-                                    _mbd_fail("image stride " + to_text(mbd_fast_stride) + " conflicts with expected stride " + to_text(mbd_fast_expected))
-                                end
-                            else
-                                set mbd_fast_expected24 to row_stride(mbd_fast_w, 24)
-                                set mbd_fast_expected32 to row_stride(mbd_fast_w, 32)
-                                if mbd_fast_stride is not mbd_fast_expected24 and mbd_fast_stride is not mbd_fast_expected32 then
-                                    _mbd_fail("image stride " + to_text(mbd_fast_stride) + " is inconsistent with image width " + to_text(mbd_fast_w))
-                                end
-                            end
-                        end
-                        if "pixel_count" is in mbd_read_image_keys then
-                            if image.pixel_count is not mbd_fast_w * mbd_fast_h then
-                                _mbd_fail("image pixel_count " + to_text(image.pixel_count) + " conflicts with width and height")
-                            end
-                        end
-                        if "channels" is in mbd_read_image_keys then
-                            if image.channels is not 4 then
-                                _mbd_fail("image channels must be 4")
-                            end
-                        end
-                        if "compression" is in mbd_read_image_keys then
-                            if image.compression is not 0 then
-                                _mbd_fail("image compression must be BI_RGB (0)")
-                            end
-                        end
-                        if "compression_name" is in mbd_read_image_keys then
-                            if image.compression_name is not "BI_RGB" then
-                                _mbd_fail("image compression_name must be BI_RGB")
-                            end
-                        end
-                        _mbd_validate_marker_header(image, mbd_read_image_keys, mbd_fast_w, mbd_fast_h, mbd_fast_bits)
-                        set mbd_fast_px to nothing
-                        set mbd_fast_py to nothing
-                        if y is nothing then
-                            if _mbd_is_whole(x) and x >= 0 and x < mbd_fast_w * mbd_fast_h then
-                                set mbd_fast_nx to x
-                                if x is 0 then
-                                    set mbd_fast_nx to 0
-                                end
-                                set mbd_fast_px to mbd_fast_nx % mbd_fast_w
-                                set mbd_fast_py to math.floor(mbd_fast_nx / mbd_fast_w)
-                                if mbd_fast_px is 0 then
-                                    set mbd_fast_px to 0
-                                end
-                                if mbd_fast_py is 0 then
-                                    set mbd_fast_py to 0
-                                end
-                            end
-                        else
-                            if _mbd_is_whole(x) and _mbd_is_whole(y) and x >= 0 and y >= 0 and x < mbd_fast_w and y < mbd_fast_h then
-                                set mbd_fast_px to x
-                                set mbd_fast_py to y
-                                if mbd_fast_px is 0 then
-                                    set mbd_fast_px to 0
-                                end
-                                if mbd_fast_py is 0 then
-                                    set mbd_fast_py to 0
-                                end
-                            end
-                        end
-                        if mbd_fast_px is not nothing then
-                            set mbd_fast_idx to mbd_fast_py * mbd_fast_w + mbd_fast_px
-                            set mbd_fast_base to mbd_fast_idx * 4
-                            set mbd_fast_r to mbd_fast_data[mbd_fast_base]
-                            set mbd_fast_g to mbd_fast_data[mbd_fast_base + 1]
-                            set mbd_fast_b to mbd_fast_data[mbd_fast_base + 2]
-                            set mbd_fast_a to mbd_fast_data[mbd_fast_base + 3]
-                            if _mbd_is_byte(mbd_fast_r) and _mbd_is_byte(mbd_fast_g) and _mbd_is_byte(mbd_fast_b) and _mbd_is_byte(mbd_fast_a) then
-                                if mbd_fast_r is 0 then
-                                    set mbd_fast_r to 0
-                                end
-                                if mbd_fast_g is 0 then
-                                    set mbd_fast_g to 0
-                                end
-                                if mbd_fast_b is 0 then
-                                    set mbd_fast_b to 0
-                                end
-                                if mbd_fast_a is 0 then
-                                    set mbd_fast_a to 0
-                                end
-                                set mbd_fast_values to [mbd_fast_r, mbd_fast_g, mbd_fast_b, mbd_fast_a]
-                                set mbd_fast_rgba to chain(mbd_fast_values, [])
-                                give back {r: mbd_fast_r, g: mbd_fast_g, b: mbd_fast_b, a: mbd_fast_a, red: mbd_fast_r, green: mbd_fast_g, blue: mbd_fast_b, alpha: mbd_fast_a, values: mbd_fast_values, rgba: mbd_fast_rgba, x: mbd_fast_px, y: mbd_fast_py, index: mbd_fast_idx}
-                            end
-                        end
-                    end
-                end
+                // Non-token markers never take a fast path: caller-writable
+                // validated flags must go through full alias and shape validation.
             end
+            set mbd_read_image_keys to _mbd_record_keys(image, "read_pixel image")
             _mbd_validate_read_bit_count_with_keys(image, mbd_read_image_keys, bit_count)
             if y is nothing then
                 give back _mbd_read_image_index_with_keys(image, x, mbd_read_image_keys)
@@ -2480,32 +2880,46 @@ module media_bmp_decode
             set mbd_ir_eh to _mbd_decoded_registry[mbd_ir_index].height
             if image.width is mbd_ir_ew and image.height is mbd_ir_eh then
                 if is_list(image.rgba) and length(image.rgba) is mbd_ir_ew * mbd_ir_eh * 4 then
-                    if image.view is not nothing and is_record(image.view) and image.view.kind is "flat" and image.view.width is mbd_ir_ew and image.view.height is mbd_ir_eh and is_list(image.view.data) and length(image.view.data) is length(image.rgba) then
-                        _mbd_validate_image_metadata_with_keys(image, image_keys, mbd_ir_ew, mbd_ir_eh, mbd_ir_ew * mbd_ir_eh)
-                        set mbd_ir_bits to _mbd_record_bit_depth_with_keys(image, image_keys)
-                        _mbd_validate_marker_header(image, image_keys, mbd_ir_ew, mbd_ir_eh, mbd_ir_bits)
-                        set mbd_ir_expected_len to mbd_ir_ew * mbd_ir_eh * 4
-                        if "pixels" is in image_keys then
-                            if not is_list(image.pixels) or length(image.pixels) is not mbd_ir_expected_len then
-                                _mbd_fail("image pixels length does not match image dimensions")
+                    // Property access must be guarded by a separate nested
+                    // check: `and` does not short-circuit on non-records.
+                    set mbd_ir_view to image.view
+                    if is_record(mbd_ir_view) then
+                        if mbd_ir_view.kind is "flat" then
+                            if mbd_ir_view.width is mbd_ir_ew and mbd_ir_view.height is mbd_ir_eh then
+                                if is_list(mbd_ir_view.data) then
+                                    if length(mbd_ir_view.data) is length(image.rgba) then
+                                        _mbd_validate_image_metadata_with_keys(image, image_keys, mbd_ir_ew, mbd_ir_eh, mbd_ir_ew * mbd_ir_eh)
+                                        set mbd_ir_bits to _mbd_record_bit_depth_with_keys(image, image_keys)
+                                        _mbd_validate_marker_header(image, image_keys, mbd_ir_ew, mbd_ir_eh, mbd_ir_bits)
+                                        set mbd_ir_expected_len to mbd_ir_ew * mbd_ir_eh * 4
+                                        if "pixels" is in image_keys then
+                                            if not is_list(image.pixels) or length(image.pixels) is not mbd_ir_expected_len then
+                                                _mbd_fail("image pixels length does not match image dimensions")
+                                            end
+                                        end
+                                        if "data" is in image_keys then
+                                            if not is_list(image.data) or length(image.data) is not mbd_ir_expected_len then
+                                                _mbd_fail("image data length does not match image dimensions")
+                                            end
+                                        end
+                                        if "raw" is in image_keys then
+                                            if not is_list(image.raw) or length(image.raw) is not mbd_ir_expected_len then
+                                                _mbd_fail("image raw length does not match image dimensions")
+                                            end
+                                        end
+                                        if "pixel_data" is in image_keys then
+                                            if not is_list(image.pixel_data) or length(image.pixel_data) is not mbd_ir_expected_len then
+                                                _mbd_fail("image pixel_data length does not match image dimensions")
+                                            end
+                                        end
+                                        if _mbd_token_aliases_ok(image, image_keys, _mbd_decoded_registry[mbd_ir_index].data, mbd_ir_ew, mbd_ir_eh, 0 - 1) is no then
+                                            _mbd_fail("image aliases do not match canonical decoded pixel data")
+                                        end
+                                        give back _mbd_decoded_registry[mbd_ir_index].data
+                                    end
+                                end
                             end
                         end
-                        if "data" is in image_keys then
-                            if not is_list(image.data) or length(image.data) is not mbd_ir_expected_len then
-                                _mbd_fail("image data length does not match image dimensions")
-                            end
-                        end
-                        if "raw" is in image_keys then
-                            if not is_list(image.raw) or length(image.raw) is not mbd_ir_expected_len then
-                                _mbd_fail("image raw length does not match image dimensions")
-                            end
-                        end
-                        if "pixel_data" is in image_keys then
-                            if not is_list(image.pixel_data) or length(image.pixel_data) is not mbd_ir_expected_len then
-                                _mbd_fail("image pixel_data length does not match image dimensions")
-                            end
-                        end
-                        give back _mbd_decoded_registry[mbd_ir_index].data
                     end
                 end
             end
@@ -2535,6 +2949,9 @@ module media_bmp_decode
             give back _mbd_pixel_record(mbd_rgp_rgb[0], mbd_rgp_rgb[1], mbd_rgp_rgb[2], mbd_rgp_a, 0, 0)
         end
         if is_list(first) then
+            if second is not nothing or third is not nothing or fourth is not nothing then
+                _mbd_fail("to_rgba BGR/BGRA list pixel input does not accept extra channel arguments")
+            end
             if length(first) < 3 or length(first) > 4 then
                 _mbd_fail("pixel list needs exactly three BGR channels or four BGRA channels")
             end
@@ -2640,35 +3057,43 @@ module media_bmp_decode
         set mbd_fr_chunk_pixels to 0
         set mbd_fr_index to 0
         set mbd_fr_pixel_count to math.floor(mbd_fr_total / mbd_fr_channels)
-        while mbd_fr_index < mbd_fr_pixel_count
-            set mbd_fr_base to mbd_fr_index * mbd_fr_channels
-            set mbd_fr_blue to values[mbd_fr_base]
-            set mbd_fr_green to values[mbd_fr_base + 1]
-            set mbd_fr_red to values[mbd_fr_base + 2]
-            set mbd_fr_alpha to 255
-            if mbd_fr_channels is 4 then
-                set mbd_fr_alpha to values[mbd_fr_base + 3]
+        set mbd_fr_chunk_start to 0
+        while mbd_fr_chunk_start < mbd_fr_pixel_count
+            set mbd_fr_chunk_end to _mbd_chunk_end(mbd_fr_pixel_count, mbd_fr_chunk_start, 4096)
+            while mbd_fr_index < mbd_fr_chunk_end
+                set mbd_fr_base to mbd_fr_index * mbd_fr_channels
+                set mbd_fr_blue to values[mbd_fr_base]
+                set mbd_fr_green to values[mbd_fr_base + 1]
+                set mbd_fr_red to values[mbd_fr_base + 2]
+                set mbd_fr_alpha to 255
+                if mbd_fr_channels is 4 then
+                    set mbd_fr_alpha to values[mbd_fr_base + 3]
+                end
+                if mbd_fr_red is 0 then
+                    set mbd_fr_red to 0
+                end
+                if mbd_fr_green is 0 then
+                    set mbd_fr_green to 0
+                end
+                if mbd_fr_blue is 0 then
+                    set mbd_fr_blue to 0
+                end
+                if mbd_fr_alpha is 0 then
+                    set mbd_fr_alpha to 0
+                end
+                append("mbd_fr_chunk", mbd_fr_red)
+                append("mbd_fr_chunk", mbd_fr_green)
+                append("mbd_fr_chunk", mbd_fr_blue)
+                append("mbd_fr_chunk", mbd_fr_alpha)
+                set mbd_fr_chunk_pixels to mbd_fr_chunk_pixels + 1
+                if mbd_fr_chunk_pixels is 256 then
+                    append("mbd_fr_chunks", mbd_fr_chunk)
+                    set mbd_fr_chunk to []
+                    set mbd_fr_chunk_pixels to 0
+                end
+                set mbd_fr_index to mbd_fr_index + 1
             end
-            if mbd_fr_red is 0 then
-                set mbd_fr_red to 0
-            end
-            if mbd_fr_green is 0 then
-                set mbd_fr_green to 0
-            end
-            if mbd_fr_blue is 0 then
-                set mbd_fr_blue to 0
-            end
-            if mbd_fr_alpha is 0 then
-                set mbd_fr_alpha to 0
-            end
-            set mbd_fr_chunk to chain(mbd_fr_chunk, [mbd_fr_red, mbd_fr_green, mbd_fr_blue, mbd_fr_alpha])
-            set mbd_fr_chunk_pixels to mbd_fr_chunk_pixels + 1
-            if mbd_fr_chunk_pixels is 256 then
-                append("mbd_fr_chunks", mbd_fr_chunk)
-                set mbd_fr_chunk to []
-                set mbd_fr_chunk_pixels to 0
-            end
-            set mbd_fr_index to mbd_fr_index + 1
+            set mbd_fr_chunk_start to mbd_fr_chunk_end
         end
         if mbd_fr_chunk_pixels > 0 then
             append("mbd_fr_chunks", mbd_fr_chunk)
@@ -2762,7 +3187,7 @@ module media_bmp_decode
                         // and nested views: [r, g, b] or [r, g, b, a], or a
                         // record with required r/g/b and optional alpha.
                         set mbd_tr_rgba to _mbd_image_pixel_channels(mbd_tr_pixel)
-                        set mbd_tr_chunk to chain(mbd_tr_chunk, [mbd_tr_rgba])
+                        append("mbd_tr_chunk", mbd_tr_rgba)
                         set mbd_tr_chunk_pixels to mbd_tr_chunk_pixels + 1
                         if mbd_tr_chunk_pixels is 256 then
                             append("mbd_tr_chunks", mbd_tr_chunk)

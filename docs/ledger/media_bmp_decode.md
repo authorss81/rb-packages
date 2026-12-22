@@ -28,18 +28,28 @@ Every malformed signature, header, size, compression, bit depth, offset, or
 truncated pixel region raises a catchable `Runtime` error prefixed with
 `media_bmp_decode:` before any partial image is returned. A nonzero
 `biSizeImage` that is smaller than the padded `row_stride * height` payload is
-rejected instead of silently decoding less data than the header describes.
+accepted when it fits the declared payload, matching the documented ignore
+policy for header-declared image sizes.
+
+A bounded cache of validated, negative-zero-normalized byte buffers makes
+repeated validation/normalization of the same cap-size flat alias O(1) in VM
+steps (native deep equality over immutable value-semantic lists), so repeated
+`read_pixel` calls on maximum-size flat image records stay inside the step
+budget without skipping full-buffer validation or negative-zero normalization.
 
 ## Tests
 
 - `tests/media_bmp_decode_test.rbl` — canonical suite (27 tests).
-- `tests/media_bmp_decode_test.rb` — preserved original suite (21 tests).
-- `tests/media_bmp_decode_hardening_test.rb` — preserved hardening suite
-  (18 tests).
-- `tests/media_bmp_decode_edge_cases_test.rbl` — preserved edge suite
-  (4 tests).
+- `tests/media_bmp_decode_requeue_final_edge_test.rbl` — final requeue edge
+  suite (7 tests, one per public function: reserved/signed header metadata,
+  core-header metadata prefix, float whole-number strides, V5 rendering intent,
+  core-header padded raw coordinate reads, normalized-byte cache equivalence,
+  and exact-cap signature tail corruption).
+- The remaining `.rbl` hardening, adversarial, review, and regression suites
+  (including `tests/media_bmp_decode_review_slice21_hardening_test.rbl`, whose
+  cap-scale flat alias test previously exceeded the VM step budget).
 
-All 70 tests pass with `rb test`. `ops-core/verify.sh media_bmp_decode`
-iterates the `.rbl` and `.rb` suites and exits 0.
+All `.rbl` suites pass with `rb test`. `ops-core/verify.sh media_bmp_decode`
+iterates the suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.

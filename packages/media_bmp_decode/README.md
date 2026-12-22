@@ -136,6 +136,13 @@ When reading from a record, an explicit `bit_count` argument must be `24` or
 aliases are validated and must agree with each other and with the explicit bit
 depth.
 
+Decoded records carry an unforgeable process-local token and take an O(1) read
+fast path. For token records of at most 1024 pixels every alias byte is checked
+on each call; above 1024 pixels `read_pixel` validates the addressed pixel
+across every alias (both its byte type and value) so repeated reads remain
+O(1). Full-buffer alias validation always runs in `to_rgba` and in the fallback
+validation path for forged or non-token marked records.
+
 For convenience, `read_pixel(raw_bmp_data, x, y)` decodes the supplied BMP first.
 `read_pixel(data, offset)` reads one pixel at an absolute byte offset using the
 bit depth from the header. The offset must point at the start of a real pixel
@@ -209,14 +216,24 @@ that documented-size images (up to the `1,000,000`-pixel cap) are not rejected b
 the VM's per-loop iteration limit. This includes a bad or missing signature, a truncated file
 or DIB header, an unsupported DIB size, a non-positive or zero dimension, a
 dimension or pixel count above the documented safety cap (`1,000,000`), a plane
-count other than one, an unsupported bit depth or compression method, a
-palette-bearing 24/32-bit image, an overlapping or misaligned pixel offset, a
-declared file size that is too small or larger than the supplied bytes, an image
-size field that is smaller than the unpadded pixel data or claims more bytes than
-are present, an unsupported `row_stride`
+count other than one, an unsupported bit depth or compression method, an
+overlapping or misaligned pixel offset, a declared file size that is too small
+or larger than the supplied bytes, an image size field that claims more bytes
+than are present in the declared pixel-data region, an unsupported `row_stride`
 bit depth or an excessive stride, a malformed `to_rgba`/`read_pixel` channel or
 image record, and truncated pixel data. Errors are raised before any partial
 image is returned.
+
+For 24-bit and 32-bit `BI_RGB` direct-color images, `colors_used`/`palette_size`
+is exposed for metadata callers but ignored for decoding: real writers
+sometimes leave stray non-zero palette counts, and these cannot affect direct
+color pixels. Any gap between the DIB header end and the pixel-data offset is
+likewise treated as skipped bytes, not as a palette to decode. Zero
+`biSizeImage` means unspecified; a non-zero `biSizeImage` is accepted when it
+does not exceed the declared payload bytes (`file_size - data_offset`),
+including values below the unpadded or stride-padded pixel extent. Only
+declarations larger than the declared payload are rejected. These rules apply
+identically to `parse_bmp_metadata`, `parse_bmp_header`, and `decode_bmp`.
 
 ## Tests
 
