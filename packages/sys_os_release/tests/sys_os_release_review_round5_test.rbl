@@ -49,15 +49,17 @@ test "round5: denied trusted subtrees are rejected for resolved and canonical ta
             files_delete(osr_r5_tmp_file)
         end
     end
-    // A package-private relative root continues to work.
+    // A package-private relative root continues to work, resolved
+    // deterministically from the package or repository root without silently
+    // falling back to "." (which would mask trusted-root regressions).
     set osr_r5_fixture to "tests/fixtures/ubuntu_22_04_os-release"
+    set osr_r5_root to "tests/fixtures"
     if not files_exists(osr_r5_fixture) then
         set osr_r5_fixture to "packages/sys_os_release/tests/fixtures/ubuntu_22_04_os-release"
+        set osr_r5_root to "packages/sys_os_release/tests/fixtures"
     end
-    set osr_r5_ok to O.parse_file_trusted(osr_r5_fixture, "tests/fixtures")
-    if not is_record(osr_r5_ok) then
-        set osr_r5_ok to O.parse_file_trusted(osr_r5_fixture, ".")
-    end
+    set osr_r5_ok to O.parse_file_trusted(osr_r5_fixture, osr_r5_root)
+    expect is_record(osr_r5_ok) to be yes
     expect O.get_value(osr_r5_ok, "ID") to be "ubuntu"
 end
 
@@ -132,8 +134,29 @@ test "round5: line_number special values and fractional floats are bounded"
         end
         give back ""
     end
-    // Redblue refuses to materialize NaN/Infinity as numbers, so non-finite
-    // values cannot reach validation; prove that runtime guard holds.
+    // Redblue refuses to materialize NaN/Infinity as numbers. In addition to
+    // that runtime guard, exercise sys_os_release itself with malformed
+    // numeric line_number values so validation never relies solely on the
+    // runtime parser rejecting tokens before the call.
+    for each osr_r5_malformed in ["NaN", "Infinity", "-Infinity", "1e400", " 1", "1.0", "0x10", "", [1], {value: 1}]
+        set osr_r5_bad_msg to osr_r5_line_error("ID=ok", osr_r5_malformed)
+        expect contains(osr_r5_bad_msg, "sys_os_release:") to be yes
+        expect contains(osr_r5_bad_msg, "line_number must be a positive integer") to be yes
+        set osr_r5_unquote_msg to ""
+        try
+            O.unquote_value("ok", osr_r5_malformed)
+        catch error of Runtime failure
+            set osr_r5_unquote_msg to failure.message
+        end
+        expect contains(osr_r5_unquote_msg, "line_number must be a positive integer") to be yes
+        set osr_r5_validate_msg to ""
+        try
+            O._osr_validate_line_number(osr_r5_malformed)
+        catch error of Runtime failure
+            set osr_r5_validate_msg to failure.message
+        end
+        expect contains(osr_r5_validate_msg, "line_number must be a positive integer") to be yes
+    end
     set osr_r5_nonfinite_msg to ""
     try
         set osr_r5_nan to to_number("NaN")
@@ -198,20 +221,45 @@ test "round5: public symlink-to-allowed pair policy is verified unconditionally"
     expect O._osr_allowed_public_pair("/etc/os-release", "/etc/passwd") to be no
     expect O._osr_allowed_public_pair("/etc/passwd", "/usr/lib/os-release") to be no
     expect O._osr_allowed_public_pair("tests/fixtures/os_release_link", "tests/fixtures/ubuntu_22_04_os-release") to be no
-    // The public entry point parses the standard path unconditionally and its
-    // canonical target must itself be an allowed path.
-    set osr_r5_public to O.parse_file("/etc/os-release")
-    expect is_record(osr_r5_public) to be yes
-    set osr_r5_real to to_text(path.realpath("/etc/os-release"))
-    expect O._osr_is_allowed_os_release_path(osr_r5_real) to be yes
-    // If the host exposes the usual symlink, both spellings parse.
-    if osr_r5_real is not "/etc/os-release" then
-        set osr_r5_target_parsed to O.parse_file(osr_r5_real)
-        expect O.get_value(osr_r5_target_parsed, "ID") to be O.get_value(osr_r5_public, "ID")
+    // Deterministic fixture-driven coverage of the same allowlist/symlink-pair
+    // read path without depending on whether the host exposes /etc/os-release.
+    set osr_r5_root to "tests/fixtures"
+    if not files_exists("tests/fixtures/os_release_link") then
+        set osr_r5_root to "packages/sys_os_release/tests/fixtures"
     end
+    set osr_r5_link to osr_r5_root + "/os_release_link"
+    set osr_r5_target to to_text(path.realpath(osr_r5_link))
+    set osr_r5_link_resolved to to_text(path_resolve(osr_r5_link))
+    set osr_r5_ok to O._osr_parse_file_with_allowlist(osr_r5_link, [osr_r5_link_resolved, osr_r5_target])
+    expect O.get_value(osr_r5_ok, "ID") to be "ubuntu"
+    // If only the resolved symlink is allowlisted, its canonical target is
+    // not, so the pair policy must reject it.
+    set osr_r5_pair_msg to ""
+    try
+        O._osr_parse_file_with_allowlist(osr_r5_link, [osr_r5_link_resolved])
+    catch error of Runtime failure
+        set osr_r5_pair_msg to failure.message
+    end
+    expect contains(osr_r5_pair_msg, "not an allowed regular file location") to be yes
+    // The public entry point still refuses the fixture path outright.
+    set osr_r5_public_reject to ""
+    try
+        O.parse_file(osr_r5_link)
+    catch error of Runtime failure
+        set osr_r5_public_reject to failure.message
+    end
+    expect contains(osr_r5_public_reject, "not an allowed regular file location") to be yes
+    // Standard locations remain allowed by the public policy helper.
+    expect O._osr_is_allowed_os_release_path("/etc/os-release") to be yes
+    expect O._osr_is_allowed_os_release_path(osr_r5_target) to be no
 end
 
-test "round5: atomic rename swaps never return stale or mixed fixture content"
+test "round5: sequential rename swaps never return stale or mixed fixture content"
+    // Explicit contract limitation: concurrent external mutation from
+    // language code is not supported and the path lookup/open gap is not
+    // formally atomic without an fd-pinned open/fstat builtin. This case
+    // covers sequential rename swaps; pinned-reader behavior lives in
+    // security_hardening.
     import sys_os_release as O
     import path
     to osr_r5_trusted_error(file_path, root)
@@ -242,8 +290,8 @@ test "round5: atomic rename swaps never return stale or mixed fixture content"
             else
                 expect O.get_value(osr_r5_parsed, "ID") to be "beta"
             end
-            // Atomic name swap: the next read must follow the new inode and
-            // never return stale/cached content from the previous name.
+            // Sequential name swap: the next read must follow the new inode
+            // and never return stale/cached content from the previous name.
             files_rename(osr_r5_path, osr_r5_path + ".tmp")
             files_rename(osr_r5_other, osr_r5_path)
             files_rename(osr_r5_path + ".tmp", osr_r5_other)

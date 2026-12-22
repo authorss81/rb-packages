@@ -88,10 +88,13 @@ module sys_os_release
     // rejects the conventional world-writable roots and their subtrees before
     // any path under them can be trusted. Both the trusted_root itself and the
     // resolved/canonical target paths are checked against this list so a broad
-    // root such as /var cannot expose /var/tmp. Callers remain responsible for
-    // choosing a private non-world-writable root; parse_file_trusted also
-    // anchors the canonical root to the caller's working tree because the
-    // runtime exposes no ownership/mode fields.
+    // root such as /var cannot expose /var/tmp. Because ownership/mode cannot
+    // be queried, parse_file_trusted does not accept arbitrary directories:
+    // the root is additionally restricted to the caller's working tree (or
+    // its dedicated tests/fixtures tree) and the target must use the fixture
+    // filename policy below. Callers still must ensure that fixture tree is
+    // not writable by untrusted users; this package cannot verify POSIX mode
+    // bits through the Redblue filesystem surface.
     constant DENIED_TRUSTED_ROOTS to ["/tmp", "/var/tmp", "/dev", "/proc", "/sys", "/run/lock", "/var/lock", "/run/user"]
 
     to _osr_fail(reason)
@@ -1247,8 +1250,11 @@ module sys_os_release
         give back osr_sfp_same
     end
 
-    to _osr_is_allowed_os_release_path(path_value)
-        for each osr_ia_path in ALLOWED_OS_RELEASE_PATHS
+    to _osr_is_allowed_path_in(allowed_paths, path_value)
+        if not is_list(allowed_paths) then
+            give back no
+        end
+        for each osr_ia_path in allowed_paths
             if path_value is osr_ia_path then
                 give back yes
             end
@@ -1256,14 +1262,22 @@ module sys_os_release
         give back no
     end
 
-    to _osr_allowed_public_pair(resolved_path, canonical_path)
-        if not _osr_is_allowed_os_release_path(resolved_path) then
+    to _osr_is_allowed_os_release_path(path_value)
+        give back _osr_is_allowed_path_in(ALLOWED_OS_RELEASE_PATHS, path_value)
+    end
+
+    to _osr_allowed_public_pair_in(resolved_path, canonical_path, allowed_paths)
+        if not _osr_is_allowed_path_in(allowed_paths, resolved_path) then
             give back no
         end
-        if not _osr_is_allowed_os_release_path(canonical_path) then
+        if not _osr_is_allowed_path_in(allowed_paths, canonical_path) then
             give back no
         end
         give back yes
+    end
+
+    to _osr_allowed_public_pair(resolved_path, canonical_path)
+        give back _osr_allowed_public_pair_in(resolved_path, canonical_path, ALLOWED_OS_RELEASE_PATHS)
     end
 
     // Defense in depth for trusted-root targets: a broad allowed root such as
@@ -1309,18 +1323,262 @@ module sys_os_release
         give back osr_rfp_resolved
     end
 
+    // Dedicated fixtures tree / filename policy for parse_file_trusted.
+    // Untrusted callers must not be able to turn a generic working-directory
+    // file (for example .env) into parsed KEY=VALUE output merely by opting in
+    // with "." as the root. Both the target location and its basename must
+    // follow the package fixture convention. Root and path checks compare
+    // exact path components via _osr_path_under rather than substring probes,
+    // so directories like tests/fixtures-evil or a/../tests/fixtures cannot
+    // masquerade as the dedicated fixture tree.
+    to _osr_fixture_roots(cwd_value)
+        give back [cwd_value + "/tests/fixtures", cwd_value + "/packages/sys_os_release/tests/fixtures"]
+    end
+
+    to _osr_is_dedicated_fixture_path(path_value, root_value, cwd_value)
+        set osr_dfp_roots to _osr_fixture_roots(cwd_value)
+        set osr_dfp_under_fixture to no
+        for each osr_dfp_fixture_root in osr_dfp_roots
+            if _osr_path_under(path_value, osr_dfp_fixture_root) and path_value is not osr_dfp_fixture_root then
+                set osr_dfp_under_fixture to yes
+            end
+        end
+        if not osr_dfp_under_fixture then
+            give back no
+        end
+        if root_value is cwd_value then
+            give back yes
+        end
+        for each osr_dfp_fixture_root in osr_dfp_roots
+            if root_value is osr_dfp_fixture_root then
+                give back yes
+            end
+            if text.starts_with(root_value, osr_dfp_fixture_root + "/") then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _osr_is_dedicated_fixture_root(root_value, cwd_value)
+        if root_value is cwd_value then
+            give back yes
+        end
+        set osr_dfr_roots to _osr_fixture_roots(cwd_value)
+        for each osr_dfr_fixture_root in osr_dfr_roots
+            if root_value is osr_dfr_fixture_root then
+                give back yes
+            end
+            if text.starts_with(root_value, osr_dfr_fixture_root + "/") then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _osr_is_allowed_trusted_filename(canonical_path)
+        set osr_atf_parts to text.split(canonical_path, "/")
+        if length(osr_atf_parts) is 0 then
+            give back no
+        end
+        set osr_atf_name to osr_atf_parts[length(osr_atf_parts) - 1]
+        if osr_atf_name is "" then
+            give back no
+        end
+        if text.starts_with(osr_atf_name, ".") then
+            give back no
+        end
+        // Exact fixture basenames or tightly bounded generated fixture names.
+        // Arbitrary files merely containing "os-release" or "os_release" are
+        // no longer accepted.
+        if osr_atf_name is "os-release" then
+            give back yes
+        end
+        if osr_atf_name is "ubuntu_22_04_os-release" then
+            give back yes
+        end
+        if text.starts_with(osr_atf_name, "os_release_") then
+            give back yes
+        end
+        if text.starts_with(osr_atf_name, "sys_os_release_") and text.ends_with(osr_atf_name, ".txt") then
+            give back yes
+        end
+        give back no
+    end
+
     // Bounded regular-file read shared by parse_file and parse_file_trusted.
     // The caller has already enforced its path policy on both the resolved and
     // canonical spellings. Directory, FIFO, socket and device targets are
-    // rejected by lstat before any read so they can never block, and size is
-    // bounded before bytes are materialized. The Redblue runtime exposes no
-    // fd-pinned open/fstat/read primitive, so path-based identity, type and
-    // size checks before read, after read, and around an independent second
-    // read narrow but cannot completely close a concurrent swap race between
-    // two path lookups and files_read. Public parse_file therefore limits
-    // callers to exact root-owned standard os-release paths; callers of
-    // parse_file_trusted are responsible for passing a trusted root that
-    // untrusted users cannot write to.
+    // rejected by lstat before any read so they can never block. The actual
+    // read uses files_open_lines, which pins an open file descriptor to the
+    // checked inode and streams one line at a time; concurrent rename/swap
+    // replaces the directory entry but cannot mix bytes from two inodes or
+    // redirect the pinned descriptor to a symlink outside the trusted root.
+    // Every line and the accumulated content are bounded before append/join so
+    // oversized input does not materialize past MAX_INPUT_BYTES. Path metadata
+    // is revalidated while the handle is open and again after streaming so a
+    // detected swap fails closed.
+    //
+    // Explicit limitation: the Redblue runtime exposes no fstat/openat-style
+    // fd metadata or O_NONBLOCK open, so the tiny lstat->open gap cannot be
+    // made formally race-free and a same-process concurrent mutator is not
+    // supported. The contract is fail-closed detection plus fd-pinned reads;
+    // parse_file_trusted roots must additionally be private fixture trees not
+    // writable by untrusted users.
+    to _osr_stream_reader_lines(handle, expected_size)
+        set osr_sr_lines to []
+        set osr_sr_total to 0
+        set osr_sr_line_count to 0
+        set osr_sr_scanning to yes
+        while osr_sr_scanning
+            set osr_sr_line to nothing
+            try
+                set osr_sr_line to files_next_line(handle)
+            catch problem
+                _osr_fail("cannot read file: I/O error")
+                give back nothing
+            end
+            if osr_sr_line is nothing then
+                set osr_sr_scanning to no
+            else
+                if not is_text(osr_sr_line) then
+                    _osr_fail("cannot read file: content must be text")
+                    give back nothing
+                end
+                set osr_sr_line_count to osr_sr_line_count + 1
+                if osr_sr_line_count > MAX_ENTRIES then
+                    _osr_fail("too many lines or entries (maximum " + to_text(MAX_ENTRIES) + ")")
+                    give back nothing
+                end
+                set osr_sr_check_line to osr_sr_line
+                if text.ends_with(osr_sr_check_line, "\r") then
+                    set osr_sr_check_line to text.slice(osr_sr_check_line, 0, length(osr_sr_check_line) - 1)
+                end
+                // Byte-accurate bounds before any line is retained: Redblue
+                // text length counts characters, while the documented limits
+                // are UTF-8 bytes. Convert only after checking the line count
+                // so an oversized multibyte line cannot slip past a character
+                // cap and later materialize beyond MAX_LINE_BYTES/MAX_INPUT_BYTES.
+                set osr_sr_check_bytes to _osr_bytes(osr_sr_check_line, "content", osr_sr_line_count)
+                if length(osr_sr_check_bytes) > MAX_LINE_BYTES then
+                    _osr_fail_line("line must be at most " + to_text(MAX_LINE_BYTES) + " bytes", osr_sr_line_count)
+                    give back nothing
+                end
+                set osr_sr_line_bytes to _osr_bytes(osr_sr_line, "content", osr_sr_line_count)
+                set osr_sr_total to osr_sr_total + length(osr_sr_line_bytes)
+                if osr_sr_line_count > 1 then
+                    set osr_sr_total to osr_sr_total + 1
+                end
+                if osr_sr_total > MAX_INPUT_BYTES then
+                    _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
+                    give back nothing
+                end
+                append("osr_sr_lines", osr_sr_line)
+            end
+        end
+        if length(osr_sr_lines) is 0 then
+            give back ""
+        end
+        set osr_sr_content to join(osr_sr_lines, "\n")
+        // open_lines drops line terminators. Restore a trailing newline when
+        // the original stat size shows bytes beyond the reconstructed lines so
+        // trailing-blank-line accounting matches parse_os_release semantics.
+        set osr_sr_join_bytes to length(_osr_bytes(osr_sr_content, "content", nothing))
+        if osr_sr_join_bytes > MAX_INPUT_BYTES then
+            _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
+            give back nothing
+        end
+        if is_number(expected_size) then
+            if osr_sr_join_bytes > expected_size then
+                _osr_fail("cannot read file: path changed during read")
+                give back nothing
+            end
+            set osr_sr_missing_bytes to expected_size - osr_sr_join_bytes
+            // open_lines drops LF and CRLF terminators. Compared with the
+            // joined reconstruction, a raw file can account for at most one
+            // extra CR byte per line plus one trailing newline. A larger
+            // difference means stat and streamed bytes describe different
+            // inodes or a torn read, so fail closed.
+            set osr_sr_max_terminator_bytes to osr_sr_line_count + 1
+            if osr_sr_missing_bytes > osr_sr_max_terminator_bytes then
+                _osr_fail("cannot read file: path changed during read")
+                give back nothing
+            end
+            if osr_sr_missing_bytes > 0 then
+                set osr_sr_content to osr_sr_content + "\n"
+            end
+        end
+        give back osr_sr_content
+    end
+
+    to _osr_verify_open_path(resolved_path, canonical_path, expected_size)
+        if resolved_path is not canonical_path then
+            if not _osr_same_file_path(resolved_path, canonical_path) then
+                _osr_fail("cannot read file: path changed during read")
+                give back no
+            end
+        end
+        set osr_vop_real to _osr_realpath_file_path(resolved_path)
+        if not is_text(osr_vop_real) then
+            give back no
+        end
+        if osr_vop_real is not canonical_path then
+            _osr_fail("cannot read file: path changed during read")
+            give back no
+        end
+        set osr_vop_stat to _osr_lstat_file_path(canonical_path)
+        if osr_vop_stat is nothing then
+            _osr_fail("cannot read file: path changed during read")
+            give back no
+        end
+        if collections.field(osr_vop_stat, "kind") is not "file" then
+            _osr_fail("cannot read file: path changed during read")
+            give back no
+        end
+        if collections.field(osr_vop_stat, "size") is not expected_size then
+            _osr_fail("cannot read file: path changed during read")
+            give back no
+        end
+        give back yes
+    end
+
+    to _osr_read_pinned_once(resolved_path, canonical_path, expected_size)
+        set osr_rp_handle to nothing
+        try
+            set osr_rp_handle to files_open_lines(canonical_path)
+        catch problem
+            _osr_fail("cannot read file: I/O error")
+            give back nothing
+        end
+        if osr_rp_handle is nothing then
+            _osr_fail("cannot read file: I/O error")
+            give back nothing
+        end
+        set osr_rp_content to nothing
+        try
+            // Revalidate path metadata while the pinned descriptor is open.
+            if not _osr_verify_open_path(resolved_path, canonical_path, expected_size) then
+                give back nothing
+            end
+            set osr_rp_content to _osr_stream_reader_lines(osr_rp_handle, expected_size)
+            if not is_text(osr_rp_content) then
+                give back nothing
+            end
+            // Post-stream path checks detect replacement during the read and
+            // fail closed; content itself came from the pinned descriptor.
+            if not _osr_verify_open_path(resolved_path, canonical_path, expected_size) then
+                give back nothing
+            end
+        finally
+            try
+                files_close(osr_rp_handle)
+            catch problem
+                set osr_rp_close_ignored to yes
+            end
+        end
+        give back osr_rp_content
+    end
+
     to _osr_read_regular_file(resolved_path, canonical_path)
         if not files_exists(canonical_path) then
             _osr_fail("cannot read file: path does not exist")
@@ -1349,162 +1607,71 @@ module sys_os_release
             _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
             give back nothing
         end
-        // Re-check identity, type and size immediately before reading.
-        if resolved_path is not canonical_path then
-            if not _osr_same_file_path(resolved_path, canonical_path) then
-                _osr_fail("cannot read file: path changed during read")
-                give back nothing
-            end
-        end
-        set osr_rr_pre_real to _osr_realpath_file_path(resolved_path)
-        if not is_text(osr_rr_pre_real) then
+        // The Redblue runtime exposes no openat/fstat-style handle metadata,
+        // so the lstat->open gap cannot be closed with fd-pinned stat. Instead
+        // of silently assuming the pathname is stable, read twice through two
+        // independent pinned handles and fail closed unless both full streams
+        // are byte-for-byte identical and every path identity/type/size check
+        // succeeds before, during and after each read. This detects the
+        // documented swap-between-checks attack whenever swapped content
+        // differs; identical bytes carry no alternate parse result.
+        if not _osr_verify_open_path(resolved_path, canonical_path, osr_rr_size_before) then
             give back nothing
         end
-        if osr_rr_pre_real is not canonical_path then
+        set osr_rr_first to _osr_read_pinned_once(resolved_path, canonical_path, osr_rr_size_before)
+        if not is_text(osr_rr_first) then
+            give back nothing
+        end
+        if not _osr_verify_open_path(resolved_path, canonical_path, osr_rr_size_before) then
+            give back nothing
+        end
+        set osr_rr_second to _osr_read_pinned_once(resolved_path, canonical_path, osr_rr_size_before)
+        if not is_text(osr_rr_second) then
+            give back nothing
+        end
+        if osr_rr_first is not osr_rr_second then
             _osr_fail("cannot read file: path changed during read")
             give back nothing
         end
-        set osr_rr_stat_pre to _osr_lstat_file_path(canonical_path)
-        if osr_rr_stat_pre is nothing then
-            _osr_fail("cannot read file: path changed during read")
+        if not _osr_verify_open_path(resolved_path, canonical_path, osr_rr_size_before) then
             give back nothing
         end
-        if collections.field(osr_rr_stat_pre, "kind") is not "file" then
-            _osr_fail("cannot read file: path changed during read")
+        give back parse_os_release(osr_rr_first)
+    end
+
+    to _osr_parse_file_with_allowlist(file_path, allowed_paths)
+        set osr_pfa_path to _osr_validate_path_text(file_path, "path")
+        if osr_pfa_path is nothing then
             give back nothing
         end
-        if collections.field(osr_rr_stat_pre, "size") is not osr_rr_size_before then
-            _osr_fail("cannot read file: path changed during read")
+        if not is_list(allowed_paths) then
+            _osr_fail("path is not an allowed regular file location")
             give back nothing
         end
-        set osr_rr_content to ""
-        try
-            set osr_rr_content to files_read(canonical_path)
-        catch problem
-            _osr_fail("cannot read file: I/O error")
+        set osr_pfa_resolved to _osr_resolve_file_path(osr_pfa_path)
+        if not is_text(osr_pfa_resolved) then
             give back nothing
         end
-        if not is_text(osr_rr_content) then
-            _osr_fail("cannot read file: content must be text")
+        if not _osr_is_allowed_path_in(allowed_paths, osr_pfa_resolved) then
+            _osr_fail("path is not an allowed regular file location")
             give back nothing
         end
-        // Bound the content immediately after the read, before any other work.
-        if not _osr_check_size(osr_rr_content, MAX_INPUT_BYTES, "content", nothing) then
+        set osr_pfa_canonical to _osr_realpath_file_path(osr_pfa_resolved)
+        if not is_text(osr_pfa_canonical) then
             give back nothing
         end
-        set osr_rr_content_bytes to _osr_bytes(osr_rr_content, "content", nothing)
-        if osr_rr_content_bytes is nothing then
+        if not _osr_allowed_public_pair_in(osr_pfa_resolved, osr_pfa_canonical, allowed_paths) then
+            _osr_fail("path is not an allowed regular file location")
             give back nothing
         end
-        if length(osr_rr_content_bytes) is not osr_rr_size_before then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        // Post-read identity and type/size checks detect target replacement
-        // that occurred while files_read was running.
-        set osr_rr_real_after to _osr_realpath_file_path(resolved_path)
-        if not is_text(osr_rr_real_after) then
-            give back nothing
-        end
-        if osr_rr_real_after is not canonical_path then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if resolved_path is not canonical_path then
-            if not _osr_same_file_path(resolved_path, canonical_path) then
-                _osr_fail("cannot read file: path changed during read")
-                give back nothing
-            end
-        end
-        set osr_rr_stat_after to _osr_lstat_file_path(canonical_path)
-        if osr_rr_stat_after is nothing then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if collections.field(osr_rr_stat_after, "kind") is not "file" then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if collections.field(osr_rr_stat_after, "size") is not osr_rr_size_before then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        // Independent second read: catches same-size content replacement that
-        // size-only post-validation could miss, and re-verifies identity and
-        // type/size after the second read.
-        set osr_rr_content_recheck to ""
-        try
-            set osr_rr_content_recheck to files_read(canonical_path)
-        catch problem
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if not is_text(osr_rr_content_recheck) then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if not _osr_check_size(osr_rr_content_recheck, MAX_INPUT_BYTES, "content", nothing) then
-            give back nothing
-        end
-        if osr_rr_content_recheck is not osr_rr_content then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        set osr_rr_real_final to _osr_realpath_file_path(resolved_path)
-        if not is_text(osr_rr_real_final) then
-            give back nothing
-        end
-        if osr_rr_real_final is not canonical_path then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if resolved_path is not canonical_path then
-            if not _osr_same_file_path(resolved_path, canonical_path) then
-                _osr_fail("cannot read file: path changed during read")
-                give back nothing
-            end
-        end
-        set osr_rr_stat_final to _osr_lstat_file_path(canonical_path)
-        if osr_rr_stat_final is nothing then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if collections.field(osr_rr_stat_final, "kind") is not "file" then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if collections.field(osr_rr_stat_final, "size") is not osr_rr_size_before then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        give back parse_os_release(osr_rr_content)
+        give back _osr_read_regular_file(osr_pfa_resolved, osr_pfa_canonical)
     end
 
     to parse_file(file_path)
-        set osr_pf_path to _osr_validate_path_text(file_path, "path")
-        if osr_pf_path is nothing then
-            give back nothing
-        end
         // Public policy: exact standard os-release locations only. World-
         // writable /tmp paths and arbitrary cwd paths are rejected; callers
         // with private fixtures must use parse_file_trusted explicitly.
-        set osr_pf_resolved to _osr_resolve_file_path(osr_pf_path)
-        if not is_text(osr_pf_resolved) then
-            give back nothing
-        end
-        if not _osr_is_allowed_os_release_path(osr_pf_resolved) then
-            _osr_fail("path is not an allowed regular file location")
-            give back nothing
-        end
-        set osr_pf_canonical to _osr_realpath_file_path(osr_pf_resolved)
-        if not is_text(osr_pf_canonical) then
-            give back nothing
-        end
-        if not _osr_allowed_public_pair(osr_pf_resolved, osr_pf_canonical) then
-            _osr_fail("path is not an allowed regular file location")
-            give back nothing
-        end
-        give back _osr_read_regular_file(osr_pf_resolved, osr_pf_canonical)
+        give back _osr_parse_file_with_allowlist(file_path, ALLOWED_OS_RELEASE_PATHS)
     end
 
     // Opt-in private fixture helper: the caller explicitly supplies the root
@@ -1588,6 +1755,39 @@ module sys_os_release
         if not _osr_path_under(osr_pft_canonical, osr_pft_root) then
             _osr_fail("path is not an allowed regular file location")
             give back nothing
+        end
+        // Because POSIX ownership/mode bits are not exposed by the runtime,
+        // refuse arbitrary working-tree directories as trust anchors. The root
+        // must be the caller's working directory or its dedicated fixture tree,
+        // and the target must live under tests/fixtures with a fixture-style
+        // basename. This closes the ".env under cwd" confused-deputy path.
+        if not _osr_is_dedicated_fixture_root(osr_pft_root, osr_pft_cwd) then
+            _osr_fail("trusted_root must be the caller working directory or a dedicated tests/fixtures directory")
+            give back nothing
+        end
+        // Let missing-path and non-regular-target diagnostics come from the
+        // shared reader unchanged; apply the fixture path/name authorization
+        // to existing regular files that would actually be opened.
+        set osr_pft_target_stat to _osr_lstat_file_path(osr_pft_canonical)
+        if osr_pft_target_stat is not nothing then
+            if collections.field(osr_pft_target_stat, "kind") is "file" then
+                if not _osr_is_dedicated_fixture_path(osr_pft_resolved, osr_pft_root, osr_pft_cwd) then
+                    _osr_fail("path is not an allowed regular file location")
+                    give back nothing
+                end
+                if not _osr_is_dedicated_fixture_path(osr_pft_canonical, osr_pft_root, osr_pft_cwd) then
+                    _osr_fail("path is not an allowed regular file location")
+                    give back nothing
+                end
+                if not _osr_is_allowed_trusted_filename(osr_pft_resolved) then
+                    _osr_fail("path is not an allowed regular file location")
+                    give back nothing
+                end
+                if not _osr_is_allowed_trusted_filename(osr_pft_canonical) then
+                    _osr_fail("path is not an allowed regular file location")
+                    give back nothing
+                end
+            end
         end
         give back _osr_read_regular_file(osr_pft_resolved, osr_pft_canonical)
     end

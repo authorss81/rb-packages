@@ -105,7 +105,11 @@ test "round4: trusted_root rejects world-writable and pseudo-filesystem roots"
     expect O.get_value(osr_ok, "ID") to be "ubuntu"
 end
 
-test "round4: adversarial repeated swap and symlink fixtures fail closed"
+test "round4: sequential adversarial writes and symlink fixtures fail closed"
+    // Note: these mutations are sequential, not a concurrent external mutator.
+    // Concurrent same-tree mutation is explicitly unsupported; see the
+    // contract comment in src/sys_os_release.rbl and the pinned-reader case in
+    // security_hardening.
     import sys_os_release as O
     to osr_trusted_error(file_path, root)
         try
