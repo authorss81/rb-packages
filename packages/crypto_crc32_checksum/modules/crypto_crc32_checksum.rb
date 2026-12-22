@@ -1,1 +1,1 @@
-../src/crypto_crc32_checksum.rb
+../src/crypto_crc32_checksum.rbl

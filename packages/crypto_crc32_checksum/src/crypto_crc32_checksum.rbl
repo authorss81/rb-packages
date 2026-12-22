@@ -51,6 +51,12 @@ module crypto_crc32_checksum
         if value is not value then
             give back no
         end
+        // Reject non-finite and astronomically large numbers before any
+        // floor/bounds arithmetic so Infinity/NaN can never leak a generic
+        // interpreter error. Valid checksums and lengths are far below 1e18.
+        if value > 1000000000000000000 or value < -1000000000000000000 then
+            give back no
+        end
         if value - value is not 0 then
             give back no
         end
