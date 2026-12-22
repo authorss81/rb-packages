@@ -8,7 +8,7 @@
 test "slice4 edge: find_in_path validates the full PATH list before returning an early match"
     import sys_which
     set nul to bytes.text([0])
-    set files to [{path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("tool", ["", "/bin"], files) to be "tool"
     expect sys_which.find_in_path("tool", ["/bin", ""], files) to be "/bin/tool"
     set bad_paths to [["", 42], ["/bin", 42], ["", "/bad" + nul], ["/bin", "/bad" + nul], ["", nothing], ["/bin", {}]]
@@ -31,7 +31,7 @@ test "slice4 edge: find_in_path validates the full PATH list before returning an
 end
 test "slice4 edge: find_in_path resolves alias-only entries under symlinked PATH directories"
     import sys_which
-    set files to [{path: "/real/bin", kind: "directory", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/link/tool", kind: "file", mode: "755"}, {path: "/plain/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/plain", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/link/tool", kind: "file", mode: "755"}, {path: "/plain/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("tool", ["/link"], files) to be "/link/tool"
     expect sys_which.find_in_path("tool", ["//link///"], files) to be "/link/tool"
     expect sys_which.find_in_path("tool", ["/missing", "/link"], files) to be "/link/tool"
@@ -44,7 +44,7 @@ end
 test "slice4 edge: which validates entire environment PATH lists and keeps direct isolation"
     import sys_which
     set nul to bytes.text([0])
-    set files to [{path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     expect sys_which.which("tool", ["", "/bin"], files) to be "tool"
     expect sys_which.which("tool", ["/bin", ""], files) to be "/bin/tool"
     set bad_environments to [["", 42], ["/bin", 42], ["", "/bad" + nul], {PATH: ["", 42]}, {Path: ["/bin", "/bad" + nul]}, {path: ["/bin", nothing]}]
@@ -69,7 +69,7 @@ test "slice4 edge: which validates entire environment PATH lists and keeps direc
 end
 test "slice4 edge: is_executable follows alias-only final links and symlinked parents"
     import sys_which
-    set files to [{path: "/real/bin", kind: "directory", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/link/tool", kind: "file", mode: "755"}, {path: "/link/a", kind: "symlink", target: "b"}, {path: "/link/b", kind: "symlink", target: "tool"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/link/tool", kind: "file", mode: "755"}, {path: "/link/a", kind: "symlink", target: "b"}, {path: "/link/b", kind: "symlink", target: "tool"}]
     expect sys_which.is_executable("/link/tool", files) to be yes
     expect sys_which.is_executable("//link///tool", files) to be yes
     expect sys_which.is_executable("/link/a", files) to be yes
@@ -79,8 +79,8 @@ test "slice4 edge: is_executable follows alias-only final links and symlinked pa
 end
 test "slice4 edge: is_executable validates snapshots for non-empty rejected path shapes"
     import sys_which
-    set good_files to [{path: "/bin/tool", kind: "file", mode: "755"}]
-    set bad_filesystems to ["not a snapshot", 42, 1.5, yes, no, nothing, {entries: [{path: "/x", kind: "wormhole"}]}, collections.namedtuple(["/x"], [nothing])]
+    set good_files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
+    set bad_filesystems to ["not a snapshot", 42, 1.5, yes, no, nothing, {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "wormhole"}]}, collections.namedtuple(["/", "/x"], [{kind: "directory", mode: "755"}, nothing])]
     set rejected_paths to ["/bin/tool/", "/bin/tool//", "/bin/tool/.", "/bin/tool/..", ".", "..", "/"]
     for each bad_filesystem in bad_filesystems
         for each rejected_path in rejected_paths
@@ -101,18 +101,18 @@ test "slice4 edge: is_executable validates snapshots for non-empty rejected path
 end
 test "slice4 edge: entries wrapper takes precedence over sibling map keys"
     import sys_which
-    set wrapper to collections.namedtuple(["entries", "/bin/shadow"], [[{path: "/bin/winner", kind: "file", mode: "755"}], {kind: "file", mode: "755"}])
+    set wrapper to collections.namedtuple(["/", "/bin", "entries", "/bin/shadow"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/winner", kind: "file", mode: "755"}], {kind: "file", mode: "755"}])
     expect sys_which.is_executable("/bin/winner", wrapper) to be yes
     expect sys_which.find_in_path("winner", ["/bin"], wrapper) to be "/bin/winner"
     expect sys_which.is_executable("/bin/shadow", wrapper) to be no
     expect sys_which.find_in_path("shadow", ["/bin"], wrapper) to be nothing
-    set malformed_shadow to collections.namedtuple(["entries", "/bin/shadow"], [[{path: "/bin/winner", kind: "file", mode: "755"}], {kind: "wormhole"}])
+    set malformed_shadow to collections.namedtuple(["/", "/bin", "entries", "/bin/shadow"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/winner", kind: "file", mode: "755"}], {kind: "wormhole"}])
     expect sys_which.which("winner", {PATH: "/bin"}, malformed_shadow) to be "/bin/winner"
     expect sys_which.is_executable("/bin/shadow", malformed_shadow) to be no
 end
 test "slice4 edge: resource limits reject adversarial paths, PATH lists and snapshots"
     import sys_which
-    set files to [{path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set cycle to ""
     for each index from 0 to 4096
         set cycle to cycle + "a/../"

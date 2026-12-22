@@ -9,13 +9,13 @@
 test "slice3 extra6: direct find_in_path ignores NUL-bearing PATH text"
     import sys_which
     set nul to bytes.text([0])
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("/bin/tool", "/bad" + nul, files) to be "/bin/tool"
     expect sys_which.find_in_path("/bin/tool", ["/bad" + nul, 42], files) to be "/bin/tool"
     expect sys_which.find_in_path("/bin/tool", {PATH: "/bad" + nul}, files) to be "/bin/tool"
     set rejected to no
     try
-        sys_which.find_in_path("/bin/tool", 42, [{path: "/bin/tool", kind: "wormhole"}])
+        sys_which.find_in_path("/bin/tool", 42, [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "wormhole"}])
     catch problem
         set rejected to yes
     end
@@ -23,7 +23,7 @@ test "slice3 extra6: direct find_in_path ignores NUL-bearing PATH text"
 end
 test "slice3 extra6: PATH text trailing separators resolve through directory symlinks"
     import sys_which
-    set files to [{path: "/real/bin/tool", kind: "file", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/tail", kind: "symlink", target: "real/bin/"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/tail", kind: "symlink", target: "real/bin/"}]
     expect sys_which.find_in_path("tool", ["/link/"], files) to be "/link/tool"
     expect sys_which.find_in_path("tool", ["/link//"], files) to be "/link/tool"
     expect sys_which.which("tool", {PATH: "/link/"}, files) to be "/link/tool"
@@ -35,7 +35,7 @@ test "slice3 extra6: PATH text trailing separators resolve through directory sym
 end
 test "slice3 extra6: unrecognized PATH alias spellings fall back to default PATH"
     import sys_which
-    set files to [{path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/x/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/x/tool", kind: "file", mode: "755"}]
     set aliases to collections.namedtuple(["PATH ", "Path ", "PATHS"], ["/x", "/x", "/x"])
     expect sys_which.which("tool", aliases, files) to be "/usr/bin/tool"
     expect sys_which.which("tool", {pathname: "/x"}, files) to be "/usr/bin/tool"
@@ -44,7 +44,7 @@ end
 test "slice3 extra6: malformed PATH lists fail before an unmatched lookup"
     import sys_which
     set nul to bytes.text([0])
-    set files to [{path: "/bin/other", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/other", kind: "file", mode: "755"}]
     set bad_paths to [["/bin", 42], ["/bin" + nul], "/bin" + nul]
     for each bad in bad_paths
         set rejected to no
@@ -65,7 +65,7 @@ test "slice3 extra6: malformed PATH lists fail before an unmatched lookup"
 end
 test "slice3 extra6: symlinks follow explicit flags and zero modes of their targets"
     import sys_which
-    set files to [{path: "/t/plain", kind: "file", mode: "755"}, {path: "/t/no", kind: "file", mode: "755", executable: no}, {path: "/t/zero", kind: "file", mode: "000"}, {path: "/t/yes", kind: "file", mode: "000", executable: yes}, {path: "/t/link-plain", kind: "symlink", target: "plain"}, {path: "/t/link-no", kind: "symlink", target: "no"}, {path: "/t/link-zero", kind: "symlink", target: "zero"}, {path: "/t/link-yes", kind: "symlink", target: "yes"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/t", kind: "directory", mode: "755"}, {path: "/t/plain", kind: "file", mode: "755"}, {path: "/t/no", kind: "file", mode: "755", executable: no}, {path: "/t/zero", kind: "file", mode: "000"}, {path: "/t/yes", kind: "file", mode: "000", executable: yes}, {path: "/t/link-plain", kind: "symlink", target: "plain"}, {path: "/t/link-no", kind: "symlink", target: "no"}, {path: "/t/link-zero", kind: "symlink", target: "zero"}, {path: "/t/link-yes", kind: "symlink", target: "yes"}]
     expect sys_which.is_executable("/t/link-plain", files) to be yes
     expect sys_which.is_executable("/t/link-no", files) to be no
     expect sys_which.is_executable("/t/link-zero", files) to be no
@@ -78,7 +78,7 @@ test "slice3 extra6: symlinks follow explicit flags and zero modes of their targ
 end
 test "slice3 extra6: executable final symlinks keep direct and PATH spelling"
     import sys_which
-    set files to [{path: "/real/tool", kind: "file", mode: "755"}, {path: "cwd/tool", kind: "file", mode: "755"}, {path: "/s/link", kind: "symlink", target: "/real/tool"}, {path: "cwd/link", kind: "symlink", target: "tool"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "cwd", kind: "directory", mode: "755"}, {path: "/s", kind: "directory", mode: "755"}, {path: "/real/tool", kind: "file", mode: "755"}, {path: "cwd/tool", kind: "file", mode: "755"}, {path: "/s/link", kind: "symlink", target: "/real/tool"}, {path: "cwd/link", kind: "symlink", target: "tool"}]
     expect sys_which.find_in_path("/s/link", [], files) to be "/s/link"
     expect sys_which.which("/s/link", {PATH: "/nope"}, files) to be "/s/link"
     expect sys_which.find_in_path("link", ["/s"], files) to be "/s/link"

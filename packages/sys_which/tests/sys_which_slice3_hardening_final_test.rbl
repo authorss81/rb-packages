@@ -18,7 +18,7 @@ test "slice3 hardening: dot and dotdot commands never resolve"
 end
 test "slice3 hardening: command and path type validation is strict"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set bad_commands to [nothing, 42, 1.5, yes, no, [], {}]
     for each bad in bad_commands
         set rejected to no
@@ -46,7 +46,7 @@ test "slice3 hardening: command and path type validation is strict"
 end
 test "slice3 hardening: find_in_path validates PATH shape for bare commands"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set bad_paths to [nothing, 42, 1.5, yes, no, {}, [1], [yes], [nothing], [{}]]
     for each bad in bad_paths
         set rejected to no
@@ -63,7 +63,7 @@ test "slice3 hardening: find_in_path validates PATH shape for bare commands"
 end
 test "slice3 hardening: which honors PATH/Path/path precedence and empty aliases"
     import sys_which
-    set files to [{path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}, {path: "/c/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/b", kind: "directory", mode: "755"}, {path: "/c", kind: "directory", mode: "755"}, {path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}, {path: "/c/tool", kind: "file", mode: "755"}]
     expect sys_which.which("tool", {PATH: "/a", Path: "/b", path: "/c"}, files) to be "/a/tool"
     expect sys_which.which("tool", {Path: "/b", path: "/c"}, files) to be "/b/tool"
     expect sys_which.which("tool", {path: "/c"}, files) to be "/c/tool"
@@ -74,12 +74,12 @@ test "slice3 hardening: which honors PATH/Path/path precedence and empty aliases
 end
 test "slice3 hardening: direct paths ignore PATH shape but not command validity"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set bad_paths to [nothing, 42, 1.5, yes, no, {}, [1], [nothing]]
     for each bad in bad_paths
         expect sys_which.find_in_path("/bin/tool", bad, files) to be "/bin/tool"
         expect sys_which.which("/bin/tool", bad, files) to be "/bin/tool"
-        expect sys_which.find_in_path("./bin/tool", bad, [{path: "bin/tool", kind: "file", mode: "755"}]) to be "bin/tool"
+        expect sys_which.find_in_path("./bin/tool", bad, [{path: "bin", kind: "directory", mode: "755"}, {path: "bin/tool", kind: "file", mode: "755"}]) to be "bin/tool"
     end
     set nul to bytes.text([0])
     set rejected to no
@@ -111,7 +111,7 @@ test "slice3 hardening: empty and missing snapshots behave as empty"
 end
 test "slice3 hardening: command names are literal and never trimmed"
     import sys_which
-    set files to [{path: "/bin/ tool", kind: "file", mode: "755"}, {path: "/bin/tool ", kind: "file", mode: "755"}, {path: "/bin/\ttool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/ tool", kind: "file", mode: "755"}, {path: "/bin/tool ", kind: "file", mode: "755"}, {path: "/bin/\ttool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path(" tool", ["/bin"], files) to be "/bin/ tool"
     expect sys_which.find_in_path("tool ", ["/bin"], files) to be "/bin/tool "
     expect sys_which.find_in_path("\ttool", ["/bin"], files) to be "/bin/\ttool"
@@ -122,7 +122,7 @@ test "slice3 hardening: command names are literal and never trimmed"
 end
 test "slice3 hardening: mode boundaries and octal prefix forms are enforced"
     import sys_which
-    set files to [{path: "/m/o755", mode: "0o755"}, {path: "/m/O700", mode: "0O700"}, {path: "/m/0755", mode: "0755"}, {path: "/m/max", mode: 4095}, {path: "/m/min", mode: 0}, {path: "/m/1000", mode: "1000"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/m", kind: "directory", mode: "755"}, {path: "/m/o755", mode: "0o755"}, {path: "/m/O700", mode: "0O700"}, {path: "/m/0755", mode: "0755"}, {path: "/m/max", mode: 4095}, {path: "/m/min", mode: 0}, {path: "/m/1000", mode: "1000"}]
     expect sys_which.is_executable("/m/o755", files) to be yes
     expect sys_which.is_executable("/m/O700", files) to be yes
     expect sys_which.is_executable("/m/0755", files) to be yes
@@ -133,7 +133,7 @@ test "slice3 hardening: mode boundaries and octal prefix forms are enforced"
     for each bad in bad_modes
         set rejected to no
         try
-            sys_which.is_executable("/x", [{path: "/x", mode: bad}])
+            sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", mode: bad}])
         catch problem
             set rejected to yes
         end

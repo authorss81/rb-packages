@@ -14,7 +14,11 @@ The package exposes the module `sys_which`.
 ```redblue
 import sys_which
 
-set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+set files to [
+    {path: "/", kind: "directory", mode: "755"},
+    {path: "/bin", kind: "directory", mode: "755"},
+    {path: "/bin/tool", kind: "file", mode: "755"}
+]
 expect sys_which.which("tool", {PATH: "/bin"}, files) to be "/bin/tool"
 ```
 
@@ -38,20 +42,26 @@ permission, which fails closed) or a record with these fields:
 | `kind` (or `type`) | `file`, `directory`, `symlink`, `fifo`, `socket`, `device`, `block`, or `char`. Defaults to `file`. |
 | `mode` (or `permissions`) | Octal text such as `"755"`, `"0755"`, or `"0o755"`, or a numeric permission mask such as `493`. |
 | `executable` (or `is_executable`, `x`) | `yes`/`no` or a textual boolean. Overrides `mode` when present. |
+| `uid`, `gid` | Optional numeric owner identity for this entry; defaults to `0`/`0`. |
 | `exists` | `yes`/`no`; entries with `no` are ignored. |
 | `target` (or `destination`, `points_to`) | Required for `symlink` entries; absolute or relative to the link's directory. |
 | `directory` (or `is_directory`, `dir`) | Boolean convenience for marking a directory. |
 
 A file entry with neither `executable` nor `mode` fails closed and is treated
-as non-executable. Use `executable: yes` or a mode with an execute bit to opt
-in. A directory entry used for traversal must have an execute/search bit via
-`mode` or `executable: yes`; a recorded directory with mode `000`, no execute
-bits, `executable: no`, or no permission metadata is not traversable. The
-same applies to intermediate directories, while sparse directories absent
-from the snapshot remain allowed.
+as non-executable. Use `executable: yes` or an effective execute bit to opt in.
+A directory entry used for traversal must have an effective execute/search bit
+via `mode` or `executable: yes`; a recorded directory with mode `000`, no
+effective execute bit, `executable: no`, or no permission metadata is not
+traversable. Traversal is fail-closed: every traversed ancestor, including `/`
+when it is the containing directory, must be present in the snapshot as a
+searchable directory. Sparse snapshots that omit intermediate ancestors are
+denied. A relative path without a slash resolves against the current directory
+`.` and `./tool` uses `.` as its implicit anchor; every named ancestor still
+requires explicit directory metadata.
 
 ```redblue
 set files to [
+    {path: "/", kind: "directory", mode: "755"},
     {path: "/bin", kind: "directory", mode: "755"},
     {path: "/bin/tool", kind: "file", mode: "755"},
     {path: "/bin/old", kind: "file", mode: "644"},
@@ -61,6 +71,7 @@ set files to [
 expect sys_which.is_executable("/bin/tool", files) to be yes
 expect sys_which.is_executable("/bin/old", files) to be no
 expect sys_which.is_executable("/bin/tool-link", files) to be yes
+expect sys_which.is_executable("/tool", [{path: "/tool", kind: "file", mode: "755"}]) to be no
 ```
 
 A record map uses paths as keys. Values may be metadata records, `yes`/`no`,
@@ -70,15 +81,19 @@ than a map; use a list snapshot when a map key would collide with those reserved
 field names. A record whose `entries` field is a list is treated as a wrapper,
 and the `entries` list takes precedence over every sibling field and sibling
 map key (including malformed siblings and slash-bearing keys), which are
-ignored. When `entries` is not a list it is an ordinary map key, so a file named
+ignored. A wrapper may also carry caller identity fields `uid` (default `0`),
+`gid` (default `0`), and `groups` (default `[]`) used for effective permission
+checks. When `entries` is not a list it is an ordinary map key, so a file named
 `entries` can be written as `{entries: {kind: "file", mode: "755"}}`. Because
 Redblue record literals only accept identifier field names, paths containing `/`
 are built with `collections.namedtuple`:
 
 ```redblue
-set snapshot to collections.namedtuple(["/bin/tool", "/bin/dir"], [
-    {kind: "file", mode: "755"},
-    {kind: "directory", mode: "755"}
+set snapshot to collections.namedtuple(["/", "/bin", "/bin/dir", "/bin/tool"], [
+    {kind: "directory", mode: "755"},
+    {kind: "directory", mode: "755"},
+    {kind: "directory", mode: "755"},
+    {kind: "file", mode: "755"}
 ])
 
 expect sys_which.which("tool", {PATH: "/bin"}, snapshot) to be "/bin/tool"
@@ -95,6 +110,9 @@ directory texts. An empty PATH entry means the current directory, as in POSIX.
 
 ```redblue
 set files to [
+    {path: "/", kind: "directory", mode: "755"},
+    {path: "/first", kind: "directory", mode: "755"},
+    {path: "/second", kind: "directory", mode: "755"},
     {path: "/first/tool", kind: "file", mode: "644"},
     {path: "/second/tool", kind: "file", mode: "755"},
     {path: "local-tool", kind: "file", mode: "755"}
@@ -170,6 +188,9 @@ trailing separator or a final `.`/`..` component is not executable:
 
 ```redblue
 set links to [
+    {path: "/", kind: "directory", mode: "755"},
+    {path: "/real", kind: "directory", mode: "755"},
+    {path: "/bin", kind: "directory", mode: "755"},
     {path: "/real/tool", kind: "file", mode: "755"},
     {path: "/bin/tool", kind: "symlink", target: "/real/tool"},
     {path: "/bin/chain", kind: "symlink", target: "tool"},
@@ -193,35 +214,63 @@ executable. This target-spelling rule applies at every link in a chain,
 including links reached from another link. A path that traverses a component
 that exists in the snapshot as a non-directory, including through a symlink, is
 not executable, matching
-`ENOTDIR`; intermediate directories absent from a sparse snapshot remain
-allowed. An empty path returns `no`.
+`ENOTDIR`; intermediate ancestors absent from the snapshot are denied rather
+than treated as an implicit searchable directory. An empty path returns `no`.
 
 ## Execute-bit semantics
 
 For text modes, `"755"`, `"0755"`, and `"0o755"` are octal; for numeric modes,
-the value is the permission mask itself (`493` is `0755`). A file is executable
-when any of the user, group, or other execute bits is set. An explicit
-`executable` field overrides the mode. Directory search permission uses the
-same execute-bit rule at every traversed intermediate directory component:
+the value is the permission mask itself (`493` is `0755`). Execute access uses
+the effective POSIX class precedence rather than any execute bit: if the caller
+uid equals the entry owner uid, only the owner execute bit counts; otherwise if
+the caller gid or one of the caller supplemental groups equals the entry owner
+gid, only the group execute bit counts; otherwise only the other execute bit
+counts. Owner `uid`/`gid` default to `0`/`0`, and caller identity defaults to
+uid `0`, gid `0`, no supplemental groups. Provide caller `uid`, `gid`, and
+`groups` on an `entries` wrapper to model another identity. An explicit
+`executable` field overrides the mode (but the mode is still validated).
+Directory search permission uses the same effective rule at every traversed
+ancestor directory:
 
 ```redblue
-expect sys_which.is_executable("/bin/a", [{path: "/bin/a", mode: "010"}]) to be yes
-expect sys_which.is_executable("/bin/b", [{path: "/bin/b", mode: "644"}]) to be no
-expect sys_which.is_executable("/bin/c", [{path: "/bin/c", mode: "644", executable: yes}]) to be yes
-expect sys_which.is_executable("/bin/d", [{path: "/bin/d", mode: "755", executable: no}]) to be no
+set files to {uid: 1000, gid: 2000, groups: [3000], entries: [
+    {path: "owner-no", uid: 1000, mode: "0011"},
+    {path: "group-yes", uid: 5000, gid: 2000, mode: "0010"},
+    {path: "supp-yes", uid: 5000, gid: 3000, mode: "0010"},
+    {path: "other-yes", uid: 5000, gid: 8000, mode: "0001"},
+    {path: "override-no", uid: 1000, mode: "0100", executable: no},
+    {path: "override-yes", uid: 1000, mode: "0000", executable: yes}
+]}
+
+expect sys_which.is_executable("owner-no", files) to be no
+expect sys_which.is_executable("group-yes", files) to be yes
+expect sys_which.is_executable("supp-yes", files) to be yes
+expect sys_which.is_executable("other-yes", files) to be yes
+expect sys_which.is_executable("override-no", files) to be no
+expect sys_which.is_executable("override-yes", files) to be yes
 ```
 
 ## Error behavior
 
 Malformed arguments and metadata raise catchable runtime errors rather than
-silently producing a wrong path. Resource limits reject paths longer than
-65536 characters or with more than 4096 components, PATH values with more
-than 4096 entries, and snapshots with more than 4096 entries. This includes non-text commands or paths, NUL
-characters (including snapshot map keys and symlink targets), non-list or
-non-record snapshots, a single-entry record whose `path`/`name`/`filename` is not
-text, invalid map values, non-text PATH entries, unknown kinds, invalid octal
-modes, and symlinks without a target. Explicit null metadata is rejected rather
-than treated as an omitted field, including `kind: nothing`; only an absent
+silently producing a wrong path. Error messages sanitize and escape untrusted
+text (newlines, ANSI control bytes, NUL, and non-ASCII bytes become `\xNN`
+escapes) and are bounded to a small fixed size so hostile metadata or map keys
+cannot inject control sequences or flood output. Resource limits reject paths
+longer than 65536 characters or with more than 4096 components, PATH values
+with more than 4096 entries, snapshots with more than 4096 entries, and
+combined PATH plus snapshot text larger than 1048576 characters; the aggregate
+budget is shared across both inputs rather than applied independently. Derived
+paths that would exceed 65536 characters (such as a long PATH entry plus
+command, a symlink target plus remaining suffix, or a relative-target join) are
+skipped or left unresolved instead of raising. Numeric modes and `uid`/`gid`
+identities must be finite whole numbers in range before any floor or bit
+operation. Validation also rejects non-text commands or paths, NUL characters
+(including snapshot map keys and symlink targets), non-list or non-record
+snapshots, a single-entry record whose `path`/`name`/`filename` is not text,
+invalid map values, non-text PATH entries, unknown kinds, invalid octal modes,
+and symlinks without a target. Explicit null metadata is rejected rather than
+treated as an omitted field, including `kind: nothing`; only an absent
 `kind`/`type` field defaults to `file`. Metadata such as `kind`, `mode`,
 `executable`, and a symlink `target` is validated even when `exists` is `no`. A
 missing command or non-executable file is a normal `nothing`/`no` result, not an
@@ -257,6 +306,7 @@ rb test tests/sys_which_slice3_remediation_test.rbl
 rb test tests/sys_which_slice3_spec_test.rbl
 rb test tests/sys_which_slice3_stress_test.rbl
 rb test tests/sys_which_slice4_edge_test.rbl
+rb test tests/sys_which_hardening_review_test.rbl
 ```
 
 The original suite covers mode and explicit-flag handling, shadowed PATH
@@ -286,7 +336,7 @@ precedence, case-sensitive normalized map keys, duplicate-path first-wins
 behavior and long empty-entry PATH runs.
 
 The Slice 2 edge-matrix suite adds direct paths that normalize to bare or root
-spellings, sparse and root PATH resolution, scalar record-map values, integral
+spellings, root and nested PATH resolution with explicit ancestors, scalar record-map values, integral
 float modes, near-miss malformed metadata, PATH separator runs, wrapper
 precedence with ignored sibling fields, key-pinned symlink targets, trailing
 separators in text snapshot entries, intermediate symlink targets ending in a
@@ -328,11 +378,10 @@ and so on), malformed environment aliases, record-map and wrapper shapes,
 near-miss mode/boolean/kind syntax, NUL characters in every path-bearing field,
 and malformed snapshots that must fail before any lookup occurs.
 
-The Slice 3 spec suite pins the full execute-bit matrix (user/group/other and
-special bits), exact default PATH order, direct-path environment isolation, the
-difference between sparse intermediate directories and non-directory
-(`ENOTDIR`) components, and the shared 40-hop symlink budget for directory and
-final components.
+The Slice 3 spec suite pins the effective user/group/other execute-bit matrix
+and special bits, exact default PATH order, direct-path environment isolation,
+missing-ancestor denial and non-directory (`ENOTDIR`) components, and the shared
+40-hop symlink budget for directory and final components.
 
 The Slice 3 stress suite covers wide record maps, long duplicate first-wins
 lists, long PATH scans and empty-entry runs, deep lexical paths and root
@@ -349,6 +398,13 @@ link chains, including trailing separators and final `.`/`..` components on
 nested targets, loops, dangling links, symlinked PATH parents, internal dot
 segments and duplicate slashes, absolute target spellings, and the relative
 chain hop budget.
+
+The review hardening suite pins fail-closed missing-ancestor denial, effective
+uid/gid/groups execute-class precedence, non-finite/fractional mode and identity
+rejection, bounded escaped error messages for hostile kind and map-key text,
+derived-path overflow skipping and unresolved symlink targets/joins, shared
+aggregate PATH-plus-snapshot budgets, and symlink-aware canonical display with
+strict intermediate directories.
 
 The Slice 4 edge suite adds full PATH-list validation before an early match,
 alias-only snapshot entries under symlinked PATH directories, nested

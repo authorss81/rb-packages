@@ -7,7 +7,7 @@
 test "slice3 generated: lexical alias families normalize to one canonical path"
     import sys_which
     set base to "/r/a/b/tool"
-    set files to [{path: base, kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/r", kind: "directory", mode: "755"}, {path: "/r/x", kind: "directory", mode: "755"}, {path: "/r/a", kind: "directory", mode: "755"}, {path: "/r/a/b", kind: "directory", mode: "755"}, {path: base, kind: "file", mode: "755"}]
     for each index from 0 to 60
         set dotted to ""
         for each _step from 0 to index - 1
@@ -42,7 +42,7 @@ end
 test "slice3 generated: PATH alias families normalize to one search directory"
     import sys_which
     set base to "/r/a/b/tool"
-    set files to [{path: base, kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/r", kind: "directory", mode: "755"}, {path: "/r/x", kind: "directory", mode: "755"}, {path: "/r/a", kind: "directory", mode: "755"}, {path: "/r/a/b", kind: "directory", mode: "755"}, {path: base, kind: "file", mode: "755"}]
     for each index from 0 to 80
         set directory to "/r"
         for each _step from 0 to index - 1
@@ -63,7 +63,7 @@ end
 test "slice3 generated: every final symlink chain length has one exact budget boundary"
     import sys_which
     for each length from 0 to 41
-        set files to []
+        set files to [{path: "/", kind: "directory", mode: "755"}]
         for each index from 0 to length - 1
             set files to push(files, {path: "/c" + to_text(index), kind: "symlink", target: "/c" + to_text(index + 1)})
         end
@@ -79,7 +79,7 @@ end
 test "slice3 generated: every directory symlink chain length has one exact budget boundary"
     import sys_which
     for each length from 0 to 41
-        set files to []
+        set files to [{path: "/", kind: "directory", mode: "755"}]
         for each index from 0 to length - 1
             set files to push(files, {path: "/p" + to_text(index), kind: "symlink", target: "/p" + to_text(index + 1)})
         end

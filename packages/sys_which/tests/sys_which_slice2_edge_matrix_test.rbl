@@ -8,7 +8,7 @@
 // symlink target shapes, and deterministic stress inputs.
 test "edge matrix: direct commands normalize to bare and absolute names"
     import sys_which
-    set files to [{path: "tool", kind: "file", mode: "755"}, {path: "../tool", kind: "file", mode: "755"}, {path: "/tool", kind: "file", mode: "755"}, {path: "a/b", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "..", kind: "directory", mode: "755"}, {path: "a", kind: "directory", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "../tool", kind: "file", mode: "755"}, {path: "/tool", kind: "file", mode: "755"}, {path: "a/b", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("a/../tool", [], files) to be "tool"
     expect sys_which.find_in_path("a/./../tool", [], files) to be "tool"
     expect sys_which.find_in_path("./../tool", [], files) to be "../tool"
@@ -23,7 +23,7 @@ test "edge matrix: direct commands normalize to bare and absolute names"
 end
 test "edge matrix: sparse parents and the root PATH entry resolve"
     import sys_which
-    set files to [{path: "/sparse/deep/tool", kind: "file", mode: "755"}, {path: "/root-tool", kind: "file", mode: "755"}, {path: "rel/deep/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/sparse", kind: "directory", mode: "755"}, {path: "/sparse/deep", kind: "directory", mode: "755"}, {path: "rel", kind: "directory", mode: "755"}, {path: "rel/deep", kind: "directory", mode: "755"}, {path: "/sparse/deep/tool", kind: "file", mode: "755"}, {path: "/root-tool", kind: "file", mode: "755"}, {path: "rel/deep/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("tool", ["/sparse/deep"], files) to be "/sparse/deep/tool"
     expect sys_which.which("tool", {PATH: "/sparse/deep"}, files) to be "/sparse/deep/tool"
     expect sys_which.is_executable("/sparse/deep/tool", files) to be yes
@@ -38,7 +38,7 @@ test "edge matrix: record-map scalar values and integral float modes"
     set map to {yes_file: yes, no_file: no, one: 1, zero: 0, exec_float: 493, zero_float: 0, dir_alias: {directory: yes}, exists_one: {exists: 1}, exists_zero: {exists: 0}, text_upper: "0O755", text_other: "0001", text_none: "0000"}
     expect sys_which.is_executable("yes_file", map) to be yes
     expect sys_which.is_executable("no_file", map) to be no
-    expect sys_which.is_executable("one", map) to be yes
+    expect sys_which.is_executable("one", map) to be no
     expect sys_which.is_executable("zero", map) to be no
     expect sys_which.is_executable("exec_float", map) to be yes
     expect sys_which.is_executable("zero_float", map) to be no
@@ -46,10 +46,10 @@ test "edge matrix: record-map scalar values and integral float modes"
     expect sys_which.is_executable("exists_one", map) to be no
     expect sys_which.is_executable("exists_zero", map) to be no
     expect sys_which.is_executable("text_upper", map) to be yes
-    expect sys_which.is_executable("text_other", map) to be yes
+    expect sys_which.is_executable("text_other", map) to be no
     expect sys_which.is_executable("text_none", map) to be no
     expect sys_which.find_in_path("exec_float", ["."], map) to be "exec_float"
-    set float_files to [{path: "/float/exec", mode: 493.5 * 2}, {path: "/float/nonexec", mode: 0.5 * 0}]
+    set float_files to [{path: "/", kind: "directory", mode: "755"}, {path: "/float", kind: "directory", mode: "755"}, {path: "/float/exec", mode: 493.5 * 2}, {path: "/float/nonexec", mode: 0.5 * 0}]
     expect sys_which.is_executable("/float/exec", float_files) to be yes
     expect sys_which.is_executable("/float/nonexec", float_files) to be no
 end
@@ -68,7 +68,7 @@ test "edge matrix: near-miss malformed metadata stays catchable"
 end
 test "edge matrix: PATH separator runs and empty entries preserve order"
     import sys_which
-    set files to [{path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/opt/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/opt", kind: "directory", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/opt/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("tool", ":", files) to be "tool"
     expect sys_which.find_in_path("tool", "::", files) to be "tool"
     expect sys_which.find_in_path("tool", ":/bin", files) to be "tool"
@@ -79,7 +79,7 @@ test "edge matrix: PATH separator runs and empty entries preserve order"
     expect sys_which.which("tool", {PATH: "/bin::/opt"}, files) to be "/bin/tool"
     expect sys_which.which("tool", {PATH: "::"}, files) to be "tool"
     expect sys_which.which("tool", {PATH: "/missing:/opt:"}, files) to be "/opt/tool"
-    set no_local to [{path: "/bin/tool", kind: "file", mode: "755"}, {path: "/opt/tool", kind: "file", mode: "755"}]
+    set no_local to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/opt", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/opt/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("tool", [":", "/opt"], no_local) to be "/opt/tool"
     expect sys_which.which("tool", {PATH: ":"}, no_local) to be nothing
     expect sys_which.find_in_path("tool", ["", "", ""], no_local) to be nothing
@@ -89,7 +89,7 @@ test "edge matrix: wrapper precedence ignores sibling fields"
     set files to {entries: [], path: 42, kind: "wormhole", mode: "invalid"}
     expect sys_which.is_executable("/bin/tool", files) to be no
     expect sys_which.find_in_path("tool", ["/bin"], files) to be nothing
-    set winner to {entries: [{path: "/bin/wrapped", kind: "file", mode: "755"}], path: 42, kind: "wormhole"}
+    set winner to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/wrapped", kind: "file", mode: "755"}], path: 42, kind: "wormhole"}
     expect sys_which.is_executable("/bin/wrapped", winner) to be yes
     expect sys_which.find_in_path("wrapped", ["/bin"], winner) to be "/bin/wrapped"
     set scalar_entries to {entries: "755"}
@@ -97,7 +97,7 @@ test "edge matrix: wrapper precedence ignores sibling fields"
 end
 test "edge matrix: record-map symlink targets are pinned to the key path"
     import sys_which
-    set map to collections.namedtuple(["/bin/tool", "/bin/link", "/bin/chain", "/bin/abs"], [{path: "/wrong", kind: "file", mode: "755"}, {path: "/wrong", kind: "symlink", target: "tool"}, {path: "/wrong", kind: "symlink", target: "link"}, {path: "/wrong", kind: "symlink", target: "/bin/tool"}])
+    set map to collections.namedtuple(["/", "/bin", "/bin/tool", "/bin/link", "/bin/chain", "/bin/abs"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/wrong", kind: "file", mode: "755"}, {path: "/wrong", kind: "symlink", target: "tool"}, {path: "/wrong", kind: "symlink", target: "link"}, {path: "/wrong", kind: "symlink", target: "/bin/tool"}])
     expect sys_which.is_executable("/bin/tool", map) to be yes
     expect sys_which.is_executable("/bin/link", map) to be yes
     expect sys_which.is_executable("/bin/chain", map) to be yes
@@ -120,7 +120,7 @@ test "edge matrix: text snapshot entries fail closed without metadata"
 end
 test "edge matrix: intermediate symlink target trailing and dot segments"
     import sys_which
-    set files to [{path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/bin", kind: "symlink", target: "/usr/bin/"}, {path: "/bin2", kind: "symlink", target: "usr/bin/"}, {path: "/bin3", kind: "symlink", target: "/usr/bin/."}, {path: "/opt/bin", kind: "symlink", target: "../usr/bin"}, {path: "/usr/bin/final-trail", kind: "symlink", target: "tool/"}, {path: "/usr/bin/final-dot", kind: "symlink", target: "tool/."}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/opt", kind: "directory", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/bin", kind: "symlink", target: "/usr/bin/"}, {path: "/bin2", kind: "symlink", target: "usr/bin/"}, {path: "/bin3", kind: "symlink", target: "/usr/bin/."}, {path: "/opt/bin", kind: "symlink", target: "../usr/bin"}, {path: "/usr/bin/final-trail", kind: "symlink", target: "tool/"}, {path: "/usr/bin/final-dot", kind: "symlink", target: "tool/."}]
     expect sys_which.is_executable("/bin/tool", files) to be yes
     expect sys_which.find_in_path("tool", ["/bin"], files) to be "/bin/tool"
     expect sys_which.is_executable("/bin2/tool", files) to be yes
@@ -134,7 +134,7 @@ test "edge matrix: intermediate symlink target trailing and dot segments"
 end
 test "edge matrix: stress alias dirs, empty runs and long names stay deterministic"
     import sys_which
-    set files to []
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/stress", kind: "directory", mode: "755"}]
     set dirs to []
     for each index from 0 to 149
         set directory to "/stress/d" + to_text(index)
@@ -157,13 +157,13 @@ test "edge matrix: stress alias dirs, empty runs and long names stay determinist
     end
     set files to push(files, {path: "/stress/d0/" + long_name, kind: "file", mode: "755"})
     expect sys_which.find_in_path(long_name, ["/stress/d0"], files) to be "/stress/d0/" + long_name
-    set chain to []
+    set chain to [{path: "/", kind: "directory", mode: "755"}, {path: "/chain", kind: "directory", mode: "755"}]
     for each index from 0 to 29
         set chain to push(chain, {path: "/chain/l" + to_text(index), kind: "symlink", target: "/chain/l" + to_text(index + 1)})
     end
     set chain to push(chain, {path: "/chain/l30", kind: "file", mode: "755"})
     expect sys_which.is_executable("/chain/l0", chain) to be yes
-    set too_deep to []
+    set too_deep to [{path: "/", kind: "directory", mode: "755"}, {path: "/deep", kind: "directory", mode: "755"}]
     for each index from 0 to 44
         set too_deep to push(too_deep, {path: "/deep/l" + to_text(index), kind: "symlink", target: "/deep/l" + to_text(index + 1)})
     end

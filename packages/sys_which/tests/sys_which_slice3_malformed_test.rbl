@@ -21,7 +21,7 @@ end
 test "slice3 malformed: environment aliases reject invalid shapes"
     import sys_which
     set nul to bytes.text([0])
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set bad_environments to [{PATH: nothing}, {Path: nothing}, {path: nothing}, {PATH: {dirs: ["/bin"]}}, {PATH: yes}, {Path: no}, {PATH: ["/bin", 1.5]}, [1.5], [yes], [no], [{}], [["/bin"]], {PATH: ["/bin", nothing]}, {PATH: "/bin" + nul}, ["/bin" + nul], {PATH: ["/bin", 1]}]
     for each bad_environment in bad_environments
         set rejected to no
@@ -35,7 +35,7 @@ test "slice3 malformed: environment aliases reject invalid shapes"
 end
 test "slice3 malformed: record maps wrappers and text entries reject bad metadata"
     import sys_which
-    set bad_maps to [collections.namedtuple(["/bin/tool"], [1.5]), collections.namedtuple(["/bin/tool"], [[1, 2]]), collections.namedtuple(["/bin/tool"], [{kind: "symlink"}]), collections.namedtuple(["/bin/tool"], [{kind: "symlink", destination: 42}]), collections.namedtuple(["/bin/tool"], [{mode: "abc"}]), collections.namedtuple(["/bin/tool"], [{exists: no, kind: "wormhole"}]), collections.namedtuple(["/bin/tool"], [{executable: "maybe"}])]
+    set bad_maps to [collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, 1.5]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, [1, 2]]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "symlink"}]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "symlink", destination: 42}]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {mode: "abc"}]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {exists: no, kind: "wormhole"}]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {executable: "maybe"}])]
     for each bad_map in bad_maps
         set rejected to no
         try
@@ -45,7 +45,7 @@ test "slice3 malformed: record maps wrappers and text entries reject bad metadat
         end
         expect rejected to be yes
     end
-    set bad_wrappers to [{entries: [{path: "/x", kind: "wormhole"}]}, {entries: ["/x", 1]}, {entries: [{path: "/x", mode: "8888"}]}, {entries: [{path: "/x", kind: "symlink"}]}, {entries: [{name: "/x", kind: "symlink", target: 42}]}]
+    set bad_wrappers to [{entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "wormhole"}]}, {entries: ["/x", 1]}, {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/x", mode: "8888"}]}, {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "symlink"}]}, {entries: [{path: "/", kind: "directory", mode: "755"}, {name: "/x", kind: "symlink", target: 42}]}]
     for each bad_wrapper in bad_wrappers
         set rejected to no
         try
@@ -55,7 +55,7 @@ test "slice3 malformed: record maps wrappers and text entries reject bad metadat
         end
         expect rejected to be yes
     end
-    set bad_entries to [["/x", 1], [yes], [no], [nothing], [""], [{path: "/x", kind: {}}], [{name: "/x", mode: []}], [{filename: "/x", exists: []}]]
+    set bad_entries to [["/x", 1], [yes], [no], [nothing], [""], [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: {}}], [{path: "/", kind: "directory", mode: "755"}, {name: "/x", mode: []}], [{path: "/", kind: "directory", mode: "755"}, {filename: "/x", exists: []}]]
     for each bad_entry in bad_entries
         set rejected to no
         try
@@ -72,7 +72,7 @@ test "slice3 malformed: mode boolean and kind parsers reject near-miss syntax"
     for each bad_mode in bad_modes
         set rejected to no
         try
-            sys_which.is_executable("/x", [{path: "/x", mode: bad_mode}])
+            sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", mode: bad_mode}])
         catch problem
             set rejected to yes
         end
@@ -82,7 +82,7 @@ test "slice3 malformed: mode boolean and kind parsers reject near-miss syntax"
     for each bad_boolean in bad_booleans
         set rejected to no
         try
-            sys_which.is_executable("/x", [{path: "/x", executable: bad_boolean}])
+            sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", executable: bad_boolean}])
         catch problem
             set rejected to yes
         end
@@ -92,7 +92,7 @@ test "slice3 malformed: mode boolean and kind parsers reject near-miss syntax"
     for each bad_kind in bad_kinds
         set rejected to no
         try
-            sys_which.is_executable("/x", [{path: "/x", kind: bad_kind}])
+            sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: bad_kind}])
         catch problem
             set rejected to yes
         end
@@ -133,7 +133,7 @@ test "slice3 malformed: NUL characters are rejected in every path-bearing field"
 end
 test "slice3 malformed: malformed snapshots are rejected before any lookup"
     import sys_which
-    set bad_filesystems to ["text", 42, 1.5, yes, no, nothing, {entries: [{path: "/x", kind: "wormhole"}]}, {entries: ["/x", 1]}, {path: "/x", kind: "symlink"}, {path: "/x", mode: "8888"}, collections.namedtuple(["/x"], [nothing])]
+    set bad_filesystems to ["text", 42, 1.5, yes, no, nothing, {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "wormhole"}]}, {entries: ["/x", 1]}, {path: "/x", kind: "symlink"}, {path: "/x", mode: "8888"}, collections.namedtuple(["/", "/x"], [{kind: "directory", mode: "755"}, nothing])]
     for each bad_filesystem in bad_filesystems
         set rejected to no
         try

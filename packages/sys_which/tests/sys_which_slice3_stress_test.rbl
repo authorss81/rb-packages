@@ -6,9 +6,11 @@
 // deterministic and caller-supplied.
 test "slice3 stress: wide record maps remain deterministic"
     import sys_which
-    set names to []
-    set values to []
+    set names to ["/", "/map"]
+    set values to [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}]
     for each index from 0 to 299
+        set names to push(names, "/map/d" + to_text(index))
+        set values to push(values, {kind: "directory", mode: "755"})
         set names to push(names, "/map/d" + to_text(index) + "/tool" + to_text(index))
         if index % 3 is 0 then
             set values to push(values, {kind: "file", mode: "644"})
@@ -28,23 +30,23 @@ test "slice3 stress: wide record maps remain deterministic"
 end
 test "slice3 stress: duplicate first-wins survives long lists and spelling aliases"
     import sys_which
-    set shadowed to []
+    set shadowed to [{path: "/", kind: "directory", mode: "755"}, {path: "/dup", kind: "directory", mode: "755"}]
     for each index from 0 to 399
         set shadowed to push(shadowed, {path: "/dup/tool", kind: "file", mode: "644"})
     end
     set shadowed to push(shadowed, {path: "/dup/tool", kind: "file", mode: "755"})
     expect sys_which.is_executable("/dup/tool", shadowed) to be no
     expect sys_which.find_in_path("tool", ["/dup"], shadowed) to be nothing
-    set visible to [{path: "/dup/tool", kind: "file", mode: "755"}]
+    set visible to [{path: "/", kind: "directory", mode: "755"}, {path: "/dup", kind: "directory", mode: "755"}, {path: "/dup/tool", kind: "file", mode: "755"}]
     for each index from 0 to 399
         set visible to push(visible, {path: "/dup/tool", kind: "file", mode: "644"})
     end
     expect sys_which.is_executable("/dup/tool", visible) to be yes
     expect sys_which.find_in_path("tool", ["/dup"], visible) to be "/dup/tool"
-    set alias_shadowed to [{path: "/norm//tool", kind: "file", mode: "644"}, {path: "/norm/tool", kind: "file", mode: "755"}]
+    set alias_shadowed to [{path: "/", kind: "directory", mode: "755"}, {path: "/norm", kind: "directory", mode: "755"}, {path: "/norm//tool", kind: "file", mode: "644"}, {path: "/norm/tool", kind: "file", mode: "755"}]
     expect sys_which.is_executable("/norm/tool", alias_shadowed) to be no
     expect sys_which.find_in_path("tool", ["/norm//"], alias_shadowed) to be nothing
-    set alias_visible to [{path: "/norm/tool", kind: "file", mode: "755"}, {path: "/norm//tool", kind: "file", mode: "644"}]
+    set alias_visible to [{path: "/", kind: "directory", mode: "755"}, {path: "/norm", kind: "directory", mode: "755"}, {path: "/norm/tool", kind: "file", mode: "755"}, {path: "/norm//tool", kind: "file", mode: "644"}]
     expect sys_which.is_executable("/norm//tool", alias_visible) to be yes
     expect sys_which.find_in_path("tool", ["/norm"], alias_visible) to be "/norm/tool"
 end
@@ -58,7 +60,7 @@ test "slice3 stress: long PATH scans and empty-entry runs preserve order"
             set dirs to push(dirs, "/missing/" + to_text(index))
         end
     end
-    set files to [{path: "/real/hit", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/hit", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("hit", dirs, files) to be "/real/hit"
     expect sys_which.which("hit", {PATH: dirs}, files) to be "/real/hit"
     set path_text to text.join(dirs, ":")
@@ -76,10 +78,16 @@ end
 test "slice3 stress: deep lexical paths and root clamping stay linear"
     import sys_which
     set deep to ""
+    set deep_dir to ""
+    set files to [{path: "/", kind: "directory", mode: "755"}]
     for each index from 0 to 399
         set deep to deep + "/d" + to_text(index)
+        if index < 399 then
+            set deep_dir to deep_dir + "/d" + to_text(index)
+            set files to push(files, {path: deep_dir, kind: "directory", mode: "755"})
+        end
     end
-    set files to [{path: deep, kind: "file", mode: "755"}]
+    set files to push(files, {path: deep, kind: "file", mode: "755"})
     expect sys_which.is_executable(deep, files) to be yes
     expect sys_which.find_in_path(deep, [], files) to be deep
     expect sys_which.which(deep, {PATH: "/nope"}, files) to be deep
@@ -88,6 +96,9 @@ test "slice3 stress: deep lexical paths and root clamping stay linear"
         set clamped to clamped + "/.."
     end
     set clamped to clamped + "/clamped"
+    set files to push(files, {path: "/a", kind: "directory", mode: "755"})
+    set files to push(files, {path: "/a/b", kind: "directory", mode: "755"})
+    set files to push(files, {path: "/a/b/c", kind: "directory", mode: "755"})
     set files to push(files, {path: "/clamped", kind: "file", mode: "755"})
     expect sys_which.is_executable(clamped, files) to be yes
     expect sys_which.find_in_path(clamped, [], files) to be "/clamped"
@@ -97,6 +108,8 @@ test "slice3 stress: deep lexical paths and root clamping stay linear"
         set relative to relative + "../"
     end
     set relative to relative + "up"
+    set relative_dir to text.slice(relative, 0, text.last_index_of(relative, "/"))
+    set files to push(files, {path: relative_dir, kind: "directory", mode: "755"})
     set files to push(files, {path: relative, kind: "file", mode: "755"})
     expect sys_which.is_executable(relative, files) to be yes
     expect sys_which.find_in_path(relative, [], files) to be relative
@@ -107,7 +120,7 @@ test "slice3 stress: very long command names and repeated separators"
     for each index from 0 to 4999
         set long_name to long_name + "x"
     end
-    set files to [{path: "/long/" + long_name, kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/long", kind: "directory", mode: "755"}, {path: "/long/" + long_name, kind: "file", mode: "755"}]
     expect sys_which.find_in_path(long_name, ["/long"], files) to be "/long/" + long_name
     expect sys_which.which(long_name, {PATH: "/long"}, files) to be "/long/" + long_name
     expect sys_which.is_executable("/long//" + long_name, files) to be yes
@@ -121,14 +134,14 @@ test "slice3 stress: very long command names and repeated separators"
 end
 test "slice3 stress: large symlink cycles and deep non-executable chains terminate"
     import sys_which
-    set loop_files to []
+    set loop_files to [{path: "/", kind: "directory", mode: "755"}]
     for each index from 0 to 199
         set loop_files to push(loop_files, {path: "/loop" + to_text(index), kind: "symlink", target: "/loop" + to_text((index + 1) % 200)})
     end
     expect sys_which.is_executable("/loop0", loop_files) to be no
     expect sys_which.find_in_path("loop0", ["/"], loop_files) to be nothing
     expect sys_which.which("loop0", {PATH: "/"}, loop_files) to be nothing
-    set chain_files to []
+    set chain_files to [{path: "/", kind: "directory", mode: "755"}]
     for each index from 0 to 199
         set chain_files to push(chain_files, {path: "/chain" + to_text(index), kind: "symlink", target: "/chain" + to_text(index + 1)})
     end

@@ -6,7 +6,7 @@
 // public API is changed by this suite.
 test "remediation: explicit null is rejected for every metadata alias"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set bad_entries to [
         {path: "/bin/tool", kind: nothing},
         {path: "/bin/tool", type: nothing},
@@ -36,27 +36,22 @@ test "remediation: explicit null is rejected for every metadata alias"
 end
 test "remediation: path and kind alias precedence is first-declared"
     import sys_which
-    set path_precedence to [{path: "/wanted", name: "/ignored-name", filename: "/ignored-file", kind: "file", mode: "755"}]
+    set path_precedence to [{path: "/", kind: "directory", mode: "755"}, {path: "/wanted", name: "/ignored-name", filename: "/ignored-file", kind: "file", mode: "755"}]
     expect sys_which.is_executable("/wanted", path_precedence) to be yes
     expect sys_which.is_executable("/ignored-name", path_precedence) to be no
     expect sys_which.is_executable("/ignored-file", path_precedence) to be no
-    set kind_precedence to [{path: "/kind-file", kind: "file", type: "wormhole", mode: "755"}]
+    set kind_precedence to [{path: "/", kind: "directory", mode: "755"}, {path: "/kind-file", kind: "file", type: "wormhole", mode: "755"}]
     expect sys_which.is_executable("/kind-file", kind_precedence) to be yes
-    set type_alias to [{path: "/type-dir", type: "directory", mode: "755"}]
+    set type_alias to [{path: "/", kind: "directory", mode: "755"}, {path: "/type-dir", type: "directory", mode: "755"}]
     expect sys_which.is_executable("/type-dir", type_alias) to be no
-    set mode_precedence to [{path: "/mode-wins", mode: "755", permissions: "000"}]
+    set mode_precedence to [{path: "/", kind: "directory", mode: "755"}, {path: "/mode-wins", mode: "755", permissions: "000"}]
     expect sys_which.is_executable("/mode-wins", mode_precedence) to be yes
-    set permissions_alias to [{path: "/perm-wins", permissions: "755", mode: "000"}]
+    set permissions_alias to [{path: "/", kind: "directory", mode: "755"}, {path: "/perm-wins", permissions: "755", mode: "000"}]
     expect sys_which.is_executable("/perm-wins", permissions_alias) to be no
 end
 test "remediation: executable alias precedence follows executable, is_executable, x"
     import sys_which
-    set files to [
-        {path: "/bin/one", executable: yes, is_executable: no, x: no, mode: "000"},
-        {path: "/bin/two", is_executable: yes, x: no, mode: "000"},
-        {path: "/bin/three", x: yes, mode: "000"},
-        {path: "/bin/four", executable: no, is_executable: yes, x: yes, mode: "755"}
-    ]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/one", executable: yes, is_executable: no, x: no, mode: "000"}, {path: "/bin/two", is_executable: yes, x: no, mode: "000"}, {path: "/bin/three", x: yes, mode: "000"}, {path: "/bin/four", executable: no, is_executable: yes, x: yes, mode: "755"}]
     expect sys_which.is_executable("/bin/one", files) to be yes
     expect sys_which.is_executable("/bin/two", files) to be yes
     expect sys_which.is_executable("/bin/three", files) to be yes
@@ -64,20 +59,7 @@ test "remediation: executable alias precedence follows executable, is_executable
 end
 test "remediation: symlink target final dot components and roots are rejected"
     import sys_which
-    set files to [
-        {path: "/bin/real", kind: "file", mode: "755"},
-        {path: "/bin/inside", kind: "file", mode: "755"},
-        {path: "/bin/dot", kind: "symlink", target: "."},
-        {path: "/bin/dotdot", kind: "symlink", target: ".."},
-        {path: "/bin/sub-dot", kind: "symlink", target: "sub/."},
-        {path: "/bin/sub-dotdot", kind: "symlink", target: "sub/.."},
-        {path: "/bin/root", kind: "symlink", target: "/"},
-        {path: "/bin/root-slashes", kind: "symlink", target: "///"},
-        {path: "/bin/root-dotdot", kind: "symlink", target: "/bin/.."},
-        {path: "/bin/interior", kind: "symlink", target: "sub/../real"},
-        {path: "/bin/duplicate-slashes", kind: "symlink", target: "sub//../real"},
-        {path: "/bin/abs-interior", kind: "symlink", target: "/bin/./real"}
-    ]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/sub", kind: "directory", mode: "755"}, {path: "/bin/real", kind: "file", mode: "755"}, {path: "/bin/inside", kind: "file", mode: "755"}, {path: "/bin/dot", kind: "symlink", target: "."}, {path: "/bin/dotdot", kind: "symlink", target: ".."}, {path: "/bin/sub-dot", kind: "symlink", target: "sub/."}, {path: "/bin/sub-dotdot", kind: "symlink", target: "sub/.."}, {path: "/bin/root", kind: "symlink", target: "/"}, {path: "/bin/root-slashes", kind: "symlink", target: "///"}, {path: "/bin/root-dotdot", kind: "symlink", target: "/bin/.."}, {path: "/bin/interior", kind: "symlink", target: "sub/../real"}, {path: "/bin/duplicate-slashes", kind: "symlink", target: "sub//../real"}, {path: "/bin/abs-interior", kind: "symlink", target: "/bin/./real"}]
     expect sys_which.is_executable("/bin/dot", files) to be no
     expect sys_which.is_executable("/bin/dotdot", files) to be no
     expect sys_which.is_executable("/bin/sub-dot", files) to be no
@@ -91,27 +73,19 @@ test "remediation: symlink target final dot components and roots are rejected"
 end
 test "remediation: mode text whitespace and prefixed forms stay bounded"
     import sys_which
-    set files to [
-        {path: "/m/spaced", mode: " 0o755 "},
-        {path: "/m/upper", mode: "0O700"},
-        {path: "/m/plain", mode: " 0755 "},
-        {path: "/m/zero", mode: "0000"},
-        {path: "/m/other", mode: "0001"},
-        {path: "/m/group", mode: "0010"},
-        {path: "/m/user", mode: "0100"}
-    ]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/m", kind: "directory", mode: "755"}, {path: "/m/spaced", mode: " 0o755 "}, {path: "/m/upper", mode: "0O700"}, {path: "/m/plain", mode: " 0755 "}, {path: "/m/zero", mode: "0000"}, {path: "/m/other", mode: "0001"}, {path: "/m/group", mode: "0010"}, {path: "/m/user", mode: "0100"}]
     expect sys_which.is_executable("/m/spaced", files) to be yes
     expect sys_which.is_executable("/m/upper", files) to be yes
     expect sys_which.is_executable("/m/plain", files) to be yes
     expect sys_which.is_executable("/m/zero", files) to be no
-    expect sys_which.is_executable("/m/other", files) to be yes
-    expect sys_which.is_executable("/m/group", files) to be yes
+    expect sys_which.is_executable("/m/other", files) to be no
+    expect sys_which.is_executable("/m/group", files) to be no
     expect sys_which.is_executable("/m/user", files) to be yes
     set bad_modes to ["07777", "0o07777", "00000", "  ", "0o 755", "7 55", "+755", "-755", "755.0"]
     for each bad_mode in bad_modes
         set rejected to no
         try
-            sys_which.is_executable("/x", [{path: "/x", mode: bad_mode}])
+            sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", mode: bad_mode}])
         catch problem
             set rejected to yes
         end
@@ -120,18 +94,7 @@ test "remediation: mode text whitespace and prefixed forms stay bounded"
 end
 test "remediation: special file kinds stay non-executable regardless of mode"
     import sys_which
-    set files to [
-        {path: "/s/fifo", kind: "fifo", mode: "777"},
-        {path: "/s/socket", kind: "socket", mode: "777"},
-        {path: "/s/device", kind: "device", mode: "777"},
-        {path: "/s/block", kind: "block", mode: "777"},
-        {path: "/s/char", kind: "char", mode: "777"},
-        {path: "/s/character", kind: "character", mode: "777"},
-        {path: "/s/FIFO", kind: "FIFO", mode: "777"},
-        {path: "/s/DIR", kind: "DIR", mode: "777"},
-        {path: "/s/REGULAR_FILE", kind: "REGULAR_FILE", mode: "777"},
-        {path: "/s/L", kind: "L", target: "fifo"}
-    ]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/s", kind: "directory", mode: "755"}, {path: "/s/fifo", kind: "fifo", mode: "777"}, {path: "/s/socket", kind: "socket", mode: "777"}, {path: "/s/device", kind: "device", mode: "777"}, {path: "/s/block", kind: "block", mode: "777"}, {path: "/s/char", kind: "char", mode: "777"}, {path: "/s/character", kind: "character", mode: "777"}, {path: "/s/FIFO", kind: "FIFO", mode: "777"}, {path: "/s/DIR", kind: "DIR", mode: "777"}, {path: "/s/REGULAR_FILE", kind: "REGULAR_FILE", mode: "777"}, {path: "/s/L", kind: "L", target: "fifo"}]
     expect sys_which.is_executable("/s/fifo", files) to be no
     expect sys_which.is_executable("/s/socket", files) to be no
     expect sys_which.is_executable("/s/device", files) to be no
@@ -145,40 +108,31 @@ test "remediation: special file kinds stay non-executable regardless of mode"
 end
 test "remediation: wrapper, single-entry and record-map precedence"
     import sys_which
-    set wrapper to {entries: [{path: "/bin/wrapped", kind: "file", mode: "755"}]}
+    set wrapper to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/wrapped", kind: "file", mode: "755"}]}
     expect sys_which.is_executable("/bin/wrapped", wrapper) to be yes
-    set wrapper_wins to {path: "/bin/single", kind: "file", mode: "755", entries: [{path: "/bin/wrapped", kind: "file", mode: "755"}]}
+    set wrapper_wins to {path: "/bin/single", kind: "file", mode: "755", entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/wrapped", kind: "file", mode: "755"}]}
     expect sys_which.is_executable("/bin/wrapped", wrapper_wins) to be yes
     expect sys_which.is_executable("/bin/single", wrapper_wins) to be no
     set entries_map to {entries: {kind: "file", mode: "755"}}
     expect sys_which.is_executable("entries", entries_map) to be yes
     set entries_mode_map to {entries: 0}
     expect sys_which.is_executable("entries", entries_mode_map) to be no
-    set single_alias to {filename: "/bin/filename", kind: "file", mode: "755"}
-    expect sys_which.is_executable("/bin/filename", single_alias) to be yes
+    set single_alias to {filename: "filename", kind: "file", mode: "755"}
+    expect sys_which.is_executable("filename", single_alias) to be yes
 end
 test "remediation: environment alias precedence and unrelated keys"
     import sys_which
-    set files to [
-        {path: "/a/tool", kind: "file", mode: "755"},
-        {path: "/b/tool", kind: "file", mode: "755"},
-        {path: "/c/tool", kind: "file", mode: "755"}
-    ]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/b", kind: "directory", mode: "755"}, {path: "/c", kind: "directory", mode: "755"}, {path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}, {path: "/c/tool", kind: "file", mode: "755"}]
     expect sys_which.which("tool", {PATH: "/a", Path: "/b", path: "/c"}, files) to be "/a/tool"
     expect sys_which.which("tool", {Path: "/b", path: "/c"}, files) to be "/b/tool"
     expect sys_which.which("tool", {path: "/c"}, files) to be "/c/tool"
     expect sys_which.which("tool", {HOME: "/home", SHELL: "/bin/sh"}, files) to be nothing
-    set default_files to [{path: "/usr/bin/tool", kind: "file", mode: "755"}]
+    set default_files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}]
     expect sys_which.which("tool", {HOME: "/home"}, default_files) to be "/usr/bin/tool"
 end
 test "remediation: normalized map keys are case sensitive and first match wins"
     import sys_which
-    set map to collections.namedtuple(["./bin//tool", "bin/tool", "/BIN/tool", "/bin/Tool"], [
-        {kind: "file", executable: no},
-        {kind: "file", executable: yes},
-        {kind: "file", mode: "755"},
-        {kind: "file", mode: "755"}
-    ])
+    set map to collections.namedtuple(["bin", "/", "/BIN", "/bin", "./bin//tool", "bin/tool", "/BIN/tool", "/bin/Tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", executable: no}, {kind: "file", executable: yes}, {kind: "file", mode: "755"}, {kind: "file", mode: "755"}])
     expect sys_which.is_executable("bin/tool", map) to be no
     expect sys_which.find_in_path("tool", ["bin"], map) to be nothing
     expect sys_which.is_executable("/BIN/tool", map) to be yes
@@ -187,7 +141,7 @@ test "remediation: normalized map keys are case sensitive and first match wins"
 end
 test "remediation: stress duplicate paths and long empty-entry PATH runs"
     import sys_which
-    set files to []
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/dup", kind: "directory", mode: "755"}]
     set index to 0
     while index < 200
         set files to push(files, {path: "/dup/tool", kind: "file", executable: no})
@@ -196,7 +150,7 @@ test "remediation: stress duplicate paths and long empty-entry PATH runs"
     set files to push(files, {path: "/dup/tool", kind: "file", mode: "755"})
     expect sys_which.is_executable("/dup/tool", files) to be no
     expect sys_which.find_in_path("tool", ["/dup"], files) to be nothing
-    set files2 to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files2 to [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set dirs to []
     set index to 0
     while index < 200

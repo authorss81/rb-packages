@@ -1,12 +1,12 @@
 // Tests for the sys_which package.
 test "is_executable reads octal, numeric and fail-closed default permission information"
     import sys_which
-    set files to [{path: "/bin/a", kind: "file", mode: "755"}, {path: "/bin/b", kind: "file", mode: "644"}, {path: "/bin/c", kind: "file", mode: "100"}, {path: "/bin/d", kind: "file", mode: "010"}, {path: "/bin/e", kind: "file", mode: "001"}, {path: "/bin/f", kind: "file", mode: "0o700"}, {path: "/bin/g", kind: "file", mode: 493}, {path: "/bin/h", kind: "file", mode: 420}, {path: "/bin/i", kind: "file", executable: yes, mode: "644"}, {path: "/bin/j", kind: "file", executable: no, mode: "755"}, {path: "/bin/k", kind: "file"}, {path: "/bin/l", kind: "regular", mode: " 0755 "}, {path: "/bin/m", kind: "file", mode: "7777"}, {path: "/bin/n", kind: "file", mode: "0000"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/a", kind: "file", mode: "755"}, {path: "/bin/b", kind: "file", mode: "644"}, {path: "/bin/c", kind: "file", mode: "100"}, {path: "/bin/d", kind: "file", mode: "010"}, {path: "/bin/e", kind: "file", mode: "001"}, {path: "/bin/f", kind: "file", mode: "0o700"}, {path: "/bin/g", kind: "file", mode: 493}, {path: "/bin/h", kind: "file", mode: 420}, {path: "/bin/i", kind: "file", executable: yes, mode: "644"}, {path: "/bin/j", kind: "file", executable: no, mode: "755"}, {path: "/bin/k", kind: "file"}, {path: "/bin/l", kind: "regular", mode: " 0755 "}, {path: "/bin/m", kind: "file", mode: "7777"}, {path: "/bin/n", kind: "file", mode: "0000"}]
     expect sys_which.is_executable("/bin/a", files) to be yes
     expect sys_which.is_executable("/bin/b", files) to be no
     expect sys_which.is_executable("/bin/c", files) to be yes
-    expect sys_which.is_executable("/bin/d", files) to be yes
-    expect sys_which.is_executable("/bin/e", files) to be yes
+    expect sys_which.is_executable("/bin/d", files) to be no
+    expect sys_which.is_executable("/bin/e", files) to be no
     expect sys_which.is_executable("/bin/f", files) to be yes
     expect sys_which.is_executable("/bin/g", files) to be yes
     expect sys_which.is_executable("/bin/h", files) to be no
@@ -19,7 +19,7 @@ test "is_executable reads octal, numeric and fail-closed default permission info
 end
 test "missing execute metadata fails closed for records and text entries"
     import sys_which
-    set files to [{path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/untrusted", kind: "file"}, {path: "/bin/explicit", kind: "file", executable: yes}, {path: "/bin/mode", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/untrusted", kind: "file"}, {path: "/bin/explicit", kind: "file", executable: yes}, {path: "/bin/mode", kind: "file", mode: "755"}]
     expect sys_which.is_executable("/bin/untrusted", files) to be no
     expect sys_which.find_in_path("untrusted", ["/bin"], files) to be nothing
     expect sys_which.which("untrusted", {PATH: "/bin"}, files) to be nothing
@@ -29,12 +29,12 @@ test "missing execute metadata fails closed for records and text entries"
     set text_entries to ["/bin/untrusted", "/bin/explicit"]
     expect sys_which.is_executable("/bin/untrusted", text_entries) to be no
     expect sys_which.find_in_path("untrusted", ["/bin"], text_entries) to be nothing
-    set empty_meta to collections.namedtuple(["/bin/empty"], [{}])
+    set empty_meta to collections.namedtuple(["/", "/bin", "/bin/empty"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {}])
     expect sys_which.is_executable("/bin/empty", empty_meta) to be no
 end
 test "directories without search permission deny traversal"
     import sys_which
-    set files to [{path: "/locked", kind: "directory", mode: "000"}, {path: "/locked/tool", kind: "file", mode: "755"}, {path: "/noexec", kind: "directory", executable: no, mode: "755"}, {path: "/noexec/tool", kind: "file", mode: "755"}, {path: "/nowrite", kind: "directory", mode: "644"}, {path: "/nowrite/tool", kind: "file", mode: "755"}, {path: "/missingmeta", kind: "directory"}, {path: "/missingmeta/tool", kind: "file", mode: "755"}, {path: "/search", kind: "directory", mode: "001"}, {path: "/search/tool", kind: "file", mode: "755"}, {path: "/deep", kind: "directory", mode: "000"}, {path: "/deep/sub", kind: "directory", mode: "755"}, {path: "/deep/sub/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/locked", kind: "directory", mode: "000"}, {path: "/locked/tool", kind: "file", mode: "755"}, {path: "/noexec", kind: "directory", executable: no, mode: "755"}, {path: "/noexec/tool", kind: "file", mode: "755"}, {path: "/nowrite", kind: "directory", mode: "644"}, {path: "/nowrite/tool", kind: "file", mode: "755"}, {path: "/missingmeta", kind: "directory"}, {path: "/missingmeta/tool", kind: "file", mode: "755"}, {path: "/search", kind: "directory", mode: "700"}, {path: "/search/tool", kind: "file", mode: "755"}, {path: "/deep", kind: "directory", mode: "000"}, {path: "/deep/sub", kind: "directory", mode: "755"}, {path: "/deep/sub/tool", kind: "file", mode: "755"}]
     set denied_dirs to ["/locked", "/noexec", "/nowrite", "/missingmeta"]
     for each denied_dir in denied_dirs
         expect sys_which.is_executable(denied_dir + "/tool", files) to be no
@@ -50,7 +50,7 @@ test "directories without search permission deny traversal"
 end
 test "is_executable rejects missing entries, directories and special files"
     import sys_which
-    set files to [{path: "/bin/dir", kind: "directory", mode: "755"}, {path: "/bin/fifo", kind: "fifo", executable: yes}, {path: "/bin/socket", kind: "socket", mode: "777"}, {path: "/bin/gone", kind: "file", executable: yes, exists: no}, {path: "/bin/zero", kind: "file", mode: 0}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/dir", kind: "directory", mode: "755"}, {path: "/bin/fifo", kind: "fifo", executable: yes}, {path: "/bin/socket", kind: "socket", mode: "777"}, {path: "/bin/gone", kind: "file", executable: yes, exists: no}, {path: "/bin/zero", kind: "file", mode: 0}]
     expect sys_which.is_executable("/bin/dir", files) to be no
     expect sys_which.is_executable("/bin/fifo", files) to be no
     expect sys_which.is_executable("/bin/socket", files) to be no
@@ -61,7 +61,7 @@ test "is_executable rejects missing entries, directories and special files"
 end
 test "non-directory intermediate components are not traversed"
     import sys_which
-    set files to [{path: "/file", kind: "file", mode: "755"}, {path: "/file/child", kind: "file", mode: "755"}, {path: "/file/tool", kind: "file", mode: "755"}, {path: "/file/link", kind: "symlink", target: "/dir/tool"}, {path: "/dir", kind: "directory", mode: "755"}, {path: "/dir/tool", kind: "file", mode: "755"}, {path: "/link-file", kind: "symlink", target: "/file"}, {path: "/link-file/child", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/file", kind: "file", mode: "755"}, {path: "/file/child", kind: "file", mode: "755"}, {path: "/file/tool", kind: "file", mode: "755"}, {path: "/file/link", kind: "symlink", target: "/dir/tool"}, {path: "/dir", kind: "directory", mode: "755"}, {path: "/dir/tool", kind: "file", mode: "755"}, {path: "/link-file", kind: "symlink", target: "/file"}, {path: "/link-file/child", kind: "file", mode: "755"}]
     expect sys_which.is_executable("/file/child", files) to be no
     expect sys_which.find_in_path("/file/child", [], files) to be nothing
     expect sys_which.find_in_path("child", ["/file"], files) to be nothing
@@ -77,7 +77,7 @@ test "non-directory intermediate components are not traversed"
 end
 test "is_executable follows absolute, relative and chained symbolic links"
     import sys_which
-    set files to [{path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/real", kind: "file", mode: "755"}, {path: "/bin/noexec", kind: "file", mode: "644"}, {path: "/bin/tool", kind: "symlink", target: "real"}, {path: "/bin/noexec_link", kind: "symlink", target: "noexec"}, {path: "/usr/bin/relative", kind: "symlink", target: "../../bin/real"}, {path: "/bin/chain1", kind: "symlink", target: "chain2"}, {path: "/bin/chain2", kind: "symlink", target: "real"}, {path: "/bin/dangling", kind: "symlink", target: "missing"}, {path: "/bin/dirlink", kind: "symlink", target: "/bin"}, {path: "/bin/loop1", kind: "symlink", target: "loop2"}, {path: "/bin/loop2", kind: "symlink", target: "loop1"}, {path: "/bin/self", kind: "symlink", target: "self"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/real", kind: "file", mode: "755"}, {path: "/bin/noexec", kind: "file", mode: "644"}, {path: "/bin/tool", kind: "symlink", target: "real"}, {path: "/bin/noexec_link", kind: "symlink", target: "noexec"}, {path: "/usr/bin/relative", kind: "symlink", target: "../../bin/real"}, {path: "/bin/chain1", kind: "symlink", target: "chain2"}, {path: "/bin/chain2", kind: "symlink", target: "real"}, {path: "/bin/dangling", kind: "symlink", target: "missing"}, {path: "/bin/dirlink", kind: "symlink", target: "/bin"}, {path: "/bin/loop1", kind: "symlink", target: "loop2"}, {path: "/bin/loop2", kind: "symlink", target: "loop1"}, {path: "/bin/self", kind: "symlink", target: "self"}]
     expect sys_which.is_executable("/bin/tool", files) to be yes
     expect sys_which.is_executable("/bin/noexec_link", files) to be no
     expect sys_which.is_executable("/usr/bin/relative", files) to be yes
@@ -89,7 +89,7 @@ test "is_executable follows absolute, relative and chained symbolic links"
 end
 test "is_executable and path search resolve symbolic links in intermediate directories"
     import sys_which
-    set files to [{path: "/bin", kind: "symlink", target: "/usr/bin"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/usr/bin/noexec", kind: "file", mode: "644"}, {path: "/usr/bin/rel", kind: "symlink", target: "tool"}, {path: "/usr/bin/chain", kind: "symlink", target: "rel"}, {path: "/usr/bin/dirlink", kind: "symlink", target: "/usr/bin"}, {path: "/usr/bin/loop-a", kind: "symlink", target: "loop-b"}, {path: "/usr/bin/loop-b", kind: "symlink", target: "loop-a"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/bin", kind: "symlink", target: "/usr/bin"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/usr/bin/noexec", kind: "file", mode: "644"}, {path: "/usr/bin/rel", kind: "symlink", target: "tool"}, {path: "/usr/bin/chain", kind: "symlink", target: "rel"}, {path: "/usr/bin/dirlink", kind: "symlink", target: "/usr/bin"}, {path: "/usr/bin/loop-a", kind: "symlink", target: "loop-b"}, {path: "/usr/bin/loop-b", kind: "symlink", target: "loop-a"}]
     expect sys_which.is_executable("/bin/tool", files) to be yes
     expect sys_which.is_executable("/bin/rel", files) to be yes
     expect sys_which.is_executable("/bin/chain", files) to be yes
@@ -103,7 +103,7 @@ test "is_executable and path search resolve symbolic links in intermediate direc
 end
 test "dot-dot after a symlinked parent uses the resolved directory"
     import sys_which
-    set files to [{path: "/bin", kind: "symlink", target: "/usr/bin"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/usr/tool", kind: "file", mode: "755"}, {path: "/tool", kind: "file", mode: "644"}, {path: "/decoy", kind: "file", mode: "755"}, {path: "/usr/bin/plain", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/bin", kind: "symlink", target: "/usr/bin"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/usr/tool", kind: "file", mode: "755"}, {path: "/tool", kind: "file", mode: "644"}, {path: "/decoy", kind: "file", mode: "755"}, {path: "/usr/bin/plain", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("/bin/../tool", [], files) to be "/usr/tool"
     expect sys_which.which("/bin/../tool", {PATH: "/nope"}, files) to be "/usr/tool"
     expect sys_which.is_executable("/bin/../tool", files) to be yes
@@ -120,7 +120,7 @@ test "dot-dot after a symlinked parent uses the resolved directory"
 end
 test "is_executable normalizes paths lexically before lookup"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}, {path: "bin/relative", kind: "file", mode: "755"}, {path: "/", kind: "directory", mode: "755"}]
+    set files to [{path: "/bin", kind: "directory", mode: "755"}, {path: "bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "bin/relative", kind: "file", mode: "755"}, {path: "/", kind: "directory", mode: "755"}]
     expect sys_which.is_executable("//bin///tool", files) to be yes
     expect sys_which.is_executable("/bin/./tool", files) to be yes
     expect sys_which.is_executable("/bin/../bin/tool", files) to be yes
@@ -131,7 +131,7 @@ test "is_executable normalizes paths lexically before lookup"
 end
 test "find_in_path skips shadows that are not executable"
     import sys_which
-    set files to [{path: "/first", kind: "directory", mode: "755"}, {path: "/second", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/first/tool", kind: "file", mode: "644"}, {path: "/second/tool", kind: "file", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/bin/other", kind: "file", mode: "700"}, {path: "/bin/dirname", kind: "directory", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/first", kind: "directory", mode: "755"}, {path: "/second", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/first/tool", kind: "file", mode: "644"}, {path: "/second/tool", kind: "file", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/bin/other", kind: "file", mode: "700"}, {path: "/bin/dirname", kind: "directory", mode: "755"}]
     set dirs to ["/first", "/second", "/usr/bin"]
     expect sys_which.find_in_path("tool", dirs, files) to be "/second/tool"
     expect sys_which.find_in_path("tool", ["/usr/bin", "/second"], files) to be "/usr/bin/tool"
@@ -141,13 +141,13 @@ test "find_in_path skips shadows that are not executable"
 end
 test "find_in_path resolves symbolic links but returns the link path"
     import sys_which
-    set files to [{path: "/real/bin", kind: "directory", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "755"}, {path: "/first", kind: "directory", mode: "755"}, {path: "/first/tool", kind: "symlink", target: "/real/bin/tool"}, {path: "/second", kind: "directory", mode: "755"}, {path: "/second/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "755"}, {path: "/first", kind: "directory", mode: "755"}, {path: "/first/tool", kind: "symlink", target: "/real/bin/tool"}, {path: "/second", kind: "directory", mode: "755"}, {path: "/second/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("tool", ["/first", "/second"], files) to be "/first/tool"
     expect sys_which.find_in_path("tool", ["/second"], files) to be "/second/tool"
 end
 test "find_in_path handles direct paths without searching PATH"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}, {path: "bin/tool", kind: "file", mode: "755"}, {path: "/bin/noexec", kind: "file", mode: "644"}, {path: "tools/run", kind: "file", mode: "755"}, {path: "/bin/dir", kind: "directory", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "bin", kind: "directory", mode: "755"}, {path: "tools", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "bin/tool", kind: "file", mode: "755"}, {path: "/bin/noexec", kind: "file", mode: "644"}, {path: "tools/run", kind: "file", mode: "755"}, {path: "/bin/dir", kind: "directory", mode: "755"}]
     expect sys_which.find_in_path("/bin/tool", [], files) to be "/bin/tool"
     expect sys_which.find_in_path("bin/tool", [], files) to be "bin/tool"
     expect sys_which.find_in_path("./tools/run", [], files) to be "tools/run"
@@ -160,7 +160,7 @@ test "find_in_path handles direct paths without searching PATH"
 end
 test "find_in_path treats empty PATH entries as the current directory"
     import sys_which
-    set files to [{path: "tool", kind: "file", mode: "755"}, {path: "sub/tool", kind: "file", mode: "755"}, {path: "/bin/other", kind: "file", mode: "755"}]
+    set files to [{path: "sub", kind: "directory", mode: "755"}, {path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "sub/tool", kind: "file", mode: "755"}, {path: "/bin/other", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("tool", "", files) to be "tool"
     expect sys_which.find_in_path("tool", ":", files) to be "tool"
     expect sys_which.find_in_path("tool", ":/bin", files) to be "tool"
@@ -170,7 +170,7 @@ test "find_in_path treats empty PATH entries as the current directory"
 end
 test "find_in_path normalizes PATH directories"
     import sys_which
-    set files to [{path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "/opt/tools/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/usr/local", kind: "directory", mode: "755"}, {path: "sub", kind: "directory", mode: "755"}, {path: "/opt", kind: "directory", mode: "755"}, {path: "/opt/tools", kind: "directory", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "/opt/tools/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("tool", ["/usr//bin/"], files) to be "/usr/bin/tool"
     expect sys_which.find_in_path("tool", ["/usr/local/../bin"], files) to be "/usr/bin/tool"
     expect sys_which.find_in_path("tool", ["."], files) to be "tool"
@@ -179,7 +179,7 @@ test "find_in_path normalizes PATH directories"
 end
 test "which reads PATH from text, lists and environment records"
     import sys_which
-    set files to [{path: "/usr/bin/env", kind: "file", mode: "755"}, {path: "/bin/sh", kind: "file", mode: "755"}, {path: "/custom/dir/custom", kind: "file", mode: "755"}, {path: "/usr/local/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/custom", kind: "directory", mode: "755"}, {path: "/custom/dir", kind: "directory", mode: "755"}, {path: "/usr/local", kind: "directory", mode: "755"}, {path: "/usr/local/bin", kind: "directory", mode: "755"}, {path: "/usr/bin/env", kind: "file", mode: "755"}, {path: "/bin/sh", kind: "file", mode: "755"}, {path: "/custom/dir/custom", kind: "file", mode: "755"}, {path: "/usr/local/bin/tool", kind: "file", mode: "755"}]
     expect sys_which.which("env", {PATH: "/bin:/usr/bin"}, files) to be "/usr/bin/env"
     expect sys_which.which("sh", {PATH: "/bin:/usr/bin"}, files) to be "/bin/sh"
     expect sys_which.which("custom", {PATH: ["/custom/dir"]}, files) to be "/custom/dir/custom"
@@ -193,7 +193,7 @@ test "which reads PATH from text, lists and environment records"
 end
 test "which falls back to the default search path when PATH is absent"
     import sys_which
-    set files to [{path: "/usr/local/bin/tool", kind: "file", mode: "755"}, {path: "/usr/bin/tool2", kind: "file", mode: "755"}, {path: "/bin/tool3", kind: "file", mode: "755"}, {path: "/sbin/tool4", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/local", kind: "directory", mode: "755"}, {path: "/usr/local/bin", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/sbin", kind: "directory", mode: "755"}, {path: "/usr/local/bin/tool", kind: "file", mode: "755"}, {path: "/usr/bin/tool2", kind: "file", mode: "755"}, {path: "/bin/tool3", kind: "file", mode: "755"}, {path: "/sbin/tool4", kind: "file", mode: "755"}]
     expect sys_which.which("tool", {}, files) to be "/usr/local/bin/tool"
     expect sys_which.which("tool", nothing, files) to be "/usr/local/bin/tool"
     expect sys_which.which("tool2", {}, files) to be "/usr/bin/tool2"
@@ -202,7 +202,7 @@ test "which falls back to the default search path when PATH is absent"
 end
 test "which supports direct paths and ignores the environment"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}, {path: "bin/tool", kind: "file", mode: "755"}, {path: "/bin/noexec", kind: "file", mode: "644"}, {path: "tools/run", kind: "file", mode: "755"}, {path: "/bin/dir", kind: "directory", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "bin", kind: "directory", mode: "755"}, {path: "tools", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "bin/tool", kind: "file", mode: "755"}, {path: "/bin/noexec", kind: "file", mode: "644"}, {path: "tools/run", kind: "file", mode: "755"}, {path: "/bin/dir", kind: "directory", mode: "755"}]
     expect sys_which.which("/bin/tool", {PATH: "/nope"}, files) to be "/bin/tool"
     expect sys_which.which("bin/tool", {PATH: "/nope"}, files) to be "bin/tool"
     expect sys_which.which("./tools/run", {PATH: "/nope"}, files) to be "tools/run"
@@ -212,7 +212,7 @@ test "which supports direct paths and ignores the environment"
 end
 test "which ignores invalid environments for direct paths"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     expect sys_which.which("/bin/tool", 42, files) to be "/bin/tool"
     expect sys_which.which("/bin/tool", {PATH: 42}, files) to be "/bin/tool"
     expect sys_which.which("/bin/tool/", 42, files) to be nothing
@@ -233,7 +233,7 @@ test "which ignores invalid environments for direct paths"
 end
 test "which distinguishes empty PATH text from empty PATH entries"
     import sys_which
-    set files to [{path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     expect sys_which.which("tool", {PATH: ""}, files) to be nothing
     expect sys_which.which("tool", "", files) to be nothing
     expect sys_which.which("tool", {PATH: ":/bin"}, files) to be "tool"
@@ -243,7 +243,7 @@ test "which distinguishes empty PATH text from empty PATH entries"
 end
 test "trailing separators on direct paths and link targets are rejected"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}, {path: "/bin/tool-link", kind: "symlink", target: "tool"}, {path: "/bin/slash-link", kind: "symlink", target: "tool/"}, {path: "/bin/abs-slash", kind: "symlink", target: "/bin/tool/"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/bin/tool-link", kind: "symlink", target: "tool"}, {path: "/bin/slash-link", kind: "symlink", target: "tool/"}, {path: "/bin/abs-slash", kind: "symlink", target: "/bin/tool/"}]
     expect sys_which.find_in_path("/bin/tool/", [], files) to be nothing
     expect sys_which.find_in_path("/bin/tool//", [], files) to be nothing
     expect sys_which.which("/bin/tool/", {PATH: "/nope"}, files) to be nothing
@@ -254,7 +254,7 @@ test "trailing separators on direct paths and link targets are rejected"
 end
 test "which preserves PATH order and first executable wins"
     import sys_which
-    set files to [{path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}, {path: "/c/tool", kind: "file", mode: "644"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/b", kind: "directory", mode: "755"}, {path: "/c", kind: "directory", mode: "755"}, {path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}, {path: "/c/tool", kind: "file", mode: "644"}]
     expect sys_which.which("tool", {PATH: "/a:/b"}, files) to be "/a/tool"
     expect sys_which.which("tool", {PATH: "/b:/a"}, files) to be "/b/tool"
     expect sys_which.which("tool", {PATH: "/c:/b"}, files) to be "/b/tool"
@@ -262,7 +262,7 @@ test "which preserves PATH order and first executable wins"
 end
 test "empty commands return nothing without touching the snapshot"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("", ["/bin"], files) to be nothing
     expect sys_which.which("", {PATH: "/bin"}, files) to be nothing
     expect sys_which.find_in_path("", [], files) to be nothing
@@ -280,7 +280,7 @@ test "text entries fail closed and record map snapshots are accepted"
     set text_wrapper to {entries: ["/bin/a", "b/c"]}
     expect sys_which.is_executable("/bin/a", text_wrapper) to be no
     expect sys_which.find_in_path("a", ["/bin"], text_wrapper) to be nothing
-    set map to collections.namedtuple(["/bin/tool", "/bin/dir", "/bin/noexec"], [{kind: "file", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", executable: no}])
+    set map to collections.namedtuple(["/", "/bin", "/bin/tool", "/bin/dir", "/bin/noexec"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", executable: no}])
     expect sys_which.is_executable("/bin/tool", map) to be yes
     expect sys_which.is_executable("/bin/dir", map) to be no
     expect sys_which.is_executable("/bin/noexec", map) to be no
@@ -298,10 +298,10 @@ test "text entries fail closed and record map snapshots are accepted"
 end
 test "single entry records and entries wrappers are accepted"
     import sys_which
-    set single to {path: "/opt/tool", kind: "file", executable: yes}
+    set single to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/opt", kind: "directory", mode: "755"}, {path: "/opt/tool", kind: "file", executable: yes}], path: "/opt/tool", kind: "file", executable: yes}
     expect sys_which.is_executable("/opt/tool", single) to be yes
     expect sys_which.which("tool", {PATH: "/opt"}, single) to be "/opt/tool"
-    set wrapper to {entries: [{path: "/a/b", kind: "file", mode: "755"}]}
+    set wrapper to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/a/b", kind: "file", mode: "755"}]}
     expect sys_which.is_executable("/a/b", wrapper) to be yes
     expect sys_which.which("b", {PATH: "/a"}, wrapper) to be "/a/b"
     set empty_wrapper to {entries: []}
@@ -309,7 +309,7 @@ test "single entry records and entries wrappers are accepted"
 end
 test "boolean metadata accepts Redblue and textual spellings"
     import sys_which
-    set files to [{path: "/bin/one", kind: "file", executable: "true"}, {path: "/bin/two", kind: "file", executable: "false"}, {path: "/bin/three", kind: "file", executable: 1}, {path: "/bin/four", kind: "file", executable: 0}, {path: "/bin/five", kind: "file", executable: "on"}, {path: "/bin/six", kind: "file", executable: "off"}, {path: "/bin/seven", kind: "file", executable: "YES"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/one", kind: "file", executable: "true"}, {path: "/bin/two", kind: "file", executable: "false"}, {path: "/bin/three", kind: "file", executable: 1}, {path: "/bin/four", kind: "file", executable: 0}, {path: "/bin/five", kind: "file", executable: "on"}, {path: "/bin/six", kind: "file", executable: "off"}, {path: "/bin/seven", kind: "file", executable: "YES"}]
     expect sys_which.is_executable("/bin/one", files) to be yes
     expect sys_which.is_executable("/bin/two", files) to be no
     expect sys_which.is_executable("/bin/three", files) to be yes
@@ -317,14 +317,14 @@ test "boolean metadata accepts Redblue and textual spellings"
     expect sys_which.is_executable("/bin/five", files) to be yes
     expect sys_which.is_executable("/bin/six", files) to be no
     expect sys_which.is_executable("/bin/seven", files) to be yes
-    set kind_dir to {path: "/bin/dir", directory: yes, mode: "755"}
+    set kind_dir to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/dir", kind: "directory", mode: "755"}]}
     expect sys_which.is_executable("/bin/dir", kind_dir) to be no
-    set kind_file to {path: "/bin/file", directory: no, mode: "755"}
+    set kind_file to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/file", kind: "file", directory: no, mode: "755"}]}
     expect sys_which.is_executable("/bin/file", kind_file) to be yes
 end
 test "public functions reject non-text arguments and NUL characters"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set rejected to no
     try
         sys_which.find_in_path(1, ["/bin"], files)
@@ -392,7 +392,7 @@ test "public functions reject non-text arguments and NUL characters"
 end
 test "public functions reject malformed PATH and filesystem arguments"
     import sys_which
-    set files to [{path: "/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
     set rejected to no
     try
         sys_which.find_in_path("tool", 42, files)
@@ -462,56 +462,56 @@ test "snapshot metadata errors are reported"
     import sys_which
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "file", mode: "abc"}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "abc"}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "file", mode: "8888"}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "8888"}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "file", mode: 4096}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: 4096}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "file", mode: -1}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: -1}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "file", mode: 1.5}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: 1.5}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "wormhole"}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "wormhole"}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", executable: "maybe"}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", executable: "maybe"}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", exists: "maybe"}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", exists: "maybe"}])
     catch problem
         set rejected to yes
     end
@@ -532,21 +532,21 @@ test "snapshot metadata errors are reported"
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "symlink"}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "symlink"}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "symlink", target: ""}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "symlink", target: ""}])
     catch problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: 42}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: 42}])
     catch problem
         set rejected to yes
     end
@@ -571,7 +571,7 @@ test "snapshot metadata errors are reported"
 end
 test "deep symlink chains terminate and very long loops are rejected"
     import sys_which
-    set files to [{path: "/link0", kind: "symlink", target: "/link1"}, {path: "/link1", kind: "symlink", target: "/link2"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/link0", kind: "symlink", target: "/link1"}, {path: "/link1", kind: "symlink", target: "/link2"}]
     for each index from 2 to 39
         set files to push(files, {path: "/link" + to_text(index), kind: "symlink", target: "/link" + to_text(index + 1)})
     end
@@ -591,7 +591,7 @@ test "deep symlink chains terminate and very long loops are rejected"
 end
 test "stress: long PATH lists and large snapshots remain deterministic"
     import sys_which
-    set files to [{path: "/bin", kind: "directory", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/opt", kind: "directory", mode: "755"}]
     set dirs to []
     for each index from 0 to 199
         set directory to "/opt/d" + to_text(index)
@@ -611,7 +611,7 @@ test "stress: long PATH lists and large snapshots remain deterministic"
 end
 test "case and alias metadata remain predictable"
     import sys_which
-    set files to [{path: "/bin/link", kind: "LINK", target: "target"}, {path: "/bin/target", kind: "REGULAR", mode: "0755"}, {path: "/bin/removed", kind: "file", mode: "755", exists: no}, {path: "/bin/alias", kind: "file", mode: "0O755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/link", kind: "LINK", target: "target"}, {path: "/bin/target", kind: "REGULAR", mode: "0755"}, {path: "/bin/removed", kind: "file", mode: "755", exists: no}, {path: "/bin/alias", kind: "file", mode: "0O755"}]
     expect sys_which.is_executable("/bin/link", files) to be yes
     expect sys_which.is_executable("/bin/target", files) to be yes
     expect sys_which.is_executable("/bin/removed", files) to be no
@@ -627,7 +627,7 @@ test "case and alias metadata remain predictable"
 end
 test "documented metadata aliases are honored"
     import sys_which
-    set files to [{name: "/bin/named", kind: "file", mode: "755"}, {filename: "/bin/filed", type: "file", permissions: "755"}, {path: "/bin/typed-dir", type: "directory", permissions: "755"}, {path: "/bin/flag-x-no", kind: "file", x: no, mode: "755"}, {path: "/bin/flag-x-yes", kind: "file", x: yes, mode: "644"}, {path: "/bin/flag-exec-no", kind: "file", is_executable: no, mode: "755"}, {path: "/bin/flag-exec-yes", kind: "file", is_executable: yes, mode: "644"}, {path: "/bin/dir-alias", is_directory: yes, mode: "755"}, {path: "/bin/dir-alias-no", dir: no, mode: "755"}, {path: "/bin/dir-alias-yes", dir: yes, mode: "755"}, {path: "/bin/dest-link", kind: "symlink", destination: "named"}, {path: "/bin/points-link", kind: "symlink", points_to: "filed"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {name: "/bin/named", kind: "file", mode: "755"}, {filename: "/bin/filed", type: "file", permissions: "755"}, {path: "/bin/typed-dir", type: "directory", permissions: "755"}, {path: "/bin/flag-x-no", kind: "file", x: no, mode: "755"}, {path: "/bin/flag-x-yes", kind: "file", x: yes, mode: "644"}, {path: "/bin/flag-exec-no", kind: "file", is_executable: no, mode: "755"}, {path: "/bin/flag-exec-yes", kind: "file", is_executable: yes, mode: "644"}, {path: "/bin/dir-alias", is_directory: yes, mode: "755"}, {path: "/bin/dir-alias-no", dir: no, mode: "755"}, {path: "/bin/dir-alias-yes", dir: yes, mode: "755"}, {path: "/bin/dest-link", kind: "symlink", destination: "named"}, {path: "/bin/points-link", kind: "symlink", points_to: "filed"}]
     expect sys_which.is_executable("/bin/named", files) to be yes
     expect sys_which.is_executable("/bin/filed", files) to be yes
     expect sys_which.is_executable("/bin/typed-dir", files) to be no
@@ -655,7 +655,7 @@ test "malformed snapshot paths and map metadata are rejected"
     expect rejected to be yes
     set rejected to no
     try
-        sys_which.is_executable("/bin/tool", [{path: "/bin/tool", kind: "symlink", target: "to" + nul + "ol"}])
+        sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "symlink", target: "to" + nul + "ol"}])
     catch problem
         set rejected to yes
     end
@@ -668,7 +668,7 @@ test "malformed snapshot paths and map metadata are rejected"
         set rejected to yes
     end
     expect rejected to be yes
-    set invalid_maps to [collections.namedtuple(["/bin/tool"], [nothing]), collections.namedtuple(["/bin/tool"], [1.5]), collections.namedtuple(["/bin/tool"], [[1, 2]]), collections.namedtuple(["/bin/tool"], [{kind: "file", mode: "abc"}])]
+    set invalid_maps to [collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, nothing]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, 1.5]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, [1, 2]]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "abc"}])]
     for each invalid_map in invalid_maps
         set rejected to no
         try
@@ -761,7 +761,7 @@ test "directory and final symlink chains share the same hop budget"
 end
 test "final dot and dot-dot components are rejected before normalization"
     import sys_which
-    set files to [{path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/bin/ok-dot", kind: "symlink", target: "./tool"}, {path: "/bin/ok-parent", kind: "symlink", target: "sub/../tool"}, {path: "/bin/link-dot", kind: "symlink", target: "tool/."}, {path: "/bin/link-dotdot", kind: "symlink", target: "tool/.."}, {path: "/bin/link-abs-dot", kind: "symlink", target: "/bin/tool/."}, {path: "/bin/link-dot-slash", kind: "symlink", target: "tool/./"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/bin/ok-dot", kind: "symlink", target: "./tool"}, {path: "/bin/ok-parent", kind: "symlink", target: "sub/../tool"}, {path: "/bin/sub", kind: "directory", mode: "755"}, {path: "/bin/link-dot", kind: "symlink", target: "tool/."}, {path: "/bin/link-dotdot", kind: "symlink", target: "tool/.."}, {path: "/bin/link-abs-dot", kind: "symlink", target: "/bin/tool/."}, {path: "/bin/link-dot-slash", kind: "symlink", target: "tool/./"}]
     expect sys_which.find_in_path("/bin/tool/.", [], files) to be nothing
     expect sys_which.find_in_path("/bin/tool/..", [], files) to be nothing
     expect sys_which.find_in_path("/bin/./tool", [], files) to be "/bin/tool"

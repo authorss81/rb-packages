@@ -7,7 +7,7 @@
 // shapes, scalar map mode bounds, and a combined stress case.
 test "audit: PATH/Path/path precedence validates only the winning alias"
     import sys_which
-    set files to [{path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/alt", kind: "directory", mode: "755"}, {path: "/alt/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/alt", kind: "directory", mode: "755"}, {path: "/alt/tool", kind: "file", mode: "755"}]
     expect sys_which.which("tool", {PATH: "/bin", Path: 42, path: 42}, files) to be "/bin/tool"
     expect sys_which.which("tool", {Path: "/alt", path: 42}, files) to be "/alt/tool"
     expect sys_which.which("tool", {path: "/alt"}, files) to be "/alt/tool"
@@ -27,7 +27,7 @@ test "audit: PATH/Path/path precedence validates only the winning alias"
 end
 test "audit: record-map entries pin metadata to keys and ignore path aliases"
     import sys_which
-    set map to collections.namedtuple(["/m/tool", "/m/link", "/m/other", "/n/entry"], [{path: "/wrong", name: "/wrong-name", filename: "/wrong-file", kind: "file", mode: "755"}, {path: "/wrong", kind: "symlink", target: "tool"}, {path: "/wrong", kind: "file", mode: "644"}, {entries: [{path: "/wrong"}], kind: "file", mode: "755"}])
+    set map to collections.namedtuple(["/", "/m", "/n", "/m/tool", "/m/link", "/m/other", "/n/entry"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/wrong", name: "/wrong-name", filename: "/wrong-file", kind: "file", mode: "755"}, {path: "/wrong", kind: "symlink", target: "tool"}, {path: "/wrong", kind: "file", mode: "644"}, {entries: [{path: "/wrong"}], kind: "file", mode: "755"}])
     expect sys_which.is_executable("/m/tool", map) to be yes
     expect sys_which.is_executable("/m/link", map) to be yes
     expect sys_which.is_executable("/m/other", map) to be no
@@ -50,7 +50,7 @@ test "audit: text snapshot entries normalize dot segments and fail closed"
     expect sys_which.find_in_path("entry", ["local"], files) to be nothing
     expect sys_which.is_executable("/bin/other", files) to be no
     expect sys_which.is_executable("/bin/tool/", files) to be no
-    set executable_files to [{path: "/bin/./tool//", kind: "file", mode: "755"}, {path: "rel//deep/./run/", kind: "file", mode: "755"}, {path: "./local/./entry/", kind: "file", mode: "755"}, {path: "/bin/other/.", kind: "file", mode: "755"}]
+    set executable_files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "rel", kind: "directory", mode: "755"}, {path: "rel/deep", kind: "directory", mode: "755"}, {path: "local", kind: "directory", mode: "755"}, {path: "/bin/./tool//", kind: "file", mode: "755"}, {path: "rel//deep/./run/", kind: "file", mode: "755"}, {path: "./local/./entry/", kind: "file", mode: "755"}, {path: "/bin/other/.", kind: "file", mode: "755"}]
     expect sys_which.is_executable("/bin/tool", executable_files) to be yes
     expect sys_which.find_in_path("tool", ["/bin"], executable_files) to be "/bin/tool"
     expect sys_which.which("tool", {PATH: "/bin/./"}, executable_files) to be "/bin/tool"
@@ -62,7 +62,7 @@ test "audit: text snapshot entries normalize dot segments and fail closed"
 end
 test "audit: PATH entries that are files or links to files are skipped"
     import sys_which
-    set files to [{path: "/bin", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "755"}, {path: "/bins", kind: "symlink", target: "/bin"}, {path: "/links/bin", kind: "symlink", target: "/real/bin"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/links", kind: "directory", mode: "755"}, {path: "/bin", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "755"}, {path: "/bins", kind: "symlink", target: "/bin"}, {path: "/links/bin", kind: "symlink", target: "/real/bin"}]
     expect sys_which.find_in_path("tool", ["/bin"], files) to be nothing
     expect sys_which.which("tool", {PATH: "/bin"}, files) to be nothing
     expect sys_which.find_in_path("tool", ["/bins"], files) to be nothing
@@ -74,7 +74,7 @@ test "audit: PATH entries that are files or links to files are skipped"
 end
 test "audit: symlink targets collapse separators and clamp dot-dot at the root"
     import sys_which
-    set files to [{path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/tool", kind: "file", mode: "755"}, {path: "/s", kind: "directory", mode: "755"}, {path: "/s/abs", kind: "symlink", target: "////usr////bin//tool"}, {path: "/s/abs-dir", kind: "symlink", target: "////usr////bin"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/a/b", kind: "directory", mode: "755"}, {path: "/a/b/up", kind: "symlink", target: "../..//..//tool"}, {path: "/opt", kind: "directory", mode: "755"}, {path: "/opt/bin", kind: "directory", mode: "755"}, {path: "/opt/bin/up2", kind: "symlink", target: "./../../tool"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/tool", kind: "file", mode: "755"}, {path: "/s", kind: "directory", mode: "755"}, {path: "/s/abs", kind: "symlink", target: "////usr////bin//tool"}, {path: "/s/abs-dir", kind: "symlink", target: "////usr////bin"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/a/b", kind: "directory", mode: "755"}, {path: "/a/b/up", kind: "symlink", target: "../..//..//tool"}, {path: "/opt", kind: "directory", mode: "755"}, {path: "/opt/bin", kind: "directory", mode: "755"}, {path: "/opt/bin/up2", kind: "symlink", target: "./../../tool"}]
     expect sys_which.is_executable("/s/abs", files) to be yes
     expect sys_which.is_executable("/a/b/up", files) to be yes
     expect sys_which.is_executable("/opt/bin/up2", files) to be yes
@@ -85,7 +85,7 @@ test "audit: symlink targets collapse separators and clamp dot-dot at the root"
 end
 test "audit: direct paths ignore malformed and NUL PATH shapes but validate command and snapshot"
     import sys_which
-    set files to [{path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "755"}]
     set nul to bytes.text([0])
     expect sys_which.find_in_path("/real/bin/tool", "/nope" + nul, files) to be "/real/bin/tool"
     expect sys_which.find_in_path("/real/bin/tool", ["/nope", 7], files) to be "/real/bin/tool"
@@ -131,7 +131,7 @@ test "audit: scalar map modes accept trimmed prefix forms and reject out-of-rang
     expect sys_which.is_executable("max_text", map) to be yes
     expect sys_which.is_executable("max_num", map) to be yes
     expect sys_which.is_executable("min_num", map) to be no
-    expect sys_which.is_executable("one", map) to be yes
+    expect sys_which.is_executable("one", map) to be no
     expect sys_which.is_executable("rw", map) to be no
     set bad_modes to [4096, 0 - 1, 1.5, "07777", "0o07777", "0o", "0O", "00000", "8", "09", "  ", "+755", "-755"]
     for each bad_mode in bad_modes
@@ -146,7 +146,7 @@ test "audit: scalar map modes accept trimmed prefix forms and reject out-of-rang
 end
 test "audit: stress mixed aliases, empty PATH runs and symlink chains stay deterministic"
     import sys_which
-    set files to []
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/audit", kind: "directory", mode: "755"}]
     set dirs to []
     for each index from 0 to 119
         set directory to "/audit/d" + to_text(index)
@@ -162,15 +162,15 @@ test "audit: stress mixed aliases, empty PATH runs and symlink chains stay deter
     end
     set empty_dirs to push(empty_dirs, "/audit/d119")
     expect sys_which.find_in_path("tool119", empty_dirs, files) to be "/audit/d119/tool119"
-    set chain to [{path: "/audit/tool", kind: "symlink", target: "d119/tool119"}]
+    set chain to [{path: "/", kind: "directory", mode: "755"}, {path: "/audit", kind: "directory", mode: "755"}, {path: "/audit/tool", kind: "symlink", target: "d119/tool119"}]
     expect sys_which.is_executable("/audit/tool", chain) to be no
-    set full_chain to []
+    set full_chain to [{path: "/", kind: "directory", mode: "755"}, {path: "/audit", kind: "directory", mode: "755"}]
     for each index from 0 to 35
         set full_chain to push(full_chain, {path: "/audit/l" + to_text(index), kind: "symlink", target: "/audit/l" + to_text(index + 1)})
     end
     set full_chain to push(full_chain, {path: "/audit/l36", kind: "file", mode: "755"})
     expect sys_which.is_executable("/audit/l0", full_chain) to be yes
-    set too_deep to []
+    set too_deep to [{path: "/", kind: "directory", mode: "755"}, {path: "/audit", kind: "directory", mode: "755"}]
     for each index from 0 to 44
         set too_deep to push(too_deep, {path: "/audit/x" + to_text(index), kind: "symlink", target: "/audit/x" + to_text(index + 1)})
     end
