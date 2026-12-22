@@ -241,5 +241,15 @@ test "slice3 review: streaming SHA-256 helpers are part of the export surface"
     expect hex.encode(H.sha256_final(hk_rv_state)) to be "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     expect hex.encode(H.sha256_digest("abc")) to be "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     expect H.sha256_hex("abc") to be "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-    expect H.sha256_update(nothing, "abc") to be H.sha256_update(H.sha256_init(), "abc")
+    set hk_rv_caught to no
+    set hk_rv_message to ""
+    try
+        H.sha256_update(nothing, "abc")
+    catch error of Runtime failure
+        set hk_rv_caught to yes
+        set hk_rv_message to failure.message
+    end
+    expect hk_rv_caught to be yes
+    expect contains(hk_rv_message, "crypto_hkdf:") to be yes
+    expect contains(hk_rv_message, "state must be a record") to be yes
 end

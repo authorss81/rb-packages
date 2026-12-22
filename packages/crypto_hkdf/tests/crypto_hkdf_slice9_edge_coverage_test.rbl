@@ -130,16 +130,18 @@ test "slice9 edge: sha256_update handles exact multi-block input and rejects mis
     try
         H.sha256_update(nothing, [0, 0, 0, 0])
     catch error of Runtime failure
+        set hk9_caught to yes
         set hk9_message to failure.message
     end
-    // An empty state hashes cleanly; malformed byte data is the failure case.
-    expect hk9_message to be ""
-    expect hex.encode(H.sha256_final(H.sha256_update(nothing, [0, 0, 0, 0]))) to be H.sha256_hex([0, 0, 0, 0])
+    // A missing state now fails closed instead of coercing to an empty state.
+    expect hk9_caught to be yes
+    expect contains(hk9_message, "crypto_hkdf:") to be yes
+    expect contains(hk9_message, "state must be a record") to be yes
 
     set hk9_caught to no
     set hk9_message to ""
     try
-        H.sha256_update(nothing, [0, 0, 0, 999])
+        H.sha256_update(H.sha256_init(), [0, 0, 0, 999])
     catch error of Runtime failure
         set hk9_caught to yes
         set hk9_message to failure.message

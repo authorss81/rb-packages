@@ -18,14 +18,17 @@ Review fixes applied:
 
 - Streaming state records require `work` and verify it equals the number of
   full blocks implied by `length` and `buffer`; `work = 0` states must carry
-  the SHA-256 IV hash. States with `work > 0` carry a per-state keyed
-  HMAC-SHA256 `auth` tag over the full tuple (domain-separated, stateless),
-  so forged chaining words, buffers, lengths, or transplanted tags fail
-  closed before untrusted input conversion.
+  the SHA-256 IV hash. States with `work > 0` carry a per-state unkeyed,
+  domain-separated SHA-256 checksum in the historical `auth` field over the
+  full tuple. This is an integrity check, not authentication or a trust
+  boundary: because its helpers are reachable and the construction is
+  unkeyed, callers can recompute it, and states must never cross an untrusted
+  trust boundary. Naive edits and transplanted checksums still fail closed
+  before untrusted input conversion.
 - `sha256_update` rejects non-text/non-list data and oversized declared inputs
   before UTF-8 conversion or byte-list copying, enforces the 1,024-block
-  budget on lower-bound lengths before conversion, and charges authentication
-  tag verification/generation to that same budget.
+  budget on lower-bound lengths before conversion, and charges checksum
+  verification/generation to that same budget.
 - One-shot/streaming SHA-256 input bounds align with the reachable 1,024-block
   budget (`65,527` bytes), with exact-limit acceptance and over-limit
   rejection before hashing.
@@ -39,9 +42,8 @@ Review fixes applied:
   `_sx_compress_at` do not forward-reference `_sx_compress_at_core`.
 - One-shot `sha256_digest`/`sha256_hex` and HKDF/HMAC message fast paths
   delegate hashing to the runtime `hash.sha256` primitive after validation
-  and budget checks, with a per-call independent pinned-digest revalidation
-  and local-core cross-check. The local streaming SHA-256 core retains its
-  behavior.
+  and budget checks, with a one-time import cross-check against the local
+  SHA-256 core. The local streaming SHA-256 core retains its behavior.
 - Text preflight computes real UTF-8 byte bounds in bounded scalar chunks and
   probes offset>0 scalar slicing; malformed UTF-8 and byte-list items reject
   with field/index-specific messages. Negative-zero byte values and lengths
@@ -81,12 +83,35 @@ test per exported function):
 - `sha256_hex`: 55-zero-byte boundary vector is lowercase with no newline;
   negative fractional byte tail reports the byte index.
 
+## Slice 17 review addition
+
+Resumed work restored the committed hardened source and tests after an
+interrupted replacement degraded state authentication and several suites. One
+remaining edge defect was fixed: an empty `sha256_update(state, "")` or
+`sha256_update(state, [])` on a genuine max-size state (`65,394` bytes,
+`work = 1021`) was rejected because regenerating the identical auth tag would
+exceed the 1,024-block budget. Empty updates now authenticate the state and
+return a detached copy as a true no-op without re-charging tag or padding work.
+
+`tests/crypto_hkdf_slice17_edge_test.rbl` adds 9 fresh cases (one per exported
+function): record-field rejection and caller-byte detachment for
+`hkdf_extract`; record PRK/info rejection at zero output for `hkdf_expand`;
+deterministic first-invalid-field reporting for `hkdf_derive`; record ikm
+rejection and absent-salt parity for `hkdf_sha256`; post-final reuse and hash
+mutation isolation for `sha256_init`; the max-size empty-update boundary for
+`sha256_update`; work-zero auth-field handling for `sha256_final`; and record
+rejection plus empty-alias parity for `sha256_digest` and `sha256_hex`.
+
 ## Verification
 
 - `rb test packages/crypto_hkdf/tests/crypto_hkdf_slice13_edge_test.rbl`:
   9/9 passing.
-- All 31 test files under `packages/crypto_hkdf/tests/` pass individually with
-  `rb test <file>` (exit 0).
+- `rb test packages/crypto_hkdf/tests/crypto_hkdf_slice17_edge_test.rbl`:
+  9/9 passing.
+- `rb test packages/crypto_hkdf/tests/crypto_hkdf_slice19_edge_test.rbl`:
+  9/9 passing.
+- All 37 test files under `packages/crypto_hkdf/tests/` pass via
+  `ops-core/verify.sh crypto_hkdf target-repo` (exit 0).
 - No `[BLOCKED_BY_CORE]` items.
 
 ## Attribution
@@ -95,3 +120,49 @@ Reference constants were generated with Python `hashlib` and `hmac` (PSF-2.0)
 and embedded as text only; no Python runs at package runtime. HKDF continues
 to follow RFC 5869, SHA-256 follows FIPS PUB 180-4 / RFC 6234, and HMAC follows
 RFC 2104 as recorded in `rb.toml`.
+
+
+## Slice 18 review fixes
+
+- Streaming-state documentation and comments now describe the `auth` field
+  honestly as a recomputable unkeyed integrity checksum, not authentication
+  or a capability; non-record errors describe the required record shape
+  instead of claiming states must come from `sha256_init`/`sha256_update`.
+- Whole-string text-preflight fallback helpers reject declared over-limit
+  lengths before UTF-8 conversion, and direct field conversion helpers apply
+  the same declared-length checks plus a post-conversion byte bound.
+- The `sha256_digest` comment now matches the actual import-cross-checked host
+  `hash.sha256` fast path.
+
+## Slice 19 final review fixes
+
+- Streaming states with `work > 0` now use opaque 32-byte random capability
+  tokens (the historical `auth` field) backed by a process-local registry that
+  stores and compares the full canonical state tuple: hash words, buffered
+  bytes, total length, work counter, and private cumulative transition
+  overhead. A caller cannot forge a nonzero-work state by recomputing an
+  unkeyed checksum, and the `_sx_state_tag` / `_sx_state_tag_material` oracle
+  helpers were removed. Work-zero states remain plain IV-pinned records.
+- Every non-empty streaming transition charges one block of accountable
+  overhead, persisted privately in the registry entry and included in update
+  and final checks against the 1,024-block aggregate work budget. This keeps
+  repeated tiny updates cumulative and bounded without exposing an extra public
+  state field; empty updates remain true no-ops.
+- `_sx_bytes_equal_ct` stays internal and is documented as a comparison for
+  public fixed-length digest cross-checks, not secret or MAC verification.
+- Slice 12/14/15 state-tag tests were aligned with the capability-token
+  contract, and Slice 18 now pins removed-checksum-oracle rejection, token
+  forgery/tampering/transplantation rejection, exact cumulative overhead
+  boundaries, and a many-tiny-update regression that exhausts the aggregate
+  work budget. README and `rb.toml` port notes document the final contract.
+
+## Slice 19 resumed edge coverage
+
+- Added `tests/crypto_hkdf_slice19_edge_test.rbl` with one fresh edge/failure
+  case per exported function: boolean byte rejection and input immutability in
+  `hkdf_extract`, zero-output boolean rejection in `hkdf_expand`, boolean salt
+  rejection plus info detachment in `hkdf_derive`, record-field and max-length
+  alias parity in `hkdf_sha256`, fresh `sha256_init` buffer independence,
+  failed-update state reuse in `sha256_update`, malformed work-zero auth length
+  rejection in `sha256_final`, boolean rejection and negative-zero parity in
+  `sha256_digest`, and UTF-8/fractional-byte checks in `sha256_hex`.

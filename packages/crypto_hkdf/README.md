@@ -8,11 +8,11 @@ follow FIPS PUB 180-4 and RFC 6234 through a self-contained local byte-level
 implementation. The one-shot `sha256_digest`/`sha256_hex` entry points and the
 HKDF/HMAC fast paths delegate message hashing to the Redblue runtime
 `hash.sha256` primitive so that maximum-size inputs stay within the
-interpreter step budget. That host primitive is validated and revalidated
-against an independent pinned digest on every call (with a one-time
-multi-block cross-check against the local SHA-256 core), and any host failure
-or malformed digest output is normalized to a package-prefixed `crypto_hkdf:`
-error; no native extensions, FFI bindings, or external processes are involved.
+interpreter step budget. That host binding is cross-checked once at module
+import against the independent local SHA-256 core (including a multi-block
+probe), and any host failure or malformed digest output is normalized to a
+package-prefixed `crypto_hkdf:` error; no native extensions, FFI bindings, or
+external processes are involved.
 
 ## Install and import
 
@@ -75,24 +75,26 @@ The package also exports `sha256_init()`, `sha256_update(state, data)`,
 `sha256_final(state)`, `sha256_digest(data)`, and `sha256_hex(data)` backed by
 the same local byte-level SHA-256 implementation used by HKDF and HMAC. State
 records are validated on every call. Once at least one block has been
-compressed (`work > 0`), states carry a 32-byte `auth` tag: an
-HMAC-SHA256 tag with a dedicated domain label over the chaining words,
-buffered bytes, total length, and work counter, keyed by a per-process
-64-byte module key derived from host UUIDv4 CSPRNG values. Key generation
-fails closed when the host CSPRNG is unavailable; there is no clock or
-constant fallback. Authentication is stateless, so unrelated streaming calls
-cannot evict or invalidate a live state. **Trust boundary:** streaming states remain
-plain records for inspection and round-tripping (copy all fields including
-`auth`), but they are not confidential capabilities and the process key is not
-exposed; forged or tampered chaining words, buffers, counters, or tags are
-rejected. Validation enforces the record shape, byte ranges,
-buffer/length/work consistency, and pins the hash to the SHA-256 IV whenever
-no full block has been processed (`work = 0`). Accumulated SHA-256 input is
-capped at `65,527` bytes and the calibrated aggregate compression-block work
-budget of `1,024` blocks; a one-shot 65,528-byte digest needs 1,025 blocks and
-is refused before compression. State lengths above `65,527` bytes are rejected
-by the structural guard before any work or hash checks; lengths within that
-reachable cap are encoded exactly in the 64-bit big-endian length field.
+compressed (`work > 0`), states are opaque capability records whose `auth`
+field holds a random 32-byte token minted by the module. The authoritative
+state tuple (chaining words, buffered bytes, total length, work counter, and
+cumulative transition overhead) lives in a process-local registry and is
+matched exactly when the state is updated or finalized; there is no secret
+key, HMAC, or public checksum formula. Missing, malformed, modified,
+transplanted, or caller-reconstructed tokens are rejected with a prefixed
+`crypto_hkdf:` error, so callers cannot forge a nonzero-work state by
+recomputing an unkeyed checksum. Public lists are detached on return, and a
+valid state tuple may be copied/round-tripped within the same process (copy
+all fields including `auth`). **Trust boundary:** states are process-local
+capabilities and must not be serialized or accepted from an untrusted source
+across process boundaries. Validation enforces the record shape, byte ranges,
+buffer/length/work consistency, and pins the hash to the SHA-256 IV whenever no
+full block has been processed (`work = 0`). Accumulated SHA-256 input is capped
+at `65,527` bytes and the calibrated aggregate compression-block work budget of
+`1,024` blocks; a one-shot 65,528-byte digest needs 1,025 blocks and is refused
+before compression. State lengths above `65,527` bytes are rejected by the
+structural guard before any work or hash checks; lengths within that reachable
+cap are encoded exactly in the 64-bit big-endian length field.
 
 ```redblue
 expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("password", "salt", "info", 40)
@@ -121,18 +123,25 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   use `hkdf_extract` (or a full 32-byte PRK) when interoperating with such
   callers.
 - Streaming SHA-256 states must contain `hash`, `buffer`, `length`, and
-  `work`. The `work` counter is never trusted as caller bookkeeping: it must
-  equal the number of full blocks implied by `length` and `buffer`
-  (`floor((length - length(buffer)) / 64)`). Missing, forged, or
-  inconsistent counters are refused, so a caller cannot reset or extend the
-  aggregate streaming budget by stripping or lowering `work`.
-- Once a state has compressed at least one block (`work > 0`), it also carries
-  an `auth` list of 32 bytes produced by a domain-separated HMAC-SHA256 tag
-  over the entire state tuple. Verification is per-state and stateless:
-  unrelated streaming calls never evict or invalidate a live state, and
-  missing, truncated, flipped, or transplanted tags are rejected with a
-  prefixed `crypto_hkdf:` error. States with `work = 0` need no tag because
-  their hash is pinned to the SHA-256 IV.
+  `work`. The `work` counter is not caller-trusted bookkeeping: it must equal
+  the number of full blocks implied by `length` and `buffer`
+  (`floor((length - length(buffer)) / 64)`). Missing or inconsistent counters
+  are refused, so a caller cannot reset or extend the aggregate streaming
+  budget by stripping or lowering `work`.
+- Once a state has compressed at least one block (`work > 0`), it carries an
+  `auth` list of 32 random bytes minted as an opaque capability token, backed
+  by a process-local registry entry for the complete state tuple. Unrelated
+  streaming calls never evict or invalidate a live state, and missing,
+  truncated, modified, unknown, or transplanted tokens are rejected with a
+  prefixed `crypto_hkdf:` error before untrusted input is converted. No public
+  helper can mint a token for an arbitrary tuple or recompute an accepted tag.
+  States with `work = 0` need no token because their hash is pinned to the
+  SHA-256 IV.
+- Every non-empty streaming transition persists one block of accountable
+  overhead in the registry entry, charged alongside compression blocks and
+  final padding against the same `1,024`-block aggregate budget. Repeated tiny
+  updates therefore accumulate overhead and fail closed once the budget is
+  exhausted, instead of resetting per update; empty updates remain no-ops.
 - SHA-256, HKDF extract, HKDF expand, and one-shot derive share one
   calibrated compression-block work budget of `1,024` blocks. It counts actual
   message compression blocks plus final padding blocks, and includes HMAC key
@@ -179,10 +188,10 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   without evaluating numeric operations on booleans or other non-numeric
   values; a validated 63-byte remainder crosses the 64-byte block boundary
   exactly, and states created by `sha256_init` remain independent of updates
-  derived from them. Forged unprocessed (`work = 0`) states whose hash is not
-  the SHA-256 IV are rejected; states that have already compressed blocks carry
-  a per-state keyed `auth` tag and are rejected if the tag is missing or does
-  not authenticate the complete state tuple.
+  derived from them. Unprocessed (`work = 0`) states whose hash is not the
+  SHA-256 IV are rejected; states that have already compressed blocks carry an
+  opaque `auth` capability token and are rejected if the token is missing,
+  unknown, or does not match the complete registered state tuple.
 - Host text-conversion failures and runtime problems are normalized to
   package-prefixed `crypto_hkdf:` validation errors. Non-finite number guards
   have deterministic coverage for all host-constructible values; Redblue
@@ -203,7 +212,7 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   `sha256_digest` paths enforce both the input byte cap and the calibrated
   aggregate work budget of `1,024` compression blocks shared with the HKDF
   entry points.
-- Oversized forged states are rejected by the structural guard at `2^20` and
+- Oversized state lengths are rejected by the structural guard at `2^20` and
   above (`1,048,576` and `1,125,899,906,842,625` bytes), pinning both the
   reachable cap and the guard ordering before length encoding or compression.
 - Text inputs are preflighted in bounded chunks against their UTF-8 byte
@@ -212,8 +221,9 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   charges its real UTF-8 byte count against the aggregate validation budget,
   and then converts it once without a second preflight pass. The preflight
   probes `length`/`text.slice` for Unicode scalar indexing and, if a runtime
-  indexes by code units or bytes instead, validates the whole string once
-  rather than risk splitting a multi-byte scalar at a chunk boundary.
+  indexes by code units or bytes instead, rejects declared over-limit lengths
+  before conversion and otherwise validates the whole string once rather than
+  risk splitting a multi-byte scalar at a chunk boundary.
   Malformed text containing lone surrogates or other invalid Unicode scalar
   values is rejected with a package-prefixed runtime error before conversion.
 - HMAC key normalization runs once per HMAC key and the prepared inner/outer
@@ -228,6 +238,12 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   `-0.0` output lengths return empty output, and state counters `-0.0` behave
   as `0`.
 - Successful calls never mutate the caller's byte lists.
+- An empty `sha256_update(state, "")` or `sha256_update(state, [])` is a true
+  no-op: it validates the state and its capability token, returns a detached
+  copy with the same hash, buffer, length, work, and auth field, and does not
+  charge new block or transition-overhead work. A genuine state at the
+  streaming cap (`65,394` bytes) therefore still accepts a final empty flush
+  before `sha256_final`.
 - Slice 8 adds review-hardening coverage for guarded internal helpers, forged
   nonzero-work streaming states, negative-zero numeric boundaries, and
   caller-owned hash/buffer list reuse. Slice 9 adds one fresh edge/failure
@@ -340,6 +356,13 @@ rb test tests/crypto_hkdf_slice8_review_hardening_test.rbl
 rb test tests/crypto_hkdf_slice9_edge_coverage_test.rbl
 rb test tests/crypto_hkdf_slice10_review_hardening_test.rbl
 rb test tests/crypto_hkdf_slice11_review_hardening_test.rbl
+rb test tests/crypto_hkdf_slice12_review_hardening_test.rbl
+rb test tests/crypto_hkdf_slice13_edge_test.rbl
+rb test tests/crypto_hkdf_slice14_review_hardening_test.rbl
+rb test tests/crypto_hkdf_slice15_review_hardening_test.rbl
+rb test tests/crypto_hkdf_slice16_export_edge_test.rbl
+rb test tests/crypto_hkdf_slice17_edge_test.rbl
+rb test tests/crypto_hkdf_slice18_review_hardening_test.rbl
 ```
 
 The suite covers RFC 5869 test cases 1, 2, and 3 end to end, block-boundary
@@ -386,9 +409,11 @@ hashing delegates to the host `hash.sha256` primitive after prefixed error
 normalization, per-call pinned-digest revalidation, and a one-time multi-block
 cross-check against the local SHA-256 core; the budget assumes that primitive
 is standard SHA-256 and a host that shadows it with unbounded work would bypass
-the cap. Streaming states use per-state domain-separated HMAC-SHA256
-authentication with a stateless verification path instead of a bounded global
-registry, the state guard returns a fresh detached record instead of mutating
+the cap. The historical Slice 10 state-tag design was later replaced: the final
+implementation uses opaque random capability tokens backed by an unbounded
+process-local registry with canonical tuple matching and cumulative transition
+overhead (no unkeyed checksum), while work-zero states remain plain IV-pinned
+records. The state guard returns a fresh detached record instead of mutating
 the caller's record, text validation charges real UTF-8 bytes during preflight,
 and the scalar-index probe also checks offset>0 slices. Slice 10 tests pin
 multi-block expand/derive block boundaries, max-info nonzero-output rejection,

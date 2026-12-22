@@ -3,7 +3,7 @@
 // These cover the gaps found in review: exact multi-block HMAC workload
 // accounting, the maximum-info/nonzero-output boundary, >4096-character text
 // preflight slicing semantics, bounded/tagged streaming-state registry
-// tampering, per-state keyed authentication, non-mutating state guards,
+// tampering, per-state integrity checksums, non-mutating state guards,
 // nothing coercion, and the 32-byte PRK HashLen floor.
 
 test "slice10: expand multi-block accounting and max-info nonzero output"
@@ -212,10 +212,30 @@ test "slice10: state guard is non-mutating and nothing is coerced cleanly"
     // Finalizing a second time is unaffected by caller list growth.
     expect hex.encode(H.sha256_final(hk_s10_record)) to be hk_s10_digest
 
-    // nothing state behaves like sha256_init and nothing data is rejected with
-    // a package-prefixed error rather than a host failure.
-    expect hex.encode(H.sha256_final(nothing)) to be "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    expect hex.encode(H.sha256_final(H.sha256_update(nothing, "abc"))) to be "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    // A nothing state fails closed with a package-prefixed error, and nothing
+    // data is rejected with a package-prefixed error rather than a host failure.
+    set hk_s10_caught to no
+    set hk_s10_message to ""
+    try
+        H.sha256_final(nothing)
+    catch error of Runtime failure
+        set hk_s10_caught to yes
+        set hk_s10_message to failure.message
+    end
+    expect hk_s10_caught to be yes
+    expect contains(hk_s10_message, "crypto_hkdf:") to be yes
+    expect contains(hk_s10_message, "state must be a record") to be yes
+    set hk_s10_caught to no
+    set hk_s10_message to ""
+    try
+        H.sha256_update(nothing, "abc")
+    catch error of Runtime failure
+        set hk_s10_caught to yes
+        set hk_s10_message to failure.message
+    end
+    expect hk_s10_caught to be yes
+    expect contains(hk_s10_message, "crypto_hkdf:") to be yes
+    expect contains(hk_s10_message, "state must be a record") to be yes
     set hk_s10_caught to no
     set hk_s10_message to ""
     try
@@ -275,7 +295,7 @@ test "slice10: 32-byte HashLen PRK floor and normalization"
     expect hex.encode(H.hkdf_expand(hk_s10_65, "info", 40)) to be hex.encode(H.hkdf_expand(H.sha256_digest(hk_s10_65), "info", 40))
 end
 
-test "slice10: streaming states use per-state keyed authentication"
+test "slice10: streaming states detect tampering with a per-state integrity checksum"
     import crypto_hkdf to H
     to hk_s10_flip(hash, index)
         set hk_s10_fl_out to []
@@ -318,9 +338,9 @@ test "slice10: streaming states use per-state keyed authentication"
     expect hk_s10_caught to be yes
     expect contains(hk_s10_message, "state hash is inconsistent with the processed byte length") to be yes
 
-    // A live state remains authenticatable no matter how many unrelated
-    // streams are advanced after it: authentication is per-state keyed and
-    // there is no global registry capacity that can evict it.
+    // A live state remains checksum-valid no matter how many unrelated
+    // streams are advanced after it: verification is stateless and there is
+    // no global registry capacity that can evict it.
     set hk_s10_held_bytes to []
     set hk_s10_i to 0
     while hk_s10_i < 64

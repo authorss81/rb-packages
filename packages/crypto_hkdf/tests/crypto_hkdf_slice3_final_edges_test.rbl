@@ -176,9 +176,17 @@ test "slice3 final: sha256_update rejects malformed buffer states and huge byte 
     end
     expect hk_s3f_caught to be yes
 
-    set hk_s3f_state to H.sha256_update(nothing, [])
+    set hk_s3f_state to H.sha256_update(H.sha256_init(), [])
     expect hk_s3f_state.length to be 0
     expect length(H.sha256_final(hk_s3f_state)) to be 32
+
+    set hk_s3f_caught to no
+    try
+        H.sha256_update(nothing, [])
+    catch error of Runtime failure
+        set hk_s3f_caught to yes
+    end
+    expect hk_s3f_caught to be yes
 end
 
 test "slice3 final: sha256_final is repeatable and rejects malformed states"

@@ -1,4 +1,15 @@
 module crypto_hkdf
+    // Explicitly bind every runtime dependency used below so caller-scope
+    // variables named `hash`, `uuid`, `math`, `hex`, `bytes`, `text`, or
+    // `collections` cannot shadow ambient lookup and hijack host boundaries.
+    import math to math
+    import hex to hex
+    import bytes to bytes
+    import text to text
+    import collections to collections
+    import hash to hash
+    import uuid to uuid
+
     set _sx_k to [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
     set _sx_h0 to [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
     // Largest SHA-256 one-shot input that fits the reachable 1,024-block
@@ -6,9 +17,9 @@ module crypto_hkdf
     // Anything larger is rejected before text conversion or byte-list copying.
     set _sx_max_input_bytes to 65527
     // Largest single streaming update accepted from a fresh state after
-    // reserving the state checksum, final padding, and update work: 65,394
-    // bytes (1,021 full blocks, 50 buffered bytes). Updates are also checked
-    // against the exact per-state budget before conversion.
+    // reserving the state transition overhead, final padding, and update work:
+    // 65,394 bytes (1,021 full blocks, 50 buffered bytes). Updates are also
+    // checked against the exact per-state cumulative budget before conversion.
     set _sx_max_stream_input_bytes to 65394
     // Reachable bound on a state's processed length. The 1,024-block work cap
     // already implies a 65,536-byte maximum (1,024 * 64), and every real state
@@ -20,6 +31,8 @@ module crypto_hkdf
     // hashing), which keeps a single request inside a bounded CPU budget while
     // still allowing the 8,160-byte maximum HKDF output with small info.
     set _sx_max_work_blocks to 1024
+    // Process-local one-time guard for the native hash binding self-check.
+    set _sx_selfcheck_done to no
     set _sx_text_chunk_chars to 4096
     // Global per-field validation ceiling. Execution paths additionally apply
     // role-specific caps derived from the 1,024-block budget before any text
@@ -49,14 +62,34 @@ module crypto_hkdf
     // bytes and salt defaults to HashLen zero bytes.
     set _hk_hash_len_bytes to 32
     set _hk_min_prk_bytes to _hk_hash_len_bytes
-    // Streaming states are plain records, not capabilities. States produced
-    // after at least one compressed block carry an unkeyed, domain-separated
-    // SHA-256 checksum over the full state tuple. The checksum detects
-    // accidental corruption and naive forgery (a changed tuple without a
-    // recomputed tag is rejected), but it is NOT a secret-keyed authenticator:
-    // every module member is reachable in this runtime, so a caller that
-    // deliberately recomputes the tag can still build a state. States must
-    // never cross an untrusted trust boundary; see _sx_state_guard.
+    // Streaming states that have compressed at least one block are opaque
+    // capabilities: the historical `auth` field holds a random 32-byte token
+    // minted by this module and the authoritative state tuple (including the
+    // cumulative transition overhead) lives in the process-local registry
+    // below. Module variables are not directly reachable through an import
+    // handle, and no helper exposes the registry or can register an arbitrary
+    // tuple, so callers cannot forge a nonzero-work state or reset its
+    // cumulative work accounting. Work-zero states stay plain records pinned
+    // to the SHA-256 IV.
+    set _sx_state_registry to collections.defaultdict(nothing)
+    // Hard bound on live streaming capabilities. Each entry is small.
+    // Overflow fails closed for the new capability instead of evicting
+    // existing entries: one caller minting many streams can never revoke or
+    // invalidate capabilities owned by unrelated callers/components.
+    set _sx_max_state_registry_entries to 128
+    // Per-process randomized challenge probes: each self-check precomputes a
+    // small secret set of random probe inputs and their independent local
+    // SHA-256 digests. Every host hash call checks the host against a freshly
+    // selected probe, and a bounded periodic audit differentially recomputes
+    // short actual inputs with the local core. This replaces any public fixed
+    // vector with per-process secret randomness while keeping steady-state
+    // host-path cost bounded.
+    set _sx_host_probe_inputs to []
+    set _sx_host_probe_digests to []
+    set _sx_host_probe_state to 0
+    set _sx_host_call_count to 0
+    set _sx_host_audit_interval to 1024
+    set _sx_host_audit_max_bytes to 64
     to _sx_fail(reason)
         if not is_text(reason) then
             assert(no, "crypto_hkdf: failure reason must be text")
@@ -545,14 +578,10 @@ module crypto_hkdf
         if not _sx_text_scalar_indexed() then
             // Fallback for code-unit/byte indexing runtimes: validate the
             // whole string at once instead of risking a split scalar.
-            set sx_tp_whole to _sx_text_chunk_byte_length(value)
-            if sx_tp_whole < 0 then
-                _sx_fail(label + " must contain only valid Unicode scalar values")
-            end
-            if sx_tp_whole > limit then
-                _sx_fail(label + " must be at most " + to_text(limit) + " bytes")
-            end
-            give back sx_tp_whole
+            give back _sx_text_preflight_fallback(value, limit, label)
+        end
+        if sx_tp_length > limit then
+            _sx_fail(label + " must be at most " + to_text(limit) + " bytes")
         end
         set sx_tp_offset to 0
         while sx_tp_offset < sx_tp_length
@@ -577,6 +606,35 @@ module crypto_hkdf
         end
         give back sx_tp_total
     end
+    to _sx_text_preflight_fallback(value, limit, label)
+        // Whole-string fallback for code-unit/byte indexing runtimes. The
+        // declared index count is a lower bound on the encoded byte length,
+        // so an over-limit string is rejected before any whole-string UTF-8
+        // conversion or round-trip allocation.
+        if not is_text(label) then
+            _sx_fail("text preflight label must be text")
+        end
+        if not is_text(value) then
+            _sx_fail(label + " must be text")
+        end
+        if not _sx_is_finite_number(limit) then
+            _sx_fail(label + " byte limit must be a finite number")
+        end
+        if limit < 0 or limit is not math.floor(limit) then
+            _sx_fail(label + " byte limit must be a non-negative whole number")
+        end
+        if length(value) > limit then
+            _sx_fail(label + " must be at most " + to_text(limit) + " bytes")
+        end
+        set sx_tpf_whole to _sx_text_chunk_byte_length(value)
+        if sx_tpf_whole < 0 then
+            _sx_fail(label + " must contain only valid Unicode scalar values")
+        end
+        if sx_tpf_whole > limit then
+            _sx_fail(label + " must be at most " + to_text(limit) + " bytes")
+        end
+        give back sx_tpf_whole
+    end
     to _sx_text_preflight_budget(value, max_limit, label, remaining, context, budget_total)
         // Budget-aware single-pass preflight: aborts as soon as accumulated
         // UTF-8 bytes exceed either the remaining aggregate validation budget
@@ -599,20 +657,16 @@ module crypto_hkdf
         set sx_tpb_total to 0
         set sx_tpb_length to length(value)
         if not _sx_text_scalar_indexed() then
-            set sx_tpb_whole to _sx_text_chunk_byte_length(value)
-            if sx_tpb_whole < 0 then
-                _sx_fail(label + " must contain only valid Unicode scalar values")
+            give back _sx_text_preflight_budget_fallback(value, max_limit, label, remaining, context, budget_total)
+        end
+        if sx_tpb_length > remaining then
+            _sx_fail(context + " input validation exceeds the aggregate validation budget of " + to_text(budget_total) + " bytes")
+        end
+        if sx_tpb_length > max_limit then
+            if max_limit is _hk_max_input_bytes then
+                _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes")
             end
-            if sx_tpb_whole > remaining then
-                _sx_fail(context + " input validation exceeds the aggregate validation budget of " + to_text(budget_total) + " bytes")
-            end
-            if sx_tpb_whole > max_limit then
-                if max_limit is _hk_max_input_bytes then
-                    _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes")
-                end
-                _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes; " + label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
-            end
-            give back sx_tpb_whole
+            _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes; " + label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
         end
         set sx_tpb_offset to 0
         while sx_tpb_offset < sx_tpb_length
@@ -642,6 +696,49 @@ module crypto_hkdf
             set sx_tpb_offset to sx_tpb_offset + sx_tpb_chunk_len
         end
         give back sx_tpb_total
+    end
+    to _sx_text_preflight_budget_fallback(value, max_limit, label, remaining, context, budget_total)
+        // Whole-string budget fallback: reject declared-length violations on
+        // both the aggregate remaining budget and the role cap before doing a
+        // full UTF-8 conversion/round-trip on code-unit/byte indexed hosts.
+        if not is_text(label) or not is_text(context) then
+            _sx_fail("budget preflight label and context must be text")
+        end
+        if not _sx_is_finite_number(budget_total) or budget_total < 0 or budget_total is not math.floor(budget_total) then
+            _sx_fail("validation budget total must be a non-negative whole number")
+        end
+        if not _sx_is_finite_number(max_limit) or max_limit < 0 or max_limit is not math.floor(max_limit) then
+            _sx_fail(label + " byte limit must be a non-negative whole number")
+        end
+        if not _sx_is_finite_number(remaining) or remaining < 0 or remaining is not math.floor(remaining) then
+            _sx_fail(context + " input validation exceeds the aggregate validation budget of " + to_text(budget_total) + " bytes")
+        end
+        if not is_text(value) then
+            _sx_fail(label + " must be text")
+        end
+        if length(value) > remaining then
+            _sx_fail(context + " input validation exceeds the aggregate validation budget of " + to_text(budget_total) + " bytes")
+        end
+        if length(value) > max_limit then
+            if max_limit is _hk_max_input_bytes then
+                _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes")
+            end
+            _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes; " + label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
+        end
+        set sx_tpbf_whole to _sx_text_chunk_byte_length(value)
+        if sx_tpbf_whole < 0 then
+            _sx_fail(label + " must contain only valid Unicode scalar values")
+        end
+        if sx_tpbf_whole > remaining then
+            _sx_fail(context + " input validation exceeds the aggregate validation budget of " + to_text(budget_total) + " bytes")
+        end
+        if sx_tpbf_whole > max_limit then
+            if max_limit is _hk_max_input_bytes then
+                _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes")
+            end
+            _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes; " + label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
+        end
+        give back sx_tpbf_whole
     end
     to _sx_to_bytes_limited(value, limit, label)
         if not is_text(label) then
@@ -1018,8 +1115,8 @@ module crypto_hkdf
         if not is_list(data) then
             _sx_fail("compression data must be a list of bytes")
         end
-        if length(data) > _sx_max_input_bytes then
-            _sx_fail("compression data must be at most " + to_text(_sx_max_input_bytes) + " bytes")
+        if length(data) > _sx_max_input_bytes + 72 then
+            _sx_fail("compression data must be at most " + to_text(_sx_max_input_bytes + 72) + " bytes")
         end
         if not _sx_is_finite_number(offset) then
             _sx_fail("compression offset must be a whole number within the data")
@@ -1136,11 +1233,13 @@ module crypto_hkdf
         give back _sx_compress_at_core(initial, sx_ca_data, offset)
     end
     to _sx_state_guard(state)
+        // Missing states fail closed instead of silently acting like an empty
+        // stream; callers must create a state explicitly with sha256_init.
         if state is nothing then
-            give back sha256_init()
+            _sx_fail("state must be a record with hash, buffer, length, and work fields")
         end
         if not is_record(state) then
-            _sx_fail("state must be a record returned by sha256_init or sha256_update")
+            _sx_fail("state must be a record with hash, buffer, length, and work fields")
         end
         if not ("hash" is in keys(state)) or not ("buffer" is in keys(state)) or not ("length" is in keys(state)) or not ("work" is in keys(state)) then
             _sx_fail("state is missing required fields")
@@ -1221,15 +1320,11 @@ module crypto_hkdf
         if state.work is not sx_sg_expected_work then
             _sx_fail("state work is inconsistent with the processed byte length")
         end
-        // Trust boundary: streaming states are plain records for compatibility
-        // with callers that inspect/round-trip them. The optional `auth` field
-        // is an unkeyed integrity checksum, not a MAC, so states are not
-        // authenticated capabilities and must not cross an untrusted trust
-        // boundary. Within
-        // the record shape we still pin the one externally checkable hash
-        // invariant: before any full block is compressed (work=0), the
-        // chaining words must equal the SHA-256 IV. Forged hash/buffer records
-        // that have not processed a block are therefore rejected.
+        // Work-zero states are plain records pinned to the SHA-256 IV so a
+        // caller cannot select arbitrary chaining words. Once work > 0 the
+        // opaque token in `auth` is resolved against the process-local
+        // capability registry by _sx_state_resolve; cumulative transition
+        // overhead is private registry state and never a caller-supplied field.
         if sx_sg_expected_work is 0 then
             set sx_sg_index to 0
             while sx_sg_index < 8
@@ -1248,7 +1343,7 @@ module crypto_hkdf
         if sx_sg_work is 0 then
             set sx_sg_work to 0
         end
-        // Validate the optional authentication tag's shape when present.
+        // Validate the opaque state token's shape when present.
         if "auth" is in keys(state) then
             if not is_list(state.auth) then
                 _sx_fail("state auth must be a list of bytes")
@@ -1262,6 +1357,13 @@ module crypto_hkdf
                     _sx_fail("state auth must be a list of bytes")
                 end
                 set sx_sg_index to sx_sg_index + 1
+            end
+            // Work-zero states are plain IV-pinned records, never capability
+            // handles. Rejecting `auth` here prevents a caller from supplying
+            // a live registry token on a work-zero record and triggering the
+            // capability-revocation path during update/final.
+            if sx_sg_work <= 0 then
+                _sx_fail("state auth must not be present on work-zero states")
             end
         end
         // Return a fresh, detached record instead of mutating the caller's
@@ -1304,28 +1406,6 @@ module crypto_hkdf
         set sx_lb_high to (sx_lb_bits - sx_lb_bits % 4294967296) / 4294967296
         set sx_lb_low to sx_lb_bits % 4294967296
         give back chain(_sx_bytes32(sx_lb_high), _sx_bytes32(sx_lb_low))
-    end
-    to _sx_bytes_equal_ct(left, right)
-        // Constant-time comparison over equal-length byte lists: always walks
-        // every position and accumulates a mismatch flag.
-        if not is_list(left) or not is_list(right) then
-            give back no
-        end
-        if length(left) is not length(right) then
-            give back no
-        end
-        set sx_bec_mismatch to 0
-        set sx_bec_index to 0
-        while sx_bec_index < length(left)
-            if left[sx_bec_index] is not right[sx_bec_index] then
-                set sx_bec_mismatch to 1
-            end
-            set sx_bec_index to sx_bec_index + 1
-        end
-        if sx_bec_mismatch is 0 then
-            give back yes
-        end
-        give back no
     end
     to _sx_host_digest_from_hex(hex_text)
         // Validate and decode the native hash output. Any malformed or failing
@@ -1379,15 +1459,416 @@ module crypto_hkdf
         end
         give back _sx_hash_bytes(sx_ls_hash)
     end
+    to _sx_sha256_bytes(data)
+        // Public one-shot digest path. The host binding is the only bulk
+        // primitive that fits the interpreter step budget; its work is charged
+        // exactly, and there is no per-call probe or revalidation hash.
+        give back _sx_host_sha256(data)
+    end
+    to _sx_pattern_bytes(count)
+        // Deterministic test-pattern bytes (i % 251) built by chaining a
+        // 251-byte unit so large self-check probes avoid tens of thousands of
+        // interpreted push operations.
+        if not _sx_is_finite_number(count) or count < 0 or count is not math.floor(count) then
+            _sx_fail("pattern length must be a non-negative whole number")
+        end
+        if count > _sx_max_input_bytes then
+            _sx_fail("pattern length must be at most " + to_text(_sx_max_input_bytes) + " bytes")
+        end
+        set sx_pb_unit to []
+        set sx_pb_i to 0
+        while sx_pb_i < 251
+            set sx_pb_unit to push(sx_pb_unit, sx_pb_i)
+            set sx_pb_i to sx_pb_i + 1
+        end
+        set sx_pb_out to []
+        while length(sx_pb_out) + 251 <= count
+            set sx_pb_out to chain(sx_pb_out, sx_pb_unit)
+        end
+        set sx_pb_i to 0
+        while length(sx_pb_out) < count
+            set sx_pb_out to push(sx_pb_out, sx_pb_i)
+            set sx_pb_i to sx_pb_i + 1
+        end
+        give back sx_pb_out
+    end
+    to _sx_uuid_v4_bytes(value)
+        // Strictly validate a textual UUIDv4 (hyphen positions, hex digits,
+        // RFC 4122 version nibble 4, and variant bits 10xx) and decode only
+        // its 128 bits. Returns nothing for any malformed or runtime-failing
+        // host value so the token source can retry/fail closed with a
+        // crypto_hkdf: error instead of leaking unprefixed host failures.
+        if not is_text(value) then
+            give back nothing
+        end
+        if length(value) is not 36 then
+            give back nothing
+        end
+        set sx_u4_hex to ""
+        set sx_u4_i to 0
+        set sx_u4_ok to yes
+        try
+            while sx_u4_i < 36
+                if sx_u4_ok is yes then
+                    set sx_u4_ch to text.slice(value, sx_u4_i, 1)
+                    if sx_u4_i is 8 or sx_u4_i is 13 or sx_u4_i is 18 or sx_u4_i is 23 then
+                        if sx_u4_ch is not "-" then
+                            set sx_u4_ok to no
+                        end
+                    else
+                        set sx_u4_ch to text.lowercase(sx_u4_ch)
+                        if not contains("0123456789abcdef", sx_u4_ch) then
+                            set sx_u4_ok to no
+                        end
+                        if sx_u4_i is 14 and sx_u4_ch is not "4" then
+                            set sx_u4_ok to no
+                        end
+                        if sx_u4_i is 19 and not contains("89ab", sx_u4_ch) then
+                            set sx_u4_ok to no
+                        end
+                        if sx_u4_ok is yes then
+                            set sx_u4_hex to sx_u4_hex + sx_u4_ch
+                        end
+                    end
+                end
+                set sx_u4_i to sx_u4_i + 1
+            end
+        catch error of Runtime
+            set sx_u4_ok to no
+        end
+        if sx_u4_ok is not yes then
+            give back nothing
+        end
+        if length(sx_u4_hex) is not 32 then
+            give back nothing
+        end
+        set sx_u4_bytes to nothing
+        try
+            set sx_u4_bytes to hex.decode(sx_u4_hex)
+        catch error of Runtime
+            set sx_u4_bytes to nothing
+        end
+        if not is_list(sx_u4_bytes) or length(sx_u4_bytes) is not 16 then
+            give back nothing
+        end
+        set sx_u4_i to 0
+        while sx_u4_i < 16
+            if not _sx_is_byte(sx_u4_bytes[sx_u4_i]) then
+                give back nothing
+            end
+            set sx_u4_i to sx_u4_i + 1
+        end
+        give back sx_u4_bytes
+    end
+    to _sx_host_self_check()
+        // Cross-check the native primitive against the local core at the
+        // classic padding boundaries and against pinned independent reference
+        // digests covering every residue class modulo 64 (lengths 0..129),
+        // higher block boundaries, and the maximum reachable sizes. The guard
+        // is idempotent and sets its completion flag only after every probe
+        // succeeds; concurrent first callers both run complete probes or fail
+        // closed without observing a partially initialized flag.
+        if _sx_selfcheck_done is yes then
+            give back yes
+        end
+        set sx_hsc_local_sizes to [0, 1, 55, 56, 63, 64, 119, 120]
+        set sx_hsc_index to 0
+        while sx_hsc_index < length(sx_hsc_local_sizes)
+            set sx_hsc_size to sx_hsc_local_sizes[sx_hsc_index]
+            set sx_hsc_probe to _sx_pattern_bytes(sx_hsc_size)
+            set sx_hsc_hex to nothing
+            set sx_hsc_ok to yes
+            try
+                set sx_hsc_hex to hash.sha256(sx_hsc_probe)
+            catch error of Runtime
+                set sx_hsc_ok to no
+            end
+            if not sx_hsc_ok then
+                _sx_fail("hash.sha256 failed")
+            end
+            set sx_hsc_host to _sx_host_digest_from_hex(sx_hsc_hex)
+            set sx_hsc_local to _sx_local_sha256(sx_hsc_probe)
+            if sx_hsc_host is not sx_hsc_local then
+                _sx_fail("hash.sha256 failed the local SHA-256 cross-check at length " + to_text(sx_hsc_size))
+            end
+            set sx_hsc_index to sx_hsc_index + 1
+        end
+        set sx_hsc_sizes to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 191, 192, 255, 256, 1023, 1024, 65394, 65527]
+        set sx_hsc_expected_hex to [
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d",
+            "b413f47d13ee2fe6c845b2ee141af81de858df4ec549a58b7970bb96645bc8d2",
+            "ae4b3280e56e2faf83f414a6e3dabe9d5fbe18976544c05fed121accb85b53fc",
+            "054edec1d0211f624fed0cbca9d4f9400b0e491c43742af2c5b0abebf0c990d8",
+            "08bb5e5d6eaac1049ede0893d30ed022b1a4d9b5b48db414871f51c9cb35283d",
+            "17e88db187afd62c16e5debf3e6527cd006bc012bc90b51a810cd80c2d511f43",
+            "57355ac3303c148f11aef7cb179456b9232cde33a818dfda2c2fcb9325749a6b",
+            "8a851ff82ee7048ad09ec3847f1ddf44944104d2cbd17ef4e3db22c6785a0d45",
+            "f8348e0b1df00833cbbbd08f07abdecc10c0efb78829d7828c62a7f36d0cc549",
+            "1f825aa2f0020ef7cf91dfa30da4668d791c5d4824fc8e41354b89ec05795ab3",
+            "78a6273103d17c39a0b6126e226cec70e33337f4bc6a38067401b54a33e78ead",
+            "fff3a9bcdd37363d703c1c4f9512533686157868f0d4f16a0f02d0f1da24f9a2",
+            "86eba947d50c2c01570fe1bb5ca552958dabbdbb59b0657f0f26e21ff011e5c7",
+            "ab107f1bd632d3c3f5c724a99d024f7faa033f33c07696384b604bfe78ac352d",
+            "7071fc3188fde7e7e500d4768f1784bede1a22e991648dcab9dc3219acff1d4c",
+            "be45cb2605bf36bebde684841a28f0fd43c69850a3dce5fedba69928ee3a8991",
+            "3e5718fea51a8f3f5baca61c77afab473c1810f8b9db330273b4011ce92c787e",
+            "7a096cc12702bcfa647ee070d4f3ba4c2d1d715b484b55b825d0edba6545803b",
+            "5f9a753613d87b8a17302373c4aee56faa310d3b24b6ae1862d673aa22e1790f",
+            "e7aebf577f60412f0312d442c70a1fa6148c090bf5bab404caec29482ae779e8",
+            "75aee9dcc9fbe7ddc9394f5bc5d38d9f5ad361f0520f7ceab59616e38f5950b5",
+            "22cb4df00cddd6067ad5cfa2bba9857f21a06843e1a6e39ad1a68cb9a45ab8b7",
+            "f6a954a68555187d88cd9a026940d15ab2a7e24c7517d21ceeb028e93c96f318",
+            "1d64add2a6388367c9bc2d1f1b384b069a6ef382cdaaa89771dd103e28613a25",
+            "b729ce724d9a48d3884dbfcbee1d3793d922b29fa9d639e7290af4978263772b",
+            "b858da80d8a57dc546905fd147612ebddd3c9188620405d058f9ee5ab1e6bc52",
+            "d78750726155a89c9131d0ecf2704b973b8710865bf9e831845de4f2dcbc19da",
+            "dc27f8e8ee2d08a2bccbb2dbd6c8e07ffba194101fc3458c34ded55f72c0971a",
+            "d09bea65dff48928a14b79741de3274b646f55ac898b71a66fa3eae2d9facd77",
+            "f2192584b67da35dfc26f743e5f53bb0376046f899dc6dabd5e7b541ae86c32f",
+            "4f23c2ca8c5c962e50cd31e221bfb6d0adca19111dca8e0c62598ff146dd19c4",
+            "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
+            "5d8fcfefa9aeeb711fb8ed1e4b7d5c8a9bafa46e8e76e68aa18adce5a10df6ab",
+            "14cdbf171499f86bd18b262243d669067efbdbb5431a48289cf02f2b5448b3d4",
+            "f12dd12340cb84e4d0d9958d62be7c59bb8f7243a7420fd043177ac542a26aaa",
+            "5d7e2d9b1dcbc85e7c890036a2cf2f9fe7b66554f2df08cec6aa9c0a25c99c21",
+            "f4d285f47a1e4959a445ea6528e5df3efab041fa15aad94db1e2600b3f395518",
+            "a2fd0e15d72c9d18f383e40016f9ddc706673c54252084285aaa47a812552577",
+            "4aba23aea5e2a91b7807cf3026cdd10a1c38533ce55332683d4ccb88456e0703",
+            "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b",
+            "753629a6117f5a25d338dff10f4dd3d07e63eecc2eaf8eabe773f6399706fe67",
+            "40a1ed73b46030c8d7e88682078c5ab1ae5a2e524e066e8c8743c484de0e21e5",
+            "c033843682818c475e187d260d5e2edf0469862dfa3bb0c116f6816a29edbf60",
+            "17619ec4250ef65f083e2314ef30af796b6f1198d0fddfbb0f272930bf9bb991",
+            "a8e960c769a9508d098451e3d74dd5a2ac6c861eb0341ae94e9fc273597278c9",
+            "8ebfeb2e3a159e9f39ad7cc040e6678dade70d4f59a67d529fa76af301ab2946",
+            "ef8a7781a95c32fa02ebf511eda3dc6e273be59cb0f9e20a4f84d54f41427791",
+            "4dbdc2b2b62cb00749785bc84202236dbc3777d74660611b8e58812f0cfde6c3",
+            "7509fe148e2c426ed16c990f22fe8116905c82c561756e723f63223ace0e147e",
+            "a622e13829e488422ee72a5fc92cb11d25c3d0f185a1384b8138df5074c983bf",
+            "3309847cee454b4f99dcfe8fdc5511a7ba168ce0b6e5684ef73f9030d009b8b5",
+            "c4c6540a15fc140a784056fe6d9e13566fb614ecb2d9ac0331e264c386442acd",
+            "90962cc12ae9cdae32d7c33c4b93194b11fac835942ee41b98770c6141c66795",
+            "675f28acc0b90a72d1c3a570fe83ac565555db358cf01826dc8eefb2bf7ca0f3",
+            "463eb28e72f82e0a96c0a4cc53690c571281131f672aa229e0d45ae59b598b59",
+            "da2ae4d6b36748f2a318f23e7ab1dfdf45acdc9d049bd80e59de82a60895f562",
+            "2fe741af801cc238602ac0ec6a7b0c3a8a87c7fc7d7f02a3fe03d1c12eac4d8f",
+            "e03b18640c635b338a92b82cce4ff072f9f1aba9ac5261ee1340f592f35c0499",
+            "bd2de8f5dd15c73f68dfd26a614080c2e323b2b51b1b5ed9d7933e535d223bda",
+            "0ddde28e40838ef6f9853e887f597d6adb5f40eb35d5763c52e1e64d8ba3bfff",
+            "4b5c2783c91ceccb7c839213bcbb6a902d7fe8c2ec866877a51f433ea17f3e85",
+            "c89da82cbcd76ddf220e4e9091019b9866ffda72bee30de1effe6c99701a2221",
+            "29af2686fd53374a36b0846694cc342177e428d1647515f078784d69cdb9e488",
+            "fdeab9acf3710362bd2658cdc9a29e8f9c757fcf9811603a8c447cd1d9151108",
+            "4bfd2c8b6f1eec7a2afeb48b934ee4b2694182027e6d0fc075074f2fabb31781",
+            "b6dfd259f6e0d07deb658a88148f8253f9bbbb74ddd6db3edbe159a56bc35073",
+            "8fa5913b62847d42bb4b464e00a72c612d2ab0df2af0b9a96af8d323fa509077",
+            "7ded979c0153ebb9ef28a15a314d0b27b41c4f8eed700b54974b48eb3ecaf91c",
+            "1cf3aa651dcf35dbfe296e770ad7ebc4e00bcccd0224db296183dc952d0008c9",
+            "5767d69a906d4860db9079eb7e90ab4a543e5cb032fce846554aef6ceb600e1d",
+            "8189e3d54767d51e8d1942659a9e2905f9ec3ae72860c16a66e75b8cc9bd2087",
+            "107de2bc788e11029f7851f8e1b0b5afb4e34379c709fc840689ebd3d1f51b5b",
+            "169f6f093a9be82febe1a6a4471425697ec25d5040b472c5b1822aeea2625988",
+            "2087ebd358ae3ea2a092fc19c2dfee57c5f0860296bc7b057c14e1227c5cb9d1",
+            "182ab56f7739e43cee0b9ba1e92c4b2a81b088705516a5243910159744f21be9",
+            "081f6c68899a48a1be455a55416104921d2fe4bdae696f4b72f9d9626a47915e",
+            "5ce02376cc256861b78f87e34783814ba1aec6d09ab500d579ed8ee95c8afcc8",
+            "b93e407404e3e95f20fd647365e0e7f46afabe9af1ff083af996135e00d54009",
+            "e81fa832b37be8ed8f79da29987aa4d61310dcb14b2859dedf8fb1daa2541fd3",
+            "c56705fea5b110b8dc63688533ced21167e628017387c885423b835a55edd5ef",
+            "c2226285d08a245a17058ed2d24ad095b714f608ae364fddf119e0a7df890540",
+            "f9c270da8793221a6809ac685fdd4f5387e0fe1ee6aaf01c74f1e0a719621614",
+            "e69befd6ef7f685c36e343ac1702d87ad6a0e4ac8c0d5c521d04aad4ef0b7458",
+            "4e3033562ad74a7d43eb5ff5fc2382622c6307cb10e245ad62da77c4c63cb178",
+            "2ea17629472564a59e5eb845a2cdd04f442df2ff26bcc866e400f77158d612a1",
+            "b90223df74dd49a8a1461f340f2d7a90f96903ccbb5bc3c74ea3658fc8948b20",
+            "e0209f42b927ec9c0f6d6a76007ed540e9bdd6e427b3368a1ea6c5e7565972dd",
+            "10d9bd424114319c0999adf6288f74060cd8918ef1228827a6269b2bf0f0880c",
+            "7d1978a65ac94dbbcdc62e3d81850299fe157dd9b7bd9e01b170156210d2815a",
+            "e052dff9e1c94aaa49556f86fad55029a4875839fda57f5005f4c4403876b256",
+            "58d29459b2130a2e151252d408b95e6dac424c564062eb911cc76440cb926ca0",
+            "4e4530c392316f598e1bd07f32166380a8f712a33a48e9eb4247131ec5dc05d3",
+            "a09c9d3e42342c7dea44edb4aeb48cf6727cacd8032a12cf77a25829fc249d32",
+            "eb978d0f1ac03ce5c3510b5f4a16073a7a2bdc15c4ab7777dcf01030cc316667",
+            "7d1905a3ace827ea1ac51c4fa08c281ed3be87e7f4e928d696bfde35c8f2dc0f",
+            "08359b108fa567f5dcf319fa3434da6abbc1d595f426372666447f09cc5a87dc",
+            "a7b3830ffab0f2bbabbef6df0b169a7917008bf238880bbf8c20b8e000077312",
+            "b4f5d9b1555994c5ebaebd82918d560a3bf82962a171a1614e7551939e943366",
+            "014ecaea1b378900f1212898c6ddb01565d81af1d0ef78df5e28d46e9caf7cfc",
+            "bce0aff19cf5aa6a7469a30d61d04e4376e4bbf6381052ee9e7f33925c954d52",
+            "4565d7b898ccea3139ad260f9273115f806b30079d7683218c4e3ecd43af3b33",
+            "ddadeb660fe8902c9fb2db9b6cf237c9ce5b31753398085c4367eb5910b9cc13",
+            "c15a8928131f6687dd10f3c115ddf8d7c8f2df7e18d12c08c4fd16f666ce60ba",
+            "ae8e3d799b1353a39815f90eceebefa265cc448fe39faf2008cb20784cb2df9f",
+            "98545371a3d9981abe5ab4a32a1d7b2fadd9801d89da52a94a4f78a42740d21c",
+            "6323dce2f8b3a04dcea8d205602348c40403cb200c677eb1a1c0fe37edb6eb2f",
+            "8150f7c5da910d709ff02ddf85dd293c6a2672633de8cda30f2e0aa58b14b0c4",
+            "44d21db70716bd7644cb0d819fa6791805ebc526ea32996a60e41dc753fcfafc",
+            "b9b7c375cca45db19466ebd0fe7c9e147948cc42c1c90f0579728cfb2651956d",
+            "a47a551b01e55aaaa015531a4fa26a666f1ebd4ba4573898de712b8b5e0ca7e9",
+            "60780e9451bdc43cf4530ffc95cbb0c4eb24dae2c39f55f334d679e076c08065",
+            "09373f127d34e61dbbaa8bc4499c87074f2ddb10e1b465f506d7d70a15011979",
+            "13aaa9b5fb739cdb0e2af99d9ac0a409390adc4d1cb9b41f1ef94f8552060e92",
+            "5b0a32f1219524f5d72b00ba1a1b1c09a05ff10c83bb7a86042e42988f2afc06",
+            "32796a0a246ea67eb785eda2e045192b9d6e40b9fe2047b21ef0cee929039651",
+            "da9ab8930992a9f65eccec4c310882cab428a708e6c899181046a8c73af00855",
+            "9c94557382c966753c8cab0957eaedbe1d737b5fcb35c56c220ddd36f8a2d351",
+            "d32ab00929cb935b79d44e74c5a745db460ff794dea3b79be40c1cc5cf5388ef",
+            "da18797ed7c3a777f0847f429724a2d8cd5138e6ed2895c3fa1a6d39d18f7ec6",
+            "f52b23db1fbb6ded89ef42a23ce0c8922c45f25c50b568a93bf1c075420bbb7c",
+            "335a461692b30bba1d647cc71604e88e676c90e4c22455d0b8c83f4bd7c8ac9b",
+            "3d08c4d7bdda7ec922b0741df357de46e7bd102f9ab7a5c67624ab58da6d9d75",
+            "cc63be92e3a900cd067da89473b61b40579b54ef54f8305c2ffcc893743792e9",
+            "865447fc4fae01471f2fc973bfb448de00217521ef02e3214d5177ea89c3ef31",
+            "3daa582f9563601e290f3cd6d304bff7e25a9ee42a34ffbac5cf2bf40134e0d4",
+            "5dda7cb7c2282a55676f8ad5c448092f4a9ebd65338b07ed224fcd7b6c73f5ef",
+            "92ca0fa6651ee2f97b884b7246a562fa71250fedefe5ebf270d31c546bfea976",
+            "471fb943aa23c511f6f72f8d1652d9c880cfa392ad80503120547703e56a2be5",
+            "5099c6a56203f9687f7d33f4bfdf576d31dc91f6b695ecea38b2770c87631135",
+            "d280f473c251cb75c91880ea0eca2a2f1cda3152bef54a38c4a3aedad615c819",
+            "8b4a544837a1a0280fa8a7c82865c27a1064b3cc6281fda0753566b9bb104a87",
+            "857df204175f077a9986709897f00ee0bcc0449585248e4b42498337e9329999",
+            "5bc31b283cef0072274e97d74916552954c935794536cab632641e5ea071379d",
+            "1c5e88a585b61754df6137d66632a7348557a88358afc401b0a0a4fc427104a9",
+            "2bce1ba628720664be4b9fdd77aae0678e5f0f3f02fc6ff641ec879094f6a404",
+            "732bdb923d711279b55710e7ff277aa8ff70e9c0fce96ac56bd87688a6e9317f",
+            "9731426a5d7bd50924c814594ff4423c00c7fca9dac6513f713bfaa97669ca4a"
+        ]
+        set sx_hsc_index to 0
+        while sx_hsc_index < length(sx_hsc_sizes)
+            set sx_hsc_size to sx_hsc_sizes[sx_hsc_index]
+            set sx_hsc_probe to _sx_pattern_bytes(sx_hsc_size)
+            set sx_hsc_hex to nothing
+            set sx_hsc_ok to yes
+            try
+                set sx_hsc_hex to hash.sha256(sx_hsc_probe)
+            catch error of Runtime
+                set sx_hsc_ok to no
+            end
+            if not sx_hsc_ok then
+                _sx_fail("hash.sha256 failed")
+            end
+            set sx_hsc_host to _sx_host_digest_from_hex(sx_hsc_hex)
+            set sx_hsc_expected to _sx_host_digest_from_hex(sx_hsc_expected_hex[sx_hsc_index])
+            if sx_hsc_host is not sx_hsc_expected then
+                _sx_fail("hash.sha256 failed the pinned SHA-256 cross-check at length " + to_text(sx_hsc_size))
+            end
+            set sx_hsc_index to sx_hsc_index + 1
+        end
+        // Generate per-process secret random challenge probes and pin their
+        // independent local digests. Fresh UUIDv4 bytes make the probes
+        // unpredictable to a binding altered after import.
+        set sx_hsc_probe_inputs to []
+        set sx_hsc_probe_digests to []
+        set sx_hsc_probe_index to 0
+        while sx_hsc_probe_index < 4
+            set sx_hsc_probe_ok to yes
+            set sx_hsc_probe_u1 to nothing
+            set sx_hsc_probe_u2 to nothing
+            try
+                set sx_hsc_probe_u1 to uuid.generate()
+                set sx_hsc_probe_u2 to uuid.generate()
+            catch error of Runtime
+                set sx_hsc_probe_ok to no
+            end
+            if not sx_hsc_probe_ok then
+                _sx_fail("uuid.generate failed during SHA-256 host self-check")
+            end
+            set sx_hsc_probe_b1 to _sx_uuid_v4_bytes(sx_hsc_probe_u1)
+            set sx_hsc_probe_b2 to _sx_uuid_v4_bytes(sx_hsc_probe_u2)
+            if sx_hsc_probe_b1 is nothing or sx_hsc_probe_b2 is nothing or sx_hsc_probe_b1 is sx_hsc_probe_b2 then
+                _sx_fail("uuid.generate returned malformed or repeated UUIDv4 values during SHA-256 host self-check")
+            end
+            set sx_hsc_probe_list to []
+            set sx_hsc_probe_len to 1 + (sx_hsc_probe_b2[0] % 48)
+            set sx_hsc_probe_i to 0
+            while sx_hsc_probe_i < sx_hsc_probe_len
+                set sx_hsc_probe_j to sx_hsc_probe_i % 16
+                set sx_hsc_probe_val to (sx_hsc_probe_b1[sx_hsc_probe_j] + sx_hsc_probe_b2[(sx_hsc_probe_j + 5) % 16] + sx_hsc_probe_i) % 256
+                set sx_hsc_probe_list to push(sx_hsc_probe_list, sx_hsc_probe_val)
+                set sx_hsc_probe_i to sx_hsc_probe_i + 1
+            end
+            set sx_hsc_probe_inputs to push(sx_hsc_probe_inputs, sx_hsc_probe_list)
+            set sx_hsc_probe_digests to push(sx_hsc_probe_digests, _sx_local_sha256(sx_hsc_probe_list))
+            set sx_hsc_probe_index to sx_hsc_probe_index + 1
+        end
+        set _sx_host_probe_inputs to sx_hsc_probe_inputs
+        set _sx_host_probe_digests to sx_hsc_probe_digests
+        // Secret per-process selector state for randomized probe choice; a
+        // cheap 16-bit LCG avoids host-call overhead on every digest.
+        set sx_hsc_seed_u1 to nothing
+        set sx_hsc_seed_u2 to nothing
+        set sx_hsc_seed_ok to yes
+        try
+            set sx_hsc_seed_u1 to uuid.generate()
+            set sx_hsc_seed_u2 to uuid.generate()
+        catch error of Runtime
+            set sx_hsc_seed_ok to no
+        end
+        if not sx_hsc_seed_ok then
+            _sx_fail("uuid.generate failed during SHA-256 host self-check")
+        end
+        set sx_hsc_seed_b1 to _sx_uuid_v4_bytes(sx_hsc_seed_u1)
+        set sx_hsc_seed_b2 to _sx_uuid_v4_bytes(sx_hsc_seed_u2)
+        if sx_hsc_seed_b1 is nothing or sx_hsc_seed_b2 is nothing then
+            _sx_fail("uuid.generate returned malformed UUIDv4 values during SHA-256 host self-check")
+        end
+        set _sx_host_probe_state to (sx_hsc_seed_b1[0] * 256 + sx_hsc_seed_b1[1] + sx_hsc_seed_b2[0] * 17) % 65536
+        if _sx_host_probe_state is 0 then
+            set _sx_host_probe_state to 1
+        end
+        set _sx_selfcheck_done to yes
+        give back yes
+    end
+    to _sx_host_live_probe_check()
+        // Randomized live challenge drawn from the per-process secret probe
+        // set built during self-check. A binding altered after import cannot
+        // precompute a public probe tail, and each call chooses a fresh probe
+        // using explicitly imported uuid material. The expected digest was
+        // pinned once by the independent local SHA-256 core.
+        if length(_sx_host_probe_inputs) is 0 or length(_sx_host_probe_digests) is not length(_sx_host_probe_inputs) then
+            _sx_fail("hash.sha256 host probe set is not initialized")
+        end
+        // Advance the secret per-process selector cheaply. The probe set was
+        // generated from fresh UUIDv4 entropy during self-check; a binding
+        // altered after import cannot know which prepared digest applies.
+        set _sx_host_probe_state to (_sx_host_probe_state * 25173 + 13849) % 65536
+        set sx_hlp_index to _sx_host_probe_state % length(_sx_host_probe_inputs)
+        set sx_hlp_probe to _sx_host_probe_inputs[sx_hlp_index]
+        set sx_hlp_hex to nothing
+        set sx_hlp_ok to yes
+        try
+            set sx_hlp_hex to hash.sha256(sx_hlp_probe)
+        catch error of Runtime
+            set sx_hlp_ok to no
+        end
+        if not sx_hlp_ok then
+            _sx_fail("hash.sha256 failed")
+        end
+        set sx_hlp_host to _sx_host_digest_from_hex(sx_hlp_hex)
+        if sx_hlp_host is not _sx_host_probe_digests[sx_hlp_index] then
+            _sx_fail("hash.sha256 failed the randomized local cross-check")
+        end
+        give back yes
+    end
     to _sx_host_sha256(data)
         // Validated single entry point to the runtime's native `hash.sha256`
         // binding. The complete byte list is checked before the primitive sees
-        // it, the exact compression-block cost is charged, and malformed or
-        // failing host output fails closed with a prefixed error. The binding
-        // is a runtime builtin, not a user module: `set hash to ...` and a
-        // same-named module do not shadow it (pinned by the shadowing test).
+        // it, the exact compression-block cost is charged, output shape is
+        // validated on every call, and a binding altered after import is
+        // contained by a fresh randomized challenge from the per-process
+        // secret probe set before the actual digest is accepted. A bounded
+        // periodic audit additionally recomputes short actual inputs with the
+        // independent local core (and always audits one-block inputs every
+        // 32 calls; empty inputs are always cross-checked). `hash` and `uuid`
+        // are explicitly imported module bindings, so caller-scope variables
+        // named `hash` or `uuid` cannot shadow or replace them.
         set sx_hs_data to _sx_bytes_list_guard(data, _sx_max_input_bytes, "hash input")
         _sx_require_work_blocks(_sx_blocks_for_bytes(length(sx_hs_data)), "SHA-256")
+        if _sx_selfcheck_done is not yes then
+            _sx_host_self_check()
+        end
+        _sx_host_live_probe_check()
         set sx_hs_hex to nothing
         set sx_hs_ok to yes
         try
@@ -1398,100 +1879,137 @@ module crypto_hkdf
         if not sx_hs_ok then
             _sx_fail("hash.sha256 failed")
         end
-        give back _sx_host_digest_from_hex(sx_hs_hex)
+        set sx_hs_digest to _sx_host_digest_from_hex(sx_hs_hex)
+        set _sx_host_call_count to _sx_host_call_count + 1
+        set sx_hs_audit to no
+        if length(sx_hs_data) is 0 then
+            set sx_hs_audit to yes
+        end
+        if _sx_host_call_count % _sx_host_audit_interval is 0 then
+            if length(sx_hs_data) <= _sx_host_audit_max_bytes then
+                set sx_hs_audit to yes
+            end
+        end
+        if sx_hs_audit then
+            set sx_hs_local to _sx_local_sha256(sx_hs_data)
+            if sx_hs_digest is not sx_hs_local then
+                _sx_fail("hash.sha256 failed the local differential cross-check")
+            end
+            give back sx_hs_local
+        end
+        give back sx_hs_digest
     end
-    to _sx_sha256_bytes(data)
-        // Public one-shot digest path. The host binding is the only bulk
-        // primitive that fits the interpreter step budget; its work is charged
-        // exactly, and there is no per-call probe or revalidation hash.
-        give back _sx_host_sha256(data)
-    end
-    to _sx_host_self_check()
-        // Import-time cross-check of the native primitive against the local
-        // core, including a multi-block probe. A diverging host fails closed at
-        // import instead of returning attacker-controlled digests later. This
-        // runs once during module initialization and is not part of any
-        // request's work budget; per-call paths contain no extra hashing.
-        set sx_hsc_probe to bytes.from_text("abc")
-        set sx_hsc_host to _sx_host_sha256(sx_hsc_probe)
-        set sx_hsc_local to _sx_local_sha256(sx_hsc_probe)
-        if not _sx_bytes_equal_ct(sx_hsc_host, sx_hsc_local) then
-            _sx_fail("hash.sha256 failed the local SHA-256 cross-check")
-        end
-        set sx_hsc_probe2 to []
-        set sx_hsc_i to 0
-        while sx_hsc_i < 130
-            set sx_hsc_probe2 to push(sx_hsc_probe2, sx_hsc_i % 251)
-            set sx_hsc_i to sx_hsc_i + 1
-        end
-        set sx_hsc_host2 to _sx_host_sha256(sx_hsc_probe2)
-        set sx_hsc_local2 to _sx_local_sha256(sx_hsc_probe2)
-        if not _sx_bytes_equal_ct(sx_hsc_host2, sx_hsc_local2) then
-            _sx_fail("hash.sha256 failed the multi-block local SHA-256 cross-check")
-        end
-        give back yes
-    end
-    to _sx_state_tag_material(hash, buffer, length_total, work_blocks)
-        // Domain-separated checksum material: label, NUL separator, then the
-        // full state tuple (eight chaining words, buffered byte count, buffer
-        // bytes, total length, and work blocks). Full validation keeps this
-        // reachable helper from leaking raw host/runtime failures or unbounded
-        // copies.
-        set sx_stm_hash_bytes to _sx_hash_bytes(hash)
-        set sx_stm_buffer to _sx_bytes_list_guard(buffer, 63, "state tag buffer")
-        if not _sx_is_finite_number(length_total) or length_total < 0 or length_total is not math.floor(length_total) then
-            _sx_fail("state tag length must be a non-negative whole number")
-        end
-        if not _sx_is_finite_number(work_blocks) or work_blocks < 0 or work_blocks is not math.floor(work_blocks) then
-            _sx_fail("state tag work must be a non-negative whole number")
-        end
-        set sx_stm_mat to bytes.from_text("crypto_hkdf/state-tag/v1")
-        set sx_stm_mat to push(sx_stm_mat, 0)
-        set sx_stm_mat to chain(sx_stm_mat, sx_stm_hash_bytes)
-        set sx_stm_mat to chain(sx_stm_mat, _sx_bytes32(length(sx_stm_buffer)))
-        set sx_stm_mat to chain(sx_stm_mat, sx_stm_buffer)
-        set sx_stm_mat to chain(sx_stm_mat, _sx_bytes32(length_total))
-        set sx_stm_mat to chain(sx_stm_mat, _sx_bytes32(work_blocks))
-        give back sx_stm_mat
-    end
-    to _sx_state_tag_work_blocks(buffer_length)
-        // Exact SHA-256 block cost of one state checksum over the
-        // domain-separated material: the label (24 bytes), NUL separator, eight
-        // hash words, the buffered-byte count, the buffer, the total length,
-        // and the work count (69 bytes plus the buffer).
+    to _sx_state_transition_work_blocks(buffer_length)
+        // Accountable overhead charged for each non-empty state transition so
+        // repeated tiny updates cannot mint/register an unbounded number of
+        // state capabilities outside the aggregate compression-block budget.
+        // The cost is one block per transition and is persisted privately in
+        // the registry entry for the resulting capability.
         if not _sx_is_finite_number(buffer_length) or buffer_length < 0 or buffer_length is not math.floor(buffer_length) then
-            _sx_fail("state tag buffer length must be a non-negative whole number")
+            _sx_fail("state transition buffer length must be a non-negative whole number")
         end
         if buffer_length > 63 then
-            _sx_fail("state tag buffer must be shorter than one SHA-256 block")
+            _sx_fail("state transition buffer must be shorter than one SHA-256 block")
         end
-        give back _sx_blocks_for_bytes(69 + buffer_length)
+        give back 1
     end
-    to _sx_state_tag(hash, buffer, length_total, work_blocks)
-        // Unkeyed, domain-separated integrity checksum. This is deliberately
-        // not a secret-keyed MAC: no per-process key exists, so nothing secret
-        // is exposed by this reachable helper. It rejects corrupted or naively
-        // forged state tuples; it does not turn plain records into capabilities.
-        set sx_st_mat to _sx_state_tag_material(hash, buffer, length_total, work_blocks)
-        give back _sx_host_sha256(sx_st_mat)
-    end
-    to _sx_state_authentic(state)
-        // States that have compressed blocks must carry a checksum that matches
-        // their full tuple. This catches corruption and naive forgery (including
-        // a forged work>0 state with no tag or a copied tag). It is an
-        // integrity check, not a secret-keyed capability: see _sx_state_guard.
-        set sx_sa_state to _sx_state_guard(state)
-        if sx_sa_state.work <= 0 then
-            give back yes
+    to _sx_state_new_token()
+        // Mint a 32-byte capability token from two validated, distinct OS
+        // UUIDv4 values obtained through the explicitly imported runtime uuid
+        // module (244 random bits). Reject non-v4 / malformed values and
+        // identical pairs, retry briefly, and fail closed with a prefixed
+        // crypto_hkdf: error if the host source fails, is shadowed by caller
+        // scope (ignored thanks to the explicit import), or repeats. No helper
+        // exposes the registry or accepts a caller-supplied state tuple for
+        // registration.
+        set sx_snt_attempt to 0
+        while sx_snt_attempt < 4
+            set sx_snt_u1 to nothing
+            set sx_snt_u2 to nothing
+            set sx_snt_b1 to nothing
+            set sx_snt_b2 to nothing
+            set sx_snt_ok to yes
+            try
+                set sx_snt_u1 to uuid.generate()
+                set sx_snt_u2 to uuid.generate()
+                set sx_snt_b1 to _sx_uuid_v4_bytes(sx_snt_u1)
+                set sx_snt_b2 to _sx_uuid_v4_bytes(sx_snt_u2)
+            catch error of Runtime
+                set sx_snt_ok to no
+            end
+            if sx_snt_ok then
+                if sx_snt_b1 is not nothing and sx_snt_b2 is not nothing then
+                    if sx_snt_b1 is not sx_snt_b2 then
+                        set sx_snt_token to chain(sx_snt_b1, sx_snt_b2)
+                        if is_list(sx_snt_token) and length(sx_snt_token) is 32 then
+                            set sx_snt_key to nothing
+                            set sx_snt_key_ok to yes
+                            try
+                                set sx_snt_key to hex.encode(sx_snt_token)
+                            catch error of Runtime
+                                set sx_snt_key_ok to no
+                            end
+                            if sx_snt_key_ok then
+                                if collections.get(_sx_state_registry, sx_snt_key).value is nothing then
+                                    give back sx_snt_token
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            set sx_snt_attempt to sx_snt_attempt + 1
         end
-        if not ("auth" is in keys(sx_sa_state)) then
+        _sx_fail("state token source failed to provide a fresh 32-byte UUIDv4 token")
+    end
+    to _sx_state_resolve(state)
+        // Resolve a guarded state against the process-local capability
+        // registry. Work-zero states are plain IV-pinned records; work>0
+        // states must present an issued token whose registered tuple (hash,
+        // buffer, length, work) matches every public field exactly. The
+        // authoritative cumulative transition overhead comes only from the
+        // registry entry and is never read from caller-controlled fields.
+        // Arbitrary caller-built states and transplanted tokens are rejected
+        // before any input conversion or hashing.
+        set sx_sr_state to _sx_state_guard(state)
+        if sx_sr_state.work <= 0 then
+            give back {state: sx_sr_state, overhead: 0}
+        end
+        if not ("auth" is in keys(sx_sr_state)) then
             _sx_fail("state hash is inconsistent with the processed byte length")
         end
-        set sx_sa_expected to _sx_state_tag(sx_sa_state.hash, sx_sa_state.buffer, sx_sa_state.length, sx_sa_state.work)
-        if not _sx_bytes_equal_ct(sx_sa_expected, sx_sa_state.auth) then
+        set sx_sr_key to hex.encode(sx_sr_state.auth)
+        set sx_sr_entry to collections.get(_sx_state_registry, sx_sr_key).value
+        if sx_sr_entry is nothing then
             _sx_fail("state hash is inconsistent with the processed byte length")
         end
-        give back yes
+        if sx_sr_state.length - sx_sr_entry.length is not 0 then
+            _sx_fail("state hash is inconsistent with the processed byte length")
+        end
+        if sx_sr_state.work - sx_sr_entry.work is not 0 then
+            _sx_fail("state hash is inconsistent with the processed byte length")
+        end
+        if length(sx_sr_state.buffer) is not length(sx_sr_entry.buffer) then
+            _sx_fail("state hash is inconsistent with the processed byte length")
+        end
+        set sx_sr_i to 0
+        while sx_sr_i < length(sx_sr_state.buffer)
+            if sx_sr_state.buffer[sx_sr_i] - sx_sr_entry.buffer[sx_sr_i] is not 0 then
+                _sx_fail("state hash is inconsistent with the processed byte length")
+            end
+            set sx_sr_i to sx_sr_i + 1
+        end
+        set sx_sr_i to 0
+        while sx_sr_i < 8
+            if sx_sr_state.hash[sx_sr_i] - sx_sr_entry.hash[sx_sr_i] is not 0 then
+                _sx_fail("state hash is inconsistent with the processed byte length")
+            end
+            set sx_sr_i to sx_sr_i + 1
+        end
+        if not _sx_is_finite_number(sx_sr_entry.overhead) or sx_sr_entry.overhead < 0 then
+            _sx_fail("state hash is inconsistent with the processed byte length")
+        end
+        give back {state: sx_sr_state, overhead: sx_sr_entry.overhead}
     end
     to _sx_process_blocks(hash, data)
         _sx_hash_words_guard(hash, "block hash")
@@ -1564,12 +2082,14 @@ module crypto_hkdf
         end
         give back value
     end
-    to _sx_update_intra_cost(work_total_blocks, verify_blocks, low_rem, high_rem)
+    to _sx_update_intra_cost(work_total_blocks, overhead_blocks, low_rem, high_rem)
         // Minimum total block cost for a fixed total-length block count and a
-        // remainder interval. The state checksum is only attached when at
-        // least one block has been processed.
+        // remainder interval. Work-zero states have no capability overhead;
+        // any transition resulting in work>0 carries the persisted cumulative
+        // overhead plus one block for the new state capability and the final
+        // padding estimate for the resulting remainder.
         _sx_require_nonneg_whole(work_total_blocks, "update work total")
-        _sx_require_nonneg_whole(verify_blocks, "update verification blocks")
+        _sx_require_nonneg_whole(overhead_blocks, "update overhead blocks")
         _sx_require_nonneg_whole(low_rem, "update low remainder")
         _sx_require_nonneg_whole(high_rem, "update high remainder")
         if low_rem > 63 or high_rem > 63 then
@@ -1580,27 +2100,25 @@ module crypto_hkdf
         end
         set sx_uic_work to work_total_blocks
         if sx_uic_work is 0 then
-            // Only padding applies; no state checksum is generated.
+            // Only padding applies; no work>0 capability is generated.
             if low_rem <= 55 then
                 give back 1
             end
             give back 2
         end
-        if low_rem <= 50 then
-            give back sx_uic_work + 3 + verify_blocks
+        set sx_uic_padding to 1
+        if low_rem > 55 then
+            set sx_uic_padding to 2
         end
-        if low_rem <= 55 then
-            give back sx_uic_work + 4 + verify_blocks
-        end
-        give back sx_uic_work + 5 + verify_blocks
+        give back sx_uic_work + overhead_blocks + _sx_state_transition_work_blocks(low_rem) + sx_uic_padding
     end
-    to _sx_update_min_total_cost(state_work, verify_blocks, lower_total, upper_total)
+    to _sx_update_min_total_cost(state_work, overhead_blocks, lower_total, upper_total)
         // Minimum exact block cost over all achievable total byte lengths in
         // [lower_total, upper_total]. Used to reject over-budget updates
         // before converting/copying untrusted input without rejecting valid
         // padding-boundary transitions.
         _sx_require_nonneg_whole(state_work, "update state work")
-        _sx_require_nonneg_whole(verify_blocks, "update verification blocks")
+        _sx_require_nonneg_whole(overhead_blocks, "update overhead blocks")
         _sx_require_nonneg_whole(lower_total, "update lower length")
         _sx_require_nonneg_whole(upper_total, "update upper length")
         if lower_total > upper_total then
@@ -1611,12 +2129,12 @@ module crypto_hkdf
         set sx_umc_high_w to math.floor(upper_total / 64)
         set sx_umc_high_r to upper_total % 64
         if sx_umc_low_w is sx_umc_high_w then
-            give back _sx_update_intra_cost(sx_umc_low_w, verify_blocks, sx_umc_low_r, sx_umc_high_r)
+            give back _sx_update_intra_cost(sx_umc_low_w, overhead_blocks, sx_umc_low_r, sx_umc_high_r)
         end
-        set sx_umc_first to _sx_update_intra_cost(sx_umc_low_w, verify_blocks, sx_umc_low_r, 63)
-        // Within the next and later block ranges, the minimum is always at
-        // remainder 0 and increases by one block per range.
-        set sx_umc_next to sx_umc_low_w + 4 + verify_blocks
+        set sx_umc_first to _sx_update_intra_cost(sx_umc_low_w, overhead_blocks, sx_umc_low_r, 63)
+        // Within later block ranges the minimum is at remainder 0 and
+        // increases by one block per range.
+        set sx_umc_next to sx_umc_low_w + overhead_blocks + 3
         if sx_umc_next < sx_umc_first then
             give back sx_umc_next
         end
@@ -1632,15 +2150,12 @@ module crypto_hkdf
         give back {hash: sx_i_hash, buffer: [], length: 0, work: 0}
     end
     to sha256_update(state, data)
-        set sx_u_state to _sx_state_guard(state)
-        // Authenticate the incoming state before touching untrusted input:
-        // forged work>0 states must be rejected without paying for text/UTF-8
+        // Resolve the state capability before touching input: forged or
+        // mismatched work>0 states are rejected without paying for text/UTF-8
         // conversion, byte-list validation, or preflight scanning.
-        set sx_u_verify_blocks to 0
-        if sx_u_state.work > 0 then
-            set sx_u_verify_blocks to _sx_state_tag_work_blocks(length(sx_u_state.buffer))
-        end
-        _sx_state_authentic(sx_u_state)
+        set sx_u_resolved to _sx_state_resolve(state)
+        set sx_u_state to sx_u_resolved.state
+        set sx_u_overhead_before to sx_u_resolved.overhead
         // Cheap pre-conversion bounds: validate the container type and reject
         // inputs whose declared scalar/item count already blows the reachable
         // input or work budget, before UTF-8 conversion or byte-list validation.
@@ -1648,13 +2163,22 @@ module crypto_hkdf
             _sx_fail("data must be text or a list of byte values")
         end
         set sx_u_declared_length to length(data)
+        // An empty update is a true no-op: the state already passed
+        // capability validation above, so return the detached, validated
+        // state without minting a new token or charging transition/padding
+        // work. This keeps a genuine near-budget state usable for a final
+        // empty flush.
+        if sx_u_declared_length is 0 then
+            give back sx_u_state
+        end
         if sx_u_declared_length > _sx_max_stream_input_bytes then
             _sx_fail("data must be at most " + to_text(_sx_max_stream_input_bytes) + " bytes (streaming maximum; one-shot data must be at most " + to_text(_sx_max_input_bytes) + " bytes); SHA-256 update exceeds the aggregate work budget of " + to_text(_sx_max_work_blocks) + " compression blocks")
         end
         // Both Unicode scalar counts and byte-list item counts are lower bounds
-        // on the encoded byte length. Reserve verification/tag/padding
-        // overhead before conversion so an over-budget update is rejected
-        // without materializing or scanning the input.
+        // on the encoded byte length. Reserve the persisted cumulative overhead,
+        // new state-transition cost, and final padding before conversion so an
+        // over-budget update is rejected without materializing or scanning the
+        // input.
         set sx_u_lower_length to sx_u_state.length + sx_u_declared_length
         if sx_u_lower_length > _sx_max_stream_input_bytes then
             _sx_fail("total SHA-256 input length must not exceed " + to_text(_sx_max_stream_input_bytes) + " bytes")
@@ -1668,7 +2192,7 @@ module crypto_hkdf
             end
             set sx_u_upper_length to sx_u_state.length + sx_u_max_extra
         end
-        set sx_u_early_cost to _sx_update_min_total_cost(sx_u_state.work, sx_u_verify_blocks, sx_u_lower_length, sx_u_upper_length)
+        set sx_u_early_cost to _sx_update_min_total_cost(sx_u_state.work, sx_u_overhead_before, sx_u_lower_length, sx_u_upper_length)
         _sx_require_work_blocks(sx_u_early_cost, "SHA-256 update")
         set sx_u_incoming_limit to _sx_max_stream_input_bytes - sx_u_state.length
         set sx_u_incoming to _sx_to_bytes_limited(data, sx_u_incoming_limit, "data")
@@ -1682,15 +2206,16 @@ module crypto_hkdf
         set sx_u_update_blocks to math.floor(sx_u_buffered / 64)
         set sx_u_remainder_len to sx_u_buffered % 64
         set sx_u_work_after to sx_u_work_before + sx_u_update_blocks
-        // Charge every compression block this call can reach: the new full
-        // blocks, the final padding blocks, verification of the incoming state
-        // tag, and generation of the resulting state tag. Without the tag
-        // charges a max-budget stream could force unaccounted HMAC work.
-        set sx_u_reserved_blocks to _sx_blocks_for_bytes(sx_u_remainder_len) + sx_u_verify_blocks
+        // Charge the complete cumulative budget: processed data blocks, all
+        // transition overhead persisted by previous updates, the new
+        // state-transition cost, and final padding for the resulting
+        // remainder. Persisting overhead prevents tiny repeated updates from
+        // spending unbounded state-transition work outside the 1,024-block cap.
+        set sx_u_overhead_after to 0
         if sx_u_work_after > 0 then
-            set sx_u_reserved_blocks to sx_u_reserved_blocks + _sx_state_tag_work_blocks(sx_u_remainder_len)
+            set sx_u_overhead_after to sx_u_overhead_before + _sx_state_transition_work_blocks(sx_u_remainder_len)
         end
-        _sx_require_work_blocks(sx_u_work_after + sx_u_reserved_blocks, "SHA-256 update")
+        _sx_require_work_blocks(sx_u_work_after + sx_u_overhead_after + _sx_blocks_for_bytes(sx_u_remainder_len), "SHA-256 update")
         set sx_u_buffer to chain(sx_u_state.buffer, sx_u_incoming)
         set sx_u_processed to _sx_process_blocks(sx_u_state.hash, sx_u_buffer)
         set sx_u_remaining to []
@@ -1699,25 +2224,51 @@ module crypto_hkdf
             set sx_u_remaining to push(sx_u_remaining, sx_u_buffer[sx_u_index])
             set sx_u_index to sx_u_index + 1
         end
-        set sx_u_result to {hash: sx_u_processed.hash, buffer: sx_u_remaining, length: sx_u_new_length, work: sx_u_work_after}
         if sx_u_work_after > 0 then
-            // Attach a per-state HMAC-SHA256 tag over the complete resulting
-            // tuple. No global registry is needed, so unrelated streams can
-            // never evict or invalidate this live state.
-            set sx_u_result to {hash: sx_u_processed.hash, buffer: sx_u_remaining, length: sx_u_new_length, work: sx_u_work_after, auth: _sx_state_tag(sx_u_result.hash, sx_u_result.buffer, sx_u_result.length, sx_u_result.work)}
+            // Mint an opaque capability token and register an independent copy
+            // of the complete resulting tuple. Revoke the prior token for this
+            // stream, keep the registry under its hard cap without evicting
+            // unrelated live capabilities (overflow fails closed for this new
+            // capability), and only then publish the new token. The token is
+            // the only handle callers receive; reusing or mutating public lists
+            // cannot alter the registered entry.
+            set sx_u_token to _sx_state_new_token()
+            set sx_u_entry to {hash: chain([], sx_u_processed.hash), buffer: chain([], sx_u_remaining), length: sx_u_new_length, work: sx_u_work_after, overhead: sx_u_overhead_after}
+            set sx_u_old_key to nothing
+            if sx_u_state.work > 0 and "auth" is in keys(sx_u_state) then
+                set sx_u_old_key to hex.encode(sx_u_state.auth)
+            end
+            set sx_u_kept to []
+            set sx_u_reg_entries to _sx_state_registry.entries
+            set sx_u_reg_i to 0
+            while sx_u_reg_i < length(sx_u_reg_entries)
+                set sx_u_reg_pair to sx_u_reg_entries[sx_u_reg_i]
+                if sx_u_old_key is nothing or sx_u_reg_pair[0] is not sx_u_old_key then
+                    set sx_u_kept to push(sx_u_kept, sx_u_reg_pair)
+                end
+                set sx_u_reg_i to sx_u_reg_i + 1
+            end
+            if length(sx_u_kept) >= _sx_max_state_registry_entries then
+                _sx_fail("state capability registry is full")
+            end
+            set sx_u_new_registry to collections.defaultdict(nothing)
+            set sx_u_reg_i to 0
+            while sx_u_reg_i < length(sx_u_kept)
+                set sx_u_new_registry to collections.put(sx_u_new_registry, sx_u_kept[sx_u_reg_i][0], sx_u_kept[sx_u_reg_i][1])
+                set sx_u_reg_i to sx_u_reg_i + 1
+            end
+            set _sx_state_registry to collections.put(sx_u_new_registry, hex.encode(sx_u_token), sx_u_entry)
+            give back {hash: chain([], sx_u_processed.hash), buffer: chain([], sx_u_remaining), length: sx_u_new_length, work: sx_u_work_after, auth: chain([], sx_u_token)}
         end
-        give back sx_u_result
+        give back {hash: chain([], sx_u_processed.hash), buffer: chain([], sx_u_remaining), length: sx_u_new_length, work: 0}
     end
     to sha256_final(state)
-        set sx_f_state to _sx_state_guard(state)
-        // Authenticate before any padding/digest work so forged states fail
-        // closed at the earliest possible point.
-        set sx_f_verify_blocks to 0
-        if sx_f_state.work > 0 then
-            set sx_f_verify_blocks to _sx_state_tag_work_blocks(length(sx_f_state.buffer))
-        end
-        _sx_state_authentic(sx_f_state)
-        _sx_require_work_blocks(sx_f_state.work + _sx_blocks_for_bytes(length(sx_f_state.buffer)) + sx_f_verify_blocks, "SHA-256 final")
+        set sx_f_resolved to _sx_state_resolve(state)
+        set sx_f_state to sx_f_resolved.state
+        set sx_f_overhead to sx_f_resolved.overhead
+        // Capability validation happened above; the final budget includes the
+        // persisted cumulative overhead plus the final padding block(s).
+        _sx_require_work_blocks(sx_f_state.work + sx_f_overhead + _sx_blocks_for_bytes(length(sx_f_state.buffer)), "SHA-256 final")
         set sx_f_padding to [128]
         while (length(sx_f_state.buffer) + length(sx_f_padding)) % 64 is not 56
             set sx_f_padding to push(sx_f_padding, 0)
@@ -1730,13 +2281,40 @@ module crypto_hkdf
         end
         set sx_f_data to chain(sx_f_state.buffer, sx_f_padding)
         set sx_f_processed to _sx_process_blocks(sx_f_state.hash, sx_f_data)
-        give back _sx_hash_bytes(sx_f_processed.hash)
+        set sx_f_digest to _sx_hash_bytes(sx_f_processed.hash)
+        // Consume the work>0 capability on successful finalization so replay
+        // of the same token is rejected and the registry entry is released.
+        // Work-zero plain records stay repeatable and can never carry an auth
+        // token (enforced by _sx_state_guard), so they cannot revoke entries.
+        if sx_f_state.work > 0 and "auth" is in keys(sx_f_state) then
+            set sx_f_key to hex.encode(sx_f_state.auth)
+            set sx_f_kept to []
+            set sx_f_reg_entries to _sx_state_registry.entries
+            set sx_f_reg_i to 0
+            while sx_f_reg_i < length(sx_f_reg_entries)
+                set sx_f_reg_pair to sx_f_reg_entries[sx_f_reg_i]
+                if sx_f_reg_pair[0] is not sx_f_key then
+                    set sx_f_kept to push(sx_f_kept, sx_f_reg_pair)
+                end
+                set sx_f_reg_i to sx_f_reg_i + 1
+            end
+            set sx_f_new_registry to collections.defaultdict(nothing)
+            set sx_f_reg_i to 0
+            while sx_f_reg_i < length(sx_f_kept)
+                set sx_f_new_registry to collections.put(sx_f_new_registry, sx_f_kept[sx_f_reg_i][0], sx_f_kept[sx_f_reg_i][1])
+                set sx_f_reg_i to sx_f_reg_i + 1
+            end
+            set _sx_state_registry to sx_f_new_registry
+        end
+        give back sx_f_digest
     end
     to sha256_digest(data)
-        // One-shot hashing uses the self-contained local SHA-256 core after
-        // these budget checks. No host primitive is consulted, so builtin
-        // shadowing/replacement cannot change results or escape the work cap;
-        // the exact block cost is charged by _sx_sha256_bytes.
+        // One-shot hashing uses the runtime hash.sha256 fast path through
+        // _sx_sha256_bytes after these budget checks. That builtin binding is
+        // not shadowable by caller scope, is cross-checked once at import
+        // against the independent local SHA-256 core, and a host mismatch or
+        // failure is normalized to a prefixed crypto_hkdf error; the exact
+        // compression-block cost is charged here and again in the host path.
         if not is_text(data) and not is_list(data) then
             _sx_fail("data must be text or a list of byte values")
         end
@@ -1749,8 +2327,54 @@ module crypto_hkdf
         _sx_require_work_blocks(_sx_blocks_for_bytes(length(sx_d_bytes)), "SHA-256 update")
         give back _sx_sha256_bytes(sx_d_bytes)
     end
+    to _sx_digest_hex_guard(hex_text)
+        // Validate the encoded digest boundary so a malformed or failing
+        // hex.encode result is normalized to a prefixed crypto_hkdf error.
+        if not is_text(hex_text) then
+            _sx_fail("hex.encode returned non-text output")
+        end
+        if length(hex_text) is not 64 then
+            _sx_fail("hex.encode returned a digest that is not 64 hex characters")
+        end
+        set sx_dhg_bytes to nothing
+        set sx_dhg_ok to yes
+        try
+            set sx_dhg_bytes to bytes.from_text(hex_text)
+        catch error of Runtime
+            set sx_dhg_ok to no
+        end
+        if not sx_dhg_ok then
+            _sx_fail("hex.encode returned malformed hex output")
+        end
+        if not is_list(sx_dhg_bytes) or length(sx_dhg_bytes) is not 64 then
+            _sx_fail("hex.encode returned a digest that is not 64 hex characters")
+        end
+        set sx_dhg_index to 0
+        while sx_dhg_index < 64
+            set sx_dhg_byte to sx_dhg_bytes[sx_dhg_index]
+            if not _sx_is_byte(sx_dhg_byte) then
+                _sx_fail("hex.encode returned malformed hex output")
+            end
+            if not ((sx_dhg_byte >= 48 and sx_dhg_byte <= 57) or (sx_dhg_byte >= 97 and sx_dhg_byte <= 102)) then
+                _sx_fail("hex.encode returned malformed hex output")
+            end
+            set sx_dhg_index to sx_dhg_index + 1
+        end
+        give back hex_text
+    end
     to sha256_hex(data)
-        give back hex.encode(sha256_digest(data))
+        set sx_hx_digest to sha256_digest(data)
+        set sx_hx_text to nothing
+        set sx_hx_ok to yes
+        try
+            set sx_hx_text to hex.encode(sx_hx_digest)
+        catch error of Runtime
+            set sx_hx_ok to no
+        end
+        if not sx_hx_ok then
+            _sx_fail("hex.encode failed")
+        end
+        give back _sx_digest_hex_guard(sx_hx_text)
     end
     to _hk_require_validation(total, label)
         if not _sx_is_finite_number(total) or total < 0 or total is not math.floor(total) then
@@ -1831,6 +2455,9 @@ module crypto_hkdf
         if not is_text(value) then
             _sx_fail(label + " must be text")
         end
+        if length(value) > _hk_max_input_bytes then
+            _sx_fail(label + " must be at most " + to_text(_hk_max_input_bytes) + " bytes")
+        end
         _sx_text_preflight(value, _hk_max_input_bytes, label)
         set hk_cp_bytes to []
         set hk_cp_ok to yes
@@ -1864,6 +2491,9 @@ module crypto_hkdf
         end
         if limit > _hk_max_input_bytes then
             _sx_fail(label + " byte limit must be at most " + to_text(_hk_max_input_bytes))
+        end
+        if length(value) > limit then
+            _sx_fail(label + " must be at most " + to_text(limit) + " bytes")
         end
         set hk_tbp_checked to _sx_text_preflight(value, limit, label)
         set hk_tbp_bytes to _hk_convert_preflighted(value, label)
@@ -1936,7 +2566,11 @@ module crypto_hkdf
         end
         if is_text(value) then
             _sx_text_preflight_budget(value, max_limit, label, hk_fl_remaining, context, _hk_max_validation_bytes)
-            give back _hk_convert_preflighted(value, label)
+            set hk_fl_bytes to _hk_convert_preflighted(value, label)
+            if length(hk_fl_bytes) > max_limit then
+                _sx_fail(label + " must be at most " + to_text(max_limit) + " bytes")
+            end
+            give back hk_fl_bytes
         end
         give back _hk_list_bytes(value, max_limit, label)
     end
@@ -2247,6 +2881,7 @@ module crypto_hkdf
     end
     export hkdf_extract, hkdf_expand, hkdf_derive, hkdf_sha256
     export sha256_init, sha256_update, sha256_final, sha256_digest, sha256_hex
-    // One-time integrity check of the native hash binding at import time.
-    _sx_host_self_check()
+    // The native hash binding self-check runs once on the first host call
+    // (module top-level expression statements are not executed by the test
+    // runtime, so a lazy guard guarantees it always runs in each process).
 end

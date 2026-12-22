@@ -156,9 +156,9 @@ test "slice3 final requeue: sha256_update rejects non-record states, missing fie
     import crypto_hkdf to H
     set hk_fr_h0 to [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
     set hk_fr_bad_states to [
-        [42, "state must be a record returned by sha256_init or sha256_update"],
-        ["state", "state must be a record returned by sha256_init or sha256_update"],
-        [[], "state must be a record returned by sha256_init or sha256_update"],
+        [42, "state must be a record with hash, buffer, length, and work fields"],
+        ["state", "state must be a record with hash, buffer, length, and work fields"],
+        [[], "state must be a record with hash, buffer, length, and work fields"],
         [{hash: hk_fr_h0, buffer: [], work: 0}, "state is missing required fields"],
         [{hash: hk_fr_h0, length: 0, work: 0}, "state is missing required fields"],
         [{buffer: [], length: 0, work: 0}, "state is missing required fields"],
@@ -189,9 +189,9 @@ test "slice3 final requeue: sha256_final accepts negative-zero state length and 
     expect hex.encode(H.sha256_final(H.sha256_update({hash: hk_fr_h0, buffer: [], length: -0.0, work: 0}, [0, 0]))) to be H.sha256_hex([0, 0])
 
     set hk_fr_bad_states to [
-        [42, "state must be a record returned by sha256_init or sha256_update"],
-        ["state", "state must be a record returned by sha256_init or sha256_update"],
-        [[], "state must be a record returned by sha256_init or sha256_update"],
+        [42, "state must be a record with hash, buffer, length, and work fields"],
+        ["state", "state must be a record with hash, buffer, length, and work fields"],
+        [[], "state must be a record with hash, buffer, length, and work fields"],
         [{hash: hk_fr_h0, buffer: [], work: 0}, "state is missing required fields"],
         [{hash: hk_fr_h0, length: 0, work: 0}, "state is missing required fields"],
         [{buffer: [], length: 0, work: 0}, "state is missing required fields"],
