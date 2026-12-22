@@ -18,15 +18,21 @@
 // reachable through the host's module namespace.
 
 module crypto_ed25519
-    // Explicitly bind every runtime namespace used by this module. Without
-    // these module-scope imports, caller-scope variables named `math`, `hex`,
-    // `bytes`, or `text` can shadow ambient lookup and hijack arithmetic,
-    // decoding, or encoding inside keygen/sign/verify.
+    // Explicitly bind every runtime module namespace used by this module so
+    // caller-scope variables named `math`, `hex`, `bytes`, `text`, or `hash`
+    // cannot shadow ambient module lookup and hijack arithmetic, decoding, or
+    // encoding inside keygen/sign/verify.
     import math to math
     import hex to hex
     import bytes to bytes
     import text to text
     import hash to hash
+    // Redblue has no importable module for ambient builtins (`assert`,
+    // `is_number`, `is_list`, `length`, `append`, `chain`, `is_record`,
+    // `keys`, `is_text`, `to_text`). They resolve in module lexical scope, not
+    // caller scope; adversarial caller-shadowing tests lock this in by binding
+    // every one of those names to non-callable values before calling the
+    // exported API and internal validation paths.
 
     constant _ce_base to 16777216
     constant _ce_limbs to 11
@@ -266,11 +272,23 @@ module crypto_ed25519
         end
     end
 
-    to _ce_require_raw_limbs_max(value, max_count, label)
-        if not is_list(value) then
-            _ce_fail(label + " must be a list of at most " + to_text(max_count) + " base-2^24 limbs")
+    to _ce_require_limbs_exact(value, count, label)
+        if not _ce_is_whole_in_range(count, 0, 64) then
+            _ce_fail("limb count must be a whole number between 0 and 64")
         end
-        if length(value) > max_count then
+        if not _ce_limb_list_valid(value, count) then
+            _ce_fail(label + " must be a list of at most " + to_text(count) + " base-2^24 limbs")
+        end
+        if length(value) is not count then
+            _ce_fail(label + " must be exactly " + to_text(count) + " base-2^24 limbs")
+        end
+    end
+
+    to _ce_require_raw_limbs_max(value, max_count, label)
+        if not _ce_is_whole_in_range(max_count, 0, 64) then
+            _ce_fail("limb limit must be a whole number between 0 and 64")
+        end
+        if not _ce_limb_list_valid(value, max_count) then
             _ce_fail(label + " must be a list of at most " + to_text(max_count) + " base-2^24 limbs")
         end
     end
@@ -282,17 +300,12 @@ module crypto_ed25519
         if length(value) is not 4 then
             _ce_fail(label + " must be a 4-coordinate extended point")
         end
-        if length(value[0]) is not 11 then
-            _ce_fail(label + " coordinate must be exactly 11 base-2^24 limbs")
-        end
-        if length(value[1]) is not 11 then
-            _ce_fail(label + " coordinate must be exactly 11 base-2^24 limbs")
-        end
-        if length(value[2]) is not 11 then
-            _ce_fail(label + " coordinate must be exactly 11 base-2^24 limbs")
-        end
-        if length(value[3]) is not 11 then
-            _ce_fail(label + " coordinate must be exactly 11 base-2^24 limbs")
+        set ce_rrp_i to 0
+        while ce_rrp_i < 4
+            if not _ce_limb_is_valid(value[ce_rrp_i]) then
+                _ce_fail(label + " coordinate " + to_text(ce_rrp_i) + " must be exactly 11 base-2^24 limbs")
+            end
+            set ce_rrp_i to ce_rrp_i + 1
         end
     end
 
@@ -369,18 +382,24 @@ module crypto_ed25519
         // Once the structural type/finiteness guard has passed, all remaining
         // predicates are evaluated with fixed arithmetic and no value branches
         // or early exits, so secret byte values always take the same path.
-        // Halving before adding keeps extreme finite inputs (near +/-1e308)
+        // Halving before combining keeps extreme finite inputs (near +/-1e308)
         // from overflowing to non-finite intermediate values.
+        //
+        // Exact zero-vs-positive mask helper: for any finite t >= 0,
+        // ceil(t / (t + 1)) is 0 iff t is exactly 0 and 1 otherwise, with no
+        // reciprocal rounding at subnormal or tiny fractional boundaries.
         if not _ce_is_finite_number(value) then
             give back 0
         end
         set ce_bvm_floor to math.floor(value)
-        set ce_bvm_integral to math.floor(1 / (math.abs(value - ce_bvm_floor) + 1))
-        set ce_bvm_nonneg to math.floor(1 / (math.abs(value) / 2 - value / 2 + 1))
+        set ce_bvm_frac to math.abs(value - ce_bvm_floor)
+        set ce_bvm_integral to 1 - math.ceil(ce_bvm_frac / (ce_bvm_frac + 1))
+        set ce_bvm_neg to math.abs(value) / 2 - value / 2
+        set ce_bvm_nonneg to 1 - math.ceil(ce_bvm_neg / (ce_bvm_neg + 1))
         // max(value - 255, 0) computed without a branch; it is zero iff <= 255.
         set ce_bvm_delta to value - 255
         set ce_bvm_over to math.abs(ce_bvm_delta) / 2 + ce_bvm_delta / 2
-        set ce_bvm_under to math.floor(1 / (ce_bvm_over + 1))
+        set ce_bvm_under to 1 - math.ceil(ce_bvm_over / (ce_bvm_over + 1))
         give back ce_bvm_integral * ce_bvm_nonneg * ce_bvm_under
     end
 
@@ -443,6 +462,9 @@ module crypto_ed25519
     end
 
     to _ce_list_slice(items, start, count)
+        if not is_list(items) then
+            _ce_fail("list value must be a list")
+        end
         // Bound allocation growth for direct calls to this internal helper.
         if not _ce_is_whole_in_range(start, 0, 1048576) then
             _ce_fail("slice start must be a whole number between 0 and 1048576")
@@ -530,23 +552,101 @@ module crypto_ed25519
         if length(left) > _ce_max_helper_list or length(right) > _ce_max_helper_list then
             _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
         end
+        // Validate every element (including extreme finite values) before
+        // comparing, then use exact equality; no floating-point delta-square
+        // can overflow or collapse distinct values above exact precision.
+        set ce_le_i to 0
+        while ce_le_i < length(left)
+            if not _ce_is_finite_number(left[ce_le_i]) then
+                _ce_fail("list equality inputs must contain finite numbers")
+            end
+            set ce_le_i to ce_le_i + 1
+        end
+        set ce_le_i to 0
+        while ce_le_i < length(right)
+            if not _ce_is_finite_number(right[ce_le_i]) then
+                _ce_fail("list equality inputs must contain finite numbers")
+            end
+            set ce_le_i to ce_le_i + 1
+        end
         if length(left) is not length(right) then
             give back no
         end
-        set ce_le_diff to 0
         set ce_le_i to 0
         while ce_le_i < length(left)
-            if not _ce_is_finite_number(left[ce_le_i]) or not _ce_is_finite_number(right[ce_le_i]) then
-                _ce_fail("list equality inputs must contain finite numbers")
+            if left[ce_le_i] is not right[ce_le_i] then
+                give back no
             end
-            set ce_le_delta to left[ce_le_i] - right[ce_le_i]
-            set ce_le_diff to ce_le_diff + ce_le_delta * ce_le_delta
             set ce_le_i to ce_le_i + 1
         end
-        if ce_le_diff is 0 then
-            give back yes
+        give back yes
+    end
+
+    to _ce_lists_mismatch_count_fixed(left, right)
+        // Fixed-iteration comparison over the full length: never exits early on
+        // the first mismatch and accumulates mismatches with an arithmetic mask
+        // (no per-element value branch). Used for secret-record fields so
+        // mismatch prefix positions cannot leak through branch timing. Returns
+        // the total mismatch count (including a length difference as an extra
+        // mismatch).
+        if not is_list(left) then
+            _ce_fail("left list value must be a list")
         end
-        give back no
+        if not is_list(right) then
+            _ce_fail("right list value must be a list")
+        end
+        if length(left) > _ce_max_helper_list or length(right) > _ce_max_helper_list then
+            _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
+        end
+        set ce_lmcf_i to 0
+        while ce_lmcf_i < length(left)
+            if not _ce_is_finite_number(left[ce_lmcf_i]) then
+                _ce_fail("list equality inputs must contain finite numbers")
+            end
+            set ce_lmcf_i to ce_lmcf_i + 1
+        end
+        set ce_lmcf_i to 0
+        while ce_lmcf_i < length(right)
+            if not _ce_is_finite_number(right[ce_lmcf_i]) then
+                _ce_fail("list equality inputs must contain finite numbers")
+            end
+            set ce_lmcf_i to ce_lmcf_i + 1
+        end
+        set ce_lmcf_n to length(left)
+        if length(right) > ce_lmcf_n then
+            set ce_lmcf_n to length(right)
+        end
+        set ce_lmcf_diff to 0
+        set ce_lmcf_i to 0
+        while ce_lmcf_i < ce_lmcf_n
+            set ce_lmcf_lv to 0
+            set ce_lmcf_rv to 0
+            if ce_lmcf_i < length(left) then
+                set ce_lmcf_lv to left[ce_lmcf_i]
+            end
+            if ce_lmcf_i < length(right) then
+                set ce_lmcf_rv to right[ce_lmcf_i]
+            end
+            // Branchless arithmetic 0/1 mismatch mask. Two scaled differences
+            // avoid both overflow (halved operands) and subnormal underflow
+            // (bounded ratio form); at least one is nonzero iff values differ.
+            set ce_lmcf_lv_abs to math.abs(ce_lmcf_lv)
+            set ce_lmcf_rv_abs to math.abs(ce_lmcf_rv)
+            set ce_lmcf_diff_scaled to math.abs(ce_lmcf_lv / 2 - ce_lmcf_rv / 2)
+            set ce_lmcf_ratio_diff to math.abs(ce_lmcf_lv / (1 + ce_lmcf_lv_abs) - ce_lmcf_rv / (1 + ce_lmcf_rv_abs))
+            set ce_lmcf_dist to ce_lmcf_diff_scaled + ce_lmcf_ratio_diff
+            set ce_lmcf_mismatch to 1 - math.floor(1 / (math.ceil(ce_lmcf_dist) + 1))
+            set ce_lmcf_diff to ce_lmcf_diff + ce_lmcf_mismatch
+            set ce_lmcf_i to ce_lmcf_i + 1
+        end
+        if length(left) is not length(right) then
+            set ce_lmcf_diff to ce_lmcf_diff + 1
+        end
+        give back ce_lmcf_diff
+    end
+
+    to _ce_lists_equal_fixed(left, right)
+        give back _ce_lists_mismatch_count_fixed(left, right) is 0
     end
 
     to _ce_limbs_equal(left, right)
@@ -596,7 +696,40 @@ module crypto_ed25519
         give back ce_hx_mask is 1
     end
 
+    to _ce_text_bytes_bounded(value, label, max_length)
+        // Encode in bounded code-point chunks and enforce the cap on actual
+        // UTF-8 bytes, never on character count.
+        set ce_tbb_len to length(value)
+        if ce_tbb_len > max_length then
+            _ce_fail(label + " must be at most " + to_text(max_length) + " bytes")
+        end
+        set ce_tbb_out to []
+        set ce_tbb_start to 0
+        set ce_tbb_total to 0
+        set ce_tbb_chunk to 1024
+        while ce_tbb_start < ce_tbb_len
+            set ce_tbb_take to ce_tbb_chunk
+            if ce_tbb_len - ce_tbb_start < ce_tbb_take then
+                set ce_tbb_take to ce_tbb_len - ce_tbb_start
+            end
+            set ce_tbb_part to bytes.from_text(text.slice(value, ce_tbb_start, ce_tbb_take))
+            set ce_tbb_total to ce_tbb_total + length(ce_tbb_part)
+            if ce_tbb_total > max_length then
+                _ce_fail(label + " must be at most " + to_text(max_length) + " bytes")
+            end
+            set ce_tbb_out to chain(ce_tbb_out, ce_tbb_part)
+            set ce_tbb_start to ce_tbb_start + ce_tbb_take
+        end
+        give back ce_tbb_out
+    end
+
     to _ce_material_bytes(value, label, max_length)
+        if not is_text(label) then
+            _ce_fail("material byte label must be text")
+        end
+        if not _ce_is_whole_in_range(max_length, 0, _ce_max_message_bytes) then
+            _ce_fail("material byte limit must be a whole number between 0 and " + to_text(_ce_max_message_bytes))
+        end
         if is_list(value) then
             // Structural length bound first: oversized lists reject in O(1)
             // before any per-element scanning or allocation.
@@ -621,10 +754,7 @@ module crypto_ed25519
             give back ce_mb_out
         end
         if is_text(value) then
-            if length(value) > max_length then
-                _ce_fail(label + " must be at most " + to_text(max_length) + " bytes")
-            end
-            give back bytes.from_text(value)
+            give back _ce_text_bytes_bounded(value, label, max_length)
         end
         _ce_fail(label + " must be text or a list of byte values")
         give back []
@@ -778,7 +908,7 @@ module crypto_ed25519
             set ce_vsr_secret to _ce_secret_field_bytes(secret.secret_key, 64, "secret key record secret_key")
             set ce_vsr_secret_seed to _ce_list_take(ce_vsr_secret, 32)
             set ce_vsr_secret_tail to _ce_list_slice(ce_vsr_secret, 32, 32)
-            if not _ce_lists_equal(ce_vsr_secret_seed, ce_vsr_seed) then
+            if not _ce_lists_equal_fixed(ce_vsr_secret_seed, ce_vsr_seed) then
                 _ce_fail("secret key record secret_key seed does not match its seed")
             end
         end
@@ -789,29 +919,29 @@ module crypto_ed25519
             set ce_vsr_private to _ce_secret_field_bytes(secret.private_key, 64, "secret key record private_key")
             set ce_vsr_private_seed to _ce_list_take(ce_vsr_private, 32)
             set ce_vsr_private_tail to _ce_list_slice(ce_vsr_private, 32, 32)
-            if not _ce_lists_equal(ce_vsr_private_seed, ce_vsr_seed) then
+            if not _ce_lists_equal_fixed(ce_vsr_private_seed, ce_vsr_seed) then
                 _ce_fail("secret key record private_key seed does not match its seed")
             end
         end
         if "expanded_secret_key" is in keys(secret) then
             set ce_vsr_expanded to _ce_secret_field_bytes(secret.expanded_secret_key, 64, "secret key record expanded_secret_key")
-            if not _ce_lists_equal(ce_vsr_expanded, _ce_sha512_bytes(ce_vsr_seed)) then
+            if not _ce_lists_equal_fixed(ce_vsr_expanded, _ce_sha512_bytes(ce_vsr_seed)) then
                 _ce_fail("secret key record expanded_secret_key does not match its seed")
             end
         end
         set ce_vsr_public to _ce_derive_public(ce_vsr_seed)
         if ce_vsr_has_public is yes then
-            if not _ce_lists_equal(ce_vsr_given_public, ce_vsr_public) then
+            if not _ce_lists_equal_fixed(ce_vsr_given_public, ce_vsr_public) then
                 _ce_fail("secret key record public_key does not match its seed")
             end
         end
         if ce_vsr_has_secret is yes then
-            if not _ce_lists_equal(ce_vsr_secret_tail, ce_vsr_public) then
+            if not _ce_lists_equal_fixed(ce_vsr_secret_tail, ce_vsr_public) then
                 _ce_fail("secret key record secret_key public key does not match its seed")
             end
         end
         if ce_vsr_has_private is yes then
-            if not _ce_lists_equal(ce_vsr_private_tail, ce_vsr_public) then
+            if not _ce_lists_equal_fixed(ce_vsr_private_tail, ce_vsr_public) then
                 _ce_fail("secret key record private_key public key does not match its seed")
             end
         end
@@ -863,7 +993,7 @@ module crypto_ed25519
             set ce_ss_seed to _ce_list_take(ce_ss_data, 32)
             set ce_ss_tail to _ce_list_slice(ce_ss_data, 32, 32)
             set ce_ss_expected to _ce_derive_public(ce_ss_seed)
-            if not _ce_lists_equal(ce_ss_tail, ce_ss_expected) then
+            if not _ce_lists_equal_fixed(ce_ss_tail, ce_ss_expected) then
                 _ce_fail("secret key public key does not match its seed")
             end
             give back {seed: ce_ss_seed, public: ce_ss_expected}
@@ -1453,621 +1583,1140 @@ module crypto_ed25519
     end
 
     // ------------------------------------------------------------------
-    // Fast internal paths: inputs are already validated by the public
-    // entry points (or are freshly produced field/point values). They are
-    // not exported and preserve exactly the same arithmetic as the
-    // validated *_raw wrappers, without re-running per-limb validation on
-    // every inner-loop operation.
+    // Fast internal paths: nested inner cores operate on values already
+    // validated at the dispatch boundary or freshly produced by other cores,
+    // so inner-loop operations avoid repeated per-limb validation.
     // ------------------------------------------------------------------
 
-    to _ce_lists_equal_fast_raw(left, right)
-        if length(left) is not length(right) then
-            give back no
+    // ------------------------------------------------------------------
+    // Fast internal paths: all arithmetic cores are nested inside the single
+    // dispatcher below, so they are genuinely private and cannot be reached
+    // through the module namespace. The dispatcher validates every argument
+    // before calling a nested core; public *_fast_raw wrappers also retain
+    // their own validation.
+    // ------------------------------------------------------------------
+
+    to _ce_fast_dispatch(op, arg_a, arg_b)
+        to _ce_lists_equal_fast_core(left, right)
+            if length(left) is not length(right) then
+                give back no
+            end
+            set ce_lef_i to 0
+            while ce_lef_i < length(left)
+                if left[ce_lef_i] is not right[ce_lef_i] then
+                    give back no
+                end
+                set ce_lef_i to ce_lef_i + 1
+            end
+            give back yes
         end
+
+        to _ce_limb_cmp_fast_core(left, right)
+            set ce_lcf_i to 10
+            while ce_lcf_i >= 0
+                if left[ce_lcf_i] > right[ce_lcf_i] then
+                    give back 1
+                end
+                if left[ce_lcf_i] < right[ce_lcf_i] then
+                    give back -1
+                end
+                set ce_lcf_i to ce_lcf_i - 1
+            end
+            give back 0
+        end
+
+        to _ce_limb_is_zero_fast_core(value)
+            set ce_lzf_i to 0
+            while ce_lzf_i < 11
+                if value[ce_lzf_i] is not 0 then
+                    give back no
+                end
+                set ce_lzf_i to ce_lzf_i + 1
+            end
+            give back yes
+        end
+
+        to _ce_limb_add_fast_core(left, right)
+            set ce_laf_out to []
+            set ce_laf_carry to 0
+            set ce_laf_i to 0
+            while ce_laf_i < 11
+                set ce_laf_v to left[ce_laf_i] + right[ce_laf_i] + ce_laf_carry
+                append("ce_laf_out", ce_laf_v % _ce_base)
+                set ce_laf_carry to math.floor(ce_laf_v / _ce_base)
+                set ce_laf_i to ce_laf_i + 1
+            end
+            give back ce_laf_out
+        end
+
+        to _ce_limb_sub_fast_core(left, right)
+            // Fixed-shape subtraction with arithmetic borrows (no
+            // secret-dependent branch on limb values). For v in (-base, base),
+            // floor(v / base) is -1 when a borrow is needed and 0 otherwise.
+            set ce_lsf_out to []
+            set ce_lsf_borrow to 0
+            set ce_lsf_i to 0
+            while ce_lsf_i < 11
+                set ce_lsf_v to left[ce_lsf_i] - right[ce_lsf_i] - ce_lsf_borrow
+                set ce_lsf_borrow to 0 - math.floor(ce_lsf_v / _ce_base)
+                append("ce_lsf_out", ce_lsf_v + ce_lsf_borrow * _ce_base)
+                set ce_lsf_i to ce_lsf_i + 1
+            end
+            give back ce_lsf_out
+        end
+
+        to _ce_limb_cond_sub_fast_core(value, modulus)
+            // Branchless conditional subtraction: subtracting in fixed shape
+            // yields a final borrow of 1 iff value < modulus; select with mask.
+            set ce_lcsf_diff to _ce_limb_sub_fast_core(value, modulus)
+            set ce_lcsf_mask to 1 - ce_lsf_borrow
+            set ce_lcsf_out to []
+            set ce_lcsf_i to 0
+            while ce_lcsf_i < 11
+                append("ce_lcsf_out", value[ce_lcsf_i] + (ce_lcsf_diff[ce_lcsf_i] - value[ce_lcsf_i]) * ce_lcsf_mask)
+                set ce_lcsf_i to ce_lcsf_i + 1
+            end
+            give back ce_lcsf_out
+        end
+
+        to _ce_limb_add_bit_fast_core(value, bit)
+            set ce_labf_out to []
+            set ce_labf_carry to bit
+            set ce_labf_i to 0
+            while ce_labf_i < 11
+                set ce_labf_v to value[ce_labf_i] + ce_labf_carry
+                append("ce_labf_out", ce_labf_v % _ce_base)
+                set ce_labf_carry to math.floor(ce_labf_v / _ce_base)
+                set ce_labf_i to ce_labf_i + 1
+            end
+            give back ce_labf_out
+        end
+
+        to _ce_limb_shift_one_double_fast_core(value)
+            set ce_lsdf_out to []
+            set ce_lsdf_carry to 0
+            set ce_lsdf_i to 0
+            while ce_lsdf_i < 11
+                set ce_lsdf_v to value[ce_lsdf_i] * 2 + ce_lsdf_carry
+                append("ce_lsdf_out", ce_lsdf_v % _ce_base)
+                set ce_lsdf_carry to math.floor(ce_lsdf_v / _ce_base)
+                set ce_lsdf_i to ce_lsdf_i + 1
+            end
+            give back ce_lsdf_out
+        end
+
+        to _ce_limb_mul_small11_fast_core(value, factor)
+            set ce_lmsf_out to []
+            set ce_lmsf_carry to 0
+            set ce_lmsf_i to 0
+            while ce_lmsf_i < 11
+                set ce_lmsf_v to value[ce_lmsf_i] * factor + ce_lmsf_carry
+                append("ce_lmsf_out", ce_lmsf_v % _ce_base)
+                set ce_lmsf_carry to math.floor(ce_lmsf_v / _ce_base)
+                set ce_lmsf_i to ce_lmsf_i + 1
+            end
+            give back ce_lmsf_out
+        end
+
+        to _ce_limb_mul_full_fixed24_fast_core(left, right)
+            // Unrolled 11x11 convolution with inline carry propagation. Same
+            // exact base-2^24 arithmetic as the loop form; every partial sum
+            // stays below 2^53 so Redblue number arithmetic is exact.
+            set ce_lmff_a0 to left[0]
+            set ce_lmff_a1 to left[1]
+            set ce_lmff_a2 to left[2]
+            set ce_lmff_a3 to left[3]
+            set ce_lmff_a4 to left[4]
+            set ce_lmff_a5 to left[5]
+            set ce_lmff_a6 to left[6]
+            set ce_lmff_a7 to left[7]
+            set ce_lmff_a8 to left[8]
+            set ce_lmff_a9 to left[9]
+            set ce_lmff_a10 to left[10]
+            set ce_lmff_b0 to right[0]
+            set ce_lmff_b1 to right[1]
+            set ce_lmff_b2 to right[2]
+            set ce_lmff_b3 to right[3]
+            set ce_lmff_b4 to right[4]
+            set ce_lmff_b5 to right[5]
+            set ce_lmff_b6 to right[6]
+            set ce_lmff_b7 to right[7]
+            set ce_lmff_b8 to right[8]
+            set ce_lmff_b9 to right[9]
+            set ce_lmff_b10 to right[10]
+            set ce_lmff_out to []
+            set ce_lmff_carry to 0
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b1 + ce_lmff_a1 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b2 + ce_lmff_a1 * ce_lmff_b1 + ce_lmff_a2 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b3 + ce_lmff_a1 * ce_lmff_b2 + ce_lmff_a2 * ce_lmff_b1 + ce_lmff_a3 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b4 + ce_lmff_a1 * ce_lmff_b3 + ce_lmff_a2 * ce_lmff_b2 + ce_lmff_a3 * ce_lmff_b1 + ce_lmff_a4 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b5 + ce_lmff_a1 * ce_lmff_b4 + ce_lmff_a2 * ce_lmff_b3 + ce_lmff_a3 * ce_lmff_b2 + ce_lmff_a4 * ce_lmff_b1 + ce_lmff_a5 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b6 + ce_lmff_a1 * ce_lmff_b5 + ce_lmff_a2 * ce_lmff_b4 + ce_lmff_a3 * ce_lmff_b3 + ce_lmff_a4 * ce_lmff_b2 + ce_lmff_a5 * ce_lmff_b1 + ce_lmff_a6 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b7 + ce_lmff_a1 * ce_lmff_b6 + ce_lmff_a2 * ce_lmff_b5 + ce_lmff_a3 * ce_lmff_b4 + ce_lmff_a4 * ce_lmff_b3 + ce_lmff_a5 * ce_lmff_b2 + ce_lmff_a6 * ce_lmff_b1 + ce_lmff_a7 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b8 + ce_lmff_a1 * ce_lmff_b7 + ce_lmff_a2 * ce_lmff_b6 + ce_lmff_a3 * ce_lmff_b5 + ce_lmff_a4 * ce_lmff_b4 + ce_lmff_a5 * ce_lmff_b3 + ce_lmff_a6 * ce_lmff_b2 + ce_lmff_a7 * ce_lmff_b1 + ce_lmff_a8 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b9 + ce_lmff_a1 * ce_lmff_b8 + ce_lmff_a2 * ce_lmff_b7 + ce_lmff_a3 * ce_lmff_b6 + ce_lmff_a4 * ce_lmff_b5 + ce_lmff_a5 * ce_lmff_b4 + ce_lmff_a6 * ce_lmff_b3 + ce_lmff_a7 * ce_lmff_b2 + ce_lmff_a8 * ce_lmff_b1 + ce_lmff_a9 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a0 * ce_lmff_b10 + ce_lmff_a1 * ce_lmff_b9 + ce_lmff_a2 * ce_lmff_b8 + ce_lmff_a3 * ce_lmff_b7 + ce_lmff_a4 * ce_lmff_b6 + ce_lmff_a5 * ce_lmff_b5 + ce_lmff_a6 * ce_lmff_b4 + ce_lmff_a7 * ce_lmff_b3 + ce_lmff_a8 * ce_lmff_b2 + ce_lmff_a9 * ce_lmff_b1 + ce_lmff_a10 * ce_lmff_b0 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a1 * ce_lmff_b10 + ce_lmff_a2 * ce_lmff_b9 + ce_lmff_a3 * ce_lmff_b8 + ce_lmff_a4 * ce_lmff_b7 + ce_lmff_a5 * ce_lmff_b6 + ce_lmff_a6 * ce_lmff_b5 + ce_lmff_a7 * ce_lmff_b4 + ce_lmff_a8 * ce_lmff_b3 + ce_lmff_a9 * ce_lmff_b2 + ce_lmff_a10 * ce_lmff_b1 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a2 * ce_lmff_b10 + ce_lmff_a3 * ce_lmff_b9 + ce_lmff_a4 * ce_lmff_b8 + ce_lmff_a5 * ce_lmff_b7 + ce_lmff_a6 * ce_lmff_b6 + ce_lmff_a7 * ce_lmff_b5 + ce_lmff_a8 * ce_lmff_b4 + ce_lmff_a9 * ce_lmff_b3 + ce_lmff_a10 * ce_lmff_b2 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a3 * ce_lmff_b10 + ce_lmff_a4 * ce_lmff_b9 + ce_lmff_a5 * ce_lmff_b8 + ce_lmff_a6 * ce_lmff_b7 + ce_lmff_a7 * ce_lmff_b6 + ce_lmff_a8 * ce_lmff_b5 + ce_lmff_a9 * ce_lmff_b4 + ce_lmff_a10 * ce_lmff_b3 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a4 * ce_lmff_b10 + ce_lmff_a5 * ce_lmff_b9 + ce_lmff_a6 * ce_lmff_b8 + ce_lmff_a7 * ce_lmff_b7 + ce_lmff_a8 * ce_lmff_b6 + ce_lmff_a9 * ce_lmff_b5 + ce_lmff_a10 * ce_lmff_b4 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a5 * ce_lmff_b10 + ce_lmff_a6 * ce_lmff_b9 + ce_lmff_a7 * ce_lmff_b8 + ce_lmff_a8 * ce_lmff_b7 + ce_lmff_a9 * ce_lmff_b6 + ce_lmff_a10 * ce_lmff_b5 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a6 * ce_lmff_b10 + ce_lmff_a7 * ce_lmff_b9 + ce_lmff_a8 * ce_lmff_b8 + ce_lmff_a9 * ce_lmff_b7 + ce_lmff_a10 * ce_lmff_b6 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a7 * ce_lmff_b10 + ce_lmff_a8 * ce_lmff_b9 + ce_lmff_a9 * ce_lmff_b8 + ce_lmff_a10 * ce_lmff_b7 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a8 * ce_lmff_b10 + ce_lmff_a9 * ce_lmff_b9 + ce_lmff_a10 * ce_lmff_b8 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a9 * ce_lmff_b10 + ce_lmff_a10 * ce_lmff_b9 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            set ce_lmff_v to ce_lmff_a10 * ce_lmff_b10 + ce_lmff_carry
+            append("ce_lmff_out", ce_lmff_v % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
+            append("ce_lmff_out", ce_lmff_carry % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_carry / _ce_base)
+            append("ce_lmff_out", ce_lmff_carry % _ce_base)
+            set ce_lmff_carry to math.floor(ce_lmff_carry / _ce_base)
+            append("ce_lmff_out", ce_lmff_carry % _ce_base)
+            give back ce_lmff_out
+        end
+
+        to _ce_f_fold_fixed_fast_core(high_part)
+            set ce_fffk_scaled to []
+            set ce_fffk_carry to 0
+            set ce_fffk_i to 0
+            while ce_fffk_i < 13
+                set ce_fffk_v to high_part[11 + ce_fffk_i] * 9728 + ce_fffk_carry
+                append("ce_fffk_scaled", ce_fffk_v % _ce_base)
+                set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
+                set ce_fffk_i to ce_fffk_i + 1
+            end
+            append("ce_fffk_scaled", ce_fffk_carry % _ce_base)
+            set ce_fffk_r1 to []
+            set ce_fffk_carry to 0
+            set ce_fffk_i to 0
+            while ce_fffk_i < 14
+                set ce_fffk_lv to 0
+                if ce_fffk_i < 11 then
+                    set ce_fffk_lv to high_part[ce_fffk_i]
+                end
+                set ce_fffk_v to ce_fffk_lv + ce_fffk_scaled[ce_fffk_i] + ce_fffk_carry
+                append("ce_fffk_r1", ce_fffk_v % _ce_base)
+                set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
+                set ce_fffk_i to ce_fffk_i + 1
+            end
+            set ce_fffk_scaled2 to []
+            set ce_fffk_carry to 0
+            set ce_fffk_i to 0
+            while ce_fffk_i < 3
+                set ce_fffk_v to ce_fffk_r1[11 + ce_fffk_i] * 9728 + ce_fffk_carry
+                append("ce_fffk_scaled2", ce_fffk_v % _ce_base)
+                set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
+                set ce_fffk_i to ce_fffk_i + 1
+            end
+            append("ce_fffk_scaled2", ce_fffk_carry % _ce_base)
+            set ce_fffk_i to 0
+            while ce_fffk_i < 7
+                append("ce_fffk_scaled2", 0)
+                set ce_fffk_i to ce_fffk_i + 1
+            end
+            set ce_fffk_r2 to []
+            set ce_fffk_carry to 0
+            set ce_fffk_i to 0
+            while ce_fffk_i < 11
+                set ce_fffk_v to ce_fffk_r1[ce_fffk_i] + ce_fffk_scaled2[ce_fffk_i] + ce_fffk_carry
+                append("ce_fffk_r2", ce_fffk_v % _ce_base)
+                set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
+                set ce_fffk_i to ce_fffk_i + 1
+            end
+            set ce_fffk_scaled3 to ce_fffk_carry * 9728
+            set ce_fffk_s3low to ce_fffk_scaled3 % _ce_base
+            set ce_fffk_carry to math.floor(ce_fffk_scaled3 / _ce_base)
+            set ce_fffk_r3 to []
+            set ce_fffk_i to 0
+            while ce_fffk_i < 11
+                set ce_fffk_v to ce_fffk_r2[ce_fffk_i] + ce_fffk_carry
+                if ce_fffk_i is 0 then
+                    set ce_fffk_v to ce_fffk_v + ce_fffk_s3low
+                end
+                append("ce_fffk_r3", ce_fffk_v % _ce_base)
+                set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
+                set ce_fffk_i to ce_fffk_i + 1
+            end
+            give back ce_fffk_r3
+        end
+
+        to _ce_f_canonical_fast_core(value)
+            set ce_fck_q to math.floor((value[10] * _ce_base + value[9]) / (32768 * _ce_base))
+            set ce_fck_qp to _ce_limb_mul_small11_fast_core(_ce_p, ce_fck_q)
+            set ce_fck_out to _ce_limb_sub_fast_core(value, ce_fck_qp)
+            give back _ce_limb_cond_sub_fast_core(ce_fck_out, _ce_p)
+        end
+
+        to _ce_f_mul_fast_core(left, right)
+            set ce_fmf_t to _ce_limb_mul_full_fixed24_fast_core(left, right)
+            set ce_fmf_fold to _ce_f_fold_fixed_fast_core(ce_fmf_t)
+            give back _ce_f_canonical_fast_core(ce_fmf_fold)
+        end
+
+        to _ce_f_add_fast_core(left, right)
+            set ce_faf_out to _ce_limb_add_fast_core(left, right)
+            give back _ce_limb_cond_sub_fast_core(ce_faf_out, _ce_p)
+        end
+
+        to _ce_f_sub_fast_core(left, right)
+            set ce_fsf_sum to _ce_limb_add_fast_core(left, _ce_p)
+            set ce_fsf_out to _ce_limb_sub_fast_core(ce_fsf_sum, right)
+            give back _ce_limb_cond_sub_fast_core(ce_fsf_out, _ce_p)
+        end
+
+        to _ce_f_neg_fast_core(value)
+            // Branchless negation matching _ce_f_neg_raw. Limbs are
+            // nonnegative, so their sum is zero exactly when value is zero.
+            set ce_fn_fast_sum to 0
+            set ce_fn_fast_i to 0
+            while ce_fn_fast_i < 11
+                set ce_fn_fast_sum to ce_fn_fast_sum + value[ce_fn_fast_i]
+                set ce_fn_fast_i to ce_fn_fast_i + 1
+            end
+            set ce_fn_fast_zero to math.floor(1 / (ce_fn_fast_sum + 1))
+            set ce_fn_fast_keep to 1 - ce_fn_fast_zero
+            set ce_fn_fast_diff to _ce_limb_sub_fast_core(_ce_p, value)
+            set ce_fn_fast_out to []
+            set ce_fn_fast_i to 0
+            while ce_fn_fast_i < 11
+                append("ce_fn_fast_out", value[ce_fn_fast_i] + (ce_fn_fast_diff[ce_fn_fast_i] - value[ce_fn_fast_i]) * ce_fn_fast_keep)
+                set ce_fn_fast_i to ce_fn_fast_i + 1
+            end
+            give back ce_fn_fast_out
+        end
+
+        to _ce_f_sq_fast_core(value)
+            give back _ce_f_mul_fast_core(value, value)
+        end
+
+        to _ce_f_sq_n_fast_core(value, count)
+            set ce_fsnf_result to value
+            set ce_fsnf_i to 0
+            while ce_fsnf_i < count
+                set ce_fsnf_result to _ce_f_sq_fast_core(ce_fsnf_result)
+                set ce_fsnf_i to ce_fsnf_i + 1
+            end
+            give back ce_fsnf_result
+        end
+
+        to _ce_f_pow_250m1_fast_core(value)
+            set ce_fpff_t0 to _ce_f_sq_fast_core(value)
+            set ce_fpff_t1 to _ce_f_sq_fast_core(ce_fpff_t0)
+            set ce_fpff_t1 to _ce_f_sq_fast_core(ce_fpff_t1)
+            set ce_fpff_t1 to _ce_f_mul_fast_core(value, ce_fpff_t1)
+            set ce_fpff_t0 to _ce_f_mul_fast_core(ce_fpff_t0, ce_fpff_t1)
+            set ce_fpff_t2 to _ce_f_sq_fast_core(ce_fpff_t0)
+            set ce_fpff_t1 to _ce_f_mul_fast_core(ce_fpff_t1, ce_fpff_t2)
+            set ce_fpff_t2 to _ce_f_sq_n_fast_core(ce_fpff_t1, 5)
+            set ce_fpff_t1 to _ce_f_mul_fast_core(ce_fpff_t2, ce_fpff_t1)
+            set ce_fpff_t2 to _ce_f_sq_n_fast_core(ce_fpff_t1, 10)
+            set ce_fpff_t2 to _ce_f_mul_fast_core(ce_fpff_t2, ce_fpff_t1)
+            set ce_fpff_t3 to _ce_f_sq_n_fast_core(ce_fpff_t2, 20)
+            set ce_fpff_t2 to _ce_f_mul_fast_core(ce_fpff_t3, ce_fpff_t2)
+            set ce_fpff_t2 to _ce_f_sq_n_fast_core(ce_fpff_t2, 10)
+            set ce_fpff_t1 to _ce_f_mul_fast_core(ce_fpff_t2, ce_fpff_t1)
+            set ce_fpff_t2 to _ce_f_sq_n_fast_core(ce_fpff_t1, 50)
+            set ce_fpff_t2 to _ce_f_mul_fast_core(ce_fpff_t2, ce_fpff_t1)
+            set ce_fpff_t3 to _ce_f_sq_n_fast_core(ce_fpff_t2, 100)
+            set ce_fpff_t2 to _ce_f_mul_fast_core(ce_fpff_t3, ce_fpff_t2)
+            set ce_fpff_t2 to _ce_f_sq_n_fast_core(ce_fpff_t2, 50)
+            give back _ce_f_mul_fast_core(ce_fpff_t2, ce_fpff_t1)
+        end
+
+        to _ce_f_inv_fast_core(value)
+            set ce_fif_t1 to _ce_f_pow_250m1_fast_core(value)
+            set ce_fif_z2 to _ce_f_sq_fast_core(value)
+            set ce_fif_z4 to _ce_f_sq_fast_core(ce_fif_z2)
+            set ce_fif_z8 to _ce_f_sq_fast_core(ce_fif_z4)
+            set ce_fif_z9 to _ce_f_mul_fast_core(ce_fif_z8, value)
+            set ce_fif_z11 to _ce_f_mul_fast_core(ce_fif_z9, ce_fif_z2)
+            give back _ce_f_mul_fast_core(_ce_f_sq_n_fast_core(ce_fif_t1, 5), ce_fif_z11)
+        end
+
+        to _ce_f_pow_sqrt_fast_core(value)
+            set ce_fpsf_t1 to _ce_f_pow_250m1_fast_core(value)
+            give back _ce_f_mul_fast_core(_ce_f_sq_n_fast_core(ce_fpsf_t1, 2), value)
+        end
+
+        to _ce_field_to_bytes_fast_core(value)
+            set ce_fb_fast_out to []
+            set ce_fb_fast_i to 0
+            while ce_fb_fast_i < 11
+                set ce_fb_fast_v to value[ce_fb_fast_i]
+                append("ce_fb_fast_out", ce_fb_fast_v % 256)
+                append("ce_fb_fast_out", math.floor(ce_fb_fast_v / 256) % 256)
+                append("ce_fb_fast_out", math.floor(ce_fb_fast_v / 65536) % 256)
+                set ce_fb_fast_i to ce_fb_fast_i + 1
+            end
+            give back _ce_list_take(ce_fb_fast_out, 32)
+        end
+
+        to _ce_field_from_bytes_fast_core(data)
+            set ce_fbbf_out to []
+            set ce_fbbf_i to 0
+            while ce_fbbf_i < 10
+                set ce_fbbf_pos to ce_fbbf_i * 3
+                set ce_fbbf_v to data[ce_fbbf_pos] + data[ce_fbbf_pos + 1] * 256 + data[ce_fbbf_pos + 2] * 65536
+                append("ce_fbbf_out", ce_fbbf_v)
+                set ce_fbbf_i to ce_fbbf_i + 1
+            end
+            set ce_fbbf_v to data[30] + (data[31] % 128) * 256
+            append("ce_fbbf_out", ce_fbbf_v)
+            give back ce_fbbf_out
+        end
+
+        to _ce_point_add_fast_core(left, right)
+            set ce_paf_x1 to left[0]
+            set ce_paf_y1 to left[1]
+            set ce_paf_z1 to left[2]
+            set ce_paf_t1 to left[3]
+            set ce_paf_x2 to right[0]
+            set ce_paf_y2 to right[1]
+            set ce_paf_z2 to right[2]
+            set ce_paf_t2 to right[3]
+            set ce_paf_a to _ce_f_mul_fast_core(_ce_f_sub_fast_core(ce_paf_y1, ce_paf_x1), _ce_f_sub_fast_core(ce_paf_y2, ce_paf_x2))
+            set ce_paf_b to _ce_f_mul_fast_core(_ce_f_add_fast_core(ce_paf_y1, ce_paf_x1), _ce_f_add_fast_core(ce_paf_y2, ce_paf_x2))
+            set ce_paf_c to _ce_f_mul_fast_core(_ce_f_mul_fast_core(ce_paf_t1, ce_paf_t2), _ce_d2)
+            set ce_paf_d to _ce_f_mul_fast_core(_ce_f_add_fast_core(ce_paf_z1, ce_paf_z1), ce_paf_z2)
+            set ce_paf_e to _ce_f_sub_fast_core(ce_paf_b, ce_paf_a)
+            set ce_paf_f to _ce_f_sub_fast_core(ce_paf_d, ce_paf_c)
+            set ce_paf_g to _ce_f_add_fast_core(ce_paf_d, ce_paf_c)
+            set ce_paf_h to _ce_f_add_fast_core(ce_paf_b, ce_paf_a)
+            give back [_ce_f_mul_fast_core(ce_paf_e, ce_paf_f), _ce_f_mul_fast_core(ce_paf_g, ce_paf_h), _ce_f_mul_fast_core(ce_paf_f, ce_paf_g), _ce_f_mul_fast_core(ce_paf_e, ce_paf_h)]
+        end
+
+        to _ce_point_double_fast_core(value)
+            set ce_pdf_x to value[0]
+            set ce_pdf_y to value[1]
+            set ce_pdf_z to value[2]
+            set ce_pdf_a to _ce_f_sq_fast_core(ce_pdf_x)
+            set ce_pdf_b to _ce_f_sq_fast_core(ce_pdf_y)
+            set ce_pdf_zz to _ce_f_sq_fast_core(ce_pdf_z)
+            set ce_pdf_c to _ce_f_add_fast_core(ce_pdf_zz, ce_pdf_zz)
+            set ce_pdf_d to _ce_f_neg_fast_core(ce_pdf_a)
+            set ce_pdf_e to _ce_f_sub_fast_core(_ce_f_sub_fast_core(_ce_f_sq_fast_core(_ce_f_add_fast_core(ce_pdf_x, ce_pdf_y)), ce_pdf_a), ce_pdf_b)
+            set ce_pdf_g to _ce_f_add_fast_core(ce_pdf_d, ce_pdf_b)
+            set ce_pdf_f to _ce_f_sub_fast_core(ce_pdf_g, ce_pdf_c)
+            set ce_pdf_h to _ce_f_sub_fast_core(ce_pdf_d, ce_pdf_b)
+            give back [_ce_f_mul_fast_core(ce_pdf_e, ce_pdf_f), _ce_f_mul_fast_core(ce_pdf_g, ce_pdf_h), _ce_f_mul_fast_core(ce_pdf_f, ce_pdf_g), _ce_f_mul_fast_core(ce_pdf_e, ce_pdf_h)]
+        end
+
+        to _ce_point_is_identity_fast_core(value)
+            if not _ce_limb_is_zero_fast_core(value[0]) then
+                give back no
+            end
+            give back _ce_limb_is_zero_fast_core(_ce_f_sub_fast_core(value[1], value[2]))
+        end
+
+        to _ce_point_encode_fast_core(value)
+            set ce_pef_zi to _ce_f_inv_fast_core(value[2])
+            set ce_pef_x to _ce_f_mul_fast_core(value[0], ce_pef_zi)
+            set ce_pef_y to _ce_f_mul_fast_core(value[1], ce_pef_zi)
+            set ce_pef_out to _ce_field_to_bytes_fast_core(ce_pef_y)
+            set ce_pef_parity to ce_pef_x[0] % 2
+            set ce_pef_out to _ce_list_replace(ce_pef_out, 31, ce_pef_out[31] + 128 * ce_pef_parity)
+            give back ce_pef_out
+        end
+
+        to _ce_point_decode_fast_core(data)
+            set ce_pdfy_y to _ce_field_from_bytes_fast_core(data)
+            if _ce_limb_cmp_fast_core(ce_pdfy_y, _ce_p) >= 0 then
+                give back {ok: no, point: nothing}
+            end
+            set ce_pdfy_sign to math.floor(data[31] / 128) % 2
+            set ce_pdfy_y2 to _ce_f_sq_fast_core(ce_pdfy_y)
+            set ce_pdfy_u to _ce_f_sub_fast_core(ce_pdfy_y2, _ce_one)
+            set ce_pdfy_v to _ce_f_add_fast_core(_ce_f_mul_fast_core(ce_pdfy_y2, _ce_d), _ce_one)
+            if _ce_limb_is_zero_fast_core(ce_pdfy_v) then
+                give back {ok: no, point: nothing}
+            end
+            set ce_pdfy_v2 to _ce_f_sq_fast_core(ce_pdfy_v)
+            set ce_pdfy_v3 to _ce_f_mul_fast_core(ce_pdfy_v2, ce_pdfy_v)
+            set ce_pdfy_v7 to _ce_f_mul_fast_core(_ce_f_sq_fast_core(ce_pdfy_v3), ce_pdfy_v)
+            set ce_pdfy_x to _ce_f_mul_fast_core(_ce_f_mul_fast_core(ce_pdfy_u, ce_pdfy_v3), _ce_f_pow_sqrt_fast_core(_ce_f_mul_fast_core(ce_pdfy_u, ce_pdfy_v7)))
+            if not _ce_lists_equal_fast_core(_ce_f_mul_fast_core(_ce_f_sq_fast_core(ce_pdfy_x), ce_pdfy_v), ce_pdfy_u) then
+                set ce_pdfy_x to _ce_f_mul_fast_core(ce_pdfy_x, _ce_sqrt_m1)
+            end
+            if not _ce_lists_equal_fast_core(_ce_f_mul_fast_core(_ce_f_sq_fast_core(ce_pdfy_x), ce_pdfy_v), ce_pdfy_u) then
+                give back {ok: no, point: nothing}
+            end
+            if ce_pdfy_x[0] % 2 is not ce_pdfy_sign then
+                set ce_pdfy_x to _ce_f_neg_fast_core(ce_pdfy_x)
+            end
+            if ce_pdfy_x[0] % 2 is not ce_pdfy_sign then
+                give back {ok: no, point: nothing}
+            end
+            give back {ok: yes, point: [_ce_list_copy(ce_pdfy_x), _ce_list_copy(ce_pdfy_y), _ce_list_copy(_ce_one), _ce_f_mul_fast_core(ce_pdfy_x, ce_pdfy_y)]}
+        end
+
+        to _ce_limb_bit_fast_core(value, index)
+            set ce_lbf_limb to math.floor(index / 24)
+            if ce_lbf_limb >= length(value) then
+                give back 0
+            end
+            set ce_lbf_shift to index % 24
+            give back math.floor(value[ce_lbf_limb] / _ce_pow2[ce_lbf_shift]) % 2
+        end
+
+        to _ce_table_select_fast_core(index, entries)
+            set ce_tsf_masks to []
+            set ce_tsf_m to 0
+            while ce_tsf_m < length(entries)
+                append("ce_tsf_masks", math.floor(1 / (math.abs(index - ce_tsf_m) + 1)))
+                set ce_tsf_m to ce_tsf_m + 1
+            end
+            set ce_tsf_out to []
+            set ce_tsf_c to 0
+            while ce_tsf_c < 4
+                set ce_tsf_coords to []
+                set ce_tsf_i to 0
+                while ce_tsf_i < 11
+                    set ce_tsf_v to 0
+                    set ce_tsf_k to 0
+                    while ce_tsf_k < length(entries)
+                        set ce_tsf_v to ce_tsf_v + entries[ce_tsf_k][ce_tsf_c][ce_tsf_i] * ce_tsf_masks[ce_tsf_k]
+                        set ce_tsf_k to ce_tsf_k + 1
+                    end
+                    append("ce_tsf_coords", ce_tsf_v)
+                    set ce_tsf_i to ce_tsf_i + 1
+                end
+                append("ce_tsf_out", ce_tsf_coords)
+                set ce_tsf_c to ce_tsf_c + 1
+            end
+            give back ce_tsf_out
+        end
+
+        to _ce_scalarmult_base_fast_core(scalar)
+            set ce_smbf_result to _ce_point_identity_raw()
+            set ce_smbf_w to 0
+            while ce_smbf_w < 128
+                set ce_smbf_bit0 to _ce_limb_bit_fast_core(scalar, ce_smbf_w * 2)
+                set ce_smbf_bit1 to _ce_limb_bit_fast_core(scalar, ce_smbf_w * 2 + 1)
+                set ce_smbf_index to ce_smbf_bit0 + ce_smbf_bit1 * 2
+                set ce_smbf_entry to _ce_table_select_fast_core(ce_smbf_index, _ce_base_pairs[ce_smbf_w])
+                set ce_smbf_result to _ce_point_add_fast_core(ce_smbf_result, ce_smbf_entry)
+                set ce_smbf_w to ce_smbf_w + 1
+            end
+            give back ce_smbf_result
+        end
+
+        to _ce_scalarmult_fast_core(scalar, point)
+            set ce_smf_point to _ce_list_copy(point)
+            set ce_smf_table to [_ce_point_identity_raw(), ce_smf_point]
+            set ce_smf_current to ce_smf_point
+            set ce_smf_k to 2
+            while ce_smf_k < 16
+                set ce_smf_current to _ce_point_add_fast_core(ce_smf_current, ce_smf_point)
+                append("ce_smf_table", ce_smf_current)
+                set ce_smf_k to ce_smf_k + 1
+            end
+            set ce_smf_result to _ce_point_identity_raw()
+            set ce_smf_w to 63
+            while ce_smf_w >= 0
+                set ce_smf_j to 0
+                while ce_smf_j < 4
+                    set ce_smf_result to _ce_point_double_fast_core(ce_smf_result)
+                    set ce_smf_j to ce_smf_j + 1
+                end
+                set ce_smf_index to 0
+                set ce_smf_b to 0
+                while ce_smf_b < 4
+                    set ce_smf_index to ce_smf_index + _ce_limb_bit_fast_core(scalar, ce_smf_w * 4 + ce_smf_b) * _ce_pow2[ce_smf_b]
+                    set ce_smf_b to ce_smf_b + 1
+                end
+                set ce_smf_entry to _ce_table_select_fast_core(ce_smf_index, ce_smf_table)
+                set ce_smf_result to _ce_point_add_fast_core(ce_smf_result, ce_smf_entry)
+                set ce_smf_w to ce_smf_w - 1
+            end
+            give back ce_smf_result
+        end
+
+        to _ce_mod_l_bytes_fast_core(data)
+            set ce_mlbf_rem to _ce_zeroes(11)
+            set ce_mlbf_i to length(data) - 1
+            while ce_mlbf_i >= 0
+                set ce_mlbf_byte to data[ce_mlbf_i]
+                set ce_mlbf_bitpos to 7
+                while ce_mlbf_bitpos >= 0
+                    set ce_mlbf_bit to math.floor(ce_mlbf_byte / _ce_pow2[ce_mlbf_bitpos]) % 2
+                    set ce_mlbf_rem to _ce_limb_shift_one_double_fast_core(ce_mlbf_rem)
+                    set ce_mlbf_rem to _ce_limb_add_bit_fast_core(ce_mlbf_rem, ce_mlbf_bit)
+                    set ce_mlbf_rem to _ce_limb_cond_sub_fast_core(ce_mlbf_rem, _ce_l)
+                    set ce_mlbf_bitpos to ce_mlbf_bitpos - 1
+                end
+                set ce_mlbf_i to ce_mlbf_i - 1
+            end
+            give back ce_mlbf_rem
+        end
+
+        to _ce_mod_l_limbs_fast_core(values)
+            set ce_mllf_rem to _ce_zeroes(11)
+            set ce_mllf_i to length(values) - 1
+            while ce_mllf_i >= 0
+                set ce_mllf_limb to values[ce_mllf_i]
+                set ce_mllf_bitpos to 23
+                while ce_mllf_bitpos >= 0
+                    set ce_mllf_bit to math.floor(ce_mllf_limb / _ce_pow2[ce_mllf_bitpos]) % 2
+                    set ce_mllf_rem to _ce_limb_shift_one_double_fast_core(ce_mllf_rem)
+                    set ce_mllf_rem to _ce_limb_add_bit_fast_core(ce_mllf_rem, ce_mllf_bit)
+                    set ce_mllf_rem to _ce_limb_cond_sub_fast_core(ce_mllf_rem, _ce_l)
+                    set ce_mllf_bitpos to ce_mllf_bitpos - 1
+                end
+                set ce_mllf_i to ce_mllf_i - 1
+            end
+            give back ce_mllf_rem
+        end
+
+        to _ce_limbs_to_bytes_fast_core(value, size)
+            set ce_ltbf_out to []
+            set ce_ltbf_i to 0
+            while ce_ltbf_i < 11
+                set ce_ltbf_v to value[ce_ltbf_i]
+                append("ce_ltbf_out", ce_ltbf_v % 256)
+                append("ce_ltbf_out", math.floor(ce_ltbf_v / 256) % 256)
+                append("ce_ltbf_out", math.floor(ce_ltbf_v / 65536) % 256)
+                set ce_ltbf_i to ce_ltbf_i + 1
+            end
+            set ce_ltbf_out to _ce_list_take(ce_ltbf_out, size)
+            while length(ce_ltbf_out) < size
+                append("ce_ltbf_out", 0)
+            end
+            give back ce_ltbf_out
+        end
+        // Dispatch table for the module-private nested cores above. Every
+        // operation re-validates its arguments here too, so even a direct call
+        // to this reachable helper cannot bypass shape/range/bound checks.
+        if not is_text(op) then
+            _ce_fail("fast operation name must be text")
+        end
+        if op is "lists_equal" then
+            if not is_list(arg_a) then
+                _ce_fail("left list value must be a list")
+            end
+            if not is_list(arg_b) then
+                _ce_fail("right list value must be a list")
+            end
+            if length(arg_a) > _ce_max_helper_list or length(arg_b) > _ce_max_helper_list then
+                _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
+            end
+            set ce_fd_i to 0
+            while ce_fd_i < length(arg_a)
+                if not _ce_is_finite_number(arg_a[ce_fd_i]) then
+                    _ce_fail("list equality inputs must contain finite numbers")
+                end
+                set ce_fd_i to ce_fd_i + 1
+            end
+            set ce_fd_i to 0
+            while ce_fd_i < length(arg_b)
+                if not _ce_is_finite_number(arg_b[ce_fd_i]) then
+                    _ce_fail("list equality inputs must contain finite numbers")
+                end
+                set ce_fd_i to ce_fd_i + 1
+            end
+            give back _ce_lists_equal_fast_core(arg_a, arg_b)
+        end
+        if op is "limb_cmp" then
+            _ce_require_limbs(arg_a, "left limb value")
+            _ce_require_limbs(arg_b, "right limb value")
+            give back _ce_limb_cmp_fast_core(arg_a, arg_b)
+        end
+        if op is "limb_is_zero" then
+            _ce_require_limbs(arg_a, "limb value")
+            give back _ce_limb_is_zero_fast_core(arg_a)
+        end
+        if op is "limb_add" then
+            _ce_require_limbs(arg_a, "left limb value")
+            _ce_require_limbs(arg_b, "right limb value")
+            give back _ce_limb_add_fast_core(arg_a, arg_b)
+        end
+        if op is "limb_sub" then
+            _ce_require_limbs(arg_a, "left limb value")
+            _ce_require_limbs(arg_b, "right limb value")
+            give back _ce_limb_sub_fast_core(arg_a, arg_b)
+        end
+        if op is "limb_cond_sub" then
+            _ce_require_limbs(arg_a, "limb value")
+            _ce_require_limbs(arg_b, "modulus limb value")
+            give back _ce_limb_cond_sub_fast_core(arg_a, arg_b)
+        end
+        if op is "limb_add_bit" then
+            _ce_require_limbs(arg_a, "limb value")
+            if not _ce_is_whole_in_range(arg_b, 0, 1) then
+                _ce_fail("bit must be a whole number between 0 and 1")
+            end
+            give back _ce_limb_add_bit_fast_core(arg_a, arg_b)
+        end
+        if op is "limb_shift_one_double" then
+            _ce_require_limbs(arg_a, "limb value")
+            give back _ce_limb_shift_one_double_fast_core(arg_a)
+        end
+        if op is "limb_mul_small11" then
+            _ce_require_limbs(arg_a, "limb value")
+            if not _ce_is_whole_in_range(arg_b, 0, _ce_base - 1) then
+                _ce_fail("limb factor must be a whole number between 0 and 16777215")
+            end
+            give back _ce_limb_mul_small11_fast_core(arg_a, arg_b)
+        end
+        if op is "limb_mul_full_fixed24" then
+            _ce_require_limbs(arg_a, "left limb value")
+            _ce_require_limbs(arg_b, "right limb value")
+            give back _ce_limb_mul_full_fixed24_fast_core(arg_a, arg_b)
+        end
+        if op is "f_fold_fixed" then
+            _ce_require_limbs_exact(arg_a, 24, "fold input")
+            give back _ce_f_fold_fixed_fast_core(arg_a)
+        end
+        if op is "f_canonical" then
+            _ce_require_limbs(arg_a, "field value")
+            give back _ce_f_canonical_fast_core(arg_a)
+        end
+        if op is "f_mul" then
+            _ce_require_limbs(arg_a, "left field value")
+            _ce_require_limbs(arg_b, "right field value")
+            give back _ce_f_mul_fast_core(arg_a, arg_b)
+        end
+        if op is "f_add" then
+            _ce_require_limbs(arg_a, "left field value")
+            _ce_require_limbs(arg_b, "right field value")
+            give back _ce_f_add_fast_core(arg_a, arg_b)
+        end
+        if op is "f_sub" then
+            _ce_require_limbs(arg_a, "left field value")
+            _ce_require_limbs(arg_b, "right field value")
+            give back _ce_f_sub_fast_core(arg_a, arg_b)
+        end
+        if op is "f_neg" then
+            _ce_require_limbs(arg_a, "field value")
+            give back _ce_f_neg_fast_core(arg_a)
+        end
+        if op is "f_sq" then
+            _ce_require_limbs(arg_a, "field value")
+            give back _ce_f_sq_fast_core(arg_a)
+        end
+        if op is "f_sq_n" then
+            _ce_require_limbs(arg_a, "field value")
+            if not _ce_is_whole_in_range(arg_b, 0, 1024) then
+                _ce_fail("square count must be between 0 and 1024")
+            end
+            give back _ce_f_sq_n_fast_core(arg_a, arg_b)
+        end
+        if op is "f_pow_250m1" then
+            _ce_require_limbs(arg_a, "field value")
+            give back _ce_f_pow_250m1_fast_core(arg_a)
+        end
+        if op is "f_inv" then
+            _ce_require_limbs(arg_a, "field value")
+            give back _ce_f_inv_fast_core(arg_a)
+        end
+        if op is "f_pow_sqrt" then
+            _ce_require_limbs(arg_a, "field value")
+            give back _ce_f_pow_sqrt_fast_core(arg_a)
+        end
+        if op is "field_to_bytes" then
+            _ce_require_limbs(arg_a, "field value")
+            give back _ce_field_to_bytes_fast_core(arg_a)
+        end
+        if op is "field_from_bytes" then
+            if not is_list(arg_a) then
+                _ce_fail("field bytes must be a list of 32 whole numbers between 0 and 255")
+            end
+            if length(arg_a) is not 32 then
+                _ce_fail("field bytes must be a list of 32 whole numbers between 0 and 255")
+            end
+            if not _ce_byte_list_valid(arg_a, 32) then
+                _ce_fail("field bytes must be a list of 32 whole numbers between 0 and 255")
+            end
+            give back _ce_field_from_bytes_fast_core(arg_a)
+        end
+        if op is "point_add" then
+            _ce_require_raw_point(arg_a, "left point")
+            _ce_require_raw_point(arg_b, "right point")
+            give back _ce_point_add_fast_core(arg_a, arg_b)
+        end
+        if op is "point_double" then
+            _ce_require_raw_point(arg_a, "point")
+            give back _ce_point_double_fast_core(arg_a)
+        end
+        if op is "point_is_identity" then
+            _ce_require_raw_point(arg_a, "point")
+            give back _ce_point_is_identity_fast_core(arg_a)
+        end
+        if op is "point_encode" then
+            _ce_require_raw_point(arg_a, "point")
+            give back _ce_point_encode_fast_core(arg_a)
+        end
+        if op is "point_decode" then
+            if not is_list(arg_a) then
+                _ce_fail("point encoding must be a list of 32 bytes")
+            end
+            if length(arg_a) is not 32 then
+                _ce_fail("point encoding must be a list of 32 bytes")
+            end
+            if not _ce_byte_list_valid(arg_a, 32) then
+                _ce_fail("point encoding must be a list of 32 whole numbers between 0 and 255")
+            end
+            give back _ce_point_decode_fast_core(arg_a)
+        end
+        if op is "limb_bit" then
+            _ce_require_limbs(arg_a, "limb value")
+            if not _ce_is_whole_in_range(arg_b, 0, 4096) then
+                _ce_fail("bit index must be a whole number between 0 and 4096")
+            end
+            give back _ce_limb_bit_fast_core(arg_a, arg_b)
+        end
+        if op is "table_select" then
+            if not is_list(arg_b) then
+                _ce_fail("table entries must be a list of 1 to 16 points")
+            end
+            if length(arg_b) > 16 or length(arg_b) < 1 then
+                _ce_fail("table entries must be a list of 1 to 16 points")
+            end
+            if not _ce_is_whole_in_range(arg_a, 0, 15) then
+                _ce_fail("table index must be a whole number between 0 and 15")
+            end
+            if arg_a >= length(arg_b) then
+                _ce_fail("table index must be less than the number of entries")
+            end
+            set ce_fd_i to 0
+            while ce_fd_i < length(arg_b)
+                _ce_require_raw_point(arg_b[ce_fd_i], "table entry")
+                set ce_fd_i to ce_fd_i + 1
+            end
+            give back _ce_table_select_fast_core(arg_a, arg_b)
+        end
+        if op is "scalarmult_base" then
+            _ce_require_limbs(arg_a, "scalar")
+            give back _ce_scalarmult_base_fast_core(arg_a)
+        end
+        if op is "scalarmult" then
+            _ce_require_limbs(arg_a, "scalar")
+            _ce_require_raw_point(arg_b, "point")
+            give back _ce_scalarmult_fast_core(arg_a, arg_b)
+        end
+        if op is "mod_l_bytes" then
+            if not _ce_byte_list_valid(arg_a, 128) then
+                _ce_fail("scalar bytes must be a list of at most 128 whole numbers between 0 and 255")
+            end
+            give back _ce_mod_l_bytes_fast_core(arg_a)
+        end
+        if op is "mod_l_limbs" then
+            if not _ce_limb_list_valid(arg_a, 24) then
+                _ce_fail("scalar limbs must be a list of at most 24 base-2^24 limbs")
+            end
+            give back _ce_mod_l_limbs_fast_core(arg_a)
+        end
+        if op is "limbs_to_bytes" then
+            _ce_require_limbs(arg_a, "limb value")
+            if not _ce_is_whole_in_range(arg_b, 0, 64) then
+                _ce_fail("byte size must be between 0 and 64")
+            end
+            give back _ce_limbs_to_bytes_fast_core(arg_a, arg_b)
+        end
+        _ce_fail("unknown fast operation")
+        give back nothing
+    end
+
+    to _ce_lists_equal_fast_raw(left, right)
+        if not is_list(left) then
+            _ce_fail("left list value must be a list")
+        end
+        if not is_list(right) then
+            _ce_fail("right list value must be a list")
+        end
+        if length(left) > _ce_max_helper_list or length(right) > _ce_max_helper_list then
+            _ce_fail("list value must be at most " + to_text(_ce_max_helper_list) + " items")
+        end
+        // Validate every element in both operands before comparing, then use
+        // exact equality; no floating-point delta-square can overflow or
+        // collapse distinct extreme finite values.
         set ce_lef_i to 0
         while ce_lef_i < length(left)
-            if left[ce_lef_i] is not right[ce_lef_i] then
-                give back no
+            if not _ce_is_finite_number(left[ce_lef_i]) then
+                _ce_fail("list equality inputs must contain finite numbers")
             end
             set ce_lef_i to ce_lef_i + 1
         end
-        give back yes
+        set ce_lef_i to 0
+        while ce_lef_i < length(right)
+            if not _ce_is_finite_number(right[ce_lef_i]) then
+                _ce_fail("list equality inputs must contain finite numbers")
+            end
+            set ce_lef_i to ce_lef_i + 1
+        end
+        give back _ce_fast_dispatch("lists_equal", left, right)
     end
 
     to _ce_limb_cmp_fast_raw(left, right)
-        set ce_lcf_i to 10
-        while ce_lcf_i >= 0
-            if left[ce_lcf_i] > right[ce_lcf_i] then
-                give back 1
-            end
-            if left[ce_lcf_i] < right[ce_lcf_i] then
-                give back -1
-            end
-            set ce_lcf_i to ce_lcf_i - 1
-        end
-        give back 0
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
+        give back _ce_fast_dispatch("limb_cmp", left, right)
     end
 
     to _ce_limb_is_zero_fast_raw(value)
-        set ce_lzf_i to 0
-        while ce_lzf_i < 11
-            if value[ce_lzf_i] is not 0 then
-                give back no
-            end
-            set ce_lzf_i to ce_lzf_i + 1
-        end
-        give back yes
+        _ce_require_limbs(value, "limb value")
+        give back _ce_fast_dispatch("limb_is_zero", value, nothing)
     end
 
     to _ce_limb_add_fast_raw(left, right)
-        set ce_laf_out to []
-        set ce_laf_carry to 0
-        set ce_laf_i to 0
-        while ce_laf_i < 11
-            set ce_laf_v to left[ce_laf_i] + right[ce_laf_i] + ce_laf_carry
-            append("ce_laf_out", ce_laf_v % _ce_base)
-            set ce_laf_carry to math.floor(ce_laf_v / _ce_base)
-            set ce_laf_i to ce_laf_i + 1
-        end
-        give back ce_laf_out
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
+        give back _ce_fast_dispatch("limb_add", left, right)
     end
 
     to _ce_limb_sub_fast_raw(left, right)
-        set ce_lsf_out to []
-        set ce_lsf_borrow to 0
-        set ce_lsf_i to 0
-        while ce_lsf_i < 11
-            set ce_lsf_v to left[ce_lsf_i] - right[ce_lsf_i] - ce_lsf_borrow
-            if ce_lsf_v < 0 then
-                set ce_lsf_v to ce_lsf_v + _ce_base
-                set ce_lsf_borrow to 1
-            else
-                set ce_lsf_borrow to 0
-            end
-            append("ce_lsf_out", ce_lsf_v)
-            set ce_lsf_i to ce_lsf_i + 1
-        end
-        give back ce_lsf_out
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
+        give back _ce_fast_dispatch("limb_sub", left, right)
     end
 
     to _ce_limb_cond_sub_fast_raw(value, modulus)
-        if _ce_limb_cmp_fast_raw(value, modulus) < 0 then
-            give back _ce_list_copy(value)
-        end
-        give back _ce_limb_sub_fast_raw(value, modulus)
+        _ce_require_limbs(value, "limb value")
+        _ce_require_limbs(modulus, "modulus limb value")
+        give back _ce_fast_dispatch("limb_cond_sub", value, modulus)
     end
 
     to _ce_limb_add_bit_fast_raw(value, bit)
-        set ce_labf_out to []
-        set ce_labf_carry to bit
-        set ce_labf_i to 0
-        while ce_labf_i < 11
-            set ce_labf_v to value[ce_labf_i] + ce_labf_carry
-            append("ce_labf_out", ce_labf_v % _ce_base)
-            set ce_labf_carry to math.floor(ce_labf_v / _ce_base)
-            set ce_labf_i to ce_labf_i + 1
+        _ce_require_limbs(value, "limb value")
+        if not _ce_is_whole_in_range(bit, 0, 1) then
+            _ce_fail("bit must be a whole number between 0 and 1")
         end
-        give back ce_labf_out
+        give back _ce_fast_dispatch("limb_add_bit", value, bit)
     end
 
     to _ce_limb_shift_one_double_fast_raw(value)
-        set ce_lsdf_out to []
-        set ce_lsdf_carry to 0
-        set ce_lsdf_i to 0
-        while ce_lsdf_i < 11
-            set ce_lsdf_v to value[ce_lsdf_i] * 2 + ce_lsdf_carry
-            append("ce_lsdf_out", ce_lsdf_v % _ce_base)
-            set ce_lsdf_carry to math.floor(ce_lsdf_v / _ce_base)
-            set ce_lsdf_i to ce_lsdf_i + 1
-        end
-        give back ce_lsdf_out
+        _ce_require_limbs(value, "limb value")
+        give back _ce_fast_dispatch("limb_shift_one_double", value, nothing)
     end
 
     to _ce_limb_mul_small11_fast_raw(value, factor)
-        set ce_lmsf_out to []
-        set ce_lmsf_carry to 0
-        set ce_lmsf_i to 0
-        while ce_lmsf_i < 11
-            set ce_lmsf_v to value[ce_lmsf_i] * factor + ce_lmsf_carry
-            append("ce_lmsf_out", ce_lmsf_v % _ce_base)
-            set ce_lmsf_carry to math.floor(ce_lmsf_v / _ce_base)
-            set ce_lmsf_i to ce_lmsf_i + 1
+        _ce_require_limbs(value, "limb value")
+        if not _ce_is_whole_in_range(factor, 0, _ce_base - 1) then
+            _ce_fail("limb factor must be a whole number between 0 and 16777215")
         end
-        give back ce_lmsf_out
+        give back _ce_fast_dispatch("limb_mul_small11", value, factor)
     end
 
     to _ce_limb_mul_full_fixed24_fast_raw(left, right)
-        // Unrolled 11x11 convolution with inline carry propagation. Same
-        // exact base-2^24 arithmetic as the loop form; every partial sum
-        // stays below 2^53 so Redblue number arithmetic is exact.
-        set ce_lmff_a0 to left[0]
-        set ce_lmff_a1 to left[1]
-        set ce_lmff_a2 to left[2]
-        set ce_lmff_a3 to left[3]
-        set ce_lmff_a4 to left[4]
-        set ce_lmff_a5 to left[5]
-        set ce_lmff_a6 to left[6]
-        set ce_lmff_a7 to left[7]
-        set ce_lmff_a8 to left[8]
-        set ce_lmff_a9 to left[9]
-        set ce_lmff_a10 to left[10]
-        set ce_lmff_b0 to right[0]
-        set ce_lmff_b1 to right[1]
-        set ce_lmff_b2 to right[2]
-        set ce_lmff_b3 to right[3]
-        set ce_lmff_b4 to right[4]
-        set ce_lmff_b5 to right[5]
-        set ce_lmff_b6 to right[6]
-        set ce_lmff_b7 to right[7]
-        set ce_lmff_b8 to right[8]
-        set ce_lmff_b9 to right[9]
-        set ce_lmff_b10 to right[10]
-        set ce_lmff_out to []
-        set ce_lmff_carry to 0
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b1 + ce_lmff_a1 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b2 + ce_lmff_a1 * ce_lmff_b1 + ce_lmff_a2 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b3 + ce_lmff_a1 * ce_lmff_b2 + ce_lmff_a2 * ce_lmff_b1 + ce_lmff_a3 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b4 + ce_lmff_a1 * ce_lmff_b3 + ce_lmff_a2 * ce_lmff_b2 + ce_lmff_a3 * ce_lmff_b1 + ce_lmff_a4 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b5 + ce_lmff_a1 * ce_lmff_b4 + ce_lmff_a2 * ce_lmff_b3 + ce_lmff_a3 * ce_lmff_b2 + ce_lmff_a4 * ce_lmff_b1 + ce_lmff_a5 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b6 + ce_lmff_a1 * ce_lmff_b5 + ce_lmff_a2 * ce_lmff_b4 + ce_lmff_a3 * ce_lmff_b3 + ce_lmff_a4 * ce_lmff_b2 + ce_lmff_a5 * ce_lmff_b1 + ce_lmff_a6 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b7 + ce_lmff_a1 * ce_lmff_b6 + ce_lmff_a2 * ce_lmff_b5 + ce_lmff_a3 * ce_lmff_b4 + ce_lmff_a4 * ce_lmff_b3 + ce_lmff_a5 * ce_lmff_b2 + ce_lmff_a6 * ce_lmff_b1 + ce_lmff_a7 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b8 + ce_lmff_a1 * ce_lmff_b7 + ce_lmff_a2 * ce_lmff_b6 + ce_lmff_a3 * ce_lmff_b5 + ce_lmff_a4 * ce_lmff_b4 + ce_lmff_a5 * ce_lmff_b3 + ce_lmff_a6 * ce_lmff_b2 + ce_lmff_a7 * ce_lmff_b1 + ce_lmff_a8 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b9 + ce_lmff_a1 * ce_lmff_b8 + ce_lmff_a2 * ce_lmff_b7 + ce_lmff_a3 * ce_lmff_b6 + ce_lmff_a4 * ce_lmff_b5 + ce_lmff_a5 * ce_lmff_b4 + ce_lmff_a6 * ce_lmff_b3 + ce_lmff_a7 * ce_lmff_b2 + ce_lmff_a8 * ce_lmff_b1 + ce_lmff_a9 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a0 * ce_lmff_b10 + ce_lmff_a1 * ce_lmff_b9 + ce_lmff_a2 * ce_lmff_b8 + ce_lmff_a3 * ce_lmff_b7 + ce_lmff_a4 * ce_lmff_b6 + ce_lmff_a5 * ce_lmff_b5 + ce_lmff_a6 * ce_lmff_b4 + ce_lmff_a7 * ce_lmff_b3 + ce_lmff_a8 * ce_lmff_b2 + ce_lmff_a9 * ce_lmff_b1 + ce_lmff_a10 * ce_lmff_b0 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a1 * ce_lmff_b10 + ce_lmff_a2 * ce_lmff_b9 + ce_lmff_a3 * ce_lmff_b8 + ce_lmff_a4 * ce_lmff_b7 + ce_lmff_a5 * ce_lmff_b6 + ce_lmff_a6 * ce_lmff_b5 + ce_lmff_a7 * ce_lmff_b4 + ce_lmff_a8 * ce_lmff_b3 + ce_lmff_a9 * ce_lmff_b2 + ce_lmff_a10 * ce_lmff_b1 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a2 * ce_lmff_b10 + ce_lmff_a3 * ce_lmff_b9 + ce_lmff_a4 * ce_lmff_b8 + ce_lmff_a5 * ce_lmff_b7 + ce_lmff_a6 * ce_lmff_b6 + ce_lmff_a7 * ce_lmff_b5 + ce_lmff_a8 * ce_lmff_b4 + ce_lmff_a9 * ce_lmff_b3 + ce_lmff_a10 * ce_lmff_b2 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a3 * ce_lmff_b10 + ce_lmff_a4 * ce_lmff_b9 + ce_lmff_a5 * ce_lmff_b8 + ce_lmff_a6 * ce_lmff_b7 + ce_lmff_a7 * ce_lmff_b6 + ce_lmff_a8 * ce_lmff_b5 + ce_lmff_a9 * ce_lmff_b4 + ce_lmff_a10 * ce_lmff_b3 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a4 * ce_lmff_b10 + ce_lmff_a5 * ce_lmff_b9 + ce_lmff_a6 * ce_lmff_b8 + ce_lmff_a7 * ce_lmff_b7 + ce_lmff_a8 * ce_lmff_b6 + ce_lmff_a9 * ce_lmff_b5 + ce_lmff_a10 * ce_lmff_b4 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a5 * ce_lmff_b10 + ce_lmff_a6 * ce_lmff_b9 + ce_lmff_a7 * ce_lmff_b8 + ce_lmff_a8 * ce_lmff_b7 + ce_lmff_a9 * ce_lmff_b6 + ce_lmff_a10 * ce_lmff_b5 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a6 * ce_lmff_b10 + ce_lmff_a7 * ce_lmff_b9 + ce_lmff_a8 * ce_lmff_b8 + ce_lmff_a9 * ce_lmff_b7 + ce_lmff_a10 * ce_lmff_b6 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a7 * ce_lmff_b10 + ce_lmff_a8 * ce_lmff_b9 + ce_lmff_a9 * ce_lmff_b8 + ce_lmff_a10 * ce_lmff_b7 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a8 * ce_lmff_b10 + ce_lmff_a9 * ce_lmff_b9 + ce_lmff_a10 * ce_lmff_b8 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a9 * ce_lmff_b10 + ce_lmff_a10 * ce_lmff_b9 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        set ce_lmff_v to ce_lmff_a10 * ce_lmff_b10 + ce_lmff_carry
-        append("ce_lmff_out", ce_lmff_v % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_v / _ce_base)
-        append("ce_lmff_out", ce_lmff_carry % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_carry / _ce_base)
-        append("ce_lmff_out", ce_lmff_carry % _ce_base)
-        set ce_lmff_carry to math.floor(ce_lmff_carry / _ce_base)
-        append("ce_lmff_out", ce_lmff_carry % _ce_base)
-        give back ce_lmff_out
+        _ce_require_limbs(left, "left limb value")
+        _ce_require_limbs(right, "right limb value")
+        give back _ce_fast_dispatch("limb_mul_full_fixed24", left, right)
     end
 
     to _ce_f_fold_fixed_fast_raw(high_part)
-        set ce_fffk_scaled to []
-        set ce_fffk_carry to 0
-        set ce_fffk_i to 0
-        while ce_fffk_i < 13
-            set ce_fffk_v to high_part[11 + ce_fffk_i] * 9728 + ce_fffk_carry
-            append("ce_fffk_scaled", ce_fffk_v % _ce_base)
-            set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
-            set ce_fffk_i to ce_fffk_i + 1
-        end
-        append("ce_fffk_scaled", ce_fffk_carry % _ce_base)
-        set ce_fffk_r1 to []
-        set ce_fffk_carry to 0
-        set ce_fffk_i to 0
-        while ce_fffk_i < 14
-            set ce_fffk_lv to 0
-            if ce_fffk_i < 11 then
-                set ce_fffk_lv to high_part[ce_fffk_i]
-            end
-            set ce_fffk_v to ce_fffk_lv + ce_fffk_scaled[ce_fffk_i] + ce_fffk_carry
-            append("ce_fffk_r1", ce_fffk_v % _ce_base)
-            set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
-            set ce_fffk_i to ce_fffk_i + 1
-        end
-        set ce_fffk_scaled2 to []
-        set ce_fffk_carry to 0
-        set ce_fffk_i to 0
-        while ce_fffk_i < 3
-            set ce_fffk_v to ce_fffk_r1[11 + ce_fffk_i] * 9728 + ce_fffk_carry
-            append("ce_fffk_scaled2", ce_fffk_v % _ce_base)
-            set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
-            set ce_fffk_i to ce_fffk_i + 1
-        end
-        append("ce_fffk_scaled2", ce_fffk_carry % _ce_base)
-        set ce_fffk_i to 0
-        while ce_fffk_i < 7
-            append("ce_fffk_scaled2", 0)
-            set ce_fffk_i to ce_fffk_i + 1
-        end
-        set ce_fffk_r2 to []
-        set ce_fffk_carry to 0
-        set ce_fffk_i to 0
-        while ce_fffk_i < 11
-            set ce_fffk_v to ce_fffk_r1[ce_fffk_i] + ce_fffk_scaled2[ce_fffk_i] + ce_fffk_carry
-            append("ce_fffk_r2", ce_fffk_v % _ce_base)
-            set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
-            set ce_fffk_i to ce_fffk_i + 1
-        end
-        set ce_fffk_scaled3 to ce_fffk_carry * 9728
-        set ce_fffk_s3low to ce_fffk_scaled3 % _ce_base
-        set ce_fffk_carry to math.floor(ce_fffk_scaled3 / _ce_base)
-        set ce_fffk_r3 to []
-        set ce_fffk_i to 0
-        while ce_fffk_i < 11
-            set ce_fffk_v to ce_fffk_r2[ce_fffk_i] + ce_fffk_carry
-            if ce_fffk_i is 0 then
-                set ce_fffk_v to ce_fffk_v + ce_fffk_s3low
-            end
-            append("ce_fffk_r3", ce_fffk_v % _ce_base)
-            set ce_fffk_carry to math.floor(ce_fffk_v / _ce_base)
-            set ce_fffk_i to ce_fffk_i + 1
-        end
-        give back ce_fffk_r3
+        _ce_require_limbs_exact(high_part, 24, "fold input")
+        give back _ce_fast_dispatch("f_fold_fixed", high_part, nothing)
     end
 
     to _ce_f_canonical_fast_raw(value)
-        set ce_fck_q to math.floor((value[10] * _ce_base + value[9]) / (32768 * _ce_base))
-        set ce_fck_qp to _ce_limb_mul_small11_fast_raw(_ce_p, ce_fck_q)
-        set ce_fck_out to _ce_limb_sub_fast_raw(value, ce_fck_qp)
-        give back _ce_limb_cond_sub_fast_raw(ce_fck_out, _ce_p)
+        _ce_require_limbs(value, "field value")
+        give back _ce_fast_dispatch("f_canonical", value, nothing)
     end
 
     to _ce_f_mul_fast_raw(left, right)
-        set ce_fmf_t to _ce_limb_mul_full_fixed24_fast_raw(left, right)
-        set ce_fmf_fold to _ce_f_fold_fixed_fast_raw(ce_fmf_t)
-        give back _ce_f_canonical_fast_raw(ce_fmf_fold)
+        _ce_require_limbs(left, "left field value")
+        _ce_require_limbs(right, "right field value")
+        give back _ce_fast_dispatch("f_mul", left, right)
     end
 
     to _ce_f_add_fast_raw(left, right)
-        set ce_faf_out to _ce_limb_add_fast_raw(left, right)
-        give back _ce_limb_cond_sub_fast_raw(ce_faf_out, _ce_p)
+        _ce_require_limbs(left, "left field value")
+        _ce_require_limbs(right, "right field value")
+        give back _ce_fast_dispatch("f_add", left, right)
     end
 
     to _ce_f_sub_fast_raw(left, right)
-        set ce_fsf_sum to _ce_limb_add_fast_raw(left, _ce_p)
-        set ce_fsf_out to _ce_limb_sub_fast_raw(ce_fsf_sum, right)
-        give back _ce_limb_cond_sub_fast_raw(ce_fsf_out, _ce_p)
+        _ce_require_limbs(left, "left field value")
+        _ce_require_limbs(right, "right field value")
+        give back _ce_fast_dispatch("f_sub", left, right)
     end
 
     to _ce_f_neg_fast_raw(value)
-        if _ce_limb_is_zero_fast_raw(value) then
-            give back _ce_list_copy(value)
-        end
-        give back _ce_limb_sub_fast_raw(_ce_p, value)
+        _ce_require_limbs(value, "field value")
+        give back _ce_fast_dispatch("f_neg", value, nothing)
     end
 
     to _ce_f_sq_fast_raw(value)
-        give back _ce_f_mul_fast_raw(value, value)
+        _ce_require_limbs(value, "field value")
+        give back _ce_fast_dispatch("f_sq", value, nothing)
     end
 
     to _ce_f_sq_n_fast_raw(value, count)
-        set ce_fsnf_result to value
-        set ce_fsnf_i to 0
-        while ce_fsnf_i < count
-            set ce_fsnf_result to _ce_f_sq_fast_raw(ce_fsnf_result)
-            set ce_fsnf_i to ce_fsnf_i + 1
+        _ce_require_limbs(value, "field value")
+        if not _ce_is_whole_in_range(count, 0, 1024) then
+            _ce_fail("square count must be between 0 and 1024")
         end
-        give back ce_fsnf_result
+        give back _ce_fast_dispatch("f_sq_n", value, count)
     end
 
     to _ce_f_pow_250m1_fast_raw(value)
-        set ce_fpff_t0 to _ce_f_sq_fast_raw(value)
-        set ce_fpff_t1 to _ce_f_sq_fast_raw(ce_fpff_t0)
-        set ce_fpff_t1 to _ce_f_sq_fast_raw(ce_fpff_t1)
-        set ce_fpff_t1 to _ce_f_mul_fast_raw(value, ce_fpff_t1)
-        set ce_fpff_t0 to _ce_f_mul_fast_raw(ce_fpff_t0, ce_fpff_t1)
-        set ce_fpff_t2 to _ce_f_sq_fast_raw(ce_fpff_t0)
-        set ce_fpff_t1 to _ce_f_mul_fast_raw(ce_fpff_t1, ce_fpff_t2)
-        set ce_fpff_t2 to _ce_f_sq_n_fast_raw(ce_fpff_t1, 5)
-        set ce_fpff_t1 to _ce_f_mul_fast_raw(ce_fpff_t2, ce_fpff_t1)
-        set ce_fpff_t2 to _ce_f_sq_n_fast_raw(ce_fpff_t1, 10)
-        set ce_fpff_t2 to _ce_f_mul_fast_raw(ce_fpff_t2, ce_fpff_t1)
-        set ce_fpff_t3 to _ce_f_sq_n_fast_raw(ce_fpff_t2, 20)
-        set ce_fpff_t2 to _ce_f_mul_fast_raw(ce_fpff_t3, ce_fpff_t2)
-        set ce_fpff_t2 to _ce_f_sq_n_fast_raw(ce_fpff_t2, 10)
-        set ce_fpff_t1 to _ce_f_mul_fast_raw(ce_fpff_t2, ce_fpff_t1)
-        set ce_fpff_t2 to _ce_f_sq_n_fast_raw(ce_fpff_t1, 50)
-        set ce_fpff_t2 to _ce_f_mul_fast_raw(ce_fpff_t2, ce_fpff_t1)
-        set ce_fpff_t3 to _ce_f_sq_n_fast_raw(ce_fpff_t2, 100)
-        set ce_fpff_t2 to _ce_f_mul_fast_raw(ce_fpff_t3, ce_fpff_t2)
-        set ce_fpff_t2 to _ce_f_sq_n_fast_raw(ce_fpff_t2, 50)
-        give back _ce_f_mul_fast_raw(ce_fpff_t2, ce_fpff_t1)
+        _ce_require_limbs(value, "field value")
+        give back _ce_fast_dispatch("f_pow_250m1", value, nothing)
     end
 
     to _ce_f_inv_fast_raw(value)
-        set ce_fif_t1 to _ce_f_pow_250m1_fast_raw(value)
-        set ce_fif_z2 to _ce_f_sq_fast_raw(value)
-        set ce_fif_z4 to _ce_f_sq_fast_raw(ce_fif_z2)
-        set ce_fif_z8 to _ce_f_sq_fast_raw(ce_fif_z4)
-        set ce_fif_z9 to _ce_f_mul_fast_raw(ce_fif_z8, value)
-        set ce_fif_z11 to _ce_f_mul_fast_raw(ce_fif_z9, ce_fif_z2)
-        give back _ce_f_mul_fast_raw(_ce_f_sq_n_fast_raw(ce_fif_t1, 5), ce_fif_z11)
+        _ce_require_limbs(value, "field value")
+        give back _ce_fast_dispatch("f_inv", value, nothing)
     end
 
     to _ce_f_pow_sqrt_fast_raw(value)
-        set ce_fpsf_t1 to _ce_f_pow_250m1_fast_raw(value)
-        give back _ce_f_mul_fast_raw(_ce_f_sq_n_fast_raw(ce_fpsf_t1, 2), value)
+        _ce_require_limbs(value, "field value")
+        give back _ce_fast_dispatch("f_pow_sqrt", value, nothing)
     end
 
     to _ce_field_to_bytes_fast_raw(value)
-        set ce_fb_fast_out to []
-        set ce_fb_fast_i to 0
-        while ce_fb_fast_i < 11
-            set ce_fb_fast_v to value[ce_fb_fast_i]
-            append("ce_fb_fast_out", ce_fb_fast_v % 256)
-            append("ce_fb_fast_out", math.floor(ce_fb_fast_v / 256) % 256)
-            append("ce_fb_fast_out", math.floor(ce_fb_fast_v / 65536) % 256)
-            set ce_fb_fast_i to ce_fb_fast_i + 1
-        end
-        give back _ce_list_take(ce_fb_fast_out, 32)
+        _ce_require_limbs(value, "field value")
+        give back _ce_fast_dispatch("field_to_bytes", value, nothing)
     end
 
     to _ce_field_from_bytes_fast_raw(data)
-        set ce_fbbf_out to []
-        set ce_fbbf_i to 0
-        while ce_fbbf_i < 10
-            set ce_fbbf_pos to ce_fbbf_i * 3
-            set ce_fbbf_v to data[ce_fbbf_pos] + data[ce_fbbf_pos + 1] * 256 + data[ce_fbbf_pos + 2] * 65536
-            append("ce_fbbf_out", ce_fbbf_v)
-            set ce_fbbf_i to ce_fbbf_i + 1
+        if not is_list(data) then
+            _ce_fail("field bytes must be a list of 32 whole numbers between 0 and 255")
         end
-        set ce_fbbf_v to data[30] + (data[31] % 128) * 256
-        append("ce_fbbf_out", ce_fbbf_v)
-        give back ce_fbbf_out
+        if length(data) is not 32 then
+            _ce_fail("field bytes must be a list of 32 whole numbers between 0 and 255")
+        end
+        if not _ce_byte_list_valid(data, 32) then
+            _ce_fail("field bytes must be a list of 32 whole numbers between 0 and 255")
+        end
+        give back _ce_fast_dispatch("field_from_bytes", data, nothing)
     end
 
     to _ce_point_add_fast_raw(left, right)
-        set ce_paf_x1 to left[0]
-        set ce_paf_y1 to left[1]
-        set ce_paf_z1 to left[2]
-        set ce_paf_t1 to left[3]
-        set ce_paf_x2 to right[0]
-        set ce_paf_y2 to right[1]
-        set ce_paf_z2 to right[2]
-        set ce_paf_t2 to right[3]
-        set ce_paf_a to _ce_f_mul_fast_raw(_ce_f_sub_fast_raw(ce_paf_y1, ce_paf_x1), _ce_f_sub_fast_raw(ce_paf_y2, ce_paf_x2))
-        set ce_paf_b to _ce_f_mul_fast_raw(_ce_f_add_fast_raw(ce_paf_y1, ce_paf_x1), _ce_f_add_fast_raw(ce_paf_y2, ce_paf_x2))
-        set ce_paf_c to _ce_f_mul_fast_raw(_ce_f_mul_fast_raw(ce_paf_t1, ce_paf_t2), _ce_d2)
-        set ce_paf_d to _ce_f_mul_fast_raw(_ce_f_add_fast_raw(ce_paf_z1, ce_paf_z1), ce_paf_z2)
-        set ce_paf_e to _ce_f_sub_fast_raw(ce_paf_b, ce_paf_a)
-        set ce_paf_f to _ce_f_sub_fast_raw(ce_paf_d, ce_paf_c)
-        set ce_paf_g to _ce_f_add_fast_raw(ce_paf_d, ce_paf_c)
-        set ce_paf_h to _ce_f_add_fast_raw(ce_paf_b, ce_paf_a)
-        give back [_ce_f_mul_fast_raw(ce_paf_e, ce_paf_f), _ce_f_mul_fast_raw(ce_paf_g, ce_paf_h), _ce_f_mul_fast_raw(ce_paf_f, ce_paf_g), _ce_f_mul_fast_raw(ce_paf_e, ce_paf_h)]
+        _ce_require_raw_point(left, "left point")
+        _ce_require_raw_point(right, "right point")
+        give back _ce_fast_dispatch("point_add", left, right)
     end
 
     to _ce_point_double_fast_raw(value)
-        set ce_pdf_x to value[0]
-        set ce_pdf_y to value[1]
-        set ce_pdf_z to value[2]
-        set ce_pdf_a to _ce_f_sq_fast_raw(ce_pdf_x)
-        set ce_pdf_b to _ce_f_sq_fast_raw(ce_pdf_y)
-        set ce_pdf_zz to _ce_f_sq_fast_raw(ce_pdf_z)
-        set ce_pdf_c to _ce_f_add_fast_raw(ce_pdf_zz, ce_pdf_zz)
-        set ce_pdf_d to _ce_f_neg_fast_raw(ce_pdf_a)
-        set ce_pdf_e to _ce_f_sub_fast_raw(_ce_f_sub_fast_raw(_ce_f_sq_fast_raw(_ce_f_add_fast_raw(ce_pdf_x, ce_pdf_y)), ce_pdf_a), ce_pdf_b)
-        set ce_pdf_g to _ce_f_add_fast_raw(ce_pdf_d, ce_pdf_b)
-        set ce_pdf_f to _ce_f_sub_fast_raw(ce_pdf_g, ce_pdf_c)
-        set ce_pdf_h to _ce_f_sub_fast_raw(ce_pdf_d, ce_pdf_b)
-        give back [_ce_f_mul_fast_raw(ce_pdf_e, ce_pdf_f), _ce_f_mul_fast_raw(ce_pdf_g, ce_pdf_h), _ce_f_mul_fast_raw(ce_pdf_f, ce_pdf_g), _ce_f_mul_fast_raw(ce_pdf_e, ce_pdf_h)]
+        _ce_require_raw_point(value, "point")
+        give back _ce_fast_dispatch("point_double", value, nothing)
     end
 
     to _ce_point_is_identity_fast_raw(value)
-        if not _ce_limb_is_zero_fast_raw(value[0]) then
-            give back no
-        end
-        give back _ce_limb_is_zero_fast_raw(_ce_f_sub_fast_raw(value[1], value[2]))
+        _ce_require_raw_point(value, "point")
+        give back _ce_fast_dispatch("point_is_identity", value, nothing)
     end
 
     to _ce_point_encode_fast_raw(value)
-        set ce_pef_zi to _ce_f_inv_fast_raw(value[2])
-        set ce_pef_x to _ce_f_mul_fast_raw(value[0], ce_pef_zi)
-        set ce_pef_y to _ce_f_mul_fast_raw(value[1], ce_pef_zi)
-        set ce_pef_out to _ce_field_to_bytes_fast_raw(ce_pef_y)
-        set ce_pef_parity to ce_pef_x[0] % 2
-        set ce_pef_out to _ce_list_replace(ce_pef_out, 31, ce_pef_out[31] + 128 * ce_pef_parity)
-        give back ce_pef_out
+        _ce_require_raw_point(value, "point")
+        give back _ce_fast_dispatch("point_encode", value, nothing)
     end
 
     to _ce_point_decode_fast_raw(data)
-        set ce_pdfy_y to _ce_field_from_bytes_fast_raw(data)
-        if _ce_limb_cmp_fast_raw(ce_pdfy_y, _ce_p) >= 0 then
-            give back {ok: no, point: nothing}
+        if not is_list(data) then
+            _ce_fail("point encoding must be a list of 32 bytes")
         end
-        set ce_pdfy_sign to math.floor(data[31] / 128) % 2
-        set ce_pdfy_y2 to _ce_f_sq_fast_raw(ce_pdfy_y)
-        set ce_pdfy_u to _ce_f_sub_fast_raw(ce_pdfy_y2, _ce_one)
-        set ce_pdfy_v to _ce_f_add_fast_raw(_ce_f_mul_fast_raw(ce_pdfy_y2, _ce_d), _ce_one)
-        if _ce_limb_is_zero_fast_raw(ce_pdfy_v) then
-            give back {ok: no, point: nothing}
+        if length(data) is not 32 then
+            _ce_fail("point encoding must be a list of 32 bytes")
         end
-        set ce_pdfy_v2 to _ce_f_sq_fast_raw(ce_pdfy_v)
-        set ce_pdfy_v3 to _ce_f_mul_fast_raw(ce_pdfy_v2, ce_pdfy_v)
-        set ce_pdfy_v7 to _ce_f_mul_fast_raw(_ce_f_sq_fast_raw(ce_pdfy_v3), ce_pdfy_v)
-        set ce_pdfy_x to _ce_f_mul_fast_raw(_ce_f_mul_fast_raw(ce_pdfy_u, ce_pdfy_v3), _ce_f_pow_sqrt_fast_raw(_ce_f_mul_fast_raw(ce_pdfy_u, ce_pdfy_v7)))
-        if not _ce_lists_equal_fast_raw(_ce_f_mul_fast_raw(_ce_f_sq_fast_raw(ce_pdfy_x), ce_pdfy_v), ce_pdfy_u) then
-            set ce_pdfy_x to _ce_f_mul_fast_raw(ce_pdfy_x, _ce_sqrt_m1)
+        if not _ce_byte_list_valid(data, 32) then
+            _ce_fail("point encoding must be a list of 32 whole numbers between 0 and 255")
         end
-        if not _ce_lists_equal_fast_raw(_ce_f_mul_fast_raw(_ce_f_sq_fast_raw(ce_pdfy_x), ce_pdfy_v), ce_pdfy_u) then
-            give back {ok: no, point: nothing}
-        end
-        if ce_pdfy_x[0] % 2 is not ce_pdfy_sign then
-            set ce_pdfy_x to _ce_f_neg_fast_raw(ce_pdfy_x)
-        end
-        if ce_pdfy_x[0] % 2 is not ce_pdfy_sign then
-            give back {ok: no, point: nothing}
-        end
-        give back {ok: yes, point: [_ce_list_copy(ce_pdfy_x), _ce_list_copy(ce_pdfy_y), _ce_list_copy(_ce_one), _ce_f_mul_fast_raw(ce_pdfy_x, ce_pdfy_y)]}
+        give back _ce_fast_dispatch("point_decode", data, nothing)
     end
 
     to _ce_limb_bit_fast_raw(value, index)
-        set ce_lbf_limb to math.floor(index / 24)
-        if ce_lbf_limb >= length(value) then
-            give back 0
+        _ce_require_limbs(value, "limb value")
+        if not _ce_is_whole_in_range(index, 0, 4096) then
+            _ce_fail("bit index must be a whole number between 0 and 4096")
         end
-        set ce_lbf_shift to index % 24
-        give back math.floor(value[ce_lbf_limb] / _ce_pow2[ce_lbf_shift]) % 2
+        give back _ce_fast_dispatch("limb_bit", value, index)
     end
 
     to _ce_table_select_fast_raw(index, entries)
-        set ce_tsf_masks to []
-        set ce_tsf_m to 0
-        while ce_tsf_m < length(entries)
-            append("ce_tsf_masks", math.floor(1 / (math.abs(index - ce_tsf_m) + 1)))
-            set ce_tsf_m to ce_tsf_m + 1
+        if not is_list(entries) then
+            _ce_fail("table entries must be a list of 1 to 16 points")
         end
-        set ce_tsf_out to []
-        set ce_tsf_c to 0
-        while ce_tsf_c < 4
-            set ce_tsf_coords to []
-            set ce_tsf_i to 0
-            while ce_tsf_i < 11
-                set ce_tsf_v to 0
-                set ce_tsf_k to 0
-                while ce_tsf_k < length(entries)
-                    set ce_tsf_v to ce_tsf_v + entries[ce_tsf_k][ce_tsf_c][ce_tsf_i] * ce_tsf_masks[ce_tsf_k]
-                    set ce_tsf_k to ce_tsf_k + 1
-                end
-                append("ce_tsf_coords", ce_tsf_v)
-                set ce_tsf_i to ce_tsf_i + 1
-            end
-            append("ce_tsf_out", ce_tsf_coords)
-            set ce_tsf_c to ce_tsf_c + 1
+        if length(entries) > 16 or length(entries) < 1 then
+            _ce_fail("table entries must be a list of 1 to 16 points")
         end
-        give back ce_tsf_out
+        if not _ce_is_whole_in_range(index, 0, 15) then
+            _ce_fail("table index must be a whole number between 0 and 15")
+        end
+        if index >= length(entries) then
+            _ce_fail("table index must be less than the number of entries")
+        end
+        set ce_tsf_guard_i to 0
+        while ce_tsf_guard_i < length(entries)
+            _ce_require_raw_point(entries[ce_tsf_guard_i], "table entry")
+            set ce_tsf_guard_i to ce_tsf_guard_i + 1
+        end
+        give back _ce_fast_dispatch("table_select", index, entries)
     end
 
     to _ce_scalarmult_base_fast_raw(scalar)
-        set ce_smbf_result to _ce_point_identity_raw()
-        set ce_smbf_w to 0
-        while ce_smbf_w < 128
-            set ce_smbf_bit0 to _ce_limb_bit_fast_raw(scalar, ce_smbf_w * 2)
-            set ce_smbf_bit1 to _ce_limb_bit_fast_raw(scalar, ce_smbf_w * 2 + 1)
-            set ce_smbf_index to ce_smbf_bit0 + ce_smbf_bit1 * 2
-            set ce_smbf_entry to _ce_table_select_fast_raw(ce_smbf_index, _ce_base_pairs[ce_smbf_w])
-            set ce_smbf_result to _ce_point_add_fast_raw(ce_smbf_result, ce_smbf_entry)
-            set ce_smbf_w to ce_smbf_w + 1
-        end
-        give back ce_smbf_result
+        _ce_require_limbs(scalar, "scalar")
+        give back _ce_fast_dispatch("scalarmult_base", scalar, nothing)
     end
 
     to _ce_scalarmult_fast_raw(scalar, point)
-        set ce_smf_point to _ce_list_copy(point)
-        set ce_smf_table to [_ce_point_identity_raw(), ce_smf_point]
-        set ce_smf_current to ce_smf_point
-        set ce_smf_k to 2
-        while ce_smf_k < 16
-            set ce_smf_current to _ce_point_add_fast_raw(ce_smf_current, ce_smf_point)
-            append("ce_smf_table", ce_smf_current)
-            set ce_smf_k to ce_smf_k + 1
-        end
-        set ce_smf_result to _ce_point_identity_raw()
-        set ce_smf_w to 63
-        while ce_smf_w >= 0
-            set ce_smf_j to 0
-            while ce_smf_j < 4
-                set ce_smf_result to _ce_point_double_fast_raw(ce_smf_result)
-                set ce_smf_j to ce_smf_j + 1
-            end
-            set ce_smf_index to 0
-            set ce_smf_b to 0
-            while ce_smf_b < 4
-                set ce_smf_index to ce_smf_index + _ce_limb_bit_fast_raw(scalar, ce_smf_w * 4 + ce_smf_b) * _ce_pow2[ce_smf_b]
-                set ce_smf_b to ce_smf_b + 1
-            end
-            set ce_smf_entry to _ce_table_select_fast_raw(ce_smf_index, ce_smf_table)
-            set ce_smf_result to _ce_point_add_fast_raw(ce_smf_result, ce_smf_entry)
-            set ce_smf_w to ce_smf_w - 1
-        end
-        give back ce_smf_result
+        _ce_require_limbs(scalar, "scalar")
+        _ce_require_raw_point(point, "point")
+        give back _ce_fast_dispatch("scalarmult", scalar, point)
     end
 
     to _ce_mod_l_bytes_fast_raw(data)
-        set ce_mlbf_rem to _ce_zeroes(11)
-        set ce_mlbf_i to length(data) - 1
-        while ce_mlbf_i >= 0
-            set ce_mlbf_byte to data[ce_mlbf_i]
-            set ce_mlbf_bitpos to 7
-            while ce_mlbf_bitpos >= 0
-                set ce_mlbf_bit to math.floor(ce_mlbf_byte / _ce_pow2[ce_mlbf_bitpos]) % 2
-                set ce_mlbf_rem to _ce_limb_shift_one_double_fast_raw(ce_mlbf_rem)
-                set ce_mlbf_rem to _ce_limb_add_bit_fast_raw(ce_mlbf_rem, ce_mlbf_bit)
-                set ce_mlbf_rem to _ce_limb_cond_sub_fast_raw(ce_mlbf_rem, _ce_l)
-                set ce_mlbf_bitpos to ce_mlbf_bitpos - 1
-            end
-            set ce_mlbf_i to ce_mlbf_i - 1
+        if not _ce_byte_list_valid(data, 128) then
+            _ce_fail("scalar bytes must be a list of at most 128 whole numbers between 0 and 255")
         end
-        give back ce_mlbf_rem
+        give back _ce_fast_dispatch("mod_l_bytes", data, nothing)
     end
 
     to _ce_mod_l_limbs_fast_raw(values)
-        set ce_mllf_rem to _ce_zeroes(11)
-        set ce_mllf_i to length(values) - 1
-        while ce_mllf_i >= 0
-            set ce_mllf_limb to values[ce_mllf_i]
-            set ce_mllf_bitpos to 23
-            while ce_mllf_bitpos >= 0
-                set ce_mllf_bit to math.floor(ce_mllf_limb / _ce_pow2[ce_mllf_bitpos]) % 2
-                set ce_mllf_rem to _ce_limb_shift_one_double_fast_raw(ce_mllf_rem)
-                set ce_mllf_rem to _ce_limb_add_bit_fast_raw(ce_mllf_rem, ce_mllf_bit)
-                set ce_mllf_rem to _ce_limb_cond_sub_fast_raw(ce_mllf_rem, _ce_l)
-                set ce_mllf_bitpos to ce_mllf_bitpos - 1
-            end
-            set ce_mllf_i to ce_mllf_i - 1
+        if not _ce_limb_list_valid(values, 24) then
+            _ce_fail("scalar limbs must be a list of at most 24 base-2^24 limbs")
         end
-        give back ce_mllf_rem
+        give back _ce_fast_dispatch("mod_l_limbs", values, nothing)
     end
 
     to _ce_limbs_to_bytes_fast_raw(value, size)
-        set ce_ltbf_out to []
-        set ce_ltbf_i to 0
-        while ce_ltbf_i < 11
-            set ce_ltbf_v to value[ce_ltbf_i]
-            append("ce_ltbf_out", ce_ltbf_v % 256)
-            append("ce_ltbf_out", math.floor(ce_ltbf_v / 256) % 256)
-            append("ce_ltbf_out", math.floor(ce_ltbf_v / 65536) % 256)
-            set ce_ltbf_i to ce_ltbf_i + 1
+        _ce_require_limbs(value, "limb value")
+        if not _ce_is_whole_in_range(size, 0, 64) then
+            _ce_fail("byte size must be between 0 and 64")
         end
-        set ce_ltbf_out to _ce_list_take(ce_ltbf_out, size)
-        while length(ce_ltbf_out) < size
-            append("ce_ltbf_out", 0)
-        end
-        give back ce_ltbf_out
+        give back _ce_fast_dispatch("limbs_to_bytes", value, size)
     end
 
     to _ce_f_mul_raw(left, right)
@@ -2124,6 +2773,7 @@ module crypto_ed25519
     end
 
     to _ce_point_neg_fast_raw(value)
+        _ce_require_raw_point(value, "point")
         give back [_ce_f_neg_fast_raw(value[0]), _ce_list_copy(value[1]), _ce_list_copy(value[2]), _ce_f_neg_fast_raw(value[3])]
     end
 

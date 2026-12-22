@@ -52,10 +52,11 @@ a compatibility alias with identical strict semantics) rejects:
   multiplication (`[k](-A)`), and one fixed-`[L]` subgroup multiplication for
   `A`; the separate `R` subgroup multiplication is omitted because the equation
   and `A`'s main-subgroup membership imply `R` lies in the same subgroup.
-- Timing / side-channel scope: secret-scalar signing paths use fixed-iteration
-  hex scanning, fixed-window scalar multiplication, masked table selection, and
-  branchless validated wrappers; internal unchecked fast arithmetic skips
-  per-limb validation and may use ordinary conditional carry/borrow branches.
+- Timing / side-channel scope: secret-scalar signing paths avoid obvious
+  secret-dependent branches (fixed-iteration hex scanning, fixed-window scalar
+  multiplication, masked table selection, fixed-shape branchless field
+  addition/subtraction/negation and scalar reduction); public and namespace
+  entry points validate types, lengths, limbs, and UTF-8 byte caps up front.
   This package does NOT make a formal constant-time guarantee: it runs in a
   high-level interpreter and uses arithmetic/table masks whose timing can vary
   with operands under different runtimes, JITs, or hardware. Callers that
