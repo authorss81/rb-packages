@@ -72,23 +72,21 @@ module media_ebml_varint
     // create a validated immutable view with buffer_view() once.
     set _mev_text_byte_limit to 1048576
     // A view is a record carrying a snapshot of its validated backing bytes
-    // and an opaque process-local registry handle. Handles are bearer
-    // capabilities, NOT secrets or an authentication/security boundary: any
-    // caller that observes a token (or can recompute the public binding) can
-    // present, release, or redact that handle. Caller-chosen scopes partition
-    // the bounded cache for a parse/document session; they do not establish a
-    // trust boundary. The global view budget reserves capacity for scopes with
-    // no entries yet so one set of scopes cannot immediately deny every fresh
-    // scope; repeated handle creation is still a process-wide resource and
-    // callers should release handles or call reset_registry() when finished.
+    // and an opaque process-local registry handle. The bounded registry is a
+    // cache of validated buffers, NOT an authentication or security boundary:
+    // handles are not secrets, and scoped views only isolate registries for a
+    // caller-chosen parse/document scope. A caller that needs an independent
+    // trust domain should pass its own scope to buffer_view (or simply treat
+    // all untrusted bytes as raw input); no caller-supplied raw buffer is
+    // trusted merely because it claims to be a view. Eviction is per-scope and
+    // never touches cursors, with a global entry cap and a 32 MiB snapshot
+    // byte budget that fail closed instead of displacing another tenant's
+    // handles.
     set _mev_view_kind to "media_ebml_varint.buffer_view"
     set _mev_view_registry to []
     set _mev_view_serial to 0
     set _mev_view_registry_limit to 64
     set _mev_view_registry_global_limit to 512
-    // Reserved capacity for a scope presenting its first non-cursor view.
-    set _mev_view_registry_reserved_entries to 64
-    set _mev_view_registry_reserved_bytes to 4194304
     // Cursor and non-cursor entries have isolated entry and byte budgets so
     // one caller (or one kind of handle) cannot starve registrations of the
     // other kind. Per-scope quotas reserve a fair share of the global 32 MiB
@@ -101,8 +99,6 @@ module media_ebml_varint
     set _mev_view_registry_scope_byte_limit to 4194304
     set _mev_cursor_registry_scope_limit to 128
     set _mev_cursor_registry_global_limit to 512
-    set _mev_cursor_registry_reserved_entries to 128
-    set _mev_cursor_registry_reserved_bytes to 4194304
     set _mev_cursor_registry_byte_limit to 16777216
     set _mev_cursor_registry_scope_byte_limit to 4194304
     set _mev_view_max_nesting to 8
@@ -111,33 +107,23 @@ module media_ebml_varint
     // data/bytes/buffer at every nesting level (3^8 without a budget).
     set _mev_view_work_budget to 96
     set _mev_view_work_remaining to 0
-    set _mev_record_work_budget to 24
-    set _mev_record_work_remaining to 0
     set _mev_view_default_scope to "default"
     set _mev_cursor_scope to "cursor"
     // Generated tokens are fixed-size "mevbuf-" + SHA-256; reject oversized
     // caller-controlled token text before hashing or scanning the registry.
     set _mev_token_length_limit to 256
-    // Bounded memoization of the most recently validated raw inputs so
-    // repeated read_vint_at/read_all_vints raw calls do not rescan a megabyte
-    // buffer. Only canonical validated snapshots are cached.
-    set _mev_raw_cache to []
-    set _mev_raw_cache_limit to 4
-    // Dense single-pass output limits. Each decoded record is charged a small
-    // fixed metadata cost plus its consumed bytes so output stays bounded
-    // even when the 65,536 record ceiling is not reached first.
-    set _mev_read_all_record_limit to 65536
-    set _mev_read_all_output_limit to 4194304
+    // Deterministic internal fault-injection switch used by package tests to
+    // exercise exception-safe registration/rollback paths.
+    set _mev_test_token_fail to no
 
     to _mev_fail(reason)
-        // Unconditional catchable Runtime failure: parsing a string with the
-        // package prefix as a number always fails in the host, even when
-        // assertions are disabled or indexing returns nil. The reason is
-        // preserved in the host error text for diagnostics.
-        set mev_fail_value to to_number("media_ebml_varint: " + reason)
-        // Defense in depth if a host ever answered instead of raising.
         assert(no, "media_ebml_varint: " + reason)
-        give back mev_fail_value
+        // Defense in depth: if a host disables assertions, still raise an
+        // unconditional catchable Runtime failure instead of returning a
+        // usable value. Indexing an empty list aborts in every runtime
+        // configuration and cannot be elided or coerced away.
+        set mev_fail_guard to [][0]
+        give back mev_fail_guard
     end
 
     to _mev_pow2(exponent)
@@ -190,13 +176,8 @@ module media_ebml_varint
         if mev_tn_first is "+" or mev_tn_first is "-" then
             set mev_tn_index to 1
         end
-        set mev_tn_negative to no
-        if mev_tn_first is "-" then
-            set mev_tn_negative to yes
-        end
         set mev_tn_digits to 0
         set mev_tn_points to 0
-        set mev_tn_nonzero to no
         while mev_tn_index < mev_tn_length
             set mev_tn_char to text.slice(value, mev_tn_index, 1)
             if mev_tn_char is "." then
@@ -212,20 +193,10 @@ module media_ebml_varint
                 if mev_tn_digits > 20 then
                     give back no
                 end
-                if mev_tn_char is not "0" then
-                    set mev_tn_nonzero to yes
-                end
             end
             set mev_tn_index to mev_tn_index + 1
         end
         if mev_tn_digits is 0 then
-            give back no
-        end
-        // Reject a trailing decimal point and a signed negative zero.
-        if text.slice(value, mev_tn_length - 1, 1) is "." then
-            give back no
-        end
-        if mev_tn_negative is yes and mev_tn_nonzero is no then
             give back no
         end
         give back yes
@@ -260,7 +231,7 @@ module media_ebml_varint
         if is_text(value) then
             // Bound the raw text before trim so a megabyte-long numeric
             // argument cannot trigger an unbounded whitespace scan.
-            if length(value) > 40 then
+            if length(value) > 64 then
                 _mev_fail(label + " must be a plain decimal number with at most 20 digits")
             end
             set mev_w_text to text.trim(value)
@@ -409,38 +380,6 @@ module media_ebml_varint
         give back items
     end
 
-    // Bounded memoization of recently validated raw inputs. Entry equality is
-    // checked with the host's value comparison, avoiding repeated byte-by-byte
-    // validation loops when callers repeatedly decode the same raw buffer
-    // without first creating a view. Values are immutable snapshots, so a
-    // cache hit cannot observe later caller mutation.
-    to _mev_raw_cache_lookup(value)
-        for each mev_rcl_entry in _mev_raw_cache
-            set mev_rcl_match to no
-            try
-                set mev_rcl_match to mev_rcl_entry.source is value
-            catch problem
-                set mev_rcl_match to no
-            end
-            if mev_rcl_match is yes then
-                give back {data: mev_rcl_entry.data, length: mev_rcl_entry.length}
-            end
-        end
-        give back nothing
-    end
-
-    to _mev_raw_cache_store(value, descriptor)
-        set mev_rcs_out to []
-        set mev_rcs_keep to _mev_raw_cache_limit - 1
-        set mev_rcs_index to 1
-        while mev_rcs_index < length(_mev_raw_cache) and length(mev_rcs_out) < mev_rcs_keep
-            append("mev_rcs_out", _mev_raw_cache[mev_rcs_index])
-            set mev_rcs_index to mev_rcs_index + 1
-        end
-        append("mev_rcs_out", {source: value, data: descriptor.data, length: descriptor.length})
-        set _mev_raw_cache to mev_rcs_out
-    end
-
     // Validate text or a byte list once and return the canonical internal
     // descriptor. Text is measured in bounded chunks, then converted once;
     // byte lists are capped at 1 MiB before the single validation pass and
@@ -527,46 +466,52 @@ module media_ebml_varint
         give back {data: _mev_copy_bytes_list(value), length: mev_bv_len}
     end
 
-    to _mev_normalize_byte(item)
-        if type_of(item) is "decimal" then
-            give back decimal.to_number(item)
+    to _mev_normalize_bytes(items)
+        set mev_nb_out to []
+        set mev_nb_index to 0
+        while mev_nb_index < length(items)
+            set mev_nb_item to items[mev_nb_index]
+            if type_of(mev_nb_item) is "decimal" then
+                set mev_nb_out to push(mev_nb_out, decimal.to_number(mev_nb_item))
+            else
+                set mev_nb_out to push(mev_nb_out, mev_nb_item)
+            end
+            set mev_nb_index to mev_nb_index + 1
         end
-        give back item
+        give back mev_nb_out
     end
 
-    to _mev_normalize_bytes(items)
-        // Inputs are capped at 1 MiB and validated before this call. The
-        // host map primitive keeps normalization linear and avoids a single
-        // million-iteration while loop or per-element list rebuild.
-        give back map(items, _mev_normalize_byte)
+    to _mev_list_tail(items)
+        set mev_lt_out to []
+        set mev_lt_index to 1
+        while mev_lt_index < length(items)
+            append("mev_lt_out", items[mev_lt_index])
+            set mev_lt_index to mev_lt_index + 1
+        end
+        give back mev_lt_out
     end
 
     // Canonical byte commitment: byte lists are normalized to plain integers
     // once at build time (see _mev_build_view), so this encoding is
-    // unambiguous. Hash the byte list directly instead of serializing it to
-    // a multi-megabyte temporary text string; length-prefix the digest so the
-    // commitment remains domain separated and canonical for both number and
-    // decimal caller representations.
+    // unambiguous. The byte count is length-prefixed and every element is a
+    // normalized integer 0..255, so number-vs-decimal caller representations
+    // of the same buffer always produce the same commitment and distinct
+    // buffers cannot collide through textual serialization.
     to _mev_view_content_hash(data, total)
-        set mev_vch_digest to nothing
-        try
-            set mev_vch_digest to hash_sha256(data)
-        catch problem
-            _mev_fail("buffer view content could not be hashed")
-        end
-        if not is_text(mev_vch_digest) then
-            _mev_fail("buffer view content could not be hashed")
-        end
-        give back hash_sha256("mev-bytes|" + to_text(total) + "|" + mev_vch_digest)
+        give back hash_sha256("mev-bytes|" + to_text(total) + "|" + to_text(data))
     end
 
     to _mev_view_binding(scope, data, total)
         give back hash_sha256(to_text(scope) + "|" + to_text(total) + "|" + _mev_view_content_hash(data, total))
     end
 
-    // Fixed-length digest comparison for registry entries. Tokens are bearer
-    // capabilities, not secrets; the fixed-length loop simply avoids host
-    // slicing errors on malformed internal values and scans consistently.
+    // Full-digest token comparison: both operands are hashed to a fixed
+    // 64-character digest and every character is compared without early exit.
+    // Both lengths are validated before any slicing so malformed internal
+    // inputs answer "no" instead of raising a host slice error. Callers
+    // compute the digest once and reuse it across registry entries, and every
+    // candidate entry runs the full fixed-length comparison unconditionally
+    // (no digest string equality prefilter) so timing does not leak matches.
     to _mev_digest_equal(left, right)
         if not is_text(left) or not is_text(right) then
             give back no
@@ -590,9 +535,7 @@ module media_ebml_varint
     end
 
     // Value-level byte list equality used by verify_view to compare a
-    // validated alias directly against the canonical registry snapshot. Both
-    // sides are canonical immutable lists under Redblue value semantics, so
-    // the host compares them directly without a per-byte interpreter loop.
+    // validated alias directly against the canonical registry snapshot.
     to _mev_bytes_equal(left, right)
         if not is_list(left) or not is_list(right) then
             give back no
@@ -600,38 +543,52 @@ module media_ebml_varint
         if length(left) is not length(right) then
             give back no
         end
-        set mev_be_match to no
-        try
-            set mev_be_match to left is right
-        catch problem
-            set mev_be_match to no
+        set mev_be_index to 0
+        while mev_be_index < length(left)
+            if _mev_to_whole(left[mev_be_index], "byte") is not _mev_to_whole(right[mev_be_index], "byte") then
+                give back no
+            end
+            set mev_be_index to mev_be_index + 1
         end
-        if mev_be_match is yes then
-            give back yes
-        end
-        // Mixed number/decimal element representations are not directly
-        // comparable in the host, but canonicalizing through map keeps a large
-        // decimal alias linear and representation-independent.
-        set mev_be_normalized to map(left, _mev_normalize_byte)
-        try
-            set mev_be_match to mev_be_normalized is right
-        catch problem
-            set mev_be_match to no
-        end
-        give back mev_be_match
+        give back yes
     end
 
     to _mev_token_equal(left, right)
         if not is_text(left) or not is_text(right) then
             give back no
         end
-        if length(left) > _mev_token_length_limit or length(right) > _mev_token_length_limit then
-            give back no
-        end
         if _mev_digest_equal(hash_sha256(left), hash_sha256(right)) is yes then
             give back length(left) is length(right)
         end
         give back no
+    end
+
+    to _mev_registry_count(registry, scope, cursor_flag)
+        set mev_rc_count to 0
+        for each mev_rc_entry in registry
+            if mev_rc_entry.scope is scope and mev_rc_entry.cursor is cursor_flag then
+                set mev_rc_count to mev_rc_count + 1
+            end
+        end
+        give back mev_rc_count
+    end
+
+    to _mev_registry_cursor_total(registry)
+        set mev_rct_count to 0
+        for each mev_rct_entry in registry
+            if mev_rct_entry.cursor is yes then
+                set mev_rct_count to mev_rct_count + 1
+            end
+        end
+        give back mev_rct_count
+    end
+
+    to _mev_registry_total_bytes(registry)
+        set mev_rtb_total to 0
+        for each mev_rtb_entry in registry
+            set mev_rtb_total to mev_rtb_total + mev_rtb_entry.length
+        end
+        give back mev_rtb_total
     end
 
     // Drop only entries owned by the requesting scope and only never cursor
@@ -683,37 +640,36 @@ module media_ebml_varint
         give back yes
     end
 
+    to _mev_test_fail_next_token()
+        set _mev_test_token_fail to yes
+        give back yes
+    end
+
     to _mev_new_view_token(scope, serial, binding)
-        // CSPRNG-only capability material: mix two independent fresh host
-        // uuid_generate samples through SHA-256, requiring distinct non-empty
-        // values as a minimal entropy health check. Fail closed rather than
-        // falling back to a weak source when generation is unavailable or
-        // obviously degenerate.
+        if _mev_test_token_fail is yes then
+            set _mev_test_token_fail to no
+            _mev_fail("injected token generation failure")
+        end
+        // CSPRNG-only capability material: prefer the host OS uuid_generate
+        // source mixed through SHA-256, and fail closed rather than falling
+        // back to a weak PRNG when no secure source is available.
         set mev_nt_seed to ""
-        set mev_nt_previous to nothing
-        set mev_nt_samples to 0
         set mev_nt_try to 0
-        while mev_nt_try < 6 and mev_nt_samples < 2
-            set mev_nt_uuid to nothing
+        while mev_nt_try < 2 and mev_nt_seed is ""
             try
                 set mev_nt_uuid to uuid_generate()
-            catch problem
-                set mev_nt_uuid to nothing
-            end
-            if mev_nt_uuid is not nothing then
-                set mev_nt_text to to_text(mev_nt_uuid)
-                if is_text(mev_nt_text) and length(mev_nt_text) >= 16 and mev_nt_text is not mev_nt_previous then
-                    set mev_nt_seed to mev_nt_seed + "|" + mev_nt_text
-                    set mev_nt_previous to mev_nt_text
-                    set mev_nt_samples to mev_nt_samples + 1
+                if mev_nt_uuid is not nothing then
+                    set mev_nt_seed to to_text(mev_nt_uuid)
                 end
+            catch problem
+                set mev_nt_seed to mev_nt_seed
             end
             set mev_nt_try to mev_nt_try + 1
         end
-        if mev_nt_samples < 2 then
-            _mev_fail("buffer view token requires a healthy CSPRNG source")
+        if length(mev_nt_seed) is 0 then
+            _mev_fail("buffer view token requires a CSPRNG source")
         end
-        set mev_nt_material to "media_ebml_varint|view|" + to_text(scope) + "|" + to_text(serial) + "|" + binding + mev_nt_seed
+        set mev_nt_material to "media_ebml_varint|view|" + to_text(scope) + "|" + to_text(serial) + "|" + binding + "|" + mev_nt_seed
         give back "mevbuf-" + hash_sha256(mev_nt_material)
     end
 
@@ -783,24 +739,16 @@ module media_ebml_varint
         if mev_rv_is_cursor is yes then
             // Cursors have independent entry and byte budgets with per-scope
             // fair-share quotas. They never consume view capacity/bytes.
-            // Existing scopes leave a reserved slice of global capacity for a
-            // scope presenting its first cursor.
             if mev_rv_scope_cursors >= _mev_cursor_registry_scope_limit then
                 _mev_fail("cursor registry limit reached for this scope")
             end
-            set mev_rv_cursor_global_entry_cap to _mev_cursor_registry_global_limit
-            set mev_rv_cursor_global_byte_cap to _mev_cursor_registry_byte_limit
-            if mev_rv_scope_cursors > 0 then
-                set mev_rv_cursor_global_entry_cap to _mev_cursor_registry_global_limit - _mev_cursor_registry_reserved_entries
-                set mev_rv_cursor_global_byte_cap to _mev_cursor_registry_byte_limit - _mev_cursor_registry_reserved_bytes
-            end
-            if mev_rv_cursors + 1 > mev_rv_cursor_global_entry_cap then
+            if mev_rv_cursors >= _mev_cursor_registry_global_limit then
                 _mev_fail("cursor registry global limit reached")
             end
             if mev_rv_scope_cursor_bytes + total > _mev_cursor_registry_scope_byte_limit then
                 _mev_fail("cursor registry byte quota reached for this scope")
             end
-            if mev_rv_cursor_bytes + total > mev_rv_cursor_global_byte_cap then
+            if mev_rv_cursor_bytes + total > _mev_cursor_registry_byte_limit then
                 _mev_fail("cursor registry byte budget is full")
             end
         else
@@ -809,16 +757,10 @@ module media_ebml_varint
             // cursor, and do not mutate yet.
             set mev_rv_removed_bytes to 0
             set mev_rv_over to no
-            set mev_rv_view_global_entry_cap to _mev_view_registry_global_limit
-            set mev_rv_view_global_byte_cap to _mev_view_registry_byte_limit
-            if mev_rv_scope_noncursors > 0 then
-                set mev_rv_view_global_entry_cap to _mev_view_registry_global_limit - _mev_view_registry_reserved_entries
-                set mev_rv_view_global_byte_cap to _mev_view_registry_byte_limit - _mev_view_registry_reserved_bytes
-            end
-            if mev_rv_view_count + 1 > mev_rv_view_global_entry_cap then
+            if mev_rv_view_count + 1 > _mev_view_registry_global_limit then
                 set mev_rv_over to yes
             end
-            if mev_rv_view_bytes + total > mev_rv_view_global_byte_cap then
+            if mev_rv_view_bytes + total > _mev_view_registry_byte_limit then
                 set mev_rv_over to yes
             end
             if mev_rv_scope_noncursors + 1 > _mev_view_registry_limit then
@@ -831,10 +773,10 @@ module media_ebml_varint
                 set mev_rv_removed_bytes to mev_rv_removed_bytes + mev_rv_evict_lengths[mev_rv_evictions]
                 set mev_rv_evictions to mev_rv_evictions + 1
                 set mev_rv_over to no
-                if mev_rv_view_count - mev_rv_evictions + 1 > mev_rv_view_global_entry_cap then
+                if mev_rv_view_count - mev_rv_evictions + 1 > _mev_view_registry_global_limit then
                     set mev_rv_over to yes
                 end
-                if mev_rv_view_bytes - mev_rv_removed_bytes + total > mev_rv_view_global_byte_cap then
+                if mev_rv_view_bytes - mev_rv_removed_bytes + total > _mev_view_registry_byte_limit then
                     set mev_rv_over to yes
                 end
                 if mev_rv_scope_noncursors - mev_rv_evictions + 1 > _mev_view_registry_limit then
@@ -851,10 +793,10 @@ module media_ebml_varint
                 if mev_rv_scope_noncursor_bytes - mev_rv_removed_bytes + total > _mev_view_registry_scope_byte_limit then
                     _mev_fail("view registry byte quota reached for this scope")
                 end
-                if mev_rv_view_count - mev_rv_evictions + 1 > mev_rv_view_global_entry_cap then
+                if mev_rv_view_count - mev_rv_evictions + 1 > _mev_view_registry_global_limit then
                     _mev_fail("view registry is full; release or detach unused views in this scope")
                 end
-                if mev_rv_view_bytes - mev_rv_removed_bytes + total > mev_rv_view_global_byte_cap then
+                if mev_rv_view_bytes - mev_rv_removed_bytes + total > _mev_view_registry_byte_limit then
                     _mev_fail("view registry byte budget is full for this scope")
                 end
                 _mev_fail("view registry is full; release or detach unused views in this scope")
@@ -898,14 +840,12 @@ module media_ebml_varint
             give back nothing
         end
         set mev_lv_digest to hash_sha256(token)
-        set mev_lv_found to nothing
         for each mev_lv_entry in _mev_view_registry
-            set mev_lv_match to _mev_digest_equal(mev_lv_entry.token_digest, mev_lv_digest)
-            if mev_lv_match is yes and mev_lv_found is nothing then
-                set mev_lv_found to mev_lv_entry
+            if _mev_digest_equal(mev_lv_entry.token_digest, mev_lv_digest) is yes then
+                give back mev_lv_entry
             end
         end
-        give back mev_lv_found
+        give back nothing
     end
 
     // Remove a matching live entry in one pass and return it (or nothing).
@@ -1176,109 +1116,6 @@ module media_ebml_varint
         give back mev_cva_token
     end
 
-    // Option keys come from caller-controlled records. Only a small ASCII
-    // alphabet is echoed into error text so control characters cannot be
-    // injected into logs or terminal output.
-    to _mev_safe_key(name)
-        if not is_text(name) then
-            give back "<non-text>"
-        end
-        set mev_sk_out to ""
-        set mev_sk_index to 0
-        set mev_sk_limit to length(name)
-        if mev_sk_limit > 32 then
-            set mev_sk_limit to 32
-        end
-        while mev_sk_index < mev_sk_limit
-            set mev_sk_char to text.slice(name, mev_sk_index, 1)
-            if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-", mev_sk_char) is nothing then
-                set mev_sk_out to mev_sk_out + "?"
-            else
-                set mev_sk_out to mev_sk_out + mev_sk_char
-            end
-            set mev_sk_index to mev_sk_index + 1
-        end
-        if length(name) > 32 then
-            set mev_sk_out to mev_sk_out + "..."
-        end
-        give back mev_sk_out
-    end
-
-    to _mev_validate_keys(value, allowed, label)
-        for each mev_vk_name in keys(value)
-            if not (mev_vk_name is in allowed) then
-                _mev_fail("option " + label + " has unsupported key '" + _mev_safe_key(mev_vk_name) + "'")
-            end
-        end
-    end
-
-    // Full handle schema enforcement for token-bearing records. A handle
-    // returned by buffer_view/detach_view/cursor constructors has a fixed
-    // closed schema; token-bearing records must carry every required field
-    // (including the yes flags) and must not carry unknown keys. Witness keys
-    // from record-returning predicates are allowed only on the internal
-    // record-reconciliation path.
-    to _mev_check_handle_schema(value, label, allow_witness)
-        set mev_hs_cursor to no
-        if "cursor" is in keys(value) then
-            if collections.field(value, "cursor") is yes then
-                set mev_hs_cursor to yes
-            else if collections.field(value, "cursor") is not no then
-                _mev_fail(label + " handle cursor flag must be yes or no")
-            end
-        end
-        set mev_hs_witness to [
-            "value", "value_decimal", "raw", "raw_decimal", "unknown",
-            "is_unknown", "unknown_size", "sentinel", "all_ones",
-            "marker_included", "marker", "max", "sentinel_value", "minimal",
-            "id", "width", "start", "offset", "next", "end_offset"
-        ]
-        if mev_hs_cursor is yes then
-            set mev_hs_allowed to [
-                "kind", "view", "validated", "immutable", "cursor",
-                "cursor_kind", "scope", "session", "length", "size", "offset",
-                "start", "lenient", "allow_unknown", "max_id_length", "done",
-                "binding", "token", "view_token", "handle"
-            ]
-            if allow_witness is yes then
-                for each mev_hs_item in mev_hs_witness
-                    append("mev_hs_allowed", mev_hs_item)
-                end
-            end
-            _mev_validate_keys(value, mev_hs_allowed, label + " cursor handle")
-            set mev_hs_required to [
-                "view", "validated", "immutable", "cursor", "cursor_kind",
-                "scope", "session", "length", "size", "offset", "start",
-                "lenient", "allow_unknown", "max_id_length", "done", "binding",
-                "token", "view_token", "handle"
-            ]
-        else
-            set mev_hs_allowed to [
-                "kind", "view", "validated", "immutable", "detached",
-                "redacted", "scope", "session", "length", "size", "data",
-                "bytes", "buffer", "binding", "token", "view_token", "handle"
-            ]
-            if allow_witness is yes then
-                for each mev_hs_item in mev_hs_witness
-                    append("mev_hs_allowed", mev_hs_item)
-                end
-                append("mev_hs_allowed", "allow_unknown")
-                append("mev_hs_allowed", "max_id_length")
-            end
-            _mev_validate_keys(value, mev_hs_allowed, label + " buffer view handle")
-            set mev_hs_required to [
-                "view", "validated", "immutable", "scope", "session", "length",
-                "size", "data", "bytes", "buffer", "binding", "token",
-                "view_token", "handle"
-            ]
-        end
-        for each mev_hs_key in mev_hs_required
-            if not (mev_hs_key is in keys(value)) then
-                _mev_fail(label + " handle is missing required field " + mev_hs_key)
-            end
-        end
-    end
-
     to _mev_option_bool(value, label)
         if value is yes then
             give back yes
@@ -1294,13 +1131,6 @@ module media_ebml_varint
         set _mev_view_work_remaining to _mev_view_work_remaining - 1
         if _mev_view_work_remaining < 0 then
             _mev_fail(label + " buffer view validation work budget exceeded")
-        end
-    end
-
-    to _mev_record_spend(label)
-        set _mev_record_work_remaining to _mev_record_work_remaining - 1
-        if _mev_record_work_remaining < 0 then
-            _mev_fail(label + " record validation work budget exceeded")
         end
     end
 
@@ -1331,7 +1161,6 @@ module media_ebml_varint
         if depth > _mev_view_max_nesting then
             _mev_fail(label + " buffer view nesting exceeds the maximum depth of " + to_text(_mev_view_max_nesting))
         end
-        _mev_check_handle_schema(record, label, no)
         _mev_check_view_aliases(record, label)
         _mev_check_view_flags(record, label)
         set mev_hr_scope to _mev_view_record_scope(record)
@@ -1356,17 +1185,12 @@ module media_ebml_varint
     // (data/bytes/buffer) is fully validated and compared, and the work budget
     // caps the total alias validations so nested aliases cannot amplify work
     // beyond a constant factor.
-    to _mev_validate_view_graph(root_value, root_entry, root_label, root_depth, root_allow_witness)
-        set mev_vg_root_witness to no
-        if root_allow_witness is yes then
-            set mev_vg_root_witness to yes
-        end
+    to _mev_validate_view_graph(root_value, root_entry, root_label, root_depth)
         set mev_vg_queue to [{
             value: root_value,
             entry: root_entry,
             label: root_label,
-            depth: root_depth,
-            witness: mev_vg_root_witness
+            depth: root_depth
         }]
         set mev_vg_index to 0
         while mev_vg_index < length(mev_vg_queue)
@@ -1376,11 +1200,9 @@ module media_ebml_varint
             set mev_vg_entry to mev_vg_task.entry
             set mev_vg_label to mev_vg_task.label
             set mev_vg_depth to mev_vg_task.depth
-            set mev_vg_witness to mev_vg_task.witness
             if mev_vg_depth > _mev_view_max_nesting then
                 _mev_fail(mev_vg_label + " buffer view nesting exceeds the maximum depth of " + to_text(_mev_view_max_nesting))
             end
-            _mev_check_handle_schema(mev_vg_value, mev_vg_label, mev_vg_witness)
             _mev_check_view_aliases(mev_vg_value, mev_vg_label)
             _mev_check_view_flags(mev_vg_value, mev_vg_label)
             if "binding" is in keys(mev_vg_value) then
@@ -1405,15 +1227,14 @@ module media_ebml_varint
                         if mev_vg_nested.length is not mev_vg_entry.length then
                             _mev_fail(mev_vg_label + " buffer view data contradicts its registered length")
                         end
-                        if _mev_bytes_equal(mev_vg_nested.data, mev_vg_entry.data) is no then
+                        if mev_vg_nested.data is not mev_vg_entry.data then
                             _mev_fail(mev_vg_label + " buffer view data contradicts its registered token (aliases contradict)")
                         end
                         append("mev_vg_queue", {
                             value: mev_vg_item,
                             entry: mev_vg_nested,
                             label: mev_vg_alias_label,
-                            depth: mev_vg_depth + 1,
-                            witness: no
+                            depth: mev_vg_depth + 1
                         })
                     else
                         if not is_list(mev_vg_item) then
@@ -1427,7 +1248,7 @@ module media_ebml_varint
                         // immutable snapshots in Redblue, so an unchanged
                         // package-emitted alias compares in O(1) without
                         // rescanning megabytes on every sequential read.
-                        if _mev_bytes_equal(mev_vg_item, mev_vg_entry.data) is no then
+                        if mev_vg_item is not mev_vg_entry.data then
                             _mev_fail(mev_vg_label + " buffer view data contradicts its registered token (aliases contradict)")
                         end
                     end
@@ -1440,24 +1261,7 @@ module media_ebml_varint
     // Tokenless view-shaped records are the explicit unvalidated path: every
     // supplied alias and metadata field is validated and all aliases must agree
     // with the data snapshot.
-    to _mev_tokenless_view(value, label, depth, allow_witness)
-        set mev_tl_allowed to [
-            "kind", "view", "validated", "immutable", "detached", "redacted",
-            "scope", "session", "length", "size", "data", "bytes", "buffer",
-            "binding"
-        ]
-        if allow_witness is yes then
-            for each mev_tl_witness in [
-                "value", "value_decimal", "raw", "raw_decimal", "unknown",
-                "is_unknown", "unknown_size", "sentinel", "all_ones",
-                "marker_included", "marker", "max", "sentinel_value", "minimal",
-                "id", "width", "start", "offset", "next", "end_offset",
-                "allow_unknown", "max_id_length"
-            ]
-                append("mev_tl_allowed", mev_tl_witness)
-            end
-        end
-        _mev_validate_keys(value, mev_tl_allowed, label + " buffer view")
+    to _mev_tokenless_view(value, label, depth)
         set _mev_view_work_remaining to _mev_view_work_budget
         set mev_tl_scope to _mev_view_record_scope(value)
         _mev_check_view_flags(value, label)
@@ -1481,7 +1285,7 @@ module media_ebml_varint
                 if mev_tl_part.length is not mev_tl_built.length then
                     _mev_fail(label + " buffer view aliases contradict each other")
                 end
-                if _mev_bytes_equal(mev_tl_part.data, mev_tl_built.data) is no then
+                if mev_tl_part.data is not mev_tl_built.data then
                     _mev_fail(label + " buffer view aliases contradict each other")
                 end
             end
@@ -1503,14 +1307,10 @@ module media_ebml_varint
     // metadata field must agree with the canonical snapshot. Unknown, evicted,
     // or revoked tokens fail closed. Only a tokenless view-shaped record may
     // use its `data` field, and that path validates all aliases and metadata.
-    to _mev_view(value, label, depth, allow_witness)
+    to _mev_view(value, label, depth)
         set mev_v_depth to 0
         if depth is not nothing then
             set mev_v_depth to depth
-        end
-        set mev_v_allow_witness to no
-        if allow_witness is yes then
-            set mev_v_allow_witness to yes
         end
         if mev_v_depth is 0 then
             set _mev_view_work_remaining to _mev_view_work_budget
@@ -1527,30 +1327,22 @@ module media_ebml_varint
                 set mev_v_token to collections.field(value, "token")
             end
             if mev_v_token is not nothing then
-                _mev_check_handle_schema(value, label, mev_v_allow_witness)
                 set mev_v_entry to _mev_lookup_view(mev_v_token, mev_v_scope)
                 if mev_v_entry is nothing then
                     _mev_fail(label + " buffer view token is unknown, detached, revoked, or evicted")
                 end
+                if mev_v_entry.revoked is yes then
+                    _mev_fail(label + " buffer view handle was detached")
+                end
                 _mev_check_entry_role(value, mev_v_entry, label)
                 _mev_check_view_length(value, mev_v_entry.length, label)
-                _mev_validate_view_graph(value, mev_v_entry, label, mev_v_depth, mev_v_allow_witness)
+                _mev_validate_view_graph(value, mev_v_entry, label, mev_v_depth)
                 give back {data: mev_v_entry.data, length: mev_v_entry.length}
             end
-            set mev_v_built to _mev_tokenless_view(value, label, mev_v_depth + 1, mev_v_allow_witness)
+            set mev_v_built to _mev_tokenless_view(value, label, mev_v_depth + 1)
             give back mev_v_built
         end
-        if is_text(value) or is_list(value) then
-            set mev_v_cached to _mev_raw_cache_lookup(value)
-            if mev_v_cached is not nothing then
-                give back mev_v_cached
-            end
-        end
-        set mev_v_built to _mev_build_view(value, label)
-        if is_text(value) or is_list(value) then
-            _mev_raw_cache_store(value, mev_v_built)
-        end
-        give back mev_v_built
+        give back _mev_build_view(value, label)
     end
 
     // Public validated immutable view constructor. Decode repeatedly with the
@@ -1697,7 +1489,6 @@ module media_ebml_varint
         if not is_text(mev_rh_token) then
             _mev_fail(label + " token must be text")
         end
-        _mev_check_handle_schema(value, label, no)
         set mev_rh_taken to _mev_registry_take(mev_rh_token, mev_rh_scope, cursor_only, label)
         if mev_rh_taken is nothing then
             give back {released: no, ok: no, length: 0, size: 0, scope: mev_rh_scope}
@@ -1715,44 +1506,6 @@ module media_ebml_varint
 
     to release_cursor(cursor)
         give back _mev_release_handle(cursor, "cursor", yes)
-    end
-
-    // Process-local registry inspection and explicit cleanup API. Tests and
-    // long-lived hosts can query occupancy and clear stale handles without
-    // relying on private module fields.
-    to registry_status()
-        set mev_rs_entries to length(_mev_view_registry)
-        set mev_rs_views to 0
-        set mev_rs_cursors to 0
-        set mev_rs_bytes to 0
-        set mev_rs_view_bytes to 0
-        set mev_rs_cursor_bytes to 0
-        for each mev_rs_entry in _mev_view_registry
-            set mev_rs_bytes to mev_rs_bytes + mev_rs_entry.length
-            if mev_rs_entry.cursor is yes then
-                set mev_rs_cursors to mev_rs_cursors + 1
-                set mev_rs_cursor_bytes to mev_rs_cursor_bytes + mev_rs_entry.length
-            else
-                set mev_rs_views to mev_rs_views + 1
-                set mev_rs_view_bytes to mev_rs_view_bytes + mev_rs_entry.length
-            end
-        end
-        give back {
-            entries: mev_rs_entries,
-            views: mev_rs_views,
-            cursors: mev_rs_cursors,
-            bytes: mev_rs_bytes,
-            view_bytes: mev_rs_view_bytes,
-            cursor_bytes: mev_rs_cursor_bytes
-        }
-    end
-
-    to reset_registry()
-        set mev_rr_cleared to length(_mev_view_registry)
-        set _mev_view_registry to []
-        set _mev_view_serial to 0
-        set _mev_raw_cache to []
-        give back {ok: yes, cleared: mev_rr_cleared}
     end
 
     // Explicit full-content verification of a handle: recomputes the SHA-256
@@ -1800,71 +1553,74 @@ module media_ebml_varint
                         give back {ok: no, verified: no, length: mev_vv_length, size: mev_vv_length, scope: mev_vv_scope}
                     end
                 end
-                // Verification requires a live registered capability; a
-                // tokenless/incomplete record can never report verified: yes.
-                if not ("token" is in keys(value)) then
-                    give back {ok: no, verified: no, length: 0, size: 0, scope: mev_vv_scope}
-                end
-                _mev_check_handle_schema(value, "verify", no)
-                set mev_vv_entry to _mev_lookup_view_token(collections.field(value, "token"))
-                if mev_vv_entry is nothing then
-                    give back {ok: no, verified: no, length: 0, size: 0, scope: mev_vv_scope}
-                end
-                if mev_vv_entry.scope is not mev_vv_scope then
-                    give back {ok: no, verified: no, length: 0, size: 0, scope: mev_vv_scope}
-                end
-                _mev_check_entry_role(value, mev_vv_entry, "verify")
-                set mev_vv_ok to no
-                if mev_vv_entry.binding is _mev_view_binding(mev_vv_entry.scope, mev_vv_entry.data, mev_vv_entry.length) then
-                    set mev_vv_ok to yes
-                end
-                if mev_vv_ok is yes then
-                    if "binding" is in keys(value) then
+                if "token" is in keys(value) then
+                    set mev_vv_entry to _mev_lookup_view_token(collections.field(value, "token"))
+                    if mev_vv_entry is nothing then
+                        give back {ok: no, verified: no, length: 0, size: 0, scope: mev_vv_scope}
+                    end
+                    if mev_vv_entry.scope is not mev_vv_scope then
+                        give back {ok: no, verified: no, length: 0, size: 0, scope: mev_vv_scope}
+                    end
+                    if mev_vv_entry.revoked is yes then
+                        give back {ok: no, verified: no, length: mev_vv_entry.length, size: mev_vv_entry.length, scope: mev_vv_scope}
+                    end
+                    _mev_check_entry_role(value, mev_vv_entry, "verify")
+                    set mev_vv_ok to no
+                    if mev_vv_entry.binding is _mev_view_binding(mev_vv_entry.scope, mev_vv_entry.data, mev_vv_entry.length) then
+                        set mev_vv_ok to yes
+                    end
+                    if mev_vv_ok is yes and "binding" is in keys(value) then
                         set mev_vv_declared to collections.field(value, "binding")
                         if not is_text(mev_vv_declared) or mev_vv_declared is not mev_vv_entry.binding then
                             set mev_vv_ok to no
                         end
                     end
-                end
-                if mev_vv_ok is yes then
-                    for each mev_vv_alias in ["data", "bytes", "buffer"]
-                        if mev_vv_alias is in keys(value) then
-                            set mev_vv_item to collections.field(value, mev_vv_alias)
-                            if not is_list(mev_vv_item) then
-                                set mev_vv_ok to no
-                            else if length(mev_vv_item) is not mev_vv_entry.length then
-                                set mev_vv_ok to no
-                            else
-                                set mev_vv_built to nothing
-                                try
-                                    set mev_vv_built to _mev_build_view(mev_vv_item, "buffer view " + mev_vv_alias)
-                                catch problem
+                    if mev_vv_ok is yes then
+                        for each mev_vv_alias in ["data", "bytes", "buffer"]
+                            if mev_vv_alias is in keys(value) then
+                                set mev_vv_item to collections.field(value, mev_vv_alias)
+                                if not is_list(mev_vv_item) then
+                                    set mev_vv_ok to no
+                                else if length(mev_vv_item) is not mev_vv_entry.length then
+                                    set mev_vv_ok to no
+                                else
                                     set mev_vv_built to nothing
-                                end
-                                if mev_vv_built is nothing then
-                                    set mev_vv_ok to no
-                                else if _mev_view_binding(mev_vv_entry.scope, mev_vv_built.data, mev_vv_built.length) is not mev_vv_entry.binding then
-                                    set mev_vv_ok to no
-                                else if _mev_bytes_equal(mev_vv_built.data, mev_vv_entry.data) is no then
-                                    set mev_vv_ok to no
+                                    try
+                                        set mev_vv_built to _mev_build_view(mev_vv_item, "buffer view " + mev_vv_alias)
+                                    catch problem
+                                        set mev_vv_built to nothing
+                                    end
+                                    if mev_vv_built is nothing then
+                                        set mev_vv_ok to no
+                                    else if _mev_view_binding(mev_vv_entry.scope, mev_vv_built.data, mev_vv_built.length) is not mev_vv_entry.binding then
+                                        set mev_vv_ok to no
+                                    else if _mev_bytes_equal(mev_vv_built.data, mev_vv_entry.data) is no then
+                                        // Direct value comparison against the
+                                        // canonical snapshot: the binding hash
+                                        // alone never decides alias trust.
+                                        set mev_vv_ok to no
+                                    end
                                 end
                             end
                         end
                     end
-                end
-                if "length" is in keys(value) then
-                    if _mev_record_count(collections.field(value, "length"), "buffer view length") is not mev_vv_entry.length then
-                        set mev_vv_ok to no
+                    if "length" is in keys(value) then
+                        if _mev_record_count(collections.field(value, "length"), "buffer view length") is not mev_vv_entry.length then
+                            set mev_vv_ok to no
+                        end
                     end
-                end
-                if "size" is in keys(value) then
-                    if _mev_record_count(collections.field(value, "size"), "buffer view size") is not mev_vv_entry.length then
-                        set mev_vv_ok to no
+                    if "size" is in keys(value) then
+                        if _mev_record_count(collections.field(value, "size"), "buffer view size") is not mev_vv_entry.length then
+                            set mev_vv_ok to no
+                        end
                     end
+                    give back {ok: mev_vv_ok, verified: mev_vv_ok, length: mev_vv_entry.length, size: mev_vv_entry.length, scope: mev_vv_scope}
                 end
-                give back {ok: mev_vv_ok, verified: mev_vv_ok, length: mev_vv_entry.length, size: mev_vv_entry.length, scope: mev_vv_scope}
             end
-            give back {ok: no, verified: no, length: 0, size: 0, scope: mev_vv_scope}
+            // Tokenless view-shaped record: fully validate every alias,
+            // binding and length witness before reporting verified.
+            set mev_vv_inner to _mev_tokenless_view(value, "verify", 1)
+            give back {ok: yes, verified: yes, length: mev_vv_inner.length, size: mev_vv_inner.length, scope: mev_vv_scope}
         catch problem
             give back {ok: no, verified: no, length: 0, size: 0, scope: mev_vv_scope}
         end
@@ -1882,6 +1638,42 @@ module media_ebml_varint
             give back decimal.to_number(mev_ba_item)
         end
         give back mev_ba_item
+    end
+
+    // Option keys come from caller-controlled records. Only a small ASCII
+    // alphabet is echoed into error text so control characters cannot be
+    // injected into logs or terminal output.
+    to _mev_safe_key(name)
+        if not is_text(name) then
+            give back "<non-text>"
+        end
+        set mev_sk_out to ""
+        set mev_sk_index to 0
+        set mev_sk_limit to length(name)
+        if mev_sk_limit > 32 then
+            set mev_sk_limit to 32
+        end
+        while mev_sk_index < mev_sk_limit
+            set mev_sk_char to text.slice(name, mev_sk_index, 1)
+            if text.index_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-", mev_sk_char) is nothing then
+                set mev_sk_out to mev_sk_out + "?"
+            else
+                set mev_sk_out to mev_sk_out + mev_sk_char
+            end
+            set mev_sk_index to mev_sk_index + 1
+        end
+        if length(name) > 32 then
+            set mev_sk_out to mev_sk_out + "..."
+        end
+        give back mev_sk_out
+    end
+
+    to _mev_validate_keys(value, allowed, label)
+        for each mev_vk_name in keys(value)
+            if not (mev_vk_name is in allowed) then
+                _mev_fail("option " + label + " has unsupported key '" + _mev_safe_key(mev_vk_name) + "'")
+            end
+        end
     end
 
     to _mev_note_bool(current, candidate, label)
@@ -2038,28 +1830,24 @@ module media_ebml_varint
         give back mev_sb_out
     end
 
-    to _mev_read_raw_validated(view, offset, label)
+    to _mev_read_raw(data, offset, label)
+        set mev_rr_view to _mev_view(data, label)
         set mev_rr_start to _mev_count(offset, "offset", 0)
-        if mev_rr_start >= view.length then
+        if mev_rr_start >= mev_rr_view.length then
             _mev_fail("data ends before the vint begins")
         end
-        set mev_rr_first to _mev_byte_at(view, mev_rr_start)
+        set mev_rr_first to _mev_byte_at(mev_rr_view, mev_rr_start)
         set mev_rr_width to _mev_marker_width(mev_rr_first)
-        if mev_rr_width > view.length - mev_rr_start then
+        if mev_rr_width > mev_rr_view.length - mev_rr_start then
             _mev_fail("vint is truncated before its declared " + to_text(mev_rr_width) + "-byte width")
         end
         set mev_rr_raw to _mev_zero
         set mev_rr_index to 0
         while mev_rr_index < mev_rr_width
-            set mev_rr_raw to mev_rr_raw * _mev_256 + decimal.from_number(_mev_byte_at(view, mev_rr_start + mev_rr_index))
+            set mev_rr_raw to mev_rr_raw * _mev_256 + decimal.from_number(_mev_byte_at(mev_rr_view, mev_rr_start + mev_rr_index))
             set mev_rr_index to mev_rr_index + 1
         end
-        give back {bytes: _mev_slice_bytes(view.data, mev_rr_start, mev_rr_width), start: mev_rr_start, offset: mev_rr_start, width: mev_rr_width, raw: mev_rr_raw, first: mev_rr_first, next: mev_rr_start + mev_rr_width, end_offset: mev_rr_start + mev_rr_width, size: mev_rr_width, length: mev_rr_width}
-    end
-
-    to _mev_read_raw(data, offset, label)
-        set mev_rr_view to _mev_view(data, label)
-        give back _mev_read_raw_validated(mev_rr_view, offset, label)
+        give back {bytes: _mev_slice_bytes(mev_rr_view.data, mev_rr_start, mev_rr_width), buffer: mev_rr_view.data, start: mev_rr_start, offset: mev_rr_start, width: mev_rr_width, raw: mev_rr_raw, first: mev_rr_first, next: mev_rr_start + mev_rr_width, end_offset: mev_rr_start + mev_rr_width, size: mev_rr_width, length: mev_rr_width}
     end
 
     to _mev_size_at(data, offset, options)
@@ -2115,7 +1903,8 @@ module media_ebml_varint
             allow_unknown: mev_sa_args.allow_unknown,
             kind: "size",
             marker_included: no,
-            bytes: mev_sa_raw.bytes
+            bytes: mev_sa_raw.bytes,
+            buffer: mev_sa_raw.buffer
         }
     end
 
@@ -2171,7 +1960,8 @@ module media_ebml_varint
             max_id_length: mev_ea_args.max_id_length,
             kind: "element_id",
             marker_included: yes,
-            bytes: mev_ea_raw.bytes
+            bytes: mev_ea_raw.bytes,
+            buffer: mev_ea_raw.buffer
         }
     end
 
@@ -2187,7 +1977,7 @@ module media_ebml_varint
     // step performs constant-size handle checks instead of rescanning the
     // whole buffer. This removes the quadratic cost of calling read_vint_at
     // repeatedly on a raw list or text buffer.
-    to _mev_cursor_record(data, offset, options, allowed, kind)
+    to _mev_cursor_record(data, offset, options, allowed, kind, extra)
         set mev_cr_args to _mev_read_args(offset, options, allowed, yes, no, _mev_max_id_length)
         set mev_cr_scope to nothing
         if is_record(offset) then
@@ -2238,11 +2028,11 @@ module media_ebml_varint
     end
 
     to vint_cursor(data, offset, options)
-        give back _mev_cursor_record(data, offset, options, ["offset", "allow_non_minimal", "lenient", "strict", "allow_unknown", "scope", "session"], "size")
+        give back _mev_cursor_record(data, offset, options, ["offset", "allow_non_minimal", "lenient", "strict", "allow_unknown", "scope", "session"], "size", {max_id_length: _mev_max_id_length})
     end
 
     to element_id_cursor(data, offset, options)
-        give back _mev_cursor_record(data, offset, options, ["offset", "max_id_length", "scope", "session"], "element_id")
+        give back _mev_cursor_record(data, offset, options, ["offset", "max_id_length", "scope", "session"], "element_id", {max_id_length: _mev_max_id_length})
     end
 
     to _mev_cursor_options(cursor)
@@ -2435,62 +2225,35 @@ module media_ebml_varint
     end
 
     // Single-pass decode of every size VINT in the buffer. Bounded to 65536
-    // records and to a total output byte budget (metadata charge plus consumed
-    // bytes) so a dense 1 MiB input cannot exhaust memory; use vint_cursor for
-    // streaming beyond those bounds. The temporary cursor is revoked on every
-    // success and failure path, including unexpected host error classes.
-    to _mev_read_all_run(cursor, token)
-        set mev_rav_cursor to cursor
+    // records so a dense 1 MiB input cannot exhaust memory; use vint_cursor
+    // for streaming beyond that bound.
+    to read_all_vints(data, options)
+        set mev_rav_cursor to vint_cursor(data, options)
+        set mev_rav_token to mev_rav_cursor.token
         set mev_rav_out to []
         set mev_rav_index to 0
-        set mev_rav_cost to 0
         try
-            while mev_rav_index <= _mev_read_all_record_limit
+            while mev_rav_index <= 65536
                 set mev_rav_step to cursor_next(mev_rav_cursor)
                 if mev_rav_step.record is nothing then
-                    _mev_registry_revoke(token, nothing, yes)
-                    give back {ok: yes, out: mev_rav_out, message: ""}
+                    _mev_registry_revoke(mev_rav_token, nothing, yes)
+                    give back mev_rav_out
                 end
-                if mev_rav_index >= _mev_read_all_record_limit then
-                    _mev_registry_revoke(token, nothing, yes)
+                if mev_rav_index >= 65536 then
+                    _mev_registry_revoke(mev_rav_token, nothing, yes)
                     _mev_fail("sequence exceeds the 65536 record decode limit; use vint_cursor for streaming")
                 end
-                set mev_rav_record to mev_rav_step.record
-                set mev_rav_record_cost to 64 + mev_rav_record.size
-                if mev_rav_cost + mev_rav_record_cost > _mev_read_all_output_limit then
-                    _mev_registry_revoke(token, nothing, yes)
-                    _mev_fail("sequence output exceeds the bounded read_all_vints result budget; use vint_cursor for streaming")
-                end
-                set mev_rav_cost to mev_rav_cost + mev_rav_record_cost
-                append("mev_rav_out", mev_rav_record)
+                append("mev_rav_out", mev_rav_step.record)
                 set mev_rav_cursor to mev_rav_step.cursor
                 set mev_rav_index to mev_rav_index + 1
             end
         catch error of Runtime failure
-            _mev_registry_revoke(token, nothing, yes)
-            give back {ok: no, out: [], message: to_text(failure.message)}
-        end
-        _mev_registry_revoke(token, nothing, yes)
-        give back {ok: no, out: [], message: "sequence exceeds the bounded decode limit"}
-    end
-
-    to read_all_vints(data, options)
-        set mev_rav_cursor to vint_cursor(data, options)
-        set mev_rav_token to mev_rav_cursor.token
-        set mev_rav_result to nothing
-        try
-            set mev_rav_result to _mev_read_all_run(mev_rav_cursor, mev_rav_token)
-        catch error
+            // Any malformed input error path must revoke the registered
+            // cursor token so repeated failures cannot exhaust cursor slots.
             _mev_registry_revoke(mev_rav_token, nothing, yes)
-            _mev_fail("read_all_vints aborted on an unexpected host error")
+            _mev_fail(to_text(failure.message))
         end
-        if mev_rav_result is nothing then
-            _mev_fail("read_all_vints aborted without a result")
-        end
-        if mev_rav_result.ok is not yes then
-            _mev_fail(to_text(mev_rav_result.message))
-        end
-        give back mev_rav_result.out
+        give back mev_rav_out
     end
 
     to _mev_uint_at(data, offset, length)
@@ -2675,32 +2438,23 @@ module media_ebml_varint
 
     to _mev_is_sentinel(value, width)
         set mev_is_width to _mev_width(width, "width", 1)
-        // Normalize every numeric input to one canonical decimal before the
-        // range rule so number-vs-decimal representation cannot change the
-        // predicate answer or trigger an unrelated exact-integer error.
-        set mev_is_value to nothing
+        // Width is validated first, then out-of-range magnitudes are simply
+        // not sentinels instead of being expanded into decimal arithmetic.
+        // Numbers above the exact-integer bound are not silently coerced.
         if is_number(value) then
             if not _mev_is_finite_number(value) then
                 _mev_fail("value must be a finite number")
             end
-            if value < 0 or value > 72057594037927935 then
-                give back no
+            if value > 9007199254740992 or value < 0 - 9007199254740992 then
+                _mev_fail("value magnitude exceeds the exact integer number range; pass a decimal")
             end
-            if value is not math.floor(value) then
-                _mev_fail("value must be a whole number")
-            end
-            set mev_is_value to decimal.from_number(value)
-        else if type_of(value) is "decimal" then
+        end
+        if type_of(value) is "decimal" then
             if value < _mev_zero or value > _mev_max_vint + _mev_one then
                 give back no
             end
-            if value % _mev_one is not _mev_zero then
-                _mev_fail("value must be a whole number")
-            end
-            set mev_is_value to value
-        else
-            set mev_is_value to _mev_to_whole(value, "value")
         end
+        set mev_is_value to _mev_to_whole(value, "value")
         set mev_is_sentinel_value to _mev_pow2(7 * mev_is_width) - _mev_one
         if mev_is_value is mev_is_sentinel_value then
             give back yes
@@ -2737,42 +2491,19 @@ module media_ebml_varint
         give back {offset: mev_ba_offset, width: mev_ba_width}
     end
 
-    to _mev_raw_unknown(raw, opts)
-        if opts.width is not nothing then
-            if raw.width is not opts.width then
+    to _mev_bytes_unknown(value, width)
+        set mev_bu_opts to _mev_bytes_arg(width)
+        set mev_bu_raw to _mev_read_raw(value, mev_bu_opts.offset, "data")
+        if mev_bu_opts.width is not nothing then
+            if mev_bu_raw.width is not mev_bu_opts.width then
                 give back no
             end
         end
-        set mev_rx_marker to _mev_pow2(7 * raw.width)
-        if raw.raw is mev_rx_marker * _mev_two - _mev_one then
+        set mev_bu_marker to _mev_pow2(7 * mev_bu_raw.width)
+        if mev_bu_raw.raw is mev_bu_marker * _mev_two - _mev_one then
             give back yes
         end
         give back no
-    end
-
-    to _mev_bytes_unknown_from_view(view, opts)
-        if view.length is 0 or opts.offset >= view.length then
-            give back no
-        end
-        set mev_bu_raw to _mev_read_raw_validated(view, opts.offset, "data")
-        give back _mev_raw_unknown(mev_bu_raw, opts)
-    end
-
-    to _mev_bytes_unknown(value, width)
-        set mev_bu_opts to _mev_bytes_arg(width)
-        if is_text(value) and length(value) is 0 then
-            give back no
-        end
-        if is_list(value) and length(value) is 0 then
-            give back no
-        end
-        set mev_bu_view to _mev_view(value, "data")
-        give back _mev_bytes_unknown_from_view(mev_bu_view, mev_bu_opts)
-    end
-
-    to _mev_bytes_unknown_view(view, width)
-        set mev_buv_opts to _mev_bytes_arg(width)
-        give back _mev_bytes_unknown_from_view(view, mev_buv_opts)
     end
 
     to _mev_record_whole_alias(record, names, label)
@@ -2858,7 +2589,6 @@ module media_ebml_varint
             "all_ones", "kind", "marker_included", "id", "marker", "max",
             "sentinel_value", "minimal", "allow_unknown", "max_id_length"
         ], "record")
-        set _mev_record_work_remaining to _mev_record_work_budget
 
         // Unknown-size flag aliases.
         set mev_ru_flag to nothing
@@ -3007,7 +2737,6 @@ module media_ebml_varint
         // Buffer witness (bytes alias or buffer-typed data alias). An optional
         // full `buffer` source lets sliced records emitted at a nonzero offset
         // prove that their absolute start position is inside the source.
-        _mev_record_spend("record")
         set mev_ru_bytes_buf to nothing
         if _mev_present(value, "bytes", "record") is yes then
             set mev_ru_bytes_item to collections.field(value, "bytes")
@@ -3035,21 +2764,14 @@ module media_ebml_varint
             set mev_ru_buf to mev_ru_source_buf
         end
         set mev_ru_buf_len to 0
-        set mev_ru_buf_view to nothing
         if mev_ru_buf is not nothing then
-            _mev_record_spend("record buffer")
             set mev_ru_buf_view to _mev_view(mev_ru_buf, "record buffer")
             set mev_ru_buf_len to mev_ru_buf_view.length
         end
         set mev_ru_source_len to 0
         set mev_ru_source_data to nothing
         if mev_ru_source_buf is not nothing then
-            if mev_ru_buf is not nothing and mev_ru_source_buf is mev_ru_buf then
-                set mev_ru_source_view to mev_ru_buf_view
-            else
-                _mev_record_spend("record buffer")
-                set mev_ru_source_view to _mev_view(mev_ru_source_buf, "record buffer")
-            end
+            set mev_ru_source_view to _mev_view(mev_ru_source_buf, "record buffer")
             set mev_ru_source_len to mev_ru_source_view.length
             set mev_ru_source_data to mev_ru_source_view.data
         end
@@ -3116,7 +2838,7 @@ module media_ebml_varint
                     // nonzero start/offset is only valid when a full source
                     // buffer is supplied and proves the absolute position.
                     if mev_ru_start is not nothing and mev_ru_start is not 0 then
-                        if mev_ru_source_buf is nothing and mev_ru_kind_declared is no then
+                        if mev_ru_source_buf is nothing then
                             _mev_fail("record start contradicts an exact-width bytes slice")
                         end
                     end
@@ -3135,7 +2857,7 @@ module media_ebml_varint
                 if mev_ru_start is not nothing then
                     set mev_ru_buf_pos to mev_ru_start
                 end
-                set mev_ru_buf_probe to _mev_read_raw_validated(mev_ru_buf_view, mev_ru_buf_pos, "record buffer")
+                set mev_ru_buf_probe to _mev_read_raw(mev_ru_buf, mev_ru_buf_pos, "record buffer")
                 set mev_ru_width to mev_ru_buf_probe.width
             end
         end
@@ -3157,12 +2879,9 @@ module media_ebml_varint
             end
             if mev_ru_buf is not nothing then
                 if mev_ru_end_dec > decimal.from_number(mev_ru_buf_len) then
-                    if mev_ru_buf_len is mev_ru_width and (mev_ru_source_buf is not nothing or mev_ru_kind_declared is yes) then
-                        // Exact-width slices from decoded records are identified
-                        // by explicit kind metadata; with a full source buffer
-                        // the absolute position is checked against that source
-                        // below. Minimal forged records without either remain
-                        // rejected.
+                    if mev_ru_buf_len is mev_ru_width and mev_ru_source_buf is not nothing then
+                        // Exact-width slices defer their absolute position
+                        // check to the full source buffer below.
                         set mev_ru_buf_end_ok to yes
                     else
                         _mev_fail("record start plus width exceeds the supplied bytes buffer")
@@ -3279,7 +2998,7 @@ module media_ebml_varint
             end
 
             if mev_ru_buf is not nothing then
-                set mev_ru_buf_raw to _mev_read_raw_validated(mev_ru_buf_view, mev_ru_buf_pos, "record buffer")
+                set mev_ru_buf_raw to _mev_read_raw(mev_ru_buf, mev_ru_buf_pos, "record buffer")
                 if mev_ru_buf_raw.width is not mev_ru_width then
                     _mev_fail("record bytes do not match the declared width")
                 end
@@ -3514,14 +3233,7 @@ module media_ebml_varint
         if is_record(value) or is_text(value) or is_list(value) then
             give back nothing
         end
-        if is_number(value) then
-            if not _mev_is_finite_number(value) then
-                give back nothing
-            end
-            if value < 0 or value > 72057594037927935 then
-                give back nothing
-            end
-        else if type_of(value) is not "decimal" then
+        if not is_number(value) and type_of(value) is not "decimal" then
             give back nothing
         end
         set mev_uww_index to 1
@@ -3544,12 +3256,10 @@ module media_ebml_varint
             "length", "start", "offset", "next", "end_offset", "bytes",
             "empty", "kind"
         ], "uint record")
-        set _mev_record_work_remaining to _mev_record_work_budget
         if not ("bytes" is in keys(value)) then
             _mev_fail("uint record is missing its encoded bytes")
         end
         set mev_uu_bytes to collections.field(value, "bytes")
-        _mev_record_spend("uint record bytes")
         set mev_uu_view to _mev_view(mev_uu_bytes, "uint record bytes")
         set mev_uu_len to mev_uu_view.length
         set mev_uu_width to _mev_record_count_alias(value, ["width", "size", "length"], "uint record")
@@ -3610,7 +3320,7 @@ module media_ebml_varint
         if mev_uu_len is 0 then
             give back no
         end
-        give back _mev_bytes_unknown_view(mev_uu_view, width)
+        give back _mev_bytes_unknown(mev_uu_view.data, width)
     end
 
     // A buffer view record may carry record-style witnesses (width, value,
@@ -3618,9 +3328,7 @@ module media_ebml_varint
     // first, then reconcile every supported witness against the canonical
     // registered bytes so a view record cannot bypass record consistency.
     to _mev_view_record_unknown(value, width)
-        set _mev_record_work_remaining to _mev_record_work_budget
-        _mev_record_spend("view record")
-        set mev_vru_inner to _mev_view(value, "record buffer", nothing, yes)
+        set mev_vru_inner to _mev_view(value, "record buffer")
         _mev_validate_keys(value, [
             "kind", "view", "validated", "immutable", "detached", "redacted",
             "scope", "session", "length", "size", "data", "bytes", "buffer",
@@ -3690,12 +3398,10 @@ module media_ebml_varint
         if mev_vru_start is nothing then
             set mev_vru_start to 0
         end
-        if mev_vru_inner.length is 0 or mev_vru_start >= mev_vru_inner.length then
-            // Empty views, done cursors, and cursors at offset == length are
-            // normal predicate edge cases and answer no instead of raising.
-            give back no
+        if mev_vru_start >= mev_vru_inner.length then
+            _mev_fail("data ends before the vint begins")
         end
-        set mev_vru_raw to _mev_read_raw_validated(mev_vru_inner, mev_vru_start, "record buffer")
+        set mev_vru_raw to _mev_read_raw(mev_vru_inner.data, mev_vru_start, "record buffer")
         set mev_vru_marker to _mev_pow2(7 * mev_vru_raw.width)
         set mev_vru_payload to mev_vru_raw.raw - mev_vru_marker
         set mev_vru_sentinel to mev_vru_marker - _mev_one
@@ -3838,7 +3544,7 @@ module media_ebml_varint
             // instead of re-reading offset 0 from the backing buffer.
             give back mev_vru_unknown
         end
-        give back _mev_bytes_unknown_view(mev_vru_inner, width)
+        give back _mev_bytes_unknown(mev_vru_inner.data, width)
     end
 
     to is_unknown_size(value, width)

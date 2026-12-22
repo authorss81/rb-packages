@@ -26,20 +26,9 @@ test "buffer_view snapshots byte lists and rejects stale contradictory metadata"
     end
     set stale_record to {
         kind: "media_ebml_varint.buffer_view",
-        view: yes,
-        validated: yes,
-        immutable: yes,
-        scope: "default",
-        session: "default",
-        length: 2,
-        size: 2,
-        data: [128, 129],
-        bytes: [128, 129],
-        buffer: [128, 129],
-        binding: original.binding,
         token: original.token,
-        view_token: original.token,
-        handle: original.token
+        length: 2,
+        data: [128, 129]
     }
     set caught to no
     try
@@ -50,11 +39,11 @@ test "buffer_view snapshots byte lists and rejects stale contradictory metadata"
     end
     expect caught to be yes
     set bad_stale_lengths to [
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, data: [128, 129], bytes: [128, 129], buffer: [128, 129], binding: original.binding, token: original.token, view_token: original.token, handle: original.token},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 3, size: 3, data: [128, 129], bytes: [128, 129], buffer: [128, 129], binding: original.binding, token: original.token, view_token: original.token, handle: original.token},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 2, size: 1, data: [128, 129], bytes: [128, 129], buffer: [128, 129], binding: original.binding, token: original.token, view_token: original.token, handle: original.token},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, data: [128, 129], bytes: [128, 129], buffer: [128, 129], binding: original.binding, token: "unknown-token", view_token: "unknown-token", handle: "unknown-token"},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 2, size: 3, data: [128, 129], bytes: [128, 129], buffer: [128, 129], binding: original.binding, token: "unknown-token", view_token: "unknown-token", handle: "unknown-token"}
+        {kind: "media_ebml_varint.buffer_view", token: original.token, length: 1, data: [128, 129]},
+        {kind: "media_ebml_varint.buffer_view", token: original.token, length: 3, data: [128, 129]},
+        {kind: "media_ebml_varint.buffer_view", token: original.token, size: 1, data: [128, 129]},
+        {kind: "media_ebml_varint.buffer_view", token: "unknown-token", length: 1, data: [128, 129]},
+        {kind: "media_ebml_varint.buffer_view", token: "unknown-token", size: 3, data: [128, 129]}
     ]
     for each candidate in bad_stale_lengths
         set caught to no
@@ -70,7 +59,7 @@ test "buffer_view snapshots byte lists and rejects stale contradictory metadata"
     set live to E.buffer_view([128, 129])
     set caught to no
     try
-        E.read_vint_at({kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 2, size: 1, data: [128, 129], bytes: [128, 129], buffer: [128, 129], binding: live.binding, token: live.token, view_token: live.token, handle: live.token}, 0)
+        E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: live.token, size: 1, data: [128, 129]}, 0)
     catch error of Runtime failure
         set caught to yes
         expect contains(to_text(failure.message), "contradicts") to be yes
@@ -90,20 +79,10 @@ test "view registry scopes isolate handles and remain bounded and unique"
     // A handle copied into another scope must not resolve canonical data.
     set crossed to {
         kind: "media_ebml_varint.buffer_view",
-        view: yes,
-        validated: yes,
-        immutable: yes,
         scope: "doc-b",
-        session: "doc-b",
-        length: 2,
-        size: 2,
-        data: [128, 129],
-        bytes: [128, 129],
-        buffer: [128, 129],
-        binding: doc_a.binding,
         token: doc_a.token,
-        view_token: doc_a.token,
-        handle: doc_a.token
+        length: 2,
+        data: [128, 129]
     }
     set caught to no
     try
@@ -138,7 +117,6 @@ test "view registry scopes isolate handles and remain bounded and unique"
     end
     expect length(tokens) to be 70
     expect tokens[0] is not tokens[69] to be yes
-    E.reset_registry()
 end
 
 test "value-only sentinel records validate position metadata instead of ignoring it"

@@ -131,17 +131,14 @@ test "fuzz random byte buffers never leak non-Runtime errors"
             expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
         end
         if decoded_ok is no then
-            // Empty or malformed inputs either produce a total non-sentinel
-            // answer or a package Runtime failure, never a host error.
-            set predicate_resolved to no
+            set caught_predicate to no
             try
-                expect E.is_unknown_size(buffer) to be no
-                set predicate_resolved to yes
+                E.is_unknown_size(buffer)
             catch error of Runtime failure
+                set caught_predicate to yes
                 expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
-                set predicate_resolved to yes
             end
-            expect predicate_resolved to be yes
+            expect caught_predicate to be yes
         end
         // Element ID decode either succeeds under the 4-octet default or fails
         // with the package Runtime contract.
@@ -313,8 +310,8 @@ test "fuzz decimal and number byte lists produce identical bindings"
         expect number_view.binding is decimal_view.binding to be yes
         expect number_view.data is numbers to be yes
         expect decimal_view.data is numbers to be yes
-        expect E.verify_view({kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "fuzz-canonical", session: "fuzz-canonical", length: 3, size: 3, data: decimals, bytes: decimals, buffer: decimals, binding: number_view.binding, token: number_view.token, view_token: number_view.token, handle: number_view.token}).ok to be yes
-        expect E.verify_view({kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "fuzz-canonical", session: "fuzz-canonical", length: 3, size: 3, data: [b0, b1, (b2 + 1) % 256], bytes: [b0, b1, (b2 + 1) % 256], buffer: [b0, b1, (b2 + 1) % 256], binding: number_view.binding, token: number_view.token, view_token: number_view.token, handle: number_view.token}).ok to be no
+        expect E.verify_view({kind: "media_ebml_varint.buffer_view", token: number_view.token, scope: "fuzz-canonical", length: 3, data: decimals}).ok to be yes
+        expect E.verify_view({kind: "media_ebml_varint.buffer_view", token: number_view.token, scope: "fuzz-canonical", length: 3, data: [b0, b1, (b2 + 1) % 256]}).ok to be no
         expect E.release_view(number_view).released to be yes
         expect E.release_view(decimal_view).released to be yes
         set iteration to iteration + 1

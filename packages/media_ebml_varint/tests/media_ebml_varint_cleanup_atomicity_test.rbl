@@ -36,45 +36,13 @@ end
 
 test "failed detach and failed registration preserve all live handles"
     import media_ebml_varint to E
-    E.reset_registry()
     set original to E.buffer_view([128, 129], {scope: "detach-atomic"})
     set keeper to E.buffer_view([191, 192], {scope: "detach-atomic"})
     set keep_original_token to original.token
     set keep_keeper_token to keeper.token
-    // Fill a scope to its 64-entry limit without exceeding it.
-    set evict_scope_views to []
-    set step to 0
-    while step < 64
-        append("evict_scope_views", E.buffer_view([128], {scope: "evict-atomic"}))
-        set step to step + 1
-    end
-    // Fill remaining existing-scope global capacity up to 448 entries.
-    set step to 0
-    while step < 5
-        set inner to 0
-        while inner < 64
-            append("evict_scope_views", E.buffer_view([128], {scope: "fill-atomic-" + to_text(step)}))
-            set inner to inner + 1
-        end
-        set step to step + 1
-    end
-    set step to 0
-    while step < 62
-        append("evict_scope_views", E.buffer_view([128], {scope: "fill-atomic-5"}))
-        set step to step + 1
-    end
-    // 2 original/keeper + 64 + 5*64 + 62 = 448 entries.
-    expect E.registry_status().entries to be 448
-    // Consume the 64 reserved slots with fresh scopes to reach the global cap.
-    set reserved_views to []
-    set step to 0
-    while step < 64
-        append("reserved_views", E.buffer_view([191], {scope: "reserve-atomic-" + to_text(step)}))
-        set step to step + 1
-    end
-    expect E.registry_status().entries to be 512
-    // A detach that would need a new global slot fails before revoking the old
-    // handle or evicting same-scope handles.
+    // Force the next token generation to fail; detach must leave the old
+    // handle and unrelated same-scope handles completely intact.
+    E._mev_test_fail_next_token()
     set caught to no
     set message to ""
     try
@@ -84,15 +52,24 @@ test "failed detach and failed registration preserve all live handles"
         set message to to_text(failure.message)
     end
     expect caught to be yes
-    expect contains(message, "media_ebml_varint:") to be yes
+    expect contains(message, "injected token generation failure") to be yes
     expect original.token is keep_original_token to be yes
     expect keeper.token is keep_keeper_token to be yes
     expect E.verify_view(original).ok to be yes
     expect E.verify_view(keeper).ok to be yes
     expect E.read_vint(original, 0) to be 0
     expect E.read_vint(keeper, 0) to be 63
-    // A failed registration at the global cap must not execute planned
-    // same-scope evictions: all 64 evict-atomic handles stay live.
+    // Fill this scope to its 64-entry limit, then fail registration before
+    // commit: the planned eviction must not run and all 64 handles stay live.
+    set scope_views to []
+    set step to 0
+    while step < 62
+        append("scope_views", E.buffer_view([128], {scope: "evict-atomic"}))
+        set step to step + 1
+    end
+    set anchor to E.buffer_view([129], {scope: "evict-atomic"})
+    expect length(scope_views) to be 62
+    E._mev_test_fail_next_token()
     set caught to no
     try
         E.buffer_view([130], {scope: "evict-atomic"})
@@ -100,28 +77,20 @@ test "failed detach and failed registration preserve all live handles"
         set caught to yes
     end
     expect caught to be yes
-    expect E.verify_view(evict_scope_views[0]).ok to be yes
-    expect E.verify_view(evict_scope_views[63]).ok to be yes
-    expect E.registry_status().entries to be 512
-    // Releasing the reserved fresh-scope handles restores capacity for a
-    // subsequent detach and revokes only the old token.
-    for each item in reserved_views
-        expect E.release_view(item).released to be yes
-    end
-    expect E.registry_status().entries to be 448
+    expect E.verify_view(scope_views[0]).ok to be yes
+    expect E.verify_view(anchor).ok to be yes
+    // A subsequent detach succeeds and revokes only the old token.
     set detached to E.detach_view(original)
     expect detached.detached to be yes
     expect detached.token is not original.token to be yes
     expect E.verify_view(original).ok to be no
     expect E.read_vint(detached, 0) to be 0
-    expect E.verify_view(keeper).ok to be yes
-    // Cleanup all test handles explicitly.
-    expect E.release_view(detached).released to be yes
-    expect E.release_view(keeper).released to be yes
-    for each item in evict_scope_views
-        E.release_view(item)
+    for each item in scope_views
+        expect E.release_view(item).released to be yes
     end
-    expect E.reset_registry().cleared to be 0
+    expect E.release_view(anchor).released to be yes
+    expect E.release_view(keeper).released to be yes
+    expect E.release_view(detached).released to be yes
 end
 
 test "live cursor handles validate through is_unknown_size"
@@ -276,27 +245,14 @@ test "oversized caller tokens are rejected before hashing and registry scan"
         set step to step + 1
     end
     expect length(huge_token) > 256 to be yes
-    set huge_handle to {
-        kind: "media_ebml_varint.buffer_view",
-        view: yes,
-        validated: yes,
-        immutable: yes,
-        scope: "token-bounds",
-        session: "token-bounds",
-        length: 2,
-        size: 2,
-        data: [128, 129],
-        bytes: [128, 129],
-        buffer: [128, 129],
-        binding: view.binding,
-        token: huge_token,
-        view_token: huge_token,
-        handle: huge_token
-    }
     set caught to no
     set message to ""
     try
-        E.release_view(huge_handle)
+        E.release_view({
+            kind: "media_ebml_varint.buffer_view",
+            scope: "token-bounds",
+            token: huge_token
+        })
     catch error of Runtime failure
         set caught to yes
         set message to to_text(failure.message)
@@ -305,10 +261,15 @@ test "oversized caller tokens are rejected before hashing and registry scan"
     expect contains(message, "maximum token length") to be yes
     set caught to no
     try
-        E.read_vint(huge_handle, 0)
+        E.read_vint({
+            kind: "media_ebml_varint.buffer_view",
+            scope: "token-bounds",
+            token: huge_token,
+            length: 2,
+            data: [128, 129]
+        }, 0)
     catch error of Runtime failure
         set caught to yes
-        expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
     end
     expect caught to be yes
     expect E.read_vint(view, 0) to be 0

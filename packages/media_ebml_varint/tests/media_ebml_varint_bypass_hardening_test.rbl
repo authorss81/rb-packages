@@ -46,9 +46,6 @@ test "bound view handles verify full payload contents behind a valid binding"
     // A same-length forged payload cannot ride on the exposed binding hash.
     set forged to {
         kind: "media_ebml_varint.buffer_view",
-        view: yes,
-        validated: yes,
-        immutable: yes,
         token: view.token,
         view_token: view.token,
         handle: view.token,
@@ -88,20 +85,10 @@ test "bound view handles verify full payload contents behind a valid binding"
     try
         E.read_vint_at({
             kind: "media_ebml_varint.buffer_view",
-            view: yes,
-            validated: yes,
-            immutable: yes,
-            scope: "default",
-            session: "default",
             token: view.token,
-            view_token: view.token,
-            handle: view.token,
             binding: view.binding,
             length: 3,
-            size: 3,
-            data: [128, 129],
-            bytes: [128, 129],
-            buffer: [128, 129]
+            data: [128, 129]
         }, 0)
     catch error of Runtime failure
         set caught to yes
@@ -114,20 +101,11 @@ test "bound view handles verify full payload contents behind a valid binding"
     try
         E.read_vint_at({
             kind: "media_ebml_varint.buffer_view",
-            view: yes,
-            validated: yes,
-            immutable: yes,
-            scope: "default",
-            session: "default",
             token: view.token,
-            view_token: view.token,
-            handle: view.token,
             binding: view.binding,
             length: 2,
-            size: 2,
             data: [128, 129],
-            bytes: 128,
-            buffer: [128, 129]
+            bytes: 128
         }, 0)
     catch error of Runtime failure
         set caught to yes
@@ -195,7 +173,7 @@ test "cursor_next validates done cursors and reconciles all handle aliases"
     end
     // A done cursor from another scope cannot be smuggled across tenants.
     set scoped to E.buffer_view([255], {scope: "other-tenant"})
-    set cross_scope to {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "cursor", session: "cursor", length: 1, size: 1, offset: 1, start: 1, max_id_length: 4, lenient: yes, allow_unknown: no, done: yes, binding: scoped.binding, token: scoped.token, view_token: scoped.token, handle: scoped.token}
+    set cross_scope to {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, cursor: yes, cursor_kind: "size", scope: "cursor", session: "cursor", length: 1, size: 1, offset: 1, start: 1, max_id_length: 4, lenient: yes, allow_unknown: no, done: yes, token: scoped.token, view_token: scoped.token, handle: scoped.token}
     set caught to no
     set message to ""
     try
@@ -264,19 +242,9 @@ test "view records reconcile witness metadata in is_unknown_size"
     // Consistent witnesses still succeed and preserve the decoded answer.
     expect E.is_unknown_size({
         kind: "media_ebml_varint.buffer_view",
-        view: yes,
-        validated: yes,
-        immutable: yes,
-        scope: "default",
-        session: "default",
-        length: 1,
-        size: 1,
-        bytes: [255],
-        buffer: [255],
         token: sentinel_view.token,
-        view_token: sentinel_view.token,
-        handle: sentinel_view.token,
         binding: sentinel_view.binding,
+        length: 1,
         data: [255],
         width: 1,
         value: 127,
@@ -290,35 +258,25 @@ test "view records reconcile witness metadata in is_unknown_size"
     }) to be yes
     expect E.is_unknown_size({
         kind: "media_ebml_varint.buffer_view",
-        view: yes,
-        validated: yes,
-        immutable: yes,
-        scope: "default",
-        session: "default",
-        length: 1,
-        size: 1,
-        bytes: [128],
-        buffer: [128],
         token: value_view.token,
-        view_token: value_view.token,
-        handle: value_view.token,
         binding: value_view.binding,
+        length: 1,
         data: [128],
         width: 1,
         value: 0,
         unknown: no
     }) to be no
     set bad_view_records to [
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], width: 2},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], value: 126},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], raw: 254},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], unknown: no},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], start: 0, next: 2},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], marker: 64},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], minimal: no},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], value: 127, unknown: yes, allow_unknown: no},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], value: 127, allow_unknown: no},
-        {kind: "media_ebml_varint.buffer_view", view: yes, validated: yes, immutable: yes, scope: "default", session: "default", length: 1, size: 1, bytes: [255], buffer: [255], token: sentinel_view.token, view_token: sentinel_view.token, handle: sentinel_view.token, binding: sentinel_view.binding, data: [255], bogus: yes},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], width: 2},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], value: 126},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], raw: 254},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], unknown: no},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], start: 0, next: 2},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], marker: 64},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], minimal: no},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], value: 127, unknown: yes, allow_unknown: no},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], value: 127, allow_unknown: no},
+        {kind: "media_ebml_varint.buffer_view", token: sentinel_view.token, binding: sentinel_view.binding, length: 1, data: [255], bogus: yes}
     ]
     for each candidate in bad_view_records
         set caught to no

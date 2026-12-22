@@ -174,9 +174,9 @@ test "strict buffers, record schemas, kinds, and mixed numeric types"
     end
     expect caught to be yes
     // Out-of-range and ambiguous is_unknown_size arguments raise.
-    expect E.is_unknown_size([9, 255], {offset: 2}) to be no
     set bad_calls to [
         [[9, 255], 1],
+        [[9, 255], {offset: 2}],
         [[255], {offset: 0, bogus: yes}],
         [{raw: 255}, {offset: 0}],
         [{raw: 255, width: 1}, 2]
@@ -195,9 +195,16 @@ test "strict buffers, record schemas, kinds, and mixed numeric types"
     expect E.is_unknown_size({value: 127, raw: 255, width: decimal.from_text("1")}) to be yes
     expect E.is_unknown_size({value: decimal.from_text("127"), raw: decimal.from_text("255"), width: decimal.from_text("1")}) to be yes
     expect E.is_unknown_size({value: 126, raw: 254, width: decimal.from_text("1")}) to be no
-    // Numeric inputs above the exact-integer range normalize consistently to a
-    // non-sentinel answer instead of raising; decimals stay exact.
-    expect E.is_unknown_size(72057594037927935) to be no
+    // Numeric inputs above the exact-integer range fail closed instead of
+    // being silently rounded and reported as non-sentinels.
+    set caught to no
+    try
+        E.is_unknown_size(72057594037927935)
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(to_text(failure.message), "exact integer") to be yes
+    end
+    expect caught to be yes
     // Decimal inputs remain exact across the full 56-bit EBML range.
     expect E.is_unknown_size(decimal.from_text("72057594037927935")) to be yes
     // Explicit kind/marker_included metadata is consistent and returned by
