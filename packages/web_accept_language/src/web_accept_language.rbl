@@ -9,6 +9,11 @@ module web_accept_language
     set wal_max_header_length to 8192
     set wal_max_tag_length to 255
     set wal_max_parts to 256
+    set wal_max_entries to 256
+    set wal_max_available to 256
+    set wal_max_q to 1000
+    set wal_max_specificity to 1000
+    set wal_max_order to 1000
 
     to _field(record, key, fallback)
         if is_record(record) then
@@ -17,6 +22,31 @@ module web_accept_language
             end
         end
         give back fallback
+    end
+
+    to _num_field(record, key, fallback, maximum)
+        set value to _field(record, key, fallback)
+        if not is_number(value) then
+            give back fallback
+        end
+        if value is not value then
+            give back fallback
+        end
+        if value - value is not 0 then
+            give back fallback
+        end
+        // All ranking numerics are bounded non-negative whole numbers:
+        // q and specificity in 0..1000, order in 0..1000.
+        if value % 1 is not 0 then
+            give back fallback
+        end
+        if value < 0 then
+            give back fallback
+        end
+        if value > maximum then
+            give back fallback
+        end
+        give back value
     end
 
     to _as_text(value, fallback)
@@ -33,15 +63,6 @@ module web_accept_language
         if ch is " " then
             give back yes
         end
-        if ch is "\t" then
-            give back yes
-        end
-        if ch is "\n" then
-            give back yes
-        end
-        if ch is "\r" then
-            give back yes
-        end
         give back no
     end
 
@@ -49,15 +70,42 @@ module web_accept_language
         if not is_text(value) then
             give back ""
         end
-        give back trim(value)
+        set start to 0
+        set finish to length(value)
+        while start < finish
+            if text.slice(value, start, 1) is not " " then
+                break
+            end
+            set start to start + 1
+        end
+        while finish > start
+            if text.slice(value, finish - 1, 1) is not " " then
+                break
+            end
+            set finish to finish - 1
+        end
+        give back text.slice(value, start, finish - start)
+    end
+
+    to _pad_int(value, width)
+        set out to to_text(value)
+        while length(out) < width
+            set out to "0" + out
+        end
+        give back out
     end
 
     to _is_alpha(ch)
         if ch is nothing then
             give back no
         end
-        set code to lowercase(ch)
-        if code is "a" or code is "b" or code is "c" or code is "d" or code is "e" or code is "f" or code is "g" or code is "h" or code is "i" or code is "j" or code is "k" or code is "l" or code is "m" or code is "n" or code is "o" or code is "p" or code is "q" or code is "r" or code is "s" or code is "t" or code is "u" or code is "v" or code is "w" or code is "x" or code is "y" or code is "z" then
+        // Compare the raw character against ASCII letters only. Do not use
+        // lowercase() here: Unicode characters such as U+212A KELVIN SIGN
+        // fold to ASCII and would otherwise bypass tag validation.
+        if ch is "a" or ch is "b" or ch is "c" or ch is "d" or ch is "e" or ch is "f" or ch is "g" or ch is "h" or ch is "i" or ch is "j" or ch is "k" or ch is "l" or ch is "m" or ch is "n" or ch is "o" or ch is "p" or ch is "q" or ch is "r" or ch is "s" or ch is "t" or ch is "u" or ch is "v" or ch is "w" or ch is "x" or ch is "y" or ch is "z" then
+            give back yes
+        end
+        if ch is "A" or ch is "B" or ch is "C" or ch is "D" or ch is "E" or ch is "F" or ch is "G" or ch is "H" or ch is "I" or ch is "J" or ch is "K" or ch is "L" or ch is "M" or ch is "N" or ch is "O" or ch is "P" or ch is "Q" or ch is "R" or ch is "S" or ch is "T" or ch is "U" or ch is "V" or ch is "W" or ch is "X" or ch is "Y" or ch is "Z" then
             give back yes
         end
         give back no
@@ -252,11 +300,16 @@ module web_accept_language
         set parts to []
         set current to ""
         set i to 0
+        set count to 0
         while i < length(text_value)
             set ch to text.slice(text_value, i, 1)
             if ch is ";" then
                 set parts to push(parts, current)
                 set current to ""
+                set count to count + 1
+                if count >= wal_max_parts then
+                    give back nothing
+                end
             else
                 set current to current + ch
             end
@@ -298,9 +351,7 @@ module web_accept_language
 
     // RFC 4647 basic filtering: does a normalized range match a normalized tag?
     // range "*" matches any tag. Otherwise tag == range or tag starts with range + "-".
-    to matches_language(range_tag, language_tag)
-        set r to normalize_language_tag(range_tag)
-        set t to normalize_language_tag(language_tag)
+    to _matches_normalized(r, t)
         if r is "" then
             give back no
         end
@@ -333,8 +384,16 @@ module web_accept_language
         give back no
     end
 
+    to matches_language(range_tag, language_tag)
+        set r to normalize_language_tag(range_tag)
+        set t to normalize_language_tag(language_tag)
+        give back _matches_normalized(r, t)
+    end
+
     // Parse an Accept-Language header into a list of {tag, q, order, specificity}.
-    // Skips malformed entries. Rejects invalid q (q>1,q<0,non-numeric) by skipping that entry.
+    // Rejects the whole header on CTL/DEL bytes and oversized byte length;
+    // malformed entries are skipped. Each entry is either a language-range or a
+    // language-range with exactly one valid q/Q weight parameter.
     // q is stored as thousandths (0..1000). Default q is 1000.
     to parse_accept_language(header)
         if not is_text(header) then
@@ -343,14 +402,26 @@ module web_accept_language
         if length(header) > wal_max_header_length then
             give back []
         end
-        set header_bytes to length(header)
+        set header_bytes to nothing
         try
-            set header_bytes to length(bytes.from_text(header))
+            set header_bytes to bytes.from_text(header)
         catch error
             give back []
         end
-        if header_bytes > wal_max_header_length then
+        if length(header_bytes) > wal_max_header_length then
             give back []
+        end
+        // Reject all ASCII CTLs (NUL, TAB, CR, LF, ...) and DEL up front.
+        set bi to 0
+        while bi < length(header_bytes)
+            set b to header_bytes[bi]
+            if b < 32 then
+                give back []
+            end
+            if b is 127 then
+                give back []
+            end
+            set bi to bi + 1
         end
         set trimmed to _trim_text(header)
         if trimmed is "" then
@@ -378,38 +449,43 @@ module web_accept_language
             set piece to _trim_text(part)
             if piece is not "" then
                 set segs to _split_semis(piece)
-                set tag_raw to _trim_text(segs[0])
-                set norm to normalize_language_tag(tag_raw)
                 set ok to yes
                 set qval to 1000
-                if norm is "" then
+                if segs is nothing then
                     set ok to no
-                end
-                if ok then
-                    set si to 1
-                    while si < length(segs)
-                        set param to _trim_text(segs[si])
-                        if param is not "" then
-                            set eq to _find_char(param, "=")
-                            if eq > 0 then
-                                set pname to lowercase(_trim_text(text.slice(param, 0, eq)))
-                                set pval to _trim_text(text.slice(param, eq + 1, length(param) - eq - 1))
-                                if pname is "q" then
-                                    set parsed_q to parse_quality(pval)
-                                    if parsed_q < 0 then
+                else
+                    set tag_raw to _trim_text(segs[0])
+                    set norm to normalize_language_tag(tag_raw)
+                    if norm is "" then
+                        set ok to no
+                    end
+                    if ok then
+                        if length(segs) > 1 then
+                            // Reject unknown, bare, duplicate, or trailing
+                            // parameters; only a single q/Q weight is valid.
+                            if length(segs) is not 2 then
+                                set ok to no
+                            else
+                                set param to _trim_text(segs[1])
+                                set eq to _find_char(param, "=")
+                                if eq <= 0 then
+                                    set ok to no
+                                else
+                                    set pname to lowercase(_trim_text(text.slice(param, 0, eq)))
+                                    set pval to _trim_text(text.slice(param, eq + 1, length(param) - eq - 1))
+                                    if pname is not "q" then
                                         set ok to no
                                     else
-                                        set qval to parsed_q
+                                        set parsed_q to parse_quality(pval)
+                                        if parsed_q < 0 then
+                                            set ok to no
+                                        else
+                                            set qval to parsed_q
+                                        end
                                     end
-                                end
-                            else if eq < 0 then
-                                // A bare "q" parameter has no value and is malformed.
-                                if lowercase(_trim_text(param)) is "q" then
-                                    set ok to no
                                 end
                             end
                         end
-                        set si to si + 1
                     end
                 end
                 if ok then
@@ -424,24 +500,24 @@ module web_accept_language
     end
 
     to _rank_better(a, b)
-        set aq to _field(a, "q", 0)
-        set bq to _field(b, "q", 0)
+        set aq to _num_field(a, "q", 0, wal_max_q)
+        set bq to _num_field(b, "q", 0, wal_max_q)
         if aq > bq then
             give back yes
         end
         if aq < bq then
             give back no
         end
-        set aspec to _field(a, "specificity", 0)
-        set bspec to _field(b, "specificity", 0)
+        set aspec to _num_field(a, "specificity", 0, wal_max_specificity)
+        set bspec to _num_field(b, "specificity", 0, wal_max_specificity)
         if aspec > bspec then
             give back yes
         end
         if aspec < bspec then
             give back no
         end
-        set ao to _field(a, "order", 0)
-        set bo to _field(b, "order", 0)
+        set ao to _num_field(a, "order", wal_max_order, wal_max_order)
+        set bo to _num_field(b, "order", wal_max_order, wal_max_order)
         if ao < bo then
             give back yes
         end
@@ -449,52 +525,51 @@ module web_accept_language
     end
 
     // Rank parsed entries: sort by q desc, specificity desc, order asc (stable).
-    // Returns a new list.
+    // Invalid or out-of-range numeric fields are coerced to safe defaults and
+    // the raw entry list is capped to avoid quadratic work on hostile input.
+    // Returns a new list; at most wal_max_entries input records are accepted.
     to rank_languages(entries)
         if not is_list(entries) then
             give back []
         end
-        set remaining to []
-        for each e in entries
-            if is_record(e) then
-                set remaining to push(remaining, e)
-            end
+        if length(entries) > wal_max_entries then
+            give back []
         end
+        set prepared to []
+        set idx to 0
+        while idx < length(entries)
+            set e to entries[idx]
+            if is_record(e) then
+                set qval to _num_field(e, "q", 0, wal_max_q)
+                set specval to _num_field(e, "specificity", 0, wal_max_specificity)
+                set ordval to _num_field(e, "order", wal_max_order, wal_max_order)
+                // Encode the total order as a fixed-width key and sort once
+                // (O(n log n)); idx preserves stable original order on ties.
+                set key to _pad_int(wal_max_q - qval, 4) + "-" + _pad_int(wal_max_specificity - specval, 4) + "-" + _pad_int(ordval, 4) + "-" + _pad_int(idx, 4)
+                set prepared to push(prepared, {entry: e, key: key})
+            end
+            set idx to idx + 1
+        end
+        set ordered to sort(prepared, "key")
         set ranked to []
-        while length(remaining) > 0
-            set best_idx to 0
-            set best_item to remaining[0]
-            set ri to 1
-            while ri < length(remaining)
-                set cand to remaining[ri]
-                if _rank_better(cand, best_item) then
-                    set best_item to cand
-                    set best_idx to ri
-                end
-                set ri to ri + 1
-            end
-            set ranked to push(ranked, best_item)
-            set next_remaining to []
-            set rj to 0
-            while rj < length(remaining)
-                if rj is not best_idx then
-                    set next_remaining to push(next_remaining, remaining[rj])
-                end
-                set rj to rj + 1
-            end
-            set remaining to next_remaining
+        for each item in ordered
+            append("ranked", item.entry)
         end
         give back ranked
     end
 
     // Pick the best matching available language for an Accept-Language header.
-    // available: list of language tags the server supports.
+    // available: list of language tags the server supports (at most 256 entries).
     // Returns the original available tag string that best matches, or "" if none.
     // Rules: highest q wins; on tie higher specificity of the matching range wins;
     // on tie earlier header order wins; on tie among available tags, first available wins.
-    // q==0 means explicitly not acceptable. "*" matches anything not otherwise matched.
+    // q==0 means explicitly not acceptable. "*" ranges match any available tag;
+    // "*" entries in available are not concrete server languages and are skipped.
     to best_match(header, available)
         if not is_list(available) then
+            give back ""
+        end
+        if length(available) > wal_max_available then
             give back ""
         end
         set parsed to parse_accept_language(header)
@@ -509,12 +584,29 @@ module web_accept_language
             if is_text(orig) then
                 set norm to normalize_language_tag(orig)
                 if norm is not "" then
-                    set avail to push(avail, {original: orig, norm: norm, index: ai})
+                    // A literal "*" is a header wildcard, not a concrete
+                    // available language, so it is ignored here.
+                    if norm is not "*" then
+                        set avail to push(avail, {original: orig, norm: norm, index: ai})
+                    end
                 end
             end
             set ai to ai + 1
         end
         if length(avail) is 0 then
+            give back ""
+        end
+
+        // Pre-normalized header ranges (parse_accept_language already
+        // normalized each tag) so the inner loop never re-normalizes.
+        set ranges to []
+        for each r in parsed
+            set rtag to _field(r, "tag", "")
+            if is_text(rtag) and rtag is not "" then
+                set ranges to push(ranges, {tag: rtag, q: _field(r, "q", 0), specificity: _field(r, "specificity", 0), order: _field(r, "order", 0)})
+            end
+        end
+        if length(ranges) is 0 then
             give back ""
         end
 
@@ -532,12 +624,12 @@ module web_accept_language
             set match_spec to -1
             set match_order to 999999
             set matched to no
-            for each r in parsed
-                set rq to _field(r, "q", 0)
-                set rtag to _field(r, "tag", "")
-                set rspec to _field(r, "specificity", 0)
-                set rorder to _field(r, "order", 0)
-                if matches_language(rtag, a.norm) then
+            for each r in ranges
+                set rq to r.q
+                set rtag to r.tag
+                set rspec to r.specificity
+                set rorder to r.order
+                if _matches_normalized(rtag, a.norm) then
                     set take to no
                     if matched is no then
                         set take to yes

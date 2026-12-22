@@ -13,8 +13,12 @@ Pure Redblue Accept-Language header parser and language negotiator.
 
 ## Behavior notes
 
+- Header byte length is capped at 8192 bytes, comma/semicolon part floods are capped, `available` accepts at most 256 entries, and `rank_languages` accepts at most 256 entries; oversized inputs return `""`/`[]`.
+- ASCII CTL/DEL bytes in headers are rejected; malformed entries, unknown or bare parameters, and duplicate/trailing weights are skipped.
+- Language tags accept ASCII letters/digits only; Unicode case-folding lookalikes (for example `K`, `İ`, `ſ`, fullwidth letters) are rejected.
+- Ranking numeric fields must be finite whole numbers in bounds (`q` and `specificity` 0..1000, `order` 0..1000); invalid or out-of-range fields are coerced to safe defaults (`q`/`specificity` 0, `order` 1000). Sorting is stable O(n log n).
 - Quality values are parsed with bounded precision (max 3 decimals, thousandths integer internally).
-- `*` wildcard is respected; `q=0` excludes a range.
+- `*` header wildcard is respected; `q=0` excludes a range. Literal `*` entries in `available` are not concrete languages and are skipped.
 - Tie-breaking is stable: quality, then specificity, then original header order; for available ties, first available wins.
 - Invalid q values are rejected (entry skipped); malformed tags/entries are skipped.
 - RFC 4647 prefix fallback (e.g. `en` matches `en-US`) and case-insensitive matching.

@@ -277,3 +277,230 @@ test "best_match keeps wildcard fallback behind specific ranges"
     expect L.best_match("en;q=0, *;q=0.9", ["en-GB", "fr"]) to be "fr"
     expect L.best_match("*;q=0.1, fr;q=0.9", ["fr", "en"]) to be "fr"
 end
+
+test "parse_quality rejects non-text, unicode digits, and malformed weights"
+    import web_accept_language as L
+    expect L.parse_quality(nothing) to be -1
+    expect L.parse_quality(1) to be -1
+    expect L.parse_quality("٠.٥") to be -1
+    expect L.parse_quality("0.5.5") to be -1
+    expect L.parse_quality("1.0001") to be -1
+    expect L.parse_quality("  ") to be -1
+    expect L.parse_quality("0.00") to be 0
+end
+
+test "normalize_language_tag rejects non-text and malformed subtags at boundaries"
+    import web_accept_language as L
+    expect L.normalize_language_tag(nothing) to be ""
+    expect L.normalize_language_tag(42) to be ""
+    expect L.normalize_language_tag("en-*") to be ""
+    expect L.normalize_language_tag("en--") to be ""
+    expect L.normalize_language_tag("en US") to be ""
+    expect L.normalize_language_tag("en-12345678") to be "en-12345678"
+    expect L.normalize_language_tag("  EN-us  ") to be "en-us"
+end
+
+test "matches_language rejects non-text and unsafe prefix boundaries"
+    import web_accept_language as L
+    expect L.matches_language(nothing, "en") to be no
+    expect L.matches_language("en", 42) to be no
+    expect L.matches_language("*", nothing) to be no
+    expect L.matches_language("en-*", "en") to be no
+    expect L.matches_language(" en ", "EN-gb") to be yes
+    expect L.matches_language("en-us", "en-us-x-private") to be yes
+end
+
+test "parse_accept_language rejects duplicate q and empty q names"
+    import web_accept_language as L
+    set parsed to L.parse_accept_language("en;q=0.5;q=0.9, fr;q=0.5;Q=0.5, de;=0.5, es;q=0.4")
+    expect length(parsed) to be 1
+    expect parsed[0].tag to be "es"
+    expect parsed[0].q to be 400
+end
+
+test "parse_accept_language enforces byte limit and comma flood cap"
+    import web_accept_language as L
+    set spaces to ""
+    set i to 0
+    while i < 8188
+        set spaces to spaces + " "
+        set i to i + 1
+    end
+    set header to "en," + spaces + "é"
+    expect length(header) to be 8192
+    expect length(bytes.from_text(header)) to be 8193
+    expect L.parse_accept_language(header) to be []
+    set flood to "en"
+    set j to 0
+    while j < 260
+        set flood to flood + ",fr"
+        set j to j + 1
+    end
+    expect L.parse_accept_language(flood) to be []
+end
+
+test "rank_languages filters malformed entries and coerces nil fields safely"
+    import web_accept_language as L
+    set entries to [nothing, 42, "nope", {tag: "fr", q: nothing, specificity: "bad", order: nothing}, {tag: "en", q: 500, specificity: 1, order: 2}, {tag: "de", q: 500, specificity: 1, order: 1}, {tag: "es", q: 500, specificity: 1, order: 1}]
+    set ranked to L.rank_languages(entries)
+    expect length(ranked) to be 4
+    expect ranked[0].tag to be "de"
+    expect ranked[1].tag to be "es"
+    expect ranked[2].tag to be "en"
+    expect ranked[3].tag to be "fr"
+    expect length(entries) to be 7
+end
+
+test "best_match drops ambiguous q entries and respects limits and wildcard availability"
+    import web_accept_language as L
+    expect L.best_match("en;q=0.5;q=0.9", ["en", "fr"]) to be ""
+    expect L.best_match("en;q=0.9, fr;q=0.5;q=0.1", ["en", "fr"]) to be "en"
+    expect L.best_match("en-US", ["EN-us", "en-US"]) to be "EN-us"
+    expect L.best_match("en", ["*", "en"]) to be "en"
+    set long to "en"
+    set i to 0
+    while i < 8200
+        set long to long + "a"
+        set i to i + 1
+    end
+    expect L.best_match(long, ["en", "fr"]) to be ""
+end
+
+test "best_match treats available wildcard as non-concrete and skips it"
+    import web_accept_language as L
+    expect L.best_match("fr", ["*"]) to be ""
+    expect L.best_match("en", ["*"]) to be ""
+    expect L.best_match("fr", ["*", "de"]) to be ""
+    expect L.best_match("*", ["*"]) to be ""
+    expect L.best_match("*", ["fr"]) to be "fr"
+    expect L.best_match("en", ["*", "en"]) to be "en"
+    expect L.best_match("en", ["*", "EN"]) to be "EN"
+end
+
+test "normalize_language_tag rejects Unicode case-folding confusables"
+    import web_accept_language as L
+    expect L.normalize_language_tag("K") to be ""
+    expect L.normalize_language_tag("Kelvin") to be ""
+    expect L.normalize_language_tag("İ") to be ""
+    expect L.normalize_language_tag("ſ") to be ""
+    expect L.normalize_language_tag("ｅｎ") to be ""
+    expect L.normalize_language_tag("ＥＮ-us") to be ""
+    expect L.parse_accept_language("K;q=0.5, ſ;q=0.4, ｅｎ;q=0.3, İ;q=0.2") to be []
+    expect L.matches_language("K", "en") to be no
+    expect L.matches_language("en", "K") to be no
+end
+
+test "rank_languages validates numeric bounds, units, and non-finite fields"
+    import web_accept_language as L
+    set entries to [
+        {tag: "good", q: 500, specificity: 1, order: 5},
+        {tag: "floatq", q: 0.9, specificity: 1, order: 1},
+        {tag: "negq", q: -1, specificity: 1, order: 1},
+        {tag: "bigq", q: 1001, specificity: 1, order: 1},
+        {tag: "floatspec", q: 500, specificity: 1.5, order: 1},
+        {tag: "negspec", q: 500, specificity: -1, order: 1},
+        {tag: "bigspec", q: 500, specificity: 1001, order: 1},
+        {tag: "bigorder", q: 500, specificity: 1, order: 1001},
+        {tag: "floatorder", q: 500, specificity: 1, order: 1.5},
+        {tag: "negorder", q: 500, specificity: 1, order: -1},
+        {tag: "lowq", q: 499, specificity: 5, order: 0}
+    ]
+    set ranked to L.rank_languages(entries)
+    expect length(ranked) to be 11
+    expect ranked[0].tag to be "good"
+    expect ranked[1].tag to be "bigorder"
+    expect ranked[2].tag to be "floatorder"
+    expect ranked[3].tag to be "negorder"
+    expect ranked[4].tag to be "floatspec"
+    expect ranked[5].tag to be "negspec"
+    expect ranked[6].tag to be "bigspec"
+    expect ranked[7].tag to be "lowq"
+    expect ranked[8].tag to be "floatq"
+    expect ranked[9].tag to be "negq"
+    expect ranked[10].tag to be "bigq"
+
+    set nan_ready to no
+    set nan_value to 0
+    try
+        set nan_value to 0.0 / 0.0
+        set nan_ready to yes
+    catch problem
+        set nan_ready to no
+    end
+    if nan_ready then
+        set nan_ranked to L.rank_languages([{tag: "nan", q: nan_value, specificity: 1, order: 0}, {tag: "ok", q: 1, specificity: 0, order: 1}])
+        expect nan_ranked[0].tag to be "ok"
+        expect nan_ranked[1].tag to be "nan"
+    end
+    set inf_ready to no
+    set inf_value to 0
+    try
+        set inf_value to 1.0 / 0.0
+        set inf_ready to yes
+    catch problem
+        set inf_ready to no
+    end
+    if inf_ready then
+        set inf_ranked to L.rank_languages([{tag: "inf", q: 500, specificity: inf_value, order: inf_value}, {tag: "ok", q: 500, specificity: 1, order: 1}])
+        expect inf_ranked[0].tag to be "ok"
+        expect inf_ranked[1].tag to be "inf"
+    end
+end
+
+test "parse_accept_language rejects CTLs, NUL, and unknown or bare parameters"
+    import web_accept_language as L
+    expect L.parse_accept_language("en\r\nSet-Cookie: x") to be []
+    expect L.parse_accept_language("en\nfr") to be []
+    expect L.parse_accept_language("en\t, fr") to be []
+    expect L.parse_accept_language("en" + "\u0000" + ", fr") to be []
+    expect L.parse_accept_language("en" + "\u007f" + ", fr") to be []
+    set parsed to L.parse_accept_language("en;foo=bar, fr;foo, de;q=0.5, es;q=0.5;foo=bar, it;q=0.5;, pt;q=0.5;q=0.4, nl;q=0.6")
+    expect length(parsed) to be 2
+    expect parsed[0].tag to be "de"
+    expect parsed[0].q to be 500
+    expect parsed[1].tag to be "nl"
+    expect parsed[1].q to be 600
+    expect L.parse_accept_language("en;qt=0.5") to be []
+    expect L.parse_accept_language("en;=0.5") to be []
+    expect L.parse_accept_language("en;") to be []
+    expect L.normalize_language_tag("en\t") to be ""
+    expect L.normalize_language_tag("en\n") to be ""
+end
+
+test "input caps bound available, ranking, and semicolon flood work"
+    import web_accept_language as L
+    set many to []
+    set i to 0
+    while i < 300
+        set many to push(many, "en")
+        set i to i + 1
+    end
+    expect length(many) to be 300
+    expect L.best_match("en", many) to be ""
+
+    set fits to []
+    set k to 0
+    while k < 256
+        set fits to push(fits, "en")
+        set k to k + 1
+    end
+    expect L.best_match("en", fits) to be "en"
+
+    set records to []
+    set r to 0
+    while r < 256
+        set records to push(records, {tag: "en", q: 500, specificity: 1, order: r})
+        set r to r + 1
+    end
+    expect length(L.rank_languages(records)) to be 256
+    set records to push(records, {tag: "fr", q: 500, specificity: 1, order: 256})
+    expect L.rank_languages(records) to be []
+
+    set semis to "en"
+    set j to 0
+    while j < 300
+        set semis to semis + ";q=0.5"
+        set j to j + 1
+    end
+    expect L.parse_accept_language(semis) to be []
+end
