@@ -1,5 +1,5 @@
 // Tests for the sys_which package.
-test "is_executable reads octal, numeric and default permission information"
+test "is_executable reads octal, numeric and fail-closed default permission information"
     import sys_which
     set files to [{path: "/bin/a", kind: "file", mode: "755"}, {path: "/bin/b", kind: "file", mode: "644"}, {path: "/bin/c", kind: "file", mode: "100"}, {path: "/bin/d", kind: "file", mode: "010"}, {path: "/bin/e", kind: "file", mode: "001"}, {path: "/bin/f", kind: "file", mode: "0o700"}, {path: "/bin/g", kind: "file", mode: 493}, {path: "/bin/h", kind: "file", mode: 420}, {path: "/bin/i", kind: "file", executable: yes, mode: "644"}, {path: "/bin/j", kind: "file", executable: no, mode: "755"}, {path: "/bin/k", kind: "file"}, {path: "/bin/l", kind: "regular", mode: " 0755 "}, {path: "/bin/m", kind: "file", mode: "7777"}, {path: "/bin/n", kind: "file", mode: "0000"}]
     expect sys_which.is_executable("/bin/a", files) to be yes
@@ -12,10 +12,41 @@ test "is_executable reads octal, numeric and default permission information"
     expect sys_which.is_executable("/bin/h", files) to be no
     expect sys_which.is_executable("/bin/i", files) to be yes
     expect sys_which.is_executable("/bin/j", files) to be no
-    expect sys_which.is_executable("/bin/k", files) to be yes
+    expect sys_which.is_executable("/bin/k", files) to be no
     expect sys_which.is_executable("/bin/l", files) to be yes
     expect sys_which.is_executable("/bin/m", files) to be yes
     expect sys_which.is_executable("/bin/n", files) to be no
+end
+test "missing execute metadata fails closed for records and text entries"
+    import sys_which
+    set files to [{path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/untrusted", kind: "file"}, {path: "/bin/explicit", kind: "file", executable: yes}, {path: "/bin/mode", kind: "file", mode: "755"}]
+    expect sys_which.is_executable("/bin/untrusted", files) to be no
+    expect sys_which.find_in_path("untrusted", ["/bin"], files) to be nothing
+    expect sys_which.which("untrusted", {PATH: "/bin"}, files) to be nothing
+    expect sys_which.find_in_path("/bin/untrusted", [], files) to be nothing
+    expect sys_which.is_executable("/bin/explicit", files) to be yes
+    expect sys_which.is_executable("/bin/mode", files) to be yes
+    set text_entries to ["/bin/untrusted", "/bin/explicit"]
+    expect sys_which.is_executable("/bin/untrusted", text_entries) to be no
+    expect sys_which.find_in_path("untrusted", ["/bin"], text_entries) to be nothing
+    set empty_meta to collections.namedtuple(["/bin/empty"], [{}])
+    expect sys_which.is_executable("/bin/empty", empty_meta) to be no
+end
+test "directories without search permission deny traversal"
+    import sys_which
+    set files to [{path: "/locked", kind: "directory", mode: "000"}, {path: "/locked/tool", kind: "file", mode: "755"}, {path: "/noexec", kind: "directory", executable: no, mode: "755"}, {path: "/noexec/tool", kind: "file", mode: "755"}, {path: "/nowrite", kind: "directory", mode: "644"}, {path: "/nowrite/tool", kind: "file", mode: "755"}, {path: "/missingmeta", kind: "directory"}, {path: "/missingmeta/tool", kind: "file", mode: "755"}, {path: "/search", kind: "directory", mode: "001"}, {path: "/search/tool", kind: "file", mode: "755"}, {path: "/deep", kind: "directory", mode: "000"}, {path: "/deep/sub", kind: "directory", mode: "755"}, {path: "/deep/sub/tool", kind: "file", mode: "755"}]
+    set denied_dirs to ["/locked", "/noexec", "/nowrite", "/missingmeta"]
+    for each denied_dir in denied_dirs
+        expect sys_which.is_executable(denied_dir + "/tool", files) to be no
+        expect sys_which.find_in_path("tool", [denied_dir], files) to be nothing
+        expect sys_which.which("tool", {PATH: denied_dir}, files) to be nothing
+        expect sys_which.find_in_path(denied_dir + "/tool", [], files) to be nothing
+    end
+    expect sys_which.is_executable("/search/tool", files) to be yes
+    expect sys_which.find_in_path("tool", ["/search"], files) to be "/search/tool"
+    expect sys_which.which("tool", {PATH: "/search"}, files) to be "/search/tool"
+    expect sys_which.is_executable("/deep/sub/tool", files) to be no
+    expect sys_which.find_in_path("tool", ["/deep/sub"], files) to be nothing
 end
 test "is_executable rejects missing entries, directories and special files"
     import sys_which
@@ -240,12 +271,15 @@ test "empty commands return nothing without touching the snapshot"
     expect sys_which.which("", {PATH: 42}, files) to be nothing
     expect sys_which.which("", nothing, files) to be nothing
 end
-test "text entries and record map snapshots are accepted"
+test "text entries fail closed and record map snapshots are accepted"
     import sys_which
     set text_files to ["/bin/a", "b/c"]
-    expect sys_which.is_executable("/bin/a", text_files) to be yes
-    expect sys_which.find_in_path("a", ["/bin"], text_files) to be "/bin/a"
-    expect sys_which.find_in_path("c", ["b"], text_files) to be "b/c"
+    expect sys_which.is_executable("/bin/a", text_files) to be no
+    expect sys_which.find_in_path("a", ["/bin"], text_files) to be nothing
+    expect sys_which.find_in_path("c", ["b"], text_files) to be nothing
+    set text_wrapper to {entries: ["/bin/a", "b/c"]}
+    expect sys_which.is_executable("/bin/a", text_wrapper) to be no
+    expect sys_which.find_in_path("a", ["/bin"], text_wrapper) to be nothing
     set map to collections.namedtuple(["/bin/tool", "/bin/dir", "/bin/noexec"], [{kind: "file", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", executable: no}])
     expect sys_which.is_executable("/bin/tool", map) to be yes
     expect sys_which.is_executable("/bin/dir", map) to be no

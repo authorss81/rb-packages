@@ -29,8 +29,8 @@ the file system. A snapshot is a list of entries, a record map from path to
 metadata, a single entry record, or a record with an `entries` list. The package
 never reads or writes the host file system.
 
-A list entry may be a text path (treated as an executable regular file) or a
-record with these fields:
+A list entry may be a text path (treated as a regular file with unknown execute
+permission, which fails closed) or a record with these fields:
 
 | Field | Meaning |
 | :--- | :--- |
@@ -42,9 +42,13 @@ record with these fields:
 | `target` (or `destination`, `points_to`) | Required for `symlink` entries; absolute or relative to the link's directory. |
 | `directory` (or `is_directory`, `dir`) | Boolean convenience for marking a directory. |
 
-A file entry with neither `executable` nor `mode` is treated as executable. Use
-`executable: no` or a mode without execute bits to represent a shadowed file
-that must be skipped.
+A file entry with neither `executable` nor `mode` fails closed and is treated
+as non-executable. Use `executable: yes` or a mode with an execute bit to opt
+in. A directory entry used for traversal must have an execute/search bit via
+`mode` or `executable: yes`; a recorded directory with mode `000`, no execute
+bits, `executable: no`, or no permission metadata is not traversable. The
+same applies to intermediate directories, while sparse directories absent
+from the snapshot remain allowed.
 
 ```redblue
 set files to [
@@ -63,8 +67,10 @@ A record map uses paths as keys. Values may be metadata records, `yes`/`no`,
 text kinds, or octal/numeric modes. A record containing any of the field names
 `path`, `name`, or `filename` is always treated as a single entry record rather
 than a map; use a list snapshot when a map key would collide with those reserved
-field names. A record whose `entries` field is a list is treated as a wrapper.
-When `entries` is not a list it is an ordinary map key, so a file named
+field names. A record whose `entries` field is a list is treated as a wrapper,
+and the `entries` list takes precedence over every sibling field and sibling
+map key (including malformed siblings and slash-bearing keys), which are
+ignored. When `entries` is not a list it is an ordinary map key, so a file named
 `entries` can be written as `{entries: {kind: "file", mode: "755"}}`. Because
 Redblue record literals only accept identifier field names, paths containing `/`
 are built with `collections.namedtuple`:
@@ -195,7 +201,8 @@ allowed. An empty path returns `no`.
 For text modes, `"755"`, `"0755"`, and `"0o755"` are octal; for numeric modes,
 the value is the permission mask itself (`493` is `0755`). A file is executable
 when any of the user, group, or other execute bits is set. An explicit
-`executable` field overrides the mode:
+`executable` field overrides the mode. Directory search permission uses the
+same execute-bit rule at every traversed intermediate directory component:
 
 ```redblue
 expect sys_which.is_executable("/bin/a", [{path: "/bin/a", mode: "010"}]) to be yes
@@ -207,7 +214,9 @@ expect sys_which.is_executable("/bin/d", [{path: "/bin/d", mode: "755", executab
 ## Error behavior
 
 Malformed arguments and metadata raise catchable runtime errors rather than
-silently producing a wrong path. This includes non-text commands or paths, NUL
+silently producing a wrong path. Resource limits reject paths longer than
+65536 characters or with more than 4096 components, PATH values with more
+than 4096 entries, and snapshots with more than 4096 entries. This includes non-text commands or paths, NUL
 characters (including snapshot map keys and symlink targets), non-list or
 non-record snapshots, a single-entry record whose `path`/`name`/`filename` is not
 text, invalid map values, non-text PATH entries, unknown kinds, invalid octal
@@ -247,6 +256,7 @@ rb test tests/sys_which_slice3_nested_symlink_test.rbl
 rb test tests/sys_which_slice3_remediation_test.rbl
 rb test tests/sys_which_slice3_spec_test.rbl
 rb test tests/sys_which_slice3_stress_test.rbl
+rb test tests/sys_which_slice4_edge_test.rbl
 ```
 
 The original suite covers mode and explicit-flag handling, shadowed PATH
@@ -339,6 +349,15 @@ link chains, including trailing separators and final `.`/`..` components on
 nested targets, loops, dangling links, symlinked PATH parents, internal dot
 segments and duplicate slashes, absolute target spellings, and the relative
 chain hop budget.
+
+The Slice 4 edge suite adds full PATH-list validation before an early match,
+alias-only snapshot entries under symlinked PATH directories, nested
+NUL-bearing environment isolation for direct paths, per-hop alias fallback for
+final symlink chains, snapshot validation for non-empty rejected path
+shapes (including trailing separators, final `.`/`..`, root and relative dot
+paths) as well as empty PATH text, `entries` wrapper precedence over sibling
+path-map keys, and rejection of adversarial component, path-length, PATH-list
+and snapshot resource limits.
 
 The Slice 3 compliance suite adds literal shell-metacharacter and
 whitespace-bearing command names, redundant leading and trailing separators in

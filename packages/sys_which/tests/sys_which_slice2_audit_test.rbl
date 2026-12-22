@@ -38,18 +38,27 @@ test "audit: record-map entries pin metadata to keys and ignore path aliases"
     expect sys_which.is_executable("/wrong-name", map) to be no
     expect sys_which.is_executable("/wrong-file", map) to be no
 end
-test "audit: text snapshot entries normalize dot segments and trailing separators"
+test "audit: text snapshot entries normalize dot segments and fail closed"
     import sys_which
     set files to ["/bin/./tool//", "rel//deep/./run/", "./local/./entry/", "/bin/other/."]
-    expect sys_which.is_executable("/bin/tool", files) to be yes
-    expect sys_which.find_in_path("tool", ["/bin"], files) to be "/bin/tool"
-    expect sys_which.which("tool", {PATH: "/bin/./"}, files) to be "/bin/tool"
-    expect sys_which.is_executable("rel/deep/run", files) to be yes
-    expect sys_which.find_in_path("run", ["rel/deep"], files) to be "rel/deep/run"
-    expect sys_which.is_executable("local/entry", files) to be yes
-    expect sys_which.find_in_path("entry", ["local"], files) to be "local/entry"
-    expect sys_which.is_executable("/bin/other", files) to be yes
+    expect sys_which.is_executable("/bin/tool", files) to be no
+    expect sys_which.find_in_path("tool", ["/bin"], files) to be nothing
+    expect sys_which.which("tool", {PATH: "/bin/./"}, files) to be nothing
+    expect sys_which.is_executable("rel/deep/run", files) to be no
+    expect sys_which.find_in_path("run", ["rel/deep"], files) to be nothing
+    expect sys_which.is_executable("local/entry", files) to be no
+    expect sys_which.find_in_path("entry", ["local"], files) to be nothing
+    expect sys_which.is_executable("/bin/other", files) to be no
     expect sys_which.is_executable("/bin/tool/", files) to be no
+    set executable_files to [{path: "/bin/./tool//", kind: "file", mode: "755"}, {path: "rel//deep/./run/", kind: "file", mode: "755"}, {path: "./local/./entry/", kind: "file", mode: "755"}, {path: "/bin/other/.", kind: "file", mode: "755"}]
+    expect sys_which.is_executable("/bin/tool", executable_files) to be yes
+    expect sys_which.find_in_path("tool", ["/bin"], executable_files) to be "/bin/tool"
+    expect sys_which.which("tool", {PATH: "/bin/./"}, executable_files) to be "/bin/tool"
+    expect sys_which.is_executable("rel/deep/run", executable_files) to be yes
+    expect sys_which.find_in_path("run", ["rel/deep"], executable_files) to be "rel/deep/run"
+    expect sys_which.is_executable("local/entry", executable_files) to be yes
+    expect sys_which.find_in_path("entry", ["local"], executable_files) to be "local/entry"
+    expect sys_which.is_executable("/bin/other", executable_files) to be yes
 end
 test "audit: PATH entries that are files or links to files are skipped"
     import sys_which

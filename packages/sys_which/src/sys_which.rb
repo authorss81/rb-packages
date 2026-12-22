@@ -12,6 +12,10 @@ module sys_which
     constant SW_PATH_SEPARATOR to ":"
     constant SW_SLASH to "/"
     constant SW_MAX_SYMLINK_DEPTH to 40
+    constant SW_MAX_PATH_LENGTH to 65536
+    constant SW_MAX_PATH_COMPONENTS to 4096
+    constant SW_MAX_PATH_ENTRIES to 4096
+    constant SW_MAX_SNAPSHOT_ENTRIES to 4096
     to _sw_fail(reason)
         assert(no, "sys_which: " + reason)
         give back nothing
@@ -22,6 +26,9 @@ module sys_which
         end
         if text.contains(value, SW_NUL) then
             _sw_fail(label + " must not contain a NUL character")
+        end
+        if length(value) > SW_MAX_PATH_LENGTH then
+            _sw_fail(label + " must have at most " + to_text(SW_MAX_PATH_LENGTH) + " characters")
         end
         give back value
     end
@@ -41,16 +48,6 @@ module sys_which
         end
         give back no
     end
-    to _sw_drop_last(items)
-        set sw_dl_result to []
-        set sw_dl_index to 0
-        set sw_dl_limit to length(items) - 1
-        while sw_dl_index < sw_dl_limit
-            set sw_dl_result to push(sw_dl_result, items[sw_dl_index])
-            set sw_dl_index to sw_dl_index + 1
-        end
-        give back sw_dl_result
-    end
     to _sw_default_path()
         give back ["/usr/local/bin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/sbin", "/sbin"]
     end
@@ -58,6 +55,9 @@ module sys_which
     // Lexical POSIX path normalization
     // ---------------------------------------------------------------------
     to _sw_normalize(source)
+        if length(source) > SW_MAX_PATH_LENGTH then
+            _sw_fail("path must have at most " + to_text(SW_MAX_PATH_LENGTH) + " characters")
+        end
         if source is "" then
             give back "."
         end
@@ -65,15 +65,20 @@ module sys_which
         if _sw_char_at(source, 0, length(source)) is SW_SLASH then
             set sw_n_absolute to yes
         end
-        set sw_n_components to []
+        set sw_n_components to collections.deque([])
         set sw_n_index to 0
         set sw_n_total to length(source)
+        set sw_n_segments to 0
         while sw_n_index < sw_n_total
             while sw_n_index < sw_n_total and _sw_char_at(source, sw_n_index, sw_n_total) is SW_SLASH
                 set sw_n_index to sw_n_index + 1
             end
             if sw_n_index >= sw_n_total then
                 break
+            end
+            set sw_n_segments to sw_n_segments + 1
+            if sw_n_segments > SW_MAX_PATH_COMPONENTS then
+                _sw_fail("path must have at most " + to_text(SW_MAX_PATH_COMPONENTS) + " components")
             end
             set sw_n_start to sw_n_index
             while sw_n_index < sw_n_total and _sw_char_at(source, sw_n_index, sw_n_total) is not SW_SLASH
@@ -84,18 +89,25 @@ module sys_which
                 set sw_n_segment to ""
             else if sw_n_segment is ".." then
                 if length(sw_n_components) > 0 then
-                    if sw_n_components[length(sw_n_components) - 1] is not ".." then
-                        set sw_n_components to _sw_drop_last(sw_n_components)
+                    set sw_n_popped to collections.pop_right(sw_n_components)
+                    set sw_n_components to sw_n_popped.deque
+                    if sw_n_popped.value is not ".." then
                         set sw_n_segment to ""
-                    else if sw_n_absolute then
-                        set sw_n_segment to ""
+                    else
+                        set sw_n_components to collections.push_right(sw_n_components, sw_n_popped.value)
+                        if sw_n_absolute then
+                            set sw_n_segment to ""
+                        end
                     end
                 else if sw_n_absolute then
                     set sw_n_segment to ""
                 end
             end
             if sw_n_segment is not "" then
-                set sw_n_components to push(sw_n_components, sw_n_segment)
+                if length(sw_n_components) >= SW_MAX_PATH_COMPONENTS then
+                    _sw_fail("path must have at most " + to_text(SW_MAX_PATH_COMPONENTS) + " components")
+                end
+                set sw_n_components to collections.push_right(sw_n_components, sw_n_segment)
             end
         end
         if length(sw_n_components) is 0 then
@@ -104,7 +116,13 @@ module sys_which
             end
             give back "."
         end
-        set sw_n_result to text.join(sw_n_components, SW_SLASH)
+        set sw_n_result_parts to []
+        while length(sw_n_components) > 0
+            set sw_n_popped to collections.pop_left(sw_n_components)
+            set sw_n_components to sw_n_popped.deque
+            set sw_n_result_parts to push(sw_n_result_parts, sw_n_popped.value)
+        end
+        set sw_n_result to text.join(sw_n_result_parts, SW_SLASH)
         if sw_n_absolute then
             give back SW_SLASH + sw_n_result
         end
@@ -186,9 +204,16 @@ module sys_which
             if path_value is "" then
                 give back [""]
             end
-            give back text.split(path_value, SW_PATH_SEPARATOR)
+            set sw_pe_split to text.split(path_value, SW_PATH_SEPARATOR)
+            if length(sw_pe_split) > SW_MAX_PATH_ENTRIES then
+                _sw_fail("PATH must have at most " + to_text(SW_MAX_PATH_ENTRIES) + " entries")
+            end
+            give back sw_pe_split
         end
         if is_list(path_value) then
+            if length(path_value) > SW_MAX_PATH_ENTRIES then
+                _sw_fail("PATH must have at most " + to_text(SW_MAX_PATH_ENTRIES) + " entries")
+            end
             set sw_pe_result to []
             for each sw_pe_entry in path_value
                 _sw_require_text(sw_pe_entry, "PATH entry")
@@ -358,7 +383,7 @@ module sys_which
             if sw_ne_text_path is "" then
                 _sw_fail(label + " path must not be empty")
             end
-            give back {path: _sw_normalize(sw_ne_text_path), kind: "file", exists: yes, executable: yes, target: nothing}
+            give back {path: _sw_normalize(sw_ne_text_path), kind: "file", exists: yes, executable: no, target: nothing}
         end
         if not is_record(raw) then
             _sw_fail(label + " must be a text path or a record")
@@ -412,6 +437,9 @@ module sys_which
                 _sw_fail(label + " symlink target must not be empty")
             end
         end
+        if sw_ne_executable is nothing then
+            set sw_ne_executable to no
+        end
         if sw_ne_exists is no then
             give back {path: sw_ne_normalized_path, kind: sw_ne_kind, exists: no, executable: no, target: sw_ne_target}
         end
@@ -460,8 +488,20 @@ module sys_which
         _sw_fail(label + " metadata must be a record, yes/no, text kind or octal mode, or numeric mode")
         give back {path: _sw_normalize(sw_nm_path), kind: "file", exists: no, executable: no, target: nothing}
     end
+    to _sw_snapshot_build(raw_entries)
+        set sw_sb_index to collections.defaultdict(nothing)
+        for each sw_sb_entry in raw_entries
+            if collections.get(sw_sb_index, sw_sb_entry.path).value is nothing then
+                set sw_sb_index to collections.put(sw_sb_index, sw_sb_entry.path, sw_sb_entry)
+            end
+        end
+        give back {entries: raw_entries, index: sw_sb_index}
+    end
     to _sw_snapshot_entries(filesystem)
         if is_list(filesystem) then
+            if length(filesystem) > SW_MAX_SNAPSHOT_ENTRIES then
+                _sw_fail("filesystem snapshot must have at most " + to_text(SW_MAX_SNAPSHOT_ENTRIES) + " entries")
+            end
             set sw_se_result to []
             set sw_se_index to 0
             for each sw_se_raw in filesystem
@@ -471,7 +511,7 @@ module sys_which
                 end
                 set sw_se_index to sw_se_index + 1
             end
-            give back sw_se_result
+            give back _sw_snapshot_build(sw_se_result)
         end
         if is_record(filesystem) then
             if "entries" is in keys(filesystem) then
@@ -483,34 +523,38 @@ module sys_which
             if _sw_record_has_any(filesystem, ["path", "name", "filename"]) then
                 set sw_se_single to _sw_normalize_entry(filesystem, "filesystem entry")
                 if sw_se_single.exists is yes then
-                    give back [sw_se_single]
+                    give back _sw_snapshot_build([sw_se_single])
                 end
-                give back []
+                give back _sw_snapshot_build([])
+            end
+            set sw_se_keys to keys(filesystem)
+            if length(sw_se_keys) > SW_MAX_SNAPSHOT_ENTRIES then
+                _sw_fail("filesystem snapshot must have at most " + to_text(SW_MAX_SNAPSHOT_ENTRIES) + " entries")
             end
             set sw_se_map_result to []
-            for each sw_se_key in keys(filesystem)
+            for each sw_se_key in sw_se_keys
                 set sw_se_map_value to collections.field(filesystem, sw_se_key)
                 set sw_se_map_entry to _sw_normalize_map_entry(sw_se_key, sw_se_map_value, "filesystem entry " + to_text(sw_se_key))
                 if sw_se_map_entry.exists is yes then
                     set sw_se_map_result to push(sw_se_map_result, sw_se_map_entry)
                 end
             end
-            give back sw_se_map_result
+            give back _sw_snapshot_build(sw_se_map_result)
         end
         _sw_fail("filesystem must be a list or a record")
-        give back []
+        give back _sw_snapshot_build([])
     end
     // ---------------------------------------------------------------------
     // Snapshot lookup and executable checks
     // ---------------------------------------------------------------------
-    to _sw_lookup(entries, path)
-        set sw_l_normalized to _sw_normalize(path)
-        for each sw_l_entry in entries
-            if sw_l_entry.path is sw_l_normalized then
-                if sw_l_entry.exists is yes then
-                    give back sw_l_entry
-                end
-            end
+    to _sw_lookup(snapshot, path)
+        // Snapshot paths and internal candidate paths are already normalized.
+        set sw_l_entry to collections.get(snapshot.index, path).value
+        if sw_l_entry is nothing then
+            give back nothing
+        end
+        if sw_l_entry.exists is yes then
+            give back sw_l_entry
         end
         give back nothing
     end
@@ -526,42 +570,33 @@ module sys_which
         if sw_do_entry is nothing then
             give back yes
         end
-        if sw_do_entry.kind is "directory" then
+        if sw_do_entry.kind is not "directory" then
+            give back no
+        end
+        if sw_do_entry.executable is yes then
             give back yes
         end
         give back no
-    end
-    to _sw_build_path(absolute, components, extra)
-        set sw_bp_parts to []
-        for each sw_bp_component in components
-            set sw_bp_parts to push(sw_bp_parts, sw_bp_component)
-        end
-        if extra is not "" then
-            set sw_bp_parts to push(sw_bp_parts, extra)
-        end
-        if length(sw_bp_parts) is 0 then
-            if absolute is yes then
-                give back SW_SLASH
-            end
-            give back "."
-        end
-        set sw_bp_result to text.join(sw_bp_parts, SW_SLASH)
-        if absolute is yes then
-            give back SW_SLASH + sw_bp_result
-        end
-        give back sw_bp_result
     end
     to _sw_resolve_path(entries, path, depth)
         if depth > SW_MAX_SYMLINK_DEPTH then
             give back {path: nothing, depth: depth}
         end
+        if length(path) > SW_MAX_PATH_LENGTH then
+            _sw_fail("path must have at most " + to_text(SW_MAX_PATH_LENGTH) + " characters")
+        end
         set sw_rp_absolute to no
         if _sw_char_at(path, 0, length(path)) is SW_SLASH then
             set sw_rp_absolute to yes
         end
-        set sw_rp_components to []
+        set sw_rp_components to collections.deque([])
+        set sw_rp_prefix to "."
+        if sw_rp_absolute then
+            set sw_rp_prefix to SW_SLASH
+        end
         set sw_rp_index to 0
         set sw_rp_total to length(path)
+        set sw_rp_segments to 0
         while sw_rp_index < sw_rp_total
             while sw_rp_index < sw_rp_total and _sw_char_at(path, sw_rp_index, sw_rp_total) is SW_SLASH
                 set sw_rp_index to sw_rp_index + 1
@@ -569,68 +604,108 @@ module sys_which
             if sw_rp_index >= sw_rp_total then
                 break
             end
+            set sw_rp_segments to sw_rp_segments + 1
+            if sw_rp_segments > SW_MAX_PATH_COMPONENTS then
+                _sw_fail("path must have at most " + to_text(SW_MAX_PATH_COMPONENTS) + " components")
+            end
             set sw_rp_start to sw_rp_index
             while sw_rp_index < sw_rp_total and _sw_char_at(path, sw_rp_index, sw_rp_total) is not SW_SLASH
                 set sw_rp_index to sw_rp_index + 1
             end
             set sw_rp_segment to text.slice(path, sw_rp_start, sw_rp_index - sw_rp_start)
-            set sw_rp_special to no
             if sw_rp_segment is "." then
-                set sw_rp_special to yes
+                set sw_rp_segment to ""
             else if sw_rp_segment is ".." then
-                set sw_rp_special to yes
                 if length(sw_rp_components) > 0 then
-                    if sw_rp_components[length(sw_rp_components) - 1] is not ".." then
-                        set sw_rp_components to _sw_drop_last(sw_rp_components)
-                    else if sw_rp_absolute is no then
-                        set sw_rp_components to push(sw_rp_components, "..")
-                    end
-                else if sw_rp_absolute is no then
-                    set sw_rp_components to push(sw_rp_components, "..")
-                end
-            end
-            if sw_rp_special is no then
-                set sw_rp_candidate to _sw_build_path(sw_rp_absolute, sw_rp_components, sw_rp_segment)
-                set sw_rp_entry to _sw_lookup(entries, sw_rp_candidate)
-                set sw_rp_is_link to no
-                if sw_rp_entry is not nothing then
-                    if sw_rp_entry.kind is "symlink" then
-                        set sw_rp_is_link to yes
-                    end
-                end
-                if sw_rp_is_link is yes then
-                    if sw_rp_entry.target is nothing then
-                        give back {path: nothing, depth: depth}
-                    end
-                    set sw_rp_target to sw_rp_entry.target
-                    set sw_rp_next to sw_rp_target
-                    if _sw_char_at(sw_rp_target, 0, length(sw_rp_target)) is not SW_SLASH then
-                        set sw_rp_base to _sw_build_path(sw_rp_absolute, sw_rp_components, "")
-                        if sw_rp_base is "." then
-                            set sw_rp_next to sw_rp_target
-                        else if sw_rp_base is SW_SLASH then
-                            set sw_rp_next to SW_SLASH + sw_rp_target
-                        else
-                            set sw_rp_next to sw_rp_base + SW_SLASH + sw_rp_target
+                    set sw_rp_popped to collections.pop_right(sw_rp_components)
+                    set sw_rp_components to sw_rp_popped.deque
+                    if sw_rp_popped.value is not ".." then
+                        if sw_rp_prefix is not SW_SLASH then
+                            set sw_rp_slash to text.last_index_of(sw_rp_prefix, SW_SLASH)
+                            if sw_rp_slash is nothing then
+                                set sw_rp_prefix to "."
+                            else if sw_rp_slash is 0 then
+                                set sw_rp_prefix to SW_SLASH
+                            else
+                                set sw_rp_prefix to text.slice(sw_rp_prefix, 0, sw_rp_slash)
+                            end
+                        end
+                    else
+                        set sw_rp_components to collections.push_right(sw_rp_components, sw_rp_popped.value)
+                        if sw_rp_absolute is no then
+                            if length(sw_rp_components) >= SW_MAX_PATH_COMPONENTS then
+                                _sw_fail("path must have at most " + to_text(SW_MAX_PATH_COMPONENTS) + " components")
+                            end
+                            set sw_rp_components to collections.push_right(sw_rp_components, "..")
+                            if sw_rp_prefix is "." then
+                                set sw_rp_prefix to ".."
+                            else
+                                set sw_rp_prefix to sw_rp_prefix + SW_SLASH + ".."
+                            end
                         end
                     end
-                    set sw_rp_remaining to text.slice(path, sw_rp_index, sw_rp_total - sw_rp_index)
-                    if sw_rp_remaining is not "" then
-                        set sw_rp_next to sw_rp_next + sw_rp_remaining
+                else if sw_rp_absolute is no then
+                    if length(sw_rp_components) >= SW_MAX_PATH_COMPONENTS then
+                        _sw_fail("path must have at most " + to_text(SW_MAX_PATH_COMPONENTS) + " components")
                     end
-                    give back _sw_resolve_path(entries, sw_rp_next, depth + 1)
+                    set sw_rp_components to collections.push_right(sw_rp_components, "..")
+                    if sw_rp_prefix is "." then
+                        set sw_rp_prefix to ".."
+                    else
+                        set sw_rp_prefix to sw_rp_prefix + SW_SLASH + ".."
+                    end
                 end
+                set sw_rp_segment to ""
+            end
+            if sw_rp_segment is not "" then
+                if sw_rp_prefix is "." then
+                    set sw_rp_candidate to sw_rp_segment
+                else if sw_rp_prefix is SW_SLASH then
+                    set sw_rp_candidate to SW_SLASH + sw_rp_segment
+                else
+                    set sw_rp_candidate to sw_rp_prefix + SW_SLASH + sw_rp_segment
+                end
+                set sw_rp_entry to _sw_lookup(entries, sw_rp_candidate)
                 if sw_rp_entry is not nothing then
+                    if sw_rp_entry.kind is "symlink" then
+                        if sw_rp_entry.target is nothing then
+                            give back {path: nothing, depth: depth}
+                        end
+                        set sw_rp_target to sw_rp_entry.target
+                        set sw_rp_next to sw_rp_target
+                        if _sw_char_at(sw_rp_target, 0, length(sw_rp_target)) is not SW_SLASH then
+                            if sw_rp_prefix is "." then
+                                set sw_rp_next to sw_rp_target
+                            else if sw_rp_prefix is SW_SLASH then
+                                set sw_rp_next to SW_SLASH + sw_rp_target
+                            else
+                                set sw_rp_next to sw_rp_prefix + SW_SLASH + sw_rp_target
+                            end
+                        end
+                        set sw_rp_remaining to text.slice(path, sw_rp_index, sw_rp_total - sw_rp_index)
+                        if sw_rp_remaining is not "" then
+                            set sw_rp_next to sw_rp_next + sw_rp_remaining
+                        end
+                        give back _sw_resolve_path(entries, sw_rp_next, depth + 1)
+                    end
                     if sw_rp_entry.kind is not "directory" then
+                        if _sw_has_more_path(path, sw_rp_index, sw_rp_total) is yes then
+                            give back {path: nothing, depth: depth}
+                        end
+                    else if sw_rp_entry.executable is not yes then
                         if _sw_has_more_path(path, sw_rp_index, sw_rp_total) is yes then
                             give back {path: nothing, depth: depth}
                         end
                     end
                 end
-                set sw_rp_components to push(sw_rp_components, sw_rp_segment)
+                if length(sw_rp_components) >= SW_MAX_PATH_COMPONENTS then
+                    _sw_fail("path must have at most " + to_text(SW_MAX_PATH_COMPONENTS) + " components")
+                end
+                set sw_rp_components to collections.push_right(sw_rp_components, sw_rp_segment)
+                set sw_rp_prefix to sw_rp_candidate
             end
         end
-        give back {path: _sw_build_path(sw_rp_absolute, sw_rp_components, ""), depth: depth}
+        give back {path: sw_rp_prefix, depth: depth}
     end
     to _sw_resolve_prefix(entries, path, depth)
         set sw_ry_raw to path
@@ -704,6 +779,12 @@ module sys_which
         end
         give back {path: sw_rl_resolved_directory.path + SW_SLASH + target, depth: sw_rl_resolved_directory.depth}
     end
+    to _sw_target_spelling(link_path, target)
+        if _sw_char_at(target, 0, length(target)) is SW_SLASH then
+            give back _sw_normalize(target)
+        end
+        give back _sw_join(_sw_dirname(link_path), target)
+    end
     to _sw_entry_is_executable(entry, entries, depth)
         if depth > SW_MAX_SYMLINK_DEPTH then
             give back no
@@ -723,7 +804,7 @@ module sys_which
             if sw_ee_target.path is nothing then
                 give back no
             end
-            set sw_ee_target_entry to _sw_lookup(entries, sw_ee_target.path)
+            set sw_ee_target_entry to _sw_lookup_canonical(entries, sw_ee_target.path, _sw_target_spelling(entry.path, entry.target))
             if sw_ee_target_entry is nothing then
                 give back no
             end
@@ -735,10 +816,10 @@ module sys_which
         if entry.kind is not "file" then
             give back no
         end
-        if entry.executable is nothing then
+        if entry.executable is yes then
             give back yes
         end
-        give back entry.executable
+        give back no
     end
     // ---------------------------------------------------------------------
     // Public API
@@ -793,7 +874,7 @@ module sys_which
         end
         set sw_w_path_value to _sw_environment_path(environment)
         if is_text(sw_w_path_value) and sw_w_path_value is "" then
-            give back nothing
+            give back find_in_path(sw_w_name, [], filesystem)
         end
         give back find_in_path(sw_w_name, sw_w_path_value, filesystem)
     end
@@ -802,10 +883,10 @@ module sys_which
         if sw_ie_target is "" then
             give back no
         end
+        set sw_ie_entries to _sw_snapshot_entries(filesystem)
         if _sw_has_trailing_separator(sw_ie_target) is yes or _sw_has_dot_final_component(sw_ie_target) is yes then
             give back no
         end
-        set sw_ie_entries to _sw_snapshot_entries(filesystem)
         set sw_ie_normalized to _sw_normalize(sw_ie_target)
         set sw_ie_lookup_result to _sw_resolve_prefix(sw_ie_entries, sw_ie_target, 0)
         if sw_ie_lookup_result.path is nothing then

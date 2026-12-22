@@ -54,16 +54,16 @@ test "slice3 extra2: direct paths ignore PATH but still validate command and sna
     end
     expect rejected to be yes
 end
-test "slice3 extra2: executable defaults and explicit overrides remain strict"
+test "slice3 extra2: executable defaults fail closed and explicit overrides remain strict"
     import sys_which
     set files to [{path: "/bin/def", kind: "file"}, {path: "/bin/no", kind: "file", executable: no}, {path: "/bin/yes", kind: "file", executable: yes}, {path: "/bin/over-no", kind: "file", executable: no, mode: "755"}, {path: "/bin/over-yes", kind: "file", executable: yes, mode: "000"}, {path: "/bin/dir", kind: "directory", executable: yes, mode: "755"}]
-    expect sys_which.is_executable("/bin/def", files) to be yes
+    expect sys_which.is_executable("/bin/def", files) to be no
     expect sys_which.is_executable("/bin/no", files) to be no
     expect sys_which.is_executable("/bin/yes", files) to be yes
     expect sys_which.is_executable("/bin/over-no", files) to be no
     expect sys_which.is_executable("/bin/over-yes", files) to be yes
     expect sys_which.is_executable("/bin/dir", files) to be no
-    expect sys_which.find_in_path("def", ["/bin"], files) to be "/bin/def"
+    expect sys_which.find_in_path("def", ["/bin"], files) to be nothing
     expect sys_which.find_in_path("no", ["/bin"], files) to be nothing
     expect sys_which.find_in_path("over-no", ["/bin"], files) to be nothing
     expect sys_which.find_in_path("over-yes", ["/bin"], files) to be "/bin/over-yes"

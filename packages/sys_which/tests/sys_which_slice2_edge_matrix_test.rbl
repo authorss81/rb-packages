@@ -43,7 +43,7 @@ test "edge matrix: record-map scalar values and integral float modes"
     expect sys_which.is_executable("exec_float", map) to be yes
     expect sys_which.is_executable("zero_float", map) to be no
     expect sys_which.is_executable("dir_alias", map) to be no
-    expect sys_which.is_executable("exists_one", map) to be yes
+    expect sys_which.is_executable("exists_one", map) to be no
     expect sys_which.is_executable("exists_zero", map) to be no
     expect sys_which.is_executable("text_upper", map) to be yes
     expect sys_which.is_executable("text_other", map) to be yes
@@ -106,16 +106,16 @@ test "edge matrix: record-map symlink targets are pinned to the key path"
     expect sys_which.find_in_path("chain", ["/bin"], map) to be "/bin/chain"
     expect sys_which.is_executable("/wrong", map) to be no
 end
-test "edge matrix: text snapshot entries normalize trailing separators"
+test "edge matrix: text snapshot entries fail closed without metadata"
     import sys_which
     set files to ["/bin/tool/", "rel/run//", "./dot/./entry/"]
-    expect sys_which.is_executable("/bin/tool", files) to be yes
-    expect sys_which.find_in_path("tool", ["/bin"], files) to be "/bin/tool"
-    expect sys_which.which("tool", {PATH: "/bin"}, files) to be "/bin/tool"
-    expect sys_which.is_executable("rel/run", files) to be yes
-    expect sys_which.find_in_path("run", ["rel"], files) to be "rel/run"
-    expect sys_which.is_executable("dot/entry", files) to be yes
-    expect sys_which.find_in_path("entry", ["dot"], files) to be "dot/entry"
+    expect sys_which.is_executable("/bin/tool", files) to be no
+    expect sys_which.find_in_path("tool", ["/bin"], files) to be nothing
+    expect sys_which.which("tool", {PATH: "/bin"}, files) to be nothing
+    expect sys_which.is_executable("rel/run", files) to be no
+    expect sys_which.find_in_path("run", ["rel"], files) to be nothing
+    expect sys_which.is_executable("dot/entry", files) to be no
+    expect sys_which.find_in_path("entry", ["dot"], files) to be nothing
     expect sys_which.is_executable("/bin/tool/", files) to be no
 end
 test "edge matrix: intermediate symlink target trailing and dot segments"

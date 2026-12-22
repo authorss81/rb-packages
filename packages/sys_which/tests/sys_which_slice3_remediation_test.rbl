@@ -57,7 +57,7 @@ test "slice3 remediation: wrapper entries outrank sibling fields and entries map
     expect sys_which.find_in_path("entries", [""], entries_map) to be "entries"
     set nested_wrapper to {entries: {entries: [{path: "/f/tool", kind: "file", mode: "755"}]}}
     expect sys_which.find_in_path("tool", ["/f"], nested_wrapper) to be nothing
-    expect sys_which.is_executable("entries", nested_wrapper) to be yes
+    expect sys_which.is_executable("entries", nested_wrapper) to be no
 end
 test "slice3 remediation: PATH order skips directories and non-executable shadows"
     import sys_which

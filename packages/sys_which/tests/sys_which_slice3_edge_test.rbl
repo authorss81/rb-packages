@@ -6,21 +6,33 @@
 // and relative symlink targets routed through symlinked parent directories.
 test "slice3 edge: command text is literal for shell and path punctuation"
     import sys_which
-    set files to [{path: "/bin/a:b", kind: "file", mode: "755"}, {path: "/bin/a*b", kind: "file", mode: "755"}, {path: "/bin/a?b", kind: "file", mode: "755"}, {path: "/bin/a[b]", kind: "file", mode: "755"}, {path: "/bin/é", kind: "file", mode: "755"}, {path: "/bin/αβ", kind: "file", mode: "755"}, {path: "/bin/tool\nname", kind: "file", mode: "755"}, {path: "/bin/tool\tname", kind: "file", mode: "755"}]
+    set files to [{path: "/bin/a:b", kind: "file", mode: "755"}, {path: "/bin/a*b", kind: "file", mode: "755"}, {path: "/bin/a?b", kind: "file", mode: "755"}, {path: "/bin/a[b]", kind: "file", mode: "755"}, {path: "/bin/é", kind: "file", mode: "755"}, {path: "/bin/αβ", kind: "file", mode: "755"}, {path: "/bin/😀", kind: "file", mode: "755"}, {path: "/bin/e\u0301", kind: "file", mode: "755"}, {path: "/bin/a\u200bb", kind: "file", mode: "755"}, {path: "/bin/\u200b", kind: "file", mode: "755"}, {path: "/😀/bin", kind: "directory", mode: "755"}, {path: "/😀/bin/😀tool😀", kind: "file", mode: "755"}, {path: "/bin/tool\nname", kind: "file", mode: "755"}, {path: "/bin/tool\tname", kind: "file", mode: "755"}]
     expect sys_which.find_in_path("a:b", ["/bin"], files) to be "/bin/a:b"
     expect sys_which.find_in_path("a*b", ["/bin"], files) to be "/bin/a*b"
     expect sys_which.find_in_path("a?b", ["/bin"], files) to be "/bin/a?b"
     expect sys_which.find_in_path("a[b]", ["/bin"], files) to be "/bin/a[b]"
     expect sys_which.find_in_path("é", ["/bin"], files) to be "/bin/é"
     expect sys_which.find_in_path("αβ", ["/bin"], files) to be "/bin/αβ"
+    expect sys_which.find_in_path("😀", ["/bin"], files) to be "/bin/😀"
+    expect sys_which.find_in_path("e\u0301", ["/bin"], files) to be "/bin/e\u0301"
+    expect sys_which.find_in_path("a\u200bb", ["/bin"], files) to be "/bin/a\u200bb"
+    expect sys_which.find_in_path("\u200b", ["/bin"], files) to be "/bin/\u200b"
+    expect sys_which.find_in_path("😀tool😀", ["/😀/bin"], files) to be "/😀/bin/😀tool😀"
+    expect sys_which.find_in_path("/😀/bin/../bin/😀tool😀", [], files) to be "/😀/bin/😀tool😀"
     expect sys_which.find_in_path("tool\nname", ["/bin"], files) to be "/bin/tool\nname"
     expect sys_which.find_in_path("tool\tname", ["/bin"], files) to be "/bin/tool\tname"
     expect sys_which.which("a:b", {PATH: "/bin"}, files) to be "/bin/a:b"
+    expect sys_which.which("😀tool😀", {PATH: "/😀/bin"}, files) to be "/😀/bin/😀tool😀"
     expect sys_which.which("tool\nname", {PATH: ["/bin"]}, files) to be "/bin/tool\nname"
     expect sys_which.is_executable("/bin/a:b", files) to be yes
     expect sys_which.is_executable("/bin/αβ", files) to be yes
+    expect sys_which.is_executable("/bin/😀", files) to be yes
+    expect sys_which.is_executable("/bin/e\u0301", files) to be yes
+    expect sys_which.is_executable("/bin/a\u200bb", files) to be yes
+    expect sys_which.is_executable("/😀//bin///😀tool😀", files) to be yes
     expect sys_which.find_in_path("a;b", ["/bin"], files) to be nothing
     expect sys_which.find_in_path("a b", ["/bin"], files) to be nothing
+    expect sys_which.find_in_path("e", ["/bin"], files) to be nothing
 end
 test "slice3 edge: direct path aliases keep normalized spelling and follow final symlinks"
     import sys_which
@@ -78,14 +90,14 @@ test "slice3 edge: relative symlink targets resolve through symlinked parents"
     expect sys_which.is_executable("/usr/bin/dirlink/tool", files) to be yes
     expect sys_which.find_in_path("tool", ["/bin/dirlink"], files) to be "/bin/dirlink/tool"
 end
-test "slice3 edge: record maps accept empty metadata and scalar aliases unchanged"
+test "slice3 edge: record maps fail closed on empty metadata and accept scalar aliases"
     import sys_which
     set empty_meta to collections.namedtuple(["/m/empty"], [{}])
-    expect sys_which.is_executable("/m/empty", empty_meta) to be yes
+    expect sys_which.is_executable("/m/empty", empty_meta) to be no
     set dir_meta to collections.namedtuple(["/m/dir"], [{directory: yes}])
     expect sys_which.is_executable("/m/dir", dir_meta) to be no
     set file_meta to collections.namedtuple(["/m/file"], [{directory: no}])
-    expect sys_which.is_executable("/m/file", file_meta) to be yes
+    expect sys_which.is_executable("/m/file", file_meta) to be no
     set alias_map to collections.namedtuple(["/m/typed", "/m/octal", "/m/flag"], [{type: "file", permissions: "0755"}, "0O700", yes])
     expect sys_which.is_executable("/m/typed", alias_map) to be yes
     expect sys_which.is_executable("/m/octal", alias_map) to be yes
