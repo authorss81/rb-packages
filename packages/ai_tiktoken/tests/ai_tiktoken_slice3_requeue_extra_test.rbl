@@ -53,7 +53,8 @@ end
 
 test "decode_bpe accepts scalar token text and reverse-oriented text ids"
     import ai_tiktoken to T
-    expect T.decode_bpe("hi") to be "hi"
+    expect T.decode_bpe("a") to be "a"
+    expect T.decode_bpe("hi", nothing, {allow_unknown_tokens: yes}) to be "hi"
     expect T.decode_bpe("") to be ""
     set reverse to collections.namedtuple(["a", "b"], ["0", "1"])
     expect T.decode_bpe([0, 1], reverse, {byte_level: no}) to be "ab"

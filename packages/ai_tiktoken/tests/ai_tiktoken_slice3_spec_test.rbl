@@ -53,7 +53,14 @@ test "empty vocabularies behave consistently across the API"
     end
     expect T.encode_bpe("", {}) to be []
     expect T.decode_bpe([], {}) to be ""
-    expect T.decode_bpe(["hi"], {}, {byte_level: no}) to be "hi"
+    set unknown_caught to no
+    try
+        T.decode_bpe(["hi"], {}, {byte_level: no})
+    catch problem
+        set unknown_caught to yes
+    end
+    expect unknown_caught to be yes
+    expect T.decode_bpe(["hi"], {}, {byte_level: no, allow_unknown_tokens: yes}) to be "hi"
     expect T.count_tokens([], {}) to be 0
     expect encode_caught to be yes
     expect decode_caught to be yes
@@ -87,7 +94,6 @@ test "text options are accepted only where documented"
     import ai_tiktoken to T
     set split_caught to no
     set decode_caught to no
-    set count_caught to no
     try
         T.split_pattern("a1b2", nothing, "[0-9]+")
     catch problem
@@ -98,15 +104,10 @@ test "text options are accepted only where documented"
     catch problem
         set decode_caught to yes
     end
-    try
-        T.count_tokens("a1b2", nothing, [], "[0-9]+")
-    catch problem
-        set count_caught to yes
-    end
     expect T.encode_bpe("a1b2", nothing, [], "[0-9]+") to be [49, 50]
+    expect T.count_tokens("a1b2", nothing, [], "[0-9]+") to be 2
     expect split_caught to be yes
     expect decode_caught to be yes
-    expect count_caught to be yes
 end
 
 test "whitespace delimiters keep interior empty fields"

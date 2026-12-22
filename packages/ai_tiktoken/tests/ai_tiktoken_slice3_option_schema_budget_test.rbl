@@ -125,14 +125,24 @@ test "plain text options are a validated pattern shorthand for encode_bpe"
     catch problem
         set text_options_decode to yes
     end
-    set text_options_count to no
+    // count_tokens text input has the same text-pattern shorthand as encode_bpe.
+    expect T.count_tokens("a1", nothing, [], "[0-9]+") to be 1
+    expect T.count_tokens("a1", nothing, [], "") to be 2
+    set count_bad_regex to no
     try
-        T.count_tokens("a1", nothing, [], "[0-9]+")
+        T.count_tokens("a1", nothing, [], "(")
     catch problem
-        set text_options_count to yes
+        set count_bad_regex to yes
+    end
+    set count_redos to no
+    try
+        T.count_tokens("aaaaab", nothing, [], "(a+)+$")
+    catch problem
+        set count_redos to yes
     end
     expect text_options_decode to be yes
-    expect text_options_count to be yes
+    expect count_bad_regex to be yes
+    expect count_redos to be yes
 end
 
 test "token-text budgets are enforced in bytes across multiple tokens"
@@ -156,21 +166,21 @@ test "token-text budgets are enforced in bytes across multiple tokens"
     expect length(chunk) < 2000000 to be yes
     set decode_rejected to no
     try
-        T.decode_bpe([chunk, chunk], nothing, {byte_level: no})
+        T.decode_bpe([chunk, chunk], nothing, {byte_level: no, allow_unknown_tokens: yes})
     catch problem
         set decode_rejected to yes
     end
     set count_rejected to no
     try
-        T.count_tokens([chunk, chunk], nothing, nothing, {byte_level: no})
+        T.count_tokens([chunk, chunk], nothing, nothing, {byte_level: no, allow_unknown_tokens: yes})
     catch problem
         set count_rejected to yes
     end
     expect decode_rejected to be yes
     expect count_rejected to be yes
     // A single token of the same shape stays inside the byte budget.
-    expect T.decode_bpe([chunk], nothing, {byte_level: no}) to be chunk
-    expect T.count_tokens([chunk], nothing, nothing, {byte_level: no}) to be 1
+    expect T.decode_bpe([chunk], nothing, {byte_level: no, allow_unknown_tokens: yes}) to be chunk
+    expect T.count_tokens([chunk], nothing, nothing, {byte_level: no, allow_unknown_tokens: yes}) to be 1
 end
 
 test "large per-character match scans stay inside the token budget"

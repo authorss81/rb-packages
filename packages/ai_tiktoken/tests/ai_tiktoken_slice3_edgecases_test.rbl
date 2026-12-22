@@ -56,15 +56,10 @@ test "numeric-key and list-of-record vocabularies round trip"
     expect T.decode_bpe([5, 2, 9], vocab, {byte_level: no}) to be "abab"
 end
 
-test "count_tokens list input still validates merges and byte-level tokens"
+test "count_tokens list input ignores merges while validating byte-level tokens"
     import ai_tiktoken to T
-    set bad_merges to no
-    try
-        T.count_tokens([1], nothing, [5])
-    catch problem
-        set bad_merges to yes
-    end
-    expect bad_merges to be yes
+    // Pre-tokenized lists never merge, so malformed merge tables are ignored.
+    expect T.count_tokens([1], nothing, [5]) to be 1
     set bad_byte to no
     try
         T.count_tokens(["中"], nothing, [], {byte_level: yes})

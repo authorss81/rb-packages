@@ -54,7 +54,7 @@ test "control and Unicode characters round trip through the default codec"
     set ids to T.encode_bpe(body)
     expect T.decode_bpe(ids) to be body
     expect T.count_tokens(body) to be length(ids)
-    expect T.decode_bpe(["", "\u0000", "a"], nothing, {byte_level: no}) to be "\u0000a"
+    expect T.decode_bpe(["", "\u0000", "a"], nothing, {byte_level: no, allow_unknown_tokens: yes}) to be "\u0000a"
 end
 
 test "count_tokens validates list entries and unknown ids"

@@ -13,8 +13,9 @@ Concept id: `ai_ai_tiktoken`
 import ai_tiktoken to T
 ```
 
-The package ships `modules/ai_tiktoken.rb`, which resolves `import ai_tiktoken`
-when tests or programs run from the package root.
+The package ships `src/ai_tiktoken.rb` (declared as `main` in `package.json`),
+which resolves `import ai_tiktoken` when tests or programs run from the package
+root.
 
 ## API
 
@@ -110,13 +111,14 @@ Options:
   the alphabet fails closed with a catchable error instead of silently
   switching to plain-text semantics; pass `byte_level` explicitly to choose.
 
-Options must be a record (or, for convenience, a pattern string). Other values
-raise a catchable error instead of being silently ignored. Option keys are
-validated per entry point: `pattern` / `split_pattern` / `token_pattern` are
-accepted by `split_pattern`, `encode_bpe`, and `count_tokens`; `split` /
-`pre_tokenize` by `encode_bpe` and `count_tokens`; `mode` / `by` by
-`split_pattern`; and `decode_bpe` accepts only `byte_level` / `bytes`. Text and
-token-text inputs are bounded by both a 1,000,000 code point limit and a
+Options must be a record (or, for convenience, a pattern string for
+`encode_bpe` and text input to `count_tokens`). Other values raise a catchable
+error instead of being silently ignored. Option keys are validated per entry
+point: `pattern` / `split_pattern` / `token_pattern` are accepted by
+`split_pattern`, `encode_bpe`, and `count_tokens`; `split` / `pre_tokenize` by
+`encode_bpe` and `count_tokens`; `mode` / `by` by `split_pattern`; and
+`decode_bpe` accepts `byte_level` / `bytes` plus `allow_unknown_tokens`. Text
+and token-text inputs are bounded by both a 1,000,000 code point limit and a
 4,000,000 byte UTF-8 budget.
 
 ```redblue
@@ -141,10 +143,27 @@ text. Invalid or incomplete UTF-8 byte sequences are replaced with `U+FFFD`
 rather than raising, matching tiktoken's streaming-friendly decode behavior. Set
 `{byte_level: no}` to join token text directly.
 
+Text token entries must name a token in the supplied vocabulary. Empty token
+text (`""`) is a reserved no-op token under a distinct contract: it is accepted
+regardless of vocabulary membership or `allow_unknown_tokens`, contributes no
+decoded output bytes, and still counts as one input entry in list-input
+`count_tokens`. Every non-empty unknown text token raises a catchable error
+with the `ai_tiktoken:` prefix in both byte-level and non-byte-level modes; pass
+`{allow_unknown_tokens: yes}` only when raw token text should be trusted as a
+passthrough value without vocabulary membership checks.
+
 ### `count_tokens(value, vocab, merges, options)`
 
-Returns the number of tokens produced by `encode_bpe`. If `value` is already a
-list, its length is returned.
+Returns the number of tokens produced by `encode_bpe`. Text input uses the same
+option schema as `encode_bpe`, including the plain-text pattern shorthand. If
+`value` is already a list, its length is returned after validating the options
+record, vocabulary, yes/no option flags, token types, token-text budgets,
+membership, and byte-level representation. Because no encoding or splitting
+occurs for list input, `merges` and pattern options (`pattern` /
+`split_pattern` / `token_pattern`) are ignored and not validated; malformed or
+oversized merge tables and invalid patterns do not reject a pre-tokenized list.
+Unknown text tokens in list input are rejected unless
+`{allow_unknown_tokens: yes}` is explicitly supplied.
 
 ```redblue
 T.count_tokens("hello")                  // 5
@@ -198,10 +217,15 @@ are easy to get wrong:
   not depend on the host regex engine's indexing model.
 - `split_pattern`, `encode_bpe`, and text input to `count_tokens` accept at most
   1,000,000 characters; larger inputs raise a catchable error.
-- A list passed to `count_tokens` still validates the vocabulary, merges, and
-  byte-level option before returning its length.
-- Text-valued options are accepted only by `encode_bpe`; `split_pattern`,
-  `decode_bpe`, and `count_tokens` require a record or `nothing`.
+- A list passed to `count_tokens` validates the options record, vocabulary,
+  yes/no flags (`byte_level`/`bytes`, `split`/`pre_tokenize`,
+  `allow_unknown_tokens`), token entries, and byte-level representation before
+  returning its length, and text tokens must be in the vocabulary unless
+  `{allow_unknown_tokens: yes}` is explicit. Merges and pattern options are
+  ignored and not validated for pre-tokenized list input.
+- Text-valued options are accepted as a pattern shorthand by `encode_bpe` and
+  `count_tokens`; `split_pattern` and `decode_bpe` require a record or
+  `nothing`.
 - Invalid, overlong, surrogate, out-of-range, and truncated UTF-8 byte
   sequences decode to `U+FFFD` using maximal-subpart replacement without
   dropping bytes.
@@ -209,7 +233,8 @@ are easy to get wrong:
   iterative merge chains of 2,000 merges without quadratic map copies.
 - `split_pattern`, `encode_bpe`, and text input to `count_tokens` validate
   custom patterns even when the input text is empty, so malformed regexes and
-  non-text pattern-list entries still raise instead of being skipped.
+  non-text pattern-list entries still raise instead of being skipped; list
+  input to `count_tokens` ignores pattern options entirely.
 - Yes/no options such as `split`, `pre_tokenize`, `byte_level`, and `bytes`
   reject non-boolean values, including on empty inputs and list-input
   `count_tokens` calls.
@@ -227,7 +252,10 @@ are easy to get wrong:
   doubling repeat helper and capped at 4,096 characters so large quantifier
   probes stay bounded.
 - Pattern lists are capped at 64 entries and at 1,024 characters after
-  joining wrapped alternatives.
+  joining wrapped alternatives. Alternation branches are capped at 64, and the
+  `branches * pattern_length` work product is capped at 49,152 before host
+  regex execution, blocking hundreds-of-branches CPU amplification while
+  keeping ordinary custom patterns and the default GPT-2 pattern usable.
 - When an option record supplies several aliases, `split` wins over
   `pre_tokenize`, `byte_level` wins over `bytes`, and `pattern` wins over
   `split_pattern` and then `token_pattern`.
@@ -249,12 +277,15 @@ are easy to get wrong:
   at 16 decimal digits before host conversion, internal misses avoid full key
   list scans, and lossy decoding bounds both input bytes and output characters.
 - Vocabulary tables are capped at 250,000 entries, merge tables at 250,000
-  entries, merge temporaries enforce hard push/step budgets, and token pieces
+  entries, internal token/id record maps are aligned with that same 250,000
+  field ceiling so real BPE tables larger than 4096 tokens are supported,
+  merge temporaries enforce hard push/step budgets, and token pieces
   enforce a 100,000-symbol budget (`MAX_PIECE_SYMBOLS`) so huge single-piece
   `{split: no}` inputs fail early.
 - Validation failures abort through one `_tk_fail` helper and are catchable
   Redblue runtime errors with deterministic `ai_tiktoken:` message prefixes;
-  messages never echo caller token text. Decode and count validate text tokens
+  messages never echo caller token text. Decode and count validate text token
+  vocabulary membership (with an explicit `allow_unknown_tokens: yes` opt-in)
   and the aggregate token-text byte budget.
 - Anchors (`^` and `\A`) match only at the absolute input start; `$`, `\z`,
   and `\Z` are only accepted at the end of a pattern. Reference whitespace-carry
@@ -264,8 +295,9 @@ are easy to get wrong:
 ## Error behavior
 
 Passing a non-text value where text is required, an invalid vocabulary or merge
-shape, an unknown token id, or a token that is missing from the vocabulary
-raises a catchable Redblue runtime error with an `ai_tiktoken:` message prefix.
+shape, an unknown token id, or a token/text token that is missing from the
+vocabulary raises a catchable Redblue runtime error with an `ai_tiktoken:`
+message prefix.
 Error messages do not include token text. Use `try`/`catch` when input is
 untrusted.
 
@@ -287,7 +319,8 @@ Run the package tests from this directory:
 for f in tests/*.rbl; do rb test "$f" || exit 1; done
 ```
 
-The suite includes 212 canonical `.rbl` tests across 33 files: the
+The suite includes 291 canonical `.rbl` tests across 49 files (including the
+resumed pkg-ai-167 coverage and wip-final hardening sweeps): the
 pre-tokenization contract, hardening, stress, edge-case, spec-compliance,
 extended contract, invalid-input, BPE-algorithm, final gap-coverage, requeue,
 adversarial, review-hardening, review-followup, final-sweep, regex-fuzz, and

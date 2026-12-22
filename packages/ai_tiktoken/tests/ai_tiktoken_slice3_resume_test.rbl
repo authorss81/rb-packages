@@ -37,7 +37,7 @@ test "decode_bpe replaces invalid UTF-8 across token boundaries and rejects scal
     // 0xE2 begins a three-byte sequence but the next bytes (0x28, 0xA1) are
     // not valid continuations; each maximal subpart is replaced independently.
     expect T.decode_bpe([226, 40, 161]) to be "\uFFFD(\uFFFD"
-    expect T.decode_bpe(["\u00E2", "(\u00A1"]) to be "\uFFFD(\uFFFD"
+    expect T.decode_bpe(["\u00E2", "(\u00A1"], nothing, {allow_unknown_tokens: yes}) to be "\uFFFD(\uFFFD"
     set rejected to no
     try
         T.decode_bpe(5)

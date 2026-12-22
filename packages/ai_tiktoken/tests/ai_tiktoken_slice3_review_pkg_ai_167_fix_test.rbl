@@ -144,64 +144,95 @@ test "split-mode token capping does not charge un-emitted capture groups"
     expect T.split_pattern("a1b2c", "(?:[0-9])", {mode: "split"}) to be ["a", "b", "c"]
 end
 
-test "validation failures across entry points assert the ai_tiktoken prefix"
+test "validation failures across entry points assert exact deterministic errors"
     import ai_tiktoken to T
-    to tk_prefixed(message)
-        give back contains(message, "ai_tiktoken:")
-    end
     set messages to []
+    set split_state to "unchanged"
     try
-        T.split_pattern(5)
+        set split_state to T.split_pattern(5)
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect split_state to be "unchanged"
+    set options_state to "unchanged"
     try
-        T.split_pattern("abc", "b", 5)
+        set options_state to T.split_pattern("abc", "b", 5)
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect options_state to be "unchanged"
+    set mode_state to "unchanged"
     try
-        T.split_pattern("abc", "b", {mode: "SECRET_MODE"})
+        set mode_state to T.split_pattern("abc", "b", {mode: "SECRET_MODE"})
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect mode_state to be "unchanged"
+    set pattern_state to "unchanged"
     try
-        T.split_pattern("abc", "(")
+        set pattern_state to T.split_pattern("abc", "(")
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect pattern_state to be "unchanged"
+    set vocab_state to "unchanged"
     try
-        T.encode_bpe("a", [5], [])
+        set vocab_state to T.encode_bpe("a", [5], [])
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect vocab_state to be "unchanged"
+    set merge_state to "unchanged"
     try
-        T.encode_bpe("a", nothing, [5])
+        set merge_state to T.encode_bpe("a", nothing, [5])
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect merge_state to be "unchanged"
+    set decode_state to "unchanged"
     try
-        T.decode_bpe([999], nothing, {byte_level: no})
+        set decode_state to T.decode_bpe([999], nothing, {byte_level: no})
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect decode_state to be "unchanged"
+    set bytes_state to "unchanged"
     try
-        T.decode_bpe([97], nothing, {bytes: "no"})
+        set bytes_state to T.decode_bpe([97], nothing, {bytes: "no"})
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect bytes_state to be "unchanged"
+    set count_state to "unchanged"
     try
-        T.count_tokens(5)
+        set count_state to T.count_tokens(5)
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect count_state to be "unchanged"
+    set count_list_state to "unchanged"
     try
-        T.count_tokens([999], nothing, [])
+        set count_list_state to T.count_tokens([999], nothing, [])
     catch error of Runtime failure
         append("messages", failure.message)
     end
+    expect count_list_state to be "unchanged"
+    set expected_messages to [
+        "ai_tiktoken: split_pattern text must be text",
+        "ai_tiktoken: split_pattern options must be a record of options or nothing",
+        "ai_tiktoken: unknown split mode",
+        "ai_tiktoken: invalid split pattern",
+        "ai_tiktoken: vocabulary entry must be text, a pair, or a record",
+        "ai_tiktoken: merge entry must be a pair, record, or text",
+        "ai_tiktoken: unknown token id: 999",
+        "ai_tiktoken: bytes must be yes or no",
+        "ai_tiktoken: encode_bpe text must be text",
+        "ai_tiktoken: unknown token id: 999"
+    ]
     expect length(messages) to be 10
-    for each message in messages
-        expect tk_prefixed(message) to be yes
+    set i to 0
+    while i < length(expected_messages)
+        expect contains(messages[i], expected_messages[i]) to be yes
+        set i to i + 1
     end
 end

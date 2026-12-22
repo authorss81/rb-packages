@@ -245,8 +245,20 @@ Final gap coverage (post-review requeue):
   after a quantifier, matching the documented end-anchor support without
   weakening the fail-closed risky-suffix policy.
 
-Final test count: 170 `.rbl` tests across 25 files, all passing under
+Final test count: 298 `.rbl` tests across 51 files, all passing under
 `ops-core/verify.sh ai_tiktoken`.
+
+## Resumed completion (wip/pkg-ai-167)
+
+Preserved the interrupted attempt's source hardening and all test files, then
+re-ran `ops-core/verify.sh ai_tiktoken` from the repository root against the
+full 51-file `.rbl` suite: all 298 tests pass with exit code 0. The resumed
+suites add coverage for alternation amplification budgets, empty-text no-op
+contracts, `allow_unknown_tokens` opt-in behavior, literal dollar-zero sentinel
+handling, Unicode Cf option keys, error UTF-8 sanitization, option tree bounds,
+large BPE map fields, byte vs character symbol budgets, alias precedence,
+record-form merge validation, malformed UTF-8 decode paths, and list-mode
+validation across all four public entry points.
 
 ## Known limitation
 

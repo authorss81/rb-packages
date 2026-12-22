@@ -37,7 +37,7 @@ test "decode_bpe assembles UTF-8 across token boundaries and honors alias priori
     import ai_tiktoken to T
     // Byte sentinels for E2 82 and AC: the three-byte euro sign is split
     // between two tokens and must decode without replacement characters.
-    expect T.decode_bpe(["\u00E2\u0124", "\u00AC"]) to be "€"
+    expect T.decode_bpe(["\u00E2\u0124", "\u00AC"], nothing, {allow_unknown_tokens: yes}) to be "€"
     // Explicit byte_level wins over a malformed lower-priority bytes alias.
     expect T.decode_bpe([195, 169], nothing, {byte_level: no, bytes: "bad"}) to be "Ã©"
     set rejected to no
@@ -49,16 +49,10 @@ test "decode_bpe assembles UTF-8 across token boundaries and honors alias priori
     expect rejected to be yes
 end
 
-test "count_tokens validates malformed merge shapes for list and empty inputs"
+test "count_tokens ignores malformed merge shapes for list input but validates text input"
     import ai_tiktoken to T
     for each bad in [["a b c"], [""], [["a"]], ["a\tb\tc"]]
-        set list_rejected to no
-        try
-            T.count_tokens([1], nothing, bad)
-        catch problem
-            set list_rejected to yes
-        end
-        expect list_rejected to be yes
+        expect T.count_tokens([1], nothing, bad) to be 1
         set empty_rejected to no
         try
             T.count_tokens("", {a: 0}, bad, {split: no, byte_level: no})

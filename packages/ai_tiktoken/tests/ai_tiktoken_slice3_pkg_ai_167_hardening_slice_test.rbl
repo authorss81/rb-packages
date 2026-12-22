@@ -99,11 +99,11 @@ end
 test "non-byte-level decode enforces output character budget and joins text pieces"
     import ai_tiktoken to T
     set astral to bytes.text([240, 159, 152, 128])
-    expect T.decode_bpe([astral, "é", "a"], nothing, {byte_level: no}) to be astral + "éa"
+    expect T.decode_bpe([astral, "é", "a"], nothing, {byte_level: no, allow_unknown_tokens: yes}) to be astral + "éa"
     expect T.decode_bpe(["a", "b", "c"], nothing, {bytes: no}) to be "abc"
     expect T.decode_bpe([], nothing, {byte_level: no}) to be ""
     // Empty token text stays allowed and contributes zero output chars.
-    expect T.decode_bpe(["", "ab", ""], nothing, {byte_level: no}) to be "ab"
+    expect T.decode_bpe(["", "ab", ""], nothing, {byte_level: no, allow_unknown_tokens: yes}) to be "ab"
     // The byte budget remains the outer guard for aggregate non-byte-level
     // input, and the character guard uses the same deterministic failure
     // prefix if a decoded representation ever reaches it.
@@ -116,7 +116,7 @@ test "non-byte-level decode enforces output character budget and joins text piec
     expect length(chunk) to be 700000
     set message to ""
     try
-        T.decode_bpe([chunk, chunk, chunk, chunk, chunk, chunk], nothing, {byte_level: no})
+        T.decode_bpe([chunk, chunk, chunk, chunk, chunk, chunk], nothing, {byte_level: no, allow_unknown_tokens: yes})
     catch error of Runtime failure
         set message to failure.message
     end

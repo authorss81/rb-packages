@@ -10,6 +10,11 @@ module ai_tiktoken
     constant MAX_PATTERN_LIST_ENTRIES to 64
     constant MAX_QUANTIFIER to 10000
     constant MAX_PATTERN_QUANTIFIERS to 32
+    // Bound alternation fan-out and total branch work so a legal-length
+    // pattern cannot hide hundreds of branches that multiply host regex
+    // attempts over large inputs.
+    constant MAX_PATTERN_ALTERNATION_BRANCHES to 64
+    constant MAX_PATTERN_ALTERNATION_WORK to 49152
     // A global regex pass over an input of length N can report at most N + 1
     // zero-width matches (one before every code point plus the end boundary).
     // Size the budget from that worst case so a valid maximum-length input
@@ -17,6 +22,11 @@ module ai_tiktoken
     constant MAX_ZERO_WIDTH_SKIPS to 1000001
     constant MAX_SAFE_ID to 9007199254740991
     constant MAX_VOCAB_ENTRIES to 250000
+    // Internal token/id lookup maps are materialized as host records. Align
+    // the field cap with the declared vocabulary/merge ceilings so real BPE
+    // tables larger than 4096 tokens work, while hostile tables still fail
+    // closed before exceeding the documented entry budget.
+    constant MAX_MAP_FIELDS to 250000
     constant MAX_MERGES to 250000
     constant MAX_VOCAB_TOKEN_CHARS to 100000
     constant MAX_VOCAB_TOTAL_BYTES to 8000000
@@ -127,6 +137,9 @@ module ai_tiktoken
     end
 
     to _tk_namedtuple_map(entries)
+        if length(entries) > MAX_MAP_FIELDS then
+            _tk_fail("mapping exceeds the maximum of " + to_text(MAX_MAP_FIELDS) + " fields")
+        end
         set tk_ntm_names to []
         set tk_ntm_values to []
         set tk_ntm_i to 0
@@ -141,6 +154,9 @@ module ai_tiktoken
     to _tk_map_from_entries(entries)
         if length(entries) is 0 then
             give back {}
+        end
+        if length(entries) > MAX_MAP_FIELDS then
+            _tk_fail("mapping exceeds the maximum of " + to_text(MAX_MAP_FIELDS) + " fields")
         end
         _tk_reject_duplicate_keys(entries, "mapping")
         set tk_mfe_result to nothing
@@ -224,6 +240,162 @@ module ai_tiktoken
         give back tk_pb_value
     end
 
+    // Complete Unicode 16.0 General_Category=Cf (format) table plus the
+    // line/paragraph separators, variation selectors, tags, and invisible
+    // fillers historically used for log spoofing. Keep this generated range
+    // table in sync with Unicode and classify decoded code points only.
+    to _tk_is_format_codepoint(code)
+        // U+00AD, U+034F, U+061C, U+115F..U+1160, U+17B4..U+17B5,
+        // U+180B..U+180E, U+3164, U+FFA0, and other invisible fillers.
+        if code is 173 or code is 847 or code is 1564 or (code >= 4447 and code <= 4448) or (code >= 6068 and code <= 6069) or (code >= 6155 and code <= 6158) or code is 12644 or code is 65440 then
+            give back yes
+        end
+        // Arabic/Syriac/Kaithi and other Cf format controls:
+        // U+0600..U+0605, U+06DD, U+070F, U+0890..U+0891, U+08E2.
+        if code >= 1536 and code <= 1541 then
+            give back yes
+        end
+        if code is 1757 or code is 1807 or (code >= 2192 and code <= 2193) or code is 2274 then
+            give back yes
+        end
+        // General punctuation bidi/format controls and line/paragraph separators:
+        // U+200B..U+200F, U+2028..U+2029, U+202A..U+202E, U+2060..U+206F.
+        if code >= 8203 and code <= 8207 then
+            give back yes
+        end
+        if code is 8232 or code is 8233 then
+            give back yes
+        end
+        if code >= 8234 and code <= 8238 then
+            give back yes
+        end
+        if code >= 8288 and code <= 8303 then
+            give back yes
+        end
+        // Deprecated/annotation format controls, BOM, and variation selectors:
+        // U+FE00..U+FE0F, U+FEFF, U+FFF9..U+FFFB.
+        if code >= 65529 and code <= 65531 then
+            give back yes
+        end
+        if code is 65279 then
+            give back yes
+        end
+        if code >= 65024 and code <= 65039 then
+            give back yes
+        end
+        // Astral Cf blocks: U+110BD, U+110CD, U+13430..U+1343F (and the
+        // adjacent Egyptian format controls), U+1BCA0..U+1BCA3, and
+        // U+1D173..U+1D17A.
+        if code is 69821 or code is 69837 then
+            give back yes
+        end
+        if code >= 78896 and code <= 78933 then
+            give back yes
+        end
+        if code >= 113824 and code <= 113827 then
+            give back yes
+        end
+        if code >= 119155 and code <= 119162 then
+            give back yes
+        end
+        if code >= 917504 and code <= 917631 then
+            // Tag characters U+E0000..U+E007F used for invisible text spoofing.
+            give back yes
+        end
+        if code >= 917760 and code <= 917999 then
+            // Variation selectors supplement U+E0100..U+E01EF.
+            give back yes
+        end
+        give back no
+    end
+
+    // Decode and sanitize UTF-8 bytes fail-closed. Every sequence is checked
+    // for valid lead/continuation bytes, minimal length, and scalar range so
+    // malformed reflected diagnostics cannot leak invalid bytes or trigger a
+    // non-prefixed host exception during final text conversion.
+    to _tk_safe_error_bytes(data)
+        set tk_seb_out to []
+        set tk_seb_i to 0
+        set tk_seb_len to length(data)
+        while tk_seb_i < tk_seb_len
+            set tk_seb_b0 to data[tk_seb_i]
+            if tk_seb_b0 < 128 then
+                if tk_seb_b0 < 32 or tk_seb_b0 is 127 then
+                    append("tk_seb_out", 63)
+                else
+                    append("tk_seb_out", tk_seb_b0)
+                end
+                set tk_seb_i to tk_seb_i + 1
+            else if tk_seb_b0 < 194 or tk_seb_b0 > 244 then
+                // Stray continuation bytes, overlong two-byte leads, and
+                // out-of-range leads are not valid UTF-8.
+                append("tk_seb_out", 63)
+                set tk_seb_i to tk_seb_i + 1
+            else
+                set tk_seb_n to 2
+                if tk_seb_b0 >= 240 then
+                    set tk_seb_n to 4
+                else if tk_seb_b0 >= 224 then
+                    set tk_seb_n to 3
+                end
+                set tk_seb_valid to yes
+                if tk_seb_i + tk_seb_n > tk_seb_len then
+                    set tk_seb_valid to no
+                else
+                    set tk_seb_j to 1
+                    while tk_seb_j < tk_seb_n
+                        set tk_seb_cont to data[tk_seb_i + tk_seb_j]
+                        if tk_seb_cont < 128 or tk_seb_cont > 191 then
+                            set tk_seb_valid to no
+                        end
+                        set tk_seb_j to tk_seb_j + 1
+                    end
+                end
+                set tk_seb_code to -1
+                if tk_seb_valid is yes then
+                    if tk_seb_n is 2 then
+                        set tk_seb_code to (tk_seb_b0 - 192) * 64 + (data[tk_seb_i + 1] - 128)
+                        if tk_seb_code < 128 then
+                            set tk_seb_valid to no
+                        end
+                    else if tk_seb_n is 3 then
+                        set tk_seb_code to (tk_seb_b0 - 224) * 4096 + (data[tk_seb_i + 1] - 128) * 64 + (data[tk_seb_i + 2] - 128)
+                        if tk_seb_code < 2048 or (tk_seb_code >= 55296 and tk_seb_code <= 57343) then
+                            set tk_seb_valid to no
+                        end
+                    else
+                        set tk_seb_code to (tk_seb_b0 - 240) * 262144 + (data[tk_seb_i + 1] - 128) * 4096 + (data[tk_seb_i + 2] - 128) * 64 + (data[tk_seb_i + 3] - 128)
+                        if tk_seb_code < 65536 or tk_seb_code > 1114111 then
+                            set tk_seb_valid to no
+                        end
+                    end
+                end
+                if tk_seb_valid is no then
+                    append("tk_seb_out", 63)
+                    set tk_seb_i to tk_seb_i + 1
+                else
+                    if (tk_seb_code >= 128 and tk_seb_code <= 159) or tk_seb_code is 8232 or tk_seb_code is 8233 or _tk_is_format_codepoint(tk_seb_code) then
+                        append("tk_seb_out", 63)
+                    else
+                        set tk_seb_j to 0
+                        while tk_seb_j < tk_seb_n
+                            append("tk_seb_out", data[tk_seb_i + tk_seb_j])
+                            set tk_seb_j to tk_seb_j + 1
+                        end
+                    end
+                    set tk_seb_i to tk_seb_i + tk_seb_n
+                end
+            end
+        end
+        set tk_seb_result to "validation failed"
+        try
+            set tk_seb_result to bytes.text(tk_seb_out)
+        catch problem
+            set tk_seb_result to "validation failed"
+        end
+        give back tk_seb_result
+    end
+
     // Sanitize any reflected diagnostic text before it reaches a runtime
     // error. Control, line-separator, and Unicode format characters are
     // replaced so hostile keys/arguments cannot spoof logs or terminal output.
@@ -237,51 +409,7 @@ module ai_tiktoken
         catch problem
             give back "validation failed"
         end
-        set tk_set_out to []
-        set tk_set_i to 0
-        set tk_set_len to length(tk_set_data)
-        while tk_set_i < tk_set_len
-            set tk_set_b0 to tk_set_data[tk_set_i]
-            if tk_set_b0 < 128 then
-                if tk_set_b0 < 32 or tk_set_b0 is 127 then
-                    append("tk_set_out", 63)
-                else
-                    append("tk_set_out", tk_set_b0)
-                end
-                set tk_set_i to tk_set_i + 1
-            else
-                set tk_set_n to 1
-                if tk_set_b0 >= 240 then
-                    set tk_set_n to 4
-                else if tk_set_b0 >= 224 then
-                    set tk_set_n to 3
-                else if tk_set_b0 >= 192 then
-                    set tk_set_n to 2
-                end
-                if tk_set_i + tk_set_n > tk_set_len then
-                    set tk_set_n to 1
-                end
-                set tk_set_code to -1
-                if tk_set_n is 2 then
-                    set tk_set_code to (tk_set_b0 - 192) * 64 + (tk_set_data[tk_set_i + 1] - 128)
-                else if tk_set_n is 3 then
-                    set tk_set_code to (tk_set_b0 - 224) * 4096 + (tk_set_data[tk_set_i + 1] - 128) * 64 + (tk_set_data[tk_set_i + 2] - 128)
-                else if tk_set_n is 4 then
-                    set tk_set_code to (tk_set_b0 - 240) * 262144 + (tk_set_data[tk_set_i + 1] - 128) * 4096 + (tk_set_data[tk_set_i + 2] - 128) * 64 + (tk_set_data[tk_set_i + 3] - 128)
-                end
-                if (tk_set_code >= 128 and tk_set_code <= 159) or tk_set_code is 8232 or tk_set_code is 8233 or _tk_is_format_codepoint(tk_set_code) then
-                    append("tk_set_out", 63)
-                else
-                    set tk_set_j to 0
-                    while tk_set_j < tk_set_n
-                        append("tk_set_out", tk_set_data[tk_set_i + tk_set_j])
-                        set tk_set_j to tk_set_j + 1
-                    end
-                end
-                set tk_set_i to tk_set_i + tk_set_n
-            end
-        end
-        give back bytes.text(tk_set_out)
+        give back _tk_safe_error_bytes(tk_set_data)
     end
 
     to _tk_fail(reason)
@@ -350,71 +478,6 @@ module ai_tiktoken
             give back no
         end
         _tk_fail(label + " must be yes or no")
-        give back no
-    end
-
-    to _tk_is_format_codepoint(code)
-        // Complete Unicode Cf (format), bidi-control, line-separator, tag,
-        // variation-selector, and invisible-filler classification used to
-        // reject option/record keys and sanitize reflected diagnostic text.
-        // Keep this table aligned with Unicode General_Category=Cf plus the
-        // vertical/zero-width fillers historically used for log spoofing.
-        if code is 173 or code is 847 or code is 1564 or code is 4447 or code is 4448 or code is 6068 or code is 6069 or code is 6158 or code is 12644 or code is 65440 then
-            give back yes
-        end
-        // Arabic/Syriac/Kaithi and other Cf format controls.
-        if code >= 1536 and code <= 1541 then
-            give back yes
-        end
-        if code is 1757 or code is 1807 or (code >= 2192 and code <= 2193) or code is 2274 then
-            give back yes
-        end
-        // General punctuation format/bidi controls and line/paragraph separators.
-        if code >= 8203 and code <= 8207 then
-            give back yes
-        end
-        if code is 8232 or code is 8233 then
-            give back yes
-        end
-        if code >= 8234 and code <= 8238 then
-            give back yes
-        end
-        if code >= 8288 and code <= 8303 then
-            give back yes
-        end
-        // Deprecated/annotation format controls and BOM.
-        if code >= 65529 and code <= 65531 then
-            give back yes
-        end
-        if code is 65279 then
-            give back yes
-        end
-        if code >= 65024 and code <= 65039 then
-            // Variation selectors U+FE00..U+FE0F are invisible modifiers.
-            give back yes
-        end
-        // Astral Cf blocks: Kaithi, Egyptian hieroglyph format controls,
-        // shorthand format controls, and musical symbol format controls.
-        if code is 69821 or code is 69837 then
-            give back yes
-        end
-        if code >= 78896 and code <= 78933 then
-            give back yes
-        end
-        if code >= 113824 and code <= 113827 then
-            give back yes
-        end
-        if code >= 119155 and code <= 119162 then
-            give back yes
-        end
-        if code >= 917504 and code <= 917631 then
-            // Tag characters U+E0000..U+E007F used for invisible text spoofing.
-            give back yes
-        end
-        if code >= 917760 and code <= 917999 then
-            // Variation selectors supplement U+E0100..U+E01EF.
-            give back yes
-        end
         give back no
     end
 
@@ -602,8 +665,12 @@ module ai_tiktoken
         if not is_record(options) then
             _tk_fail(label + " must be a record of options or nothing")
         end
+        set tk_oc_keys to keys(options)
+        if length(tk_oc_keys) > MAX_OPTION_RECORD_KEYS then
+            _tk_fail(label + " exceeds the maximum of " + to_text(MAX_OPTION_RECORD_KEYS) + " keys")
+        end
         set tk_oc_state to [0, 0]
-        for each tk_oc_key in keys(options)
+        for each tk_oc_key in tk_oc_keys
             if not is_text(tk_oc_key) then
                 _tk_fail(label + " keys must be text")
             end
@@ -3069,6 +3136,15 @@ module ai_tiktoken
             append("tk_ab_chars", bytes.text([tk_ab_ci]))
             set tk_ab_ci to tk_ab_ci + 1
         end
+        // Precompute the 128-entry ASCII class table once per call so the
+        // scanning loop below does not pay a per-byte helper call; long ASCII
+        // inputs otherwise spend most of their time in classification calls.
+        set tk_ab_kinds to []
+        set tk_ab_ki to 0
+        while tk_ab_ki < 128
+            append("tk_ab_kinds", _tk_ascii_kind(tk_ab_ki))
+            set tk_ab_ki to tk_ab_ki + 1
+        end
         set tk_ab_len to length(data)
         set tk_ab_i to 0
         while tk_ab_i < tk_ab_len
@@ -3103,12 +3179,12 @@ module ai_tiktoken
                 end
                 set tk_ab_kind to ""
                 if tk_ab_j < tk_ab_len then
-                    set tk_ab_kind to _tk_ascii_kind(data[tk_ab_j])
+                    set tk_ab_kind to tk_ab_kinds[data[tk_ab_j]]
                 end
                 if tk_ab_kind is "letter" then
                     set tk_ab_end to tk_ab_j
                     while tk_ab_end < tk_ab_len
-                        if _tk_ascii_kind(data[tk_ab_end]) is not "letter" then
+                        if tk_ab_kinds[data[tk_ab_end]] is not "letter" then
                             break
                         end
                         set tk_ab_end to tk_ab_end + 1
@@ -3117,7 +3193,7 @@ module ai_tiktoken
                 else if tk_ab_kind is "number" then
                     set tk_ab_end to tk_ab_j
                     while tk_ab_end < tk_ab_len
-                        if _tk_ascii_kind(data[tk_ab_end]) is not "number" then
+                        if tk_ab_kinds[data[tk_ab_end]] is not "number" then
                             break
                         end
                         set tk_ab_end to tk_ab_end + 1
@@ -3126,7 +3202,7 @@ module ai_tiktoken
                 else if tk_ab_kind is "other" then
                     set tk_ab_end to tk_ab_j
                     while tk_ab_end < tk_ab_len
-                        if _tk_ascii_kind(data[tk_ab_end]) is not "other" then
+                        if tk_ab_kinds[data[tk_ab_end]] is not "other" then
                             break
                         end
                         set tk_ab_end to tk_ab_end + 1
@@ -3135,7 +3211,7 @@ module ai_tiktoken
                 else
                     set tk_ab_end to tk_ab_i
                     while tk_ab_end < tk_ab_len
-                        if _tk_ascii_kind(data[tk_ab_end]) is not "space" then
+                        if tk_ab_kinds[data[tk_ab_end]] is not "space" then
                             break
                         end
                         set tk_ab_end to tk_ab_end + 1
@@ -4328,6 +4404,48 @@ module ai_tiktoken
         give back frame
     end
 
+    to _tk_pattern_alternation_budget_risk(pattern)
+        // Count unescaped top-level and nested alternation branches. The
+        // branch count and branch_count * pattern_length product are bounded
+        // before host regex execution so large alternations cannot bypass the
+        // quantifier/input work guards.
+        set tk_pab_pipes to 0
+        set tk_pab_in_class to no
+        set tk_pab_escaped to no
+        set tk_pab_i to 0
+        set tk_pab_n to length(pattern)
+        while tk_pab_i < tk_pab_n
+            set tk_pab_ch to text.slice(pattern, tk_pab_i, 1)
+            if tk_pab_escaped is yes then
+                set tk_pab_escaped to no
+            else if tk_pab_in_class is yes then
+                if tk_pab_ch is "\\" then
+                    set tk_pab_escaped to yes
+                else if tk_pab_ch is "]" then
+                    set tk_pab_in_class to no
+                end
+            else if tk_pab_ch is "\\" then
+                set tk_pab_escaped to yes
+            else if tk_pab_ch is "[" then
+                set tk_pab_in_class to yes
+            else if tk_pab_ch is "|" then
+                set tk_pab_pipes to tk_pab_pipes + 1
+            end
+            set tk_pab_i to tk_pab_i + 1
+        end
+        if tk_pab_pipes is 0 then
+            give back no
+        end
+        set tk_pab_branches to tk_pab_pipes + 1
+        if tk_pab_branches > MAX_PATTERN_ALTERNATION_BRANCHES then
+            give back yes
+        end
+        if tk_pab_branches * length(pattern) > MAX_PATTERN_ALTERNATION_WORK then
+            give back yes
+        end
+        give back no
+    end
+
     to _tk_pattern_alternation_risk(pattern)
         // Whitespace-only alternations are proven delimiter shapes and stay
         // accepted (e.g. \s+|\t+). Only consult the whitespace scanner when an
@@ -4598,6 +4716,9 @@ module ai_tiktoken
         end
         if _tk_pattern_sequence_risk(pattern) is yes then
             _tk_fail("split pattern contains unsafe sequential overlapping quantifiers")
+        end
+        if _tk_pattern_alternation_budget_risk(pattern) is yes then
+            _tk_fail("split pattern exceeds the maximum alternation branch budget")
         end
         if _tk_pattern_alternation_risk(pattern) is yes then
             _tk_fail("split pattern contains ambiguous alternation")
@@ -5444,6 +5565,12 @@ module ai_tiktoken
                 set tk_ps_i to tk_ps_i + 1
             end
         else
+            // Non-byte-level symbols are decoded characters, not UTF-8 bytes.
+            // Check the documented character budget before byte conversion so
+            // valid multi-byte pieces below MAX_PIECE_SYMBOLS stay accepted.
+            if length(piece) > MAX_PIECE_SYMBOLS then
+                _tk_fail("token piece exceeds the maximum symbol budget of " + to_text(MAX_PIECE_SYMBOLS))
+            end
             set tk_ps_data to bytes.from_text(piece)
             set tk_ps_is_ascii to yes
             for each tk_ps_byte in tk_ps_data
@@ -5451,12 +5578,6 @@ module ai_tiktoken
                     set tk_ps_is_ascii to no
                     break
                 end
-            end
-            if length(tk_ps_data) > MAX_PIECE_SYMBOLS then
-                _tk_fail("token piece exceeds the maximum symbol budget of " + to_text(MAX_PIECE_SYMBOLS))
-            end
-            if length(piece) > MAX_PIECE_SYMBOLS then
-                _tk_fail("token piece exceeds the maximum symbol budget of " + to_text(MAX_PIECE_SYMBOLS))
             end
             if tk_ps_is_ascii then
                 for each tk_ps_ascii in tk_ps_data
@@ -5757,6 +5878,25 @@ module ai_tiktoken
         give back nothing
     end
 
+    to _tk_allow_unknown_tokens(options, label)
+        if is_record(options) then
+            if "allow_unknown_tokens" is in keys(options) then
+                give back _tk_yes_no(collections.field(options, "allow_unknown_tokens"), label + " allow_unknown_tokens")
+            end
+        end
+        give back no
+    end
+
+    to _tk_check_text_token_membership(token, forward)
+        // Fail closed for every text token, including empty text. Public
+        // decode/count entry points enforce the documented reserved no-op
+        // contract for empty token text before calling this helper.
+        if _tk_lookup(forward, token) is nothing then
+            _tk_fail("token text is not in vocabulary")
+        end
+        give back nothing
+    end
+
     to _tk_token_list(tokens)
         if is_list(tokens) then
             if length(tokens) > MAX_TOKENS then
@@ -5971,9 +6111,14 @@ module ai_tiktoken
     end
 
     to decode_bpe(tokens, vocab, options)
-        _tk_options_check(options, "decode_bpe options", ["byte_level", "bytes"], no)
+        _tk_options_check(options, "decode_bpe options", ["byte_level", "bytes", "allow_unknown_tokens"], no)
         set tk_de_reverse to _tk_vocab_reverse(vocab)
         set tk_de_byte_level to _tk_byte_level(options, vocab)
+        set tk_de_allow_unknown to _tk_allow_unknown_tokens(options, "decode_bpe")
+        set tk_de_forward to nothing
+        if tk_de_allow_unknown is no then
+            set tk_de_forward to _tk_vocab_forward(vocab)
+        end
         set tk_de_pieces to []
         for each tk_de_token in _tk_token_list(tokens)
             set tk_de_text to nothing
@@ -5988,7 +6133,13 @@ module ai_tiktoken
             else
                 _tk_fail("token must be a number or text")
             end
-            append("tk_de_pieces", _tk_text(tk_de_text, "token text"))
+            set tk_de_text to _tk_text(tk_de_text, "token text")
+            // Documented reserved no-op token contract: empty token text is
+            // never resolved through vocabulary membership, like the existing
+            // empty-ID behavior, and contributes no bytes/output.
+            if length(tk_de_text) > 0 then
+                append("tk_de_pieces", tk_de_text)
+            end
         end
         _tk_check_token_text_budget(tk_de_pieces, "token list")
         if tk_de_byte_level then
@@ -6036,10 +6187,20 @@ module ai_tiktoken
                     end
                 end
             end
-            if length(tk_de_bytes) is 0 then
-                give back ""
+            if tk_de_allow_unknown is no then
+                for each tk_de_known in tk_de_pieces
+                    _tk_check_text_token_membership(tk_de_known, tk_de_forward)
+                end
             end
+            // Empty byte-level tokens are no-ops and must never short-circuit
+            // decoding of the remaining tokens; _tk_utf8_lossy handles an
+            // empty byte stream by returning "".
             give back _tk_utf8_lossy(tk_de_bytes)
+        end
+        if tk_de_allow_unknown is no then
+            for each tk_de_known in tk_de_pieces
+                _tk_check_text_token_membership(tk_de_known, tk_de_forward)
+            end
         end
         set tk_de_chars to 0
         for each tk_de_out_piece in tk_de_pieces
@@ -6051,7 +6212,7 @@ module ai_tiktoken
         give back join(tk_de_pieces, "")
     end
 
-    to _tk_count_check_tokens(tokens, reverse, byte_level)
+    to _tk_count_check_tokens(tokens, reverse, byte_level, forward, allow_unknown)
         set tk_cc_texts to []
         for each tk_cc_token in tokens
             set tk_cc_text to nothing
@@ -6066,7 +6227,12 @@ module ai_tiktoken
             else
                 _tk_fail("token must be a number or text")
             end
-            append("tk_cc_texts", _tk_text(tk_cc_text, "token text"))
+            set tk_cc_text to _tk_text(tk_cc_text, "token text")
+            // Reserved no-op token contract: omit empty text from membership
+            // and byte-level validation while list length still counts it.
+            if length(tk_cc_text) > 0 then
+                append("tk_cc_texts", tk_cc_text)
+            end
         end
         _tk_check_token_text_budget(tk_cc_texts, "token list")
         if byte_level then
@@ -6079,27 +6245,41 @@ module ai_tiktoken
                 end
             end
         end
+        if allow_unknown is no then
+            for each tk_cc_known in tk_cc_texts
+                _tk_check_text_token_membership(tk_cc_known, forward)
+            end
+        end
         give back nothing
     end
 
     to count_tokens(value, vocab, merges, options)
-        _tk_options_check(options, "count_tokens options", ["pattern", "split_pattern", "token_pattern", "split", "pre_tokenize", "byte_level", "bytes"], no)
+        // Text input uses the same option schema as encode_bpe, including its
+        // plain-text pattern shorthand. List input is already tokenized: it
+        // validates the options record, vocabulary, yes/no flags, and tokens,
+        // but merges and pre-tokenization patterns are not used and therefore
+        // are not validated (malformed/oversized merge tables or bad patterns
+        // must not reject a pre-tokenized token list).
         if is_list(value) then
+            _tk_options_check(options, "count_tokens options", ["pattern", "split_pattern", "token_pattern", "split", "pre_tokenize", "byte_level", "bytes", "allow_unknown_tokens"], yes)
             if length(value) > MAX_TOKENS then
                 _tk_fail("token list exceeds the maximum token budget of " + to_text(MAX_TOKENS))
             end
             _tk_check_token_text_budget(value, "token list")
             set tk_ct_reverse to _tk_vocab_reverse(vocab)
-            _tk_merge_ranks(merges)
             set tk_ct_byte_level to _tk_byte_level(options, vocab)
-            set tk_ct_split to _tk_should_split(options)
-            if tk_ct_split is not yes and tk_ct_split is not no then
-                _tk_fail("split must be yes or no")
+            set tk_ct_allow_unknown to _tk_allow_unknown_tokens(options, "count_tokens")
+            set tk_ct_forward to nothing
+            if tk_ct_allow_unknown is no then
+                set tk_ct_forward to _tk_vocab_forward(vocab)
             end
-            _tk_validate_pattern(_tk_options_pattern(options))
-            _tk_count_check_tokens(value, tk_ct_reverse, tk_ct_byte_level)
+            // Validate split/pre_tokenize flags for schema parity; the
+            // result is not used because list input is never split.
+            _tk_should_split(options)
+            _tk_count_check_tokens(value, tk_ct_reverse, tk_ct_byte_level, tk_ct_forward, tk_ct_allow_unknown)
             give back length(value)
         end
+        _tk_options_check(options, "count_tokens options", ["pattern", "split_pattern", "token_pattern", "split", "pre_tokenize", "byte_level", "bytes"], yes)
         give back length(encode_bpe(value, vocab, merges, options))
     end
 

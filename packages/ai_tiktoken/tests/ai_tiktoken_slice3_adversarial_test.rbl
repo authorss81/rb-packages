@@ -19,13 +19,8 @@ test "nested quantifier patterns are rejected quickly"
             set encode_rejected to yes
         end
         expect encode_rejected to be yes
-        set count_rejected to no
-        try
-            T.count_tokens([1], nothing, [], {pattern: bad})
-        catch problem
-            set count_rejected to yes
-        end
-        expect count_rejected to be yes
+        // Pre-tokenized list input ignores pattern options entirely.
+        expect T.count_tokens([1], nothing, [], {pattern: bad}) to be 1
     end
     expect T.split_pattern("a b") to be ["a", " b"]
 end
@@ -70,16 +65,10 @@ test "pattern lists reject empty alternatives instead of changing semantics"
     catch problem
         set bad_encode to yes
     end
-    set bad_count to no
-    try
-        T.count_tokens([1], nothing, [], {pattern: ["", "x"]})
-    catch problem
-        set bad_count to yes
-    end
     expect bad_split to be yes
     expect bad_option to be yes
     expect bad_encode to be yes
-    expect bad_count to be yes
+    expect T.count_tokens([1], nothing, [], {pattern: ["", "x"]}) to be 1
     expect T.split_pattern("abc", [], {mode: "split"}) to be ["a", "b", "c"]
     expect T.split_pattern("a1b2c", ["[0-9]+", "[a-z]+"], {mode: "match"}) to be ["a", "1", "b", "2", "c"]
     expect T.encode_bpe("a1b2", nothing, [], {pattern: ["[0-9]+", "[a-z]"]}) to be [97, 49, 98, 50]
@@ -193,9 +182,9 @@ test "text tokens under byte level interpret the byte alphabet"
     import ai_tiktoken to T
     expect T.decode_bpe(["é"]) to be "\uFFFD"
     expect T.decode_bpe(["é"]) to be T.decode_bpe([233])
-    expect T.decode_bpe(["Ã©"]) to be "é"
-    expect T.decode_bpe(["Ã©"], nothing, {byte_level: yes}) to be "é"
-    expect T.decode_bpe(["hi"]) to be "hi"
+    expect T.decode_bpe(["Ã©"], nothing, {allow_unknown_tokens: yes}) to be "é"
+    expect T.decode_bpe(["Ã©"], nothing, {byte_level: yes, allow_unknown_tokens: yes}) to be "é"
+    expect T.decode_bpe(["hi"], nothing, {allow_unknown_tokens: yes}) to be "hi"
     set raw_rejected to no
     try
         T.decode_bpe(["中"])
@@ -204,7 +193,7 @@ test "text tokens under byte level interpret the byte alphabet"
     end
     expect raw_rejected to be yes
     expect T.count_tokens(["é"], nothing, [], {byte_level: yes}) to be 1
-    expect T.count_tokens(["Ã©"], nothing, [], {byte_level: yes}) to be 1
+    expect T.count_tokens(["Ã©"], nothing, [], {byte_level: yes, allow_unknown_tokens: yes}) to be 1
     set count_rejected to no
     try
         T.count_tokens(["中"], nothing, [], {byte_level: yes})
@@ -251,13 +240,7 @@ test "literal-escaping quantifier chains and end anchors fail closed"
             set encode_rejected to yes
         end
         expect encode_rejected to be yes
-        set count_rejected to no
-        try
-            T.count_tokens([1], nothing, [], {pattern: bad})
-        catch problem
-            set count_rejected to yes
-        end
-        expect count_rejected to be yes
+        expect T.count_tokens([1], nothing, [], {pattern: bad}) to be 1
     end
     // The unbounded-quantifier input guard rejects long failing inputs for
     // patterns like a+b without invoking quadratic host regex scanning.

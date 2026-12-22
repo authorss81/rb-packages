@@ -68,5 +68,5 @@ test "large non-ASCII default and empty-pattern splits complete linearly"
     // Byte-level token validation scans multi-byte sentinel characters without
     // per-character text.slice indexing.
     set sentinel_text to tk_lh_repeat("\u0100", 20000)
-    expect T.count_tokens([sentinel_text], nothing, [], {byte_level: yes}) to be 1
+    expect T.count_tokens([sentinel_text], nothing, [], {byte_level: yes, allow_unknown_tokens: yes}) to be 1
 end

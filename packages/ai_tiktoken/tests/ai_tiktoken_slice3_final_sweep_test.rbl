@@ -56,7 +56,7 @@ test "decode_bpe preserves empty tokens between byte-level sentinels"
         set rejected to yes
     end
     expect rejected to be yes
-    expect T.decode_bpe(["\u00e9\u00e9"], {}, {byte_level: no}) to be "\u00e9\u00e9"
+    expect T.decode_bpe(["\u00e9\u00e9"], {}, {byte_level: no, allow_unknown_tokens: yes}) to be "\u00e9\u00e9"
 end
 
 test "count_tokens list input validates byte-level silence and pair-list auto detection"
@@ -77,9 +77,11 @@ test "count_tokens list input validates byte-level silence and pair-list auto de
         set rejected to yes
     end
     expect rejected to be yes
+    // List input ignores pattern options; text input still validates them.
+    expect T.count_tokens([1], nothing, [], {pattern: ["a", 5]}) to be 1
     set rejected to no
     try
-        T.count_tokens([1], nothing, [], {pattern: ["a", 5]})
+        T.count_tokens("a", nothing, [], {pattern: ["a", 5]})
     catch problem
         set rejected to yes
     end

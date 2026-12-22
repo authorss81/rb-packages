@@ -148,21 +148,24 @@ test "reserved vocabulary tokens round trip while dangerous options stay rejecte
     end
     set options to collections.namedtuple(["constructor"], [yes])
     set message to ""
+    set reserved_result to "unchanged"
     try
-        T.split_pattern("abc", "b", options)
+        set reserved_result to T.split_pattern("abc", "b", options)
     catch error of Runtime failure
         set message to failure.message
     end
-    expect contains(message, "ai_tiktoken:") to be yes
-    expect contains(message, "reserved or dangerous name") to be yes
+    expect reserved_result to be "unchanged"
+    expect contains(message, "ai_tiktoken: split_pattern options option key uses a reserved or dangerous name") to be yes
     set control_options to collections.namedtuple(["a\nb"], [yes])
     set control_message to ""
+    set control_result to "unchanged"
     try
-        T.split_pattern("abc", "b", control_options)
+        set control_result to T.split_pattern("abc", "b", control_options)
     catch error of Runtime failure
         set control_message to failure.message
     end
-    expect contains(control_message, "ai_tiktoken:") to be yes
+    expect control_result to be "unchanged"
+    expect contains(control_message, "ai_tiktoken: split_pattern options option keys must not contain control characters") to be yes
 end
 
 test "record merge keys and sentinel fallback validate and stay bounded"
@@ -285,24 +288,28 @@ test "option keys reject controls and oversize text through named errors"
     for each bad_key in ["a\u0000b", "a\u001fb", "a\u007fb", "a\u0085b"]
         set options to collections.namedtuple([bad_key], [yes])
         set message to ""
+        set option_result to "unchanged"
         try
-            T.split_pattern("abc", "b", options)
+            set option_result to T.split_pattern("abc", "b", options)
         catch error of Runtime failure
             set message to failure.message
         end
-        expect contains(message, "ai_tiktoken:") to be yes
-        expect contains(message, "option keys") to be yes
+        expect option_result to be "unchanged"
+        expect contains(message, "ai_tiktoken: split_pattern options option keys must not contain control characters") to be yes
+        expect contains(message, bad_key) to be no
     end
     set long_key to tk_repeat_option_key("a", 65)
     set long_options to collections.namedtuple([long_key], [yes])
     set long_message to ""
+    set long_result to "unchanged"
     try
-        T.split_pattern("abc", "b", long_options)
+        set long_result to T.split_pattern("abc", "b", long_options)
     catch error of Runtime failure
         set long_message to failure.message
     end
-    expect contains(long_message, "ai_tiktoken:") to be yes
-    expect contains(long_message, "option keys exceed") to be yes
+    expect long_result to be "unchanged"
+    expect contains(long_message, "ai_tiktoken: split_pattern options option keys exceed the maximum length of 64") to be yes
+    expect contains(long_message, long_key) to be no
 end
 
 test "encode_bpe honors byte_level bytes and pre_tokenize aliases"
@@ -318,7 +325,7 @@ end
 
 test "decode_bpe joins text tokens and round trips byte level text"
     import ai_tiktoken to T
-    expect T.decode_bpe(["a", "bc"], {a: 0, b: 1, c: 2, abc: 3}, {byte_level: no}) to be "abc"
+    expect T.decode_bpe(["a", "bc"], {a: 0, b: 1, c: 2, bc: 3, abc: 4}, {byte_level: no}) to be "abc"
     expect T.decode_bpe([104, 101, 108, 108, 111]) to be "hello"
     expect T.decode_bpe(T.encode_bpe("héllo 日本語 😀")) to be "héllo 日本語 😀"
     expect T.decode_bpe(T.encode_bpe("a\u0000b\tc\nd")) to be "a\u0000b\tc\nd"

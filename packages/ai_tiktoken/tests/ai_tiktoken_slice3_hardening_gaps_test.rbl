@@ -82,16 +82,10 @@ test "decode_bpe rejects non-finite raws non-numeric ids and out-of-range ids"
     expect T.decode_bpe([0.0], nothing, {byte_level: no}) to be T.decode_bpe([0], nothing, {byte_level: no})
 end
 
-test "count_tokens validates split and pattern options for token-list input"
+test "count_tokens validates yes/no flags but ignores patterns for token-list input"
     import ai_tiktoken to T
-    set bad_pattern to no
     set bad_split to no
     set bad_pre_tokenize to no
-    try
-        T.count_tokens([1], nothing, [], {pattern: "("})
-    catch problem
-        set bad_pattern to yes
-    end
     try
         T.count_tokens([1], nothing, [], {split: "no"})
     catch problem
@@ -102,9 +96,9 @@ test "count_tokens validates split and pattern options for token-list input"
     catch problem
         set bad_pre_tokenize to yes
     end
-    expect bad_pattern to be yes
     expect bad_split to be yes
     expect bad_pre_tokenize to be yes
+    expect T.count_tokens([1], nothing, [], {pattern: "("}) to be 1
     expect T.count_tokens([1], nothing, [], {split: no, pattern: "[0-9]+"}) to be 1
 end
 

@@ -68,28 +68,24 @@ test "decode_bpe mixes ids and text with reverse vocabularies and fails closed"
     expect bad_bytes to be yes
 end
 
-test "count_tokens validates option pattern aliases and merges for list input"
+test "count_tokens ignores pattern aliases and merges for list input but validates text input"
     import ai_tiktoken to T
+    expect T.count_tokens([], nothing, [], {split_pattern: 5}) to be 0
+    expect T.count_tokens([], nothing, [], {token_pattern: ["[a-z]+", 5]}) to be 0
+    expect T.count_tokens([], nothing, [["a", 5]]) to be 0
     set bad_split_alias to no
     try
-        T.count_tokens([], nothing, [], {split_pattern: 5})
+        T.count_tokens("a1b2", nothing, [], {split_pattern: 5})
     catch problem
         set bad_split_alias to yes
     end
-    set bad_token_alias to no
-    try
-        T.count_tokens([], nothing, [], {token_pattern: ["[a-z]+", 5]})
-    catch problem
-        set bad_token_alias to yes
-    end
     set bad_pair_merge to no
     try
-        T.count_tokens([], nothing, [["a", 5]])
+        T.count_tokens("a1b2", nothing, [["a", 5]], {split: no, byte_level: no})
     catch problem
         set bad_pair_merge to yes
     end
     expect bad_split_alias to be yes
-    expect bad_token_alias to be yes
     expect bad_pair_merge to be yes
     expect T.count_tokens([1], nothing, [], {pattern: "[0-9]+", split_pattern: 5}) to be 1
     expect T.count_tokens("a1b2", nothing, [], {pattern: "[0-9]+", split_pattern: "[a-z]+", token_pattern: 5}) to be 2

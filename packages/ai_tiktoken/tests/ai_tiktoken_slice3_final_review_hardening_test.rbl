@@ -225,7 +225,7 @@ test "multibyte non-byte-level token budgets are enforced"
         append("emoji_ten", emoji_chunk)
         set j to j + 1
     end
-    expect T.count_tokens(emoji_ten, nothing, [], {byte_level: no}) to be 10
+    expect T.count_tokens(emoji_ten, nothing, [], {byte_level: no, allow_unknown_tokens: yes}) to be 10
     set emoji_vocab to []
     set k to 0
     while k < 21
@@ -292,13 +292,13 @@ test "decode budget boundary is enforced near four megabytes"
     end
     set big to tk_rep5("\u00ff", 1000000)
     expect length(big) to be 1000000
-    set decoded to T.decode_bpe([big, big], nothing, {byte_level: no})
+    set decoded to T.decode_bpe([big, big], nothing, {byte_level: no, allow_unknown_tokens: yes})
     expect length(decoded) to be 2000000
     expect text.slice(decoded, 0, 1) to be "\u00ff"
     expect text.slice(decoded, 1999999, 1) to be "\u00ff"
     set rejected to no
     try
-        T.decode_bpe([big, big, "a"], nothing, {byte_level: no})
+        T.decode_bpe([big, big, "a"], nothing, {byte_level: no, allow_unknown_tokens: yes})
     catch problem
         set rejected to yes
     end
@@ -310,7 +310,7 @@ test "decode budget boundary is enforced near four megabytes"
         set rejected to yes
     end
     expect rejected to be yes
-    set decoded_invalid to T.decode_bpe([big], nothing, {byte_level: yes})
+    set decoded_invalid to T.decode_bpe([big], nothing, {byte_level: yes, allow_unknown_tokens: yes})
     expect length(decoded_invalid) to be 1000000
     expect text.slice(decoded_invalid, 0, 1) to be "\uFFFD"
     expect text.slice(decoded_invalid, 999999, 1) to be "\uFFFD"

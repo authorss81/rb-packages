@@ -51,16 +51,10 @@ test "decode_bpe validates vocabularies on empty token lists and accepts whole-n
     expect T.decode_bpe([104.0, 105.0], nothing, {byte_level: no}) to be "hi"
 end
 
-test "count_tokens validates vocab and merges on empty list input and empty text patterns"
+test "count_tokens validates vocab on empty list input and empty text patterns"
     import ai_tiktoken to T
-    set bad_merges to no
     set bad_vocab to no
     set bad_pattern to no
-    try
-        T.count_tokens([], nothing, [5])
-    catch problem
-        set bad_merges to yes
-    end
     try
         T.count_tokens([], 5, [])
     catch problem
@@ -71,10 +65,10 @@ test "count_tokens validates vocab and merges on empty list input and empty text
     catch problem
         set bad_pattern to yes
     end
-    expect bad_merges to be yes
     expect bad_vocab to be yes
     expect bad_pattern to be yes
     expect T.count_tokens([], nothing, []) to be 0
+    expect T.count_tokens([], nothing, [5]) to be 0
     expect T.count_tokens("", nothing, [], {pattern: "[0-9]+"}) to be 0
 end
 
