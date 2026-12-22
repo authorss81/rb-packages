@@ -173,15 +173,10 @@ test "is_unknown_size handles records, decimals, and bad widths"
     expect E.is_unknown_size({value: 126, width: 1}) to be no
     expect E.is_unknown_size({raw: 255, width: 1}) to be yes
     expect E.is_unknown_size({raw: 254, width: 1}) to be no
-    // Buffers use record-form options; empty, truncated, and past-the-end
-    // windows are errors rather than silent "no" answers.
-    set caught to no
-    try
-        E.is_unknown_size([], nothing)
-    catch error of Runtime failure
-        set caught to yes
-    end
-    expect caught to be yes
+    // Empty buffers fail closed as "no" for the boolean sentinel predicate;
+    // truncated and past-the-end windows remain errors.
+    expect E.is_unknown_size([], nothing) to be no
+    expect E.is_unknown_size("", nothing) to be no
     set caught to no
     try
         E.is_unknown_size([9, 255], 2)

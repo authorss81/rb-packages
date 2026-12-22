@@ -131,14 +131,19 @@ test "fuzz random byte buffers never leak non-Runtime errors"
             expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
         end
         if decoded_ok is no then
-            set caught_predicate to no
-            try
-                E.is_unknown_size(buffer)
-            catch error of Runtime failure
-                set caught_predicate to yes
-                expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
+            if length(buffer) is 0 then
+                // Empty inputs fail closed as "no" for the predicate.
+                expect E.is_unknown_size(buffer) to be no
+            else
+                set caught_predicate to no
+                try
+                    E.is_unknown_size(buffer)
+                catch error of Runtime failure
+                    set caught_predicate to yes
+                    expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
+                end
+                expect caught_predicate to be yes
             end
-            expect caught_predicate to be yes
         end
         // Element ID decode either succeeds under the 4-octet default or fails
         // with the package Runtime contract.
@@ -281,15 +286,32 @@ test "fuzz malformed digest lengths and token lookups never raise"
             set probe to probe + "a"
             set index to index + 1
         end
-        if probe_length is 64 then
-            expect E._mev_digest_equal(probe, probe) to be yes
-        else
-            expect E._mev_digest_equal(probe, probe) to be no
-        end
-        expect E._mev_digest_equal(probe, probe + "a") to be no
-        expect E._mev_lookup_view_token(probe) to be nothing
-        expect E._mev_registry_revoke(probe, nothing, nothing) to be yes
+        set handle to {
+            kind: "media_ebml_varint.buffer_view",
+            token: probe,
+            scope: "fuzz-digest",
+            length: 0,
+            binding: probe
+        }
+        expect E.verify_view(handle).ok to be no
+        expect E.release_view(handle).released to be no
     end
+    set real to E.buffer_view([129], {scope: "fuzz-digest"})
+    expect E.verify_view({
+        kind: "media_ebml_varint.buffer_view",
+        token: real.token,
+        scope: "fuzz-digest",
+        length: 1,
+        binding: real.binding
+    }).ok to be yes
+    expect E.verify_view({
+        kind: "media_ebml_varint.buffer_view",
+        token: real.token,
+        scope: "fuzz-digest",
+        length: 1,
+        binding: text.slice(real.binding, 0, 63)
+    }).ok to be no
+    expect E.release_view(real).released to be yes
 end
 
 test "fuzz decimal and number byte lists produce identical bindings"

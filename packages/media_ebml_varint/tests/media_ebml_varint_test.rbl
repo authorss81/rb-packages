@@ -109,6 +109,132 @@ test "is_unknown_size accepts values, bytes, records, and explicit widths"
     expect E.is_unknown_size(E.write_vint(300)) to be no
 end
 
+test "is_unknown_size reconciles view and cursor width arguments at nonzero offsets"
+    import media_ebml_varint to E
+    set view to E.buffer_view([9, 255], {scope: "view-width-args"})
+    set view_at_one to {
+        kind: "media_ebml_varint.buffer_view",
+        token: view.token,
+        scope: "view-width-args",
+        length: 2,
+        start: 1,
+        width: 1
+    }
+    expect E.is_unknown_size(view_at_one) to be yes
+    expect E.is_unknown_size(view_at_one, 1) to be yes
+    expect E.is_unknown_size(view_at_one, {width: 1}) to be yes
+    expect E.is_unknown_size(view_at_one, {offset: 1, width: 1}) to be yes
+    // Width/offset arguments that contradict the record's own encoding fail closed.
+    set bad_args to [2, {width: 2}, {offset: 0, width: 1}, {offset: 0}, {offset: 1, bogus: yes}]
+    for each arg in bad_args
+        set caught to no
+        set message to ""
+        try
+            E.is_unknown_size(view_at_one, arg)
+        catch error of Runtime failure
+            set caught to yes
+            set message to to_text(failure.message)
+        end
+        expect caught to be yes
+        expect contains(message, "media_ebml_varint:") to be yes
+    end
+    set cursor to E.vint_cursor([9, 255], 1, {scope: "cursor-width-args"})
+    expect E.is_unknown_size(cursor) to be yes
+    expect E.is_unknown_size(cursor, 1) to be yes
+    expect E.is_unknown_size(cursor, {offset: 1, width: 1}) to be yes
+    set caught to no
+    try
+        E.is_unknown_size(cursor, 2)
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    expect E.release_cursor(cursor).released to be yes
+    expect E.release_view(view).released to be yes
+end
+
+test "is_unknown_size reconciles full-buffer bytes and buffer aliases"
+    import media_ebml_varint to E
+    expect E.is_unknown_size({bytes: [9, 255], buffer: [9, 255], start: 1, width: 1}) to be yes
+    expect E.is_unknown_size({bytes: [9, 129], buffer: [9, 129], start: 1, width: 1}) to be no
+    set bad_aliases to [
+        {bytes: [9, 255], buffer: [9, 128], start: 1, width: 1},
+        {bytes: [9, 255], buffer: [8, 255], start: 1, width: 1},
+        {bytes: [9, 255], buffer: [9, 255, 255], start: 1, width: 1},
+        {bytes: [9, 255], buffer: [255], width: 1}
+    ]
+    for each candidate in bad_aliases
+        set caught to no
+        set message to ""
+        try
+            E.is_unknown_size(candidate)
+        catch error of Runtime failure
+            set caught to yes
+            set message to to_text(failure.message)
+        end
+        expect caught to be yes
+        expect contains(message, "media_ebml_varint:") to be yes
+    end
+end
+
+test "forged forward-offset cursors fail closed without skipping bytes"
+    import media_ebml_varint to E
+    set cursor to E.vint_cursor([128, 129, 130], {scope: "cursor-forward-forge"})
+    set forged_forward to {
+        kind: "media_ebml_varint.buffer_view",
+        view: yes,
+        validated: yes,
+        immutable: yes,
+        cursor: yes,
+        cursor_kind: "size",
+        scope: "cursor-forward-forge",
+        session: "cursor-forward-forge",
+        length: 3,
+        size: 3,
+        offset: 2,
+        start: 2,
+        lenient: yes,
+        allow_unknown: no,
+        max_id_length: 4,
+        done: no,
+        binding: cursor.binding,
+        token: cursor.token,
+        view_token: cursor.token,
+        handle: cursor.token
+    }
+    set caught to no
+    set message to ""
+    try
+        E.cursor_next(forged_forward)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "media_ebml_varint:") to be yes
+    expect contains(message, "contradicts") to be yes
+    // Rejected forgery did not mutate the live registry position.
+    set first to E.cursor_next(cursor)
+    expect first.record.value to be 0
+    expect first.cursor.offset to be 1
+    // A stale pre-advance snapshot is rejected: cursor progress is single-use
+    // and cannot replay consumed records.
+    set caught to no
+    set message to ""
+    try
+        E.cursor_next(cursor)
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "contradicts") to be yes
+    set second to E.cursor_next(first.cursor)
+    expect second.record.value to be 1
+    expect second.cursor.offset to be 2
+    expect E.release_cursor(cursor).released to be yes
+end
+
 test "write_unknown_size emits the sentinel at a requested width"
     import media_ebml_varint to E
     expect E.write_unknown_size() to be [255]

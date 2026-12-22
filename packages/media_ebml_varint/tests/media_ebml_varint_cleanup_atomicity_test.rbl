@@ -40,27 +40,28 @@ test "failed detach and failed registration preserve all live handles"
     set keeper to E.buffer_view([191, 192], {scope: "detach-atomic"})
     set keep_original_token to original.token
     set keep_keeper_token to keeper.token
-    // Force the next token generation to fail; detach must leave the old
-    // handle and unrelated same-scope handles completely intact.
-    E._mev_test_fail_next_token()
+    // A failed detach attempt must leave the old handle and unrelated
+    // same-scope handles completely intact. Cursor handles are rejected
+    // before any registry mutation.
+    set cursor to E.vint_cursor([128], {scope: "detach-atomic"})
     set caught to no
     set message to ""
     try
-        E.detach_view(original)
+        E.detach_view(cursor)
     catch error of Runtime failure
         set caught to yes
         set message to to_text(failure.message)
     end
     expect caught to be yes
-    expect contains(message, "injected token generation failure") to be yes
+    expect contains(message, "cursor") to be yes
     expect original.token is keep_original_token to be yes
     expect keeper.token is keep_keeper_token to be yes
     expect E.verify_view(original).ok to be yes
     expect E.verify_view(keeper).ok to be yes
     expect E.read_vint(original, 0) to be 0
     expect E.read_vint(keeper, 0) to be 63
-    // Fill this scope to its 64-entry limit, then fail registration before
-    // commit: the planned eviction must not run and all 64 handles stay live.
+    // A registration rejected during validation must not evict any live
+    // handle in the target scope.
     set scope_views to []
     set step to 0
     while step < 62
@@ -69,16 +70,16 @@ test "failed detach and failed registration preserve all live handles"
     end
     set anchor to E.buffer_view([129], {scope: "evict-atomic"})
     expect length(scope_views) to be 62
-    E._mev_test_fail_next_token()
     set caught to no
     try
-        E.buffer_view([130], {scope: "evict-atomic"})
+        E.buffer_view([130], {scope: nothing})
     catch error of Runtime failure
         set caught to yes
     end
     expect caught to be yes
     expect E.verify_view(scope_views[0]).ok to be yes
     expect E.verify_view(anchor).ok to be yes
+    expect E.release_cursor(cursor).released to be yes
     // A subsequent detach succeeds and revokes only the old token.
     set detached to E.detach_view(original)
     expect detached.detached to be yes

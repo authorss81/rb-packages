@@ -189,6 +189,8 @@ test "cursors decode linearly and fail closed when forged"
     // Reaching the exact buffer end via an unnormalized done: no cursor also
     // returns a normalized cursor with done: yes.
     set end_base to E.vint_cursor([128], {scope: "cursor-end-normalize"})
+    set end_first to E.cursor_next(end_base)
+    expect end_first.done to be yes
     set at_end to {
         kind: "media_ebml_varint.buffer_view",
         view: yes,

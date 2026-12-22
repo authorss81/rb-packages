@@ -24,12 +24,8 @@ test "large byte-list views decode in O(1) per read and reject malformed tails"
     set total to 0
     while offset < count
         set at to E.read_vint_at(view, offset)
-        if at.start is not offset then
-            E._mev_fail("sequential decode returned a non-contiguous start")
-        end
-        if at.next is not offset + 1 then
-            E._mev_fail("sequential decode did not advance by exactly one byte")
-        end
+        expect at.start is offset to be yes
+        expect at.next is offset + 1 to be yes
         set total to total + at.value
         set reads to reads + 1
         set offset to at.next
