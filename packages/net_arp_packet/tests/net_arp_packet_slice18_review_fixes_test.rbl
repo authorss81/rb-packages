@@ -105,20 +105,25 @@ test "slice18 short bare ARP sender MAC colliding with IPv4 or IPv6 EtherType"
     set v4_arp to net_arp_packet.build_arp({opcode: 1, sender_mac: v4_sender, sender_ip: ip_same, target_mac: target_mac, target_ip: ip_same})
     expect v4_arp[12] to be 8
     expect v4_arp[13] to be 0
-    expect net_arp_packet.parse_arp(v4_arp).valid to be yes
-    expect net_arp_packet.checksum_valid(v4_arp) to be yes
+    // Auto mode fails closed on the IPv4 EtherType collision.
+    expect net_arp_packet.checksum_valid(v4_arp) to be no
     expect net_arp_packet.checksum_valid(v4_arp, 48086) to be no
-    expect net_arp_packet.is_gratuitous_arp(v4_arp) to be yes
+    expect net_arp_packet.is_gratuitous_arp(v4_arp) to be no
+    expect net_arp_packet.parse_arp(v4_arp, "bare").valid to be yes
+    expect net_arp_packet.checksum_valid(v4_arp, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(v4_arp, "bare")) to be yes
 
     set v6_sender to [0, 1, 2, 3, 134, 221]
     set v6_arp to net_arp_packet.build_arp({opcode: 1, sender_mac: v6_sender, sender_ip: ip_same, target_mac: target_mac, target_ip: ip_same})
     expect v6_arp[12] to be 134
     expect v6_arp[13] to be 221
     expect length(v6_arp) to be 28
-    expect net_arp_packet.parse_arp(v6_arp).valid to be yes
-    expect net_arp_packet.checksum_valid(v6_arp) to be yes
+    expect net_arp_packet.checksum_valid(v6_arp) to be no
     expect net_arp_packet.checksum_valid(v6_arp, 15609) to be no
-    expect net_arp_packet.is_gratuitous_arp(v6_arp) to be yes
+    expect net_arp_packet.is_gratuitous_arp(v6_arp) to be no
+    expect net_arp_packet.parse_arp(v6_arp, "bare").valid to be yes
+    expect net_arp_packet.checksum_valid(v6_arp, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(v6_arp, "bare")) to be yes
 
     // A non-ARP buffer with the same short collision framing stays rejected.
     set not_arp to [6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
@@ -192,7 +197,7 @@ test "slice18 contradictory Ethernet/ARP record wrappers are rejected"
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
-    set arp_record to net_arp_packet.parse_arp(arp)
+    set arp_record to net_arp_packet.parse_arp(arp, "bare")
 
     // A legitimate ARP wrapper still classifies gratuitous ARP.
     set good_wrapper to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: arp_record}
@@ -206,7 +211,7 @@ test "slice18 contradictory Ethernet/ARP record wrappers are rejected"
     expect net_arp_packet.is_gratuitous_arp(forged_unknown_wrapper) to be no
 
     // ARP EtherType wrapper carrying a RARP opcode is contradictory.
-    set rarp_record to net_arp_packet.parse_arp(net_arp_packet.build_arp({opcode: 3, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip}))
+    set rarp_record to net_arp_packet.parse_arp(net_arp_packet.build_arp({opcode: 3, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip}), "bare")
     set forged_opcode_wrapper to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: rarp_record}
     expect net_arp_packet.is_gratuitous_arp(forged_opcode_wrapper) to be no
     // RARP EtherType wrapper carrying an ARP request/reply opcode is contradictory.

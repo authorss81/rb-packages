@@ -15,7 +15,7 @@ test "slice21 forged parser-exposed ARP MAC aliases are rejected"
         target_mac: mac_t,
         target_ip: ip_t
     })
-    set parsed to net_arp_packet.parse_arp(base_bytes)
+    set parsed to net_arp_packet.parse_arp(base_bytes, "bare")
     expect net_arp_packet.checksum_valid(parsed) to be yes
 
     set fake_mac to [99, 98, 97, 96, 95, 94]

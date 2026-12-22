@@ -133,7 +133,7 @@ test "slice10 positional build_arp validates opcode in every branch"
         expect caught to be yes
     end
     set valid_reply to net_arp_packet.build_arp(mac_s, ip_s, mac_t, ip_t, 2)
-    expect net_arp_packet.parse_arp(valid_reply).opcode to be 2
+    expect net_arp_packet.parse_arp(valid_reply, "bare").opcode to be 2
 end
 
 test "slice10 gratuitous ARP requires complete validated ARP record"
@@ -167,8 +167,16 @@ test "slice10 checksum validators reject non-zero padding smuggling"
         set index to index + 1
     end
     expect length(padded_wire) to be 32
-    expect net_arp_packet.checksum_valid(padded_wire) to be yes
-    expect net_arp_packet.is_gratuitous_arp(padded_wire) to be yes
+    // Auto mode fails closed for >=14-byte bare ARP buffers; explicit bare
+    // framing validates zero padding and rejects nonzero padding.
+    expect net_arp_packet.checksum_valid(padded_wire) to be no
+    expect net_arp_packet.is_gratuitous_arp(padded_wire) to be no
+    expect net_arp_packet.checksum_valid(padded_wire, nothing, "bare") to be yes
+    set parsed_padded to net_arp_packet.parse_arp(padded_wire, "bare")
+    expect parsed_padded.valid to be yes
+    expect parsed_padded.padding to be [0, 0, 0, 0]
+    expect net_arp_packet.checksum_valid(parsed_padded) to be yes
+    expect net_arp_packet.is_gratuitous_arp(parsed_padded) to be yes
     expect net_arp_packet.checksum_valid({opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same, raw: padded_wire, packet_length: 32, padding: [0, 0, 0, 0]}) to be yes
     expect net_arp_packet.is_gratuitous_arp({opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same, raw: padded_wire, packet_length: 32, padding: [0, 0, 0, 0]}) to be yes
 
@@ -216,8 +224,8 @@ test "slice10 Ethernet record alias conflicts are rejected"
     set other_ip to [192, 168, 1, 51]
     set wire_a to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
     set wire_b to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: other_ip})
-    set rec_a to net_arp_packet.parse_arp(wire_a)
-    set rec_b to net_arp_packet.parse_arp(wire_b)
+    set rec_a to net_arp_packet.parse_arp(wire_a, "bare")
+    set rec_b to net_arp_packet.parse_arp(wire_b, "bare")
     set frame_a to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, payload: wire_a, min_length: 60})
     set payload_a to []
     set index to 14
@@ -253,12 +261,16 @@ test "slice10 framing and bare ARP sender MAC collision handling"
     set bare to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
     expect bare[12] to be 8
     expect bare[13] to be 0
-    set parsed to net_arp_packet.parse_arp(bare)
+    // Auto mode fails closed on the IPv4 EtherType collision; explicit bare
+    // framing preserves the legacy bare-ARP interpretation.
+    expect net_arp_packet.checksum_valid(bare) to be no
+    expect net_arp_packet.is_gratuitous_arp(bare) to be no
+    set parsed to net_arp_packet.parse_arp(bare, "bare")
     expect parsed.opcode to be 1
     expect parsed.sender_mac to be mac_s
     expect parsed.sender_ip to be same_ip
-    expect net_arp_packet.checksum_valid(bare) to be yes
-    expect net_arp_packet.is_gratuitous_arp(bare) to be yes
+    expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(parsed) to be yes
 
     set padded_bare to []
     for each value in bare
@@ -269,7 +281,7 @@ test "slice10 framing and bare ARP sender MAC collision handling"
         set padded_bare to push(padded_bare, 0)
         set index to index + 1
     end
-    set parsed_padded to net_arp_packet.parse_arp(padded_bare)
+    set parsed_padded to net_arp_packet.parse_arp(padded_bare, "bare")
     expect parsed_padded.packet_length to be 32
     expect parsed_padded.padding_length to be 4
     expect parsed_padded.sender_mac to be mac_s

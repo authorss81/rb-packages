@@ -71,7 +71,7 @@ test "slice24 arp-only and payload-only Ethernet aliases are cross-checked"
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 3]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
-    set arp_record to net_arp_packet.parse_arp(arp_bytes)
+    set arp_record to net_arp_packet.parse_arp(arp_bytes, "bare")
 
     // A valid arp-only record still builds a coherent frame.
     set good_arp_only to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: arp_record}

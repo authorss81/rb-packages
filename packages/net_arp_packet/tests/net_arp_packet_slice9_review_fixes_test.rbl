@@ -55,7 +55,7 @@ test "slice9 ARP record metadata and address widths must agree"
     expect net_arp_packet.checksum_valid(bad_mac) to be no
     expect net_arp_packet.is_gratuitous_arp(bad_mac) to be no
 
-    set parsed_good to net_arp_packet.parse_arp(net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t}))
+    set parsed_good to net_arp_packet.parse_arp(net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t}), "bare")
     expect net_arp_packet.checksum_valid(parsed_good) to be yes
     expect net_arp_packet.is_gratuitous_arp(parsed_good) to be yes
 end

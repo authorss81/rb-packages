@@ -61,11 +61,14 @@ test "slice38 partial Ethernet aliases around nested ARP validate MAC values"
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same to [10, 0, 0, 2]
     set garp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})
-    set parsed_arp to net_arp_packet.parse_arp(garp)
-    expect net_arp_packet.is_gratuitous_arp({arp: garp}) to be yes
-    expect net_arp_packet.is_gratuitous_arp({arp: garp, ethertype: 2054}) to be yes
-    expect net_arp_packet.is_gratuitous_arp({arp: garp, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054}) to be yes
+    set parsed_arp to net_arp_packet.parse_arp(garp, "bare")
+    // Raw >=14-byte bare ARP bytes fail closed in auto mode; parsed records
+    // remain resolvable through partial and full Ethernet aliases.
+    expect net_arp_packet.is_gratuitous_arp({arp: garp}) to be no
+    expect net_arp_packet.is_gratuitous_arp({arp: garp, ethertype: 2054}) to be no
+    expect net_arp_packet.is_gratuitous_arp({arp: garp, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054}) to be no
     expect net_arp_packet.is_gratuitous_arp({arp: parsed_arp}) to be yes
+    expect net_arp_packet.is_gratuitous_arp({arp: parsed_arp, ethertype: 2054}) to be yes
     expect net_arp_packet.is_gratuitous_arp({arp: parsed_arp, destination_mac: mac_t, source_mac: mac_s, ethertype: 2054}) to be yes
 
     set bad_wrappers to [

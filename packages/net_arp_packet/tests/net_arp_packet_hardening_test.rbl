@@ -470,11 +470,14 @@ end
 test "checksum_valid recognizes ARP regardless of opcode and checks IPv4 versions"
     import net_arp_packet
     set opcode0 to [0, 1, 8, 0, 6, 4, 0, 0, 0, 1, 2, 3, 8, 0, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1]
-    expect net_arp_packet.checksum_valid(opcode0) to be yes
+    expect net_arp_packet.checksum_valid(opcode0) to be no
+    expect net_arp_packet.checksum_valid(opcode0, nothing, "bare") to be yes
     set opcode5 to [0, 1, 8, 0, 6, 4, 0, 5, 0, 1, 2, 3, 8, 0, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1]
-    expect net_arp_packet.checksum_valid(opcode5) to be yes
+    expect net_arp_packet.checksum_valid(opcode5) to be no
+    expect net_arp_packet.checksum_valid(opcode5, nothing, "bare") to be yes
     set opcode_max to net_arp_packet.build_arp(1, 2048, 6, 4, 65535, [0, 1, 2, 3, 8, 0], [10, 0, 0, 2], [6, 7, 8, 9, 10, 11], [10, 0, 0, 1])
-    expect net_arp_packet.checksum_valid(opcode_max) to be yes
+    expect net_arp_packet.checksum_valid(opcode_max) to be no
+    expect net_arp_packet.checksum_valid(opcode_max, nothing, "bare") to be yes
     set frame5 to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 8, 0], payload: opcode5, min_length: 60})
     expect net_arp_packet.checksum_valid(frame5) to be yes
 
@@ -513,7 +516,8 @@ test "is_gratuitous_arp is total on malformed and non-IPv4 inputs"
     import net_arp_packet
     set gratuitous to {opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [192, 168, 1, 50], target_mac: [0, 0, 0, 0, 0, 0], target_ip: [192, 168, 1, 50]}
     set wire to net_arp_packet.build_arp(gratuitous)
-    expect net_arp_packet.is_gratuitous_arp(wire) to be yes
+    expect net_arp_packet.is_gratuitous_arp(wire) to be no
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(wire, "bare")) to be yes
     set frame to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 8, 0], payload: gratuitous, min_length: 60})
     expect net_arp_packet.is_gratuitous_arp(frame) to be yes
     expect net_arp_packet.is_gratuitous_arp([192, 168, 1, 50], [192, 168, 1, 50]) to be yes

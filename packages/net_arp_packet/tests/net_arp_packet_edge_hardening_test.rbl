@@ -174,7 +174,7 @@ test "edge text boundaries and integral float address lists"
     expect wire[8] to be 0
     expect wire[14] to be 10
     expect wire[27] to be 1
-    set arp to net_arp_packet.parse_arp(wire)
+    set arp to net_arp_packet.parse_arp(wire, "bare")
     expect arp.sender_mac to be [0, 1, 2, 3, 8, 0]
     expect arp.sender_ip to be [10, 0, 0, 2]
     expect arp.sender_mac_text to be "00:01:02:03:08:00"

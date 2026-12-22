@@ -278,7 +278,7 @@ test "slice29 no-raw Ethernet record resolution rejects bad control metadata"
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
-    set arp_record to net_arp_packet.parse_arp(arp)
+    set arp_record to net_arp_packet.parse_arp(arp, "bare")
 
     set good to {
         destination_mac: mac_t,

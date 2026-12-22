@@ -9,7 +9,7 @@ test "slice30 nested ARP resolution rejects invalid wrapper MACs"
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
-    set arp to net_arp_packet.parse_arp(arp_bytes)
+    set arp to net_arp_packet.parse_arp(arp_bytes, "bare")
 
     set bad_macs to ["not-a-mac", [], [1, 2, 3], [0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 4, 256], -1]
     for each bad in bad_macs
@@ -44,7 +44,7 @@ test "slice30 data-alias EtherType and MAC confusion fails closed"
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
-    set arp to net_arp_packet.parse_arp(arp_bytes)
+    set arp to net_arp_packet.parse_arp(arp_bytes, "bare")
 
     // A `data` alias carrying an ARP record under a non-ARP EtherType must
     // not be treated as ARP-bearing framing.
@@ -82,7 +82,11 @@ test "slice30 data-alias EtherType and MAC confusion fails closed"
     expect length(built_data_record) to be 42
     expect net_arp_packet.parse_ethernet(built_data_record).valid to be yes
     set good_data_bytes to {destination: mac_t, source: mac_s, ethertype: 2054, data: arp_bytes}
-    expect net_arp_packet.is_gratuitous_arp(good_data_bytes) to be yes
+    // Raw bare ARP bytes no longer auto-resolve without explicit bare framing;
+    // the explicit parsed record embedded under `data` still resolves.
+    expect net_arp_packet.is_gratuitous_arp(good_data_bytes) to be no
+    set wrapped_parsed_data to {destination: mac_t, source: mac_s, ethertype: 2054, data: arp}
+    expect net_arp_packet.is_gratuitous_arp(wrapped_parsed_data) to be yes
     set built_data_bytes to net_arp_packet.build_ethernet(good_data_bytes)
     expect length(built_data_bytes) to be 42
     expect net_arp_packet.parse_ethernet(built_data_bytes).valid to be yes
@@ -317,7 +321,7 @@ test "slice30 ARP and RARP reject checksum_valid yes metadata"
     end
 
     // Parser-emitted checksum_valid: no remains consistent and accepted.
-    set parsed to net_arp_packet.parse_arp(arp_bytes)
+    set parsed to net_arp_packet.parse_arp(arp_bytes, "bare")
     expect parsed.checksum_valid to be no
     expect net_arp_packet.checksum_valid(parsed) to be yes
 end

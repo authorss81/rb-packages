@@ -47,6 +47,12 @@ Parses an ARP or RARP packet. The result includes `hardware_type`,
 short RFC 826 aliases `sha`, `spa`, `tha`, and `tpa` plus Scapy-style `hwsrc`,
 `psrc`, `hwdst`, and `pdst`. Text renderings are available as
 `sender_mac_text`, `sender_ip_text`, `target_mac_text`, and `target_ip_text`.
+Because historical `sender_mac`/`sha`/`target_mac`/`tha` aliases preserve the
+declared hardware width even for non-classic `hlen` (1..64), parsed records
+also expose `sender_mac_length`, `target_mac_length`, `sender_mac_is_mac`,
+`target_mac_is_mac`, `sender_mac_is_ethernet`, `target_mac_is_ethernet`, and
+`is_classic_widths` so consumers can distinguish true 6-octet Ethernet MACs
+from arbitrary-width hardware addresses before formatting or forwarding them.
 `parse_arp` parses raw ARP/RARP bytes only and never guesses or strips an
 Ethernet header; use `parse_ethernet` for Ethernet frames.
 
@@ -254,16 +260,21 @@ The Slice 5 adversarial suite closes the remaining review findings:
   optional explicit `format` token (`"auto"`/`nothing` default, `"bare"`,
   `"arp"`, `"raw"` for bare ARP, `"ethernet"`/`"frame"` for Ethernet frames).
   Unknown tokens fail. Explicit modes force one framing interpretation and
-  disable content-sniffed auto-detection, so 30-41 byte bare ARP packets whose
-  sender MAC tail is `08:06` are no longer ambiguous.
+  disable content-sniffed auto-detection. Auto mode fails closed on every
+  >=14-byte buffer because bytes 12-13 declare Ethernet framing (802.3 length,
+  reserved, or EtherType), so bare ARP/RARP packets of Ethernet header size or
+  larger require explicit `"bare"`/`"arp"`/`"raw"` framing.
 - `checksum_valid(value, expected, format)` accepts the same optional format
   tokens plus explicit bare-IPv4 tokens (`"ipv4"`/`"bare_ipv4"` and their
   hyphen/underscore variants); `"bare"`/`"arp"`/`"raw"` validate raw ARP bytes
   directly, `"ethernet"`/`"frame"` require a recognized Ethernet EtherType
   without bare fallback, and complete unknown/reserved EtherType frames fail
   closed in `"auto"` mode even when their bytes form a valid IPv4 header.
-  Explicit bare-IPv4 mode disambiguates long IPv4 option headers whose bytes
-  12-13 resemble an unknown EtherType.
+  Auto mode rejects bare IPv4 headers as ambiguous; explicit bare-IPv4 mode
+  disambiguates long IPv4 option headers whose bytes 12-13 resemble an unknown
+  EtherType. The sole auto checksum exception is a bare IPv4 header carrying
+  options (IHL > 5) whose bytes 12-13 collide with an over-length 802.3 length
+  field (declared length greater than available payload).
 - Ethernet ARP/RARP payloads must agree with the wrapper EtherType: ARP
   EtherType frames reject RARP opcodes 3/4, RARP EtherType frames reject ARP
   opcodes 1/2, and contradictory frames/records report `valid: no`,
@@ -329,14 +340,37 @@ done
 - Record-form `checksum_valid` validates padded/non-classic ARP field records
   with explicit bare-ARP rules instead of auto-sniffing their raw bytes, so
   `checksum_valid(parse_arp(padded, "bare"))` agrees with the record's `valid`
-  field while raw >=42-byte padded buffers remain fail-closed in auto mode.
+  field while raw >=14-byte bare ARP buffers remain fail-closed in auto mode.
+- Auto mode treats every >=14-byte buffer as Ethernet-framed because bytes
+  12-13 are present, closing all EtherType/802.3 collision fallbacks in
+  `parse_arp`, `checksum_valid`, `_npa_bytes_to_arp`, and
+  `is_gratuitous_arp`. Explicit `"bare"`/`"arp"`/`"raw"` parsing remains
+  supported; the only preserved bare-IPv4 auto exception requires an
+  over-length 802.3 declared length and an IHL > 5 header.
 - Builder/parser validity is enforced by default for non-ARP modeled framing
   (IPv4/IPv6 zero-padding after valid headers, IEEE 802.3 length framing,
   reserved EtherTypes, short unknown EtherTypes), with `allow_malformed: yes`
   as the explicit diagnostic opt-in for non-ARP negative fixtures.
 - Public-API differential tests cover padded ARP records across every byte
   alias spelling, builder/parser round-trips for modeled and opaque frames,
-  and malformed diagnostic opt-in behavior.
+  short ARP/EtherType collisions, 802.3-vs-bare-IPv4 collisions, and malformed
+  diagnostic opt-in behavior.
+
+### Slice 47 review fixes
+
+- Non-classic ARP parse records expose explicit hardware-width safety markers
+  (`sender_mac_length`, `target_mac_length`, `sender_mac_is_mac`,
+  `target_mac_is_mac`, `sender_mac_is_ethernet`, `target_mac_is_ethernet`,
+  `is_classic_widths`); forged markers are rejected by record validation.
+- Unreachable auto-mode bare-ARP helpers/branches were removed; every
+  >=14-byte buffer is treated as Ethernet-framed in auto mode and bare ARP
+  requires explicit `"bare"`/`"arp"`/`"raw"` framing across all entry points.
+- Value comparison uses an identity fast path and byte-list-aware budgeting, so
+  65535-byte aliased record fields compare within the shared work budget.
+- Admission-view record caches avoid per-field `keys(record)` re-verification,
+  while forged/stale caches still fail closed.
+- Ethernet raw-payload bounds and ARP alias lookup convert malformed bounds
+  failures into `no`/`nothing` instead of aborting.
 
 ## Attribution
 

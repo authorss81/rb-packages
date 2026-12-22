@@ -89,9 +89,10 @@ test "slice33 short 802.3 length-framed collisions fail closed in auto mode"
     expect net_arp_packet.checksum_valid(padded_collision) to be no
     expect net_arp_packet.is_gratuitous_arp(padded_collision) to be no
 
-    // Ordinary short bare ARP whose sender MAC tail does not describe a
-    // plausible 802.3 frame stays accepted in auto mode.
+    // All >=14-byte bare ARP buffers fail closed in auto mode; explicit bare
+    // framing remains available.
     set ordinary to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: mac_t, target_ip: [10, 0, 0, 2]})
-    expect net_arp_packet.parse_arp(ordinary).opcode to be 1
-    expect net_arp_packet.checksum_valid(ordinary) to be yes
+    expect net_arp_packet.parse_arp(ordinary, "bare").opcode to be 1
+    expect net_arp_packet.checksum_valid(ordinary) to be no
+    expect net_arp_packet.checksum_valid(ordinary, nothing, "bare") to be yes
 end

@@ -9,9 +9,33 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
     set mac_t to [6, 7, 8, 9, 10, 11]
     set same_ip to [10, 0, 0, 2]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: same_ip, target_mac: mac_t, target_ip: same_ip})
+    set arp_record to net_arp_packet.parse_arp(arp_bytes, "bare")
 
-    // Non-Ethernet wrappers accept every raw ARP alias family.
-    set raw_wrappers to [
+    // Non-Ethernet wrappers resolve a parsed ARP record through record-aware
+    // aliases, while raw/wire/bytes aliases expect byte payloads. checksum_valid
+    // on a record without raw frame/ARP bytes remains fail-closed.
+    set record_wrappers to [
+        {payload: arp_record},
+        {body: arp_record},
+        {arp: arp_record},
+        {arp_packet: arp_record},
+        {decoded_arp: arp_record},
+        {decoded_payload: arp_record},
+        {data: arp_record},
+        {packet: arp_record}
+    ]
+    for each wrapper in record_wrappers
+        expect net_arp_packet.is_gratuitous_arp(wrapper) to be yes
+        expect net_arp_packet.checksum_valid(wrapper) to be no
+    end
+    for each wrapper in [{raw: arp_record}, {wire: arp_record}, {bytes: arp_record}]
+        expect net_arp_packet.is_gratuitous_arp(wrapper) to be no
+        expect net_arp_packet.checksum_valid(wrapper) to be no
+    end
+
+    // Raw >=14-byte bare ARP bytes fail closed across every auto wrapper
+    // alias; explicit bare parsing is the documented path to a record.
+    set raw_byte_wrappers to [
         {payload: arp_bytes},
         {body: arp_bytes},
         {arp: arp_bytes},
@@ -24,22 +48,22 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
         {bytes: arp_bytes},
         {packet: arp_bytes}
     ]
-    for each wrapper in raw_wrappers
-        expect net_arp_packet.is_gratuitous_arp(wrapper) to be yes
-        expect net_arp_packet.checksum_valid(wrapper) to be yes
+    for each wrapper in raw_byte_wrappers
+        expect net_arp_packet.is_gratuitous_arp(wrapper) to be no
+        expect net_arp_packet.checksum_valid(wrapper) to be no
     end
 
-    // Ethernet wrappers accept raw ARP bytes through the same aliases and
+    // Ethernet wrappers resolve parsed ARP records via the same aliases and
     // still frame/build cleanly when the EtherType is ARP or RARP.
     set eth_wrappers to [
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, body: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp_packet: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, decoded_arp: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, decoded_payload: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, packet: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, protocol: 2054, payload: arp_bytes}
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, body: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp_packet: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, decoded_arp: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, decoded_payload: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, packet: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, protocol: 2054, payload: arp_record}
     ]
     for each wrapper in eth_wrappers
         expect net_arp_packet.is_gratuitous_arp(wrapper) to be yes
@@ -47,30 +71,39 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
         expect length(built) to be 42
         expect net_arp_packet.parse_ethernet(built).valid to be yes
     end
+    // Raw ARP bytes under matching Ethernet framing remain usable for
+    // building even though auto resolvers require explicit bare parsing of
+    // the nested bytes first.
+    set raw_eth_wrapper to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_bytes}
+    expect net_arp_packet.is_gratuitous_arp(raw_eth_wrapper) to be no
+    expect net_arp_packet.checksum_valid(raw_eth_wrapper) to be no
+    expect length(net_arp_packet.build_ethernet(raw_eth_wrapper)) to be 42
+    expect net_arp_packet.parse_ethernet(net_arp_packet.build_ethernet(raw_eth_wrapper)).valid to be yes
     // Parsed Ethernet frame metadata still validates when raw frame bytes are
-    // supplied alongside a raw ARP payload alias.
-    set framed_ref to eth_wrappers[0]
-    set framed_record to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_bytes, raw: net_arp_packet.build_ethernet(framed_ref)}
+    // supplied alongside a parsed ARP payload alias.
+    set framed_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_bytes})
+    set framed_record to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_bytes, raw: framed_frame}
     expect net_arp_packet.checksum_valid(framed_record) to be yes
+    expect net_arp_packet.is_gratuitous_arp(framed_record) to be yes
 
     // Mismatched, malformed, or opaque EtherTypes must not resolve raw
-    // payload/body/arp bytes as ARP.
+    // payload/body/arp records as ARP.
     set mismatched_wrappers to [
-        {ethertype: 2048, payload: arp_bytes},
-        {ethertype: 2048, body: arp_bytes},
-        {ethertype: 2048, arp: arp_bytes},
-        {ethertype: 34915, payload: arp_bytes},
-        {ethertype: 34915, body: arp_bytes},
-        {protocol: 2048, payload: arp_bytes},
-        {ethertype: "bad", body: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, body: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, arp: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, payload: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, body: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, arp: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: "bad", payload: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, data: arp_bytes}
+        {ethertype: 2048, payload: arp_record},
+        {ethertype: 2048, body: arp_record},
+        {ethertype: 2048, arp: arp_record},
+        {ethertype: 34915, payload: arp_record},
+        {ethertype: 34915, body: arp_record},
+        {protocol: 2048, payload: arp_record},
+        {ethertype: "bad", body: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, body: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, arp: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, payload: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, body: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, arp: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: "bad", payload: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, data: arp_record}
     ]
     for each wrapper in mismatched_wrappers
         expect net_arp_packet.is_gratuitous_arp(wrapper) to be no
@@ -79,8 +112,8 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
     // Explicit ARP alias values under mismatched Ethernet framing must also
     // be rejected by the builder.
     for each mismatch_alias in [
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, arp: arp_bytes},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, arp: arp_bytes}
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, arp: arp_record},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 34915, arp: arp_record}
     ]
         set caught_mismatch_build to no
         try
@@ -92,7 +125,7 @@ test "slice32 raw ARP payload aliases resolve with EtherType gating"
     end
 
     // Conflicting raw aliases fail closed instead of picking one silently.
-    set conflicting to {payload: arp_bytes, body: [1, 2, 3]}
+    set conflicting to {payload: arp_record, body: [1, 2, 3]}
     expect net_arp_packet.is_gratuitous_arp(conflicting) to be no
     expect net_arp_packet.checksum_valid(conflicting) to be no
 end
@@ -205,7 +238,7 @@ test "slice32 numeric edge values obey whole-number byte and control contracts"
     expect built_arp[14] to be 10
     expect net_arp_packet.checksum_valid(whole_record) to be yes
     expect net_arp_packet.is_gratuitous_arp(whole_record) to be yes
-    set parsed_whole to net_arp_packet.parse_arp(built_arp)
+    set parsed_whole to net_arp_packet.parse_arp(built_arp, "bare")
     expect net_arp_packet.build_arp(parsed_whole) to be built_arp
 
     set whole_frame to net_arp_packet.build_ethernet({
@@ -220,7 +253,8 @@ test "slice32 numeric edge values obey whole-number byte and control contracts"
     expect net_arp_packet.parse_ethernet(whole_frame).valid to be yes
     expect net_arp_packet.mac_to_text([-0.0, 26.0, 43.0, 60.0, 77.0, 94.0]) to be "00:1a:2b:3c:4d:5e"
     expect net_arp_packet.ipv4_to_text([-0.0, 0.0, 0.0, 1.0]) to be "0.0.0.1"
-    expect net_arp_packet.parse_arp([-0.0, 1.0, 8.0, 0.0, 6.0, 4.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 8.0, 0.0, 10.0, 0.0, 0.0, 2.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 10.0, 0.0, 0.0, 2.0]).valid to be yes
+    expect net_arp_packet.checksum_valid([-0.0, 1.0, 8.0, 0.0, 6.0, 4.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 8.0, 0.0, 10.0, 0.0, 0.0, 2.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 10.0, 0.0, 0.0, 2.0]) to be no
+    expect net_arp_packet.parse_arp([-0.0, 1.0, 8.0, 0.0, 6.0, 4.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 8.0, 0.0, 10.0, 0.0, 0.0, 2.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 10.0, 0.0, 0.0, 2.0], "bare").valid to be yes
 
     // Whole-valued boundary floats normalize; out-of-range and fractional
     // values are rejected by every relevant public entry point.

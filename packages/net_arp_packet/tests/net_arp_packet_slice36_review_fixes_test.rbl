@@ -75,6 +75,7 @@ test "slice36 frame_length expansion metadata is accepted and validated"
     set ip_s to [10, 0, 0, 2]
     set ip_t to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
+    set arp_record to net_arp_packet.parse_arp(arp, "bare")
     set frame60 to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, frame_length: 60})
     expect length(frame60) to be 60
     set parsed to net_arp_packet.parse_ethernet(frame60)
@@ -83,10 +84,10 @@ test "slice36 frame_length expansion metadata is accepted and validated"
     expect parsed.padding_length to be 18
 
     set good_records to [
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, frame_length: 60},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_record, frame_length: 60},
         {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, frame_length: 60, raw: frame60},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, frame_length: 60, padding: 18},
-        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, frame_length: 60, padding_length: 18},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_record, frame_length: 60, padding: 18},
+        {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_record, frame_length: 60, padding_length: 18},
         {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp, frame_length: 60, padding: 18, raw: frame60}
     ]
     for each good in good_records
@@ -194,8 +195,8 @@ test "slice36 nested resolver rejects conflicting raw aliases"
     set ip_b to [10, 0, 0, 1]
     set arp_a_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a})
     set arp_b_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_b, target_mac: mac_t, target_ip: ip_b})
-    set arp_a to net_arp_packet.parse_arp(arp_a_bytes)
-    set arp_b to net_arp_packet.parse_arp(arp_b_bytes)
+    set arp_a to net_arp_packet.parse_arp(arp_a_bytes, "bare")
+    set arp_b to net_arp_packet.parse_arp(arp_b_bytes, "bare")
     set forged to []
     set forged_index to 0
     while forged_index < length(arp_a_bytes)
@@ -207,8 +208,11 @@ test "slice36 nested resolver rejects conflicting raw aliases"
         set forged_index to forged_index + 1
     end
 
-    // Matching nested ARP plus bare ARP raw bytes resolves consistently.
-    expect net_arp_packet.checksum_valid(arp_a_bytes) to be yes
+    // Raw >=14-byte bare ARP bytes fail closed in auto mode; explicit bare
+    // framing resolves the same bytes. Matching nested ARP records still
+    // resolve through record-aware wrappers.
+    expect net_arp_packet.checksum_valid(arp_a_bytes) to be no
+    expect net_arp_packet.checksum_valid(arp_a_bytes, nothing, "bare") to be yes
     expect net_arp_packet.is_gratuitous_arp({raw: arp_a_bytes, arp: arp_a}) to be yes
     expect net_arp_packet.is_gratuitous_arp({arp: arp_a}) to be yes
 
@@ -263,7 +267,7 @@ test "slice36 raw-less Ethernet wrappers enforce canonical metadata"
     set mac_t to [6, 7, 8, 9, 10, 11]
     set ip_a to [10, 0, 0, 2]
     set arp_bytes to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_a, target_mac: mac_t, target_ip: ip_a})
-    set arp_rec to net_arp_packet.parse_arp(arp_bytes)
+    set arp_rec to net_arp_packet.parse_arp(arp_bytes, "bare")
     set good to {destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_rec}
     expect net_arp_packet.is_gratuitous_arp(good) to be yes
     expect length(net_arp_packet.build_ethernet(good)) to be 42

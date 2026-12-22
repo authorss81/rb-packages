@@ -205,7 +205,7 @@ test "slice3 build_arp accepts integral float scalar fields"
     import net_arp_packet
     set wire to net_arp_packet.build_arp({hardware_type: 1.0, protocol_type: 2048.0, hardware_length: 6.0, protocol_length: 4.0, opcode: 2.0, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
     expect length(wire) to be 28
-    set arp to net_arp_packet.parse_arp(wire)
+    set arp to net_arp_packet.parse_arp(wire, "bare")
     expect arp.hardware_type to be 1
     expect arp.protocol_type to be 2048
     expect arp.hardware_length to be 6
@@ -217,7 +217,16 @@ end
 test "slice3 parse_arp accepts minimum and maximum declared address lengths"
     import net_arp_packet
     set tiny to [0, 2, 9, 0, 1, 1, 0, 1, 7, 9, 8, 10]
-    set parsed_min to net_arp_packet.parse_arp(tiny)
+    // 12-byte opaque bare ARP has no Ethernet header and requires explicit
+    // bare framing; auto mode fails closed.
+    set caught_tiny_auto to no
+    try
+        net_arp_packet.parse_arp(tiny)
+    catch tiny_auto_error
+        set caught_tiny_auto to yes
+    end
+    expect caught_tiny_auto to be yes
+    set parsed_min to net_arp_packet.parse_arp(tiny, "bare")
     expect parsed_min.hardware_length to be 1
     expect parsed_min.protocol_length to be 1
     expect parsed_min.required_length to be 12

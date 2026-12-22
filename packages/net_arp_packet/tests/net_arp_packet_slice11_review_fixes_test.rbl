@@ -38,7 +38,7 @@ test "slice11 negative zero is canonicalized in every serializer"
     expect wire[5] to be 4
     expect wire[6] to be 0
     expect wire[7] to be 0
-    set parsed to net_arp_packet.parse_arp(wire)
+    set parsed to net_arp_packet.parse_arp(wire, "bare")
     expect parsed.sender_mac_text to be "00:01:02:03:08:00"
     expect parsed.sender_ip_text to be "0.0.0.0"
     expect parsed.opcode_name to be "OPCODE_0"
@@ -115,8 +115,8 @@ test "slice11 Ethernet list aliases must agree"
     end
     expect net_arp_packet.checksum_valid({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: arp_a, payload: nonzero_payload}) to be no
     // Parsed ARP records agree across alias pairs.
-    set rec_a to net_arp_packet.parse_arp(arp_a)
-    set rec_b to net_arp_packet.parse_arp(arp_b)
+    set rec_a to net_arp_packet.parse_arp(arp_a, "bare")
+    set rec_b to net_arp_packet.parse_arp(arp_b, "bare")
     expect net_arp_packet.is_gratuitous_arp({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: rec_a, payload: rec_a}) to be yes
     expect net_arp_packet.is_gratuitous_arp({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, arp: rec_a, payload: rec_b}) to be no
 end
@@ -332,11 +332,12 @@ test "slice11 bare ARP with sender MAC ending 08:00 agrees across explicit APIs"
     expect parsed_bare.sender_mac to be mac_s
     expect parsed_bare.target_ip to be same_ip
     expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
-    // Short bare ARP whose sender MAC tail collides with the IPv4 EtherType
-    // is accepted in auto mode because bytes after the header are not a
-    // plausible IPv4 payload, matching parse_arp auto.
-    expect net_arp_packet.checksum_valid(bare) to be yes
-    expect net_arp_packet.is_gratuitous_arp(bare) to be yes
+    // Auto mode fails closed on the IPv4 EtherType collision; explicit bare
+    // framing validates the same bytes.
+    expect net_arp_packet.checksum_valid(bare) to be no
+    expect net_arp_packet.is_gratuitous_arp(bare) to be no
+    expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(parsed_bare) to be yes
     // A well-formed IPv4 Ethernet frame is accepted in explicit ethernet mode.
     set ipv4 to [69, 0, 0, 20, 28, 70, 64, 0, 64, 6, 178, 14, 172, 16, 10, 99, 172, 16, 10, 12]
     set frame to net_arp_packet.build_ethernet(mac_t, mac_s, 2048, ipv4)
@@ -353,7 +354,7 @@ test "slice11 cross-API differential agreement on one frame"
     set arp_wire to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
     set frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: arp_wire, min_length: 60})
 
-    set parsed_arp to net_arp_packet.parse_arp(arp_wire)
+    set parsed_arp to net_arp_packet.parse_arp(arp_wire, "bare")
     set parsed_frame to net_arp_packet.parse_ethernet(frame)
     expect parsed_frame.arp is nothing to be no
     expect parsed_frame.arp.sender_mac to be parsed_arp.sender_mac
@@ -363,18 +364,19 @@ test "slice11 cross-API differential agreement on one frame"
     expect parsed_frame.arp.opcode to be parsed_arp.opcode
     expect parsed_frame.payload_length to be length(arp_wire) + parsed_frame.padding_length
     expect parsed_frame.valid to be yes
-    expect net_arp_packet.checksum_valid(arp_wire) to be yes
+    expect net_arp_packet.checksum_valid(arp_wire) to be no
+    expect net_arp_packet.checksum_valid(arp_wire, nothing, "bare") to be yes
     expect net_arp_packet.checksum_valid(frame) to be yes
     expect net_arp_packet.checksum_valid(parsed_arp) to be yes
     expect net_arp_packet.checksum_valid(parsed_frame) to be yes
-    expect net_arp_packet.is_gratuitous_arp(arp_wire) to be yes
+    expect net_arp_packet.is_gratuitous_arp(arp_wire) to be no
     expect net_arp_packet.is_gratuitous_arp(frame) to be yes
     expect net_arp_packet.is_gratuitous_arp(parsed_arp) to be yes
     expect net_arp_packet.is_gratuitous_arp(parsed_frame) to be yes
 
     // A corrupted target IP flips every API consistently.
     set other_frame to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2054, payload: net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: [10, 0, 0, 3]}), min_length: 60})
-    set other_parsed_arp to net_arp_packet.parse_arp(net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: [10, 0, 0, 3]}))
+    set other_parsed_arp to net_arp_packet.parse_arp(net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: [10, 0, 0, 3]}), "bare")
     set other_parsed_frame to net_arp_packet.parse_ethernet(other_frame)
     expect net_arp_packet.checksum_valid(other_frame) to be yes
     expect net_arp_packet.is_gratuitous_arp(other_parsed_arp) to be no

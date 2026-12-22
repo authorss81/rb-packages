@@ -36,7 +36,7 @@ test "slice13 parsed records expose independent defensive field values"
     end
     set padded to push(padded, 7)
     set padded to push(padded, 8)
-    set parsed_arp to net_arp_packet.parse_arp(padded)
+    set parsed_arp to net_arp_packet.parse_arp(padded, "bare")
     expect parsed_arp.padding to be [7, 8]
     expect parsed_arp.trailing to be [7, 8]
     set parsed_arp.raw to [1, 2]

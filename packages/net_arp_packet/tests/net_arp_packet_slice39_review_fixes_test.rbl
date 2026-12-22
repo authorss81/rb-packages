@@ -13,12 +13,12 @@ test "slice39 canonical RARP records round-trip through build and parsers"
     set rarp_rep to net_arp_packet.build_arp({opcode: 4, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
 
     // Bare RARP round-trips through parse_arp/build_arp.
-    set parsed_req to net_arp_packet.parse_arp(rarp_req)
+    set parsed_req to net_arp_packet.parse_arp(rarp_req, "bare")
     expect net_arp_packet.build_arp(parsed_req) to be rarp_req
     expect parsed_req.opcode to be 3
     expect parsed_req.is_rarp to be yes
     expect parsed_req.is_request to be no
-    set parsed_rep to net_arp_packet.parse_arp(rarp_rep)
+    set parsed_rep to net_arp_packet.parse_arp(rarp_rep, "bare")
     expect net_arp_packet.build_arp(parsed_rep) to be rarp_rep
     expect parsed_rep.opcode to be 4
     expect parsed_rep.is_reply to be no
@@ -47,7 +47,7 @@ test "slice39 unknown opcode records round-trip under ARP and RARP framing"
     set ip_t to [10, 0, 0, 1]
     for each opcode in [0, 5, 9, 65535]
         set unk to net_arp_packet.build_arp({opcode: opcode, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
-        set parsed to net_arp_packet.parse_arp(unk)
+        set parsed to net_arp_packet.parse_arp(unk, "bare")
         expect parsed.opcode to be opcode
         expect parsed.is_request to be no
         expect parsed.is_reply to be no
@@ -97,7 +97,7 @@ test "slice39 is_arp and is_rarp framing flags agree with opcode families"
     ]
         expect net_arp_packet.checksum_valid(rarp_no) to be yes
         expect length(net_arp_packet.build_arp(rarp_no)) to be 28
-        expect net_arp_packet.parse_arp(net_arp_packet.build_arp(rarp_no)).is_rarp to be yes
+        expect net_arp_packet.parse_arp(net_arp_packet.build_arp(rarp_no), "bare").is_rarp to be yes
     end
 
     set bads to [

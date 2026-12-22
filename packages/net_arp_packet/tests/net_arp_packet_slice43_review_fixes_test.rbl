@@ -466,7 +466,7 @@ test "arp and payload aliases validate symmetrically across EtherTypes"
         sender_ip: ip_s,
         target_mac: mac_t,
         target_ip: ip_t
-    }))
+    }), "bare")
     set arp_bytes to net_arp_packet.build_arp(arp_record)
     set rarp_bytes to net_arp_packet.build_arp({
         opcode: 3,

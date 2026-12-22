@@ -20,7 +20,8 @@ test "slice8 edge target_ip overload unwraps frames, records, and wrappers"
     expect net_arp_packet.is_gratuitous_arp(parsed, "10.0.0.3") to be no
 
     set reply to net_arp_packet.build_arp({opcode: 2, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})
-    expect net_arp_packet.is_gratuitous_arp(reply, same) to be yes
+    expect net_arp_packet.is_gratuitous_arp(reply, same) to be no
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(reply, "bare"), same) to be yes
     set rarp to net_arp_packet.build_arp({opcode: 3, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})
     expect net_arp_packet.is_gratuitous_arp(rarp, same) to be no
     set bad_opcode to net_arp_packet.build_arp({opcode: 5, sender_mac: mac_s, sender_ip: same, target_mac: mac_t, target_ip: same})

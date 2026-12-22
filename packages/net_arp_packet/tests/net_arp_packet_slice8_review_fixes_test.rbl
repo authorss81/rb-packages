@@ -96,40 +96,52 @@ test "slice8 short frames with non-ARP EtherType are never bare ARP"
         set crafted to push(crafted, 0)
     end
 
-    // A genuine short bare ARP whose sender MAC tail collides with the
-    // IPv4/IPv6 EtherType is accepted consistently with parse_arp auto.
+    // Short bare ARP sender MAC tails colliding with IPv4/IPv6 EtherTypes
+    // fail closed in auto mode and require explicit bare framing.
     set entries to [[8, 0], [134, 221]]
     for each entry in entries
         set crafted to [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, entry[0], entry[1], 10, 0, 0, 1, 6, 7, 8, 9, 10, 11, 10, 0, 0, 1]
         expect length(crafted) to be 28
         while length(crafted) <= 41
-            expect net_arp_packet.parse_arp(crafted).valid to be yes
-            expect net_arp_packet.checksum_valid(crafted) to be yes
-            expect net_arp_packet.is_gratuitous_arp(crafted) to be yes
+            expect net_arp_packet.checksum_valid(crafted) to be no
+            expect net_arp_packet.is_gratuitous_arp(crafted) to be no
+            set caught_entry to no
+            try
+                net_arp_packet.parse_arp(crafted)
+            catch entry_error
+                set caught_entry to yes
+            end
+            expect caught_entry to be yes
+            expect net_arp_packet.parse_arp(crafted, "bare").valid to be yes
+            expect net_arp_packet.checksum_valid(crafted, nothing, "bare") to be yes
             set crafted to push(crafted, 0)
         end
     end
 
-    // Non-ARP EtherType with attacker-chosen bytes satisfying bare ARP shape
-    // also agrees with parse_arp auto for short buffers.
+    // Attacker-chosen bytes satisfying bare ARP shape still fail closed when
+    // bytes 12-13 declare Ethernet framing.
     set ipv4_smear to [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 8, 0, 10, 0, 0, 1, 6, 7, 8, 9, 10, 11, 10, 0, 0, 1]
-    expect net_arp_packet.parse_arp(ipv4_smear).valid to be yes
-    expect net_arp_packet.checksum_valid(ipv4_smear) to be yes
-    expect net_arp_packet.is_gratuitous_arp(ipv4_smear) to be yes
+    expect net_arp_packet.checksum_valid(ipv4_smear) to be no
+    expect net_arp_packet.is_gratuitous_arp(ipv4_smear) to be no
+    expect net_arp_packet.parse_arp(ipv4_smear, "bare").valid to be yes
     set extended to ipv4_smear
     while length(extended) <= 41
-        expect net_arp_packet.checksum_valid(extended) to be yes
-        expect net_arp_packet.is_gratuitous_arp(extended) to be yes
+        expect net_arp_packet.checksum_valid(extended) to be no
+        expect net_arp_packet.is_gratuitous_arp(extended) to be no
         set extended to push(extended, 0)
     end
 
-    // Bare ARP collisions with ARP/RARP EtherTypes remain valid.
+    // Bare ARP collisions with ARP/RARP EtherTypes also fail closed in auto.
     set arp_collision to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 8, 6], sender_ip: [10, 0, 0, 2], target_mac: [6, 4, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]})
-    expect net_arp_packet.checksum_valid(arp_collision) to be yes
-    expect net_arp_packet.is_gratuitous_arp(arp_collision) to be yes
+    expect net_arp_packet.checksum_valid(arp_collision) to be no
+    expect net_arp_packet.is_gratuitous_arp(arp_collision) to be no
+    expect net_arp_packet.checksum_valid(arp_collision, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(arp_collision, "bare")) to be yes
     set rarp_collision to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 128, 53], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]})
-    expect net_arp_packet.checksum_valid(rarp_collision) to be yes
-    expect net_arp_packet.is_gratuitous_arp(rarp_collision) to be yes
+    expect net_arp_packet.checksum_valid(rarp_collision) to be no
+    expect net_arp_packet.is_gratuitous_arp(rarp_collision) to be no
+    expect net_arp_packet.checksum_valid(rarp_collision, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(rarp_collision, "bare")) to be yes
     // An IEEE 802.3 length-range sender MAC tail (0x0405) is framed bytes in
     // auto mode and requires explicit bare framing; parse_arp, checksum_valid,
     // is_gratuitous_arp, and _npa_bytes_to_arp all fail closed.
@@ -149,11 +161,13 @@ test "slice8 short frames with non-ARP EtherType are never bare ARP"
     expect net_arp_packet.parse_arp(length_field, "bare").sender_mac to be [0, 1, 2, 3, 4, 5]
     expect net_arp_packet.checksum_valid(length_field, nothing, "bare") to be yes
 
-    // Sender MAC ending in 08:00 collides with the IPv4 EtherType but remains
-    // a valid short bare ARP consistently with parse_arp auto.
+    // Sender MAC ending in 08:00 collides with the IPv4 EtherType and fails
+    // closed in auto mode while explicit bare framing remains available.
     set ipv4_collision to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]})
     expect ipv4_collision[12] to be 8
     expect ipv4_collision[13] to be 0
-    expect net_arp_packet.checksum_valid(ipv4_collision) to be yes
-    expect net_arp_packet.is_gratuitous_arp(ipv4_collision) to be yes
+    expect net_arp_packet.checksum_valid(ipv4_collision) to be no
+    expect net_arp_packet.is_gratuitous_arp(ipv4_collision) to be no
+    expect net_arp_packet.checksum_valid(ipv4_collision, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(ipv4_collision, "bare")) to be yes
 end

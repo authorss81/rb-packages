@@ -200,11 +200,12 @@ test "slice40 short unknown EtherType tails fail closed in auto mode"
     expect net_arp_packet.parse_ethernet(arp_1501).valid to be no
     expect net_arp_packet.checksum_valid(arp_1501) to be no
 
-    // A classic sender MAC tail below the EtherType range still auto-parses.
+    // Every >=14-byte bare ARP tail fails closed in auto mode; explicit bare
+    // framing keeps parsing the classic sender MAC tail.
     set arp_plain to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
-    set parsed_plain to net_arp_packet.parse_arp(arp_plain)
-    expect parsed_plain.sender_mac to be [0, 1, 2, 3, 8, 0]
-    expect net_arp_packet.checksum_valid(arp_plain) to be yes
+    expect net_arp_packet.checksum_valid(arp_plain) to be no
+    expect net_arp_packet.parse_arp(arp_plain, "bare").sender_mac to be [0, 1, 2, 3, 8, 0]
+    expect net_arp_packet.checksum_valid(arp_plain, nothing, "bare") to be yes
 end
 
 test "slice40 ARP padding cannot exceed the maximum frame length"

@@ -128,8 +128,8 @@ end
 test "slice44 explicit bare stays accepted for non-colliding short ARP"
     import net_arp_packet
     // A genuine short bare ARP whose sender MAC tail collides with a known
-    // protocol EtherType (IPv4 0x0800) and whose framed payload is not a
-    // plausible IPv4 packet remains accepted in auto mode.
+    // protocol EtherType (IPv4 0x0800) fails closed in auto mode and requires
+    // explicit bare framing.
     set mac_s to [0, 1, 2, 3, 8, 0]
     set ip_s to [10, 0, 0, 2]
     set arp to net_arp_packet.build_arp({
@@ -140,8 +140,17 @@ test "slice44 explicit bare stays accepted for non-colliding short ARP"
         target_ip: ip_s
     })
     expect arp[12] * 256 + arp[13] to be 2048
-    expect net_arp_packet.parse_arp(arp).sender_mac to be mac_s
-    expect net_arp_packet.checksum_valid(arp) to be yes
-    expect net_arp_packet.is_gratuitous_arp(arp) to be yes
-    expect net_arp_packet._npa_bytes_to_arp(arp).sender_mac to be mac_s
+    expect net_arp_packet.checksum_valid(arp) to be no
+    expect net_arp_packet.is_gratuitous_arp(arp) to be no
+    expect net_arp_packet._npa_bytes_to_arp(arp) is nothing to be yes
+    set caught_auto to no
+    try
+        net_arp_packet.parse_arp(arp)
+    catch auto_collision_error
+        set caught_auto to yes
+    end
+    expect caught_auto to be yes
+    expect net_arp_packet.parse_arp(arp, "bare").sender_mac to be mac_s
+    expect net_arp_packet.checksum_valid(arp, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(arp, "bare")) to be yes
 end

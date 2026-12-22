@@ -22,8 +22,10 @@ test "slice28 checksum_valid is protocol-specific"
     expect net_arp_packet.checksum_valid([0, 0], 65535) to be no
     expect net_arp_packet.checksum_valid([0, 0, 255, 255], 65535) to be no
 
-    // Structural ARP frames still validate without an expected operand.
-    expect net_arp_packet.checksum_valid(arp) to be yes
+    // Bare ARP bytes require explicit bare framing in auto-disabled mode;
+    // explicit bare and framed ARP validate without an expected operand.
+    expect net_arp_packet.checksum_valid(arp) to be no
+    expect net_arp_packet.checksum_valid(arp, nothing, "bare") to be yes
     expect net_arp_packet.checksum_valid(arp_frame) to be yes
 
     // ARP has no checksum field: whole-frame acceptance is removed in every

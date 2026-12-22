@@ -67,7 +67,7 @@ test "slice41 byte seams canonicalize whole floats and negative zero"
     expect float_arp is expected_arp to be yes
     expect to_text(float_arp) to be to_text(expected_arp)
 
-    set parsed_float_arp to net_arp_packet.parse_arp(float_arp)
+    set parsed_float_arp to net_arp_packet.parse_arp(float_arp, "bare")
     expect parsed_float_arp.raw is expected_arp to be yes
     expect to_text(parsed_float_arp.raw) to be to_text(expected_arp)
     expect to_text(parsed_float_arp.sender_mac) to be "[0, 1, 2, 3, 8, 0]"

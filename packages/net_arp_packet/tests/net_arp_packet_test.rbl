@@ -261,3 +261,231 @@ test "canonical gratuitous ARP and text boundaries stay total"
     end
     expect caught to be yes
 end
+
+test "canonical numeric fields reject booleans everywhere"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_s to [10, 0, 0, 2]
+    set ip_t to [10, 0, 0, 1]
+    set good_arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
+    set good_v4 to net_arp_packet.build_ethernet([6, 7, 8, 9, 10, 11], [0, 1, 2, 3, 8, 0], 2048, [69, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2])
+
+    // Boolean values in every numeric ARP builder field fail closed.
+    set bad_arp_fields to ["hardware_type", "protocol_type", "hardware_length", "protocol_length", "opcode"]
+    for each field_name in bad_arp_fields
+        for each value in [yes, no]
+            set names to ["sender_mac", "sender_ip", "target_mac", "target_ip"]
+            set values to [mac_s, ip_s, mac_t, ip_t]
+            if field_name is not "opcode" then
+                set names to push(names, "opcode")
+                set values to push(values, 1)
+            end
+            set names to push(names, field_name)
+            set values to push(values, value)
+            set record to collections.namedtuple(names, values)
+            set caught to no
+            try
+                net_arp_packet.build_arp(record)
+            catch bool_error
+                set caught to yes
+            end
+            expect caught to be yes
+            expect net_arp_packet.checksum_valid(record) to be no
+        end
+    end
+
+    // Boolean numeric Ethernet controls and EtherType are rejected.
+    set bad_eth_fields to ["ethertype", "padding", "min_length", "pad_to", "frame_length", "pad_bytes"]
+    set eth_payload to [69, 0, 0, 20, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2]
+    for each field_name in bad_eth_fields
+        for each value in [yes, no]
+            set names to ["destination_mac", "source_mac", "payload"]
+            set values to [mac_t, mac_s, eth_payload]
+            if field_name is not "ethertype" then
+                set names to push(names, "ethertype")
+                set values to push(values, 2048)
+            end
+            set names to push(names, field_name)
+            set values to push(values, value)
+            set record to collections.namedtuple(names, values)
+            set caught to no
+            try
+                net_arp_packet.build_ethernet(record)
+            catch eth_bool_error
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+    end
+
+    // checksum_valid expected operand must be a number, never a boolean.
+    expect net_arp_packet.checksum_valid(good_v4, yes) to be no
+    expect net_arp_packet.checksum_valid(good_v4, no) to be no
+    expect net_arp_packet.checksum_valid(good_v4, yes, "bare_ipv4") to be no
+    expect net_arp_packet.checksum_valid(good_v4, no, "bare_ipv4") to be no
+    expect net_arp_packet.checksum_valid(good_arp, yes, "bare") to be no
+    expect net_arp_packet.checksum_valid(good_arp, no, "bare") to be no
+end
+
+test "canonical forged ARP metadata records fail parity checks"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_s to [10, 0, 0, 2]
+    set ip_t to [10, 0, 0, 1]
+    set base to {opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t}
+    set raw to net_arp_packet.build_arp(base)
+    expect length(raw) to be 28
+
+    set valid_meta to {
+        opcode: 1,
+        sender_mac: mac_s,
+        sender_ip: ip_s,
+        target_mac: mac_t,
+        target_ip: ip_t,
+        hardware_type: 1,
+        protocol_type: 2048,
+        hardware_length: 6,
+        protocol_length: 4,
+        opcode_name: "REQUEST",
+        is_request: yes,
+        is_reply: no,
+        is_arp: yes,
+        is_rarp: no,
+        sender_mac_length: 6,
+        target_mac_length: 6,
+        sender_mac_is_mac: yes,
+        target_mac_is_mac: yes,
+        sender_mac_is_ethernet: yes,
+        target_mac_is_ethernet: yes,
+        is_classic_widths: yes,
+        sender_mac_text: "00:01:02:03:08:00",
+        target_mac_text: "06:07:08:09:0a:0b",
+        sender_ip_text: "10.0.0.2",
+        target_ip_text: "10.0.0.1",
+        packet_length: 28,
+        length: 28,
+        header_length: 8,
+        required_length: 28,
+        padding: [],
+        trailing: [],
+        padding_length: 0,
+        has_padding: no,
+        truncated: no,
+        valid: yes,
+        checksum_valid: no,
+        raw: raw
+    }
+    set valid_cache to net_arp_packet._npa_capped_keys(valid_meta)
+    expect is_record(valid_cache) to be yes
+    expect net_arp_packet._npa_arp_built_metadata_ok_c(valid_meta, valid_cache, raw) to be yes
+    expect net_arp_packet._npa_arp_built_metadata_ok(valid_meta, raw) to be yes
+    expect net_arp_packet.checksum_valid(valid_meta) to be yes
+    expect net_arp_packet.build_arp(valid_meta) to be raw
+
+    set forged_fields to [
+        ["sender_mac_is_mac", no],
+        ["target_mac_is_mac", no],
+        ["sender_mac_is_ethernet", no],
+        ["target_mac_is_ethernet", no],
+        ["is_classic_widths", no],
+        ["sender_mac_length", 7],
+        ["target_mac_length", 7],
+        ["packet_length", 29],
+        ["length", 29],
+        ["header_length", 9],
+        ["required_length", 29],
+        ["truncated", yes],
+        ["valid", no],
+        ["checksum_valid", yes],
+        ["has_padding", yes],
+        ["padding", [1]],
+        ["pad_bytes", [0]],
+        ["is_arp", no],
+        ["is_rarp", yes],
+        ["is_request", no],
+        ["is_reply", yes],
+        ["opcode_name", "REPLY"],
+        ["sender_mac_text", "00:01:02:03:04:06"],
+        ["target_mac_text", "06:07:08:09:0a:0c"],
+        ["sender_ip_text", "10.0.0.3"],
+        ["target_ip_text", "10.0.0.9"],
+        ["ethertype", 32821]
+    ]
+    for each mutation in forged_fields
+        set forged to collections.namedtuple(["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip", mutation[0]], [1, mac_s, ip_s, mac_t, ip_t, mutation[1]])
+        set cache to net_arp_packet._npa_capped_keys(forged)
+        expect is_record(cache) to be yes
+        expect net_arp_packet._npa_arp_built_metadata_ok_c(forged, cache, raw) to be no
+        set caught to no
+        try
+            net_arp_packet.build_arp(forged)
+        catch forged_error
+            set caught to yes
+        end
+        expect caught to be yes
+        expect net_arp_packet.checksum_valid(forged) to be no
+    end
+end
+
+test "canonical large scalar alias comparisons charge payload size"
+    import net_arp_packet
+    set remaining to 140000
+    set piece to "x"
+    set huge_text to ""
+    while remaining > 0
+        if remaining % 2 is 1 then
+            set huge_text to huge_text + piece
+        end
+        set remaining to math.floor(remaining / 2)
+        if remaining > 0 then
+            set piece to piece + piece
+        end
+    end
+    expect length(huge_text) to be 140000
+
+    // A single huge scalar alias comparison cannot run native equality for
+    // free; it exhausts the shared node/work budget and fails closed.
+    expect net_arp_packet._npa_same_value(huge_text, huge_text) to be no
+
+    set scalar_record to {a: huge_text, b: huge_text}
+    set scalar_cache to net_arp_packet._npa_capped_keys(scalar_record)
+    expect is_record(scalar_cache) to be yes
+    set caught_scalar to no
+    try
+        net_arp_packet._npa_field_any_c(scalar_record, scalar_cache, ["a", "b"], nothing)
+    catch scalar_budget_error
+        set caught_scalar to yes
+    end
+    expect caught_scalar to be yes
+
+    // Large text elements inside flat lists are charged by payload length,
+    // so even identity aliases exhaust the work budget instead of scanning
+    // unbounded scalar bytes.
+    set huge_list to [huge_text, huge_text]
+    expect net_arp_packet._npa_same_value(huge_list, huge_list) to be no
+
+    set list_record to {a: huge_list, b: huge_list}
+    set list_cache to net_arp_packet._npa_capped_keys(list_record)
+    expect is_record(list_cache) to be yes
+    set caught_list to no
+    try
+        net_arp_packet._npa_field_any_c(list_record, list_cache, ["a", "b"], nothing)
+    catch list_budget_error
+        set caught_list to yes
+    end
+    expect caught_list to be yes
+
+    // Conflicting large text aliases fail closed as conflicts/budget errors.
+    set conflict_record to {a: [huge_text], b: ["different"]}
+    set conflict_cache to net_arp_packet._npa_capped_keys(conflict_record)
+    expect is_record(conflict_cache) to be yes
+    set caught_conflict to no
+    try
+        net_arp_packet._npa_field_any_c(conflict_record, conflict_cache, ["a", "b"], nothing)
+    catch conflict_error
+        set caught_conflict to yes
+    end
+    expect caught_conflict to be yes
+end

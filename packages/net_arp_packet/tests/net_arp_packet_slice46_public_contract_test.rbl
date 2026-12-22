@@ -260,3 +260,94 @@ test "slice46 builder closes modeled framing validity with allow_malformed opt-i
     end
     expect arp_pad_caught to be yes
 end
+
+test "slice46 short ARP EtherType collision fails closed in auto mode"
+    import net_arp_packet
+    // 28-byte bare ARP whose sender MAC tail encodes 0x0806 (ARP) and whose
+    // bytes 14+ start with a plausible sender IP. parse_ethernet rejects the
+    // truncated ARP payload, so auto mode must never reinterpret it as bare.
+    set collision to [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 8, 6, 10, 0, 0, 2, 6, 7, 8, 9, 10, 11, 10, 0, 0, 1]
+    expect length(collision) to be 28
+    expect collision[12] * 256 + collision[13] to be 2054
+    expect net_arp_packet.parse_ethernet(collision).valid to be no
+    set caught_parse to no
+    try
+        net_arp_packet.parse_arp(collision)
+    catch collision_parse_error
+        set caught_parse to yes
+    end
+    expect caught_parse to be yes
+    expect net_arp_packet.checksum_valid(collision) to be no
+    expect net_arp_packet.checksum_valid(collision, 0) to be no
+    expect net_arp_packet.is_gratuitous_arp(collision) to be no
+    expect net_arp_packet._npa_bytes_to_arp(collision) is nothing to be yes
+    // Explicit bare formats remain fully functional for the same bytes.
+    expect net_arp_packet.parse_arp(collision, "bare").valid to be yes
+    expect net_arp_packet.parse_arp(collision, "arp").valid to be yes
+    expect net_arp_packet.parse_arp(collision, "raw").valid to be yes
+    expect net_arp_packet.checksum_valid(collision, nothing, "bare") to be yes
+
+    // Known IPv4 EtherType collision with an implausible framed payload also
+    // fails closed in auto mode.
+    set v4_collision to [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 8, 0, 10, 0, 0, 2, 6, 7, 8, 9, 10, 11, 10, 0, 0, 1]
+    expect net_arp_packet.checksum_valid(v4_collision) to be no
+    expect net_arp_packet.checksum_valid(v4_collision, nothing, "bare") to be yes
+end
+
+test "slice46 fitting IEEE 802.3 frame is not auto-accepted as bare IPv4 options"
+    import net_arp_packet
+    // Valid IHL=6 IPv4 header (24 bytes, checksum 25423) whose source-IP
+    // first two bytes encode 802.3 declared length 24. With trailing zeros the
+    // 42-byte buffer is a valid 802.3 frame (declared length fits payload).
+    set fitting to [70, 0, 0, 42, 0, 1, 0, 0, 64, 6, 99, 79, 0, 24, 10, 99, 10, 0, 0, 2, 1, 1, 1, 1]
+    set index to 0
+    while index < 18
+        set fitting to push(fitting, 0)
+        set index to index + 1
+    end
+    expect length(fitting) to be 42
+    expect fitting[12] * 256 + fitting[13] to be 24
+    set parsed to net_arp_packet.parse_ethernet(fitting)
+    expect parsed.valid to be yes
+    expect parsed.payload_length to be 28
+    expect parsed.padding_length to be 4
+    expect net_arp_packet.checksum_valid(fitting) to be no
+    expect net_arp_packet.checksum_valid(fitting, 25423) to be no
+    expect net_arp_packet.checksum_valid(fitting, 0) to be no
+    // Explicit bare-IPv4 formats retain the options-header contract.
+    expect net_arp_packet.checksum_valid(fitting, nothing, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(fitting, 25423, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(fitting, 0, "bare_ipv4") to be no
+
+    // Over-length 802.3 declaration (40 > payload 28): auto mode now fails
+    // closed like parse_ethernet instead of preserving a bare-IPv4 exception.
+    set overlong to [70, 0, 0, 42, 0, 1, 0, 0, 64, 6, 99, 63, 0, 40, 10, 99, 10, 0, 0, 2, 1, 1, 1, 1]
+    set index to 0
+    while index < 18
+        set overlong to push(overlong, 0)
+        set index to index + 1
+    end
+    expect net_arp_packet.parse_ethernet(overlong).valid to be no
+    expect net_arp_packet.parse_ethernet(overlong).truncated to be yes
+    expect net_arp_packet.checksum_valid(overlong) to be no
+    expect net_arp_packet.checksum_valid(overlong, 25407) to be no
+    expect net_arp_packet.checksum_valid(overlong, 0) to be no
+    // Explicit bare-IPv4 formats keep the options-header contract.
+    expect net_arp_packet.checksum_valid(overlong, nothing, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(overlong, 25407, "bare_ipv4") to be yes
+end
+
+test "slice46 auto mode explicitly rejects bare IPv4 and keeps explicit formats"
+    import net_arp_packet
+    set bare_v4 to [69, 0, 0, 20, 0, 1, 0, 0, 64, 6, 102, 225, 10, 0, 0, 2, 10, 0, 0, 1]
+    set stored to bare_v4[10] * 256 + bare_v4[11]
+    expect net_arp_packet.checksum_valid(bare_v4) to be no
+    expect net_arp_packet.checksum_valid(bare_v4, nothing) to be no
+    expect net_arp_packet.checksum_valid(bare_v4, stored) to be no
+    expect net_arp_packet.checksum_valid(bare_v4, 0) to be no
+    expect net_arp_packet.checksum_valid(bare_v4, nothing, "auto") to be no
+    expect net_arp_packet.checksum_valid(bare_v4, stored, "auto") to be no
+    expect net_arp_packet.checksum_valid(bare_v4, nothing, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(bare_v4, stored, "bare_ipv4") to be yes
+    expect net_arp_packet.checksum_valid(bare_v4, stored, "ipv4") to be yes
+end

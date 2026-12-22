@@ -59,7 +59,7 @@ test "slice7 whole-number floats normalize to integer wire bytes"
 
     set short_form to net_arp_packet.build_arp(sender_mac, sender_ip, target_mac, target_ip)
     expect short_form to be [0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 8, 0, 10, 0, 0, 2, 6, 7, 8, 9, 10, 11, 10, 0, 0, 1]
-    set parsed to net_arp_packet.parse_arp(wire)
+    set parsed to net_arp_packet.parse_arp(wire, "bare")
     expect parsed.sender_mac to be [0, 1, 2, 3, 8, 0]
     expect parsed.sender_ip to be [10, 0, 0, 2]
 
@@ -123,12 +123,19 @@ test "slice7 short bare ARP with EtherType-colliding sender MAC remains valid"
     expect length(bare) to be 28
     expect bare[12] to be 8
     expect bare[13] to be 6
-    expect net_arp_packet.checksum_valid(bare) to be yes
-    expect net_arp_packet.is_gratuitous_arp(bare) to be yes
+    // Auto mode fails closed for EtherType tails (ARP collision); explicit
+    // bare framing remains valid.
+    expect net_arp_packet.checksum_valid(bare) to be no
+    expect net_arp_packet.is_gratuitous_arp(bare) to be no
+    set bare_parsed to net_arp_packet.parse_arp(bare, "bare")
+    expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(bare_parsed) to be yes
 
     set differing to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 8, 6], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 1]})
-    expect net_arp_packet.checksum_valid(differing) to be yes
+    expect net_arp_packet.checksum_valid(differing) to be no
     expect net_arp_packet.is_gratuitous_arp(differing) to be no
+    expect net_arp_packet.checksum_valid(differing, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(differing, "bare")) to be no
 
     set padded_bare to []
     for each value in bare
@@ -140,14 +147,18 @@ test "slice7 short bare ARP with EtherType-colliding sender MAC remains valid"
         set index to index + 1
     end
     expect length(padded_bare) to be 32
-    expect net_arp_packet.checksum_valid(padded_bare) to be yes
-    expect net_arp_packet.is_gratuitous_arp(padded_bare) to be yes
+    expect net_arp_packet.checksum_valid(padded_bare) to be no
+    expect net_arp_packet.is_gratuitous_arp(padded_bare) to be no
+    expect net_arp_packet.checksum_valid(padded_bare, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(padded_bare, "bare")) to be yes
 
     set rarp_collision to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 128, 53], sender_ip: [10, 0, 0, 2], target_mac: [6, 7, 8, 9, 10, 11], target_ip: [10, 0, 0, 2]})
     expect rarp_collision[12] to be 128
     expect rarp_collision[13] to be 53
-    expect net_arp_packet.checksum_valid(rarp_collision) to be yes
-    expect net_arp_packet.is_gratuitous_arp(rarp_collision) to be yes
+    expect net_arp_packet.checksum_valid(rarp_collision) to be no
+    expect net_arp_packet.is_gratuitous_arp(rarp_collision) to be no
+    expect net_arp_packet.checksum_valid(rarp_collision, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(rarp_collision, "bare")) to be yes
 
     // A complete Ethernet frame with the same MAC bytes still frames as Ethernet.
     set framed to net_arp_packet.build_ethernet({destination_mac: [255, 255, 255, 255, 255, 255], source_mac: [0, 1, 2, 3, 8, 6], ethertype: 2054, payload: bare, min_length: 60})

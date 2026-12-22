@@ -192,7 +192,10 @@ test "slice5 non-classic ARP frames match between parse_arp and parse_ethernet"
     import net_arp_packet
     set inner_min to [0, 2, 9, 0, 1, 1, 0, 1, 7, 9, 8, 10]
     set frame_min to net_arp_packet.build_ethernet([255, 255, 255, 255, 255, 255], [0, 1, 2, 3, 8, 0], 2054, inner_min)
-    set direct_min to net_arp_packet.parse_arp(inner_min)
+    // Short (<14-byte) bare ARP is opaque and requires explicit bare framing
+    // in auto-mode-fail-closed builds; explicit bare parsing still matches the
+    // framed nested ARP decode exactly.
+    set direct_min to net_arp_packet.parse_arp(inner_min, "bare")
     set framed_min to net_arp_packet.parse_ethernet(frame_min).arp
     expect direct_min.hardware_length to be 1
     expect framed_min.hardware_length to be 1

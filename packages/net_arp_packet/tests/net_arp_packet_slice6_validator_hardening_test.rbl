@@ -76,18 +76,23 @@ test "slice6 framed gratuitous ARP with 06:04 destination MAC is recognized"
 
     set bare to net_arp_packet.build_arp({opcode: 1, sender_mac: [0, 1, 2, 3, 8, 0], sender_ip: [192, 168, 1, 50], target_mac: [0, 1, 2, 3, 8, 0], target_ip: [192, 168, 1, 50]})
     expect length(bare) to be 28
-    expect net_arp_packet.checksum_valid(bare) to be yes
-    expect net_arp_packet.is_gratuitous_arp(bare) to be yes
+    expect net_arp_packet.checksum_valid(bare) to be no
+    expect net_arp_packet.is_gratuitous_arp(bare) to be no
+    expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(bare, "bare")) to be yes
 end
 
-test "slice6 long bare IPv4 option header remains valid"
+test "slice6 long bare IPv4 option header requires explicit IPv4 format"
     import net_arp_packet
     set options60 to [79, 0, 0, 60, 0, 1, 0, 0, 64, 6, 95, 177, 5, 6, 0, 1, 10, 0, 0, 2, 1, 1, 1, 1]
     while length(options60) < 60
         set options60 to push(options60, 0)
     end
     expect length(options60) to be 60
-    expect net_arp_packet.checksum_valid(options60) to be yes
+    // Bytes 12-13 collide with an over-length 802.3 declaration, so auto
+    // mode stays aligned with parse_ethernet and fails closed.
+    expect net_arp_packet.checksum_valid(options60) to be no
+    expect net_arp_packet.checksum_valid(options60, nothing, "bare_ipv4") to be yes
 end
 
 
@@ -107,6 +112,8 @@ test "slice6 short bare ARP with EtherType-colliding sender MAC remains valid"
     expect length(bare) to be 28
     expect bare[12] to be 8
     expect bare[13] to be 6
-    expect net_arp_packet.checksum_valid(bare) to be yes
-    expect net_arp_packet.is_gratuitous_arp(bare) to be yes
+    expect net_arp_packet.checksum_valid(bare) to be no
+    expect net_arp_packet.is_gratuitous_arp(bare) to be no
+    expect net_arp_packet.checksum_valid(bare, nothing, "bare") to be yes
+    expect net_arp_packet.is_gratuitous_arp(net_arp_packet.parse_arp(bare, "bare")) to be yes
 end
