@@ -65,6 +65,9 @@ module media_gif_lzw
     // Bound direct-helper list copies so checks/copies stay well inside the
     // VM loop budget and package work ceilings.
     constant MG_MAX_STATE_LIST_COPY to 4096
+    // The encoder keeps its transition table in fixed shards so persistent
+    // map updates copy a small bucket instead of the full 4096-entry table.
+    constant MG_ENCODE_BUCKETS to 32
     // Bound iterative structural alias comparisons for untrusted nested
     // collections so deep/cyclic/wide records fail closed with a package error.
     constant MG_MAX_ALIAS_DEPTH to 16
@@ -205,7 +208,8 @@ module media_gif_lzw
         if mg_dew_roundtrip is not value then
             give back nothing
         end
-        give back mg_dew_number
+        // Normalize negative zero to positive zero on acceptance.
+        give back mg_dew_number + 0
     end
     to _mg_sanitize_token(value, max_chars, allow_space)
         // Conservative printable token: [A-Za-z0-9_.-] plus optional ASCII
@@ -320,7 +324,9 @@ module media_gif_lzw
         if value is not math.floor(value) then
             give back _mg_fail(label + " must be a whole number")
         end
-        give back value
+        // Normalize negative zero so accepted byte/code widths and limits
+        // never retain a signed zero in returned normalized values.
+        give back value + 0
     end
     to _mg_require_min(value, label)
         set label to _mg_check_label(label, "value label")
@@ -378,14 +384,40 @@ module media_gif_lzw
         end
         give back _mg_sanitize_token(mg_sk_text, 64, no)
     end
-    to _mg_bounded_keys(record, label)
-        // Redblue exposes record keys only through keys(record). Keep the
-        // materialization to one call per record and check the returned count
-        // immediately before any per-key scan or membership work.
+    to _mg_bounded_keys(record, label, remaining_nodes, max_key_chars, max_keys)
+        // Redblue exposes record keys only through keys(record), which
+        // materializes the key list natively with no pre-size/count primitive.
+        // Keep one call per record, cap the returned count immediately, then
+        // validate every key's kind and text length before any caller performs
+        // membership comparisons or field lookups. An optional remaining_nodes
+        // budget charges per-key scans against the alias node ceiling. The
+        // optional max_keys limit is reserved for state dictionaries (up to
+        // MG_MAX_CODE + 1); option/record key validation keeps the 64-key cap.
         if not is_record(record) then
             give back _mg_fail("keys validation target must be a record")
         end
         set mg_bk_label to _mg_check_label(label, "keys validation label")
+        set mg_bk_budget to remaining_nodes
+        if mg_bk_budget is not nothing then
+            set mg_bk_budget to _mg_to_whole(mg_bk_budget, "key scan budget")
+            if mg_bk_budget < 0 then
+                give back _mg_fail(mg_bk_label + " key scan budget must not be negative")
+            end
+        end
+        set mg_bk_max_key to MG_MAX_LABEL_LENGTH
+        if max_key_chars is not nothing then
+            set mg_bk_max_key to _mg_to_whole(max_key_chars, "key length limit")
+            if mg_bk_max_key < 0 or mg_bk_max_key > MG_MAX_ALIAS_TEXT then
+                give back _mg_fail("key length limit must be from 0 to " + to_text(MG_MAX_ALIAS_TEXT))
+            end
+        end
+        set mg_bk_max_keys to MG_MAX_OPTION_KEYS
+        if max_keys is not nothing then
+            set mg_bk_max_keys to _mg_to_whole(max_keys, "key count limit")
+            if mg_bk_max_keys < 0 or mg_bk_max_keys > MG_MAX_CODE + 1 then
+                give back _mg_fail("key count limit must be from 0 to " + to_text(MG_MAX_CODE + 1))
+            end
+        end
         set mg_bk_keys to []
         try
             set mg_bk_keys to keys(record)
@@ -395,8 +427,29 @@ module media_gif_lzw
         if not is_list(mg_bk_keys) then
             give back _mg_fail(mg_bk_label + " keys must be a list")
         end
-        if length(mg_bk_keys) > MG_MAX_OPTION_KEYS then
-            give back _mg_fail(mg_bk_label + " has too many keys: at most " + to_text(MG_MAX_OPTION_KEYS) + " allowed")
+        if length(mg_bk_keys) > mg_bk_max_keys then
+            give back _mg_fail(mg_bk_label + " has too many keys: at most " + to_text(mg_bk_max_keys) + " allowed")
+        end
+        set mg_bk_index to 0
+        while mg_bk_index < length(mg_bk_keys)
+            if mg_bk_budget is not nothing then
+                if mg_bk_index >= mg_bk_budget then
+                    give back _mg_fail(mg_bk_label + " alias comparison exceeds node limit of " + to_text(MG_MAX_ALIAS_NODES))
+                end
+            end
+            set mg_bk_key to mg_bk_keys[mg_bk_index]
+            if is_text(mg_bk_key) then
+                if length(mg_bk_key) > mg_bk_max_key then
+                    give back _mg_fail(mg_bk_label + " key exceeds limit of " + to_text(mg_bk_max_key) + " characters")
+                end
+            else if mg_bk_key is nothing or is_number(mg_bk_key) or type_of(mg_bk_key) is "yes/no" or type_of(mg_bk_key) is "decimal" then
+                // Fixed-width scalar keys are safe to compare with `is`; they
+                // can never match text allowed keys and fail field lookup
+                // closed under a package error.
+            else
+                give back _mg_fail(mg_bk_label + " key must be a scalar value")
+            end
+            set mg_bk_index to mg_bk_index + 1
         end
         give back mg_bk_keys
     end
@@ -425,7 +478,15 @@ module media_gif_lzw
             end
             set mg_vk_allowed_index to mg_vk_allowed_index + 1
         end
-        set mg_vk_keys to _mg_bounded_keys(record, mg_vk_label)
+        if length(allowed) is 0 then
+            // With no allowed keys, any non-empty record fails before key
+            // materialization; equality with the empty record is native O(1).
+            if record is not {} then
+                give back _mg_fail(mg_vk_label + " has too many keys: at most " + to_text(MG_MAX_OPTION_KEYS) + " allowed")
+            end
+            give back []
+        end
+        set mg_vk_keys to _mg_bounded_keys(record, mg_vk_label, nothing, MG_MAX_ALIAS_TEXT, nothing)
         set mg_vk_index to 0
         while mg_vk_index < length(mg_vk_keys)
             set mg_vk_key to mg_vk_keys[mg_vk_index]
@@ -491,8 +552,10 @@ module media_gif_lzw
                 if not is_record(mg_ae_left) or not is_record(mg_ae_right) then
                     give back no
                 end
-                set mg_ae_left_keys to _mg_bounded_keys(mg_ae_left, mg_ae_context)
-                set mg_ae_right_keys to _mg_bounded_keys(mg_ae_right, mg_ae_context)
+                set mg_ae_left_keys to _mg_bounded_keys(mg_ae_left, mg_ae_context, MG_MAX_ALIAS_NODES - mg_ae_nodes, MG_MAX_LABEL_LENGTH, MG_MAX_CODE + 1)
+                set mg_ae_nodes to mg_ae_nodes + length(mg_ae_left_keys)
+                set mg_ae_right_keys to _mg_bounded_keys(mg_ae_right, mg_ae_context, MG_MAX_ALIAS_NODES - mg_ae_nodes, MG_MAX_LABEL_LENGTH, MG_MAX_CODE + 1)
+                set mg_ae_nodes to mg_ae_nodes + length(mg_ae_right_keys)
                 if length(mg_ae_left_keys) is not length(mg_ae_right_keys) then
                     give back no
                 end
@@ -502,6 +565,10 @@ module media_gif_lzw
                     set mg_ae_key_found to no
                     set mg_ae_right_key_index to 0
                     while mg_ae_right_key_index < length(mg_ae_right_keys)
+                        if mg_ae_nodes >= MG_MAX_ALIAS_NODES then
+                            give back _mg_fail(mg_ae_context + " alias comparison exceeds node limit of " + to_text(MG_MAX_ALIAS_NODES))
+                        end
+                        set mg_ae_nodes to mg_ae_nodes + 1
                         if mg_ae_right_keys[mg_ae_right_key_index] is mg_ae_key then
                             set mg_ae_key_found to yes
                         end
@@ -774,7 +841,20 @@ module media_gif_lzw
         end
         // Cap nested dictionary key counts too; the entries field was fetched
         // by name first so shape errors fail before scanning the key list.
-        _mg_bounded_keys(mg_cdf_value, "code_width record " + key)
+        // State dictionaries built by collections.defaultdict carry a factory
+        // field and may hold up to MG_MAX_CODE + 1 entries; ordinary record
+        // fields retain the 64-key validation cap.
+        set mg_cdf_has_factory to yes
+        try
+            collections.field(mg_cdf_value, "factory")
+        catch mg_cdf_factory_problem
+            set mg_cdf_has_factory to no
+        end
+        if mg_cdf_has_factory then
+            _mg_bounded_keys(mg_cdf_value, "code_width record " + key, nothing, MG_MAX_ALIAS_TEXT, MG_MAX_CODE + 1)
+        else
+            _mg_bounded_keys(mg_cdf_value, "code_width record " + key, nothing, MG_MAX_ALIAS_TEXT, nothing)
+        end
         if length(mg_cdf_entries) > MG_MAX_CODE + 1 then
             give back _mg_fail("code_width record " + key + " exceeds dictionary ceiling")
         end
@@ -1171,7 +1251,7 @@ module media_gif_lzw
                     // length consistent together.
                     set mg_cw_candidate_ok to no
                     set mg_cw_candidate_min to MG_MIN_CODE_SIZE
-                    while mg_cw_candidate_min <= MG_MAX_MIN_CODE_SIZE
+                    while mg_cw_candidate_min <= MG_MAX_MIN_CODE_SIZE and mg_cw_candidate_ok is no
                         set mg_cw_candidate_clear to _mg_pow2(mg_cw_candidate_min)
                         if mg_cw_next_value >= mg_cw_candidate_clear + 2 and mg_cw_next_value <= MG_MAX_CODE + 1 then
                             if mg_cw_width is _mg_width_for_next(mg_cw_next_value, mg_cw_candidate_min) then
@@ -1279,16 +1359,25 @@ module media_gif_lzw
         set mg_o_raw_key to key
         set key to _mg_check_label(key, "option key")
         if is_record(options) then
-            set mg_o_value to fallback
+            // Absent option keys use the fallback, but once a key is present
+            // an unreadable field fails closed instead of silently reverting
+            // to the fallback. Validate the option key set first so hostile
+            // key counts/lengths fail before this lookup.
+            set mg_o_keys to _mg_bounded_keys(options, "option record", nothing, MG_MAX_LABEL_LENGTH, nothing)
+            if not (mg_o_raw_key is in mg_o_keys) then
+                give back fallback
+            end
+            set mg_o_value to nothing
             set mg_o_found to yes
             try
                 set mg_o_value to collections.field(options, mg_o_raw_key)
             catch mg_o_problem
                 set mg_o_found to no
             end
-            if mg_o_found is yes then
-                give back mg_o_value
+            if mg_o_found is no then
+                give back _mg_fail("option key '" + key + "' could not be read")
             end
+            give back mg_o_value
         end
         give back fallback
     end
@@ -1328,6 +1417,15 @@ module media_gif_lzw
     end
     to _mg_empty_pair_table()
         give back collections.defaultdict(nothing)
+    end
+    to _mg_empty_encode_buckets()
+        set mg_eb_out to _mg_empty_pair_table()
+        set mg_eb_index to 0
+        while mg_eb_index < MG_ENCODE_BUCKETS
+            set mg_eb_out to collections.put(mg_eb_out, mg_eb_index, _mg_empty_pair_table())
+            set mg_eb_index to mg_eb_index + 1
+        end
+        give back mg_eb_out
     end
     to _mg_copy_list(source)
         if not is_list(source) then
@@ -1464,6 +1562,12 @@ module media_gif_lzw
         set mg_oh_raw_key to key
         set key to _mg_check_label(key, "option key")
         if is_record(options) then
+            // Presence is decided by the validated key set; a present but
+            // unreadable field fails closed rather than reporting absence.
+            set mg_oh_keys to _mg_bounded_keys(options, "option record", nothing, MG_MAX_LABEL_LENGTH, nothing)
+            if not (mg_oh_raw_key is in mg_oh_keys) then
+                give back no
+            end
             set mg_oh_found to no
             try
                 collections.field(options, mg_oh_raw_key)
@@ -1471,7 +1575,10 @@ module media_gif_lzw
             catch mg_oh_problem
                 set mg_oh_found to no
             end
-            give back mg_oh_found
+            if mg_oh_found is no then
+                give back _mg_fail("option key '" + key + "' could not be read")
+            end
+            give back yes
         end
         give back no
     end
@@ -1633,6 +1740,8 @@ module media_gif_lzw
                 end
                 set mg_b_value to mg_b_raw
             end
+            // Normalize negative zero on accepted byte values.
+            set mg_b_value to mg_b_value + 0
             if mg_b_value < 0 or mg_b_value > 255 then
                 give back _mg_fail("byte at index " + to_text(mg_b_index) + " must be from 0 to 255")
             end
@@ -1644,7 +1753,7 @@ module media_gif_lzw
         set mg_b_out to []
         set mg_b_index to 0
         while mg_b_index < mg_b_data_len
-            append("mg_b_out", _mg_to_whole(data[mg_b_index], "byte at index " + to_text(mg_b_index)))
+            append("mg_b_out", _mg_to_whole(data[mg_b_index], "byte at index " + to_text(mg_b_index)) + 0)
             set mg_b_index to mg_b_index + 1
         end
         give back mg_b_out
@@ -1726,6 +1835,7 @@ module media_gif_lzw
                 end
                 set mg_c_value to mg_c_raw
             end
+            set mg_c_value to mg_c_value + 0
             if mg_c_value < 0 or mg_c_value > MG_MAX_CODE then
                 give back _mg_fail("code at index " + to_text(mg_c_index) + " must be from 0 to 4095")
             end
@@ -1788,6 +1898,9 @@ module media_gif_lzw
         set mg_wc_buffer to mg_wc_buffer + mg_wc_shifted
         set mg_wc_nbits to mg_wc_nbits + mg_wc_width
         while mg_wc_nbits >= 8
+            if length(out) + length(mg_wc_pending) >= MG_MAX_WORK_OUTPUT then
+                give back _mg_fail("code writer output exceeds work ceiling of " + to_text(MG_MAX_WORK_OUTPUT) + " bytes")
+            end
             if mg_wc_max is not nothing then
                 if length(out) + length(mg_wc_pending) >= mg_wc_max then
                     give back _mg_fail("encoded output exceeds max_output of " + to_text(mg_wc_max) + " bytes")
@@ -1816,7 +1929,7 @@ module media_gif_lzw
         set mg_e_width to mg_e_min + 1
         set mg_e_hi to mg_e_end
         set mg_e_overflow to _mg_pow2(mg_e_width)
-        set mg_e_pairs to _mg_empty_pair_table()
+        set mg_e_buckets to _mg_empty_encode_buckets()
         set mg_e_codes to []
         set mg_e_widths to []
         append("mg_e_codes", mg_e_clear)
@@ -1833,7 +1946,12 @@ module media_gif_lzw
                 // below the literal alphabet (<= 256) and remains internal;
                 // reset_dictionary exposes the documented text transition keys.
                 set mg_e_key to mg_e_code * 256 + mg_e_literal
-                set mg_e_found to collections.get(mg_e_pairs, mg_e_key)
+                // Mix the prefix code into shard selection; key % 32 alone
+                // collapses to literal % 32 and puts same-literal transitions
+                // into one growing persistent bucket (quadratic copies).
+                set mg_e_bucket_index to (mg_e_code * 31 + mg_e_literal) % MG_ENCODE_BUCKETS
+                set mg_e_bucket to collections.get(mg_e_buckets, mg_e_bucket_index).value
+                set mg_e_found to collections.get(mg_e_bucket, mg_e_key)
                 if mg_e_found.value is not nothing then
                     set mg_e_code to mg_e_found.value
                     set mg_e_pos to mg_e_pos + 1
@@ -1852,10 +1970,11 @@ module media_gif_lzw
                         set mg_e_width to mg_e_min + 1
                         set mg_e_hi to mg_e_end
                         set mg_e_overflow to _mg_pow2(mg_e_width)
-                        set mg_e_pairs to _mg_empty_pair_table()
+                        set mg_e_buckets to _mg_empty_encode_buckets()
                         set mg_e_pos to mg_e_pos + 1
                     else
-                        set mg_e_pairs to collections.put(mg_e_pairs, mg_e_key, mg_e_hi)
+                        set mg_e_bucket to collections.put(mg_e_bucket, mg_e_key, mg_e_hi)
+                        set mg_e_buckets to collections.put(mg_e_buckets, mg_e_bucket_index, mg_e_bucket)
                         set mg_e_pos to mg_e_pos + 1
                     end
                 end
@@ -2069,6 +2188,7 @@ module media_gif_lzw
                     end
                     set mg_ds_check_value to mg_ds_check_raw
                 end
+                set mg_ds_check_value to mg_ds_check_value + 0
                 if unpacked is yes then
                     if mg_ds_check_value < 0 or mg_ds_check_value > MG_MAX_CODE then
                         give back _mg_fail("code at index " + to_text(mg_ds_check_index) + " must be from 0 to 4095")
@@ -2086,7 +2206,7 @@ module media_gif_lzw
                 set mg_ds_data to []
                 set mg_ds_check_index to 0
                 while mg_ds_check_index < mg_ds_data_in_len
-                    append("mg_ds_data", _mg_to_whole(data[mg_ds_check_index], mg_ds_check_noun + " at index " + to_text(mg_ds_check_index)))
+                    append("mg_ds_data", _mg_to_whole(data[mg_ds_check_index], mg_ds_check_noun + " at index " + to_text(mg_ds_check_index)) + 0)
                     set mg_ds_check_index to mg_ds_check_index + 1
                 end
             end
