@@ -1,7 +1,7 @@
 {
   "name": "sys_path_clean",
   "version": "0.1.0",
-  "description": "Pure Redblue lexical path normalization with POSIX and optional Windows separators, root clamping, bounded parent chains, and no filesystem access.",
+  "description": "Pure Redblue lexical path normalization plus optional filesystem-aware containment with POSIX and Windows separators, root clamping, and bounded parent chains.",
   "author": "authorss81",
   "license": "MIT",
   "main": "src/sys_path_clean.rbl",

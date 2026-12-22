@@ -139,22 +139,84 @@ test "adversarial: ASCII folding is linear, boundary-safe, and leaves Unicode in
     repeat 16 times
         set lower_block to lower_block + lower_block
     end
-    // Place a multibyte code point right at the old 65,536 boundary and another
-    // immediately after it to exercise both sides of any chunk split.
-    set straddle_upper to text.slice(block, 0, 65535) + "\u00C9Z" + block
-    set straddle_lower to text.slice(lower_block, 0, 65535) + "\u00C9z" + lower_block
-    set root_lower to "C:\\base\\" + straddle_lower
-    set candidate_upper to "C:\\base\\" + straddle_upper + "\\child"
-    expect P.within_root(candidate_upper, root_lower, yes) to be yes
-    expect P.within_root(root_lower, candidate_upper, yes) to be no
+    // Keep every component within the 255 UTF-16 NTFS limit while crossing
+    // the old 65,536-character folding chunk boundary.
+    set lower_parts to []
+    set upper_parts to []
+    repeat 655 times
+        append("lower_parts", text.slice(lower_block, 0, 100))
+        append("upper_parts", text.slice(block, 0, 100))
+    end
+    append("lower_parts", "\u00C9")
+    append("upper_parts", "\u00C9")
+    set root_lower to "C:\\base\\" + text.join(lower_parts, "\\")
+    set candidate_upper to "C:\\base\\" + text.join(upper_parts, "\\") + "\\child"
+    expect P.within_root(candidate_upper, root_lower, yes) to be no
+    set candidate_lower to "C:\\base\\" + text.join(lower_parts, "\\") + "\\child"
+    expect P.within_root(candidate_lower, root_lower, yes) to be yes
+    expect P.within_root(root_lower, candidate_lower, yes) to be no
     expect P.within_root("C:\\base\\\u00C9", "C:\\base\\\u00E9", yes) to be no
+    // Oversized NTFS components are rejected instead of silently accepted.
     set huge_component to "C:\\base\\" + block + "Z"
     set safe_huge to P.clean_path_safe(huge_component, {windows: yes, strict_windows: yes})
-    expect safe_huge.ok to be yes
-    expect safe_huge.value to be huge_component
-    set root_path to "C:\\" + block
+    expect safe_huge.ok to be no
+    expect safe_huge.value to be nothing
+    expect safe_huge.error.code to be "unsafe_component"
+    expect contains(to_text(safe_huge.error.message), "component_too_long") to be yes
+    expect P.windows_path_check(huge_component, yes).ok to be no
+    set root_path to "C:\\" + text.slice(block, 0, 100)
     expect P.within_root(root_path + "\\z", root_path, yes) to be yes
     expect P.within_root(root_path + "\\\u212A", root_path + "\\K", yes) to be no
+end
+
+test "adversarial: strict Windows enforces NTFS 255 UTF-16 component limit"
+    import sys_path_clean as P
+    set strict to {windows: yes, strict_windows: yes}
+    set block to "a"
+    repeat 9 times
+        set block to block + block
+    end
+    expect length(block) to be 512
+    set at_255 to text.slice(block, 0, 255)
+    set at_256 to text.slice(block, 0, 256)
+    expect P.clean_path_safe("C:\\base\\" + at_255, strict).ok to be yes
+    set too_long to P.clean_path_safe("C:\\base\\" + at_256, strict)
+    expect too_long.ok to be no
+    expect too_long.value to be nothing
+    expect too_long.error.code to be "unsafe_component"
+    expect contains(to_text(too_long.error.message), "component_too_long") to be yes
+    set checked_long to P.windows_path_check("C:\\base\\" + at_256, yes)
+    expect checked_long.ok to be no
+    expect checked_long.error.code to be "unsafe_component"
+    set within_long to P.clean_path_within(at_256, "C:\\base", strict)
+    expect within_long.ok to be no
+    expect within_long.error.code to be "unsafe_component"
+    expect P.within_root(at_256, "C:\\base", strict) to be no
+    set extended_long to P.clean_path_safe("\\\\?\\C:\\base\\" + at_256, strict)
+    expect extended_long.ok to be no
+    expect extended_long.error.code to be "unsafe_component"
+    // Non-BMP scalar values count as two UTF-16 code units.
+    set emoji_127 to ""
+    repeat 127 times
+        set emoji_127 to emoji_127 + "😀"
+    end
+    expect P.clean_path_safe("C:\\base\\" + emoji_127, strict).ok to be yes
+    expect P.clean_path_safe("C:\\base\\" + emoji_127 + "a", strict).ok to be yes
+    set emoji_128 to P.clean_path_safe("C:\\base\\" + emoji_127 + "aa", strict)
+    expect emoji_128.ok to be no
+    expect emoji_128.error.code to be "unsafe_component"
+    set emoji_128b to P.clean_path_safe("C:\\base\\" + emoji_127 + "😀", strict)
+    expect emoji_128b.ok to be no
+    expect emoji_128b.error.code to be "unsafe_component"
+    // 255 BMP non-ASCII code units fit; 256 do not.
+    set bmp_255 to ""
+    repeat 255 times
+        set bmp_255 to bmp_255 + "\u00E9"
+    end
+    expect P.clean_path_safe("C:\\base\\" + bmp_255, strict).ok to be yes
+    set bmp_256 to P.clean_path_safe("C:\\base\\" + bmp_255 + "\u00E9", strict)
+    expect bmp_256.ok to be no
+    expect bmp_256.error.code to be "unsafe_component"
 end
 
 test "adversarial: structured failures survive without assertion machinery"
@@ -241,4 +303,105 @@ test "adversarial: Windows degenerate components are rejected in containment"
     expect cancelled_dot.error.code to be "unsafe_component"
     expect P.clean_path_safe("C:\\base\\a\\..\\b", strict).ok to be yes
     expect P.clean_path_within("a\\..\\b", "C:\\base", strict) to be {ok: yes, value: "C:\\base\\b", error: nothing}
+end
+
+
+test "adversarial: strict Windows rejects DEL and locked UNC/root/device degenerate slots"
+    import sys_path_clean as P
+    set strict to {windows: yes, strict_windows: yes}
+    set allow to {windows: yes, strict_windows: yes, allow_device: yes}
+    set bad_components to [
+        "bad\u007fname",
+        "C:\\base\\bad\u007fname",
+        "C:\\base\\\u007f"
+    ]
+    for each candidate in bad_components
+        set safe to P.clean_path_safe(candidate, strict)
+        expect safe.ok to be no
+        expect safe.value to be nothing
+        expect safe.error.code to be "unsafe_component"
+        set checked to P.windows_path_check(candidate, yes)
+        expect checked.ok to be no
+        expect checked.error.code to be "unsafe_component"
+        set within to P.clean_path_within(candidate, "C:\\base", strict)
+        expect within.ok to be no
+        expect within.error.code to be "unsafe_component"
+    end
+    set degenerate_roots to [
+        "\\\\..\\share\\x",
+        "\\\\server\\.\\x",
+        "\\\\.\\.",
+        "\\\\.\\..",
+        "\\\\?\\..",
+        "\\\\?\\.\\x"
+    ]
+    for each candidate in degenerate_roots
+        set safe to P.clean_path_safe(candidate, strict)
+        expect safe.ok to be no
+        expect safe.value to be nothing
+        expect safe.error.code to be "unsafe_component"
+        set allowed to P.clean_path_safe(candidate, allow)
+        expect allowed.ok to be no
+        expect allowed.value to be nothing
+        expect allowed.error.code to be "unsafe_component"
+        set checked to P.windows_path_check(candidate, yes)
+        expect checked.ok to be no
+        expect checked.error.code to be "unsafe_component"
+        for each method in ["split_path", "path_components", "is_absolute"]
+            set rejected to no
+            try
+                if method is "split_path" then
+                    P.split_path(candidate, strict)
+                else if method is "path_components" then
+                    P.path_components(candidate, strict)
+                else
+                    P.is_absolute(candidate, strict)
+                end
+            catch error of Runtime
+                set rejected to yes
+            end
+            expect rejected to be yes
+        end
+    end
+    // Valid device namespaces still work when explicitly allowed.
+    expect P.clean_path_safe("\\\\.\\pipe\\name", allow).ok to be yes
+    expect P.clean_path_safe("\\\\.\\PhysicalDrive0", allow).ok to be yes
+end
+
+test "adversarial: result APIs fail closed without leaking Runtime faults"
+    import sys_path_clean as P
+    set leak_free to yes
+    try
+        set bad_option to P.clean_path_within("a", "C:\\base", {windows: 1})
+        expect bad_option.ok to be no
+        expect bad_option.value to be nothing
+        expect bad_option.error.code to be "invalid_option"
+        set bad_option2 to P.windows_path_check("C:\\a", {windows: 1})
+        expect bad_option2.ok to be no
+        expect bad_option2.error.code to be "invalid_option"
+        set bad_root to P.clean_path_within("a", "relative/root", yes)
+        expect bad_root.ok to be no
+        expect bad_root.value to be nothing
+        expect bad_root.error.code to be "invalid_root"
+        set bad_root_type to P.clean_path_within("a", nothing, yes)
+        expect bad_root_type.ok to be no
+        expect bad_root_type.error.code to be "invalid_root"
+        set bad_path_type to P.clean_path_within(nothing, "C:\\base", yes)
+        expect bad_path_type.ok to be no
+        expect bad_path_type.error.code to be "invalid_type"
+        set bad_root_nul to P.clean_path_within("a", "C:\\base\u0000", yes)
+        expect bad_root_nul.ok to be no
+        expect bad_root_nul.error.code to be "invalid_root"
+        expect P.within_root("a", nothing, yes) to be no
+        expect P.clean_path_result("a\u0000b").ok to be no
+        expect P.clean_path_result("a\u0000b").error.code to be "nul_byte"
+        set result_api to P.clean_path_result("C:\\a\\..\\b", yes)
+        expect result_api.ok to be yes
+        expect result_api.value to be "C:\\b"
+        expect result_api.error to be nothing
+        expect P.windows_path_check("C:\\a\\..\\b", yes) to be {ok: yes, value: "C:\\b", error: nothing}
+    catch error of Runtime
+        set leak_free to no
+    end
+    expect leak_free to be yes
 end

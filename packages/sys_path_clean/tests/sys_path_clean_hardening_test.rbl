@@ -35,7 +35,9 @@ test "hardening: relative parent chains and dot-only inputs stay deterministic"
     expect P.clean_path("./a/./b/./") to be "a/b"
 end
 
-test "hardening: symlink-looking components are never dereferenced"
+// clean_path and lexical containment never dereference symlinks; use
+// canonical_path_within / canonical_within_root for filesystem-aware checks.
+test "hardening: clean_path treats symlink-looking components lexically"
     import sys_path_clean as P
     expect P.clean_path("link/../target") to be "target"
     expect P.clean_path("a/symlink/../../../b") to be "../b"

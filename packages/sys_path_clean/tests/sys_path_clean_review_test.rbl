@@ -208,6 +208,17 @@ test "review: containment helpers reject lexical traversal escapes"
     set escape_extended to P.clean_path_within("\\\\?\\C:\\Windows", "\\", yes)
     expect escape_extended.ok to be no
     expect escape_extended.error.code to be "outside_root"
+    // Allowing device namespaces must not let them escape a rooted root.
+    set allow_device to {windows: yes, allow_device: yes}
+    expect P.within_root("\\\\.\\pipe\\name", "\\", allow_device) to be no
+    expect P.within_root("\\\\.\\PhysicalDrive0", "\\", allow_device) to be no
+    expect P.within_root("\\\\?\\GLOBALROOT\\Device\\x", "\\", allow_device) to be no
+    expect P.within_root("\\\\.\\pipe\\name", "\\\\.\\pipe", allow_device) to be yes
+    expect P.within_root("\\\\.\\PhysicalDrive0", "\\\\.\\pipe", allow_device) to be no
+    expect P.within_root("\\\\?\\GLOBALROOT\\Device\\x", "\\\\?\\GLOBALROOT\\Device", allow_device) to be yes
+    set escape_device to P.clean_path_within("\\\\.\\pipe\\name", "\\", allow_device)
+    expect escape_device.ok to be no
+    expect escape_device.error.code to be "outside_root"
     // A drive root must not contain extended or UNC aliases of another kind.
     expect P.within_root("\\\\?\\C:\\base\\a", "C:\\base", yes) to be no
     expect P.within_root("\\\\server\\share\\a", "C:\\base", yes) to be no
@@ -356,20 +367,25 @@ test "review: strict Windows mode rejects NTFS-hostile components"
     expect strict_override.error.code to be "unsafe_component"
 end
 
-test "review: Windows containment uses deterministic ASCII-only case folding"
+test "review: Windows containment is case-sensitive by default"
     import sys_path_clean as P
-    expect P.within_root("C:\\base\\k", "C:\\base\\K", yes) to be yes
-    expect P.within_root("C:\\BASE\\a", "C:\\base", yes) to be yes
-    // Kelvin sign, dotted capital I, long s, and Greek sigma are distinct code
-    // points and must not be folded into ASCII or other Unicode case classes.
+    expect P.within_root("C:\\base\\k", "C:\\base\\K", yes) to be no
+    expect P.within_root("C:\\BASE\\a", "C:\\base", yes) to be no
+    expect P.within_root("C:\\base\\K", "C:\\base\\K", yes) to be yes
+    expect P.within_root("C:\\base\\a", "C:\\base", yes) to be yes
+    expect P.within_root("c:\\base\\a", "C:\\base", yes) to be no
+    // Non-ASCII lookalike and Unicode case code points stay distinct.
     expect P.within_root("C:\\base\\\u212A", "C:\\base\\K", yes) to be no
     expect P.within_root("C:\\base\\\u212A", "C:\\base\\k", yes) to be no
     expect P.within_root("C:\\base\\\u0130", "C:\\base\\i\u0307", yes) to be no
     expect P.within_root("C:\\base\\\u017F", "C:\\base\\s", yes) to be no
     expect P.within_root("C:\\base\\\u03C3", "C:\\base\\\u03A3", yes) to be no
-    set outside to P.clean_path_within("C:\\base\\\u212A", "C:\\base\\K", yes)
+    set outside to P.clean_path_within("C:\\base\\K", "C:\\base\\k", yes)
     expect outside.ok to be no
     expect outside.error.code to be "outside_root"
+    set unicode_outside to P.clean_path_within("C:\\base\\\u212A", "C:\\base\\K", yes)
+    expect unicode_outside.ok to be no
+    expect unicode_outside.error.code to be "outside_root"
 end
 
 test "review: join_paths enforces list-length and text-size boundaries"
@@ -425,4 +441,68 @@ test "review: clean_path_within maps joined Runtime error codes consistently"
     expect within.ok to be no
     expect within.value to be nothing
     expect within.error.code to be "component_limit"
+end
+
+test "review: device UNC namespaces require allow_device in strict mode"
+    import sys_path_clean as P
+    // \\?\UNC\... is the extended namespace and remains allowed in strict mode.
+    set extended to P.clean_path_safe("\\\\?\\UNC\\server\\share\\a\\..\\b", {windows: yes, strict_windows: yes})
+    expect extended.ok to be yes
+    expect extended.value to be "\\\\?\\UNC\\server\\share\\b"
+    // \\.\UNC\... is the device namespace and must be gated like \\.\pipe.
+    set device to P.clean_path_safe("\\\\.\\UNC\\server\\share\\a", {windows: yes, strict_windows: yes})
+    expect device.ok to be no
+    expect device.value to be nothing
+    expect device.error.code to be "unsafe_component"
+    expect contains(device.error.message, "device_namespace") to be yes
+    set device_check to P.windows_path_check("\\\\.\\UNC\\server\\share", yes)
+    expect device_check.ok to be no
+    expect device_check.error.code to be "unsafe_component"
+    set device_within to P.clean_path_within("\\\\server\\share\\a", "\\\\.\\UNC\\server\\share", yes)
+    expect device_within.ok to be no
+    expect device_within.error.code to be "invalid_root"
+    // Malformed device-UNC roots still classify as device and fail validation.
+    set malformed_device to P.clean_path_safe("\\\\.\\UNC\\server", {windows: yes, strict_windows: yes})
+    expect malformed_device.ok to be no
+    expect malformed_device.error.code to be "invalid_path"
+    // Explicit allow_device opts in while keeping lexical normalization.
+    set allowed to P.clean_path("\\\\.\\UNC\\server\\share\\..\\..\\x", {windows: yes, strict_windows: yes, allow_device: yes})
+    expect allowed to be "\\\\.\\UNC\\server\\share\\x"
+    expect P.within_root("\\\\.\\UNC\\server\\share\\a", "\\\\.\\UNC\\server\\share", {windows: yes, allow_device: yes}) to be yes
+    // Device namespace containment stays within its own namespace identity.
+    set allow to {windows: yes, allow_device: yes}
+    expect P.within_root("\\\\.\\pipe\\name", "\\", allow) to be no
+    expect P.within_root("\\\\.\\PhysicalDrive0", "\\", allow) to be no
+    expect P.within_root("\\\\?\\GLOBALROOT\\Device\\x", "\\", allow) to be no
+    expect P.within_root("\\\\.\\pipe\\name", "\\\\.\\pipe", allow) to be yes
+    expect P.within_root("\\\\.\\PhysicalDrive0", "\\\\.\\pipe", allow) to be no
+    set device_escape to P.clean_path_within("\\\\.\\PhysicalDrive0", "\\", allow)
+    expect device_escape.ok to be no
+    expect device_escape.error.code to be "outside_root"
+end
+
+test "review: safe result boundary error messages stay bounded"
+    import sys_path_clean as P
+    set long_options to {windows: yes, separator: "|"}
+    set safe_option to P.clean_path_safe("a", long_options)
+    expect safe_option.ok to be no
+    expect length(safe_option.error.message) <= 512 to be yes
+    set safe_nul to P.clean_path_safe("a\u0000b")
+    expect safe_nul.ok to be no
+    expect length(safe_nul.error.message) <= 512 to be yes
+    set safe_within to P.clean_path_within("a", "relative")
+    expect safe_within.ok to be no
+    expect length(safe_within.error.message) <= 512 to be yes
+    set flood to "/"
+    repeat 23 times
+        set flood to flood + flood
+    end
+    set safe_flood to P.clean_path_safe(flood)
+    expect safe_flood.ok to be no
+    expect safe_flood.error.code to be "component_limit"
+    expect length(safe_flood.error.message) <= 512 to be yes
+    set two_slash to P.clean_path("//")
+    expect two_slash to be "/"
+    set three_slash to P.clean_path("///a/..")
+    expect three_slash to be "/"
 end

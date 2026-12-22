@@ -168,7 +168,9 @@ test "edge: parent limits are enforced by every resolver entry point"
         P.is_absolute(deep)
     catch error of Runtime
         set rejected to yes
-        expect contains(to_text(error.message), "[dotdot_limit]") to be no
+        expect contains(to_text(error.message), "[dotdot_limit]") to be yes
     end
-    expect rejected to be no
+    expect rejected to be yes
+    // Absolute roots clamp parent chains and do not spend the relative parent budget.
+    expect P.is_absolute("/" + deep) to be yes
 end

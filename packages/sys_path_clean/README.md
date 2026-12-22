@@ -2,8 +2,10 @@
 
 Pure Redblue lexical path normalization. `sys_path_clean` resolves `.`, `..`,
 and repeated separators without calling `stat`, reading symlinks, or touching
-the filesystem. Symlink-looking components are ordinary text and are never
-dereferenced.
+the filesystem in its lexical APIs. Symlink-looking components are ordinary
+text and are never dereferenced there. An explicit filesystem-aware containment
+API (`canonical_path_within` / `canonical_within_root`) resolves existing
+ancestors and rejects symlink/junction escapes.
 
 ## API
 
@@ -16,6 +18,8 @@ P.clean_path_safe(path, options)
 P.clean_path_result(path, options)
 P.clean_path_within(path, root, options)
 P.within_root(path, root, options)
+P.canonical_path_within(path, root, options)
+P.canonical_within_root(path, root, options)
 P.windows_path_check(path, options)
 P.is_absolute(path, options)
 P.split_path(path, options)
@@ -47,7 +51,8 @@ Options:
 - `{strict_windows: yes}`: implies Windows mode and additionally rejects
   NTFS-hostile components with `unsafe_component`: alternate data stream
   colons, illegal characters (`* ? < > | "` and C0 controls), trailing dots or
-  spaces, degenerate `.`/`..` components, reserved device names (including
+  spaces, degenerate `.`/`..` components, components longer than 255 UTF-16
+  code units, reserved device names (including
   `COM¹`/`LPT¹` variants, `CONIN$`, `CONOUT$`, and `CLOCK$`), and arbitrary
   device namespace paths (`\\.\PhysicalDrive0`, `\\.\pipe\name`,
   `\\?\GLOBALROOT\...`). Unsafe components are rejected even when a later `..`
@@ -95,13 +100,30 @@ with code `invalid_root` (root is not absolute or invalid), `outside_root`
 (the cleaned path escapes the root), or the same error as `clean_path_safe`.
 `within_root` returns a yes/no boolean.
 
-This is a pure lexical check: it rejects leading relative `..` escapes and
-paths that normalize outside the root, but it does not inspect the filesystem
-and therefore cannot detect symlinks. Windows containment comparison uses
+These functions are **lexical-only** checks, not an operating-system sandbox:
+they reject leading relative `..` escapes and paths that normalize outside the
+root, but they do not inspect the filesystem and therefore cannot detect
+symlinks, junctions, or reparse points. Windows containment comparison uses
 parsed root identity checks (rooted roots cannot contain UNC, extended, drive,
-or device paths), a deterministic ASCII-only case fold (non-ASCII code points
-must match exactly), and always enforces strict Windows validation on the root
-and candidate path even when `strict_windows` is omitted.
+or device paths), compares path text case-sensitively by default (no
+filesystem case-sensitivity assumptions are made), and always enforces strict
+Windows validation on the root and candidate path even when `strict_windows`
+is omitted.
+
+### `canonical_path_within(path, root, options)` and `canonical_within_root(path, root, options)`
+
+Filesystem-aware containment check. These first apply the lexical containment
+rules above, then canonicalize both the root and candidate through the host
+filesystem: existing ancestors are resolved with `realpath`, symlinks/internal
+links are followed, and any non-existing tail is appended lexically. A symlink,
+junction, or reparse point that resolves outside the canonical root is
+rejected with `outside_root`; broken or cyclic links fail closed with the same
+code. A symlink passed as the root is resolved before comparison, and internal
+links whose canonical target remains inside the resolved root are allowed.
+`canonical_path_within` returns `{ok: yes, value: <canonical absolute path>,
+error: nothing}` or `{ok: no, value: nothing, error: {code, message}}`, where
+codes include `invalid_root`, `outside_root`, and the same errors as
+`clean_path_safe`. `canonical_within_root` returns a yes/no boolean.
 
 ### `windows_path_check(path, options)`
 
@@ -171,10 +193,15 @@ Errors are raised through Redblue's catchable runtime path with stable
 
 - NUL bytes are rejected before any normalization.
 - Text is limited to 8,388,608 characters.
+- Strict Windows components are limited to 255 UTF-16 code units (NTFS
+  per-component limit); this is enforced in addition to the overall text
+  limit. No separate Win32 extended-path total-length cap (such as 32,767) is
+  enforced beyond the overall text limit.
 - A path is limited to 1,000,000 components; separator counts are scanned
   before splitting so separator floods fail without allocating huge lists.
-- Parent components are limited to 100,000 per call, excluding `..` operations
-  that are clamped at an absolute root.
+- Parent components are limited to 100,000 per call across `clean_path`,
+  `is_absolute`, `split_path`, and `path_components`, excluding `..`
+  operations that are clamped at an absolute root.
 - Validation failures abort unconditionally even if a host compiles assertions
   out; `clean_path_safe` catches all Runtime failures and maps unknown ones to
   `clean_failed`.
