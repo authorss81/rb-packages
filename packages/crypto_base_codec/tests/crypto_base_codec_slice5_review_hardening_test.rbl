@@ -109,8 +109,11 @@ test "review5: option conflicts, duplicate overrides, and ASCII-space trimming"
     to cbc_r5_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -218,8 +221,11 @@ test "review5: astral scalars across 4096 and 500000 chunk boundaries"
     to cbc_r5_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -346,8 +352,22 @@ test "review5: lone-surrogate UTF-8 byte sequences fail text mode everywhere"
     to cbc_r5_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    to cbc_r5_native_raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -361,7 +381,7 @@ test "review5: lone-surrogate UTF-8 byte sequences fail text mode everywhere"
         [237]
     ]
     for each sequence in surrogate_bytes
-        expect cbc_r5_raises(to
+        expect cbc_r5_native_raises(to
             bytes.text(sequence)
         end) to be yes
         set hex_text to C.encode_hex(sequence)

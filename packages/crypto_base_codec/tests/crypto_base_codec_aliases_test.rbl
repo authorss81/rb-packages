@@ -45,8 +45,11 @@ test "aliases: Base16 and hex helpers share malformed-input failures"
     to cbc_a_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -92,8 +95,10 @@ test "aliases: Base16 and hex helpers share malformed-input failures"
     set caught to no
     try
         C.decode_hex_bytes("gg")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end

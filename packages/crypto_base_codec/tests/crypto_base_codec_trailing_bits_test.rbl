@@ -8,8 +8,11 @@ test "trailing-bits: Base64 and Base64url two-symbol groups are canonical"
     to cbc_tb_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -56,8 +59,11 @@ test "trailing-bits: Base64 and Base64url three-symbol groups are canonical"
     to cbc_tb_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -102,8 +108,11 @@ test "trailing-bits: Base32 partial groups are canonical"
     to cbc_tb_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -156,8 +165,11 @@ test "trailing-bits: Base32hex partial groups are canonical"
     to cbc_tb_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -210,8 +222,11 @@ test "trailing-bits: option length boundary is exactly 64 characters"
     to cbc_tb_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

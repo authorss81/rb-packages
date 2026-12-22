@@ -8,8 +8,11 @@ test "final-hardening: encoders reject malformed bytes, styles, and padding"
     to cbc_fh_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -118,8 +121,11 @@ test "final-hardening: decoders reject malformed input through every entry point
     to cbc_fh_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -290,8 +296,11 @@ test "final-hardening: validators are total on malformed values and options"
     to cbc_fh_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -367,8 +376,11 @@ test "final-hardening: constant-time helpers and generic decoders fail closed"
     to cbc_fh_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -437,8 +449,11 @@ test "final-hardening: limit policy edge cases and rollback"
     to cbc_fh_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

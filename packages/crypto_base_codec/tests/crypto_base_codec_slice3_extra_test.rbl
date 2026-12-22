@@ -5,8 +5,11 @@ test "slice3: byte boundary values are accepted and out-of-range rejected"
     to cbc_s3_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -52,8 +55,11 @@ test "slice3: oversized option strings are rejected"
     to cbc_s3_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -122,8 +128,11 @@ test "slice3: invalid mode types and unknown modes are rejected"
     to cbc_s3_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -151,8 +160,11 @@ test "slice3: decode_bytes helpers reject invalid input"
     to cbc_s3_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

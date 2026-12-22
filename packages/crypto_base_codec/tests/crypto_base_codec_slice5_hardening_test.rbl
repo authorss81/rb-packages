@@ -8,8 +8,11 @@ test "slice5: option records are depth-bounded and deterministic"
     to cbc_s5_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -83,8 +86,11 @@ test "slice5: public API is explicit and internal helpers are not exported"
     to cbc_s5_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -120,8 +126,11 @@ test "slice5: multibyte encode and decode byte limits are preflighted"
     to cbc_s5_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -190,8 +199,11 @@ test "slice5: surrogate and out-of-range UTF-8 byte sequences fail text mode"
     to cbc_s5_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

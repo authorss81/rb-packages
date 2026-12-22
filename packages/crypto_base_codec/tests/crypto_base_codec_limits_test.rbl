@@ -127,8 +127,11 @@ test "limits: hexadecimal decoders enforce the exact 2,000,000 character cap"
     to cbc_lim_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -298,8 +301,11 @@ test "limits: Base64 decoders reject cap-1, cap+1, and decoded overflow"
     to cbc_lim_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -429,8 +435,11 @@ test "limits: Base32 decoders accept cap-1 boundaries and reject cap+1 and overf
     to cbc_lim_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -491,8 +500,11 @@ test "limits: every decoder rejects more than its maximum encoded characters"
     to cbc_lim_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

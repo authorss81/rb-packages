@@ -68,8 +68,11 @@ test "requeue: decoder mode aliases, trimmed spellings, and invalid modes"
     to cbc_rq_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -124,8 +127,11 @@ test "requeue: padding-only and misplaced padding is rejected everywhere"
     to cbc_rq_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -190,8 +196,11 @@ test "requeue: padded encoders and aliases reject malformed byte elements"
     to cbc_rq_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -232,8 +241,11 @@ test "requeue: hexadecimal style variants and non-text styles fail"
     to cbc_rq_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -264,8 +276,11 @@ test "requeue: canonical trailing bits are enforced for mixed-case alphabets"
     to cbc_rq_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -347,8 +362,11 @@ test "requeue: decoders reject Unicode lookalikes and embedded NUL everywhere"
     to cbc_rq_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

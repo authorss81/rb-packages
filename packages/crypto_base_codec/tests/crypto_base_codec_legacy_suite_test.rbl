@@ -53,29 +53,37 @@ test "decode_hex rejects odd length and invalid digits"
     set caught to no
     try
         C.decode_hex("abc", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_hex("zz", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_hex("0x12", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_hex(42, "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -131,43 +139,55 @@ test "decode_b64url rejects standard base64 characters and bad padding"
     set caught to no
     try
         C.decode_b64url("+/8=", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64url("Zg=", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64url("Z===", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64url("A", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64url("Zh", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64url(42, "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -243,43 +263,55 @@ test "base32 decode rejects invalid lengths, characters, and padding"
     set caught to no
     try
         C.decode_b32("M", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32("MZXW6Y", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32("MZXW6==", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32("MZ1W6===", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32("MZXW6YTB==", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32(42, "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -299,43 +331,55 @@ test "encoders reject malformed byte lists and non-text data"
     set caught to no
     try
         C.encode_hex([-1])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.encode_b64url([1.5])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.encode_b32([256])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.encode_b64url(["a"])
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.encode_hex(42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.encode_b32(nothing)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -344,22 +388,28 @@ test "decoders reject an unknown output mode"
     set caught to no
     try
         C.decode_hex("616263", "records")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64url("Zg", "records")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_hex("ff", "text")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -402,22 +452,28 @@ test "decode_b64 rejects non-canonical trailing bits and foreign alphabet"
     set caught to no
     try
         C.decode_b64("Zh==", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64_bytes("Zh==")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64("-_8", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     expect C.is_valid_b64("Zh==") to be no
@@ -428,36 +484,46 @@ test "decode_b64 rejects middle, over, and padding-only equals signs"
     set caught to no
     try
         C.decode_b64("Z=g=", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64("Zg==Zg==", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64("Zg===", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64("=", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64("====", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     expect C.is_valid_b64("Z=g=") to be no
@@ -473,15 +539,19 @@ test "decode_b32hex_bytes and canonical trailing bits"
     set caught to no
     try
         C.decode_b32hex("CP", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32hex_bytes("CP")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     expect C.is_valid_b32hex("CP") to be no
@@ -491,15 +561,19 @@ test "decode_b32hex rejects letters outside its alphabet"
     set caught to no
     try
         C.decode_b32hex("CW======", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32hex("CZ======", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     expect C.is_valid_b32hex("CW======") to be no
@@ -510,29 +584,37 @@ test "decode_b32hex rejects middle, over, and padding-only equals signs"
     set caught to no
     try
         C.decode_b32hex("CPNM=U===", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32hex("CPNMU====", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32hex("=", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32hex("========", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     expect C.is_valid_b32hex("CPNM=U===") to be no
@@ -561,15 +643,19 @@ test "hex style aliases and invalid styles"
     set caught to no
     try
         C.encode_hex("abc", "title")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.encode_hex("abc", 42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -591,15 +677,19 @@ test "padding option aliases cover documented spellings"
     set caught to no
     try
         C.encode_b64url("f", "base64")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.encode_b64url("f", 42)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end

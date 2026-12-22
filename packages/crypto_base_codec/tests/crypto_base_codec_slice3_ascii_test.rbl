@@ -9,8 +9,11 @@ test "ascii: every single ASCII character is rejected by every codec"
     to cbc_ascii_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -45,8 +48,11 @@ test "ascii: foreign characters are rejected inside valid-length bodies"
     to cbc_ascii_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -109,8 +115,11 @@ test "ascii: control and whitespace option characters are rejected"
     to cbc_ascii_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

@@ -143,8 +143,10 @@ test "stress: long malformed inputs are rejected without false positives"
         set caught to no
         try
             C.decode_b64(item, "auto")
-        catch problem
-            set caught to yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
         expect C.is_valid_b64(item) to be no
@@ -155,8 +157,10 @@ test "stress: long malformed inputs are rejected without false positives"
         set caught to no
         try
             C.decode_b64url(item, "auto")
-        catch problem
-            set caught to yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
         expect C.is_valid_b64url(item) to be no
@@ -167,8 +171,10 @@ test "stress: long malformed inputs are rejected without false positives"
         set caught to no
         try
             C.decode_b32(item, "auto")
-        catch problem
-            set caught to yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
         expect C.is_valid_b32(item) to be no
@@ -179,8 +185,10 @@ test "stress: long malformed inputs are rejected without false positives"
         set caught to no
         try
             C.decode_b32hex(item, "auto")
-        catch problem
-            set caught to yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
         expect C.is_valid_b32hex(item) to be no
@@ -191,8 +199,10 @@ test "stress: long malformed inputs are rejected without false positives"
         set caught to no
         try
             C.decode_hex(item, "auto")
-        catch problem
-            set caught to yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
         expect C.is_valid_hex(item) to be no
@@ -239,8 +249,11 @@ test "stress: explicit encoded and decoded size limits are enforced"
     to cbc_s_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

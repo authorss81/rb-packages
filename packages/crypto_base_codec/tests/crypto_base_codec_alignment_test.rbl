@@ -8,8 +8,11 @@ test "edge: unpadded length alignment is exact for Base64 and Base64url"
     to cbc_e_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -77,8 +80,11 @@ test "edge: unpadded length alignment is exact for Base32"
     to cbc_e_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -139,8 +145,11 @@ test "edge: unpadded length alignment is exact for Base32hex"
     to cbc_e_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -201,8 +210,11 @@ test "edge: hexadecimal parity and digit strictness matrix"
     to cbc_e_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -240,8 +252,11 @@ test "edge: option length limits and trimmed spellings are enforced"
     to cbc_e_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

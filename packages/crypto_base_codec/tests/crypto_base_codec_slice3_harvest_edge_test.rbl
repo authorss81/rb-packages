@@ -9,8 +9,11 @@ test "harvest: hex and base16 every public function has fresh edge/failure cover
     to cbc_hv1_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -145,8 +148,11 @@ test "harvest: base64url every public function has fresh edge/failure coverage"
     to cbc_hv2_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -235,8 +241,11 @@ test "harvest: base64 every public function has fresh edge/failure coverage"
     to cbc_hv3_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -322,8 +331,11 @@ test "harvest: base32 every public function has fresh edge/failure coverage"
     to cbc_hv4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -409,8 +421,11 @@ test "harvest: base32hex every public function has fresh edge/failure coverage"
     to cbc_hv5_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -482,8 +497,11 @@ test "harvest: non-ASCII lookalikes, mutation isolation, and chunk seam"
     to cbc_hv6_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

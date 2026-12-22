@@ -5,8 +5,11 @@ test "slice3-final: encoders reject non-text non-byte-list inputs"
     to cbc_sf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -43,8 +46,11 @@ test "slice3-final: decoders reject non-text inputs"
     to cbc_sf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -77,8 +83,10 @@ test "slice3-final: whitespace and control chars are rejected"
         set caught to no
         try
             C.decode_hex(item, "auto")
-        catch problem
-            set caught to yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                set caught to yes
+            end
         end
         expect caught to be yes
         expect C.is_valid_hex(item) to be no
@@ -92,22 +100,28 @@ test "slice3-final: whitespace and control chars are rejected"
     set caught to no
     try
         C.decode_b64("Zm 9v", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64url("Zm9v\n", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32("MZXW6===\n", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -122,29 +136,37 @@ test "slice3-final: alphabets are not cross-accepted"
     set caught to no
     try
         C.decode_b64("-_8=", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b64url("+/8=", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32("890=====", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         C.decode_b32hex("WXYZ====", "auto")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "crypto_base_codec:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -187,8 +209,11 @@ test "slice3-final: invalid padding/mode option types are rejected"
     to cbc_sf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -225,8 +250,11 @@ test "slice3-final: decode rejects invalid UTF-8 in text mode but bytes mode wor
     to cbc_sf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

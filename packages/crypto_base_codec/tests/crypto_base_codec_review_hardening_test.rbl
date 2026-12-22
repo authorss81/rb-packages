@@ -8,8 +8,11 @@ test "review: empty options record does not conflict with strict output mode"
     to cbc_rv_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -47,8 +50,11 @@ test "review: wide and cyclic option records fail closed with sanitized errors"
     to cbc_rv_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -93,8 +99,11 @@ test "review: constant-time comparison and validation helpers"
     to cbc_rv_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -194,8 +203,11 @@ test "review: configurable limits bound decoding, encoding, and options"
     to cbc_rv_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -277,8 +289,11 @@ test "review: configured encoded caps reject outputs larger than the cap for all
     to cbc_rv_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -339,8 +354,11 @@ test "review: max_encoded is a deterministic global encoded ceiling"
     to cbc_rv_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -379,8 +397,11 @@ test "review: limit validation rejects unsafe and oversized values atomically"
     to cbc_rv_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

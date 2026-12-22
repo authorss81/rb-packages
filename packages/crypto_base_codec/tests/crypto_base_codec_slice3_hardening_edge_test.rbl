@@ -7,8 +7,11 @@ test "hardening edge: hexadecimal family rejects malformed inputs and styles"
     to cbc_he_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -81,8 +84,11 @@ test "hardening edge: Base64url family rejects malformed data, padding, and mode
     to cbc_he_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -149,8 +155,11 @@ test "hardening edge: standard Base64 family rejects malformed input and modes"
     to cbc_he_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -215,8 +224,11 @@ test "hardening edge: Base32 family rejects malformed input and wrong padding"
     to cbc_he_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -281,8 +293,11 @@ test "hardening edge: Base32hex family rejects malformed input and wrong padding
     to cbc_he_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

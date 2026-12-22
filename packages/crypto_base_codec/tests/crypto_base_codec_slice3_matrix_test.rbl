@@ -53,8 +53,11 @@ test "slice3: validators agree with decoders over malformed Base64 corpora"
     to cbc_mx_ok(action)
         try
             action()
-        catch problem
-            give back no
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back no
+            end
+            give back failure.message
         end
         give back yes
     end
@@ -76,8 +79,11 @@ test "slice3: validators agree with decoders over malformed Base32 corpora"
     to cbc_mx_ok(action)
         try
             action()
-        catch problem
-            give back no
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back no
+            end
+            give back failure.message
         end
         give back yes
     end
@@ -99,8 +105,11 @@ test "slice3: hexadecimal validator agrees with decoder over malformed corpora"
     to cbc_mx_ok(action)
         try
             action()
-        catch problem
-            give back no
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back no
+            end
+            give back failure.message
         end
         give back yes
     end
@@ -116,8 +125,11 @@ test "slice3: invalid UTF-8 text mode fails while bytes mode succeeds"
     to cbc_mx_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -150,8 +162,11 @@ test "slice3: whitespace-only and empty options are rejected"
     to cbc_mx_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

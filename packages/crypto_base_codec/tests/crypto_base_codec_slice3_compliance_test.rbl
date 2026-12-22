@@ -65,8 +65,11 @@ test "compliance: base64 zero-byte and padding-length boundaries"
     to cbc_cc_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -122,8 +125,11 @@ test "compliance: base32 and base32hex zero-byte and padding boundaries"
     to cbc_cb_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -145,8 +151,11 @@ test "compliance: empty and whitespace output modes are rejected everywhere"
     to cbc_cm_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -197,8 +206,11 @@ test "compliance: padding spellings reject internal whitespace and empty text"
     to cbc_cp_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -224,8 +236,11 @@ test "compliance: malformed byte elements fail every encoder"
     to cbc_ce_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

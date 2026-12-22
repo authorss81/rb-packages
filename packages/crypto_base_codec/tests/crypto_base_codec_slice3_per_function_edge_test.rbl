@@ -8,8 +8,11 @@ test "per-function: hex and Base16 edge and failure paths"
     to cbc_pf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -67,8 +70,11 @@ test "per-function: Base64url and Base64url long-form edge and failure paths"
     to cbc_pf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -116,8 +122,11 @@ test "per-function: Base64 and Base64 long-form edge and failure paths"
     to cbc_pf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -127,7 +136,7 @@ test "per-function: Base64 and Base64 long-form edge and failure paths"
     end) to be yes
     expect C.encode_b64_padded([0, 127, 128, 255, 17]) to be "AH+A/xE="
     expect cbc_pf_raises(to
-        C.encode_b64_padded([0, false])
+        C.encode_b64_padded([0, no])
     end) to be yes
     expect C.decode_b64("+/+/", "bytes") to be [251, 255, 191]
     expect cbc_pf_raises(to
@@ -170,8 +179,11 @@ test "per-function: Base32 short edge and failure paths"
     to cbc_pf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -202,8 +214,11 @@ test "per-function: Base32 long-form edge and failure paths"
     to cbc_pf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -233,8 +248,11 @@ test "per-function: Base32hex short edge and failure paths"
     to cbc_pf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -264,8 +282,11 @@ test "per-function: Base32hex long-form edge and failure paths"
     to cbc_pf_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

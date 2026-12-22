@@ -62,8 +62,11 @@ test "slice4: strict canonical mode for Base64 and Base64url"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -115,8 +118,11 @@ test "slice4: strict canonical mode for Base32, Base32hex, and hex"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -167,8 +173,11 @@ test "slice4: strict validators and option rejection"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -228,8 +237,11 @@ test "slice4: fail-closed errors across every codec are catchable"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -296,8 +308,11 @@ test "slice4: 500k seam validators and seam corruption rejection"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -340,8 +355,11 @@ test "slice4: 500k seam decoders accept valid and reject corruption"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -509,8 +527,11 @@ test "slice4: 1M Base64 decoders accept boundaries and reject overflow"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -553,8 +574,11 @@ test "slice4: 1M Base64url unpadded decoder and strict rejection"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -655,8 +679,11 @@ test "slice4: 1M Base32 decoders accept boundaries and reject overflow"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -699,8 +726,11 @@ test "slice4: 1M Base32hex validator accepts boundary and rejects overflow"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -738,16 +768,22 @@ test "slice4: 1M Base32hex decoder accepts boundary and rejects overflow"
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
     to cbc_s4_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

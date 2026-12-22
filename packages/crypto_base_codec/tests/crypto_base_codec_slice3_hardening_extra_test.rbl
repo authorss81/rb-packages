@@ -7,8 +7,11 @@ test "extra: hexadecimal style spellings, empty styles, and strict inputs"
     to cbc_x_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -42,8 +45,11 @@ test "extra: Base64url padding spellings, NUL rejection, and helpers"
     to cbc_x_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -75,8 +81,11 @@ test "extra: standard Base64 padding spellings, NUL rejection, and helpers"
     to cbc_x_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -107,8 +116,11 @@ test "extra: standard Base32 padding spellings, NUL rejection, and helpers"
     to cbc_x_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -139,8 +151,11 @@ test "extra: Base32hex padding spellings, NUL rejection, and helpers"
     to cbc_x_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -171,8 +186,11 @@ test "extra: short Base16 aliases reject malformed input"
     to cbc_x_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -193,8 +211,11 @@ test "extra: long-form encoders reject empty options and malformed data"
     to cbc_x_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -240,8 +261,11 @@ test "extra: long-form decoders reject malformed input and honour modes"
     to cbc_x_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end

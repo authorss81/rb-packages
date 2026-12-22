@@ -61,8 +61,11 @@ test "canonical: malformed padding and foreign alphabets fail"
     to cbc_c_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
@@ -102,8 +105,11 @@ test "canonical: non-text and malformed byte inputs fail"
     to cbc_c_raises(action)
         try
             action()
-        catch problem
-            give back yes
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
