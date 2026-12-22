@@ -487,3 +487,77 @@ test "net_uri_parse review8: exported query key sanitizers enforce input length 
     expect starts_with(sanitized_at_cap, "%61%61%61") to be yes
     expect length(U.sanitize_query_record_key_strict(at_cap)) is 3145728 to be yes
 end
+
+test "net_uri_parse review8: exported ASCII component grammar is size-independent and blocks credential delimiter smuggling"
+    import net_uri_parse as U
+
+    to nup_review8_repeat(unit, target_len)
+        set out to unit
+        while length(out) < target_len
+            set out to out + out
+        end
+        give back text.slice(out, 0, target_len)
+    end
+
+    // Raw component grammar must behave identically at and across the
+    // historical 256-byte branch boundary.
+    set short_pad to nup_review8_repeat("a", 200)
+    set long_pad to nup_review8_repeat("a", 300)
+    for each pad in [short_pad, long_pad]
+        set raws to [
+            [pad + ":x", "username"],
+            [pad + "/a?b", "path"],
+            [pad + "[b]", "fragment"],
+            [pad + "[b]", "query"],
+            [pad + "\\x", "userinfo"]
+        ]
+        for each pair in raws
+            set caught to no
+            try
+                U.validate_uri_ascii_component(pair[0], pair[1])
+            catch error of Runtime
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+    end
+
+    // Percent-encoded delimiters cannot be smuggled through username/userinfo
+    // validation at any input size, including double-encoded layers.
+    set delimiter_payloads to [
+        "u%2Fv", "u%3Fv", "u%23v", "u%40v",
+        "u%252Fv", "u%253Fv", "u%2523v", "u%2540v"
+    ]
+    for each pad in ["", short_pad, long_pad]
+        for each payload in delimiter_payloads
+            for each label in ["username", "userinfo"]
+                set caught to no
+                try
+                    U.validate_uri_ascii_component(pad + payload, label)
+                catch error of Runtime
+                    set caught to yes
+                end
+                expect caught to be yes
+            end
+        end
+        // Colon is a delimiter only for username; userinfo/password permit it.
+        for each colon_payload in ["u%3Av", "u%253Av"]
+            set caught to no
+            try
+                U.validate_uri_ascii_component(pad + colon_payload, "username")
+            catch error of Runtime
+                set caught to yes
+            end
+            expect caught to be yes
+        end
+    end
+
+    // Legal components at the boundary remain accepted, including colon in
+    // password/userinfo (only username forbids literal/encoded colon).
+    set boundary_ok to nup_review8_repeat("a", 256)
+    expect U.validate_uri_ascii_component(boundary_ok, "username") to be boundary_ok
+    expect U.validate_uri_ascii_component(boundary_ok, "path") to be boundary_ok
+    expect U.validate_uri_ascii_component("p:q", "password") to be "p:q"
+    expect U.validate_uri_ascii_component("p%3Aq", "password") to be "p%3Aq"
+    expect U.validate_uri_ascii_component("u:p", "userinfo") to be "u:p"
+end
