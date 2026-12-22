@@ -7,7 +7,13 @@ test "canonical: empty input matches the official BLAKE3 digest"
     expect B.blake3_hex("") to be "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
     expect hex.encode(B.blake3_hash([])) to be "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
     expect hex.encode(B.blake3_finalize(B.blake3_init())) to be "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
-    expect hex.encode(B.blake3_finalize(nothing)) to be "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+    set caught to no
+    try
+        B.blake3_finalize(nothing)
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
 end
 test "canonical: text and byte-list inputs hash identically"
     import crypto_blake3 to B
@@ -19,7 +25,7 @@ test "canonical: text and byte-list inputs hash identically"
 end
 test "canonical: one-shot and incremental updates agree"
     import crypto_blake3 to B
-    set state to B.blake3_update(nothing, "The quick brown ")
+    set state to B.blake3_update(B.blake3_init(), "The quick brown ")
     set state to B.blake3_update(state, [102, 111, 120, 32])
     set state to B.blake3_update(state, "jumps over ")
     set state to B.blake3_update(state, "")
@@ -48,24 +54,32 @@ test "canonical: extended output lengths 1, 64, and 131 match reference vectors"
     expect hex.encode(B.blake3_xof(B.blake3_init(), 64, 64)) to be "26f5487789e8f660afe6c99ef9e0c52b92e7393024a80459cf91f476f9ffdbda7001c22e159b402631f277ca96f2defdf1078282314e763699a31c5363165421"
     expect hex.encode(B.blake3_xof(B.blake3_init(), 3, 128)) to be "cce14d"
 end
-test "canonical: reset returns an empty hasher and zeroize clears state"
+test "canonical: reset returns an empty hasher and invalidate returns a rejected marker"
     import crypto_blake3 to B
-    set state to B.blake3_update(nothing, "abc")
+    set state to B.blake3_update(B.blake3_init(), "abc")
     expect hex.encode(B.blake3_finalize(state)) to be B.blake3_hex("abc")
     set state to B.blake3_reset(state)
     expect hex.encode(B.blake3_finalize(state)) to be B.blake3_hex("")
-    expect hex.encode(B.blake3_finalize(B.blake3_reset(nothing))) to be B.blake3_hex("")
-    set wiped to B.blake3_zeroize(state)
-    expect wiped.kind to be "blake3_zeroized"
+    set caught to no
+    try
+        B.blake3_reset(nothing)
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set wiped to B.blake3_invalidate(state)
+    expect wiped.kind to be "blake3_invalidated"
     expect length(wiped.buffer) to be 0
     expect length(wiped.cv_stack) to be 0
     expect wiped.chunk_counter_low to be 0
     expect wiped.chunk_counter_high to be 0
-    expect wiped.key to be [0, 0, 0, 0, 0, 0, 0, 0]
+    expect wiped.key_token to be ""
+    expect "key" is in keys(wiped) to be no
+    expect "key" is in keys(state) to be no
 end
 test "canonical: invalid output lengths and seeks fail closed with typed results"
     import crypto_blake3 to B
-    set bad_lengths to [0, -1, -64, 1.5, "64", yes, no, nothing, [], {}, 1048577, 18446744073709551616]
+    set bad_lengths to [-1, -64, 1.5, "64", yes, no, nothing, [], {}, 1048577, 18446744073709551616]
     set index to 0
     while index < length(bad_lengths)
         set caught to no
@@ -77,17 +91,21 @@ test "canonical: invalid output lengths and seeks fail closed with typed results
         expect caught to be yes
         set result to B.blake3_xof_result(B.blake3_init(), bad_lengths[index])
         expect result.ok to be no
-        expect result.kind is "invalid_output_length" or result.kind is "output_length_overflow" to be yes
+        expect result.kind is "invalid_output_length" or result.kind is "unsupported_range" to be yes
         expect result.bytes to be []
         set index to index + 1
     end
+    expect B.blake3_xof(B.blake3_init(), 0) to be []
+    set zero_result to B.blake3_xof_result(B.blake3_init(), 0, 0)
+    expect zero_result.ok to be yes
+    expect zero_result.bytes to be []
     set result to B.blake3_xof_result(B.blake3_init(), 64)
     expect result.ok to be yes
     expect result.kind to be "ok"
     expect hex.encode(result.bytes) to be "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262e00f03e7b69af26b7faaf09fcd333050338ddfe085b8cc869ca98b206c08243a"
-    set overflow to B.blake3_xof_result(B.blake3_init(), 1, 1048576)
+    set overflow to B.blake3_xof_result(B.blake3_init(), 1, B.blake3_limits().max_seek + 1)
     expect overflow.ok to be no
-    expect overflow.kind to be "output_length_overflow"
+    expect overflow.kind to be "unsupported_range"
     set negative_seek to B.blake3_xof_result(B.blake3_init(), 1, -1)
     expect negative_seek.ok to be no
     expect negative_seek.kind to be "invalid_output_length"
@@ -142,7 +160,13 @@ test "canonical: invalid data and state shapes fail through try/catch"
             set caught to yes
         end
         expect caught to be yes
-        expect hex.encode(B.blake3_finalize(bad_data_as_state[index])) to be B.blake3_hex(bad_data_as_state[index])
+        set caught to no
+        try
+            B.blake3_finalize(bad_data_as_state[index])
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
         set index to index + 1
     end
 end
