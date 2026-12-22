@@ -2848,6 +2848,9 @@ module net_hostname_validate
         [127488, 127488, 3], [131072, 173791, 5], [173824, 177977, 5], [177984, 178205, 5], [178208, 183969, 5],
         [183984, 191456, 5], [191472, 192093, 5], [194560, 195101, 5], [196608, 201546, 5], [201552, 205743, 5]
     ]
+    constant NHV_TABLE_CHECKSUMS to {
+        nhv_lower: 438774078, nhv_cased: 639174833, nhv_case_ignorable: 896770925, nhv_nfd: 751024481, nhv_ccc: 722071711, nhv_nfc_keys: 378921140, nhv_nfc_values: 617112673, nhv_nfkc_unstable: 922277475, nhv_disallowed_stable: 81264672, nhv_uts46_single: 249526160, nhv_uts46_multi: 634937551, nhv_idna_pvalid: 764538434, nhv_idna_contextj: 24614, nhv_idna_contexto: 370286, nhv_joining_type: 529710526, nhv_bidi_class: 961230116, nhv_script: 852996900, nhv_mark: 883315043
+    }
     to nhv_utf8_valid_bytes(uvb_bytes)
         if not is_list(uvb_bytes) then
             give back no
@@ -4988,7 +4991,9 @@ module net_hostname_validate
             give back yes
         end
         if not nhv_utf8_valid_text(name) then
-            give back no
+            // Fail closed for SSRF deny-list callers: malformed UTF-8 cannot be
+            // proven to be a safe non-IP hostname.
+            give back yes
         end
         set hil_body to nhv_strip_trailing_dot(name)
         if nhv_ipv4_literal(hil_body) then
@@ -5039,7 +5044,9 @@ module net_hostname_validate
             give back yes
         end
         if not nhv_utf8_valid_text(name) then
-            give back no
+            // Fail closed for SSRF deny-list callers: malformed UTF-8 cannot be
+            // proven to be a safe non-numeric hostname.
+            give back yes
         end
         if length(name) is 0 then
             give back no
@@ -5074,6 +5081,16 @@ module net_hostname_validate
     to hostname_is_single_label(name)
         if not is_text(name) then
             give back no
+        end
+        if length(bytes_from_text(name)) > NHV_MAX_INPUT_OCTETS then
+            // Fail closed for single-label deny-list callers: over-bound input
+            // cannot be proven to be a multi-label public DNS name.
+            give back yes
+        end
+        if not nhv_utf8_valid_text(name) then
+            // Fail closed for deny-list callers: malformed UTF-8 cannot be
+            // proven to be a safe multi-label DNS name.
+            give back yes
         end
         set sl_ascii to hostname_to_ascii(name)
         if sl_ascii is nothing then
@@ -5179,6 +5196,499 @@ module net_hostname_validate
             give back yes
         end
         give back no
+    end
+
+    to nhv_table_checksum(tc_rows)
+        set tc_total to 0
+        set tc_idx to 1
+        for each tc_row in tc_rows
+            if is_list(tc_row) then
+                for each tc_val in tc_row
+                    set tc_total to ((tc_total + tc_idx * tc_val) % 1000000007 + 1000000007) % 1000000007
+                    set tc_idx to tc_idx + 1
+                end
+            else
+                set tc_total to ((tc_total + tc_idx * tc_row) % 1000000007 + 1000000007) % 1000000007
+                set tc_idx to tc_idx + 1
+            end
+        end
+        give back tc_total
+    end
+
+    to nhv_two_col_ranges_ok(tcr_rows)
+        set tcr_prev to -1
+        for each tcr_row in tcr_rows
+            if length(tcr_row) is not 2 then
+                give back no
+            end
+            if tcr_row[0] < 0 or tcr_row[0] > tcr_row[1] or tcr_row[1] > 1114111 then
+                give back no
+            end
+            if tcr_row[0] <= tcr_prev then
+                give back no
+            end
+            set tcr_prev to tcr_row[1]
+        end
+        give back yes
+    end
+
+    to nhv_three_col_ranges_ok(thcr_rows, thcr_min, thcr_max)
+        set thcr_prev to -1
+        for each thcr_row in thcr_rows
+            if length(thcr_row) is not 3 then
+                give back no
+            end
+            if thcr_row[0] < 0 or thcr_row[0] > thcr_row[1] or thcr_row[1] > 1114111 then
+                give back no
+            end
+            if thcr_row[2] < thcr_min or thcr_row[2] > thcr_max then
+                give back no
+            end
+            if thcr_row[0] <= thcr_prev then
+                give back no
+            end
+            set thcr_prev to thcr_row[1]
+        end
+        give back yes
+    end
+
+    to nhv_uts46_single_ok(uso_rows)
+        set uso_prev to -1
+        for each uso_row in uso_rows
+            if length(uso_row) is not 3 then
+                give back no
+            end
+            if uso_row[0] < 0 or uso_row[0] > uso_row[1] or uso_row[1] > 1114111 then
+                give back no
+            end
+            if uso_row[0] <= uso_prev then
+                give back no
+            end
+            set uso_target_lo to uso_row[0] + uso_row[2]
+            set uso_target_hi to uso_row[1] + uso_row[2]
+            if uso_target_lo < 0 or uso_target_hi > 1114111 then
+                give back no
+            end
+            set uso_prev to uso_row[1]
+        end
+        give back yes
+    end
+
+    to nhv_uts46_multi_ok(umo_rows)
+        set umo_prev to -1
+        for each umo_row in umo_rows
+            if length(umo_row) < 1 then
+                give back no
+            end
+            if umo_row[0] < 0 or umo_row[0] > 1114111 then
+                give back no
+            end
+            if umo_row[0] <= umo_prev then
+                give back no
+            end
+            set umo_i to 1
+            while umo_i < length(umo_row)
+                set umo_value to umo_row[umo_i]
+                if umo_value < 0 or umo_value > 1114111 then
+                    give back no
+                end
+                set umo_i to umo_i + 1
+            end
+            set umo_prev to umo_row[0]
+        end
+        give back yes
+    end
+
+    to nhv_nfd_table_ok()
+        set nto_prev to -1
+        for each nto_row in NHV_NFD_TABLE
+            if length(nto_row) is not 5 then
+                give back no
+            end
+            if nto_row[0] <= nto_prev or nto_row[0] > 1114111 then
+                give back no
+            end
+            if nto_row[1] < 0 or nto_row[1] > 1114111 then
+                give back no
+            end
+            set nto_parts to []
+            set nto_i to 1
+            while nto_i < 5
+                set nto_part to nto_row[nto_i]
+                if nto_part >= 0 then
+                    if nto_part > 1114111 then
+                        give back no
+                    end
+                    set nto_parts to push(nto_parts, nto_part)
+                else
+                    if nto_i is 1 then
+                        give back no
+                    end
+                end
+                set nto_i to nto_i + 1
+            end
+            set nto_reexpanded to nhv_nfd_expand(nto_parts)
+            if length(nto_reexpanded) is not length(nto_parts) then
+                give back no
+            end
+            set nto_j to 0
+            while nto_j < length(nto_parts)
+                if nto_reexpanded[nto_j] is not nto_parts[nto_j] then
+                    give back no
+                end
+                set nto_j to nto_j + 1
+            end
+            set nto_prev to nto_row[0]
+        end
+        give back yes
+    end
+
+    to nhv_nfc_composition_ok()
+        if length(NHV_NFC_COMP_KEYS) is not length(NHV_NFC_COMP_VALUES) then
+            give back no
+        end
+        set nco_prev to -1
+        set nco_i to 0
+        while nco_i < length(NHV_NFC_COMP_KEYS)
+            set nco_key to NHV_NFC_COMP_KEYS[nco_i]
+            set nco_value to NHV_NFC_COMP_VALUES[nco_i]
+            if nco_key <= nco_prev then
+                give back no
+            end
+            set nco_base to math.floor(nco_key / 1114112)
+            set nco_mark to nco_key % 1114112
+            if nco_base < 0 or nco_base > 1114111 or nco_mark < 0 or nco_mark > 1114111 then
+                give back no
+            end
+            if nco_value < 0 or nco_value > 1114111 then
+                give back no
+            end
+            set nco_composed to nhv_nfc_compose_code(nco_base, nco_mark)
+            if nco_composed is not nco_value then
+                give back no
+            end
+            if nco_i % 17 is 0 then
+                set nco_pair to [nco_base, nco_mark]
+                set nco_nfc to nhv_nfc_codepoints(nco_pair)
+                if nco_nfc is nothing then
+                    give back no
+                end
+                if length(nco_nfc) is not 1 then
+                    give back no
+                end
+                if nco_nfc[0] is not nco_value then
+                    give back no
+                end
+            end
+            set nco_prev to nco_key
+            set nco_i to nco_i + 1
+        end
+        give back yes
+    end
+
+    to hostname_test_unicode_mapping_integrity()
+        // Structural validation of every generated table: sorted, disjoint,
+        // in Unicode scalar bounds, and with value columns in their legal
+        // ranges. This catches a single corrupted generated row.
+        if not nhv_two_col_ranges_ok(NHV_CASED_RANGES) then
+            give back no
+        end
+        if not nhv_two_col_ranges_ok(NHV_CASE_IGNORABLE_RANGES) then
+            give back no
+        end
+        if not nhv_two_col_ranges_ok(NHV_MARK_RANGES) then
+            give back no
+        end
+        if not nhv_two_col_ranges_ok(NHV_NFKC_UNSTABLE_RANGES) then
+            give back no
+        end
+        if not nhv_two_col_ranges_ok(NHV_DISALLOWED_STABLE_RANGES) then
+            give back no
+        end
+        if not nhv_two_col_ranges_ok(NHV_IDNA_PVALID_RANGES) then
+            give back no
+        end
+        if not nhv_two_col_ranges_ok(NHV_IDNA_CONTEXTJ_RANGES) then
+            give back no
+        end
+        if not nhv_two_col_ranges_ok(NHV_IDNA_CONTEXTO_RANGES) then
+            give back no
+        end
+        if not nhv_three_col_ranges_ok(NHV_CCC_RANGES, 1, 254) then
+            give back no
+        end
+        if not nhv_three_col_ranges_ok(NHV_JOINING_TYPE_RANGES, 1, 5) then
+            give back no
+        end
+        if not nhv_three_col_ranges_ok(NHV_BIDI_CLASS_RANGES, 1, 23) then
+            give back no
+        end
+        if not nhv_three_col_ranges_ok(NHV_SCRIPT_RANGES, 1, 5) then
+            give back no
+        end
+        if not nhv_uts46_single_ok(NHV_UTS46_SINGLE_RANGES) then
+            give back no
+        end
+        if not nhv_uts46_multi_ok(NHV_UTS46_MULTI_ROWS) then
+            give back no
+        end
+        if not nhv_nfd_table_ok() then
+            give back no
+        end
+        if not nhv_nfc_composition_ok() then
+            give back no
+        end
+        // Lowercase range table plus mapping value bound checks.
+        set tmi_prev to -1
+        for each tmi_row in NHV_LOWER_RANGES
+            if length(tmi_row) is not 3 then
+                give back no
+            end
+            if tmi_row[0] < 0 or tmi_row[0] > tmi_row[1] or tmi_row[1] > 1114111 then
+                give back no
+            end
+            if tmi_row[0] <= tmi_prev then
+                give back no
+            end
+            if tmi_row[0] + tmi_row[2] < 0 or tmi_row[1] + tmi_row[2] > 1114111 then
+                give back no
+            end
+            set tmi_prev to tmi_row[1]
+        end
+        // Whole-table checksums detect any altered generated row value.
+        if nhv_table_checksum(NHV_LOWER_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_lower then
+            give back no
+        end
+        if nhv_table_checksum(NHV_CASED_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_cased then
+            give back no
+        end
+        if nhv_table_checksum(NHV_CASE_IGNORABLE_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_case_ignorable then
+            give back no
+        end
+        if nhv_table_checksum(NHV_MARK_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_mark then
+            give back no
+        end
+        if nhv_table_checksum(NHV_NFD_TABLE) is not NHV_TABLE_CHECKSUMS.nhv_nfd then
+            give back no
+        end
+        if nhv_table_checksum(NHV_CCC_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_ccc then
+            give back no
+        end
+        if nhv_table_checksum(NHV_NFC_COMP_KEYS) is not NHV_TABLE_CHECKSUMS.nhv_nfc_keys then
+            give back no
+        end
+        if nhv_table_checksum(NHV_NFC_COMP_VALUES) is not NHV_TABLE_CHECKSUMS.nhv_nfc_values then
+            give back no
+        end
+        if nhv_table_checksum(NHV_NFKC_UNSTABLE_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_nfkc_unstable then
+            give back no
+        end
+        if nhv_table_checksum(NHV_DISALLOWED_STABLE_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_disallowed_stable then
+            give back no
+        end
+        if nhv_table_checksum(NHV_UTS46_SINGLE_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_uts46_single then
+            give back no
+        end
+        if nhv_table_checksum(NHV_UTS46_MULTI_ROWS) is not NHV_TABLE_CHECKSUMS.nhv_uts46_multi then
+            give back no
+        end
+        if nhv_table_checksum(NHV_IDNA_PVALID_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_idna_pvalid then
+            give back no
+        end
+        if nhv_table_checksum(NHV_IDNA_CONTEXTJ_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_idna_contextj then
+            give back no
+        end
+        if nhv_table_checksum(NHV_IDNA_CONTEXTO_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_idna_contexto then
+            give back no
+        end
+        if nhv_table_checksum(NHV_JOINING_TYPE_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_joining_type then
+            give back no
+        end
+        if nhv_table_checksum(NHV_BIDI_CLASS_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_bidi_class then
+            give back no
+        end
+        if nhv_table_checksum(NHV_SCRIPT_RANGES) is not NHV_TABLE_CHECKSUMS.nhv_script then
+            give back no
+        end
+        // Sampling + round-trip agreement between tables and lookup helpers.
+        if nhv_find_lower_range(65) is not 97 then
+            give back no
+        end
+        if nhv_find_lower_range(304) is not 304 then
+            give back no
+        end
+        if nhv_find_lower_range(7838) is not 223 then
+            give back no
+        end
+        if nhv_find_lower_range(66560) is not 66600 then
+            give back no
+        end
+        if nhv_ccc(768) is not 230 or nhv_ccc(803) is not 220 or nhv_ccc(2381) is not 9 then
+            give back no
+        end
+        if nhv_code_in_ranges(768, NHV_MARK_RANGES) is not yes or nhv_code_in_ranges(769, NHV_MARK_RANGES) is not yes then
+            give back no
+        end
+        if nhv_code_in_ranges(65, NHV_MARK_RANGES) is not no or nhv_code_in_ranges(48, NHV_MARK_RANGES) is not no then
+            give back no
+        end
+        if nhv_bidi_class(65) is not 1 or nhv_bidi_class(48) is not 4 or nhv_bidi_class(45) is not 6 then
+            give back no
+        end
+        if nhv_bidi_class(1488) is not 2 or nhv_bidi_class(1575) is not 3 or nhv_bidi_class(1632) is not 5 then
+            give back no
+        end
+        if nhv_bidi_class(769) is not 11 then
+            give back no
+        end
+        if nhv_bidi_class(8204) is not 10 then
+            give back no
+        end
+        if nhv_is_idna_pvalid_code(97) is not yes or nhv_is_idna_pvalid_code(769) is not yes then
+            give back no
+        end
+        if nhv_is_idna_pvalid_code(2381) is not yes then
+            give back no
+        end
+        if nhv_is_idna_pvalid_code(173) is not no then
+            give back no
+        end
+        if nhv_code_in_ranges(8204, NHV_IDNA_CONTEXTJ_RANGES) is not yes then
+            give back no
+        end
+        if nhv_code_in_ranges(8205, NHV_IDNA_CONTEXTJ_RANGES) is not yes then
+            give back no
+        end
+        if nhv_code_in_ranges(1632, NHV_IDNA_CONTEXTO_RANGES) is not yes then
+            give back no
+        end
+        if nhv_joining_type(1575) is not 2 or nhv_joining_type(1576) is not 3 then
+            give back no
+        end
+        if nhv_script_code(945) is not 1 or nhv_script_code(1488) is not 2 then
+            give back no
+        end
+        if nhv_script_code(19968) is not 5 then
+            give back no
+        end
+        // UTS46 mapping round trips and deterministic lowercasing samples.
+        if nhv_uts46_map_text("\uFF21") is not "a" then
+            give back no
+        end
+        if nhv_uts46_map_text("\uFB01") is not "fi" then
+            give back no
+        end
+        if nhv_uts46_map_text("a\u00ADb") is not "ab" then
+            give back no
+        end
+        if nhv_uts46_map_text("\u0130") is not "i\u0307" then
+            give back no
+        end
+        if nhv_uts46_map_text("\u1E9E") is not "\u00DF" then
+            give back no
+        end
+        // NFC/NFD round-trip samples, including Hangul and multi-mark.
+        set tmi_nfc1 to nhv_nfc_codepoints(nhv_nfd_expand([233]))
+        if tmi_nfc1 is nothing then
+            give back no
+        end
+        if length(tmi_nfc1) is not 1 or tmi_nfc1[0] is not 233 then
+            give back no
+        end
+        set tmi_nfc2 to nhv_nfc_codepoints(nhv_nfd_expand([44032]))
+        if tmi_nfc2 is nothing then
+            give back no
+        end
+        if length(tmi_nfc2) is not 1 or tmi_nfc2[0] is not 44032 then
+            give back no
+        end
+        set tmi_nfc3 to nhv_nfc_codepoints(nhv_nfd_expand([7847]))
+        if tmi_nfc3 is nothing then
+            give back no
+        end
+        if length(tmi_nfc3) is not 1 or tmi_nfc3[0] is not 7847 then
+            give back no
+        end
+        if NHV_UNICODE_VERSION is not "16.0" then
+            give back no
+        end
+        give back yes
+    end
+
+    to hostname_test_utf8_bytes_valid(sequence)
+        if not is_list(sequence) then
+            give back no
+        end
+        if length(sequence) > NHV_MAX_INPUT_OCTETS then
+            give back no
+        end
+        give back nhv_utf8_valid_bytes(sequence)
+    end
+
+    to hostname_test_char_code_from_bytes(sequence)
+        if not is_list(sequence) then
+            give back -1
+        end
+        if length(sequence) > NHV_MAX_INPUT_OCTETS then
+            give back -1
+        end
+        give back nhv_char_code_bytes(sequence)
+    end
+
+    to hostname_test_unicode_lowercase(value)
+        if not is_text(value) then
+            give back nothing
+        end
+        if length(bytes_from_text(value)) > NHV_MAX_INPUT_OCTETS then
+            give back nothing
+        end
+        give back nhv_unicode_lowercase_text(value)
+    end
+
+    to hostname_test_char_code(value)
+        if not is_text(value) then
+            give back -1
+        end
+        if length(bytes_from_text(value)) > NHV_MAX_INPUT_OCTETS then
+            give back -1
+        end
+        if length(value) is not 1 then
+            give back -1
+        end
+        give back nhv_char_code(value)
+    end
+
+    to hostname_test_codepoints(value)
+        if not is_text(value) then
+            give back nothing
+        end
+        if length(bytes_from_text(value)) > NHV_MAX_INPUT_OCTETS then
+            give back nothing
+        end
+        give back nhv_codepoints(value)
+    end
+
+    to hostname_test_unicode_table_checksums()
+        give back {
+            nhv_lower: 438774078,
+            nhv_cased: 639174833,
+            nhv_case_ignorable: 896770925,
+            nhv_nfd: 751024481,
+            nhv_ccc: 722071711,
+            nhv_nfc_keys: 378921140,
+            nhv_nfc_values: 617112673,
+            nhv_nfkc_unstable: 922277475,
+            nhv_disallowed_stable: 81264672,
+            nhv_uts46_single: 249526160,
+            nhv_uts46_multi: 634937551,
+            nhv_idna_pvalid: 764538434,
+            nhv_idna_contextj: 24614,
+            nhv_idna_contexto: 370286,
+            nhv_joining_type: 529710526,
+            nhv_bidi_class: 961230116,
+            nhv_script: 852996900,
+            nhv_mark: 883315043
+        }
     end
 
     export hostname_normalize, hostname_is_valid, hostname_split_labels, hostname_to_ascii, hostname_unicode_version, hostname_is_fqdn, hostname_is_ip_literal, hostname_is_numeric_host, hostname_is_single_label, hostname_is_ssrf_denied
