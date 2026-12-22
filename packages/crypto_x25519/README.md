@@ -98,18 +98,27 @@ expect keypair.private_key to be keypair.seed
 ### `x25519_is_all_zero(value)`
 
 Returns `yes` when `value` is an exactly 32-byte list, text, or 64-character
-hexadecimal text whose bytes are all zero, and `no` otherwise. A 32-character
-hex-looking string is ambiguous (raw 32-byte text versus a 16-byte hex form) and
-is therefore reported as `no` rather than being guessed. This predicate is
-deliberately total and never raises, so it differs from the key-parsing entry
-points (`x25519`, `x25519_base`, `x25519_clamp_scalar`, `x25519_keypair`),
-which reject that same ambiguous implicit text with a catchable error; use
-explicit records with this predicate too if you need to avoid the ambiguity.
-Shorter or longer
-containers are rejected without scanning. Explicit `{hex:...}`, `{text:...}`,
-and `{bytes:...}` records are intentionally not unwrapped by this predicate and
-return `no`; pass the record's contained list or text directly. This is the
-check used before a shared secret is returned.
+hexadecimal text whose bytes are all zero, and `no` otherwise.
+
+> **Fail-open predicate (not a rejection guard).** Malformed, wrong-width,
+> non-byte, or unsupported inputs return `no` and this helper never raises.
+> A standalone check like `if x25519_is_all_zero(secret)` would therefore
+> ACCEPT a malformed value as "not all zero". Never use this predicate as a
+> standalone rejection guard. The public `x25519()` path enforces the
+> fail-closed guard (`_x_shared_secret_rejected` / `_x_shared_secret_rejection_reason`)
+> and rejects malformed/wrong-width/non-byte/all-zero outputs as errors.
+> Use `x25519_is_all_zero` only to inspect already-validated 32-byte values.
+
+A 32-character hex-looking string is ambiguous (raw 32-byte text versus a
+16-byte hex form) and is therefore reported as `no` rather than being guessed.
+This predicate is deliberately total and never raises, so it differs from the
+key-parsing entry points (`x25519`, `x25519_base`, `x25519_clamp_scalar`,
+`x25519_keypair`), which reject that same ambiguous implicit text with a
+catchable error; use explicit records with this predicate too if you need to
+avoid the ambiguity. Shorter or longer containers are rejected without scanning.
+Explicit `{hex:...}`, `{text:...}`, and `{bytes:...}` records are intentionally
+not unwrapped by this predicate and return `no`; pass the record's contained
+list or text directly.
 
 ```redblue
 expect X.x25519_is_all_zero(hex.decode("0000000000000000000000000000000000000000000000000000000000000000")) to be yes

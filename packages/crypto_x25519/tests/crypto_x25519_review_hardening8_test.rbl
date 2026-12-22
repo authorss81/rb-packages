@@ -86,12 +86,28 @@ test "hardening8: ladder structural constant-time contract"
     expect contract.validation_in_hot_path to be no
     expect contract.native_constant_time_binding to be no
     expect contract.interpreter_timing_guaranteed to be no
-    expect length(contract.arithmetic) to be 16
+    expect length(contract.arithmetic) to be 17
     expect contract.arithmetic[0] to be "_x_add_canonical_raw"
     expect contract.arithmetic[9] to be "_x_cond_sub_p_11_raw_noguard"
     expect contract.raw_helper_guards to be yes
-    // Every listed hot-path primitive is a *_raw core; no checked/canonical
-    // validation wrapper is part of the secret-dependent loop.
+    expect contract.branchless_helper_guards to be yes
+    expect contract.unchecked_helper_guards to be yes
+    expect contract.validation_in_hot_path to be yes
+    expect contract.hot_path_guard_calls to be "per_branchless_entrypoint"
+    // The structural contract must name the actual branchless call graph and
+    // every branchless entry point must be guarded at the module boundary.
+    expect length(contract.hot_path_arithmetic) to be 17
+    for each name in contract.hot_path_arithmetic
+        expect text.contains(name, "_branchless") to be yes
+    end
+    expect contract.hot_path_arithmetic[0] to be "_x_add_canonical_branchless"
+    expect contract.hot_path_arithmetic[9] to be "_x_cond_sub_p_11_branchless"
+    expect contract.hot_path_arithmetic[10] to be "_x_encode_limbs_ladder_branchless"
+    expect contract.hot_path_arithmetic[11] to be "_x_carry_11_extra1_branchless"
+    expect contract.hot_path_arithmetic[12] to be "_x_carry_11_extra2_branchless"
+    expect contract.hot_path_arithmetic[16] to be "_x_reduce_scalar_branchless"
+    // Every listed hot-path primitive is a *_raw core; all raw and branchless
+    // entry points enforce their own fail-closed guards.
     for each name in contract.arithmetic
         expect text.contains(name, "_raw") to be yes
     end

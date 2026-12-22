@@ -68,7 +68,7 @@ test "fix339 review: every module-visible ladder encoder rejects non-canonical l
     expect X._x_encode_limbs_ladder(p_minus_1) to be X._x_encode_limbs(p_minus_1)
 end
 
-test "fix339 review: ladder hot-path noguard arithmetic matches maintained raw helpers"
+test "fix339 review: ladder hot-path noguard arithmetic matches branchless cores and reference vectors"
     import crypto_x25519 to X
     set m to 16777215
     set zero11 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -76,36 +76,56 @@ test "fix339 review: ladder hot-path noguard arithmetic matches maintained raw h
     set p_minus_1 to [16777196, m, m, m, m, m, m, m, m, m, 32767]
     set dense to [16777123, m, m, m, m, m, m, m, m, m, 16383]
     set cases to [zero11, one11, p_minus_1, dense]
+    // Compare guarded noguard/raw wrappers against the truly branchless cores
+    // (independent implementation path used by the ladder hot path).
     for each a in cases
-        expect X._x_sq_loop_noguard(a) to be X._x_sq_loop_raw(a)
-        expect X._x_inv_loop_noguard(a) to be X._x_inv_loop_raw(a)
-        expect X._x_mul_scalar_loop_noguard(a, 121665) to be X._x_mul_scalar_loop_raw(a, 121665)
-        expect X._x_encode_limbs_ladder_noguard(a) to be X._x_encode_limbs_ladder_raw(a)
+        expect X._x_sq_loop_noguard(a) to be X._x_sq_loop_branchless(a)
+        expect X._x_sq_loop_raw(a) to be X._x_sq_loop_branchless(a)
+        expect X._x_inv_loop_noguard(a) to be X._x_inv_loop_branchless(a)
+        expect X._x_inv_loop_raw(a) to be X._x_inv_loop_branchless(a)
+        expect X._x_mul_scalar_loop_noguard(a, 121665) to be X._x_mul_scalar_loop_branchless(a, 121665)
+        expect X._x_mul_scalar_loop_raw(a, 121665) to be X._x_mul_scalar_loop_branchless(a, 121665)
+        expect X._x_encode_limbs_ladder_noguard(a) to be X._x_encode_limbs_ladder_branchless(a)
+        expect X._x_encode_limbs_ladder_raw(a) to be X._x_encode_limbs_ladder_branchless(a)
         for each b in cases
-            expect X._x_mul_loop_noguard(a, b) to be X._x_mul_loop_raw(a, b)
-            expect X._x_add_canonical_noguard(a, b) to be X._x_add_canonical_raw(a, b)
-            expect X._x_sub_canonical_noguard(a, b) to be X._x_sub_canonical_raw(a, b)
+            expect X._x_mul_loop_noguard(a, b) to be X._x_mul_loop_branchless(a, b)
+            expect X._x_mul_loop_raw(a, b) to be X._x_mul_loop_branchless(a, b)
+            expect X._x_add_canonical_noguard(a, b) to be X._x_add_canonical_branchless(a, b)
+            expect X._x_add_canonical_raw(a, b) to be X._x_add_canonical_branchless(a, b)
+            expect X._x_sub_canonical_noguard(a, b) to be X._x_sub_canonical_branchless(a, b)
+            expect X._x_sub_canonical_raw(a, b) to be X._x_sub_canonical_branchless(a, b)
         end
     end
+    // Independent reference vectors (not self-referential wrapper-vs-wrapper).
+    expect X._x_add_canonical_branchless(p_minus_1, one11) to be zero11
+    expect X._x_sub_canonical_branchless(zero11, one11) to be p_minus_1
+    expect X._x_mul_scalar_loop_branchless(one11, 121665) to be [121665, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect X._x_sq_loop_branchless(one11) to be one11
+    expect X._x_mul_loop_branchless(p_minus_1, p_minus_1) to be one11
     set swapped0 to X._x_cswap_loop_noguard(dense, p_minus_1, one11, zero11, 0)
     set swapped1 to X._x_cswap_loop_noguard(dense, p_minus_1, one11, zero11, 1)
-    set raw0 to X._x_cswap_loop_raw(dense, p_minus_1, one11, zero11, 0)
-    set raw1 to X._x_cswap_loop_raw(dense, p_minus_1, one11, zero11, 1)
-    expect swapped0.x2 to be raw0.x2
-    expect swapped0.x3 to be raw0.x3
-    expect swapped0.z2 to be raw0.z2
-    expect swapped0.z3 to be raw0.z3
-    expect swapped1.x2 to be raw1.x2
-    expect swapped1.x3 to be raw1.x3
-    expect swapped1.z2 to be raw1.z2
-    expect swapped1.z3 to be raw1.z3
+    set b0 to X._x_cswap_loop_branchless(dense, p_minus_1, one11, zero11, 0)
+    set b1 to X._x_cswap_loop_branchless(dense, p_minus_1, one11, zero11, 1)
+    expect swapped0.x2 to be b0.x2
+    expect swapped0.x3 to be b0.x3
+    expect swapped0.z2 to be b0.z2
+    expect swapped0.z3 to be b0.z3
+    expect swapped1.x2 to be b1.x2
+    expect swapped1.x3 to be b1.x3
+    expect swapped1.z2 to be b1.z2
+    expect swapped1.z3 to be b1.z3
+    expect b0.x2 to be dense
+    expect b0.x3 to be p_minus_1
+    expect b1.x2 to be p_minus_1
+    expect b1.x3 to be dense
     // End-to-end ladder parity: the unchecked core, validated core, wrapper
-    // seam, and public API must all agree on maintained RFC 7748 vectors.
+    // seam, public API, and truly branchless core must all agree on RFC 7748.
     set base_u to X._x_from_bytes([9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
     set base_canonical to X._x_cond_sub_p_11(base_u)
     set secret to hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
     set clamped to X._x_clamp_bytes(secret)
     set expected to hex.decode("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+    expect X._x_ladder_branchless(clamped, base_canonical) to be expected
     expect X._x_ladder_core_unchecked(clamped, base_canonical) to be expected
     expect X._x_ladder_core(clamped, base_canonical) to be expected
     expect X._x_ladder(clamped, base_canonical) to be expected
@@ -235,7 +255,10 @@ test "fix339 review: every module-visible noguard helper fails closed on malform
     expect X._x_cond_sub_p_11_noguard(p_exact) to be zero11
     expect X._x_cond_sub_p_11_noguard(two_p_minus_1) to be p_minus_1
     // Carry/fold helpers reject malformed widths, non-numeric and out-of-range coefficients.
-    for each bad in bad_limbs
+    // Carry inputs legitimately accept coefficients up to _x_max_coeff (above the base limb),
+    // so the malformed coefficient case must exceed that exactness bound.
+    set over_max_coeff to [9007198717870081, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for each bad in ["notalist", short10, long12, nonnumeric, fractional, negative, over_max_coeff]
         set caught to no
         try
             X._x_carry_11_extra1_noguard(bad)
@@ -343,7 +366,11 @@ test "fix339 review: every module-visible noguard helper fails closed on malform
         expect caught to be "error"
         set caught to no
         try
-            X._x_reduce_scalar_noguard(bad)
+            if bad is over_base then
+                X._x_reduce_scalar_noguard([9007198717870081, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            else
+                X._x_reduce_scalar_noguard(bad)
+            end
         catch error of Runtime problem
             set caught to "error"
         end
@@ -377,7 +404,9 @@ test "fix339 review: every module-visible noguard helper fails closed on malform
         end
         expect caught to be "error"
     end
-    // Huge, negative, fractional and non-numeric repeated-squaring counts fail closed.
+    // Huge, negative, fractional, and non-numeric repeated-squaring counts fail closed.
+    // (NaN/Infinity are not constructible as values in Redblue; division by zero is a runtime error.)
+    set neg_zero to -0.0
     for each bad_count in [1.0e308, -1, 1.5, "x", yes]
         set caught to no
         try
@@ -398,6 +427,10 @@ test "fix339 review: every module-visible noguard helper fails closed on malform
         end
         expect caught to be "error"
     end
+    // Negative zero is normalized as a valid zero factor/bit/count in bounded numeric contexts.
+    set one11 to [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect X._x_mul_scalar_loop_noguard(one11, neg_zero) to be zero11
+    expect X._x_sq_n_loop_noguard(one11, neg_zero) to be one11
     // Encoder rejects non-canonical and top-limb-overflow values.
     for each bad in [p_exact, two_p_minus_1, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65536]]
         set caught to no
@@ -408,6 +441,7 @@ test "fix339 review: every module-visible noguard helper fails closed on malform
         end
         expect caught to be "error"
     end
+    expect X._x_encode_limbs_ladder_noguard(p_minus_1) to be X._x_encode_limbs_ladder_branchless(p_minus_1)
     expect X._x_encode_limbs_ladder_noguard(p_minus_1) to be X._x_encode_limbs_ladder_raw(p_minus_1)
     // cswap rejects malformed limbs and non-0/1 swap bits.
     for each bad_bit in [2, -1, 0.5, "x", yes]
@@ -429,3 +463,295 @@ test "fix339 review: every module-visible noguard helper fails closed on malform
         expect caught to be "error"
     end
 end
+
+test "fix339 review: every module-visible branchless helper fails closed on malformed inputs"
+    import crypto_x25519 to X
+    set m to 16777215
+    set zero11 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set one11 to [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set p_minus_1 to [16777196, m, m, m, m, m, m, m, m, m, 32767]
+    set p_exact to [16777197, m, m, m, m, m, m, m, m, m, 32767]
+    set p_plus_1 to [16777198, m, m, m, m, m, m, m, m, m, 32767]
+    set two_p_exact to [16777178, m, m, m, m, m, m, m, m, m, 65535]
+    set max11 to [m, m, m, m, m, m, m, m, m, m, m]
+    set short10 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set long12 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set nonnumeric to ["a", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set fractional to [1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set negative to [-1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set over_base to [16777216, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set over_max_coeff to [9007198717870081, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set bad_limbs to ["notalist", short10, long12, nonnumeric, fractional, negative, over_base]
+    // Conditional subtraction branchless seam rejects malformed and >= 2p.
+    for each bad in bad_limbs
+        set caught to no
+        try
+            X._x_cond_sub_p_11_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    for each bad in [two_p_exact, max11]
+        set caught to no
+        try
+            X._x_cond_sub_p_11_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    expect X._x_cond_sub_p_11_branchless(p_exact) to be zero11
+    expect X._x_cond_sub_p_11_branchless(p_minus_1) to be p_minus_1
+    // Carry branchless seams reject malformed widths and out-of-range inputs.
+    for each bad in ["notalist", short10, long12, nonnumeric, fractional, negative, over_max_coeff]
+        set caught to no
+        try
+            X._x_carry_11_extra1_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_carry_11_extra2_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    for each bad in ["notalist", zero11, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], over_max_coeff]
+        set caught to no
+        try
+            X._x_carry_12_extra1_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    for each bad in ["notalist", zero11, [9007198717870081, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
+        set caught to no
+        try
+            X._x_carry_21_extra2_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    // Fold branchless seam rejects bad widths, nonzero discarded limb 12,
+    // non-canonical values, and malformed limbs.
+    for each bad in ["notalist", short10, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], fractional, negative, over_base]
+        set caught to no
+        try
+            X._x_fold_255_fixed_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    // Canonical add/sub branchless seams reject malformed and >= p operands.
+    for each bad in [p_exact, p_plus_1, two_p_exact, max11]
+        for each side in ["left", "right"]
+            set caught to no
+            try
+                if side is "left" then
+                    X._x_add_canonical_branchless(bad, zero11)
+                else
+                    X._x_add_canonical_branchless(zero11, bad)
+                end
+            catch error of Runtime problem
+                set caught to "error"
+            end
+            expect caught to be "error"
+            set caught to no
+            try
+                if side is "left" then
+                    X._x_sub_canonical_branchless(bad, zero11)
+                else
+                    X._x_sub_canonical_branchless(zero11, bad)
+                end
+            catch error of Runtime problem
+                set caught to "error"
+            end
+            expect caught to be "error"
+        end
+    end
+    for each bad in bad_limbs
+        set caught to no
+        try
+            X._x_add_canonical_branchless(bad, zero11)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_sub_canonical_branchless(bad, zero11)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    // Product/scalar reduction and arithmetic branchless seams reject bad shapes/ranges.
+    for each bad in bad_limbs
+        set caught to no
+        try
+            X._x_mul_loop_branchless(bad, zero11)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_mul_loop_branchless(zero11, bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_sq_loop_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_reduce_product_21_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            if bad is over_base then
+                X._x_reduce_scalar_branchless(over_max_coeff)
+            else
+                X._x_reduce_scalar_branchless(bad)
+            end
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_mul_scalar_loop_branchless(bad, 121665)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_inv_loop_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_sq_n_loop_branchless(bad, 2)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_encode_limbs_ladder_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+        set caught to no
+        try
+            X._x_cswap_loop_branchless(bad, zero11, zero11, zero11, 0)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    // Encoder branchless seam rejects non-canonical and top-limb overflow values.
+    for each bad in [p_exact, p_plus_1, max11, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65536]]
+        set caught to no
+        try
+            X._x_encode_limbs_ladder_branchless(bad)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    expect X._x_encode_limbs_ladder_branchless(p_minus_1) to be X._x_encode_limbs(p_minus_1)
+    // Scalar factor and repeated-squaring count guards.
+    for each bad_factor in [1.0e308, -1, 1.5, "x", 536870913]
+        set caught to no
+        try
+            X._x_mul_scalar_loop_branchless(one11, bad_factor)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    for each bad_count in [1.0e308, -1, 1.5, "x", yes]
+        set caught to no
+        try
+            X._x_sq_n_loop_branchless(one11, bad_count)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    // Conditional swap branchless seam rejects malformed limbs and non-0/1 bits.
+    for each bad_bit in [2, -1, 0.5, "x", yes]
+        set caught to no
+        try
+            X._x_cswap_loop_branchless(one11, zero11, zero11, zero11, bad_bit)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    for each bad in bad_limbs
+        set caught to no
+        try
+            X._x_cswap_loop_branchless(zero11, zero11, zero11, bad, 0)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+end
+
+test "fix339 review: ladder branchless seam rejects malformed scalars and noncanonical u"
+    import crypto_x25519 to X
+    set m to 16777215
+    set p_exact to [16777197, m, m, m, m, m, m, m, m, m, 32767]
+    set base_u to X._x_from_bytes([9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    set base_canonical to X._x_cond_sub_p_11(base_u)
+    set secret to hex.decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+    set clamped to X._x_clamp_bytes(secret)
+    set unclamped to secret
+    set short_scalar to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set long_scalar to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set bad_byte_scalar to [256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set nonnumeric_scalar to ["a", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for each bad_scalar in ["notalist", short_scalar, long_scalar, bad_byte_scalar, nonnumeric_scalar, unclamped]
+        set caught to no
+        try
+            X._x_ladder_branchless(bad_scalar, base_canonical)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    for each bad_u in ["notalist", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], p_exact, [m, m, m, m, m, m, m, m, m, m, m]]
+        set caught to no
+        try
+            X._x_ladder_branchless(clamped, bad_u)
+        catch error of Runtime problem
+            set caught to "error"
+        end
+        expect caught to be "error"
+    end
+    set expected to hex.decode("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
+    expect X._x_ladder_branchless(clamped, base_canonical) to be expected
+end
+

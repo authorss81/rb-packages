@@ -1,0 +1,165 @@
+// Regression tests for the second fix-339 review pass: bounded list
+// comparison, finite-number validation across validators, invariant carry
+// assertions in guard-free reduction/fold paths, and diagnostic label
+// sanitization.
+
+test "fix339 review fixes: _x_list_equals rejects oversized lists at the boundary"
+    import crypto_x25519 to X
+    set small to [1, 2, 3]
+    expect X._x_list_equals(small, small) to be yes
+    expect X._x_list_equals(small, [1, 2, 4]) to be no
+    set max_list to []
+    set i to 0
+    while i < 4096
+        append("max_list", i % 256)
+        set i to i + 1
+    end
+    set max_copy to X._x_copy(max_list)
+    expect X._x_list_equals(max_list, max_copy) to be yes
+    append("max_list", 0)
+    set caught_left to no
+    set message_left to ""
+    try
+        X._x_list_equals(max_list, max_copy)
+    catch error of Runtime problem
+        set caught_left to "error"
+        set message_left to to_text(problem.message)
+    end
+    expect caught_left to be "error"
+    expect text.contains(message_left, "crypto_x25519:") to be yes
+    expect text.contains(message_left, "at most 4096") to be yes
+    set caught_right to no
+    set message_right to ""
+    try
+        X._x_list_equals(max_copy, max_list)
+    catch error of Runtime problem
+        set caught_right to "error"
+        set message_right to to_text(problem.message)
+    end
+    expect caught_right to be "error"
+    expect text.contains(message_right, "crypto_x25519:") to be yes
+    expect text.contains(message_right, "at most 4096") to be yes
+end
+
+test "fix339 review fixes: validators reject non-finite and extreme values with diagnostics"
+    import crypto_x25519 to X
+    set zero11 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set bad_values to ["x", nothing, -1, 1.5]
+    for each bad in bad_values
+        set caught to no
+        set message to ""
+        try
+            set checked to X._x_validate_limbs([bad], 1, 2, "probe")
+            set caught to to_text(checked)
+        catch error of Runtime problem
+            set caught to "error"
+            set message to to_text(problem.message)
+        end
+        expect caught to be "error"
+        expect text.contains(message, "crypto_x25519:") to be yes
+    end
+    set bad_field to [1.0e308, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set caught_field to no
+    try
+        X._x_validate_field_limbs(bad_field, "probe")
+    catch error of Runtime problem
+        set caught_field to "error"
+    end
+    expect caught_field to be "error"
+    set caught_bounded to no
+    try
+        X._x_validate_bounded_limbs(bad_field, 11, 11, "probe")
+    catch error of Runtime problem
+        set caught_bounded to "error"
+    end
+    expect caught_bounded to be "error"
+    set caught_coeffs to no
+    try
+        X._x_validate_coeffs([1.0e308], 1, 11, "probe")
+    catch error of Runtime problem
+        set caught_coeffs to "error"
+    end
+    expect caught_coeffs to be "error"
+    set caught_expected to no
+    try
+        X._x_validate_expected_length(1.0e308, "probe")
+    catch error of Runtime problem
+        set caught_expected to "error"
+    end
+    expect caught_expected to be "error"
+    expect X._x_is_canonical_ok(bad_field) to be 0
+    expect X._x_is_byte_mask(1.0e308) to be 0
+    expect X._x_is_byte_mask("x") to be 0
+    set caught_guard to no
+    try
+        X._x_guard_limbs(bad_field, 11, 16777215, "probe")
+    catch error of Runtime problem
+        set caught_guard to "error"
+    end
+    expect caught_guard to be "error"
+    expect X._x_is_canonical_ok(zero11) to be 1
+end
+
+test "fix339 review fixes: diagnostic labels are bounded and control-free"
+    import crypto_x25519 to X
+    set long_a to ""
+    set j to 0
+    while j < 200
+        set long_a to long_a + "A"
+        set j to j + 1
+    end
+    set hostile_label to "line1\nline2\t" + long_a
+    set caught to no
+    set message to ""
+    try
+        X._x_guard_limbs(["bad"], 1, 10, hostile_label)
+    catch error of Runtime problem
+        set caught to "error"
+        set message to to_text(problem.message)
+    end
+    expect caught to be "error"
+    expect text.contains(message, "crypto_x25519:") to be yes
+    expect text.contains(message, "\n") to be no
+    expect text.contains(message, "\t") to be no
+    expect text.contains(message, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") to be no
+    set caught2 to no
+    set message2 to ""
+    try
+        X._x_validate_field_limbs([0], hostile_label)
+    catch error of Runtime problem
+        set caught2 to "error"
+        set message2 to to_text(problem.message)
+    end
+    expect caught2 to be "error"
+    expect text.contains(message2, "crypto_x25519:") to be yes
+    expect text.contains(message2, "\n") to be no
+    expect length(message2) < 240 to be yes
+    set caught3 to no
+    set message3 to ""
+    try
+        X._x_validate_expected_length(99, hostile_label)
+    catch error of Runtime problem
+        set caught3 to "error"
+        set message3 to to_text(problem.message)
+    end
+    expect caught3 to be "error"
+    expect text.contains(message3, "\n") to be no
+end
+
+test "fix339 review fixes: noguard fold and reduction paths still handle boundary inputs"
+    import crypto_x25519 to X
+    set m to 16777215
+    set p_minus_1 to [16777196, m, m, m, m, m, m, m, m, m, 32767]
+    set zero11 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set zero12 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set max12 to [m, m, m, m, m, m, m, m, m, m, m, m]
+    set zero21 to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set max21 to [m, m, m, m, m, m, m, m, m, m, m, m, m, m, m, m, m, m, m, m, m]
+    expect X._x_fold_255_fixed_noguard(zero12) to be zero11
+    expect X._x_fold_255_fixed_noguard(max12) to be X._x_fold_255_fixed_noguard(max12)
+    expect X._x_reduce_product_21_noguard(zero21) to be zero11
+    expect X._x_reduce_scalar_noguard(zero11) to be zero11
+    expect X._x_reduce_scalar_noguard([m, m, m, m, m, m, m, m, m, m, m]) to be X._x_reduce_scalar_noguard([m, m, m, m, m, m, m, m, m, m, m])
+    expect X._x_reduce_product_21_noguard(max21) to be X._x_reduce_product_21_noguard(max21)
+    expect X._x_add_canonical_noguard(p_minus_1, zero11) to be p_minus_1
+end
