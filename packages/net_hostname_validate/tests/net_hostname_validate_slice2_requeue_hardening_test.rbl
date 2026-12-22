@@ -1,6 +1,6 @@
 // Slice 2 requeue hardening: newly probed failure paths per public function.
 // Covers structural A-label delimiter malformations, compatibility confusables
-// not covered by earlier corpora, padded A-label normalization, numeric label
+// not covered by earlier corpora, padded A-label rejection, numeric label
 // splitting, cross-API boundary agreement, and an exhaustive BMP single-label
 // consistency sweep. Uses only the public API and preserves all earlier suites.
 
@@ -40,13 +40,13 @@ test "slice2 requeue hostname_to_ascii rejects A-label delimiter malformations a
     expect net_hostname_validate.hostname_to_ascii("192.168.0.256.") to be "192.168.0.256."
 end
 
-test "slice2 requeue hostname_normalize rejects root and trims padded A-labels at the input guard"
+test "slice2 requeue hostname_normalize rejects root and padded A-labels at the input guard"
     import net_hostname_validate
     expect net_hostname_validate.hostname_normalize(" \tXN--MNCHEN-3YA.\r\n") to be nothing
     expect net_hostname_validate.hostname_normalize("\r\n . \t") to be nothing
     expect net_hostname_validate.hostname_normalize("\u1E9E.") to be "xn--zca"
     expect net_hostname_validate.hostname_normalize(" 192.168.0.1 ") to be nothing
-    // A padded name of exactly 1024 ASCII octets still normalizes; 1025 does not.
+    // A padded name of exactly 1024 ASCII octets is still rejected; 1025 is too.
     set pad_left to ""
     set pad_index to 0
     while pad_index < 500
@@ -65,7 +65,7 @@ test "slice2 requeue hostname_normalize rejects root and trims padded A-labels a
     set too_long to pad_left + "x" + pad_right + " "
     expect length(too_long) to be 1025
     expect net_hostname_validate.hostname_normalize(too_long) to be nothing
-    // Whitespace-only input trims to empty and remains rejected at every size.
+    // Whitespace-only input remains rejected at every size (padding is never trimmed).
     set spaces1024 to ""
     set spaces_index to 0
     while spaces_index < 1024

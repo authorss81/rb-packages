@@ -159,15 +159,15 @@ test "hostname_to_ascii rejects format, private-use, noncharacter, and bidi code
     end
 end
 
-test "hostname_to_ascii rejects Unicode dot and slash look-alikes"
+test "hostname_to_ascii maps UTS46 full stops and rejects other dot and slash look-alikes"
     import net_hostname_validate
-    // UTS46 maps U+3002, U+FF0E, and U+FF61 to ASCII "." before splitting.
-    set mapped_dots to ["\u3002", "\uFF0E", "\uFF61"]
-    for each mapped_dot in mapped_dots
-        set good_name to "example" + mapped_dot + "com"
-        expect net_hostname_validate.hostname_to_ascii(good_name) to be "example.com"
-        expect net_hostname_validate.hostname_is_valid(good_name) to be yes
-        expect net_hostname_validate.hostname_split_labels(good_name) to be ["example", "com"]
+    // UTS46 full-stop variants are label separators.
+    set full_stops to ["\u3002", "\uFF0E", "\uFF61"]
+    for each full_stop in full_stops
+        set mapped_name to "example" + full_stop + "com"
+        expect net_hostname_validate.hostname_to_ascii(mapped_name) to be "example.com"
+        expect net_hostname_validate.hostname_is_valid(mapped_name) to be yes
+        expect net_hostname_validate.hostname_split_labels(mapped_name) to be ["example", "com"]
     end
     set look_alikes to ["\uFF0F", "\uFF3C", "\u2044", "\u2215"]
     for each look_alike in look_alikes

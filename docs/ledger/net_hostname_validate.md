@@ -811,3 +811,24 @@ still passes.
   warnings.
 
 No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Final review hardening record (pkg-net-117)
+
+- `nhv_canonical_order` now enforces its own `NHV_MAX_NFD_CODEPOINTS` bound and
+  a 16-bit segment-position guard, returning `nothing` fail-closed on bypass;
+  `nhv_nfc_codepoints` propagates that failure.
+- Generated Unicode/IDNA/bidi tables are documented module-private immutable
+  constants; regression tests prove importer constant access is blocked and
+  mutations of returned rows/caller lists never alter tables or later lookups.
+- Removed scratch probe artifacts `tests/_probe_test.rbl`,
+  `tests/_probe_gen_test.rbl`, and package-root `_scan.rb`.
+- Replaced vacuous slice 9 assertions with fixed version parts, pinned
+  independent checksums for all 18 generated tables, and fixed public mapping
+  outputs across every table family.
+- Added bounded `nhv_codepoints`/`nhv_char_code` seams and a final-review suite
+  fuzzing malformed UTF-8 boundaries, single-byte space, scalar boundaries,
+  NUL handling, and the explicit Redblue no-malformed-Text limitation.
+- Audited host-category predicates against differential URL/SSRF edge forms
+  (fullwidth/mapped separators and brackets, mapped IPv6, compression weight,
+  embedded IPv4 leading zeros, zone IDs, trailing dots, numeric/hex/octal
+  forms, and numeric final labels) and pinned the matrix in tests.

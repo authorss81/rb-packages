@@ -1,6 +1,6 @@
 // Slice 3.5 residual edge-case hardening: non-RTL digit scripts and their bidi
-// contexts, strict-versus-normalizing ASCII padding behavior around the root
-// and ordinary names, and canonical A-label handling for RTL and sharp-s
+// contexts, consistent rejection of ASCII padding around the root and
+// ordinary names, and canonical A-label handling for RTL and sharp-s
 // labels with trailing dots. These tests use only the public API and preserve
 // every earlier suite in this package.
 
@@ -29,7 +29,7 @@ test "slice3.5 non-RTL and RTL digit scripts stay canonical"
     end
 end
 
-test "slice3.5 strict APIs reject ASCII padding while normalize trims it"
+test "slice3.5 all public APIs reject ASCII padding without trimming"
     import net_hostname_validate
     set padded to " \t\r\nExample.COM.\n\r\t "
     expect net_hostname_validate.hostname_normalize(padded) to be nothing

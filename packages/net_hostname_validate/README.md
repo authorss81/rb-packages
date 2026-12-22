@@ -140,8 +140,11 @@ net_hostname_validate.hostname_unicode_version() // "16.0"
   input. All documented octet bounds use UTF-8 byte counts rather than
   character counts.
 - Raw C0, DEL, C1, format, private-use, noncharacter, and bidi control code
-  points are rejected inside labels. Unicode dot and slash look-alikes are not
-  treated as separators.
+  points are rejected inside labels. The UTS46 full-stop variants U+3002,
+  U+FF0E, and U+FF61 are mapped to ASCII label separators before splitting;
+  other Unicode dot and slash look-alikes are rejected. UTS46 lowercasing is
+  simple-style, so capital sigma maps to small sigma rather than final sigma,
+  while an explicit final sigma is preserved.
 - Punycode decoding bounds the accumulated delta and continuation weight. A
   valid A-label only represents code points in `0..0x10FFFF`, so crafted
   deeply nested digit runs cannot overflow the integer arithmetic or force
@@ -331,6 +334,26 @@ inet_aton forms such as `2130706433`, `0x7f.1`, and `127.1`),
 end in a numeric-only label). The existing permissive `hostname_is_valid`
 contract is unchanged. `hostname_is_ip_literal` follows RFC 3986 dec-octet
 rules and rejects leading zeros in multi-digit IPv4 octets (including embedded
-IPv4 in IPv6 forms) to avoid octal-parser differentials. Test-only seams (`hostname_test_utf8_bytes_valid`,
-`hostname_test_char_code_from_bytes`, `hostname_test_unicode_lowercase`) now
-enforce the same 1,024-octet input bound as public APIs and fail closed above it.
+IPv4 in IPv6 forms) to avoid octal-parser differentials. Host-category
+predicates are audited against URL/SSRF parser differentials: fullwidth and
+UTS46-mapped separators/brackets, ignored soft hyphens, trailing root dots,
+IPv6 compression weight rules (including embedded IPv4 tails), malformed
+brackets, zone identifiers, hex/octal/short numeric forms, and numeric final
+labels are all pinned in the final-review suite.
+
+Unicode tables are module-private immutable constants; importers cannot access
+constant properties, and returned rows/test results are independent values, so
+caller mutation cannot alter validation tables. The final-review suite pins
+independent table checksums and fixed mapping outputs rather than relying on a
+self-referential integrity predicate.
+
+Malformed UTF-8 limitation: Redblue's `bytes_text` refuses invalid UTF-8 before
+a Text value can exist, so public hostname APIs cannot receive malformed bytes
+as Text; they reject byte-list payloads at the `is_text` type guard and
+fail-closed on the bounded decoder seams. Test-only internal seams
+(`hostname_test_utf8_bytes_valid`, `hostname_test_char_code_from_bytes`,
+`hostname_test_unicode_lowercase`, `hostname_test_codepoints`,
+`hostname_test_char_code`, `hostname_test_unicode_table_checksums`) enforce the
+same 1,024-octet input bound as public APIs and fail closed above it. The
+UTF-8 decoder and `nhv_char_code`/`nhv_codepoints` seam are fuzzed directly
+against independent encoding boundaries.

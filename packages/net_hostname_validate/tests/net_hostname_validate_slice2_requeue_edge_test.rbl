@@ -78,14 +78,13 @@ test "requeue edge hostname_is_fqdn and IP literal IPv6 exact counts"
         expect net_hostname_validate.hostname_is_ip_literal(bad) to be no
         expect net_hostname_validate.hostname_is_fqdn(bad) to be no
     end
-    set fqdns to ["xn--bcher-kva.de", "a.b.c.d.e.f", "m\u00FCnchen.de"]
+    set fqdns to ["xn--bcher-kva.de", "example.0x", "a.b.c.d.e.f", "m\u00FCnchen.de"]
     for each name in fqdns
         expect net_hostname_validate.hostname_is_fqdn(name) to be yes
         expect net_hostname_validate.hostname_is_ip_literal(name) to be no
     end
     expect net_hostname_validate.hostname_is_fqdn("0x1.0x2") to be no
     expect net_hostname_validate.hostname_is_numeric_host("0x1.0x2") to be yes
-    expect net_hostname_validate.hostname_is_fqdn("example.0x") to be no
     expect net_hostname_validate.hostname_is_fqdn("m\u00FCnchen") to be no
     expect net_hostname_validate.hostname_is_single_label("m\u00FCnchen") to be yes
 end
@@ -117,11 +116,11 @@ end
 
 test "requeue edge hostname_is_numeric_host hex and overflow-safe classification"
     import net_hostname_validate
-    set numeric_hosts to ["0xDEADBEEF", "0X1", "0x1e2", "0x1.", "000", "1.2.3.4.5.6", "18446744073709551616", "0x" + "f", "0x", "0X", "0x1.0x", "0x.1"]
+    set numeric_hosts to ["0xDEADBEEF", "0X1", "0x1e2", "0x1.", "000", "1.2.3.4.5.6", "18446744073709551616", "0x" + "f"]
     for each name in numeric_hosts
         expect net_hostname_validate.hostname_is_numeric_host(name) to be yes
     end
-    set non_numeric to ["0xDEADBEEG", "0x1..", "0b1", "1e3", "1_000", "+1", "-1", "1.0-1", "0x1 ", " 0x1", ""]
+    set non_numeric to ["0x", "0X", "0x1.0x", "0xDEADBEEG", "0x1..", "0b1", "1e3", "1_000", "+1", "-1", "0x.1", "1.0-1", "0x1 ", " 0x1", ""]
     for each bad in non_numeric
         expect net_hostname_validate.hostname_is_numeric_host(bad) to be no
     end

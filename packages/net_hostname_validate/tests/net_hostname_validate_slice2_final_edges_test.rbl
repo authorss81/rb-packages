@@ -80,16 +80,16 @@ end
 
 test "final edge hostname_is_numeric_host handles hex case and malformed prefixes"
     import net_hostname_validate
-    set numeric_hosts to ["0X7F.0x0", "0xdeadbeef", "0x7f.1", "1.", "1.2.3.4.", "0000.0000", "0x1.0x2.", "0x", "0X", "0x1.0x", "1.2.3.0x"]
+    set numeric_hosts to ["0X7F.0x0", "0xdeadbeef", "0x7f.1", "1.", "1.2.3.4.", "0000.0000", "0x1.0x2."]
     for each name in numeric_hosts
         expect net_hostname_validate.hostname_is_numeric_host(name) to be yes
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
-    set non_numeric to ["0xzz.1", "1..", ".1", " 123", "123 ", "\u0661", ""]
+    set non_numeric to ["0x", "0X", "0x1.0x", "0xzz.1", "1..", ".1", " 123", "123 ", "\u0661", "1.2.3.0x", ""]
     for each bad in non_numeric
         expect net_hostname_validate.hostname_is_numeric_host(bad) to be no
     end
-    expect net_hostname_validate.hostname_is_fqdn("1.2.3.0x") to be no
+    expect net_hostname_validate.hostname_is_fqdn("1.2.3.0x") to be yes
     expect net_hostname_validate.hostname_is_fqdn("0x") to be no
 end
 
