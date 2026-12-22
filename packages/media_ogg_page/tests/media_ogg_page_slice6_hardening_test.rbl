@@ -216,7 +216,7 @@ test "direct stream helper bounds fragmented pending work"
     // Oversized pending cursors are rejected before copying or appending.
     set oversized_pending to []
     set index to 0
-    while index < 513
+    while index < 65308
         append("oversized_pending", 0)
         set index to index + 1
     end
@@ -235,30 +235,41 @@ test "direct stream helper bounds fragmented pending work"
     end
     expect caught to be yes
 
-    // One-byte fragmentation of a >512-byte page stops at the bound rather
-    // than copying a growing pending buffer for every byte of a large page.
+    // A full maximum-size page (65307 bytes) accumulates across fragmented
+    // direct-helper calls without quadratic body buffering.
     set big_body to []
     set index to 0
-    while index < 1500
+    while index < 65025
         append("big_body", index % 251)
         set index to index + 1
     end
-    set big_page to P.build_page({body: big_body, bos: yes, eos: yes, sequence: 0, serial: 92})
-    expect length(big_page) > 512 to be yes
+    set laces to []
+    set index to 0
+    while index < 255
+        append("laces", 255)
+        set index to index + 1
+    end
+    set big_page to P.build_page({body: big_body, segments: laces, bos: yes, sequence: 0, serial: 92})
+    expect length(big_page) to be 65307
     set state2 to {serials: [], last: collections.defaultdict(nothing)}
     set pending2 to nothing
-    set calls to 0
-    set caught to no
-    try
-        for each byte in big_page
-            set calls to calls + 1
-            set result to P._mop_stream_check_chunk([byte], nothing, state2, pending2)
-            set state2 to result.state
-            set pending2 to result.pending
+    set offset to 0
+    set checked2 to nothing
+    while offset < length(big_page)
+        set stop to offset + 1024
+        if stop > length(big_page) then
+            set stop to length(big_page)
         end
-    catch error of Runtime
-        set caught to yes
+        set piece to P._mop_slice(big_page, offset, stop)
+        set checked2 to P._mop_stream_check_chunk(piece, nothing, state2, pending2)
+        expect checked2.ok to be yes
+        set state2 to checked2.state
+        set pending2 to checked2.pending
+        set offset to stop
     end
-    expect caught to be yes
-    expect calls <= 513 to be yes
+    set finished to P.build_page({body: [7], segments: [1], continued: yes, eos: yes, sequence: 1, serial: 92})
+    set checked3 to P._mop_stream_check_chunk(finished, nothing, state2, pending2)
+    expect checked3.ok to be yes
+    expect length(checked3.pending.buf) to be 0
+    expect checked3.pending.need to be 0
 end

@@ -238,13 +238,14 @@ from its segment table, with `from_page: yes` added to the result. Any longer
 `OggS`-prefixed input that is not exactly one complete valid page (including
 corrupt headers and concatenated multi-page input) raises a catchable
 `media_ogg_page:` error instead of being silently reinterpreted as a lacing
-table. A short raw table whose bytes happen to start with `OggS` (fewer than 27
-bytes, shorter than any Ogg page header) is still accepted as a raw lacing
-table. To remove all `OggS`-prefix ambiguity, pass an explicit mode:
-`from_page: no` (also `"raw"` or `"table"`) forces raw table interpretation
-even for a page whose ledger bytes begin with `OggS`; `from_page: yes` (also
-`"page"`, or call `page_lacing(page)`) requires a complete valid page and
-raises a catchable `media_ogg_page:` error for anything else.
+table. Any input that begins with the four `OggS` bytes is treated as an
+attempted page in auto mode, even when it is shorter than a page header (for
+example `"OggS"`), and raises if it is not a complete valid page. To remove
+all `OggS`-prefix ambiguity, pass an explicit mode: `from_page: no` (also
+`"raw"` or `"table"`) forces raw table interpretation even for bytes that
+begin with `OggS`; `from_page: yes` (also `"page"`, or call
+`page_lacing(page)`) requires a complete valid page and raises a catchable
+`media_ogg_page:` error for anything else.
 
 ### `build_page(options)`
 
@@ -265,10 +266,8 @@ options record accepts:
   to 65,025 zero bytes). Pass `body` explicitly (including `body: []` for an
   empty body) instead of relying on synthesis.
 - `header_type` (`0` to `7`), or the booleans `continued`, `bos`, and `eos`
-- `granule_position` (signed `-2^63` through `2^63-1` by default; pass
-  `unsigned_granule: yes` — also `granule_unsigned` or
-  `granule_unsigned_mode` — to encode an unsigned `0` through `2^64-1` bit
-  pattern), `serial`, and `sequence`. A bare Redblue
+- `granule_position` (signed `-2^63` through `2^63-1`, or an unsigned
+  `0` through `2^64-1` bit pattern), `serial`, and `sequence`. A bare Redblue
   number outside the exact integer range `-2^53+1` through `2^53-1` is rejected;
   pass a `decimal` or decimal text value for larger positions. Both decimal text
   and direct `decimal` values are bounded to at most 64 characters and must be
@@ -315,8 +314,6 @@ exports the validated `_mop_*` helper functions used by the test suite
 other `_mop_*` helpers listed in the module `export` section). They are not
 needed for normal use of the public API but are stable, catchable-error
 surfaces: malformed arguments raise a `media_ogg_page:` `Runtime` error. The
-mutable cache fields `_mop_crc_table_cache` and `_mop_xor_table_cache` are
-deliberately *not* exported; callers must use the public API or fresh helper
-results rather than mutating module state. `_mop_stream_check_chunk` bounds
-its pending buffer so direct callers cannot trigger quadratic fragmentation
-work; use `validate_stream_chunks` for large fragmented streams.
+private canonical cache `_mop_crc_cache` is deliberately *not* exported;
+callers must use the public API or the independent copy results returned by the
+table helpers rather than mutating module state.

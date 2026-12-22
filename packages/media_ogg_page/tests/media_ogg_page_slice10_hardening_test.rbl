@@ -1,0 +1,201 @@
+// Round-10 review hardening: decimal precision budgeting before text
+// conversion, total malformed-text predicates, removal of the unchecked CRC
+// helper, and full maximum-page stream accumulation.
+
+test "decimal bounding rejects oversized precision before to_text"
+    import media_ogg_page to P
+    set zeros to ""
+    set index to 0
+    while index < 1000
+        set zeros to zeros + "0"
+        set index to index + 1
+    end
+    set trailing to decimal.from_text("1." + zeros)
+    expect P._mop_decimal_is_bounded(trailing) to be yes
+    expect to_text(P._mop_decimal(trailing, "offset")) to be "1"
+    expect P._mop_decimal_is_bounded(decimal.from_text("99999999999999999999.999999999999999999")) to be yes
+    expect P._mop_decimal_is_bounded(decimal.from_text("100000000000000000000000000000000000000")) to be no
+    expect P._mop_decimal_is_bounded(decimal.from_text("-100000000000000000000000000000000000000")) to be no
+    expect P._mop_decimal_is_bounded(1) to be no
+    expect P._mop_decimal_is_bounded("1") to be no
+    expect P._mop_decimal_is_bounded(decimal.from_text("0.000000000000000001")) to be yes
+    set non_whole to decimal.from_text("0.000000000000000001")
+    expect P._mop_decimal_is_finite(non_whole) to be yes
+    set caught to no
+    try
+        P._mop_decimal(non_whole, "offset")
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        P._mop_decimal("1" + zeros, "offset")
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        P._mop_decimal("1e5", "offset")
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+end
+
+test "half-open malformed text and oversized predicates stay total"
+    import media_ogg_page to P
+    set family to "👨‍👩‍👧‍👦"
+    expect P._mop_text_within_byte_cap(family, 24) to be no
+    expect P._mop_text_within_byte_cap(family, 25) to be yes
+    expect P._mop_text_utf8_len_capped(family, 24) to be -1
+    expect P._mop_text_utf8_len_capped(family, 25) to be 25
+    set caught to no
+    try
+        P._mop_text_within_byte_cap(family, -1)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        P._mop_text_utf8_len_capped(42, 10)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        P._mop_text_utf8_len_capped("x", 1048577)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    // Total predicates and validators reject oversized text with `no`.
+    set over to ""
+    set block to "a"
+    set n to 65308
+    while n > 0
+        if n % 2 is 1 then
+            set over to over + block
+        end
+        set n to math.floor(n / 2)
+        if n > 0 then
+            set block to block + block
+        end
+    end
+    expect length(over) to be 65308
+    expect P.is_ogg_page(over) to be no
+    expect P.validate_crc(over) to be no
+    expect P.validate_crc_chunks([over]) to be no
+    expect P.validate_stream(over) to be no
+    expect P.validate_stream_chunks([over]) to be no
+    // Malformed encodings cannot be constructed in this runtime; constructors
+    // reject them and the byte-cap helper still returns a controlled value for
+    // every representable text slice.
+    set rejected to no
+    try
+        set bad_text to bytes.text([237, 160, 128])
+    catch error of Runtime
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect P.is_ogg_page("OggS" + family) to be no
+    expect P.validate_crc("OggS" + family) to be no
+    expect P.validate_crc_chunks(["OggS" + family]) to be no
+    expect P.validate_stream("OggS" + family) to be no
+    expect P.validate_stream_chunks(["OggS" + family]) to be no
+end
+
+test "unchecked CRC helper is removed and CRC range validates bounds"
+    import media_ogg_page to P
+    set caught to no
+    try
+        set unchecked to P._mop_crc_range_unchecked
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set tables to P._mop_crc_tables()
+    set bad_calls to [
+        [0, [1, 2], -1, 1, tables, -1, -1],
+        [0, [1, 2], 0, 3, tables, -1, -1],
+        [0, [1, 2], 1, 0, tables, -1, -1],
+        [0, [1, 2], 0, 2, tables, 2, 1],
+        [0, [1, 2], 0, 2, tables, 0, 3],
+        [0, [1, "x"], 0, 1, tables, -1, -1]
+    ]
+    for each call in bad_calls
+        set caught to no
+        try
+            P._mop_crc_range(call[0], call[1], call[2], call[3], call[4], call[5], call[6])
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect P._mop_crc_range(0, [1, 2], 0, 2, tables, -1, -1) to be P.compute_crc32([1, 2], no)
+end
+
+test "fragmented maximum page streams and body cursors validate"
+    import media_ogg_page to P
+    set body to []
+    set index to 0
+    while index < 65025
+        append("body", index % 251)
+        set index to index + 1
+    end
+    set laces to []
+    set index to 0
+    while index < 255
+        append("laces", 255)
+        set index to index + 1
+    end
+    set page to P.build_page({body: body, segments: laces, bos: yes, sequence: 0, serial: 101})
+    expect length(page) to be 65307
+    set chunks to []
+    for each byte in page
+        append("chunks", [byte])
+    end
+    expect P.validate_stream_chunks(chunks) to be no
+    // Follow-up page closes the packet opened by the fragmented maximum page.
+    set tail to P.build_page({body: [9], segments: [1], continued: yes, eos: yes, sequence: 1, serial: 101})
+    append("chunks", tail)
+    expect P.validate_stream_chunks(chunks) to be yes
+
+    // A body cursor returned mid-page is accepted, and forged variants fail.
+    set state to {serials: [], last: collections.defaultdict(nothing)}
+    set head to P._mop_slice(page, 0, 5000)
+    set partial to P._mop_stream_check_chunk(head, nothing, state, nothing)
+    expect partial.ok to be yes
+    expect partial.pending.mode to be "body"
+    expect length(partial.pending.buf) to be 0
+    set forged to partial.pending
+    set forged.crc to -1
+    set caught to no
+    try
+        P._mop_stream_check_chunk([], nothing, state, forged)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set missing to partial.pending
+    set missing.granule to nothing
+    set caught to no
+    try
+        P._mop_stream_check_chunk([], nothing, state, missing)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set zero_remaining to partial.pending
+    set zero_remaining.remaining to 0
+    set caught to no
+    try
+        P._mop_stream_check_chunk([], nothing, state, zero_remaining)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+end

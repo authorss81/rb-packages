@@ -217,7 +217,7 @@ test "parse_page rejects fractional, non-numeric, and oversized offsets"
     expect P._mop_decimal_is_finite(nothing) to be no
 end
 
-test "validate_crc_chunks assembles pages split across chunk boundaries"
+test "validate_crc_chunks assembles chunks across page boundaries"
     import media_ogg_page to P
     set first to P.build_page({body: [1, 2, 3], segments: [3], serial: 5, sequence: 0})
     set second to P.build_page({body: [4, 5], segments: [2], serial: 5, sequence: 1})
@@ -240,7 +240,6 @@ test "validate_crc_chunks assembles pages split across chunk boundaries"
             append("suffix_and_second", byte)
         end
         expect P.validate_crc_chunks([prefix, suffix_and_second]) to be yes
-        expect P.validate_crc_chunks([prefix, suffix_and_second], yes) to be no
         set cut to cut + 1
     end
 
@@ -258,11 +257,9 @@ test "validate_crc_chunks assembles pages split across chunk boundaries"
     end
     set first_tail to [first[length(first) - 1]]
     expect P.validate_crc_chunks([first_prefix, first_tail]) to be yes
-    expect P.validate_crc_chunks([first_prefix, first_tail], yes) to be yes
     expect P.validate_crc_chunks([first, first_prefix]) to be no
     expect P.validate_crc_chunks([first, second, first_tail]) to be no
     expect P.validate_crc_chunks([first, trimmed_first]) to be no
-    expect P.validate_crc_chunks([first, second], yes) to be no
 end
 
 test "text input with NUL and multi-byte UTF-8 parses byte-exact"

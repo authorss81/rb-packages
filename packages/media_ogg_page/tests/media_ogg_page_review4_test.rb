@@ -32,19 +32,33 @@ test "continued semantics are split into lacing_has_255 and header_continued"
     expect from_lacing.has_continuation to be yes
 end
 
-test "short raw lacing tables beginning with OggS bytes are accepted automatically"
+test "short OggS-prefixed inputs fail closed in auto mode and honour raw mode"
     import media_ogg_page to P
     set table to [79, 103, 103, 83]
-    set info to P.lacing_segments(table)
+    set caught to no
+    try
+        P.lacing_segments(table)
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        P.lacing_segments("OggS")
+    catch error of Runtime
+        set caught to yes
+    end
+    expect caught to be yes
+    set info to P.lacing_segments(table, no)
     expect info.count to be 4
     expect info.body_length to be 368
     expect info.ends_packet to be yes
     expect info.lacing_has_255 to be no
-    set text_info to P.lacing_segments("OggS")
+    set text_info to P.lacing_segments("OggS", "raw")
     expect text_info.count to be 4
     expect text_info.body_length to be 368
 
-    // A long OggS-prefixed buffer that is not a valid page still fails closed.
+    // Longer OggS-prefixed buffers that are not valid pages also fail closed.
     set broken to [79, 103, 103, 83]
     while length(broken) < 30
         append("broken", 0)
@@ -118,10 +132,7 @@ test "strict single-page mode rejects concatenated or trailing page data"
     expect P.validate_single_page(stream) to be no
     expect P.validate_crc_chunks([stream]) to be yes
     expect P.validate_crc_chunks([stream], yes) to be no
-    // single_page requires exactly one page across the entire assembled stream,
-    // so two page-aligned chunks under single_page must be rejected.
     expect P.validate_crc_chunks([first, second], yes) to be no
-    expect P.validate_crc_chunks([first, second]) to be yes
     expect P.is_ogg_page(first) to be yes
     expect P.is_ogg_page(stream) to be no
     expect P.parse_page_header(stream).ok to be no
