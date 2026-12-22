@@ -2,6 +2,58 @@
 
 Argon2d, Argon2i, and Argon2id password hashing written in pure Redblue.
 
+> **Security scope (non-production pure-VM limits):** This package is a
+> pure-Redblue implementation whose default and maximum costs are intentionally
+> capped at **32 KiB / 2 iterations (defaults)** and **64 KiB / 12 iterations
+> (hard ceilings)** so tests and untrusted PHC inputs stay within interpreter
+> step and memory budgets. These ceilings and defaults are **not suitable for
+> production password storage**; they are non-production test-vector limits and
+> are far below modern Argon2 guidance (RFC 9106 recommends at least 19 MiB).
+> Production deployments must use a native/host Argon2 backend with
+> production-calibrated memory/time costs (for example 64 MiB and 3 passes or
+> higher) rather than these bounded pure-VM limits. The companion fixed-budget
+> tag comparison is also only best-effort: the Redblue VM is not a hardware
+> constant-time primitive, so this package does not claim side-channel
+> resistance. `argon2_verify_policy()` exposes `production_grade: no`,
+> `scope: "non-production-test-vector-only"`, and `constant_time_guarantee: no`
+> so callers can assert the scope explicitly.
+>
+> **Demoted from production API / fail-closed facade:** this package does NOT
+> provide a production Argon2 API because no audited platform-native
+> constant-time/zeroizing backend is bound. The `crypto_argon2` facade is
+> explicitly non-production: `argon2_facade_status()` reports
+> `production_api: no`, `facade_production_api: no`, and
+> `facade_demoted_from_production: yes`. It exports only policy descriptors,
+> non-erasure hygiene helpers, and deprecated fail-closed compatibility guards
+> (`argon2_production_hash(...)` / `argon2_production_verify(...)`) retained so
+> legacy callers fail closed through `argon2_require_production_safe()` with a
+> structured `non_production` error before inspecting any credential; it does
+> **not** export the pure-VM hashing, verification, PHC encode/decode, or
+> parameter-validation API. The pure-VM API lives behind the explicitly
+> non-production namespace `crypto_argon2_non_production`
+> (`import crypto_argon2_non_production to A`).
+> `argon2_hardened_backend_available()` returns `no`,
+> `argon2_production_secret_use_allowed()` returns `no`.
+> `argon2_api_isolation_policy()` publishes the isolation contract and exact
+> facade export surface machine-readably.
+> `argon2_hardened_backend_requirement()` publishes the external backend
+> contract and production KDF policy (Argon2id, >= 19456 KiB memory, >= 2
+> iterations, >= 16-byte tag; 64 MiB / 3 passes recommended per RFC 9106 /
+> OWASP guidance), intentionally distinct from this package's pure-VM 64 KiB
+> test-vector ceilings. `argon2_security_profile()` reports
+> `production_ready: no`, `memory_zeroization_guarantee: no`, and the exact
+> secret-material retention boundary.
+>
+> **Secret-material retention and zeroization:** converted password, secret,
+> and associated-data byte lists, the materialized H0 input, and derived
+> tags/verification intermediates live in ordinary immutable Redblue values and
+> runtime-managed memory. Pure Redblue cannot wipe them in place, and heap
+> copies, GC arenas, snapshots, or crash dumps may retain them.
+> `argon2_zeroization_supported()` returns `no`; `argon2_wipe(values)` only
+> returns a fresh zero-filled list as non-erasure hygiene and never mutates or
+> scrubs the original input. Production deployments must use a native backend
+> with a host-backed secret-buffer lifecycle and documented zeroization.
+
 The implementation follows RFC 9106 and the public Argon2 reference
 implementation for block filling, indexing, compression, and PHC encoding. It
 uses only Redblue integer arithmetic and list/text primitives. 64-bit words are
@@ -10,13 +62,33 @@ Redblue's exact integer range.
 
 ## Install and import
 
-The package publishes its module from `src/crypto_argon2.rbl`;
-`modules/crypto_argon2.rbl` is the import path used by `rb test` and `rb run`
-from the package directory.
+The demoted, explicitly non-production facade is `src/crypto_argon2.rbl`; the
+isolated pure-VM test-vector implementation is
+`src/crypto_argon2_non_production.rbl`. Both are exposed through package-local
+and repository-level `modules/` symlinks.
 
 ```redblue
+// Demoted non-production facade: policy helpers and fail-closed guards only.
 import crypto_argon2 to A
+
+// Explicit non-production pure-VM namespace for tests, RFC vectors, and
+// decode-only PHC inspection. Never use for production secrets.
+import crypto_argon2_non_production to V
+// Runtime boundary: mint a per-call non-production capability token and pass
+// it explicitly to each conventional pure-VM API call. There is no mutable
+// process-global opt-in state.
+set capability to V.argon2_non_production_opt_in("non-production-test-vector-only")
+set encoded to V.argon2id_hash("password", "saltsalt", 32, 2, 1, 32, nothing, nothing, nothing, capability)
 ```
+
+The non-production module enforces this per-call capability at runtime for
+every conventional hashing, verification, parameter-validation, and PHC API.
+Without a valid token containing the exact non-production scope those entry
+points fail closed with the structured error
+`crypto_argon2: non_production_opt_in_required: ...` before inspecting any
+input. Tokens are isolated per consumer and are never stored in module-global
+state, so obtaining a token in one consumer cannot unlock another. The facade
+`crypto_argon2` never enables or re-exports this opt-in.
 
 Passwords, salts, secrets, and associated data may be text, which is converted
 with UTF-8, or lists of whole-number byte values from `0` to `255`. Integral
@@ -31,8 +103,9 @@ Hashes `password` with the selected Argon2 type. `type` may be `"argon2d"`,
 `"argon2i"`, `"argon2id"`, `"d"`, `"i"`, `"id"`, or `0`, `1`, `2`. Omitted or
 `nothing` cost, parallelism, and hash-length arguments use pure-VM calibrated
 defaults: 32 KiB memory, 2 iterations, parallelism 1, and a 32-byte hash. The default
-mode returns the PHC-encoded string. Pass `"raw"` (or boolean `yes`) to receive
-the raw tag as a byte list, boolean `no` for the encoded string, or `"record"`
+mode returns the PHC-encoded string. Pass `"encoded"` (or `"phc"`), or boolean
+`no`, to explicitly request the encoded string; `"raw"` (or boolean `yes`) to receive
+the raw tag as a byte list; or `"record"`
 for a record containing `tag`, `hash`, `encoded`, `type`, `m_cost`, `t_cost`,
 `parallelism`, `hash_length`, and `salt`.
 
@@ -85,10 +158,36 @@ expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 
 ### `argon2_verify_policy()`
 
 Returns a record describing the verification and default hashing policy:
-`ok`, `min_memory_kib` (32), `min_time_cost` (2), `min_tag_length` (16),
+`ok`, `production_grade` (`no`), `scope`
+(`"non-production-test-vector-only"`), `constant_time_guarantee` (`no`), `min_memory_kib` (32), `min_time_cost` (2), `min_tag_length` (16),
 `max_memory_kib` (64), `max_time_cost` (12), `default_memory_kib` (32),
 `default_time_cost` (2), `default_parallelism` (1), `default_hash_length` (32),
-`max_work_units` (96), and `max_total_work_units` (20600).
+`max_work_units` (96), `max_total_work_units` (212000), and the real-operation
+coefficients `blake2b_compression_units` (96), `fill_block_work_units` (128),
+`hprime_1024_compressions` (31),
+`address_generation_fill_blocks_per_lane_pass` (8),
+`block_alloc_cost` (256), and `parallelism_work_cost` (5952).
+
+### Production gate and zeroization helpers
+
+- `argon2_production_hash(...)` and `argon2_production_verify(...)` are
+  deprecated compatibility guards for the removed production API and always
+  fail closed with `crypto_argon2: non_production: ...`.
+- `argon2_facade_status()` publishes the machine-readable demotion record
+  (`production_api: no`, `facade_demoted_from_production: yes`).
+- `argon2_require_production_safe()`, `argon2_production_secret_use_allowed()`,
+  `argon2_hardened_backend_available()`, and `argon2_zeroization_supported()`
+  return/report the non-production boundary (`no` for availability/use/erasure).
+- `argon2_hardened_backend_requirement()` returns the required backend class
+  and the production KDF policy (Argon2id, 19456 KiB minimum / 65536 KiB
+  recommended memory, 2 minimum / 3 recommended passes, 1+ lanes, 16+ byte
+  tags); these values are never served by the pure-VM backend itself.
+- `argon2_security_profile()` returns a stable machine-readable security
+  descriptor including `production_ready: no`,
+  `constant_time_guarantee: no`, `memory_zeroization_guarantee: no`, retained
+  secret-material categories, and zeroization guidance.
+- `argon2_wipe(values)` returns a fresh zero-filled list of the same length for
+  non-erasure hygiene only; it does not mutate or scrub the immutable input.
 
 ### `argon2_params_validate(m_cost, t_cost, parallelism, salt, hash_length, secret, associated_data)`
 
@@ -114,13 +213,26 @@ set bad to A.argon2_params_validate(32, 0, 1, "saltsalt", 32)
 expect bad.error_code to be "time_too_small"
 ```
 
-### `argon2_decode(encoded)` and `argon2_encode(type, m_cost, t_cost, parallelism, salt, tag)`
+### `argon2_decode(encoded)`, `argon2_decode_inspect(encoded)`, `argon2_legacy_tag_policy()`, and `argon2_encode(type, m_cost, t_cost, parallelism, salt, tag)`
 
+These pure-VM helpers are exported by `crypto_argon2_non_production` only.
 Decode a PHC string to a record with `type`, `version`, `m_cost`, `t_cost`,
 `parallelism`, `salt`, and `tag`, or encode a tag into a PHC string. Decoding
 rejects malformed fields, unsupported versions, impossible base64, invalid
 costs, short salts, and short or oversized tags with catchable package errors
 whose runtime messages contain `crypto_argon2: <error_code>: <detail>`.
+Historical 4..15-byte tags and historical PHC version forms (`v=16` or a
+versionless record, reported as version 16 with `version_present: no`) are
+accepted only for decode-only inspection. Decoded historical records report
+`historical_version: yes`, `verification_supported: no`, and
+`encoding_supported: no`; `argon2_verify` remains fail-closed to `v=19` and
+hashing/encoding always emit `v=19`. `argon2_decode_inspect(encoded)` returns
+explicit `profile: "decode-only-inspection"`, `legacy_short_tag`,
+`historical_version`, `verification_supported`, `encoding_supported`, and
+`tag_length` fields, and `argon2_legacy_tag_policy()` publishes the tag
+contract machine-readably. Such tags cannot be re-encoded or
+verified, even when a caller passes `min_tag_length` below 16 (which is
+rejected as invalid verifier configuration).
 
 ## Behaviour and edge cases
 
@@ -134,27 +246,41 @@ whose runtime messages contain `crypto_argon2: <error_code>: <detail>`.
   hash output must be between 16 and 4096 bytes (default 32). Salts must be between 8 and 1024 bytes, password, secret, and
   associated data are each limited to 65536 UTF-8 bytes, and encoded PHC
   inputs are limited to 16384 characters. Historical PHC strings with 4-15
-  byte tags can still be decoded for inspection, but hashing and encoding
-  reject them and verification refuses them, including when a caller passes a
-  `min_tag_length` below 16 (which is rejected with `no`).
-- Hashing, decoding, and validation enforce a combined memory-time fill budget
-  of `m_cost * t_cost <= 96` in addition to the individual ceilings (the
-  RFC 9106 32 KiB x 3-pass vector sits at this bound). A second total work
-  budget limits actual VM allocation/copy, per-lane H'1024 setup, H0 input
-  work, and H' output derivation:
-  `m*t + 256*m + 650*parallelism + (ceil(H0_input_bytes/128)+1) +
-  13*ceil(hash_length/32) <= 20600`, where `H0_input_bytes` is the password,
-  salt, secret, and associated-data byte lengths plus fixed framing. Every API
-  path (validate, encode, decode, hash, verify) charges the full output
-  derivation term so a 4096-byte tag cannot amplify BLAKE2b work outside the
-  budget. `argon2_params_validate` charges worst-case 65536-byte password,
-  secret, and associated-data inputs up front; hashing and verification charge
-  the actual supplied lengths (always within the reserved envelope). An
-  `ok: yes` preflight therefore holds for every accepted input length, not just
-  the exact short inputs used in a particular call.
+  byte tags can still be decoded for inspection via `argon2_decode` /
+  `argon2_decode_inspect`, but hashing and encoding reject them and verification
+  refuses them, including when a caller passes a `min_tag_length` below 16
+  (which is rejected with `no`).
+- Hashing, validation, encoding, and verification admission enforce a combined
+  memory-time fill budget of `m_cost * t_cost <= 96` in addition to the
+  individual ceilings (the RFC 9106 32 KiB x 3-pass vector sits at this bound).
+  A second total work budget is accounted in real primitive operations rather
+  than pseudo-work units: `96` units per BLAKE2b compression, `128` units per
+  Argon2 fill block, worst-case address-generation fill blocks per lane/pass,
+  `256` units per allocated/copied block, exact H0 compression count, and exact
+  H' output compression count. The canonical total for
+  `(m,t,p,salt-length,output-length)` must not exceed `max_total_work_units`
+  (`212000`); this admits the RFC 9106 `m=32,t=3,p=4` vector (204992 with
+  worst-case H0 reservation) and the maximum-salt `m=64,t=1,p=4` execution
+  boundary (201664), while rejecting over-cap adversarial metadata such as
+  `m=64,t=1,p=6` (214848) or a 4096-byte tag at the near-boundary `m=64,p=4`
+  configuration (213760). Every execution API path (validate, encode, hash,
+  verify) charges the same canonical worst-case 65536-byte password, secret,
+  and associated-data envelope through `_a2_budget_h0_input_bytes`; concrete
+  input lengths are validated/capped separately but never discount the
+  reservation. Encode (which hashes no password) and verify (which may observe
+  real or maximum-length inputs) therefore agree on admission for the same
+  `m,t,p,salt-length,output-length` configuration. An `ok: yes` preflight
+  therefore holds for every accepted input length, not just the exact short
+  inputs used in a particular call.
+  Bounded structural PHC decoding (`argon2_decode` / `argon2_decode_inspect`)
+  is intentionally separated from execution admission: it applies syntax,
+  base64, salt/tag, and safe parser/decimal structural bounds, so historical
+  large-cost metadata such as `$argon2id$v=16$m=19456,t=2,p=1$...` remains
+  inspectable, while `argon2_verify`, hashing, validation, and encoding still
+  enforce the execution ceilings and budgets fail-closed.
   Extreme parallelism such as `m=32768,t=1,p=4096`, maximum-size optional
-  inputs, or oversized H0 inputs are rejected before allocation rather than
-  exceeding the pure-Redblue step budget. During block filling, lanes within
+  inputs, or oversized H0 inputs are rejected before allocation on execution
+  paths rather than exceeding the pure-Redblue step budget. During block filling, lanes within
   one slice are gathered and the outer lane list is replaced once per slice
   rather than once per segment, keeping multi-lane bookkeeping linear in the
   lane count.
@@ -184,15 +310,28 @@ whose runtime messages contain `crypto_argon2: <error_code>: <detail>`.
 - Salts are required and must be at least 8 bytes. Empty passwords are accepted,
   NUL bytes are supported in raw byte lists, and malformed UTF-8 byte lists are
   accepted as raw bytes with distinct bindings rather than being silently
-  re-encoded.
+  re-encoded. Text inputs use one centralized bounded UTF-8 conversion path
+  (chunked at `min(8192, floor(max_bytes/4))` characters with surrogate-pair
+  boundary retry and caught conversion errors) shared by hashing, validation,
+  encoding, decoding, and verification; invalid/unconvertible text fails closed
+  with a structured error, while lone-surrogate/invalid byte sequences are only
+  accepted through explicit byte-list inputs and are never materialized as text
+  or silently normalized.
 - Parameter validation rejects missing or undersized memory, excessive time or
   memory costs, zero iterations, invalid lanes, missing or overlong salts, short
   or oversized outputs, non-byte data, non-finite numbers, fractional or
   non-integral costs, and work beyond the implementation budgets before
-  allocation.
-- Verification uses a constant-time byte comparison and returns `no` instead of
+  allocation. Regression suites cover runtime NaN/+/-Infinity construction
+  probes in every numeric/option slot, host-independent non-finite markers,
+  and huge finite floats (`1e308` / `-1e308`) across cost, byte-list, type,
+  mode, and verification-policy arguments.
+- Verification uses a best-effort fixed-budget byte comparison (no early exit
+  and a loop count independent of tag lengths) and returns `no` instead of
   raising an error for malformed PHC strings, wrong versions, bad base64,
-  missing fields, weak tags, wrong secrets, or wrong associated data.
+  missing fields, weak tags, wrong secrets, or wrong associated data. Because
+  the Redblue interpreter is not a hardware constant-time execution model,
+  tamper/wrong-password tests cover correctness only and are not side-channel
+  coverage; use a native backend where side-channel resistance is required.
 - The RFC 9106 Argon2id and Argon2d test vectors are covered, including secret
   and associated data, and the expected Argon2id PHC-encoded string. One-byte
   password changes, optional secret/associated-data binding, integral float

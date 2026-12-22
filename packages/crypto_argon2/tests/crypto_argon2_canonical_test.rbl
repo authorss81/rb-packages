@@ -1,7 +1,8 @@
 test "PHC decimal fields require canonical encoding and fixed parameter order"
-    import crypto_argon2 to A
+    import crypto_argon2_non_production to A
+    set a2_cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
     set canonical to "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHQ$YWJjZA"
-    set decoded to A.argon2_decode(canonical)
+    set decoded to A.argon2_decode(canonical, a2_cap)
     expect decoded.version to be 19
     expect decoded.m_cost to be 8
     expect decoded.t_cost to be 1
@@ -38,9 +39,9 @@ test "PHC decimal fields require canonical encoding and fixed parameter order"
     set failures to 0
     set index to 0
     while index < length(cases)
-        expect A.argon2_verify("password", cases[index]) to be no
+        expect A.argon2_verify("password", cases[index], nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, a2_cap) to be no
         try
-            set ignored to A.argon2_decode(cases[index])
+            set ignored to A.argon2_decode(cases[index], a2_cap)
         catch error of Runtime problem
             expect contains(problem.message, reasons[index]) to be yes
             set failures to failures + 1
@@ -51,26 +52,28 @@ test "PHC decimal fields require canonical encoding and fixed parameter order"
 end
 
 test "argon2_verify enforces caller-configurable cost ceilings"
-    import crypto_argon2 to A
-    set encoded to A.argon2id_hash("password", "saltsalt", 8, 1, 1, 16)
-    expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 8, 1) to be yes
-    expect A.argon2_verify("password", encoded, nothing, nothing, 8, 1, 8, 1) to be yes
-    expect A.argon2_verify("password", encoded, nothing, nothing, 7, 1, 8, 1) to be no
-    expect A.argon2_verify("password", encoded, nothing, nothing, 8, 0, 8, 1) to be no
-    expect A.argon2_verify("password", encoded, nothing, nothing, 65537, 1, 8, 1) to be no
-    expect A.argon2_verify("password", encoded, nothing, nothing, 8, 65, 8, 1) to be no
+    import crypto_argon2_non_production to A
+    set a2_cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
+    set encoded to A.argon2id_hash("password", "saltsalt", 8, 1, 1, 16, nothing, nothing, nothing, a2_cap)
+    expect A.argon2_verify("password", encoded, nothing, nothing, nothing, nothing, 8, 1, nothing, nothing, nothing, a2_cap) to be yes
+    expect A.argon2_verify("password", encoded, nothing, nothing, 8, 1, 8, 1, nothing, nothing, nothing, a2_cap) to be yes
+    expect A.argon2_verify("password", encoded, nothing, nothing, 7, 1, 8, 1, nothing, nothing, nothing, a2_cap) to be no
+    expect A.argon2_verify("password", encoded, nothing, nothing, 8, 0, 8, 1, nothing, nothing, nothing, a2_cap) to be no
+    expect A.argon2_verify("password", encoded, nothing, nothing, 65537, 1, 8, 1, nothing, nothing, nothing, a2_cap) to be no
+    expect A.argon2_verify("password", encoded, nothing, nothing, 8, 65, 8, 1, nothing, nothing, nothing, a2_cap) to be no
 end
 
 test "unknown hash modes and invalid encode parameters fail loudly"
-    import crypto_argon2 to A
+    import crypto_argon2_non_production to A
+    set a2_cap to A.argon2_non_production_opt_in("non-production-test-vector-only")
     set modes to ["xml", "", "rawish", 7]
     set failures to 0
     set index to 0
     while index < length(modes)
         try
-            set ignored to A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 16, nothing, nothing, modes[index])
+            set ignored to A.argon2_hash("password", "saltsalt", "argon2id", 8, 1, 1, 16, nothing, nothing, modes[index], a2_cap)
         catch error of Runtime problem
-            expect contains(problem.message, "crypto_argon2: bad_parameter: mode must be one of raw, bytes, tag, list, record, all, yes (raw), no (encoded), or nothing") to be yes
+            expect contains(problem.message, "crypto_argon2: bad_parameter: mode must be one of raw, bytes, tag, list, record, all, encoded, yes (raw), no (encoded), or nothing") to be yes
             set failures to failures + 1
         end
         set index to index + 1
@@ -78,7 +81,7 @@ test "unknown hash modes and invalid encode parameters fail loudly"
     expect failures to be length(modes)
     set raised to 0
     try
-        set ignored to A.argon2_encode("argon2id", 8, 1, 1, "short", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+        set ignored to A.argon2_encode("argon2id", 8, 1, 1, "short", [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], a2_cap)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_argon2: salt_too_short: salt must be at least 8 bytes") to be yes
         set raised to raised + 1
