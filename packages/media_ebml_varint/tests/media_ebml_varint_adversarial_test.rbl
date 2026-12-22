@@ -571,15 +571,9 @@ test "oversized decimal and numeric magnitudes fail without expansion"
         expect contains(to_text(failure.message), "magnitude is too large") to be yes
     end
     expect caught to be yes
-    // Numeric magnitudes above 2^53 fail closed instead of being rounded.
-    set caught to no
-    try
-        E.is_unknown_size(1.0e300)
-    catch error of Runtime failure
-        set caught to yes
-        expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
-    end
-    expect caught to be yes
+    // Finite numeric magnitudes above 2^53 answer no instead of being rounded.
+    expect E.is_unknown_size(1.0e300) to be no
+    expect E.unknown_size_width(1.0e300) to be nothing
     // Width validation still runs before the value range check.
     set caught to no
     try

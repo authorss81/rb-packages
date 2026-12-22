@@ -336,16 +336,10 @@ test "2^53 return-type boundary is stable for read_vint and read_uint"
     set u_above_at to E.read_uint_at([0, 32, 0, 0, 0, 0, 0, 1], 0, 8)
     expect type_of(u_above_at.value) to be "decimal"
     expect decimal.to_text(u_above_at.value_decimal) to be "9007199254740993"
-    // Numeric sentinels beyond 2^53 fail closed; decimals stay exact.
+    // Finite numbers beyond 2^53 are simply not sentinel patterns; decimals stay exact.
     expect E.is_unknown_size(9007199254740992) to be no
-    set caught to no
-    try
-        E.is_unknown_size(9007199254740994)
-    catch error of Runtime failure
-        set caught to yes
-        expect contains(to_text(failure.message), "exact integer") to be yes
-    end
-    expect caught to be yes
+    expect E.is_unknown_size(9007199254740994) to be no
+    expect E.unknown_size_width(9007199254740994) to be nothing
     expect E.is_unknown_size(decimal.from_text("9007199254740994")) to be no
     expect E.is_unknown_size(decimal.from_text("72057594037927935"), 8) to be yes
 end
