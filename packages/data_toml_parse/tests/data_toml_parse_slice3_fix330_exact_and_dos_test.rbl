@@ -76,7 +76,8 @@ test "slice3 fix330 toml_get handles empty key, cyclic-like paths and step guard
     set doc to T.parse_toml("\"\" = 5\n[a]\n\"\" = 6\narr = [[[[1]]]]\n")
     expect T.toml_get(doc, [""]) to be 5
     expect T.toml_get(doc, ["a", ""]) to be 6
-    set whole to T.toml_get(doc, "")
+    expect T.toml_get(doc, "") to be 5
+    set whole to T.toml_get(doc, [])
     expect is_record(whole) to be yes
     expect T.toml_get(whole, [""]) to be 5
     expect T.toml_table_keys(whole) to be ["", "a"]

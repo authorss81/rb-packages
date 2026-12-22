@@ -41,6 +41,9 @@ has no null value, so `toml_stringify` rejects records or arrays that contain
 Floating-point literals that overflow binary64 (for example `1e999`) are
 rejected through the same catchable error path with a `float is out of range`
 diagnostic; explicit `inf`, `+inf`, `-inf`, and `nan` tokens remain supported.
+Exponent digits may carry insignificant leading zeros as allowed by TOML
+(`1e000000000000000000000000000000001` is `10`), while significant exponent
+digits remain bounded and range-checked.
 Integers must fit the signed 64-bit TOML range (`-9223372036854775808` to
 `9223372036854775807`) in decimal, hexadecimal, octal, and binary forms;
 out-of-range literals are rejected through the same catchable error path with

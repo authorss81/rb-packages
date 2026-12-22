@@ -43,7 +43,7 @@ test "slice3 requeue toml_get preserves falsy values and root paths"
     expect T.toml_get(doc, ["arr", 0], "fb") to be "fb"
     expect T.toml_get(doc, ["tbl", "missing"], "fb") to be "fb"
     expect T.toml_table_keys(T.toml_get(doc, [], "fb")) to be ["a.b", "empty", "zero", "arr", "res", "tbl"]
-    expect T.toml_table_keys(T.toml_get(doc, "", "fb")) to be ["a.b", "empty", "zero", "arr", "res", "tbl"]
+    expect T.toml_table_keys(T.toml_get(doc, [], "fb")) to be ["a.b", "empty", "zero", "arr", "res", "tbl"]
 end
 
 test "slice3 requeue toml_table_keys lists falsy keys and rejects scalar subpaths"

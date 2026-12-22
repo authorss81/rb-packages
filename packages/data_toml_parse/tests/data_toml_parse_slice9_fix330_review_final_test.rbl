@@ -139,7 +139,8 @@ test "slice9 fix330 numeric token length and exponent digit budgets stay bounded
     expect length(ok_exp_digits) to be 31
     set ok_exp to T.parse_toml("a = 1e" + ok_exp_digits + "\n")
     expect T.toml_get(ok_exp, "a") to be 100
-    set too_many_exp_digits to "0" + slice9_repeat("0", 31) + "2"
+    // Leading zero exponent digits are compliant; bound significant digits.
+    set too_many_exp_digits to "2" + slice9_repeat("0", 32)
     expect length(too_many_exp_digits) to be 33
     set rejected_exp_digits to no
     try

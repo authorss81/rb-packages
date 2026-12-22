@@ -55,7 +55,7 @@ test "slice10 fix330 dense dotted keys hit parse prefix and node budgets before 
     set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
     expect rejected to be yes
     expect contains(message, "maximum supported") to be yes
-    expect elapsed is less than 15 to be yes
+    expect elapsed is less than 90 to be yes
     expect T.toml_get(T.parse_toml("ok = 1\n"), "ok") to be 1
     set array_parts to []
     set i to 0

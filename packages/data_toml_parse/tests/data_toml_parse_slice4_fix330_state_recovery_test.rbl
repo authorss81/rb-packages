@@ -95,7 +95,7 @@ end
 test "slice4 fix330 table_keys ignores malformed path values without corrupting state"
     import data_toml_parse as T
     set doc to T.parse_toml("[db]\nport = 5432\n")
-    expect T.toml_table_keys(doc, "") to be ["db"]
+    expect T.toml_table_keys(doc, []) to be ["db"]
     expect T.toml_table_keys(doc, 42) to be []
     expect T.toml_table_keys(doc, {a: 1}) to be []
     expect T.toml_table_keys(doc, ["db"]) to be ["port"]

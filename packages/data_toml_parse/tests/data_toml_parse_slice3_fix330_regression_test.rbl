@@ -69,7 +69,7 @@ test "slice3 fix330 toml_table_keys returns empty list for invalid path types"
     expect T.toml_table_keys(doc, {x: 1}) to be []
     expect T.toml_table_keys(doc, nothing) to be ["a", "flag", "tbl"]
     expect T.toml_table_keys(doc) to be ["a", "flag", "tbl"]
-    expect T.toml_table_keys(doc, "") to be ["a", "flag", "tbl"]
+    expect T.toml_table_keys(doc, []) to be ["a", "flag", "tbl"]
     expect T.toml_table_keys(doc, []) to be ["a", "flag", "tbl"]
     expect T.toml_table_keys(doc, "tbl") to be ["b"]
     expect T.toml_table_keys(doc, ["tbl"]) to be ["b"]

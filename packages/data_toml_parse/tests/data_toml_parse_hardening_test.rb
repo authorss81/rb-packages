@@ -317,7 +317,7 @@ test "public API handles odd paths and values without crashing"
     expect T.toml_get(doc, ["a", "b"]) to be 1
     expect T.toml_get(nothing, "a", 7) to be 7
     expect T.toml_get([1, 2], 0, 7) to be 7
-    expect T.toml_table_keys(doc, "") to be ["a", "x.y"]
+    expect T.toml_table_keys(doc, []) to be ["a", "x.y"]
     expect T.toml_table_keys(doc, []) to be ["a", "x.y"]
     expect T.toml_table_keys(doc, ["a", "c"]) to be []
     expect T.toml_table_keys(doc, 42) to be []

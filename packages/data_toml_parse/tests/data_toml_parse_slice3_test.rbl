@@ -304,7 +304,7 @@ test "slice3 public API handles adversarial path shapes"
     expect T.toml_get(nothing, "a", 7) to be 7
     expect T.toml_get([1, 2], 0, 7) to be 7
     expect T.toml_get({a: []}, "a.0", 7) to be 7
-    expect T.toml_table_keys(doc, "") to be ["a", "x.y"]
+    expect T.toml_table_keys(doc, []) to be ["a", "x.y"]
     expect T.toml_table_keys(doc, []) to be ["a", "x.y"]
     expect T.toml_table_keys(doc, ["a", "c"]) to be []
     expect T.toml_table_keys(doc, 42) to be []

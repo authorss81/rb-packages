@@ -49,7 +49,7 @@ test "slice3 final toml_get rejects fractional and non-text array indexes"
     expect T.toml_get(doc, ["arr", yes], "fb") to be "fb"
     expect T.toml_get(doc, ["arr", nothing], "fb") to be "fb"
     expect T.toml_get(doc, ["arr", {x: 1}], "fb") to be "fb"
-    expect T.toml_get(doc, "items.name") to be "b"
+    expect T.toml_get(doc, "items.name", "fb") to be "fb"
     expect T.toml_get(doc, ["items", 0, "name"]) to be "a"
 end
 

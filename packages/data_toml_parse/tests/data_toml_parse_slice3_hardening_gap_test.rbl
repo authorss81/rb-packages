@@ -91,7 +91,7 @@ test "slice3 hardening toml_table_keys handles empty keys and array element path
     import data_toml_parse as T
     set doc to T.parse_toml("\"\" = 5\n[[a]]\nx = 1\n[[a]]\ny = 2\n[b]\n\"\" = 6\n")
     expect T.toml_table_keys(doc) to be ["", "a", "b"]
-    expect T.toml_table_keys(doc, "") to be ["", "a", "b"]
+    expect T.toml_table_keys(doc, []) to be ["", "a", "b"]
     expect T.toml_table_keys(doc, []) to be ["", "a", "b"]
     expect T.toml_table_keys(doc, "a") to be []
     expect T.toml_table_keys(doc, ["a", 0]) to be ["x"]
