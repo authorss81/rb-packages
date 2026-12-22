@@ -1,6 +1,6 @@
 // Slice 20 hardening tests: opaque state token format/unpredictability,
-// prior-token revocation on update, token consumption on final, and bounded
-// registry growth with oldest-first eviction.
+// prior-token revocation on update, token consumption on final, and
+// non-destructive coexistence of unrelated live capabilities.
 
 test "slice20: state tokens are distinct 32-byte random capabilities"
     import crypto_hkdf to H
@@ -98,7 +98,7 @@ test "slice20: update revokes prior token and final consumes the capability"
     expect H.sha256_final(hk20_plain) to be H.sha256_final(hk20_plain)
 end
 
-test "slice20: registry growth is bounded with oldest-first eviction"
+test "slice20: unrelated live capabilities are never evicted"
     import crypto_hkdf to H
     set hk20_block to []
     set hk20_i to 0
@@ -106,28 +106,18 @@ test "slice20: registry growth is bounded with oldest-first eviction"
         set hk20_block to push(hk20_block, (hk20_i * 3 + 1) % 256)
         set hk20_i to hk20_i + 1
     end
-    set hk20_states to []
-    set hk20_s to 0
-    while hk20_s < 130
+    set hk20_first to H.sha256_update(H.sha256_init(), hk20_block)
+    expect length(hk20_first.auth) to be 32
+    set hk20_last to hk20_first
+    set hk20_s to 1
+    while hk20_s < 200
         set hk20_state to H.sha256_update(H.sha256_init(), hk20_block)
         expect length(hk20_state.auth) to be 32
-        if hk20_s is 0 then
-            set hk20_first to hk20_state
-        end
         set hk20_last to hk20_state
         set hk20_s to hk20_s + 1
     end
-    // Beyond the 128-entry cap, oldest entries were evicted.
-    set hk20_caught to no
-    set hk20_message to ""
-    try
-        H.sha256_final(hk20_first)
-    catch error of Runtime failure
-        set hk20_caught to yes
-        set hk20_message to failure.message
-    end
-    expect hk20_caught to be yes
-    expect contains(hk20_message, "crypto_hkdf:") to be yes
-    // The newest live capability is unaffected.
-    expect length(H.sha256_final(hk20_last)) to be 32
+    // Minting >128 unrelated capabilities must not invalidate the oldest live
+    // stream, and the newest remains valid as well.
+    expect hex.encode(H.sha256_final(hk20_first)) to be "ce7ccfd59b8c3d5ca8bb16d35920e9373a5742e0017ca2e2eceafc44324cc657"
+    expect hex.encode(H.sha256_final(hk20_last)) to be "ce7ccfd59b8c3d5ca8bb16d35920e9373a5742e0017ca2e2eceafc44324cc657"
 end

@@ -8,11 +8,15 @@ follow FIPS PUB 180-4 and RFC 6234 through a self-contained local byte-level
 implementation. The one-shot `sha256_digest`/`sha256_hex` entry points and the
 HKDF/HMAC fast paths delegate message hashing to the Redblue runtime
 `hash.sha256` primitive so that maximum-size inputs stay within the
-interpreter step budget. That host binding is cross-checked once at module
-import against the independent local SHA-256 core (including a multi-block
-probe), and any host failure or malformed digest output is normalized to a
-package-prefixed `crypto_hkdf:` error; no native extensions, FFI bindings, or
-external processes are involved.
+interpreter step budget. That host binding is verified lazily on the first
+host-backed call against the independent local SHA-256 core using padding
+boundary, deterministic fuzz, pinned-vector, and secret per-process challenge
+probes, followed by bounded periodic differential audits on short inputs. Any
+raising host call, malformed hex/non-32-byte output, or digest mismatch is
+normalized to a package-prefixed `crypto_hkdf:` error; no native extensions,
+FFI bindings, or external processes are involved. Bulk inputs larger than the
+audit window still rely on the vetted host primitive as the documented trust
+boundary.
 
 ## Install and import
 
@@ -75,26 +79,34 @@ The package also exports `sha256_init()`, `sha256_update(state, data)`,
 `sha256_final(state)`, `sha256_digest(data)`, and `sha256_hex(data)` backed by
 the same local byte-level SHA-256 implementation used by HKDF and HMAC. State
 records are validated on every call. Once at least one block has been
-compressed (`work > 0`), states are opaque capability records whose `auth`
-field holds a random 32-byte token minted by the module. The authoritative
-state tuple (chaining words, buffered bytes, total length, work counter, and
-cumulative transition overhead) lives in a process-local registry and is
-matched exactly when the state is updated or finalized; there is no secret
-key, HMAC, or public checksum formula. Missing, malformed, modified,
-transplanted, or caller-reconstructed tokens are rejected with a prefixed
-`crypto_hkdf:` error, so callers cannot forge a nonzero-work state by
-recomputing an unkeyed checksum. Public lists are detached on return, and a
-valid state tuple may be copied/round-tripped within the same process (copy
-all fields including `auth`). **Trust boundary:** states are process-local
-capabilities and must not be serialized or accepted from an untrusted source
-across process boundaries. Validation enforces the record shape, byte ranges,
-buffer/length/work consistency, and pins the hash to the SHA-256 IV whenever no
-full block has been processed (`work = 0`). Accumulated SHA-256 input is capped
-at `65,527` bytes and the calibrated aggregate compression-block work budget of
-`1,024` blocks; a one-shot 65,528-byte digest needs 1,025 blocks and is refused
-before compression. State lengths above `65,527` bytes are rejected by the
-structural guard before any work or hash checks; lengths within that reachable
-cap are encoded exactly in the 64-bit big-endian length field.
+compressed (`work > 0`), states are stateless authenticated capability records
+whose `auth` field is a 32-byte value carrying the cumulative transition
+overhead (4 bytes, big-endian), a 12-byte CSPRNG-derived nonce, and a 16-byte
+HMAC-SHA256 tag over the complete state tuple. The HMAC key is a per-process
+secret lazily derived from four validated OS UUIDv4 values; a fixed, repeated,
+malformed, or unavailable UUID source fails closed with a prefixed
+`crypto_hkdf:` error, and the nonce source is validated the same way. The
+capability is verified statelessly, so up to any number of unrelated live
+streams coexist and no registry capacity limit or live-token eviction exists.
+A separate bounded FIFO revocation ledger (256 entries) records only
+capabilities that were actually superseded by an update or consumed by
+finalization; abandoned live capabilities are never stored, inspected, or
+reclaimed, and repeated finalization cannot grow ledger memory without bound. Missing, malformed,
+modified, transplanted, or caller-reconstructed tokens are rejected with a
+prefixed `crypto_hkdf:` error, so callers cannot forge a nonzero-work state.
+Public lists are detached on return, and a valid state tuple may be copied and
+round-tripped within the same process (copy all fields including `auth`).
+**Trust boundary:** authenticated states are process-local capabilities bound
+to the process secret and must not be serialized or accepted from an untrusted
+source across process boundaries. Validation enforces the record shape, byte
+ranges, buffer/length/work consistency, and pins the hash to the SHA-256 IV
+whenever no full block has been processed (`work = 0`). Accumulated SHA-256
+input is capped at `65,527` bytes and the calibrated aggregate
+compression-block work budget of `1,024` blocks; a one-shot 65,528-byte digest
+needs 1,025 blocks and is refused before compression. State lengths above
+`65,527` bytes are rejected by the structural guard before any work or hash
+checks; lengths within that reachable cap are encoded exactly in the 64-bit
+big-endian length field.
 
 ```redblue
 expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("password", "salt", "info", 40)
@@ -129,16 +141,20 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   are refused, so a caller cannot reset or extend the aggregate streaming
   budget by stripping or lowering `work`.
 - Once a state has compressed at least one block (`work > 0`), it carries an
-  `auth` list of 32 random bytes minted as an opaque capability token, backed
-  by a process-local registry entry for the complete state tuple. Unrelated
-  streaming calls never evict or invalidate a live state, and missing,
-  truncated, modified, unknown, or transplanted tokens are rejected with a
-  prefixed `crypto_hkdf:` error before untrusted input is converted. No public
-  helper can mint a token for an arbitrary tuple or recompute an accepted tag.
-  States with `work = 0` need no token because their hash is pinned to the
-  SHA-256 IV.
+  `auth` list of 32 authenticated bytes: signed cumulative transition overhead,
+  a validated 12-byte CSPRNG-derived nonce, and a 16-byte HMAC-SHA256 tag over
+  the complete state tuple under a per-process secret. Verification is
+  stateless, so no number of unrelated live streams can evict or corrupt one
+  another. Missing, truncated, modified, unknown, or transplanted tokens are
+  rejected with a prefixed `crypto_hkdf:` error before untrusted input is
+  converted. No public helper can mint a token for an arbitrary tuple or
+  recompute an accepted tag. Superseded and finalized capabilities are recorded
+  in a bounded FIFO revocation ledger (256 entries) so recent replay is refused
+  while ledger memory stays bounded; unrelated live capabilities are never
+  recorded or reclaimed. States with `work = 0` need no
+  token because their hash is pinned to the SHA-256 IV.
 - Every non-empty streaming transition persists one block of accountable
-  overhead in the registry entry, charged alongside compression blocks and
+  overhead in the signed capability, charged alongside compression blocks and
   final padding against the same `1,024`-block aggregate budget. Repeated tiny
   updates therefore accumulate overhead and fail closed once the budget is
   exhausted, instead of resetting per update; empty updates remain no-ops.
@@ -198,9 +214,17 @@ expect H.hkdf_sha256("password", "salt", "info", 40) to be H.hkdf_derive("passwo
   0.17/0.20 hosts raise before NaN or infinity values can be constructed, which
   is documented and pinned by boundary tests instead of a conditional guard
   branch.
-- Host `hash.sha256` failures, malformed hex or non-32-byte output, and any
-  mismatch against the local SHA-256 cross-check are reported as prefixed
-  `crypto_hkdf:` errors instead of unprefixed host failures.
+- Host `hash.sha256` failures (including raising calls on malformed byte
+  inputs), malformed hex or non-32-byte output, and any mismatch against the
+  local SHA-256 cross-check are reported as prefixed `crypto_hkdf:` errors
+  instead of unprefixed host failures. The first-use self-check probes host
+  behavior on padding boundaries plus pinned and secret randomized challenges;
+  periodic differential audits cross-check short actual inputs with the local
+  core. The host binding remains the trust boundary for unaudited bulk inputs.
+- `sha256_hex` binds the host `hex.encode` result to the computed digest bytes:
+  the output must be 64 lowercase hex characters that decode exactly to the
+  32-byte digest, so a syntactically valid but unrelated host hex string is
+  refused with a prefixed `crypto_hkdf:` error.
 - SHA-256 accumulated input length is capped at `65,527` bytes, the largest
   input reachable inside the calibrated 1,024-block budget (1,023 full message
   blocks plus one padding block). Oversized text and byte lists are rejected
@@ -406,13 +430,14 @@ pad compressions and both digests for every counter block, so the advertised
 1,024-block budget matches the host `hash.sha256` work exactly (maximum 65,335
 byte info is therefore only reachable with zero-length output). One-shot
 hashing delegates to the host `hash.sha256` primitive after prefixed error
-normalization, per-call pinned-digest revalidation, and a one-time multi-block
-cross-check against the local SHA-256 core; the budget assumes that primitive
-is standard SHA-256 and a host that shadows it with unbounded work would bypass
-the cap. The historical Slice 10 state-tag design was later replaced: the final
-implementation uses opaque random capability tokens backed by an unbounded
-process-local registry with canonical tuple matching and cumulative transition
-overhead (no unkeyed checksum), while work-zero states remain plain IV-pinned
+normalization and a lazy first-use local-oracle self-check; the budget assumes
+that primitive is standard SHA-256 and a host that shadows it with unbounded
+work would bypass the cap. The historical Slice 10 state-tag design was later
+replaced: the final implementation uses stateless authenticated capability
+tokens (32-byte values signed with a process-secret HMAC-SHA256 over the full
+state tuple and cumulative transition overhead, with a validated CSPRNG nonce
+and an append-only revocation ledger for superseded/consumed tokens; no live
+registry or FIFO eviction), while work-zero states remain plain IV-pinned
 records. The state guard returns a fresh detached record instead of mutating
 the caller's record, text validation charges real UTF-8 bytes during preflight,
 and the scalar-index probe also checks offset>0 slices. Slice 10 tests pin
@@ -424,3 +449,20 @@ agreement across block boundaries, prefixed normalization of malformed host
 digest output, negative-zero byte/length normalization, and further per-state
 authentication coverage. `_sx_read32`, `_sx_take_block`, `_sx_compress`, and
 `_hk_hmac_prepared_bytes` were dead internal surface and have been removed.
+Slice 26 review hardening binds `hex.encode` output to the computed digest
+bytes, makes the native SHA-256 self-check explicitly lazy first-use with the
+local core as oracle for boundary/fuzz/secret-challenge probes plus periodic
+differential audits, adds raising/malformed host hash boundary tests, rejects
+fixed/predictable/raising token sources, and verifies >256 interleaved stream
+capabilities without live-token eviction.
+
+Slice 28 review hardening removes the importable raw process-secret, arbitrary
+signing/tag-minting, and global-ledger mutation helpers; the capability HMAC
+now lives inline in `sha256_update`/verification and routes every internal hash
+through the same validated, live-probed host boundary as public digests. The
+revocation ledger is bounded to a 256-entry FIFO so repeated finalization
+cannot grow memory indefinitely. Tests now exercise only the public API plus
+negative checks that the removed dangerous helpers are unreachable. Redblue
+v0.36 does not enforce `export` visibility for underscore helpers (tracked in
+the ops out-of-scope ledger), so this package keeps reachable internals
+secret-free and non-signing rather than relying on declarative privacy.

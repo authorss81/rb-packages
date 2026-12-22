@@ -110,7 +110,7 @@ rejection plus empty-alias parity for `sha256_digest` and `sha256_hex`.
   9/9 passing.
 - `rb test packages/crypto_hkdf/tests/crypto_hkdf_slice19_edge_test.rbl`:
   9/9 passing.
-- All 37 test files under `packages/crypto_hkdf/tests/` pass via
+- All 47 test files under `packages/crypto_hkdf/tests/` pass via
   `ops-core/verify.sh crypto_hkdf target-repo` (exit 0).
 - No `[BLOCKED_BY_CORE]` items.
 
@@ -166,3 +166,42 @@ RFC 2104 as recorded in `rb.toml`.
   failed-update state reuse in `sha256_update`, malformed work-zero auth length
   rejection in `sha256_final`, boolean rejection and negative-zero parity in
   `sha256_digest`, and UTF-8/fractional-byte checks in `sha256_hex`.
+
+## Slice 28 review hardening
+
+- Removed importable dangerous internals (`_sx_process_secret`,
+  `_sx_local_hmac_sha256_64`, `_sx_state_auth_tag_fast`,
+  `_sx_state_auth_from_parts`, `_sx_state_mint_auth`,
+  `_sx_capability_revocation_key`, `_sx_capability_revoked_count`,
+  `_sx_revoke_capability`, and `_sx_host_raw_sha256`). Process-secret material
+  is never returned by a helper and is cleared after the HMAC pads are cached;
+  capability signing lives inline in `sha256_update` so no callable helper can
+  sign an arbitrary tuple.
+- Every capability HMAC block now routes through `_sx_host_sha256`, which runs
+  the validated byte/work guards, lazy self-check, secret live probe, and
+  periodic differential audit instead of calling the native primitive raw.
+- The revocation ledger is a bounded 256-entry FIFO list; eviction ages out
+  the oldest revoked key while recent replays remain refused, bounding memory
+  under repeated finalization. Added a public regression test that churns past
+  the cap and verifies both bounded eviction and recent-token revocation.
+- Replaced private-helper tests in slice 24/25/26/27 with public-API coverage
+  and added explicit negative tests for the removed dangerous helpers.
+- Redblue v0.36 still does not enforce `export` visibility for underscore
+  helpers (see `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md` OOS-003); this package
+  therefore keeps remaining reachable internals secret-free and non-signing.
+
+
+## Slice 29 resumed hardening
+
+- Kept the validated host-backed SHA-256 and HKDF HMAC paths on the live-probed
+  host boundary with bounded periodic differential audits (`_sx_host_sha256`
+  and `_sx_host_sha256_fast`) so 64 KiB-class boundary tests finish inside the
+  interpreter step budget while capability HMAC blocks still route through the
+  validated host boundary.
+- Added `tests/crypto_hkdf_slice29_edge_test.rbl` with fresh edge/failure
+  coverage for all nine exported functions: trailing malformed salt bytes,
+  byte-based multibyte PRK floors, omitted-info normalization, negative-zero
+  and fractional derive lengths, zero/maximum output handling in the alias,
+  fresh-state independence, failed-update state reuse, forged state buffer and
+  length rejection, empty/boolean digest parity, and trailing-NUL hex parity.
+- `ops-core/verify.sh crypto_hkdf` passes all 47 test files.

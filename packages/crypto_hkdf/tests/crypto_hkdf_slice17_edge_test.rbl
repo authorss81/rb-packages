@@ -121,7 +121,7 @@ test "slice17 edge: sha256_init remains usable after finalizing a copy"
     expect hex.encode(H.sha256_final(hk17_after)) to be "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 end
 
-test "slice17 edge: max-size genuine state accepts empty updates and finalizes once"
+test "slice17 edge: max-size streaming state finalizes once and empty updates are charged"
     import crypto_hkdf to H
     to hk17_pow_text(piece, rounds)
         set hk17_pt_out to piece
@@ -132,16 +132,45 @@ test "slice17 edge: max-size genuine state accepts empty updates and finalizes o
         end
         give back hk17_pt_out
     end
-    set hk17_big to text.slice(hk17_pow_text("a", 16), 0, 65394)
-    expect length(hk17_big) to be 65394
+    // Exact maximum single-update input: 1,009 full blocks (64,576 bytes)
+    // plus a 35-byte remainder, mint (7) + final verify (7) transition blocks,
+    // and one final padding block = exactly 1,024 blocks.
+    set hk17_big to text.slice(hk17_pow_text("a", 16), 0, 64611)
+    expect length(hk17_big) to be 64611
     set hk17_state to H.sha256_update(H.sha256_init(), hk17_big)
-    expect hk17_state.work to be 1021
-    expect hk17_state.length to be 65394
-    expect length(hk17_state.buffer) to be 50
-    set hk17_empty_list to H.sha256_update(hk17_state, [])
-    expect hk17_empty_list.work to be 1021
-    expect hk17_empty_list.length to be 65394
-    expect hk17_empty_list.buffer to be hk17_state.buffer
-    // token is opaque; same-state empty update returns same-capability view
-    expect hex.encode(H.sha256_final(hk17_empty_list)) to be H.sha256_hex(hk17_big)
+    expect hk17_state.work to be 1009
+    expect hk17_state.length to be 64611
+    expect length(hk17_state.buffer) to be 35
+    // An empty update on a work>0 state is an authenticated transition (it
+    // verifies the old capability and mints a replacement), so it cannot be
+    // appended to an already exact-budget state.
+    set hk17_caught to no
+    set hk17_message to ""
+    try
+        H.sha256_update(hk17_state, [])
+    catch error of Runtime failure
+        set hk17_caught to yes
+        set hk17_message to failure.message
+    end
+    expect hk17_caught to be yes
+    expect contains(hk17_message, "crypto_kdf") to be no
+    expect contains(hk17_message, "crypto_hkdf:") to be yes
+    expect contains(hk17_message, "SHA-256 update exceeds the aggregate work budget") to be yes
+    // The rejected empty update does not consume the genuine state.
+    expect hex.encode(H.sha256_final(hk17_state)) to be H.sha256_hex(hk17_big)
+
+    // A state with budget room accepts an empty update as a real transition
+    // and still finalizes to the same digest.
+    set hk17_block to []
+    set hk17_i to 0
+    while hk17_i < 64
+        set hk17_block to push(hk17_block, hk17_i)
+        set hk17_i to hk17_i + 1
+    end
+    set hk17_small to H.sha256_update(H.sha256_init(), hk17_block)
+    set hk17_empty_list to H.sha256_update(hk17_small, [])
+    expect hk17_empty_list.work to be 1
+    expect hk17_empty_list.length to be 64
+    expect length(hk17_empty_list.buffer) to be 0
+    expect hex.encode(H.sha256_final(hk17_empty_list)) to be H.sha256_hex(hk17_block)
 end

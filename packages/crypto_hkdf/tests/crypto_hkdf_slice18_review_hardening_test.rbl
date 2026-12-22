@@ -195,15 +195,20 @@ test "slice18: many tiny streaming updates cannot bypass the aggregate work budg
         set hk18_message to failure.message
     end
     expect hk18_caught to be yes
-    expect hk18_i > 1000 to be yes
-    expect hk18_i < 1200 to be yes
+    // Exact transition accounting charges 7-8 blocks per capability verify or
+    // mint, so tiny updates exhaust the 1,024-block budget far earlier than
+    // the old one-block placeholder accounting.
+    expect hk18_i > 100 to be yes
+    expect hk18_i < 200 to be yes
     expect contains(hk18_message, "crypto_hkdf:") to be yes
     expect contains(hk18_message, "SHA-256 update exceeds the aggregate work budget") to be yes
 
+    // A shorter many-update stream that stays within the exact budget still
+    // matches the one-shot digest byte for byte.
     set hk18_state2 to H.sha256_init()
     set hk18_bytes to []
     set hk18_i to 0
-    while hk18_i < 200
+    while hk18_i < 100
         set hk18_state2 to H.sha256_update(hk18_state2, [hk18_i % 256])
         set hk18_bytes to push(hk18_bytes, hk18_i % 256)
         set hk18_i to hk18_i + 1

@@ -89,9 +89,15 @@ test "slice3 nist: multi-block streaming updates equal one-shot digest"
             set hk_nist_offset to hk_nist_offset + hk_nist_take
             set hk_nist_j to hk_nist_j + 1
         end
-        while hk_nist_offset < 300
-            set hk_nist_state to H.sha256_update(hk_nist_state, [hk_nist_msg[hk_nist_offset]])
-            set hk_nist_offset to hk_nist_offset + 1
+        if hk_nist_offset < 300 then
+            set hk_nist_tail to []
+            set hk_nist_k to hk_nist_offset
+            while hk_nist_k < 300
+                set hk_nist_tail to push(hk_nist_tail, hk_nist_msg[hk_nist_k])
+                set hk_nist_k to hk_nist_k + 1
+            end
+            set hk_nist_state to H.sha256_update(hk_nist_state, hk_nist_tail)
+            set hk_nist_offset to 300
         end
         expect hex.encode(H.sha256_final(hk_nist_state)) to be hk_nist_expected
         set hk_nist_s to hk_nist_s + 1
