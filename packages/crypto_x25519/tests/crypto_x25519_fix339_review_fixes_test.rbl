@@ -298,16 +298,16 @@ test "fix339 review fixes: every reachable random seam enforces entropy health"
     set low1 to "00000000-0000-4000-8000-000000000000"
     set low2 to "00000000-0000-4000-8000-000000000001"
     set low3 to "00000000-0000-4000-8000-000000000002"
-    set low_check to X._x_secure_random_check([low1, low2, low3])
+    set low_check to X._x_secure_random_check([low1, low2, low3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect low_check.ok to be 0
     expect text.contains(low_check.reason, "entropy health check") to be yes
-    set low_live to X._x_secure_random_check_live([low1, low2, low3])
+    set low_live to X._x_secure_random_check_live([low1, low2, low3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect low_live.ok to be 0
     expect text.contains(low_live.reason, "entropy health check") to be yes
     set caught to no
     set message to ""
     try
-        X._x_secure_random_from([low1, low2, low3])
+        X._x_secure_random_from([low1, low2, low3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     catch error of Runtime problem
         set caught to "error"
         set message to to_text(problem.message)
@@ -316,19 +316,19 @@ test "fix339 review fixes: every reachable random seam enforces entropy health"
     expect text.contains(message, "entropy health check") to be yes
     set caught_bytes to no
     try
-        X._x_secure_random_bytes_from([low1, low2, low3])
+        X._x_secure_random_bytes_from([low1, low2, low3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     catch error of Runtime problem
         set caught_bytes to "error"
     end
     expect caught_bytes to be "error"
     // Low-diversity predictable production sets still fail closed too.
     set low4 to "00000000-0000-4000-8000-000000000003"
-    set prod_low to X._x_os_random_bytes_check([low1, low2, low3, low4])
+    set prod_low to X._x_os_random_bytes_check([low1, low2, low3, low4], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect prod_low.ok to be 0
     expect text.contains(prod_low.reason, "entropy health check") to be yes
     // High-diversity vector remains accepted with an independent digest.
     set u1 to "01234567-89ab-4cde-8f01-23456789abcd"
     set u2 to "fedcba98-7654-4321-9abc-def012345678"
     set u3 to "0f1e2d3c-4b5a-4968-8776-655443322110"
-    expect hex.encode(X._x_secure_random_from([u1, u2, u3])) to be "5f85225a0c92c06962d2e67a720738aa2df1561e862eced34e7c97db5582773c"
+    expect hex.encode(X._x_secure_random_from([u1, u2, u3], X.x25519_test_seam_capability("test-only-non-production-seams"))) to be "5f85225a0c92c06962d2e67a720738aa2df1561e862eced34e7c97db5582773c"
 end

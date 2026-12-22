@@ -131,29 +131,29 @@ test "hardening3: CSPRNG seam exposes exact failure reasons and bounded retry"
     set u1 to "01234567-89ab-4cde-8f01-23456789abcd"
     set u2 to "fedcba98-7654-4321-9abc-def012345678"
     set u3 to "0f1e2d3c-4b5a-4968-8776-655443322110"
-    set good to X._x_secure_random_check([u1, u2, u3])
+    set good to X._x_secure_random_check([u1, u2, u3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect good.ok to be 1
     expect length(good.bytes) to be 32
-    set too_few to X._x_secure_random_check([u1, u2])
+    set too_few to X._x_secure_random_check([u1, u2], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect too_few.ok to be 0
     expect too_few.reason to be "operating system random source returned too few UUIDs"
-    set too_many to X._x_secure_random_check([u1, u2, u3, u1])
+    set too_many to X._x_secure_random_check([u1, u2, u3, u1], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect too_many.ok to be 0
     expect too_many.reason to be "operating system random source returned too many UUIDs"
-    set malformed to X._x_secure_random_check([u1, u2, "not-a-uuid"])
+    set malformed to X._x_secure_random_check([u1, u2, "not-a-uuid"], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect malformed.ok to be 0
     expect malformed.reason to be "operating system random source returned a malformed or non-v4 UUID"
-    set repeated to X._x_secure_random_check([u1, u1, u3])
+    set repeated to X._x_secure_random_check([u1, u1, u3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect repeated.ok to be 0
     expect repeated.reason to be "operating system random source returned a repeated UUID"
     // Case variants count as duplicates after canonicalization.
-    set upper to X._x_secure_random_check([u1, "01234567-89AB-4CDE-8F01-23456789ABCD", u3])
+    set upper to X._x_secure_random_check([u1, "01234567-89AB-4CDE-8F01-23456789ABCD", u3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect upper.ok to be 0
     expect upper.reason to be "operating system random source returned a repeated UUID"
     // The asserting seam still raises the generic catchable error kind.
     set raised to 0
     try
-        X._x_secure_random_from([u1, u2])
+        X._x_secure_random_from([u1, u2], X.x25519_test_seam_capability("test-only-non-production-seams"))
     catch error of Runtime problem
         if text.contains(to_text(problem.message), "crypto_x25519:") then
             set raised to raised + 1

@@ -281,7 +281,7 @@ test "review fix: entropy seam rejects repeated deterministic and malformed UUID
     set u1 to "01234567-89ab-4cde-8f01-23456789abcd"
     set u2 to "fedcba98-7654-4321-9abc-def012345678"
     set u3 to "0f1e2d3c-4b5a-4968-8776-655443322110"
-    set derived to X._x_secure_random_from([u1, u2, u3])
+    set derived to X._x_secure_random_from([u1, u2, u3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect length(derived) to be 32
     expect hex.encode(derived) to be "5f85225a0c92c06962d2e67a720738aa2df1561e862eced34e7c97db5582773c"
     set bad_sources to [
@@ -303,7 +303,7 @@ test "review fix: entropy seam rejects repeated deterministic and malformed UUID
     for each bad in bad_sources
         set caught to no
         try
-            X._x_secure_random_from(bad)
+            X._x_secure_random_from(bad, X.x25519_test_seam_capability("test-only-non-production-seams"))
         catch error of Runtime problem
             set caught to "error"
             expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
@@ -329,7 +329,7 @@ test "review fix: entropy seam rejects repeated deterministic and malformed UUID
     set upper_u1 to "01234567-89AB-4CDE-8F01-23456789ABCD"
     set case_caught to no
     try
-        X._x_secure_random_from([u1, upper_u1, u3])
+        X._x_secure_random_from([u1, upper_u1, u3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     catch error of Runtime problem
         set case_caught to "error"
         expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes
@@ -341,7 +341,7 @@ test "review fix: entropy seam rejects repeated deterministic and malformed UUID
         "FEDCBA98-7654-4321-9ABC-DEF012345678",
         "0F1E2D3C-4B5A-4968-8776-655443322110"
     ]
-    expect X._x_secure_random_from(upper_set) to be derived
+    expect X._x_secure_random_from(upper_set, X.x25519_test_seam_capability("test-only-non-production-seams")) to be derived
     // Oversized UUID lists are rejected before any quadratic scan.
     set huge_uuids to []
     set huge_i to 0
@@ -351,7 +351,7 @@ test "review fix: entropy seam rejects repeated deterministic and malformed UUID
     end
     set oversized_caught to no
     try
-        X._x_secure_random_from(huge_uuids)
+        X._x_secure_random_from(huge_uuids, X.x25519_test_seam_capability("test-only-non-production-seams"))
     catch error of Runtime problem
         set oversized_caught to "error"
         expect text.contains(to_text(problem.message), "crypto_x25519:") to be yes

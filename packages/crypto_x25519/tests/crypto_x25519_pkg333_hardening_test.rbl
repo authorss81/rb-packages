@@ -137,12 +137,12 @@ test "pkg333: key generation is bound to the validated OS CSPRNG contract"
     set u1 to "01234567-89ab-4cde-8f01-23456789abcd"
     set u2 to "fedcba98-7654-4321-9abc-def012345678"
     set u3 to "0f1e2d3c-4b5a-4968-8776-655443322110"
-    set derived to X._x_secure_random_from([u1, u2, u3])
+    set derived to X._x_secure_random_from([u1, u2, u3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect length(derived) to be 32
     expect hex.encode(derived) to be "5f85225a0c92c06962d2e67a720738aa2df1561e862eced34e7c97db5582773c"
     set duplicate_caught to no
     try
-        X._x_secure_random_from([u1, "01234567-89AB-4CDE-8F01-23456789ABCD", u3])
+        X._x_secure_random_from([u1, "01234567-89AB-4CDE-8F01-23456789ABCD", u3], X.x25519_test_seam_capability("test-only-non-production-seams"))
     catch error of Runtime problem
         set duplicate_caught to "error"
     end
@@ -159,5 +159,5 @@ test "pkg333: key generation is bound to the validated OS CSPRNG contract"
     expect pair.public_key to be X.x25519_base(seed)
     expect pair.public to be pair.public_key
     expect length(pair.public_key) to be 32
-    expect X._x_keypair_from_raw(seed) to be pair
+    expect X._x_keypair_from_raw(seed, X.x25519_test_seam_capability("test-only-non-production-seams")) to be pair
 end

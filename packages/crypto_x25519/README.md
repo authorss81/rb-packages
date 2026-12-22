@@ -1,5 +1,18 @@
 # crypto_x25519
 
+> **Production quarantine (normative):** this package is a **pure-Redblue
+> non-production implementation**. It implements correct, fail-closed RFC 7748
+> X25519 semantics and branchless fixed-schedule internal arithmetic cores, but
+> Redblue provides no audited native constant-time backend, no interpreter
+> timing guarantee, and no secret zeroization. Do not present it as production
+> X25519. Query `x25519_security_boundary()` at runtime, or call
+> `x25519_require_production_safe()`, which always fails closed. The
+> `x25519_production_*` entry points route through that gate before validating
+> or touching any key material, so production callers cannot accidentally
+> execute the pure-VM backend through them. Production deployments must supply
+> and call an audited platform-native constant-time X25519 backend with
+> documented secret zeroization.
+
 RFC 7748 X25519 key agreement written in pure Redblue. The package performs
 X25519 scalar multiplication with scalar clamping, Montgomery-ladder
 evaluation, canonical reduction modulo `2^255 - 19`, RFC masking of the peer
@@ -88,8 +101,13 @@ extra, or repeated samples fail closed and are retried a bounded number of
 times. The `_x_secure_random_from`, `_x_secure_random_bytes_from`, and
 `_x_secure_random_check` deterministic seams keep the same strict canonical-v4
 contract for fixed vectors and failure-injection tests, without bypassing
-validation. Live samples use `_x_secure_random_check_live`, which is also
-strict canonical v4 and rejects predictable UUID versions. A supplied seed
+validation, and require an explicit per-call test-only capability from
+`x25519_test_seam_capability("test-only-non-production-seams")`; omitted,
+malformed, or forged capabilities fail closed before sample inspection. This
+capability is a scoped accidental-use marker under Redblue's lack of module
+privacy, not a security boundary. Live samples use
+`_x_secure_random_check_live`, which is also strict canonical v4 and rejects
+predictable UUID versions. A supplied seed
 must be exactly 32 bytes and is stored unmodified; clamping is applied when the
 key is used and is also exposed in `scalar`.
 
@@ -173,38 +191,56 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   loop counts and fixed list widths reduce algorithmic leakage but do not prove
   timing invariance of the interpreter itself.
 - The Montgomery ladder hot path (`_x_ladder_branchless`) fixes the 255-step
-  schedule and arithmetic conditional swaps, and because Redblue has no module
-  privacy every reachable seam enforces its own public boundary directly:
-  `_x_ladder_branchless` validates the 32 clamped scalar bytes and canonical
-  `u` coordinate at entry, every module-visible `_x_hot_*_core` validates its
-  exact limb widths, finite/integer ranges, and canonical inputs at entry,
-  hot reduction/fold cores reject non-zero residual carries and extra-limb
+  schedule and arithmetic conditional swaps. Entry validation is strictly at
+  the public boundary: `_x_ladder_branchless` validates the 32 clamped scalar
+  bytes and canonical `u` coordinate before dispatching to the internal
+  truly branchless `_x_bl_ladder_loop`, and every module-visible
+  `_x_hot_*_core` validates its exact limb widths, finite/integer ranges, and
+  canonical inputs at entry. Because Redblue has no module privacy every
+  reachable seam enforces its own public boundary directly: hot
+  reduction/fold cores reject non-zero residual carries and extra-limb
   overflow fail-closed instead of discarding them, and every hot core
   post-checks that its result is canonical. The `*_branchless`, `*_raw`,
   `*_noguard`, and `*_unchecked` compatibility seams are independently guarded
-  at their own boundaries as well. `_x_ladder_hot_path_contract()` reports
-  `validation_in_hot_path: yes`, `hot_path_guard_calls: "per_hot_core_entry"`,
-  `hot_path_validation_calls: "per_hot_core_entry"`,
+  at their own boundaries as well. Inside the 255-step ladder loop, no
+  validation, canonicality, carry-invariant, or swap-bit branches execute:
+  all arithmetic is delegated to the fixed-shape `_x_bl_*` cores
+  (`_x_bl_add_canonical`, `_x_bl_sub_canonical`, `_x_bl_mul_loop`,
+  `_x_bl_sq_loop`, `_x_bl_sq_n_loop`, `_x_bl_mul_scalar_loop`,
+  `_x_bl_inv_loop`, `_x_bl_cswap_loop`, `_x_bl_fold_255_fixed`,
+  `_x_bl_cond_sub_p_11`, `_x_bl_encode_limbs_ladder`,
+  `_x_bl_carry_11_extra1`, `_x_bl_carry_11_extra2`,
+  `_x_bl_carry_12_extra1`, `_x_bl_carry_21_extra2`,
+  `_x_bl_reduce_product_21`, `_x_bl_reduce_scalar`, and `_x_bl_copy_11`),
+  which contain no `if` branches and no value-dependent validation.
+  `_x_ladder_hot_path_contract()` reports `validation_in_hot_path: no`,
+  `hot_path_guard_calls: "per_module_visible_entry_unconditional"`,
+  `hot_path_validation_calls: "per_module_visible_entry_unconditional"`,
   `secret_dependent_branches:
-  "no_scalar_bit_branch_fail_closed_invariant_checks_only"`,
-  `truly_branchless_core: "_x_ladder_branchless"`, `hot_core_guards: yes`,
+  "boundary_entry_validation_only_no_secret_value_branches_in_branchless_internal_cores_or_ladder_loop"`,
+  `truly_branchless_core: "_x_bl_ladder_loop"`,
+  `branchless_core_claimed: yes`,
+  `fixed_schedule_core: "_x_ladder_branchless"`, `hot_core_guards: yes`,
   `ladder_entry_guards: yes`, `carry_invariant_checks: yes`,
-  `canonical_post_checks: yes`, `raw_helper_guards: yes`, and
-  `unchecked_helper_guards: yes`, with no native constant-time binding, no
-  interpreter timing guarantee, and no formal verification
-  (`constant_time_verified: no`). `_x_constant_time_limitations()` enumerates
-  the residual risks (`interpreter_statement_dispatch_timing`,
+  `canonical_post_checks: yes`, `raw_helper_guards: yes`,
+  `branchless_helper_guards: yes`, and `unchecked_helper_guards: yes`, with no
+  native constant-time binding, no interpreter timing guarantee, and no formal
+  verification (`constant_time_verified: no`). `_x_constant_time_limitations()`
+  enumerates the residual risks (`interpreter_statement_dispatch_timing`,
   `allocator_and_gc_timing`, `no_native_constant_time_primitive`,
-  `not_formally_verified`). Callers that require a verified constant-time
-  primitive must wrap this package in a native implementation; the enforceable
-  properties here are fixed schedules, fixed-width reductions, arithmetic
-  conditional swaps, fail-closed invariant checks that never branch on scalar
-  bit values, and entry guards at every module-visible seam. Validated
-  internal hot-path calls dispatch through the sealed
-  `_x_hot_*_core_impl(..., _x_hot_seal)` helpers so the fixed 255-step ladder
-  stays within the interpreter step budget; the `_x_hot_*_core` entry points
-  always validate, and any non-sealed `_impl` call runs the same fail-closed
-  guards.
+  `not_formally_verified`) and explicitly reports
+  `production_use_allowed: no`,
+  `secret_value_branches_in_branchless_internal_cores: no`, and
+  `boundary_entry_validation_branches: yes`. Callers that require a verified
+  constant-time primitive must supply and call an audited native backend; the
+  enforceable properties here are fixed schedules, fixed-width reductions,
+  arithmetic conditional swaps, branchless fixed-shape internal cores,
+  fail-closed invariant checks, and unconditional entry guards at every
+  module-visible seam. There is no caller-supplied seal or
+  bypass token: every `_x_hot_*_core` and `_x_hot_*_core_impl` entry validates
+  its own boundary on every call, including malformed forged-token calls. The
+  fixed-schedule hot cores inline their arithmetic so the 255-step ladder stays
+  within the interpreter step budget without trading away those guards.
   `_x_copy` rejects non-lists and widths above 4096. Caller-controlled
   diagnostic labels in `_x_material_bytes`, `_x_hex_bytes`, `_x_text_bytes`,
   and `_x_key_bytes` are sanitized and bounded through `_x_diag_text(label, 64)`
@@ -219,6 +255,24 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   finite operands directly instead of subtracting them, so wide finite ranges
   such as `-1.0e308..1.0e308` cannot overflow to infinity and produce false
   negatives.
+- Production boundary: `x25519_security_boundary()` returns
+  `classification: "non-production-pure-vm"`, `production_ready: no`,
+  `production_api_demoted: yes`, `production_secret_use_allowed: no`,
+  `native_constant_time_backend_bundled: no`,
+  `native_constant_time_backend_required: yes`, and the production guard name.
+  `x25519_hardened_backend_available()` returns `no`,
+  `x25519_hardened_backend_requirement()` describes the required audited native
+  backend properties, and `x25519_require_production_safe()` always raises a
+  fail-closed `crypto_x25519:` error. The `x25519_production_shared_secret`,
+  `x25519_production_public_key`, and `x25519_production_keypair` entry points
+  call that gate before any argument validation, scalar work, or entropy work.
+  The boundary record also advertises `legacy_api_contract` and
+  `secret_hygiene_contract` names, `zeroization_supported: no`, and
+  `secret_wipe_helper: "x25519_wipe"`. The legacy unprefixed API remains
+  available only for non-production testing, RFC 7748 reference vectors, and
+  interoperability diagnostics; `x25519_legacy_api_contract()` records that
+  status and why legacy entry points remain callable in a module-privacy-free
+  runtime.
 - `x25519_is_all_zero` accepts exactly 32 bytes (or a 64-character hexadecimal
   string) and raises for short, oversized, malformed containers, ambiguous
   implicit text, and explicit `{hex:...}`/`{text:...}`/`{bytes:...}` records
@@ -245,7 +299,17 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   `_x_secure_random_bytes_from`, `_x_secure_random_bytes_result`) draws exactly
   three v4 UUIDs (48 raw bytes) and requires the proportional 24-distinct-byte
   floor from the same helper before hashing lowercase canonical hex with
-  SHA-256. Both reject non-v4/time-based versions and case-insensitive
+  SHA-256. Every deterministic entropy/keypair seam
+  (`_x_random_samples_check`, `_x_secure_random_check_mode`,
+  `_x_secure_random_check`, `_x_secure_random_check_live`,
+  `_x_secure_random_from`, `_x_secure_random_bytes_from`,
+  `_x_os_random_bytes_check`, `_x_os_random_bytes_from`, and
+  `_x_keypair_from_raw`) requires an explicit per-call test-only capability
+  minted only for the exact scope `test-only-non-production-seams`; omitted or
+  forged capabilities fail closed before any caller material is inspected.
+  Production callers use module-local internal capability state that is never
+  returned by an exported helper. The scoped marker is an accidental-use
+  opt-in, not an unforgeable security boundary. Both reject non-v4/time-based versions and case-insensitive
   duplicates, and all low-diversity/all-zero/repeated/sequential sample sets
   fail closed. The entropy seam accepts only literal `yes` or `no` and rejects
   other values such as `1` or `"yes"` with a distinct error instead of falling
@@ -254,9 +318,10 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   Candidate UUID text passed to `_x_os_random_uuid_from` is length-bounded to
   128 characters before `trim()` so an oversized caller-controlled whitespace
   string cannot force an unbounded trim/copy. Keypair construction from raw
-  bytes is exposed as `_x_keypair_from_raw` for
-  deterministic tests; it and `_x_keypair_record_parts` are documented
-  internal seams because Redblue has no module privacy modifier.
+  bytes is exposed as `_x_keypair_from_raw` for deterministic tests behind the
+  same explicit test-only capability guard; it and `_x_keypair_record_parts`
+  are documented internal seams because Redblue has no module privacy
+  modifier.
 - Module-visible arithmetic cores and raw loop helpers (`_x_fold_255_fixed`,
   `_x_reduce_*_fixed`, `_x_mul_scalar_fast_core`, `_x_cond_sub_p_11` and
   `_x_cond_sub_p_11_fast*`, `_x_encode_limbs` and `_x_encode_limbs_ladder`,
@@ -298,31 +363,57 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   `_x_add_canonical_loop` and `_x_sub_canonical_loop` require canonical
   operands and verify canonical outputs. `_x_hex_parse`, `_x_hex_bytes`, and
   `_x_material_bytes` validate their declared `expected` byte width as a whole
-  number in `[1, 64]`. All-zero scans check the fixed width first and then
-  accumulate byte squares in a separate branch-free numeric loop over the
-  validated bytes, still without claiming interpreter-level constant time.
-  Byte outputs normalize IEEE-754 negative zero to positive zero. The
+  number in `[1, 64]`. Numeric byte and all-zero masks are evaluated with
+  arithmetic-only `_x_bl_nonzero_mask`, `_x_bl_nonneg_mask`, and
+  `_x_bl_byte_mask` helpers (no value-dependent `if` branches), while the
+  fixed-width all-zero scan accumulates byte squares in a separate numeric loop
+  over validated bytes; keypair alias and public-key consistency checks use
+  `_x_bl_bytes_equal`, `_x_bl_clamp_bytes`, and the branchless ladder core.
+  This removes source-level value branches but still makes no interpreter-level
+  constant-time claim. `_x_validate_limbs` enforces the strict base-`2^24`
+  bound (`limb < 16777216`) and rejects huge finite values such as `1.0e308`
+  instead of admitting values that would overflow limb arithmetic. Byte
+  outputs normalize IEEE-754 negative zero to positive zero. The
   `*_fast_core` hot-path functions are documented non-production seams: they
   validate inputs at every module-visible entry and intentionally skip repeated
-  per-limb validation only inside internal ladder steps.
+  per-limb validation only inside internal ladder steps. `_x_ladder_hot_path_contract()`
+  additionally reports `secret_rejection_branchless: yes`,
+  `secret_rejection_core: "_x_bl_byte_mask"`,
+  `secret_rejection_arithmetic_masks` (the three arithmetic mask helpers), and
+  `record_validation_uses_branchless_ladder: yes`.
 - Known limitation: Redblue provides no explicit secret-zeroization or secure
   memory-wiping primitive for lists/strings, and interpreter garbage collection
   timing is not under package control. Key material copies created by
   `_x_keypair_from_raw`/`x25519_keypair` and Montgomery-ladder locals remain in
-  process memory until collected or the process exits. Callers with strict
-  memory-disclosure requirements should account for this at the runtime/host
-  level.
+  process memory until collected or the process exits. `x25519_zeroization_supported()`
+  returns `no`; `x25519_wipe(list)` is only a non-erasure helper that returns a
+  fresh zero-filled list of the same bounded length, cannot scrub the original
+  immutable value or GC memory, and rejects non-list secrets. Keypair records
+  expose six secret alias fields and two public alias fields as independent
+  byte-list copies, so callers should avoid retaining keypair records longer
+  than necessary. `x25519_secret_hygiene_contract()` describes these limits.
+  Callers with strict memory-disclosure requirements should account for this at
+  the runtime/host level.
 - Hex validation/decoding (`_x_hex_nibble`, `_x_hex_parse`,
-  `_x_is_hex_text`) and byte-mask helpers (`_x_ge0_mask`, `_x_le0_mask`,
-  `_x_between_mask`) are implemented with explicit Redblue comparisons. They
-  scan every character/byte and return aggregate validity, but they are not
-  branchless at the bytecode level and are not advertised as constant-time
-  secret decoding. Callers requiring timing guarantees should account for the
-  interpreter itself; the package makes no formal constant-time claim.
-- The seven public API functions (`x25519_clamp_scalar`, `x25519_is_all_zero`,
-  `x25519_is_all_zero_total`, `x25519`, `x25519_base`, `x25519_keypair`, and
-  `x25519_keypair_random`) are exported; implementation constants are
-  module-level immutable `constant` values.
+  `_x_is_hex_text`) and the range helper `_x_between_mask` use explicit Redblue
+  comparisons. `_x_ge0_mask`, `_x_le0_mask`, `_x_nz_mask`, and
+  `_x_is_byte_mask` delegate numeric evaluation to arithmetic-only `_x_bl_*`
+  masks, but they are still not advertised as constant-time at the bytecode or
+  interpreter level. These helpers scan every character/byte and return
+  aggregate validity without a formal constant-time claim. Callers requiring
+  timing guarantees should account for the interpreter itself.
+- The seven legacy pure-VM API functions (`x25519_clamp_scalar`,
+  `x25519_is_all_zero`, `x25519_is_all_zero_total`, `x25519`, `x25519_base`,
+  `x25519_keypair`, and `x25519_keypair_random`) are exported for
+  non-production reference/testing use, alongside the fail-closed production
+  policy surface (`x25519_security_boundary`, `x25519_require_production_safe`,
+  `x25519_hardened_backend_available`, `x25519_hardened_backend_requirement`,
+  `x25519_production_secret_use_allowed`, `x25519_production_shared_secret`,
+  `x25519_production_public_key`, and `x25519_production_keypair`), plus the
+  non-erasure hygiene/policy helpers (`x25519_wipe`,
+  `x25519_zeroization_supported`, `x25519_secret_hygiene_contract`, and
+  `x25519_legacy_api_contract`); implementation constants are module-level
+  immutable `constant` values.
 
 ## Attribution
 

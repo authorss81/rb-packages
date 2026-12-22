@@ -1,0 +1,70 @@
+test "fix339 review timing/bounds: random_samples_check validates source and unit before concat"
+    import crypto_x25519 to X
+    set bad_source to X._x_random_samples_check([], 0, 0, 123, "UUIDs", X.x25519_test_seam_capability("test-only-non-production-seams"))
+    if bad_source.ok is not 0 then
+        assert(no, "non-text source should fail closed")
+    end
+    if not text.contains(bad_source.reason, "contract is invalid") then
+        assert(no, "non-text source reason mismatch")
+    end
+
+    set bad_unit to X._x_random_samples_check([], 0, 0, "operating system random source", 456, X.x25519_test_seam_capability("test-only-non-production-seams"))
+    if bad_unit.ok is not 0 then
+        assert(no, "non-text unit should fail closed")
+    end
+    if not text.contains(bad_unit.reason, "sample count contract is invalid") then
+        assert(no, "non-text unit reason mismatch")
+    end
+
+    set bad_count to X._x_random_samples_check([], "nope", 0, "operating system random source", "UUIDs", X.x25519_test_seam_capability("test-only-non-production-seams"))
+    if bad_count.ok is not 0 then
+        assert(no, "bad count should fail closed")
+    end
+end
+
+test "fix339 review timing/bounds: oversized record fails closed"
+    import crypto_x25519 to X
+    set big to {a:1,b:2,c:3,d:4,e:5,f:6,g:7,h:8,i:9,j:10,k:11,l:12,m:13,n:14,o:15,p:16,q:17}
+    set ok to no
+    try
+        set ignored to X.x25519(big, "09" + "00000000000000000000000000000000000000000000000000000000000000")
+    catch error of Runtime problem
+        set ok to yes
+    end
+    if not ok then
+        assert(no, "oversized scalar record should fail closed")
+    end
+
+    set ok2 to no
+    try
+        set ignored2 to X.x25519_base(big)
+    catch error of Runtime problem
+        set ok2 to yes
+    end
+    if not ok2 then
+        assert(no, "oversized base record should fail closed")
+    end
+end
+
+test "fix339 review timing/bounds: malformed uuid fails closed via native parse path"
+    import crypto_x25519 to X
+    set bad to X._x_secure_random_check(["zzzzzzzz-zzzz-4zzz-8zzz-zzzzzzzzzzzz", "01234567-89ab-4cde-8f01-23456789abcd", "11111111-2222-4333-8444-555555555555"], X.x25519_test_seam_capability("test-only-non-production-seams"))
+    if bad.ok is not 0 then
+        assert(no, "bad uuid should fail closed")
+    end
+    if not text.contains(bad.reason, "malformed or non-v4 UUID") then
+        assert(no, "bad uuid reason mismatch")
+    end
+end
+
+test "fix339 review timing/bounds: canonical predicate basic sanity"
+    import crypto_x25519 to X
+    set p to [16777197, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 16777215, 32767]
+    set zero to [0,0,0,0,0,0,0,0,0,0,0]
+    if X._x_is_canonical_ok(zero) is not 1 then
+        assert(no, "zero should be canonical")
+    end
+    if X._x_is_canonical_ok(p) is not 0 then
+        assert(no, "p should not be canonical")
+    end
+end

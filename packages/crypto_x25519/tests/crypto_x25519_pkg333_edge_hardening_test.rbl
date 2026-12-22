@@ -232,33 +232,33 @@ test "pkg333 edge: live entropy fails closed on non-v4 UUID versions and accepts
     expect X._x_is_canonical_uuid_text("01234567-89ab-1cde-cf01-23456789abcd") to be no
     // Predictable/time-based and other non-v4 formats must fail closed on the
     // live path, not just the deterministic seam.
-    set live_v1_check to X._x_secure_random_check_live([v1a, v1b, v1c])
+    set live_v1_check to X._x_secure_random_check_live([v1a, v1b, v1c], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect live_v1_check.ok to be 0
     expect live_v1_check.reason to be "operating system random source returned a malformed or non-v4 UUID"
-    set live_v0_check to X._x_secure_random_check_live(["01234567-89ab-0cde-8f01-23456789abcd", v4b, v4c])
+    set live_v0_check to X._x_secure_random_check_live(["01234567-89ab-0cde-8f01-23456789abcd", v4b, v4c], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect live_v0_check.ok to be 0
-    set live_v3_check to X._x_secure_random_check_live([v4a, "fedcba98-7654-3321-9abc-def012345678", v4c])
+    set live_v3_check to X._x_secure_random_check_live([v4a, "fedcba98-7654-3321-9abc-def012345678", v4c], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect live_v3_check.ok to be 0
-    set live_v5_check to X._x_secure_random_check_live([v4a, v4b, "0f1e2d3c-4b5a-5968-8776-655443322110"])
+    set live_v5_check to X._x_secure_random_check_live([v4a, v4b, "0f1e2d3c-4b5a-5968-8776-655443322110"], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect live_v5_check.ok to be 0
     // Canonical v4 samples are accepted and canonicalized case-insensitively.
-    set live_v4_check to X._x_secure_random_check_live([v4a, v4b, v4c])
+    set live_v4_check to X._x_secure_random_check_live([v4a, v4b, v4c], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect live_v4_check.ok to be 1
     expect length(live_v4_check.bytes) to be 32
-    set duplicate_v4 to X._x_secure_random_check_live([v4a, "01234567-89AB-4CDE-8F01-23456789ABCD", v4c])
+    set duplicate_v4 to X._x_secure_random_check_live([v4a, "01234567-89AB-4CDE-8F01-23456789ABCD", v4c], X.x25519_test_seam_capability("test-only-non-production-seams"))
     expect duplicate_v4.ok to be 0
     expect duplicate_v4.reason to be "operating system random source returned a repeated UUID"
-    expect X._x_secure_random_check_live([v4a, v4b, "not-a-uuid"]).ok to be 0
-    expect X._x_secure_random_check_live([v4a, v4b]).ok to be 0
-    expect X._x_secure_random_check_live([v4a, v4b, v4c, v4a]).ok to be 0
-    expect X._x_secure_random_check_live("not-a-list").ok to be 0
+    expect X._x_secure_random_check_live([v4a, v4b, "not-a-uuid"], X.x25519_test_seam_capability("test-only-non-production-seams")).ok to be 0
+    expect X._x_secure_random_check_live([v4a, v4b], X.x25519_test_seam_capability("test-only-non-production-seams")).ok to be 0
+    expect X._x_secure_random_check_live([v4a, v4b, v4c, v4a], X.x25519_test_seam_capability("test-only-non-production-seams")).ok to be 0
+    expect X._x_secure_random_check_live("not-a-list", X.x25519_test_seam_capability("test-only-non-production-seams")).ok to be 0
     // Seam and live path produce identical bytes for the same v4 vector.
-    expect X._x_secure_random_check([v4a, v4b, v4c]).bytes to be live_v4_check.bytes
+    expect X._x_secure_random_check([v4a, v4b, v4c], X.x25519_test_seam_capability("test-only-non-production-seams")).bytes to be live_v4_check.bytes
     // A v1 sample cannot produce key material through the asserting seam.
     set caught to no
     set caught_message to ""
     try
-        X._x_secure_random_from([v1a, v1b, v1c])
+        X._x_secure_random_from([v1a, v1b, v1c], X.x25519_test_seam_capability("test-only-non-production-seams"))
     catch error of Runtime problem
         set caught to "error"
         set caught_message to to_text(problem.message)
