@@ -11,7 +11,7 @@ test "nonce tracker stores non-reversible keyed IDs, not raw keys"
     set other_key to hex.decode("1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100")
     set nonce to hex.decode("0102030405060708090a0b0c")
     set tracker0 to C.chacha20_poly1305_nonce_tracker()
-    expect tracker0.version to be 2
+    expect tracker0.version to be 3
     set first to C.chacha20_poly1305_tracked_seal(tracker0, key, nonce, "first", [])
     expect first.ok to be yes
     set entry to first.tracker.entries[0]
@@ -82,7 +82,7 @@ test "nonce tracker rejects malformed, non-canonical, duplicate, and tampered en
     ]
     set index to 0
     while index < length(bad_entries)
-        set bad_tracker to {kind: header.kind, version: header.version, entries: bad_entries[index]}
+        set bad_tracker to {kind: header.kind, version: header.version, secret: header.secret, entries: bad_entries[index], mac: header.mac}
         set result to C.chacha20_poly1305_tracked_encrypt_result(bad_tracker, key, nonce, "blocked", [])
         expect result.ok to be no
         expect result.error_code to be "invalid_tracker"
@@ -95,12 +95,12 @@ test "nonce tracker rejects malformed, non-canonical, duplicate, and tampered en
     set other_nonce to hex.decode("1112131415161718191a1b1c")
     set other_seed to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), other_key, other_nonce, "other", [])
     set other_entry to other_seed.tracker.entries[0]
-    set duplicate_tracker to {kind: header.kind, version: header.version, entries: [other_entry, other_entry]}
+    set duplicate_tracker to {kind: header.kind, version: header.version, secret: header.secret, entries: [other_entry, other_entry], mac: header.mac}
     expect C.chacha20_poly1305_tracked_encrypt(duplicate_tracker, key, nonce, "blocked", []).error_code to be "invalid_tracker"
     // Legacy version-1 trackers and extra header fields fail closed.
     set legacy_tracker to {kind: header.kind, version: 1, entries: [{key: hex.encode(key), nonce: hex.encode(nonce)}]}
     expect C.chacha20_poly1305_tracked_encrypt(legacy_tracker, key, nonce, "blocked", []).error_code to be "invalid_tracker"
-    set extra_header to {kind: header.kind, version: header.version, entries: [entry], forged: yes}
+    set extra_header to {kind: header.kind, version: header.version, secret: header.secret, entries: [entry], mac: header.mac, forged: yes}
     expect C.chacha20_poly1305_tracked_encrypt(extra_header, key, nonce, "blocked", []).error_code to be "invalid_tracker"
     // The untouched valid tracker still operates normally after rejections.
     set next_nonce to hex.decode("1112131415161718191a1b1c")
@@ -121,26 +121,26 @@ test "tracked result APIs return uniform full records and never raise"
     expect enc_fail.error is not "" to be yes
     expect enc_fail.ciphertext to be []
     expect enc_fail.tag to be []
-    expect enc_fail.tracker to be []
+    expect enc_fail.tracker to be malformed
     set key_fail to C.chacha20_poly1305_tracked_encrypt_result(tracker0, [1, 2], nonce, "x", [])
     expect key_fail.ok to be no
     expect key_fail.error_code to be "invalid_key"
     expect key_fail.ciphertext to be []
     expect key_fail.tag to be []
-    expect key_fail.tracker to be []
+    expect key_fail.tracker to be tracker0
     set seal_fail to C.chacha20_poly1305_tracked_seal_result(malformed, key, nonce, "x", [])
     expect seal_fail.ok to be no
     expect seal_fail.error_code to be "invalid_tracker"
     expect seal_fail.error is not "" to be yes
     expect seal_fail.sealed to be []
-    expect seal_fail.tracker to be []
+    expect seal_fail.tracker to be malformed
     set unique_fail to C.chacha20_poly1305_tracked_seal_unique(malformed, key, "x", [])
     expect unique_fail.ok to be no
     expect unique_fail.error_code to be "invalid_tracker"
     expect unique_fail.error is not "" to be yes
     expect unique_fail.nonce to be []
     expect unique_fail.sealed to be []
-    expect unique_fail.tracker to be []
+    expect unique_fail.tracker to be malformed
     // Successful result companions expose all fields and copied outputs.
     set ok_result to C.chacha20_poly1305_tracked_seal_result(tracker0, key, nonce, "payload", "aad")
     expect ok_result.ok to be yes
@@ -163,19 +163,19 @@ test "tracked result APIs return uniform full records and never raise"
     expect replay.error_code to be "nonce_reuse"
     expect contains(replay.error, "nonce reuse rejected") to be yes
     expect replay.sealed to be []
-    expect replay.tracker to be []
+    expect replay.tracker to be ok_result.tracker
     // Direct tracked entry points also return complete records on failure.
     set direct_enc to C.chacha20_poly1305_tracked_encrypt(malformed, key, nonce, "x", [])
     expect direct_enc.ok to be no
     expect direct_enc.error_code to be "invalid_tracker"
     expect direct_enc.ciphertext to be []
     expect direct_enc.tag to be []
-    expect direct_enc.tracker to be []
+    expect direct_enc.tracker to be malformed
     set direct_seal to C.chacha20_poly1305_tracked_seal(malformed, key, nonce, "x", [])
     expect direct_seal.ok to be no
     expect direct_seal.error_code to be "invalid_tracker"
     expect direct_seal.sealed to be []
-    expect direct_seal.tracker to be []
+    expect direct_seal.tracker to be malformed
 end
 
 test "exported internal key and nonce helpers normalize and copy inputs"

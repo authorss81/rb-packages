@@ -191,9 +191,12 @@ arithmetic:
   for equal-length list inputs. Type checks and unequal-length inputs return
   early, so the helper is not independently constant-time; decrypt callers
   prevalidate the fixed 16-byte tag length before comparison.
-- Byte XOR no longer uses a lookup table. `_cp_xor8` / `_cp_xor32` decompose
-  operands bitwise with fixed-iteration arithmetic loops and combine bits with
-  branch-free arithmetic; no secret-indexed table lookups remain.
+- Byte XOR in the cipher core no longer uses a lookup table. `_cp_xor8` /
+  `_cp_xor32` decompose operands bitwise with fixed-iteration arithmetic loops
+  and combine bits with branch-free arithmetic. Exception: HMAC block-pad
+  derivation uses a fixed 16x16 nibble XOR table indexed by key nibbles for
+  bounded performance, so this package does not claim constant-time execution
+  for HMAC-derived tracker authenticators either.
 - Poly1305 normalization and reduction use fixed-width (`CP_WIDE_LIMBS = 30`)
   limb arrays, fixed iteration counts, fixed fold/normalize rounds, and a
   branch-free final subtraction modulo `2^130 - 5`. Secret limb values do not
@@ -222,35 +225,78 @@ confidentiality and authenticity.
 
 ### Nonce management and production gate
 
-- `chacha20_poly1305_generate_nonce()` returns a fresh 12-byte nonce derived
-  from operating-system CSPRNG UUIDv4 values hashed with SHA-256.
+Nonce generation has **no mutable module-global state** and does not export a
+mutating finalize seam:
+
+- `chacha20_poly1305_nonce_generator()` returns a caller-threaded immutable
+  generator state record `{kind, version, counter, history}` with an initially
+  empty bounded history.
+- `chacha20_poly1305_generate_nonce_with_state(generator)` returns a typed
+  result `{ok, nonce, generator, error_code, error}`. The successor `generator`
+  carries an incremented monotonic counter and a bounded repeat-detection
+  history of at most 256 nonces; generation fails closed with
+  `random_source_failed` if the derived nonce appears anywhere in that history
+  (not just as the immediately previous output), and malformed/over-cap state
+  fails with `invalid_generator_state` without emitting a nonce. On any failure
+  the input state is returned unchanged. Callers must thread the successor
+  state into the next call sequentially, or use distinct generator instances
+  for independent threads. Concurrent updates to one shared state are not
+  serialized by this package.
+- `chacha20_poly1305_generate_nonce()` remains as a stateless compatibility
+  export returning a fresh 12-byte nonce derived from three validated,
+  distinct operating-system CSPRNG UUIDv4 values hashed with SHA-256 and mixed
+  with per-call clock/host-PRNG context. It intentionally keeps no process-wide
+  counter or repeat history, so its guarantee covers only a fresh unpredictable
+  sample per call; forks, sticky RNGs, and concurrent processes must still
+  enforce uniqueness with a tracker or trusted datastore.
 - `chacha20_poly1305_encrypt_unique(key, plaintext, aad)` and
   `chacha20_poly1305_seal_unique(key, plaintext, aad)` mint a fresh nonce,
   encrypt, and return `{nonce, ciphertext, tag}` or `{nonce, sealed}`. Callers
   must persist the returned nonce with the ciphertext/tag.
 - `chacha20_poly1305_nonce_tracker()` creates caller-threaded immutable
-  nonce-reuse state (tracker format version 2). Entries store only a
-  domain-separated SHA-256 key fingerprint (`key_id`), the canonical lowercase
-  nonce hex, and a true RFC 2104 HMAC-SHA256 entry authenticator (`mac`) keyed
-  by the caller key over domain-separated canonical fields; raw key material is
-  never serialized into a tracker. Malformed trackers, non-canonical hex,
-  extra/missing entry fields, duplicate entries, and tampered entries for the
-  supplied key fail closed with `invalid_tracker`. The hard 1024-entry capacity
-  is pre-checked before any key derivation, entry scan, or authenticator work,
-  so oversized hostile/deserialized trackers fail immediately, and duplicate
-  detection uses bounded O(1) map lookups after the cap check.
-  `chacha20_poly1305_tracked_encrypt` / `_tracked_seal` /
+  nonce-reuse state (tracker format version 3). The tracker header is
+  `{kind, version, secret, entries, mac}`: `secret` is a per-tracker 32-byte
+  hex secret and `mac` is an HMAC-SHA256 over a canonical digest of the complete
+  structurally-valid entry list. Header authentication runs after structural
+  validation and capacity prechecks but before duplicate scanning or per-key
+  cryptographic work, so unauthorized insertion, tampering, or foreign-entry
+  flooding without the tracker secret is rejected with `invalid_tracker`.
+- Tracker entries store only a domain-separated keyed fingerprint (`key_id`),
+  the canonical lowercase nonce hex, and an RFC 2104 HMAC-SHA256 entry
+  authenticator (`mac`), never raw key material. Independent 32-byte subkeys
+  for `key_id` and `entry_mac` are derived from the AEAD key through a
+  domain-separated HMAC-SHA256 KDF; the AEAD key is never used directly as an
+  HMAC key. Key fingerprints are deterministic, so AEAD keys MUST have at least
+  128 bits of unpredictable entropy; low-entropy keys permit offline guessing
+  of `key_id`.
+- Malformed trackers/headers, wrong kind/version, non-canonical hex,
+  extra/missing fields, duplicate entries, bad header MACs, and tampered
+  entries for the supplied key fail closed with `invalid_tracker`. The hard
+  1024-entry capacity is pre-checked before any entry scan, header-MAC
+  computation, or key derivation, so oversized hostile/deserialized trackers
+  fail immediately; duplicate detection uses bounded O(1) map lookups after
+  the cap check.
+- `chacha20_poly1305_tracked_encrypt` / `_tracked_seal` /
   `_tracked_encrypt_result` / `_tracked_seal_result` reject a reused
   key+nonce pair with `error_code: "nonce_reuse"` before any crypto work;
   `_tracked_seal_unique` mints, records, and returns a fresh nonce. Tracked
   result companions always return complete typed result records with safe
-  empty output/tracker fields on failure and catch unexpected internal errors
-  as `internal_error`. Each call returns the updated tracker, and the input
-  tracker value is never mutated. Trackers are capped at 1024 entries
+  empty output fields on failure (including `nonce: [], sealed: []` for
+  `_tracked_seal_unique` failures), preserve/echo the caller-threaded tracker on
+  every pre-registration and post-registration error and exception path so a
+  transient failure cannot wipe consumed nonces, and catch unexpected internal
+  errors as `internal_error`. Each call returns the updated tracker, and the
+  input tracker value is never mutated. Trackers are capped at 1024 entries
   (`tracker_limit`), after which callers should rotate keys and start a new
-  tracker. A caller-held immutable tracker cannot detect rollback to an older
-  snapshot or state stripped outside the passed value; production use requires
-  a trusted atomic external nonce store.
+  tracker.
+- **Tracker threat model:** the tracker record, including its header secret, is
+  trusted caller-threaded state. The header MAC protects entries against
+  modification or flooding by parties who do not know the tracker secret, but
+  an attacker who can supply an arbitrary tracker (or replace its secret) can
+  cause fail-closed `invalid_tracker`/denial of service, and rollback to an
+  older tracker snapshot cannot be detected. Those cases are outside this
+  package's integrity model; production use requires a trusted atomic external
+  nonce store and protection of the tracker value/secret.
 - `chacha20_poly1305_require_production_safe()` always fails closed with
   `non_production`, reinforcing that this package must deploy behind a
   platform-hardened constant-time backend with documented memory wiping for
@@ -275,12 +321,16 @@ checks still fails closed instead of returning an empty success sentinel.
 
 Malformed numeric lengths and counters (fractions, negatives, booleans, text,
 lists, out-of-range values, and numeric-looking strings such as `"NaN"` or
-`"Infinity"`) fail closed with typed package errors. Redblue v0.19 rejects
-non-finite numeric literals and expressions such as `NaN` or infinity during
-host evaluation before a value can reach this package; the `_cp_is_whole` and
-`_cp_is_byte` guards remain as defense in depth if a future runtime allows
-non-finite values to cross a call boundary. Host-level non-finite evaluator
-tests are explicitly marked as host invariants, not as package-guard coverage.
+`"Infinity"`) fail closed with typed package errors. Package-level regression
+tests drive `chacha20_poly1305_check_length` and
+`chacha20_poly1305_check_aead_length` with malformed and out-of-range values
+using typed boundary assertions. If a host permits materializing non-finite
+numbers such as `NaN` or infinity, the package guards must reject them with
+typed errors; hosts such as Redblue v0.19 that reject non-finite literals or
+overflowing expressions at evaluation time never let such values reach the
+package boundary. The `_cp_is_whole` and `_cp_is_byte` guards remain as defense
+in depth for any runtime that allows non-finite values to cross a call
+boundary.
 
 ## Sensitive input handling and zeroization
 
