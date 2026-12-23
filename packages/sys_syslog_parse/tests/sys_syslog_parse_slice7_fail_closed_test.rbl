@@ -40,6 +40,7 @@ test "slice7: oversized structured data never synthesizes a message"
     expect parsed.oversized_structured_data to be yes
     expect parsed.sd_truncated to be yes
     expect parsed.structured_data to be nothing
+    expect parsed.structured_data_safe to be nothing
     expect parsed.structured_data_raw is nothing to be no
     expect length(bytes.from_text(parsed.structured_data_raw)) <= 65536 to be yes
     expect contains(parsed.structured_data_raw, "SECRET_TAIL") to be no
@@ -54,6 +55,7 @@ test "slice7: oversized structured data never synthesizes a message"
     expect dirty.ok to be no
     expect dirty.oversized_structured_data to be yes
     expect dirty.structured_data to be nothing
+    expect dirty.structured_data_safe to be nothing
     expect dirty.structured_data_raw is nothing to be no
     expect dirty.has_control to be yes
     expect "structured_data_raw" is in dirty.control_fields to be yes
@@ -75,6 +77,7 @@ test "slice7: malformed and unterminated SD fail closed without parsed SD or mes
         expect parsed.ok to be no
         expect parsed.error is nothing to be no
         expect parsed.structured_data to be nothing
+        expect parsed.structured_data_safe to be nothing
         expect parsed.message to be nothing
         expect parsed.raw_message to be nothing
         expect parsed.safe_message to be nothing

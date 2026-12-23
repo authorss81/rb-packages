@@ -111,13 +111,15 @@ test "sys_syslog_parse: missing and malformed priorities never panic"
     expect partial.priority to be nothing
     expect partial.facility to be nothing
     expect partial.severity to be nothing
-    expect partial.hostname to be "mymachine"
-    expect partial.message to be "test"
+    expect partial.hostname to be nothing
+    expect partial.message to be nothing
+    expect partial.safe_message to be nothing
     expect partial.confidence_label to be "low"
     set malformed to S.parse_syslog("<x>Oct 11 22:14:15 mymachine su: test")
     expect malformed.ok to be no
     expect malformed.error is nothing to be no
-    expect malformed.message to be "test"
+    expect malformed.message to be nothing
+    expect malformed.safe_message to be nothing
     expect S.severity_of("<x>") to be nothing
     expect S.facility_of("<192>") to be nothing
 end

@@ -152,7 +152,9 @@ test "review: trailing PRI garbage and invalid UTF-8 stay structured"
     expect salvage.error is nothing to be no
     expect salvage.invalid_utf8 to be yes
     expect "invalid_utf8" is in salvage.dirty_fields to be yes
-    expect salvage.message is nothing to be no
+    expect salvage.message to be nothing
+    expect salvage.raw_message to be nothing
+    expect salvage.safe_message to be nothing
     expect salvage.input_length to be 33
 end
 test "review: safe_raw_message escapes controls and is absent when raw_message is absent"

@@ -133,10 +133,10 @@ test "slice8: RFC 5424 malformed framing after SD fails closed"
         set parsed to S.parse_rfc5424(candidate)
         expect parsed.ok to be no
         expect parsed.error is nothing to be no
-    expect parsed.message to be nothing
-    expect parsed.raw_message to be nothing
-    expect parsed.safe_message to be nothing
-    expect parsed.safe_raw_message to be nothing
+        expect parsed.message to be nothing
+        expect parsed.raw_message to be nothing
+        expect parsed.safe_message to be nothing
+        expect parsed.safe_raw_message to be nothing
         expect parsed.confidence_label to be "low"
         expect contains(to_text(parsed.message), "SECRET") to be no
     end
@@ -170,7 +170,10 @@ test "slice8: malformed UTF-8 byte sequences are rejected or flagged"
         end
         expect parsed.ok to be no
         expect flagged to be yes
-        expect parsed.safe_message is nothing to be no
+        expect parsed.message to be nothing
+        expect parsed.raw_message to be nothing
+        expect parsed.safe_message to be nothing
+        expect parsed.safe_raw_message to be nothing
         set idx to idx + 1
     end
 end

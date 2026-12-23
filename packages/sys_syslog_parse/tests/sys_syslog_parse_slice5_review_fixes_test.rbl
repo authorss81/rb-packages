@@ -32,7 +32,9 @@ test "slice5: invalid UTF-8 input is flagged as dirty and fails closed"
     expect "invalid_utf8" is in parsed_syslog.dirty_fields to be yes
     expect parsed_syslog.error is nothing to be no
     expect parsed_syslog.confidence_label to be "low"
-    expect contains(parsed_syslog.message, "é") to be yes
+    expect parsed_syslog.message to be nothing
+    expect parsed_syslog.raw_message to be nothing
+    expect parsed_syslog.safe_message to be nothing
     set base_5424 to bytes.from_text("<34>1 2024-01-02T03:04:05Z host app - - - bad")
     set bad_5424 to push(base_5424, 255)
     set parsed_5424 to S.parse_rfc5424(bad_5424)
@@ -41,6 +43,8 @@ test "slice5: invalid UTF-8 input is flagged as dirty and fails closed"
     expect "invalid_utf8" is in parsed_5424.dirty_fields to be yes
     expect parsed_5424.error is nothing to be no
     expect parsed_5424.confidence_label to be "low"
+    expect parsed_5424.message to be nothing
+    expect parsed_5424.safe_message to be nothing
     set base_3164 to bytes.from_text("<34> Oct 11 22:14:15 host app: bad")
     set bad_3164 to push(base_3164, 255)
     set parsed_3164 to S.parse_rfc3164(bad_3164)
@@ -48,6 +52,8 @@ test "slice5: invalid UTF-8 input is flagged as dirty and fails closed"
     expect parsed_3164.invalid_utf8 to be yes
     expect "invalid_utf8" is in parsed_3164.dirty_fields to be yes
     expect parsed_3164.error is nothing to be no
+    expect parsed_3164.message to be nothing
+    expect parsed_3164.safe_message to be nothing
     set clean_bytes to bytes.from_text("<34> Oct 11 22:14:15 host app: clean")
     set clean to S.parse_syslog(clean_bytes)
     expect clean.ok to be yes

@@ -132,21 +132,27 @@ test "review3: sanitizer failure paths handle invalid bytes without crashing"
     set parsed to S.parse_syslog(raw)
     expect parsed.ok to be no
     expect parsed.has_control to be yes
-    expect parsed.safe_message is nothing to be no
-    expect contains(parsed.safe_message, "\\n") to be yes
-    expect contains(parsed.safe_message, "\\\\") to be yes
+    expect parsed.message to be nothing
+    expect parsed.raw_message to be nothing
+    expect parsed.safe_message to be nothing
+    expect parsed.safe_raw_message to be nothing
+    expect "input" is in parsed.control_fields to be yes
     set lone to S.parse_syslog([255, 254])
     expect lone.ok to be no
     expect lone.error is nothing to be no
 end
-test "review3: record accessors fall through invalid explicit fields to valid priority"
+test "review3: record accessors fail closed on invalid or conflicting fields"
     import sys_syslog_parse to S
-    expect S.severity_of({severity: 99, priority: 34}) to be 2
-    expect S.severity_of({severity: 1.5, pri: 165}) to be 5
-    expect S.facility_of({facility: 24, priority: 34}) to be 4
-    expect S.facility_of({facility: -1, pri: 165}) to be 20
+    expect S.severity_of({severity: 99, priority: 34}) to be nothing
+    expect S.severity_of({severity: 1.5, pri: 165}) to be nothing
+    expect S.facility_of({facility: 24, priority: 34}) to be nothing
+    expect S.facility_of({facility: -1, pri: 165}) to be nothing
     expect S.severity_of({severity: 99, priority: 999, pri: 34}) to be nothing
     expect S.facility_of({facility: 24, priority: 999, pri: 165}) to be nothing
+    expect S.severity_of({severity: 5, priority: 165}) to be 5
+    expect S.facility_of({facility: 20, pri: 165}) to be 20
+    expect S.severity_of({severity: 5, priority: 34}) to be nothing
+    expect S.facility_of({facility: 20, pri: 34}) to be nothing
 end
 
 test "review3: unmatched tag brackets are rejected"

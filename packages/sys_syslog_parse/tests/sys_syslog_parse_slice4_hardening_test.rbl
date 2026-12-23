@@ -8,8 +8,9 @@ test "slice4: parse_syslog flags control bytes in malformed priority"
     expect ssp4_parsed.error is nothing to be no
     expect ssp4_parsed.has_control to be yes
     expect "priority" is in ssp4_parsed.control_fields to be yes
-    expect ssp4_parsed.hostname to be "host"
-    expect ssp4_parsed.message to be "hi"
+    expect ssp4_parsed.hostname to be nothing
+    expect ssp4_parsed.message to be nothing
+    expect ssp4_parsed.safe_message to be nothing
 end
 test "slice4: parse_priority flags controls and rejects very long digit runs"
     import sys_syslog_parse to S
