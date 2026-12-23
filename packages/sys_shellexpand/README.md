@@ -286,9 +286,13 @@ Prepared environments are valid **only** with `lookup_prepared` and
 it fails closed with `capability_invalid` and revokes that misused token.
 Unrelated live capabilities survive ordinary expansion calls and are not
 cleared by them; they remain usable until released or evicted from the bounded
-registry. Capability validation is O(1) (the state digest is computed once at
-creation and cached in an immutable binding) and uses constant-time comparison
-for secret-derived capability/token values.
+registry. Each prepared scope is capped at 16 MiB of serialized retained state
+and the module-wide registry is capped at 32 MiB; under capacity or token-count
+pressure the least-used live binding (newest first on ties) is evicted so a
+single caller's churn cannot evict older capabilities held by another caller or
+grow retained memory without bound. Capability validation is O(1) (the state
+digest is computed once at creation and cached in an immutable binding) and
+uses constant-time comparison for secret-derived capability/token values.
 
 ## Attribution
 

@@ -1,0 +1,74 @@
+// Review-round 15 hardening: linear environment-mention fast path, bounded
+// O(log n) prepared-registry eviction churn, and complete five-field shape
+// validation on the internal prepared-state fast path.
+test "environment mention fast path scans near-limit environment in linear time"
+    import sys_shellexpand to S
+    set d to "$"
+    set entries to []
+    set idx to 0
+    while idx < 100000
+        append("entries", "K" + to_text(idx) + "=v")
+        set idx to idx + 1
+    end
+    set piece to "a"
+    while length(piece) < 1048576
+        set piece to piece + piece
+    end
+    set source to d + "MISSING" + text.slice(piece, 0, 1048568)
+    expect length(source) to be 1048576
+    set result to S.expand_env(source, entries)
+    expect result to be source
+end
+test "prepared registry eviction churn stays bounded and reuses released slots"
+    import sys_shellexpand to S
+    set first to S.prepare_environment({A: "first"}, {})
+    expect S.lookup_prepared(first, "A", {}).value to be "first"
+    set last to nothing
+    set idx to 0
+    while idx < 4095
+        set last to S.prepare_environment({A: "v" + to_text(idx)}, {})
+        set idx to idx + 1
+    end
+    set previous to nothing
+    set idx to 0
+    while idx < 128
+        set previous to last
+        set last to S.prepare_environment({B: "churn" + to_text(idx)}, {})
+        set idx to idx + 1
+    end
+    expect S.lookup_prepared(last, "B", {}).value to be "churn127"
+    expect S.lookup_prepared(previous, "B", {}).error_code to be "capability_invalid"
+    expect S.lookup_prepared(first, "A", {}).value to be "first"
+    expect S.release_prepared(last).released to be yes
+    set reused to S.prepare_environment({C: "reused"}, {})
+    expect S.lookup_prepared(reused, "C", {}).value to be "reused"
+    expect S.release_prepared(reused).released to be yes
+    expect S.release_prepared(first).released to be yes
+end
+test "malformed five-key prepared records fail closed without host field errors"
+    import sys_shellexpand to S
+    set live to S.prepare_environment({A: "ok"}, {})
+    set cap to collections.field(live, "capability")
+    set malformed to [
+        {__sse_prepared: yes, capability: cap, encoded: no, allow_controls: no, extra: no},
+        {__sse_prepared: yes, capability: cap, list: no, allow_controls: no, extra: no},
+        {__sse_prepared: yes, capability: cap, list: no, encoded: no, extra: no},
+        {__sse_prepared: yes, capability: cap, list: "no", encoded: no, allow_controls: no},
+        {__sse_prepared: yes, capability: cap, list: no, encoded: "no", allow_controls: no},
+        {__sse_prepared: yes, capability: cap, list: no, encoded: yes, allow_controls: no},
+        {__sse_prepared: yes, capability: 42, list: no, encoded: no, allow_controls: no}
+    ]
+    for each bad in malformed
+        set lookup to S.lookup_prepared(bad, "A", {})
+        expect lookup.ok to be no
+        expect lookup.error_code to be "capability_invalid"
+        set release to S.release_prepared(bad)
+        expect release.ok to be no
+        expect release.error_code to be "capability_invalid"
+        set expanded to S.expand_env("$A", bad)
+        expect expanded.ok to be no
+        expect expanded.error_code to be "capability_invalid"
+    end
+    expect S.lookup_prepared(live, "A", {}).value to be "ok"
+    expect S.release_prepared(live).released to be yes
+end

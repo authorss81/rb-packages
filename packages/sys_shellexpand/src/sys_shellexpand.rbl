@@ -42,6 +42,13 @@ module sys_shellexpand
     constant SSE_MAX_ERROR_DETAIL_CHARS to 4096
     constant SSE_MAX_OPTION_CHARS to 64
     constant SSE_MAX_PREPARED_TOKENS to 4096
+    // Bounded retained prepared-state budgets: one prepared scope/environment
+    // may retain at most 16 MiB of serialized state, and the whole module
+    // registry at most 32 MiB. Oldest-used capabilities are evicted in LRU
+    // order under pressure so a single caller cannot retain unbounded memory
+    // or permanently starve another caller from minting a capability.
+    constant SSE_MAX_PREPARED_SCOPE_CHARS to 16777216
+    constant SSE_MAX_PREPARED_TOTAL_CHARS to 33554432
     constant SSE_PREPARED_MIN_DISTINCT_HEX to 8
     constant SSE_HEX_CHARS to "0123456789abcdefABCDEF"
     constant SSE_UUID_VARIANT_CHARS to "89abAB"
@@ -93,12 +100,15 @@ module sys_shellexpand
     // into a prepared-environment record.
     set _sse_prepared_secret to ""
     set _sse_prepared_secret_ok to no
-    set _sse_prepared_ids to []
-    set _sse_prepared_states to []
-    set _sse_prepared_digests to []
-    set _sse_prepared_index to collections.defaultdict(nothing)
-    set _sse_prepared_bindings to collections.defaultdict(nothing)
+    set _sse_prepared_slots to nothing
+    set _sse_prepared_heap to nothing
+    set _sse_prepared_heap_size to 0
+    set _sse_prepared_live_count to 0
+    set _sse_prepared_total_chars to 0
+    set _sse_prepared_next_slot to 0
+    set _sse_prepared_free_head to nothing
     set _sse_prepared_counter to 0
+    set _sse_prepared_clock to 0
     // Bounded per-call fold caches + precomputed fullwidth lookup pairs for
     // chunked single-pass compatibility folding. Cleared on every public entry
     // point and in its finally block so neither caller paths nor environments
@@ -108,6 +118,222 @@ module sys_shellexpand
     set _sse_fold_cache_count to 0
     set _sse_ff_pairs to []
     set _sse_alias_pairs to []
+    // Fixed-capacity record arrays used by the prepared-capability registry.
+    // Each level is a 16/32-field record addressed by collections.field;
+    // updates copy only the touched path, keeping slot/heap operations O(log n)
+    // without collections.put copy-on-write maps or full registry rebuilds.
+    to _sse_arr16_set(rec, idx, value)
+        if idx is 0 then
+            set rec.c0 to value
+        else if idx is 1 then
+            set rec.c1 to value
+        else if idx is 2 then
+            set rec.c2 to value
+        else if idx is 3 then
+            set rec.c3 to value
+        else if idx is 4 then
+            set rec.c4 to value
+        else if idx is 5 then
+            set rec.c5 to value
+        else if idx is 6 then
+            set rec.c6 to value
+        else if idx is 7 then
+            set rec.c7 to value
+        else if idx is 8 then
+            set rec.c8 to value
+        else if idx is 9 then
+            set rec.c9 to value
+        else if idx is 10 then
+            set rec.c10 to value
+        else if idx is 11 then
+            set rec.c11 to value
+        else if idx is 12 then
+            set rec.c12 to value
+        else if idx is 13 then
+            set rec.c13 to value
+        else if idx is 14 then
+            set rec.c14 to value
+        else if idx is 15 then
+            set rec.c15 to value
+        end
+        give back rec
+    end
+
+    to _sse_arr32_set(rec, idx, value)
+        if idx is 0 then
+            set rec.c0 to value
+        else if idx is 1 then
+            set rec.c1 to value
+        else if idx is 2 then
+            set rec.c2 to value
+        else if idx is 3 then
+            set rec.c3 to value
+        else if idx is 4 then
+            set rec.c4 to value
+        else if idx is 5 then
+            set rec.c5 to value
+        else if idx is 6 then
+            set rec.c6 to value
+        else if idx is 7 then
+            set rec.c7 to value
+        else if idx is 8 then
+            set rec.c8 to value
+        else if idx is 9 then
+            set rec.c9 to value
+        else if idx is 10 then
+            set rec.c10 to value
+        else if idx is 11 then
+            set rec.c11 to value
+        else if idx is 12 then
+            set rec.c12 to value
+        else if idx is 13 then
+            set rec.c13 to value
+        else if idx is 14 then
+            set rec.c14 to value
+        else if idx is 15 then
+            set rec.c15 to value
+        else if idx is 16 then
+            set rec.c16 to value
+        else if idx is 17 then
+            set rec.c17 to value
+        else if idx is 18 then
+            set rec.c18 to value
+        else if idx is 19 then
+            set rec.c19 to value
+        else if idx is 20 then
+            set rec.c20 to value
+        else if idx is 21 then
+            set rec.c21 to value
+        else if idx is 22 then
+            set rec.c22 to value
+        else if idx is 23 then
+            set rec.c23 to value
+        else if idx is 24 then
+            set rec.c24 to value
+        else if idx is 25 then
+            set rec.c25 to value
+        else if idx is 26 then
+            set rec.c26 to value
+        else if idx is 27 then
+            set rec.c27 to value
+        else if idx is 28 then
+            set rec.c28 to value
+        else if idx is 29 then
+            set rec.c29 to value
+        else if idx is 30 then
+            set rec.c30 to value
+        else if idx is 31 then
+            set rec.c31 to value
+        end
+        give back rec
+    end
+
+    set _sse_arr16_blank to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15"], [nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing])
+    set _sse_arr32_blank to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c19", "c20", "c21", "c22", "c23", "c24", "c25", "c26", "c27", "c28", "c29", "c30", "c31"], [nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing])
+
+    to _sse_slot_array_new()
+        set sse_san_leaf to _sse_arr16_blank
+        set sse_san_mid to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15"], [sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf, sse_san_leaf])
+        set sse_san_root to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15"], [sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid, sse_san_mid])
+        give back sse_san_root
+    end
+
+    to _sse_heap_array_new()
+        set sse_han_leaf to _sse_arr16_blank
+        set sse_han_mid to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c19", "c20", "c21", "c22", "c23", "c24", "c25", "c26", "c27", "c28", "c29", "c30", "c31"], [sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf, sse_han_leaf])
+        set sse_han_root to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15"], [sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid, sse_han_mid])
+        give back sse_han_root
+    end
+
+    to _sse_slot_get(array, idx)
+        if not is_record(array) then
+            give back nothing
+        end
+        if not is_number(idx) or idx < 0 or idx >= 4096 then
+            give back nothing
+        end
+        set sse_sg_a to math.floor(idx / 256)
+        set sse_sg_rem to idx - sse_sg_a * 256
+        set sse_sg_b to math.floor(sse_sg_rem / 16)
+        set sse_sg_c to sse_sg_rem - sse_sg_b * 16
+        set sse_sg_mid to collections.field(array, "c" + to_text(sse_sg_a))
+        if not is_record(sse_sg_mid) then
+            give back nothing
+        end
+        set sse_sg_leaf to collections.field(sse_sg_mid, "c" + to_text(sse_sg_b))
+        if not is_record(sse_sg_leaf) then
+            give back nothing
+        end
+        give back collections.field(sse_sg_leaf, "c" + to_text(sse_sg_c))
+    end
+
+    to _sse_slot_set(array, idx, value)
+        if not is_record(array) or not is_number(idx) or idx < 0 or idx >= 4096 then
+            give back array
+        end
+        set sse_ss_a to math.floor(idx / 256)
+        set sse_ss_rem to idx - sse_ss_a * 256
+        set sse_ss_b to math.floor(sse_ss_rem / 16)
+        set sse_ss_c to sse_ss_rem - sse_ss_b * 16
+        set sse_ss_mid to collections.field(array, "c" + to_text(sse_ss_a))
+        if not is_record(sse_ss_mid) then
+            give back array
+        end
+        set sse_ss_leaf to collections.field(sse_ss_mid, "c" + to_text(sse_ss_b))
+        if not is_record(sse_ss_leaf) then
+            give back array
+        end
+        set sse_ss_leaf to _sse_arr16_set(sse_ss_leaf, sse_ss_c, value)
+        set sse_ss_mid to _sse_arr16_set(sse_ss_mid, sse_ss_b, sse_ss_leaf)
+        set array to _sse_arr16_set(array, sse_ss_a, sse_ss_mid)
+        give back array
+    end
+
+    to _sse_heap_get(idx)
+        set sse_hg_array to _sse_prepared_heap
+        if not is_record(sse_hg_array) or not is_number(idx) or idx < 0 or idx >= 8192 then
+            give back nothing
+        end
+        set sse_hg_a to math.floor(idx / 512)
+        set sse_hg_rem to idx - sse_hg_a * 512
+        set sse_hg_b to math.floor(sse_hg_rem / 16)
+        set sse_hg_c to sse_hg_rem - sse_hg_b * 16
+        set sse_hg_mid to collections.field(sse_hg_array, "c" + to_text(sse_hg_a))
+        if not is_record(sse_hg_mid) then
+            give back nothing
+        end
+        set sse_hg_leaf to collections.field(sse_hg_mid, "c" + to_text(sse_hg_b))
+        if not is_record(sse_hg_leaf) then
+            give back nothing
+        end
+        give back collections.field(sse_hg_leaf, "c" + to_text(sse_hg_c))
+    end
+
+    to _sse_heap_set(idx, value)
+        if not is_record(_sse_prepared_heap) or not is_number(idx) or idx < 0 or idx >= 8192 then
+            give back nothing
+        end
+        set sse_hs_a to math.floor(idx / 512)
+        set sse_hs_rem to idx - sse_hs_a * 512
+        set sse_hs_b to math.floor(sse_hs_rem / 16)
+        set sse_hs_c to sse_hs_rem - sse_hs_b * 16
+        set sse_hs_mid to collections.field(_sse_prepared_heap, "c" + to_text(sse_hs_a))
+        if not is_record(sse_hs_mid) then
+            give back nothing
+        end
+        set sse_hs_leaf to collections.field(sse_hs_mid, "c" + to_text(sse_hs_b))
+        if not is_record(sse_hs_leaf) then
+            give back nothing
+        end
+        set sse_hs_leaf to _sse_arr16_set(sse_hs_leaf, sse_hs_c, value)
+        set sse_hs_mid to _sse_arr32_set(sse_hs_mid, sse_hs_b, sse_hs_leaf)
+        set _sse_prepared_heap to _sse_arr16_set(_sse_prepared_heap, sse_hs_a, sse_hs_mid)
+        give back yes
+    end
+    set _sse_slot_mid_blank to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15"], [_sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank])
+    set _sse_prepared_slots to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15"], [_sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank, _sse_slot_mid_blank])
+    set _sse_heap_mid_blank to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15", "c16", "c17", "c18", "c19", "c20", "c21", "c22", "c23", "c24", "c25", "c26", "c27", "c28", "c29", "c30", "c31"], [_sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank, _sse_arr16_blank])
+    set _sse_prepared_heap to collections.namedtuple(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11", "c12", "c13", "c14", "c15"], [_sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank, _sse_heap_mid_blank])
 
     to _sse_fail_record_for(reason)
         give back _sse_error("invalid_argument", reason, {})
@@ -254,12 +480,15 @@ module sys_shellexpand
         // Explicit full reset used by internal diagnostics/tests. Public
         // prepared capabilities are NOT cleared on ordinary expansion calls;
         // see _sse_prepared_cache_clear and release_prepared.
-        set _sse_prepared_ids to []
-        set _sse_prepared_states to []
-        set _sse_prepared_digests to []
-        set _sse_prepared_index to collections.defaultdict(nothing)
-        set _sse_prepared_bindings to collections.defaultdict(nothing)
+        set _sse_prepared_slots to _sse_slot_array_new()
+        set _sse_prepared_heap to _sse_heap_array_new()
+        set _sse_prepared_heap_size to 0
+        set _sse_prepared_live_count to 0
+        set _sse_prepared_total_chars to 0
+        set _sse_prepared_next_slot to 0
+        set _sse_prepared_free_head to nothing
         set _sse_prepared_counter to 0
+        set _sse_prepared_clock to 0
         _sse_prepared_cache_clear()
         _sse_prepared_rotate_secret()
     end
@@ -304,8 +533,25 @@ module sys_shellexpand
     end
 
     to _sse_finalize_output_text(result, options)
-        if not is_record(result) and is_text(result) then
-            _sse_require_source_controls(result, "expanded text", _sse_field_or(options, "allow_controls", no))
+        set sse_fot_allow to _sse_field_or(options, "allow_controls", no)
+        if is_record(result) then
+            if _sse_field_or(result, "ok", no) is yes then
+                set sse_fot_keys to keys(result)
+                if "value" is in sse_fot_keys then
+                    set sse_fot_value to collections.field(result, "value")
+                    if is_text(sse_fot_value) then
+                        _sse_require_source_controls(sse_fot_value, "expanded text", sse_fot_allow)
+                    end
+                end
+                if "text" is in sse_fot_keys then
+                    set sse_fot_text to collections.field(result, "text")
+                    if is_text(sse_fot_text) then
+                        _sse_require_source_controls(sse_fot_text, "expanded text", sse_fot_allow)
+                    end
+                end
+            end
+        else if is_text(result) then
+            _sse_require_source_controls(result, "expanded text", sse_fot_allow)
         end
         give back result
     end
@@ -763,7 +1009,7 @@ module sys_shellexpand
 
     to _sse_options_result(strict, recursive, full, depth, guard, on_partial, report_partial, allow_controls)
         give back {strict: strict, recursive: recursive, full: full,
-            max_depth: depth, guard_path: guard,
+            max_depth: depth, guard_path: guard, normalize_home: guard,
             on_partial: on_partial, report_partial: report_partial,
             allow_controls: allow_controls,
             protect_values: no, source_protected: no}
@@ -804,7 +1050,9 @@ module sys_shellexpand
     to _sse_internal_options(options, protect_values, source_protected)
         give back {strict: options.strict, recursive: options.recursive,
             full: options.full, max_depth: options.max_depth,
-            guard_path: options.guard_path, on_partial: options.on_partial,
+            guard_path: options.guard_path,
+            normalize_home: _sse_field_or(options, "normalize_home", options.guard_path),
+            on_partial: options.on_partial,
             report_partial: options.report_partial,
             allow_controls: options.allow_controls,
             protect_values: protect_values, source_protected: source_protected}
@@ -813,10 +1061,13 @@ module sys_shellexpand
     to _sse_internal_options_deferred(options, protect_values, source_protected)
         // Recursive passes defer the final path guard until the whole output
         // is known, so guard work is linear in the final value rather than
-        // repeated on every intermediate pass.
+        // repeated on every intermediate pass. Home-separator normalization
+        // still follows the caller's original guard_path setting.
         give back {strict: options.strict, recursive: options.recursive,
             full: options.full, max_depth: options.max_depth,
-            guard_path: no, on_partial: options.on_partial,
+            guard_path: no,
+            normalize_home: _sse_field_or(options, "normalize_home", options.guard_path),
+            on_partial: options.on_partial,
             report_partial: options.report_partial,
             allow_controls: options.allow_controls,
             protect_values: protect_values, source_protected: source_protected}
@@ -1650,52 +1901,63 @@ module sys_shellexpand
         give back no
     end
 
+    to _sse_slot_hex(index)
+        // Capability tokens are 64 hex characters. The first three encode the
+        // owning registry slot (0..4095); the remaining 61 are secret-derived
+        // hash material. This makes capability lookup O(1) without a
+        // copy-on-write dictionary index.
+        set sse_sh_digits to "0123456789abcdef"
+        set sse_sh_d0 to math.floor(index / 256) % 16
+        set sse_sh_d1 to math.floor(index / 16) % 16
+        set sse_sh_d2 to index % 16
+        give back text.slice(sse_sh_digits, sse_sh_d0, 1) + text.slice(sse_sh_digits, sse_sh_d1, 1) + text.slice(sse_sh_digits, sse_sh_d2, 1)
+    end
+
+    to _sse_parse_slot(token_id)
+        if not is_text(token_id) or length(token_id) is not 64 then
+            give back nothing
+        end
+        set sse_ps_digits to "0123456789abcdef"
+        set sse_ps_i0 to text.index_of(sse_ps_digits, text.slice(token_id, 0, 1))
+        set sse_ps_i1 to text.index_of(sse_ps_digits, text.slice(token_id, 1, 1))
+        set sse_ps_i2 to text.index_of(sse_ps_digits, text.slice(token_id, 2, 1))
+        if sse_ps_i0 is nothing or sse_ps_i1 is nothing or sse_ps_i2 is nothing then
+            give back nothing
+        end
+        give back sse_ps_i0 * 256 + sse_ps_i1 * 16 + sse_ps_i2
+    end
+
     set _sse_prepared_binding to to (token_id)
-        // O(1) capability lookup returns the immutable state and the digest
-        // cached once at creation. Validation never re-serializes or rehashes
-        // the prepared state, so per-lookup work stays constant even for a
-        // maximum-size prepared environment. Fallback scans use the
-        // constant-time comparison helper.
+        // O(1) capability lookup: decode the slot prefix, read the slot record
+        // and compare the full secret-derived token in constant time. The
+        // immutable state and cached digest are returned without rehashing.
         if not is_text(token_id) then
             give back nothing
         end
-        if is_record(_sse_prepared_bindings) then
-            set sse_pb_indexed to collections.get(_sse_prepared_bindings, token_id).value
-            if is_record(sse_pb_indexed) then
-                set sse_pb_indexed_token to _sse_field_or(sse_pb_indexed, "token", nothing)
-                set sse_pb_indexed_state to _sse_field_or(sse_pb_indexed, "state", nothing)
-                set sse_pb_indexed_digest to _sse_field_or(sse_pb_indexed, "digest", nothing)
-                if is_text(sse_pb_indexed_token) and _sse_constant_time_equals(sse_pb_indexed_token, token_id) and is_record(sse_pb_indexed_state) and is_text(sse_pb_indexed_digest) and length(sse_pb_indexed_digest) > 0 then
-                    give back sse_pb_indexed
-                end
-            end
-        end
-        if not is_list(_sse_prepared_ids) or not is_list(_sse_prepared_states) then
+        set sse_pb_index to _sse_parse_slot(token_id)
+        if sse_pb_index is nothing then
             give back nothing
         end
-        set sse_pb_index to 0
-        set sse_pb_total to length(_sse_prepared_ids)
-        while sse_pb_index < sse_pb_total
-            if is_text(_sse_prepared_ids[sse_pb_index]) and _sse_constant_time_equals(_sse_prepared_ids[sse_pb_index], token_id) then
-                if sse_pb_index < length(_sse_prepared_states) then
-                    set sse_pb_state to _sse_prepared_states[sse_pb_index]
-                    if is_record(sse_pb_state) then
-                        set sse_pb_digest to ""
-                        if is_list(_sse_prepared_digests) and sse_pb_index < length(_sse_prepared_digests) then
-                            if is_text(_sse_prepared_digests[sse_pb_index]) then
-                                set sse_pb_digest to _sse_prepared_digests[sse_pb_index]
-                            end
-                        end
-                        if is_text(sse_pb_digest) and length(sse_pb_digest) > 0 then
-                            give back {token: token_id, state: sse_pb_state, digest: sse_pb_digest}
-                        end
-                    end
-                end
-                give back nothing
-            end
-            set sse_pb_index to sse_pb_index + 1
+        set sse_pb_slot to _sse_slot_get(_sse_prepared_slots, sse_pb_index)
+        if not is_record(sse_pb_slot) then
+            give back nothing
         end
-        give back nothing
+        if _sse_field_or(sse_pb_slot, "live", no) is not yes then
+            give back nothing
+        end
+        set sse_pb_token to _sse_field_or(sse_pb_slot, "token", nothing)
+        if not is_text(sse_pb_token) or not _sse_constant_time_equals(sse_pb_token, token_id) then
+            give back nothing
+        end
+        set sse_pb_state to _sse_field_or(sse_pb_slot, "state", nothing)
+        if not is_record(sse_pb_state) then
+            give back nothing
+        end
+        set sse_pb_digest to _sse_field_or(sse_pb_slot, "digest", nothing)
+        if not is_text(sse_pb_digest) or length(sse_pb_digest) is 0 then
+            give back nothing
+        end
+        give back {token: token_id, state: sse_pb_state, digest: sse_pb_digest}
     end
 
     set _sse_prepared_registry_state to to (token_id)
@@ -1706,25 +1968,281 @@ module sys_shellexpand
         give back nothing
     end
 
-    set _sse_prepared_state_digest to to (state)
+    set _sse_prepared_state_measure to to (state)
         // Canonical state serialization must cover the complete private state
         // (index, nested and control flags). Computed once at capability
-        // creation and cached in the immutable binding record; if
-        // serialization fails for any reason the capability layer fails
-        // closed instead of using a weak partial fallback digest.
-        set sse_psd_json to nothing
+        // creation and cached in the immutable binding record. Its serialized
+        // character count is the exact retained-state accounting unit used by
+        // the global and per-scope memory budgets, so nested containers and
+        // key material cannot hide outside the bounded registry.
+        set sse_psm_json to nothing
         try
-            set sse_psd_json to json_stringify(state)
+            set sse_psm_json to json_stringify(state)
         catch error of Runtime failure
-            set sse_psd_json to nothing
+            set sse_psm_json to nothing
         end
-        if not is_text(sse_psd_json) then
+        if not is_text(sse_psm_json) then
             _sse_fail_capability()
         end
-        if length(sse_psd_json) is 0 then
+        if length(sse_psm_json) is 0 then
             _sse_fail_capability()
         end
-        give back hash_sha256("sys_shellexpand|state|" + sse_psd_json)
+        give back {digest: hash_sha256("sys_shellexpand|state|" + sse_psm_json), chars: length(sse_psm_json)}
+    end
+
+    set _sse_prepared_state_digest to to (state)
+        give back _sse_prepared_state_measure(state).digest
+    end
+
+    to _sse_heap_before(left, right)
+        if not is_record(left) or not is_record(right) then
+            give back no
+        end
+        set sse_hb_left_uses to _sse_field_or(left, "uses", 0)
+        set sse_hb_right_uses to _sse_field_or(right, "uses", 0)
+        if not is_number(sse_hb_left_uses) then
+            set sse_hb_left_uses to 0
+        end
+        if not is_number(sse_hb_right_uses) then
+            set sse_hb_right_uses to 0
+        end
+        if sse_hb_left_uses < sse_hb_right_uses then
+            give back yes
+        end
+        if sse_hb_left_uses > sse_hb_right_uses then
+            give back no
+        end
+        set sse_hb_left_seq to _sse_field_or(left, "seq", 0)
+        set sse_hb_right_seq to _sse_field_or(right, "seq", 0)
+        if not is_number(sse_hb_left_seq) then
+            set sse_hb_left_seq to 0
+        end
+        if not is_number(sse_hb_right_seq) then
+            set sse_hb_right_seq to 0
+        end
+        if sse_hb_left_seq > sse_hb_right_seq then
+            give back yes
+        end
+        if sse_hb_left_seq < sse_hb_right_seq then
+            give back no
+        end
+        set sse_hb_left_slot to _sse_field_or(left, "slot", 0)
+        set sse_hb_right_slot to _sse_field_or(right, "slot", 0)
+        if not is_number(sse_hb_left_slot) then
+            set sse_hb_left_slot to 0
+        end
+        if not is_number(sse_hb_right_slot) then
+            set sse_hb_right_slot to 0
+        end
+        give back sse_hb_left_slot < sse_hb_right_slot
+    end
+
+    set _sse_prepared_heap_rebuild to to ()
+        // Rebuild the bounded binary heap from live slots only. This is
+        // amortized O(1) per push because it runs at most once per heap
+        // capacity's worth of pushes (8192), never per eviction.
+        set _sse_prepared_heap to _sse_heap_array_new()
+        set _sse_prepared_heap_size to 0
+        set sse_hr_i to 0
+        while sse_hr_i < 4096
+            set sse_hr_slot to _sse_slot_get(_sse_prepared_slots, sse_hr_i)
+            if is_record(sse_hr_slot) and _sse_field_or(sse_hr_slot, "live", no) is yes then
+                _sse_heap_push({uses: _sse_field_or(sse_hr_slot, "uses", 1), seq: _sse_field_or(sse_hr_slot, "seq", 0), version: _sse_field_or(sse_hr_slot, "version", 0), slot: sse_hr_i})
+            end
+            set sse_hr_i to sse_hr_i + 1
+        end
+    end
+
+    set _sse_heap_push to to (entry)
+        if _sse_prepared_heap_size >= 8192 then
+            _sse_prepared_heap_rebuild()
+        end
+        if _sse_prepared_heap_size >= 8192 then
+            give back no
+        end
+        set sse_hp_idx to _sse_prepared_heap_size
+        _sse_heap_set(sse_hp_idx, entry)
+        set _sse_prepared_heap_size to sse_hp_idx + 1
+        while sse_hp_idx > 0
+            set sse_hp_parent to math.floor((sse_hp_idx - 1) / 2)
+            set sse_hp_child_entry to _sse_heap_get(sse_hp_idx)
+            set sse_hp_parent_entry to _sse_heap_get(sse_hp_parent)
+            if _sse_heap_before(sse_hp_child_entry, sse_hp_parent_entry) then
+                _sse_heap_set(sse_hp_idx, sse_hp_parent_entry)
+                _sse_heap_set(sse_hp_parent, sse_hp_child_entry)
+                set sse_hp_idx to sse_hp_parent
+            else
+                break
+            end
+        end
+        give back yes
+    end
+
+    set _sse_heap_pop to to ()
+        if _sse_prepared_heap_size <= 0 then
+            give back nothing
+        end
+        set sse_hpop_root to _sse_heap_get(0)
+        set sse_hpop_last to _sse_prepared_heap_size - 1
+        set sse_hpop_last_entry to _sse_heap_get(sse_hpop_last)
+        _sse_heap_set(sse_hpop_last, nothing)
+        set _sse_prepared_heap_size to sse_hpop_last
+        if sse_hpop_last > 0 then
+            _sse_heap_set(0, sse_hpop_last_entry)
+            set sse_hpop_idx to 0
+            while yes
+                set sse_hpop_left to sse_hpop_idx * 2 + 1
+                if sse_hpop_left >= _sse_prepared_heap_size then
+                    break
+                end
+                set sse_hpop_smallest to sse_hpop_left
+                set sse_hpop_right to sse_hpop_left + 1
+                if sse_hpop_right < _sse_prepared_heap_size then
+                    set sse_hpop_left_entry to _sse_heap_get(sse_hpop_left)
+                    set sse_hpop_right_entry to _sse_heap_get(sse_hpop_right)
+                    if _sse_heap_before(sse_hpop_right_entry, sse_hpop_left_entry) then
+                        set sse_hpop_smallest to sse_hpop_right
+                    end
+                end
+                set sse_hpop_small_entry to _sse_heap_get(sse_hpop_smallest)
+                set sse_hpop_current_entry to _sse_heap_get(sse_hpop_idx)
+                if _sse_heap_before(sse_hpop_small_entry, sse_hpop_current_entry) then
+                    _sse_heap_set(sse_hpop_idx, sse_hpop_small_entry)
+                    _sse_heap_set(sse_hpop_smallest, sse_hpop_current_entry)
+                    set sse_hpop_idx to sse_hpop_smallest
+                else
+                    break
+                end
+            end
+        end
+        give back sse_hpop_root
+    end
+
+    set _sse_prepared_drop_token to to (token)
+        // O(1) incremental removal: validate the slot prefix and token, clear
+        // the slot's retained state, push the slot onto the free list and
+        // update accounting. No full registry rebuild or dictionary copy runs
+        // per release/eviction.
+        if not is_text(token) then
+            give back no
+        end
+        set sse_drop_index to _sse_parse_slot(token)
+        if sse_drop_index is nothing then
+            give back no
+        end
+        set sse_drop_slot to _sse_slot_get(_sse_prepared_slots, sse_drop_index)
+        if not is_record(sse_drop_slot) then
+            give back no
+        end
+        if _sse_field_or(sse_drop_slot, "live", no) is not yes then
+            give back no
+        end
+        set sse_drop_stored to _sse_field_or(sse_drop_slot, "token", nothing)
+        if not is_text(sse_drop_stored) or not _sse_constant_time_equals(sse_drop_stored, token) then
+            give back no
+        end
+        set sse_drop_chars to _sse_field_or(sse_drop_slot, "chars", 0)
+        if is_number(sse_drop_chars) then
+            set _sse_prepared_total_chars to _sse_prepared_total_chars - sse_drop_chars
+        end
+        if _sse_prepared_total_chars < 0 then
+            set _sse_prepared_total_chars to 0
+        end
+        set sse_drop_version to _sse_field_or(sse_drop_slot, "version", 0)
+        if not is_number(sse_drop_version) then
+            set sse_drop_version to 0
+        end
+        set sse_drop_cleared to {live: no, token: "", state: nothing, digest: "", chars: 0, uses: 0, seq: 0, version: sse_drop_version + 1, next_free: _sse_prepared_free_head}
+        set _sse_prepared_slots to _sse_slot_set(_sse_prepared_slots, sse_drop_index, sse_drop_cleared)
+        set _sse_prepared_free_head to sse_drop_index
+        if _sse_prepared_live_count > 0 then
+            set _sse_prepared_live_count to _sse_prepared_live_count - 1
+        end
+        give back yes
+    end
+
+    set _sse_prepared_evict_one to to ()
+        // Bounded fair eviction: evict the least-used live binding, breaking
+        // ties toward the newest creation. The binary heap yields the victim
+        // in O(log n) with lazy stale-entry validation; sequential token churn
+        // therefore costs O(log n), never an O(n) scan or registry rebuild.
+        if _sse_prepared_live_count <= 0 then
+            give back no
+        end
+        if _sse_prepared_heap_size <= 0 then
+            _sse_prepared_heap_rebuild()
+        end
+        set sse_peo_guard to 0
+        while _sse_prepared_heap_size > 0 and sse_peo_guard < 16384
+            set sse_peo_entry to _sse_heap_pop()
+            set sse_peo_guard to sse_peo_guard + 1
+            if is_record(sse_peo_entry) then
+                set sse_peo_slot_index to _sse_field_or(sse_peo_entry, "slot", -1)
+                if is_number(sse_peo_slot_index) and sse_peo_slot_index >= 0 and sse_peo_slot_index < 4096 then
+                    set sse_peo_slot to _sse_slot_get(_sse_prepared_slots, sse_peo_slot_index)
+                    if is_record(sse_peo_slot) and _sse_field_or(sse_peo_slot, "live", no) is yes then
+                        set sse_peo_slot_version to _sse_field_or(sse_peo_slot, "version", -1)
+                        set sse_peo_entry_version to _sse_field_or(sse_peo_entry, "version", -2)
+                        if sse_peo_slot_version is sse_peo_entry_version then
+                            set sse_peo_token to _sse_field_or(sse_peo_slot, "token", "")
+                            if _sse_prepared_drop_token(sse_peo_token) then
+                                give back yes
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        // Defensive fallback for an internally inconsistent heap: scan slots
+        // once so capacity pressure cannot deadlock.
+        set sse_peo_i to 0
+        while sse_peo_i < 4096
+            set sse_peo_slot to _sse_slot_get(_sse_prepared_slots, sse_peo_i)
+            if is_record(sse_peo_slot) and _sse_field_or(sse_peo_slot, "live", no) is yes then
+                set sse_peo_token to _sse_field_or(sse_peo_slot, "token", "")
+                if _sse_prepared_drop_token(sse_peo_token) then
+                    give back yes
+                end
+            end
+            set sse_peo_i to sse_peo_i + 1
+        end
+        give back no
+    end
+
+    set _sse_prepared_touch to to (token_id)
+        if not is_text(token_id) then
+            give back no
+        end
+        set sse_ptouch_index to _sse_parse_slot(token_id)
+        if sse_ptouch_index is nothing then
+            give back no
+        end
+        set sse_ptouch_slot to _sse_slot_get(_sse_prepared_slots, sse_ptouch_index)
+        if not is_record(sse_ptouch_slot) then
+            give back no
+        end
+        if _sse_field_or(sse_ptouch_slot, "live", no) is not yes then
+            give back no
+        end
+        set sse_ptouch_stored to _sse_field_or(sse_ptouch_slot, "token", nothing)
+        if not is_text(sse_ptouch_stored) or not _sse_constant_time_equals(sse_ptouch_stored, token_id) then
+            give back no
+        end
+        set sse_ptouch_uses to _sse_field_or(sse_ptouch_slot, "uses", 1)
+        if not is_number(sse_ptouch_uses) then
+            set sse_ptouch_uses to 1
+        end
+        set sse_ptouch_uses to sse_ptouch_uses + 1
+        set sse_ptouch_version to _sse_field_or(sse_ptouch_slot, "version", 0)
+        if not is_number(sse_ptouch_version) then
+            set sse_ptouch_version to 0
+        end
+        set sse_ptouch_version to sse_ptouch_version + 1
+        set sse_ptouch_updated to {live: yes, token: sse_ptouch_stored, state: _sse_field_or(sse_ptouch_slot, "state", nothing), digest: _sse_field_or(sse_ptouch_slot, "digest", ""), chars: _sse_field_or(sse_ptouch_slot, "chars", 0), uses: sse_ptouch_uses, seq: _sse_field_or(sse_ptouch_slot, "seq", 0), version: sse_ptouch_version, next_free: nothing}
+        set _sse_prepared_slots to _sse_slot_set(_sse_prepared_slots, sse_ptouch_index, sse_ptouch_updated)
+        set _sse_prepared_clock to _sse_prepared_clock + 1
+        _sse_heap_push({uses: sse_ptouch_uses, seq: _sse_field_or(sse_ptouch_updated, "seq", 0), version: sse_ptouch_version, slot: sse_ptouch_index})
+        give back yes
     end
 
     set _sse_prepared_binding_digest to to (token_id)
@@ -1856,48 +2374,15 @@ module sys_shellexpand
     set _sse_prepared_state_fast to to (environment)
         // Internal fast path for environments that were minted by
         // _sse_env_prepare_with_controls during the current public call or
-        // already authenticated by the public boundary. Shape is re-checked
-        // and the token is matched against the immutable registry binding
-        // before exposing the private state; no per-character constant-time
-        // scan is repeated for every reference expansion.
-        if not is_record(environment) then
-            give back nothing
+        // already authenticated by the public boundary. Complete five-field
+        // shape/type validation happens here too, so a malformed record that
+        // omits list/encoded/allow_controls returns nothing instead of raising
+        // a host missing-field error.
+        set sse_psf_state to _sse_prepared_validated_state(environment)
+        if is_record(sse_psf_state) then
+            give back sse_psf_state
         end
-        set sse_psf_keys to keys(environment)
-        if length(sse_psf_keys) is not 5 then
-            give back nothing
-        end
-        if not ("__sse_prepared" is in sse_psf_keys) or not ("capability" is in sse_psf_keys) then
-            give back nothing
-        end
-        if collections.field(environment, "__sse_prepared") is not yes then
-            give back nothing
-        end
-        set sse_psf_token to collections.field(environment, "capability")
-        if not is_text(sse_psf_token) then
-            give back nothing
-        end
-        if not is_record(_sse_prepared_bindings) then
-            give back nothing
-        end
-        set sse_psf_binding to collections.get(_sse_prepared_bindings, sse_psf_token).value
-        if not is_record(sse_psf_binding) then
-            give back nothing
-        end
-        if _sse_field_or(sse_psf_binding, "token", nothing) is not sse_psf_token then
-            give back nothing
-        end
-        set sse_psf_state to _sse_field_or(sse_psf_binding, "state", nothing)
-        if not is_record(sse_psf_state) then
-            give back nothing
-        end
-        if _sse_field_or(sse_psf_state, "list", nothing) is not collections.field(environment, "list") then
-            give back nothing
-        end
-        if _sse_field_or(sse_psf_state, "encoded", nothing) is not collections.field(environment, "encoded") then
-            give back nothing
-        end
-        give back sse_psf_state
+        give back nothing
     end
 
     set _sse_prepared_lookup to to (container, name)
@@ -1955,34 +2440,66 @@ module sys_shellexpand
         if _sse_prepared_secret_ok is not yes or not is_text(_sse_prepared_secret) or length(_sse_prepared_secret) is 0 then
             _sse_fail_capability()
         end
-        set sse_mc_digest to _sse_prepared_state_digest(state)
+        set sse_mc_measure to _sse_prepared_state_measure(state)
+        set sse_mc_digest to sse_mc_measure.digest
+        set sse_mc_chars to sse_mc_measure.chars
+        if not is_number(sse_mc_chars) or sse_mc_chars < 0 or sse_mc_chars > SSE_MAX_PREPARED_SCOPE_CHARS then
+            // Per-caller/scope retained-state cap: a single huge environment
+            // cannot consume the shared registry budget or starve other
+            // callers even before eviction runs.
+            _sse_fail("prepared environment exceeds retained registry capacity")
+        end
+        while _sse_prepared_live_count >= SSE_MAX_PREPARED_TOKENS or _sse_prepared_total_chars + sse_mc_chars > SSE_MAX_PREPARED_TOTAL_CHARS
+            if not _sse_prepared_evict_one() then
+                _sse_fail("prepared environment registry has no capacity")
+            end
+        end
+        set sse_mc_slot_index to nothing
+        set sse_mc_previous_version to 0
+        if _sse_prepared_free_head is not nothing then
+            set sse_mc_slot_index to _sse_prepared_free_head
+            set sse_mc_free_slot to _sse_slot_get(_sse_prepared_slots, sse_mc_slot_index)
+            if is_record(sse_mc_free_slot) then
+                set _sse_prepared_free_head to _sse_field_or(sse_mc_free_slot, "next_free", nothing)
+                set sse_mc_previous_version to _sse_field_or(sse_mc_free_slot, "version", 0)
+            else
+                set _sse_prepared_free_head to nothing
+            end
+        else if _sse_prepared_next_slot < SSE_MAX_PREPARED_TOKENS then
+            set sse_mc_slot_index to _sse_prepared_next_slot
+            set _sse_prepared_next_slot to _sse_prepared_next_slot + 1
+        else
+            _sse_fail("prepared environment registry has no capacity")
+        end
+        if not is_number(sse_mc_slot_index) or sse_mc_slot_index < 0 or sse_mc_slot_index >= SSE_MAX_PREPARED_TOKENS then
+            _sse_fail("prepared environment registry has no capacity")
+        end
+        if not is_number(sse_mc_previous_version) then
+            set sse_mc_previous_version to 0
+        end
         set sse_mc_token_id to ""
         set sse_mc_try to 0
         while sse_mc_try < 4
             set sse_mc_nonce to _sse_prepared_strong_nonce()
-            set sse_mc_candidate to hash_sha256(_sse_prepared_secret + "|capability|scope|" + to_text(_sse_prepared_counter + 1) + "|nonce|" + sse_mc_nonce + "|state|" + sse_mc_digest)
-            if collections.get(_sse_prepared_index, sse_mc_candidate).value is nothing then
-                set sse_mc_token_id to sse_mc_candidate
+            set sse_mc_prefix to _sse_slot_hex(sse_mc_slot_index)
+            set sse_mc_hash to hash_sha256(_sse_prepared_secret + "|capability|scope|" + to_text(_sse_prepared_counter + 1) + "|nonce|" + sse_mc_nonce + "|slot|" + to_text(sse_mc_slot_index) + "|state|" + sse_mc_digest)
+            if is_text(sse_mc_hash) and length(sse_mc_hash) >= 64 then
+                set sse_mc_token_id to sse_mc_prefix + text.slice(sse_mc_hash, 3, 61)
                 break
             end
             set sse_mc_try to sse_mc_try + 1
         end
-        if sse_mc_token_id is "" then
+        if sse_mc_token_id is "" or length(sse_mc_token_id) is not 64 then
             _sse_fail_capability()
         end
-        if length(_sse_prepared_ids) >= SSE_MAX_PREPARED_TOKENS or length(_sse_prepared_states) >= SSE_MAX_PREPARED_TOKENS then
-            // Explicit no-eviction semantics: never invalidate a live
-            // capability belonging to another caller. Refuse to mint new
-            // capabilities until callers release some, instead of rewriting
-            // the registry and causing cross-caller capability_invalid DoS.
-            _sse_fail("prepared environment registry is full; release unused capabilities")
-        end
         set _sse_prepared_counter to _sse_prepared_counter + 1
-        set _sse_prepared_ids to push(_sse_prepared_ids, sse_mc_token_id)
-        set _sse_prepared_states to push(_sse_prepared_states, state)
-        set _sse_prepared_digests to push(_sse_prepared_digests, sse_mc_digest)
-        set _sse_prepared_index to collections.put(_sse_prepared_index, sse_mc_token_id, state)
-        set _sse_prepared_bindings to collections.put(_sse_prepared_bindings, sse_mc_token_id, {token: sse_mc_token_id, state: state, digest: sse_mc_digest})
+        set _sse_prepared_clock to _sse_prepared_clock + 1
+        set sse_mc_new_version to sse_mc_previous_version + 1
+        set sse_mc_slot_record to {live: yes, token: sse_mc_token_id, state: state, digest: sse_mc_digest, chars: sse_mc_chars, uses: 1, seq: _sse_prepared_counter, version: sse_mc_new_version, next_free: nothing}
+        set _sse_prepared_slots to _sse_slot_set(_sse_prepared_slots, sse_mc_slot_index, sse_mc_slot_record)
+        set _sse_prepared_live_count to _sse_prepared_live_count + 1
+        set _sse_prepared_total_chars to _sse_prepared_total_chars + sse_mc_chars
+        _sse_heap_push({uses: 1, seq: _sse_prepared_counter, version: sse_mc_new_version, slot: sse_mc_slot_index})
         give back sse_mc_token_id
     end
 
@@ -3378,14 +3895,18 @@ module sys_shellexpand
         give back no
     end
 
-    to _sse_trim_home(home)
+    to _sse_trim_home(home, guard_path)
         if length(home) <= 1 then
             give back home
         end
-        // Normalize Windows separators before trimming so a home of
-        // "/home/a\" (or "C:\Users\a\") joins with a single separator instead
-        // of producing mixed "/home/a\\/x" paths.
-        set sse_th_home to text.replace(home, "\\", "/")
+        // Only guarded path checks normalize Windows separators before
+        // trimming so "/home/a\" joins with a single separator. With
+        // guard_path disabled the home bytes are preserved verbatim and only
+        // literal "/" separators are trimmed.
+        set sse_th_home to home
+        if guard_path then
+            set sse_th_home to text.replace(home, "\\", "/")
+        end
         if not _sse_ends_with(sse_th_home, "/") then
             give back sse_th_home
         end
@@ -3418,15 +3939,20 @@ module sys_shellexpand
         give back text.slice(home, 0, sse_th_end)
     end
 
-    to _sse_join_home(home, remainder)
+    to _sse_join_home(home, remainder, guard_path)
         if remainder is "" then
             give back home
         end
-        // Normalize both separators before joining so mixed-separator
-        // remainders cannot smuggle a root-relative backslash path past the
-        // guard on root or non-root homes.
-        set sse_jh_home to text.replace(home, "\\", "/")
-        set sse_jh_remainder to text.replace(remainder, "\\", "/")
+        // Normalize both separators before joining only while path guarding
+        // is enabled, so mixed-separator remainders cannot smuggle a
+        // root-relative backslash path past the guard. Unguarded expansions
+        // preserve literal backslashes in both the home and remainder.
+        set sse_jh_home to home
+        set sse_jh_remainder to remainder
+        if guard_path then
+            set sse_jh_home to text.replace(home, "\\", "/")
+            set sse_jh_remainder to text.replace(remainder, "\\", "/")
+        end
         set sse_jh_first to text.slice(sse_jh_remainder, 0, 1)
         if sse_jh_first is "/" then
             if sse_jh_home is "/" then
@@ -3510,7 +4036,7 @@ module sys_shellexpand
         if sse_et_home_syntax is not nothing then
             give back sse_et_home_syntax
         end
-        set sse_et_home to _sse_trim_home(sse_et_home)
+        set sse_et_home to _sse_trim_home(sse_et_home, _sse_field_or(options, "normalize_home", options.guard_path))
         set sse_et_projected to length(sse_et_home) + length(sse_et_remainder)
         if sse_et_remainder is not "" and not text.starts_with(sse_et_remainder, "/") and not _sse_ends_with(sse_et_home, "/") then
             set sse_et_projected to sse_et_projected + 1
@@ -3521,7 +4047,7 @@ module sys_shellexpand
         if options.protect_values then
             set sse_et_home to _sse_protect_inserted_value(sse_et_home)
         end
-        set sse_et_result to _sse_join_home(sse_et_home, sse_et_remainder)
+        set sse_et_result to _sse_join_home(sse_et_home, sse_et_remainder, _sse_field_or(options, "normalize_home", options.guard_path))
         set sse_et_check to sse_et_result
         if options.protect_values then
             set sse_et_check to _sse_restore(sse_et_result)
@@ -3842,50 +4368,67 @@ module sys_shellexpand
 
     to _sse_env_mentions_in_source(environment, source)
         // Conservative fast identity check: returns no only when no supplied
-        // key can possibly be referenced by "$NAME" or "${NAME}". Callers
-        // still fall back to the full scanner on any possible match.
+        // key can possibly be referenced by "$NAME" or "${NAME}". Collapse
+        // literal "$$" pairs once in a single linear pass, split the remaining
+        // dollar positions, and probe each referenced name against the prepared
+        // environment index. This avoids O(keys * source-length) scans and
+        // per-character loops on maximum-length sources.
         if environment is nothing then
             give back no
         end
+        if not is_text(source) then
+            give back yes
+        end
+        if text.index_of(source, "$") is nothing then
+            give back no
+        end
+        if text.index_of(source, "${") is not nothing then
+            give back yes
+        end
         set sse_em_state to nothing
-        set sse_em_keys to []
         if is_record(environment) and "__sse_prepared" is in keys(environment) then
             set sse_em_state to _sse_prepared_state_fast(environment)
             if not is_record(sse_em_state) then
                 give back yes
             end
-            if _sse_field_or(sse_em_state, "list", no) is yes then
-                // List environments use a sorted table; skip the shortcut and
-                // let the indexed lookup handle them.
-                give back yes
-            end
-            set sse_em_index to _sse_field_or(sse_em_state, "index", nothing)
-            if not is_record(sse_em_index) then
-                give back yes
-            end
-            set sse_em_index_keys to keys(sse_em_index)
-            if length(sse_em_index_keys) is 2 and "names" is in sse_em_index_keys and "values" is in sse_em_index_keys then
-                if is_list(collections.field(sse_em_index, "names")) then
-                    set sse_em_keys to collections.field(sse_em_index, "names")
-                else
-                    give back yes
-                end
-            else
-                set sse_em_keys to sse_em_index_keys
-            end
-        else if is_record(environment) then
-            set sse_em_keys to keys(environment)
         else
-            if is_list(environment) then
-                give back yes
-            end
+            // Non-prepared records/lists are not reached by public expansion
+            // entries (they are prepared first); stay conservative rather than
+            // scanning every key against the full source.
+            give back yes
+        end
+        set sse_em_collapsed to regex.replace(source, "\\$\\$", SSE_SENT_DOLLAR)
+        set sse_em_parts to text.split(sse_em_collapsed, "$")
+        if length(sse_em_parts) <= 1 then
             give back no
         end
-        for each sse_em_key in sse_em_keys
-            if text.index_of(source, "$" + sse_em_key) is not nothing then
-                give back yes
+        set sse_em_index to 1
+        set sse_em_count to length(sse_em_parts)
+        set sse_em_last_name to ""
+        set sse_em_last_found to no
+        while sse_em_index < sse_em_count
+            set sse_em_part to sse_em_parts[sse_em_index]
+            set sse_em_index to sse_em_index + 1
+            if sse_em_part is "" then
+                skip
             end
-            if text.index_of(source, "${" + sse_em_key + "}") is not nothing then
+            set sse_em_name to regex.capture(sse_em_part, "^[A-Za-z_][A-Za-z0-9_]*", 0)
+            if sse_em_name is nothing then
+                skip
+            end
+            if length(sse_em_name) > SSE_MAX_KEY_CHARS then
+                skip
+            end
+            if sse_em_name is sse_em_last_name then
+                if sse_em_last_found then
+                    give back yes
+                end
+                skip
+            end
+            set sse_em_hit to _sse_prepared_state_lookup(sse_em_state, sse_em_name)
+            set sse_em_last_name to sse_em_name
+            set sse_em_last_found to no
+            if is_record(sse_em_hit) and _sse_field_or(sse_em_hit, "found", no) is yes then
                 give back yes
             end
         end
@@ -4629,7 +5172,7 @@ module sys_shellexpand
                 // Check the raw home/remainder join before escape processing
                 // removes a backslash separator: on a root home, "~/\etc"
                 // would otherwise collapse to "/etc" and hide the UNC form.
-                set sse_eo_raw_join to _sse_join_home(sse_eo_home, sse_eo_remainder)
+                set sse_eo_raw_join to _sse_join_home(sse_eo_home, sse_eo_remainder, yes)
                 set sse_eo_raw_guard to _sse_trim_path_guard_chars(sse_eo_raw_join)
                 if _sse_is_unc_path(sse_eo_raw_guard) then
                     give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: sse_eo_raw_guard})
@@ -4642,7 +5185,7 @@ module sys_shellexpand
                 end
                 give back sse_eo_result
             end
-            set sse_eo_joined to _sse_join_home(sse_eo_home, sse_eo_result)
+            set sse_eo_joined to _sse_join_home(sse_eo_home, sse_eo_result, _sse_field_or(options, "normalize_home", options.guard_path))
             if length(sse_eo_joined) > SSE_MAX_TEXT then
                 give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
             end
@@ -5068,7 +5611,7 @@ module sys_shellexpand
                 set sse_ei_raw_tail to text.slice(source, sse_ei_raw_slash, length(source) - sse_ei_raw_slash)
                 set sse_ei_raw_home to _sse_expand_tilde_impl(sse_ei_raw_prefix, environment, options)
                 if is_text(sse_ei_raw_home) then
-                    set sse_ei_raw_join to _sse_join_home(sse_ei_raw_home, sse_ei_raw_tail)
+                    set sse_ei_raw_join to _sse_join_home(sse_ei_raw_home, sse_ei_raw_tail, yes)
                     set sse_ei_raw_guard to _sse_trim_path_guard_chars(sse_ei_raw_join)
                     if _sse_is_unc_path(sse_ei_raw_guard) then
                         give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: sse_ei_raw_guard})
@@ -5218,33 +5761,7 @@ module sys_shellexpand
         if "__sse_prepared" is in keys(environment) then
             if _sse_prepared_valid(environment) then
                 set sse_rpe_token to collections.field(environment, "capability")
-                set sse_rpe_ids to []
-                set sse_rpe_states to []
-                set sse_rpe_digests to []
-                set sse_rpe_index to collections.defaultdict(nothing)
-                set sse_rpe_bindings to collections.defaultdict(nothing)
-                set sse_rpe_i to 0
-                while sse_rpe_i < length(_sse_prepared_ids)
-                    if not (is_text(_sse_prepared_ids[sse_rpe_i]) and _sse_constant_time_equals(_sse_prepared_ids[sse_rpe_i], sse_rpe_token)) then
-                        set sse_rpe_digest to ""
-                        if sse_rpe_i < length(_sse_prepared_digests) then
-                            if is_text(_sse_prepared_digests[sse_rpe_i]) then
-                                set sse_rpe_digest to _sse_prepared_digests[sse_rpe_i]
-                            end
-                        end
-                        append("sse_rpe_ids", _sse_prepared_ids[sse_rpe_i])
-                        append("sse_rpe_states", _sse_prepared_states[sse_rpe_i])
-                        append("sse_rpe_digests", sse_rpe_digest)
-                        set sse_rpe_index to collections.put(sse_rpe_index, _sse_prepared_ids[sse_rpe_i], _sse_prepared_states[sse_rpe_i])
-                        set sse_rpe_bindings to collections.put(sse_rpe_bindings, _sse_prepared_ids[sse_rpe_i], {token: _sse_prepared_ids[sse_rpe_i], state: _sse_prepared_states[sse_rpe_i], digest: sse_rpe_digest})
-                    end
-                    set sse_rpe_i to sse_rpe_i + 1
-                end
-                set _sse_prepared_ids to sse_rpe_ids
-                set _sse_prepared_states to sse_rpe_states
-                set _sse_prepared_digests to sse_rpe_digests
-                set _sse_prepared_index to sse_rpe_index
-                set _sse_prepared_bindings to sse_rpe_bindings
+                _sse_prepared_drop_token(sse_rpe_token)
             end
             _sse_fail_capability()
         end
@@ -5277,6 +5794,7 @@ module sys_shellexpand
         if not _sse_valid_name(sse_elp_name) then
             _sse_fail("name must be a valid environment variable name")
         end
+        _sse_prepared_touch(collections.field(environment, "capability"))
         set sse_elp_entry to _sse_env_lookup(environment, sse_elp_name)
         if not sse_elp_entry.found then
             give back _sse_error("undefined_variable", "environment variable '" + sse_elp_name + "' is not defined", {name: sse_elp_name, input: sse_elp_name})
@@ -5302,33 +5820,7 @@ module sys_shellexpand
             give back _sse_error("capability_invalid", "prepared environment capability is invalid", {})
         end
         set sse_erp_token to collections.field(environment, "capability")
-        set sse_erp_ids to []
-        set sse_erp_states to []
-        set sse_erp_digests to []
-        set sse_erp_index to collections.defaultdict(nothing)
-        set sse_erp_bindings to collections.defaultdict(nothing)
-        set sse_erp_i to 0
-        while sse_erp_i < length(_sse_prepared_ids)
-            if not (is_text(_sse_prepared_ids[sse_erp_i]) and _sse_constant_time_equals(_sse_prepared_ids[sse_erp_i], sse_erp_token)) then
-                set sse_erp_digest to ""
-                if sse_erp_i < length(_sse_prepared_digests) then
-                    if is_text(_sse_prepared_digests[sse_erp_i]) then
-                        set sse_erp_digest to _sse_prepared_digests[sse_erp_i]
-                    end
-                end
-                append("sse_erp_ids", _sse_prepared_ids[sse_erp_i])
-                append("sse_erp_states", _sse_prepared_states[sse_erp_i])
-                append("sse_erp_digests", sse_erp_digest)
-                set sse_erp_index to collections.put(sse_erp_index, _sse_prepared_ids[sse_erp_i], _sse_prepared_states[sse_erp_i])
-                set sse_erp_bindings to collections.put(sse_erp_bindings, _sse_prepared_ids[sse_erp_i], {token: _sse_prepared_ids[sse_erp_i], state: _sse_prepared_states[sse_erp_i], digest: sse_erp_digest})
-            end
-            set sse_erp_i to sse_erp_i + 1
-        end
-        set _sse_prepared_ids to sse_erp_ids
-        set _sse_prepared_states to sse_erp_states
-        set _sse_prepared_digests to sse_erp_digests
-        set _sse_prepared_index to sse_erp_index
-        set _sse_prepared_bindings to sse_erp_bindings
+        _sse_prepared_drop_token(sse_erp_token)
         give back {ok: yes, found: yes, released: yes}
     end
 
@@ -5506,6 +5998,27 @@ module sys_shellexpand
     set _sse_entry_expand_tilde to to (value, environment, options)
         set sse_pt_value to _sse_require_source_text(value, "value")
         set sse_pt_options to _sse_options(options, no, no, yes)
+        if sse_pt_options.allow_controls is not yes and _sse_has_value_controls(sse_pt_value) then
+            // Preserve structured invalid_user diagnostics for malformed tilde
+            // usernames; controls elsewhere in the source are rejected here.
+            set sse_pt_control_in_user to no
+            if text.starts_with(sse_pt_value, "~") then
+                set sse_pt_rest to text.slice(sse_pt_value, 1, length(sse_pt_value) - 1)
+                set sse_pt_user to sse_pt_rest
+                set sse_pt_slash to text.index_of(sse_pt_rest, "/")
+                if sse_pt_slash is not nothing then
+                    set sse_pt_user to text.slice(sse_pt_rest, 0, sse_pt_slash)
+                end
+                if sse_pt_user is not "" and sse_pt_user is not "+" and sse_pt_user is not "-" then
+                    if not _sse_safe_username(sse_pt_user) then
+                        set sse_pt_control_in_user to yes
+                    end
+                end
+            end
+            if not sse_pt_control_in_user then
+                _sse_require_source_controls(sse_pt_value, "value", sse_pt_options.allow_controls)
+            end
+        end
         _sse_reject_prepared_environment(environment)
         // Tilde expansion only reads HOME/PWD/OLDPWD/user homes. Validate the
         // map structure first, then reject controls in every entry except the
@@ -5528,7 +6041,7 @@ module sys_shellexpand
                     // intermediate whose escapes/sentinels were rewritten.
                     give back _sse_error_with_origin(sse_pt_result, sse_pt_value, sse_pt_env, sse_pt_options)
                 end
-                give back sse_pt_result
+                give back _sse_finalize_output_text(sse_pt_result, sse_pt_options)
             end
             if sse_pt_options.allow_controls is not yes and _sse_has_value_controls(sse_pt_result) then
                 _sse_fail("expanded text must not contain control characters")
@@ -5538,16 +6051,16 @@ module sys_shellexpand
                 if _sse_field_or(sse_pt_expanded, "ok", yes) is no then
                     give back _sse_error_with_origin(sse_pt_expanded, sse_pt_value, sse_pt_env, sse_pt_options)
                 end
-                give back sse_pt_expanded
+                give back _sse_finalize_output_text(sse_pt_expanded, sse_pt_options)
             end
             if sse_pt_options.allow_controls is not yes and _sse_has_value_controls(sse_pt_expanded) then
                 _sse_fail("expanded text must not contain control characters")
             end
-            give back sse_pt_expanded
+            give back _sse_finalize_output_text(sse_pt_expanded, sse_pt_options)
         end
         set sse_pt_result to _sse_expand_tilde_impl(sse_pt_value, sse_pt_env, sse_pt_options)
         if is_record(sse_pt_result) then
-            give back sse_pt_result
+            give back _sse_finalize_output_text(sse_pt_result, sse_pt_options)
         end
         if sse_pt_options.allow_controls is not yes and _sse_has_value_controls(sse_pt_result) then
             _sse_fail("expanded text must not contain control characters")
@@ -5555,12 +6068,21 @@ module sys_shellexpand
         if length(sse_pt_result) > SSE_MAX_TEXT then
             give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: sse_pt_value})
         end
-        give back sse_pt_result
+        give back _sse_finalize_output_text(sse_pt_result, sse_pt_options)
     end
 
     set _sse_entry_expand_env to to (value, environment, options)
         set sse_pe_value to _sse_require_source_text(value, "value")
         set sse_pe_options to _sse_options(options, no, no, yes)
+        if sse_pe_options.allow_controls is not yes and _sse_has_value_controls(sse_pe_value) then
+            if sse_pe_options.guard_path then
+                set sse_pe_preguard to _sse_path_guard_check(sse_pe_value, sse_pe_value, sse_pe_value)
+                if sse_pe_preguard is not nothing then
+                    give back sse_pe_preguard
+                end
+            end
+            _sse_require_source_controls(sse_pe_value, "value", sse_pe_options.allow_controls)
+        end
         _sse_reject_prepared_environment(environment)
         _sse_validate_environment(environment, sse_pe_options.allow_controls)
         set sse_pe_env to _sse_env_prepare_with_controls(environment, sse_pe_options.allow_controls)
@@ -5571,6 +6093,15 @@ module sys_shellexpand
     set _sse_entry_expand_full to to (value, environment, options)
         set sse_pf_value to _sse_require_source_text(value, "value")
         set sse_pf_options to _sse_options(options, yes, yes, yes)
+        if sse_pf_options.allow_controls is not yes and _sse_has_value_controls(sse_pf_value) then
+            if sse_pf_options.guard_path then
+                set sse_pf_preguard to _sse_path_guard_check(sse_pf_value, sse_pf_value, sse_pf_value)
+                if sse_pf_preguard is not nothing then
+                    give back sse_pf_preguard
+                end
+            end
+            _sse_require_source_controls(sse_pf_value, "value", sse_pf_options.allow_controls)
+        end
         _sse_reject_prepared_environment(environment)
         _sse_validate_environment(environment, sse_pf_options.allow_controls)
         set sse_pf_env to _sse_env_prepare_with_controls(environment, sse_pf_options.allow_controls)
@@ -5581,6 +6112,15 @@ module sys_shellexpand
     set _sse_entry_expand_str to to (value, environment, options)
         set sse_ps_value to _sse_require_source_text(value, "value")
         set sse_ps_options to _sse_options(options, no, no, yes)
+        if sse_ps_options.allow_controls is not yes and _sse_has_value_controls(sse_ps_value) then
+            if sse_ps_options.guard_path then
+                set sse_ps_preguard to _sse_path_guard_check(sse_ps_value, sse_ps_value, sse_ps_value)
+                if sse_ps_preguard is not nothing then
+                    give back sse_ps_preguard
+                end
+            end
+            _sse_require_source_controls(sse_ps_value, "value", sse_ps_options.allow_controls)
+        end
         _sse_reject_prepared_environment(environment)
         _sse_validate_environment(environment, sse_ps_options.allow_controls)
         set sse_ps_env to _sse_env_prepare_with_controls(environment, sse_ps_options.allow_controls)
@@ -5617,7 +6157,7 @@ module sys_shellexpand
                     end
                 end
                 set sse_lv_protected_value to _sse_protect_inserted_value(sse_lv_entry.value)
-                give back _sse_expand_iterative(sse_lv_protected_value, sse_lv_env, sse_lv_recursive_options, no)
+                give back _sse_finalize_output_text(_sse_expand_iterative(sse_lv_protected_value, sse_lv_env, sse_lv_recursive_options, no), sse_lv_options)
             end
             if sse_lv_options.guard_path then
                 set sse_lv_guard to _sse_path_guard_check(sse_lv_entry.value, sse_lv_name, sse_lv_entry.value)
