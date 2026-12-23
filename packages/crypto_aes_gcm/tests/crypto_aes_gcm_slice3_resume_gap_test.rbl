@@ -220,7 +220,7 @@ end
 test "gap boundary: each call returns an independent canonical quarantine record"
     import crypto_aes_gcm to A
     set boundary to A.aes_gcm_security_boundary()
-    expect length(keys(boundary)) to be 12
+    expect length(keys(boundary)) to be 14
     expect boundary.classification to be "educational-non-production"
     expect boundary.production_ready to be no
     expect boundary.side_channel_resistant to be no

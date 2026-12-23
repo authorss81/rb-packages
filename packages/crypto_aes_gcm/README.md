@@ -1,28 +1,58 @@
 # crypto_aes_gcm
 
-> **Production quarantine (normative):** this package is
-> **educational/non-production**. It implements correct, authenticated,
-> fail-closed AES-GCM semantics, but it is **not constant time and not
-> side-channel resistant**. Do not present it as production AES-GCM. Deploy
-> behind a platform-provided constant-time implementation wherever local cache,
-> timing, or power observers are in scope. Query `aes_gcm_security_boundary()` at
-> runtime, or call `aes_gcm_require_production_safe()`, which always fails
-> closed. The `aes_gcm_production_*` entry points route through that gate before
-> touching any key, nonce, or data, so production callers cannot accidentally
-> execute the educational backend through them.
+> **Production quarantine and backend split (normative):** the pure-Redblue
+> implementation in this package is **educational/non-production**. It
+> implements correct, authenticated, fail-closed AES-GCM semantics, but it is
+> **not constant time and not side-channel resistant**. Do not present the
+> educational backend as production AES-GCM. Deploy behind a
+> platform-provided constant-time implementation wherever local cache, timing,
+> or power observers are in scope. Query `aes_gcm_security_boundary()` and
+> `aes_gcm_platform_backend_status()` at runtime.
+>
+> There are two production-facing paths:
+>
+> - `aes_gcm_educational_*` wrappers require an explicit educational
+>   acknowledgment marker on every call and always execute the educational
+>   pure-Redblue backend. The marker is **not a capability or security
+>   boundary**: any caller can construct or forge an equivalent acknowledgment
+>   record or call the exported `aes_gcm_educational_*` wrappers directly and
+>   execute the non-constant-time backend. `aes_gcm_security_boundary()`
+>   truthfully reports `acknowledgment_is_capability: no`,
+>   `acknowledgment_forgeable: yes`,
+>   `quarantine_blocks_deliberate_caller: no`, and
+>   `quarantine_requires_external_deployment_policy: yes` under
+>   `side_channel_policy`; production safety must be enforced by deployment
+>   policy and a platform constant-time backend, not by trusting this module's
+>   acknowledgment.
+> - `aes_gcm_production_*` entry points require a platform/FFI constant-time
+>   AES-GCM backend (OpenSSL libcrypto EVP AES-128/192/256-GCM through the host
+>   `ffi` bridge) and fail closed before touching keys, nonces, or data whenever
+>   that native backend is unavailable or cannot actually be invoked. They never
+>   fall back to the educational pure-Redblue backend.
+>   `aes_gcm_require_production_safe()` checks this platform backend and fails
+>   closed with an explicit quarantine and backend-unavailable reason when it
+>   cannot be used. On this Redblue build the FFI bridge validates declarations
+>   and symbol handles but has no native invocation stage, so
+>   `aes_gcm_platform_backend_status()` reports `available: no` and production
+>   entry points fail closed until a host FFI backend with native invocation is
+>   present.
 >
 > The legacy unprefixed `aes_gcm_encrypt` / `aes_gcm_decrypt` / `aes_gcm_seal`
 > / `aes_gcm_open` names remain exported only as **fail-closed stubs** with a
-> quarantine error. Functional AEAD is available through the explicitly named
-> `aes_gcm_educational_*` wrappers, which require an acknowledgment marker on
-> every call.
+> quarantine error. Functional pure-Redblue AEAD is available through the
+> explicitly named `aes_gcm_educational_*` wrappers, which require an
+> acknowledgment marker on every call.
 
-AES-GCM authenticated encryption written in pure Redblue.
+AES-GCM authenticated encryption with an educational pure-Redblue backend and
+platform/FFI production entry points.
 
-The package implements AES-128, AES-192, and AES-256 block encryption from
-FIPS-197 together with GHASH and GCTR from NIST SP 800-38D. It uses only
-Redblue integer arithmetic and text/list primitives: no native extensions,
-FFI bindings, or external processes are involved.
+The educational backend implements AES-128, AES-192, and AES-256 block
+encryption from FIPS-197 together with GHASH and GCTR from NIST SP 800-38D
+using Redblue integer arithmetic and text/list primitives. The production-facing
+entry points (`aes_gcm_production_*`) bind to OpenSSL libcrypto EVP AES-GCM
+through the host `ffi` bridge, require native FFI invocation, and fail closed
+when that platform backend is unavailable; they never silently invoke the
+educational backend. No external processes are involved.
 
 ## Install and import
 
@@ -34,14 +64,17 @@ import crypto_aes_gcm to A
 ```
 
 Keys, nonces, plaintexts, ciphertexts, tags, and additional authenticated data
-accept either text, which is converted with UTF-8 byte-for-byte, or a list of
-whole-number byte values from `0` to `255`. Text is **never** hex-decoded: a
-32-character hex-looking text key is a 32-byte ASCII AES-256 key, not an
-intended 16-byte AES-128 key. Always call `hex.decode(...)` explicitly for
-hex-encoded key material. Pure Redblue values are immutable and cannot be
-securely zeroized; avoid retaining keys or plaintext, keep secrets out of logs
-and snapshots, and use a platform implementation with explicit zeroization for
-production use.
+accept either text, which is converted with strict UTF-8 byte-for-byte
+encoding and exact `bytes.from_text`/`bytes.text` round-trip validation, or a
+list of whole-number byte values from `0` to `255`. No Unicode normalization is
+applied: NFC and NFD spellings remain distinct keys/nonces/AAD, and lossy
+replacement or invalid-code-unit aliasing is rejected. Text is **never**
+hex-decoded: a 32-character hex-looking text key is a 32-byte ASCII AES-256
+key, not an intended 16-byte AES-128 key. Always call `hex.decode(...)`
+explicitly for hex-encoded key material. Pure Redblue values are immutable and
+cannot be securely zeroized; avoid retaining keys or plaintext, keep secrets out
+of logs and snapshots, and use a platform implementation with explicit
+zeroization for production use.
 
 ## API
 
@@ -55,11 +88,13 @@ set ack to A.aes_gcm_educational_acknowledgment()
 
 The marker is a plain forgeable record (`acknowledged: yes`,
 `classification: "educational-non-production"`, `production_ready: no`,
-`side_channel_resistant: no`). It is **not a capability or security boundary**;
-it exists only to slow accidental misuse. Every educational wrapper checks the
-marker **before** validating keys, nonces, data, tags, or tag lengths, and
-fails closed on a missing, malformed, or tampered marker with a
-`crypto_aes_gcm:`-prefixed error.
+`side_channel_resistant: no`). It is **not a capability or security boundary**
+and does not prevent deliberate misuse or integration bypass; it exists only to
+slow accidental misuse. Every educational wrapper checks the marker **before**
+validating keys, nonces, data, tags, or tag lengths, and fails closed on a
+missing, malformed, or tampered marker with a `crypto_aes_gcm:`-prefixed error.
+The educational wrappers remain exported, so a caller that ignores the
+documented boundary can still execute the non-constant-time backend.
 
 ### `aes_gcm_educational_encrypt(key, nonce, plaintext, aad, ack)`
 
@@ -152,31 +187,78 @@ platform constant-time implementation for production.
 The tracker is a record with `entries` capped at 1024 key/nonce pairs; the cap
 prevents unbounded growth and fails closed at the bound. Entries store only
 fixed 32-byte HMAC-SHA256 key and key/nonce fingerprint digests (marker
-`fingerprinted: yes`), keyed by the caller's key with domain-separation salts;
-raw key material is never retained in returned tracker state and persisted
+`fingerprinted: yes`). Fingerprints and tracker MACs use domain-separated
+HMAC-SHA256 subkeys derived from the caller key through a fixed public KDF key
+and dedicated purpose labels (`key-id`, `pair-id`, `state-mac`,
+`key-state-mac`): the raw AEAD key is never used directly as an HMAC key, raw
+key material is never retained in returned tracker state, and persisted
 fingerprints do not expose unkeyed offline hashes of keys or nonces. Legacy raw
 entries supplied in a caller-constructed tracker are validated and converted to
-keyed fingerprints. A rolling `digest`, `count`, per-entry chain link, and an
-O(1) seen-pair index let module-produced trackers advance in constant time per
-call instead of revalidating and rehashing the entire history on every update.
+derived-subkey fingerprints.
+
+Module-produced trackers carry a rolling `digest`, `count`, per-entry chain
+link, an O(1) seen-pair lookup index, a `state_mac` field, and per-key
+`key_macs`. A non-empty authenticated tracker must verify its full-state
+`state_mac` under the caller key and verify the per-key MAC map before accepting
+the join/update: every distinct entry key must be covered exactly once, every
+covered key must have a matching entry, and the caller's per-key MAC must match
+a fresh computation. New keys cannot join on stale `key_macs` alone, and
+flipping/removing `indexed` while retaining `state_mac`, `key_macs`, or `seen`
+is rejected as an unauthenticated downgrade. `state_mac` is an HMAC-SHA256 tag
+keyed by the independent `state-mac` derived subkey (legacy field name retained
+for compatibility) over a bounded canonical length-prefixed encoding (schema
+`v9` with `indexed=yes`) of fixed entry fields (32-byte fingerprinted
+key/nonce, chain), the rolling digest, count, seen-pair index, and the complete
+per-key MAC map. It never calls `to_text` on caller records and ignores
+extra/nested record fields; fixed fields are validated and encoded through
+bounded host operations with an explicit 1 MiB serialized-size cap enforced
+incrementally before joining or hashing the canonical state text. It detects
+edits, truncation, missing/forged seen-index entries, or key-MAC edits in an
+indexed snapshot without knowledge of the caller key. It remains **advisory and
+not a complete tamper-evidence or rollback boundary**: no process-local secret
+is stored, the caller supplies the key, and a deliberate caller can construct a
+fresh bare legacy entries-only tracker without indexed/authentication fields, or
+replay an older valid snapshot. Small indexed trackers (up to 64 entries) and
+non-indexed/legacy trackers are fully revalidated entry-by-entry, with chain
+links and rolling digest recomputed; larger indexed trackers verify the
+derived-subkey state HMAC and chain head without re-running intermediate chain
+steps. Because the state MAC encodes and hashes current tracker state on each
+call, total work grows linearly with tracker size (bounded by the 1024-entry
+cap) even though the seen-pair lookup itself is O(1); this is not a constant-time
+or side-channel guarantee.
 
 Caller-supplied tracker state is validated before use: the educational tracker
 fields must be valid; `digest` must be 64 hexadecimal characters; `digest` and
 `count` must be present together; `count` must be a finite, non-negative whole
 number in the supported range and must equal the entries length; entries are
-validated as fixed key/nonce fields. Module-produced state is verified against
-its count, chain head, and seen-pair index before advancing; caller-constructed
-or legacy trackers without the indexed shape are fully revalidated, normalized,
-and their digest recomputed and compared before the tracker is advanced.
-Malformed, tampered, or wrongly-classified trackers are rejected with
+validated as fixed key/nonce fields; indexed seen maps must have valid outer
+and inner `[64-hex-pair, yes]` shapes; and indexed state must carry a matching
+derived-subkey `state_mac` HMAC. Caller-constructed or legacy trackers without
+the indexed shape are fully revalidated, normalized, and their digest recomputed
+and compared before the tracker is advanced. Malformed, edited, truncated,
+wrong-key/wrong-MAC, or wrongly-classified trackers are rejected with
 `crypto_aes_gcm:`-prefixed errors.
 
 Trackers remain **advisory, mutable, and caller-controlled**: they are not
-capabilities, not tamper-evident, and not rollback-resistant. A caller can
-forge, truncate, or replay an older tracker value. The tracker only rejects a
-repeated key/nonce pair **within the exact tracker value supplied on that
-call**; it does not provide globally guaranteed uniqueness or durable
-cross-process/cross-thread replay prevention.
+capabilities, not tamper-evident, and not rollback-resistant. The
+derived-subkey `state_mac` detects accidental edits or truncation of an indexed
+tracker snapshot without the caller key, but a caller can omit the indexed
+fields, construct a non-indexed tracker, create a fresh shorter tracker, or
+replay an older valid snapshot. The tracker only rejects a repeated key/nonce
+pair **within the exact tracker value supplied on that call**; it does not
+provide globally guaranteed uniqueness or durable cross-process/cross-thread
+replay prevention.
+
+All internal `_ag_*` helpers (AES/GHASH/CTR primitives, tag comparison,
+fingerprinting/HMAC, tracker state MAC, validation, and failure primitives) are
+defined as nested closures inside `aes_gcm_educational_acknowledgment()` and
+stored only in the module-private `ag_runtime` closure table. No `_ag_*`
+helper is a module-level function; the remaining internal lookup
+tables/constants and `ag_runtime` are module-internal declarations that are
+neither callable nor readable through the import namespace (`A._ag_*` and
+`A.ag_runtime` fail). No runtime process secret is stored by this module.
+Production safety requires the platform FFI constant-time backend described
+below; production entry points fail closed when that backend is unavailable.
 
 - `aes_gcm_tracked_encrypt(tracker, key, nonce, plaintext, aad)` rejects a
   reused key/nonce pair within the supplied tracker before crypto work and
@@ -190,8 +272,11 @@ cross-process/cross-thread replay prevention.
   a fresh probabilistic nonce, records it, and returns
   `{nonce, sealed, tracker}`.
 
-Reuse under a different key is allowed because GCM nonce uniqueness is per key.
-Text and byte-list forms that encode the same bytes collide in the tracker.
+A non-empty authenticated tracker binds its state to its current key set: adding
+a different key to the same tracker fails closed with a keyed state HMAC
+mismatch (`attempted to add an unauthenticated key`). Start a fresh tracker to
+use another key; GCM nonce uniqueness itself is per key. Text and byte-list
+forms that encode the same bytes collide in the tracker.
 
 ### `aes_gcm_generate_nonce()`
 
@@ -230,35 +315,84 @@ Returns the machine-readable quarantine record for this module:
 threat-model and required-mitigation text. It also exposes machine-readable
 policy records:
 
+- `production_backend`: platform/FFI OpenSSL EVP AES-GCM mechanism, library
+  candidates and required symbols, availability export, production exports,
+  native-invocation requirement, fail-closed-when-unavailable policy, and
+  tracker MAC key-separation description.
+- `text_encoding_policy`: strict UTF-8 round-trip validation, lossy replacement
+  rejection, no Unicode normalization, and byte-list support.
 - `numeric_policy`: non-finite rejection and whole-float canonicalization.
-- `side_channel_policy`: constant-time limitation, fixed-iteration tag compare,
-  fail-closed legacy raw exports, educational wrapper exports, and the fact
-  that the acknowledgment marker is forgeable and not a capability.
+- `side_channel_policy`: constant-time limitation of the educational backend,
+  fixed-iteration tag compare (16 maximum positions, no early length return, no
+  per-byte validity branch inside the loop), fail-closed legacy raw exports,
+  educational wrapper exports, platform-backend production requirements, and
+  the fact that the acknowledgment marker is forgeable and not a capability,
+  plus explicit `quarantine_blocks_deliberate_caller: no`,
+  `acknowledgment_security_boundary: no`, and
+  `operational_backend_executable_after_forged_ack: yes` flags documenting
+  what pure Redblue cannot enforce.
 - `nonce_policy`: probabilistic CSPRNG generator, removed deterministic
   nonce-source seam (not exported), probabilistic random-nonce wrappers (not
-  uniqueness-enforcing), and advisory/forgeable tracker limitations.
+  uniqueness-enforcing), advisory/rollback-prone tracker limitations,
+  domain-separated derived-subkey HMAC fingerprints and state MAC metadata,
+  and explicit helper-visibility metadata.
 - `short_tag_policy`: 16-byte default, 12-byte minimum, explicit caller opt-in
   required, and byte-list tag enforcement (text tags refused).
-- `limits`: all resource caps, exact combined work accounting, direct
-  fixed-field record validation (no record key enumeration), truthful
-  unenforced record-key limit metadata, UTF-8 key encoding policy, and
-  zeroization limitations.
+- `limits`: all resource caps, exact combined work accounting with a fixed
+  16-byte GHASH length block (caller `tag_length` validated separately; tag
+  mask/encryption constant-block approximation documented), direct fixed-field
+  record validation (no record key enumeration), truthful unenforced
+  record-key limit metadata, tracker state serialization size cap/policy,
+  strict UTF-8 key encoding policy, and zeroization limitations.
 
 Hosts can gate deployment without parsing documentation.
 
+### `aes_gcm_platform_backend_status()`
+
+Reports platform/FFI backend evidence as a fresh record: mechanism
+(`ffi-openssl-evp-aes-gcm`), provider, library candidates, required OpenSSL EVP
+symbols, whether the library opened and all symbols resolved, whether native
+invocation is supported by this host build, whether a complete native
+AES-GCM encrypt/decrypt/tag round-trip probe succeeded, `available`,
+`constant_time` (reported `yes` only after that full probe succeeds, otherwise
+`no`), `fail_closed_when_unavailable: yes`, tracker MAC key-separation
+description, and a failure `reason`. Library candidates are restricted to
+fixed trusted absolute paths and canonicalized with `realpath`; canonical paths
+must remain under a trusted system root and be regular non-symlink files, bare
+loader sonames are never accepted, and the resolved OpenSSL version must pass a
+3.x version range policy (EOL 1.1 or unsupported future majors are rejected
+fail-closed). Redblue `path.lstat` exposes only kind/size/is_symlink, not POSIX
+owner/mode, so hosts must keep trusted roots root-owned and not writable by
+untrusted users; this limitation is reported in boundary metadata. On this
+Redblue build FFI declarations and symbol handles can be validated when
+`--allow-ffi` is granted, but `ffi.call` reports that the build has no native
+invocation stage, so the backend honestly reports `available: no` and
+`native_invocation: no`. The native path keeps one
+`try/finally` cleanup for EVP contexts, buffers, and library handles, and
+retains the `OPENSSL_buf2hexstr` allocation as a pointer handle owned by an
+`ASN1_STRING` holder (`ASN1_STRING_new`/`ASN1_STRING_set0`), reads it with
+`ASN1_STRING_get0_data`, and releases it with `ASN1_STRING_free` (with a
+`CRYPTO_free` fallback before ownership transfer) so output, length, and tag
+extraction cannot leak native memory.
+
 ### `aes_gcm_require_production_safe()`
 
-An always-failing production gate. Callers that require production-grade
-side-channel resistance must call this before encrypting; it raises a runtime
-error with the quarantine reason instead of silently using this module.
+Production gate. It queries `aes_gcm_platform_backend_status()` and returns
+`yes` only when the native platform constant-time AES-GCM backend is available
+and invocable. Otherwise it fails closed with a `crypto_aes_gcm:`-prefixed
+quarantine and backend-unavailable reason; it never falls back to the
+educational backend and never silently claims production safety.
 
 ### `aes_gcm_production_encrypt` / `_decrypt` / `_seal` / `_open`
 
 Production-facing entry points. Each one invokes
 `aes_gcm_require_production_safe()` before validating or converting any key,
-nonce, plaintext, ciphertext, tag, or AAD. They therefore always fail closed
-with the quarantine reason and can never execute the educational backend, even
-when called with deliberately invalid arguments.
+nonce, plaintext, ciphertext, tag, or AAD. When the platform/FFI backend is
+unavailable (including the current host build), they fail closed with the
+quarantine reason before argument validation and can never execute the
+educational backend. When a host FFI backend with native invocation is present,
+they delegate AES-GCM encryption/decryption/tag generation and verification to
+OpenSSL libcrypto EVP through that backend.
 
 ### `aes_gcm_is_finite(value)` / `aes_gcm_is_valid_byte(value)`
 
@@ -290,14 +424,17 @@ these probes so numeric coverage cannot pass on a constructor error alone.
   additional authenticated data 4096 bytes, nonce 256 bytes, key 32 bytes,
   and tag 16 bytes. A single combined work cap of 8208 bytes
   (`_ag_max_combined_bytes`) bounds exact GHASH work in one call:
-  `pad16(data) + pad16(AAD) + tag_bytes` (the 16-byte length-block baseline is
-  accounted as the caller tag contribution: 16 for full-tag operations, or the
-  requested `tag_length` from 12 to 16 for explicit truncated-tag verification)
-  plus J0 nonce-hashing work, where a 12-byte nonce adds 0 GHASH bytes and any
-  other nonce adds `pad16(nonce) + 16` bytes (up to 272 bytes at the 256-byte
-  nonce cap). Partial tail blocks are counted at their padded size, so
-  unaligned lengths cannot understate the cap. Total hashing/encryption work therefore stays
-  bounded even when each individual cap is satisfied. For example, a 16-byte
+  `pad16(data) + pad16(AAD) + 16-byte length block` plus J0 nonce-hashing
+  work, where a 12-byte nonce adds 0 GHASH bytes and any other nonce adds
+  `pad16(nonce) + 16` bytes (up to 272 bytes at the 256-byte nonce cap). The
+  GHASH length block is fixed at 16 bytes regardless of the requested
+  truncated `tag_length` from 12 to 16; caller-supplied `tag_bytes` is
+  validated separately and never substituted for the length block.
+  Tag-mask/encryption adds one constant 16-byte AES block independent of input
+  size, a documented deliberate approximation outside the byte-scaled GHASH
+  cap. Partial tail blocks are counted at their padded size, so unaligned
+  lengths cannot understate the cap. Total hashing/encryption work therefore
+  stays bounded even when each individual cap is satisfied. For example, a 16-byte
   nonce with maximum 4096-byte data and maximum 4096-byte AAD exceeds the
   combined cap and is rejected before key expansion. Pure Redblue interprets
   AES and GHASH per block/bit, so these caps keep worst-case CPU and memory
@@ -309,7 +446,10 @@ these probes so numeric coverage cannot pass on a constructor error alone.
   not treated as a byte bound; the encoded byte length is checked immediately
   after conversion, before any byte-list copy, hashing, or encryption.
   Multi-byte text cannot bypass a cap. Host text-conversion output is validated
-  as whole byte values and canonicalized before use.
+  as whole byte values and canonicalized before use, and must round-trip exactly
+  through `bytes.text(...) is value`; lossy replacement or invalid-code-unit
+  aliasing fails closed with a module-prefixed error. Unicode normalization is
+  deliberately not applied, so NFC and NFD spellings are distinct inputs.
 - Empty plaintext, empty additional data, and messages spanning counter blocks
   within the 4096-byte cap are supported. Empty additional data is the default.
 - Tags are exactly 16 bytes by default. Truncated tags from 12 to 15 bytes are
@@ -344,13 +484,16 @@ these probes so numeric coverage cannot pass on a constructor error alone.
   canonicalizing them to ordinary non-negative integers, and then requires the
   canonical count to equal the normalized entries length within the 1024-entry
   cap.
-- The internal fixed-iteration tag comparison validates both tag byte lists as
-  whole numbers in 0..255 before subtracting, so malformed elements fail closed
-  instead of raising or propagating NaN. The loop visits all bytes without an
-  early exit, but it branches on byte validity and executes secret-dependent
-  interpreter operations; it is not constant-time. Public decrypt validates
-  tags before comparison and rejects strings, negatives, out-of-range values,
-  fractional floats, NaN, and Infinity with a module-prefixed error.
+- The internal fixed-iteration tag comparison validates both tag byte lists up
+  front as whole numbers in 0..255, then always iterates all 16 maximum tag
+  positions with masked out-of-range positions and accumulates a squared
+  difference; length/range validity is evaluated only after the loop. There is
+  no early length-mismatch return and no per-byte validity branch inside the
+  loop. Malformed elements still fail closed instead of raising or propagating
+  NaN. Pure Redblue still executes secret-dependent interpreter operations and
+  is not constant-time. Public decrypt validates tags before comparison and
+  rejects strings, negatives, out-of-range values, fractional floats, NaN, and
+  Infinity with a module-prefixed error.
 - Byte lists and numeric arguments are validated eagerly with explicit
   always-on errors: negative, fractional, out-of-range, non-finite (NaN or
   Infinity), and oversized values raise a runtime error before crypto work.
@@ -389,10 +532,12 @@ these probes so numeric coverage cannot pass on a constructor error alone.
   cannot land on only one load path.
 - Authentication tag comparison is a private exact-length primitive: callers
   truncate the computed tag to the caller-selected `tag_length`, then compare
-  equal-length 12-16 byte tags in a fixed-iteration loop with no early exit.
-  The loop still branches on byte validity and is not constant-time or
-  side-channel hardened (see the boundary below). Supplied prefixes,
-  extensions, and mismatched lengths are rejected.
+  12-16 byte tags in a structurally fixed 16-iteration loop with no early exit.
+  Length validity is checked only after the loop and byte validity is rejected
+  up front outside it. The loop still executes secret-dependent interpreter
+  operations and is not constant-time or side-channel hardened (see the
+  boundary below). Supplied prefixes, extensions, and mismatched lengths are
+  rejected.
 
 ## Side-channel usage boundary (normative)
 
@@ -407,10 +552,11 @@ constant-time AES-GCM implementation. Its boundary is explicit and normative:
   of GF(2^128) and xtime was evaluated but exceeded the interpreter step budget
   on the maximum combined input, so it was not retained; the quarantine remains
   in force.
-- The tag comparison uses a fixed-iteration loop without an early exit, but
-  that is only fixed-iteration in interpreter operation count. The interpreter
-  does not guarantee constant-time arithmetic or memory access, and tag
-  comparison timing does not make AES or GHASH constant-time. All raw
+- The tag comparison uses a structurally fixed 16-iteration loop without an
+  early length-mismatch exit and without per-byte validity branches inside the
+  loop, but that is only fixed-iteration in interpreter operation count. The
+  interpreter does not guarantee constant-time arithmetic or memory access, and
+  tag comparison timing does not make AES or GHASH constant-time. All raw
   arithmetic helpers therefore remain non-production.
 - **Required deployment boundary:** callers MUST use this package only where
   local fine-grained timing/cache/power side channels are outside the threat
@@ -429,11 +575,13 @@ The educational wrappers (`aes_gcm_educational_encrypt`,
 fail-closed validation, not side-channel resistance. This limitation is
 enforced as a production quarantine, not merely documented:
 `aes_gcm_security_boundary()` reports `production_ready: no`,
-`constant_time: no`, and `side_channel_policy` details, while
-`aes_gcm_require_production_safe()` and the `aes_gcm_production_*` entry points
-always fail closed for callers that require production-grade crypto. The legacy
-raw names `aes_gcm_encrypt`, `aes_gcm_decrypt`, `aes_gcm_seal`, and
-`aes_gcm_open` are fail-closed stubs and execute no cryptographic operations.
+`constant_time: no` for the educational backend, and `side_channel_policy`
+details. `aes_gcm_require_production_safe()` and the `aes_gcm_production_*`
+entry points require the platform/FFI constant-time OpenSSL EVP backend and
+fail closed whenever that backend is unavailable; they never silently execute
+the educational backend. The legacy raw names `aes_gcm_encrypt`,
+`aes_gcm_decrypt`, `aes_gcm_seal`, and `aes_gcm_open` are fail-closed stubs and
+execute no cryptographic operations.
 
 ## Attribution
 

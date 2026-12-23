@@ -1,7 +1,7 @@
 [package]
 name = "crypto_aes_gcm"
 version = "0.1.0"
-description = "AES-GCM authenticated encryption (AES-128/192/256) with GHASH and CTR in pure Redblue."
+description = "AES-GCM authenticated encryption (AES-128/192/256) with an educational pure-Redblue backend and fail-closed OpenSSL EVP production entry points."
 license = "MIT"
 concept_id = 'crypto_crypto_aes_gcm'
 authors = ["authorss81"]
@@ -16,4 +16,4 @@ attribution = "FIPS-197 and NIST SP 800-38D; API modeled on Go crypto/cipher (BS
 original_project = "NIST AES-GCM (FIPS-197, SP 800-38D) and Go crypto/cipher"
 source = "https://csrc.nist.gov/publications/detail/sp/800-38d/final"
 original_license = "Public Domain (NIST); BSD-3-Clause (Go API reference)"
-port_notes = "Pure Redblue AES block encryption, GHASH over GF(2^128), GCTR, and GCM authentication with 96-bit and arbitrary-length nonces."
+port_notes = "Educational pure-Redblue AES block encryption, GHASH over GF(2^128), GCTR, and GCM authentication with 96-bit and arbitrary-length nonces; production entry points bind to OpenSSL libcrypto EVP AES-GCM through the host ffi bridge and fail closed when native invocation is unavailable."

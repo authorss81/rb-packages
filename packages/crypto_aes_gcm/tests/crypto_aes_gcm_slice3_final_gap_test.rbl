@@ -360,12 +360,24 @@ test "slice3 final: tracked_seal isolates nonce reuse per key size"
     set first to A.aes_gcm_tracked_seal(tracker, key16, nonce, plaintext, nothing, 12)
     expect length(first.tracker.entries) to be 1
     expect A.aes_gcm_educational_open(key16, nonce, first.sealed, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
-    set second to A.aes_gcm_tracked_seal(first.tracker, key32, nonce, plaintext, nothing, 12)
-    expect length(second.tracker.entries) to be 2
+    // Adding a new key to an authenticated non-empty tracker without the
+    // original key's state MAC is rejected fail-closed.
+    set caught_join to no
+    try
+        A.aes_gcm_tracked_seal(first.tracker, key32, nonce, plaintext, nothing, 12)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        expect contains(problem.message, "authentication failed") to be yes
+        set caught_join to yes
+    end
+    expect caught_join to be yes
+    // A fresh tracker for the 256-bit key accepts the same nonce independently.
+    set second to A.aes_gcm_tracked_seal(A.aes_gcm_nonce_tracker(ack), key32, nonce, plaintext, nothing, 12)
+    expect length(second.tracker.entries) to be 1
     expect A.aes_gcm_educational_open(key32, nonce, second.sealed, nothing, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     set caught to no
     try
-        A.aes_gcm_tracked_seal(second.tracker, key16, nonce, plaintext, nothing, 12)
+        A.aes_gcm_tracked_seal(first.tracker, key16, nonce, plaintext, nothing, 12)
     catch error of Runtime problem
         expect contains(problem.message, "crypto_aes_gcm:") to be yes
         expect contains(problem.message, "nonce reuse") to be yes

@@ -220,11 +220,22 @@ test "remediation: tracked wrappers reject nonce reuse for the same key"
     set step2 to A.aes_gcm_tracked_encrypt(step1.tracker, key, nonce2, plaintext, aad)
     expect length(step2.tracker.entries) to be 2
     expect A.aes_gcm_educational_decrypt(key, nonce2, step2.result.ciphertext, step2.result.tag, aad, nothing, A.aes_gcm_educational_acknowledgment()) to be plaintext
-    // The same nonce under a different key is accepted (reuse is per key).
-    set step3 to A.aes_gcm_tracked_seal(step2.tracker, key2, nonce1, plaintext, aad, 12)
-    expect length(step3.tracker.entries) to be 3
-    expect length(step3.sealed) to be length(plaintext) + 12
-    expect A.aes_gcm_educational_open(key2, nonce1, step3.sealed, aad, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
+    // A different key may not join an authenticated non-empty tracker without
+    // verifying its full-state HMAC; this prevents stale-key_macs rewrite attacks.
+    set rejected to 0
+    try
+        A.aes_gcm_tracked_seal(step2.tracker, key2, nonce1, plaintext, aad, 12)
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_aes_gcm:") to be yes
+        expect contains(problem.message, "authentication failed") to be yes
+        set rejected to rejected + 1
+    end
+    expect rejected to be 1
+    // A fresh tracker is per-key, so the same nonce under a different key works.
+    set key2_step to A.aes_gcm_tracked_seal(A.aes_gcm_nonce_tracker(ack), key2, nonce1, plaintext, aad, 12)
+    expect length(key2_step.tracker.entries) to be 1
+    expect length(key2_step.sealed) to be length(plaintext) + 12
+    expect A.aes_gcm_educational_open(key2, nonce1, key2_step.sealed, aad, 12, A.aes_gcm_educational_acknowledgment()) to be plaintext
     // Replaying the original step with the original tracker still rejects.
     set rejected to 0
     try

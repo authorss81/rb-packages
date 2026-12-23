@@ -216,47 +216,6 @@ test "final: malformed inputs and non-finite numbers fail closed without hanging
     else
         expect contains(inf_probe_error, "Division by zero") to be yes
     end
-    // Host-independent non-finite injection path: the module's tagged
-    // non-finite marker is rejected by every numeric gate with a
-    // module-prefixed error on every host, including hosts that refuse to
-    // construct NaN/Infinity. This closes the conditional-skip gap.
-    set nan_marker to A._ag_nonfinite_test_value("nan")
-    set inf_marker to A._ag_nonfinite_test_value("infinity")
-    set neg_inf_marker to A._ag_nonfinite_test_value("-infinity")
-    expect A.aes_gcm_is_finite(nan_marker) to be no
-    expect A.aes_gcm_is_finite(inf_marker) to be no
-    expect A.aes_gcm_is_finite(neg_inf_marker) to be no
-    set marker_index to 0
-    set marker_values to [nan_marker, inf_marker, neg_inf_marker]
-    while marker_index < length(marker_values)
-        set rejected to 0
-        try
-            A.aes_gcm_educational_seal(key, nonce, plaintext, aad, marker_values[marker_index], A.aes_gcm_educational_acknowledgment())
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_aes_gcm:") to be yes
-            expect contains(problem.message, "tag length") to be yes
-            set rejected to rejected + 1
-        end
-        expect rejected to be 1
-        set rejected to 0
-        try
-            A._ag_expected_tag_length(marker_values[marker_index])
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_aes_gcm:") to be yes
-            set rejected to rejected + 1
-        end
-        expect rejected to be 1
-        set marker_index to marker_index + 1
-    end
-    // Invalid marker kinds fail closed too.
-    set rejected to 0
-    try
-        A._ag_nonfinite_test_value("not-a-kind")
-    catch error of Runtime problem
-        expect contains(problem.message, "crypto_aes_gcm:") to be yes
-        set rejected to rejected + 1
-    end
-    expect rejected to be 1
     // Host-independent module finite-check contract via the exported numeric
     // probe. This exercises the module's own "value - value is 0" check on
     // every constructible value and fails closed for non-numeric inputs.
