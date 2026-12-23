@@ -79,12 +79,21 @@ test "cross-scope global pressure and cleanup keep scopes isolated"
     expect E.cursor_next(anchor_cursor).record.value to be 0
     // Scoped cleanup only drops the named scope.
     set other to E.buffer_view([191], {scope: "r14-other"})
-    expect E.clear_registry("r14-other").count to be 1
+    // Bare scope text is not a capability and must fail closed.
+    set caught_bare to no
+    try
+        set ignored_bare to E.clear_registry("r14-other")
+    catch error of Runtime failure
+        set caught_bare to yes
+        expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
+    end
+    expect caught_bare to be yes
+    expect E.clear_registry({scope: "r14-other", token: other.token}).count to be 1
     expect E.verify_view(other).ok to be no
     expect E.verify_view(anchor).ok to be yes
-    expect E.clear_registry({scope: "r14-anchor-cursor"}).count to be 1
+        expect E.clear_registry({scope: "r14-anchor-cursor", token: anchor_cursor.token}).count to be 1
     expect E.verify_view(anchor_cursor).ok to be no
     expect E.release_cursor(anchor_cursor).released to be no
-    expect E.clear_registry({session: "r14-anchor"}).count to be 1
+        expect E.clear_registry({session: "r14-anchor", token: anchor.token}).count to be 1
     expect E.verify_view(anchor).ok to be no
 end

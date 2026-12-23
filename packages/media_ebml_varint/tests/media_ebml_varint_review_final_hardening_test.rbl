@@ -212,21 +212,29 @@ test "per-scope quotas prevent cursor and view starvation across scopes"
     expect E.release_view(source_view).released to be yes
 end
 
-test "global registry pressure reclaims LRU and never permanently blocks scopes"
+test "global registry pressure fails closed without evicting other scopes"
     import media_ebml_varint to E
+    set secret to "caller-secret-for-deterministic-host-01"
     set index to 0
     while index < 511
-        set filler to E.buffer_view([255], {scope: "filler-" + to_text(index % 10)})
+        set filler to E.buffer_view([255], {scope: "filler-" + to_text(index % 10), secret: secret})
         set index to index + 1
     end
-    // A fresh tenant can still allocate under global pressure; oldest filler
-    // entries are reclaimed instead of permanently denying new scopes.
-    set protected_view to E.buffer_view([128, 129], {scope: "protected-tenant"})
+    // A new tenant may take the final free slot but global pressure never
+    // evicts a live handle from an unrelated scope.
+    set protected_view to E.buffer_view([128, 129], {scope: "protected-tenant", secret: secret})
     expect E.verify_view(protected_view).ok to be yes
     expect E.read_vint_at(protected_view, 1).value to be 1
-    set fresh to E.buffer_view([191], {scope: "fresh-tenant-at-cap"})
-    expect E.verify_view(fresh).ok to be yes
-    expect E.read_vint(fresh, 0) to be 63
+    set caught_full to no
+    set full_message to ""
+    try
+        set fresh to E.buffer_view([191], {scope: "fresh-tenant-at-cap", secret: secret})
+    catch error of Runtime failure
+        set caught_full to yes
+        set full_message to to_text(failure.message)
+    end
+    expect caught_full to be yes
+    expect contains(full_message, "media_ebml_varint:") to be yes
     expect E.verify_view(protected_view).ok to be yes
     // Bare global cleanup is still rejected without mutating live handles.
     set caught_global to no
@@ -237,10 +245,9 @@ test "global registry pressure reclaims LRU and never permanently blocks scopes"
     end
     expect caught_global to be yes
     expect E.verify_view(protected_view).ok to be yes
-    set clear_scopes to ["fresh-tenant-at-cap", "protected-tenant", "filler-0", "filler-1", "filler-2", "filler-3", "filler-4", "filler-5", "filler-6", "filler-7", "filler-8", "filler-9"]
+    set clear_scopes to ["protected-tenant", "filler-0", "filler-1", "filler-2", "filler-3", "filler-4", "filler-5", "filler-6", "filler-7", "filler-8", "filler-9"]
     for each clear_scope in clear_scopes
-        set ignored_clear_scope to E.clear_registry({scope: clear_scope})
+        set ignored_clear_scope to E.clear_registry({scope: clear_scope, secret: secret})
     end
     expect E.verify_view(protected_view).ok to be no
-    expect E.verify_view(fresh).ok to be no
 end

@@ -1,67 +1,83 @@
 // Review round-16 hardening regressions:
-// - multi-scope global quota pressure reclaims LRU entries; fresh scopes and
-//   fresh cursors can never be permanently starved by synthetic scopes
+// - multi-scope global quota pressure fails closed without evicting live
+//   handles from another scope; cleanup reliably reclaims capacity
 // - scoped cleanup reclaims every entry and restarts clean accounting
 // - wrong-scope and absent tokens are indistinguishable error oracles
 // - empty-buffer is_unknown_size validates offsets and widths before "no"
 // - public operations hold a fail-closed single-flight guard that rejects
 //   reentrant calls and always releases its lease, including on failure
 
-test "multi-scope view pressure reclaims LRU so a fresh scope keeps working"
+test "multi-scope view pressure fails closed and cleanup restores capacity"
     import media_ebml_varint to E
-    set first_filler to E.buffer_view([255], {scope: "r16-star-v-0"})
+    set secret to "caller-secret-for-deterministic-host-01"
+    set first_filler to E.buffer_view([255], {scope: "r16-star-v-0", secret: secret})
     set index to 1
     while index < 512
-        set ignored_filler to E.buffer_view([255], {scope: "r16-star-v-" + to_text(index % 8)})
+        set ignored_filler to E.buffer_view([255], {scope: "r16-star-v-" + to_text(index % 8), secret: secret})
         set index to index + 1
     end
     expect E.registry_stats().total to be 512
-    // Eight synthetic scopes exhausted the global count. A fresh scope still
-    // registers by reclaiming the globally oldest entry instead of blocking.
-    set fresh to E.buffer_view([191], {scope: "r16-star-v-fresh"})
-    expect E.verify_view(fresh).ok to be yes
-    expect E.is_unknown_size(fresh) to be no
-    expect E.read_vint(fresh, 0) to be 63
-    expect E.verify_view(first_filler).ok to be no
+    // Eight synthetic scopes exhausted the global count. A fresh scope fails
+    // closed instead of evicting another scope's live handles.
+    set caught_full to no
+    set full_message to ""
+    try
+        set fresh to E.buffer_view([191], {scope: "r16-star-v-fresh", secret: secret})
+    catch error of Runtime failure
+        set caught_full to yes
+        set full_message to to_text(failure.message)
+    end
+    expect caught_full to be yes
+    expect contains(full_message, "media_ebml_varint:") to be yes
+    expect E.verify_view(first_filler).ok to be yes
     expect E.registry_stats().total to be 512
     // Explicit cleanup of every touched scope reclaims all entries.
     set clear_index to 0
     while clear_index < 8
-        set cleared to E.clear_registry({scope: "r16-star-v-" + to_text(clear_index)})
+        set cleared to E.clear_registry({scope: "r16-star-v-" + to_text(clear_index), secret: secret})
         expect cleared.cleared to be yes
         set clear_index to clear_index + 1
     end
-    set ignored_clear_fresh to E.clear_registry({scope: "r16-star-v-fresh"})
     expect E.registry_stats().total to be 0
+    set fresh to E.buffer_view([191], {scope: "r16-star-v-fresh", secret: secret})
+    expect E.verify_view(fresh).ok to be yes
+    expect E.is_unknown_size(fresh) to be no
+    expect E.read_vint(fresh, 0) to be 63
+    expect E.clear_registry({scope: "r16-star-v-fresh", secret: secret}).count to be 1
 end
 
-test "multi-scope cursor pressure reclaims LRU so a fresh cursor advances"
+test "multi-scope cursor pressure fails closed and cleanup restores capacity"
     import media_ebml_varint to E
-    set first_cursor to E.vint_cursor([128], {scope: "r16-star-c-0"})
+    set secret to "caller-secret-for-deterministic-host-01"
+    set first_cursor to E.vint_cursor([128], {scope: "r16-star-c-0", secret: secret})
     set index to 1
     while index < 512
-        set ignored_cursor to E.vint_cursor([128], {scope: "r16-star-c-" + to_text(index % 4)})
+        set ignored_cursor to E.vint_cursor([128], {scope: "r16-star-c-" + to_text(index % 4), secret: secret})
         set index to index + 1
     end
     expect E.registry_stats().cursors to be 512
-    set fresh_cursor to E.vint_cursor([129], {scope: "r16-star-c-fresh"})
-    expect E.cursor_next(fresh_cursor).record.value to be 1
-    set evicted to no
+    set caught_full to no
+    set full_message to ""
     try
-        E.cursor_next(first_cursor)
+        set fresh_cursor to E.vint_cursor([129], {scope: "r16-star-c-fresh", secret: secret})
     catch error of Runtime failure
-        set evicted to yes
+        set caught_full to yes
+        set full_message to to_text(failure.message)
     end
-    expect evicted to be yes
+    expect caught_full to be yes
+    expect contains(full_message, "media_ebml_varint:") to be yes
+    expect E.cursor_next(first_cursor).record.value to be 0
     expect E.registry_stats().cursors to be 512
     set clear_index to 0
     while clear_index < 4
-        set cleared to E.clear_registry({scope: "r16-star-c-" + to_text(clear_index)})
+        set cleared to E.clear_registry({scope: "r16-star-c-" + to_text(clear_index), secret: secret})
         expect cleared.cleared to be yes
         set clear_index to clear_index + 1
     end
-    set ignored_clear_fresh_cursor to E.clear_registry({scope: "r16-star-c-fresh"})
     expect E.registry_stats().cursors to be 0
+    set fresh_cursor to E.vint_cursor([129], {scope: "r16-star-c-fresh", secret: secret})
+    expect E.cursor_next(fresh_cursor).record.value to be 1
+    expect E.clear_registry({scope: "r16-star-c-fresh", secret: secret}).count to be 1
 end
 
 test "wrong-scope and absent tokens produce indistinguishable failures"

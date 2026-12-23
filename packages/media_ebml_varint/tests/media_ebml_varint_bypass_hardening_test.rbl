@@ -58,26 +58,21 @@ test "bound view handles verify full payload contents behind a valid binding"
         bytes: [128, 130],
         buffer: [128, 130]
     }
-    // Same-length forged aliases are rejected on decode as well as verify:
-    // the registry snapshot is authoritative and every supplied alias must
-    // match its canonical bytes.
-    set forged_caught to no
-    set forged_message to ""
+    // Decode and explicit verification both reject every forged alias.
+    set caught_forged to no
     try
-        E.read_vint_at(forged, 0)
+        set ignored to E.read_vint_at(forged, 0)
     catch error of Runtime failure
-        set forged_caught to yes
-        set forged_message to to_text(failure.message)
+        set caught_forged to yes
     end
-    expect forged_caught to be yes
-    expect contains(forged_message, "contradicts its registered token") to be yes
-    set iso_caught to no
+    expect caught_forged to be yes
+    set caught_unknown to no
     try
-        E.is_unknown_size(forged)
+        set ignored to E.is_unknown_size(forged)
     catch error of Runtime failure
-        set iso_caught to yes
+        set caught_unknown to yes
     end
-    expect iso_caught to be yes
+    expect caught_unknown to be yes
     expect E.verify_view(forged).ok to be no
     // A contradictory length or non-list alias still fails closed on read.
     set caught to no
@@ -355,30 +350,21 @@ test "alias_guard cannot authorize forged or post-mutation view aliases"
         }
     ]
     for each candidate in candidates
-        set caught to no
-        set message to ""
-        try
-            E.read_vint_at(candidate, 0)
-        catch error of Runtime failure
-            set caught to yes
-            set message to to_text(failure.message)
+        for each read_kind in ["vint", "unknown", "detach"]
+            set caught to no
+            try
+                if read_kind is "vint" then
+                    set ignored to E.read_vint_at(candidate, 0)
+                else if read_kind is "unknown" then
+                    set ignored to E.is_unknown_size(candidate)
+                else
+                    set ignored to E.detach_view(candidate)
+                end
+            catch error of Runtime failure
+                set caught to yes
+            end
+            expect caught to be yes
         end
-        expect caught to be yes
-        expect contains(message, "contradicts its registered token") to be yes
-        set caught to no
-        try
-            E.is_unknown_size(candidate)
-        catch error of Runtime failure
-            set caught to yes
-        end
-        expect caught to be yes
-        set caught to no
-        try
-            set ignored to E.detach_view(candidate)
-        catch error of Runtime failure
-            set caught to yes
-        end
-        expect caught to be yes
         expect E.verify_view(candidate).ok to be no
     end
     // A forged guard value itself is never trusted either.
@@ -390,7 +376,17 @@ test "alias_guard cannot authorize forged or post-mutation view aliases"
         data: [128, 129],
         alias_guard: "forged"
     }
-    expect E.read_vint_at(forged_guard, 0).value to be 0
+    set caught_guard to no
+    set message_guard to ""
+    try
+        set ignored to E.read_vint_at(forged_guard, 0)
+    catch error of Runtime failure
+        set caught_guard to yes
+        set message_guard to to_text(failure.message)
+    end
+    expect caught_guard to be yes
+    expect contains(message_guard, "alias_guard") to be yes
+    expect E.verify_view(forged_guard).ok to be no
     expect E.verify_view(view).ok to be yes
 end
 

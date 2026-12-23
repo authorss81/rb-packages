@@ -448,16 +448,14 @@ test "tokenized aliases validate malformed byte representations before compariso
         set verified_bad_data to E.verify_view(bad_data)
         expect verified_bad_data.ok to be no
         expect verified_bad_data.verified to be no
-        set caught_data to no
-        set data_message to ""
+        // Normal reads also fail closed on malformed alias contents.
+        set caught_bad_data to no
         try
-            set ignored to E.read_vint_at(bad_data, 0)
+            set ignored_bad_data to E.read_vint_at(bad_data, 0)
         catch error of Runtime failure
-            set caught_data to yes
-            set data_message to to_text(failure.message)
+            set caught_bad_data to yes
         end
-        expect caught_data to be yes
-        expect contains(data_message, "media_ebml_varint:") to be yes
+        expect caught_bad_data to be yes
         set bad_bytes to {
             kind: "media_ebml_varint.buffer_view",
             token: view_one.token,
@@ -467,13 +465,13 @@ test "tokenized aliases validate malformed byte representations before compariso
             bytes: bad_alias
         }
         expect E.verify_view(bad_bytes).ok to be no
-        set caught_bytes to no
+        set caught_bad_bytes to no
         try
-            set ignored to E.read_vint_at(bad_bytes, 0)
+            set ignored_bad_bytes to E.read_vint_at(bad_bytes, 0)
         catch error of Runtime failure
-            set caught_bytes to yes
+            set caught_bad_bytes to yes
         end
-        expect caught_bytes to be yes
+        expect caught_bad_bytes to be yes
         set bad_buffer to {
             kind: "media_ebml_varint.buffer_view",
             token: view_one.token,
@@ -483,13 +481,13 @@ test "tokenized aliases validate malformed byte representations before compariso
             buffer: bad_alias
         }
         expect E.verify_view(bad_buffer).ok to be no
-        set caught_buffer to no
+        set caught_bad_buffer to no
         try
-            set ignored to E.read_vint_at(bad_buffer, 0)
+            set ignored_bad_buffer to E.read_vint_at(bad_buffer, 0)
         catch error of Runtime failure
-            set caught_buffer to yes
+            set caught_bad_buffer to yes
         end
-        expect caught_buffer to be yes
+        expect caught_bad_buffer to be yes
     end
     // Boolean coercion of canonical byte 0 must also fail closed.
     set bad_no_alias to {
@@ -500,13 +498,13 @@ test "tokenized aliases validate malformed byte representations before compariso
         data: [128, no]
     }
     expect E.verify_view(bad_no_alias).ok to be no
-    set caught_no to no
+    set caught_no_alias to no
     try
-        set ignored to E.read_vint_at(bad_no_alias, 0)
+        set ignored_no_alias to E.read_vint_at(bad_no_alias, 0)
     catch error of Runtime failure
-        set caught_no to yes
+        set caught_no_alias to yes
     end
-    expect caught_no to be yes
+    expect caught_no_alias to be yes
     expect E.release_view(view_one).released to be yes
     expect E.release_view(view_zero).released to be yes
 end

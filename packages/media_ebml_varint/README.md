@@ -88,11 +88,16 @@ the secret, and no repeated shorter pattern. Keep live handle records
 confidential.
 
 Every decoder and `is_unknown_size` accepts a view in place of its buffer
-argument. Decoders that receive a bound live handle validate scope, token,
-binding, length, flags, and every supplied `data`/`bytes`/`buffer` alias
-against the registry's private canonical snapshot, then decode that snapshot;
-a same-length forged alias is rejected on decode as well as by `verify_view`.
-Alias validation is iterative and bounded by a per-call work budget (96 alias
+argument. Decoders that receive a bound live handle perform O(1) metadata
+validation of scope, token, binding, length, flags, and constant-size
+witnesses, then decode the registry's private canonical snapshot. They never
+hash or scan supplied alias bytes, so repeated reads stay O(1) even when large
+aliases are attached; a same-length forged alias can never override the
+canonical snapshot. `verify_view` performs the deep, bounded iterative
+comparison of every supplied `data`/`bytes`/`buffer` alias against that
+snapshot and rejects forged or contradictory aliases; `detach_view` and
+`redact_view` apply the same deep check before mutating live state. Alias
+validation is iterative and bounded by a per-call work budget (96 alias
 validations) as well as the 8-level nesting cap, preventing exponential work
 amplification. A tokenless view-shaped record is the explicit unvalidated path:
 all supplied aliases, length/size witnesses, scope/session metadata, flags and
@@ -101,7 +106,10 @@ view-shaped record and returns `ok: no` for raw text, lists, numbers, or other
 non-handle values. A consistent tokenless record is reported only as a
 content-only result (`ok: no, verified: no, registered: no, content_only: yes,
 content_valid: yes`); only a live registered token can produce
-`ok: yes, verified: yes, registered: yes, content_only: no`.
+`ok: yes, verified: yes, registered: yes, content_only: no`. Caller-supplied
+secrets and scope/session labels are validated with bounded UTF-8 byte checks
+and malformed text fails as a package `Runtime` error rather than escaping as
+a host exception.
 
 The package keeps a bounded process-local handle cache (at most 64 live
 non-cursor views per scope, 512 entries globally, and 32 MiB total snapshot
@@ -109,24 +117,28 @@ bytes split evenly between 16 MiB view and 16 MiB cursor budgets, with a
 4 MiB per-scope quota for each kind). **Handle tokens are bearer
 capabilities**: they are derived from host CSPRNG entropy or a caller-supplied
 secret, authorize lifecycle and decode operations, and must be kept
-confidential. Scopes are cache partitions, not isolated trust domains; the
-registry is shared by the module process unless callers supply distinct
-`scope` values. Eviction first drops the requesting scope's oldest non-cursor
-views, then reclaims the globally oldest non-cursor views across scopes (LRU)
-so synthetic scopes cannot permanently pin shared capacity. `clear_registry(scope)`
-(or `clear_registry({scope: "..."})` / `clear_registry({session: "..."})`)
-clears only that scope so unrelated live handles are never disturbed; blanket
-global cleanup is disabled because caller-asserted booleans, identity text, or
-arbitrary text are not capabilities bound to the registry. Release individual
-handles with their bearer tokens or clear each scope explicitly.
-`registry_stats(scope)` reports totals without mutating anything.
-**Concurrency and reentrancy:** the registry, issuance serial, cursor state,
-and validation work budget are module-global mutable state, but every public
-operation that reads or mutates them holds a fail-closed single-flight
-token+epoch lease. Concurrent or reentrant public calls are rejected with a
-package Runtime error instead of interleaving between preflight and commit;
-the lease is released unconditionally on success or failure, and
-`debug_guard_probe()` verifies that a nested public call is rejected. Unknown,
+confidential. Scopes and caller secrets are cache/trust partitions: eviction
+only reclaims entries in the requesting scope and secret partition (first the
+scope's oldest non-cursor views for per-scope quotas, then its own oldest
+entries on global pressure). Registration never evicts a live handle from
+another scope or secret partition, even when the global budget is full; it
+fails closed so callers release or clear their own handles instead. Scope
+cleanup is capability-bound: `clear_registry({scope: "...", secret: "..."})`
+(or `session`) or a live same-scope `token`/`capability` from that scope and
+partition is required, and only matching entries are cleared. Bare scope text
+and unauthenticated records are rejected, so one caller cannot clear or probe
+another tenant's handles. Release individual handles with their bearer tokens
+or clear each partition explicitly. `registry_stats(scope)` reports totals
+without mutating anything.
+**Concurrency and reentrancy:** pure decode and validation paths are
+stateless and take no module-global guard or shared work budget, so unguarded
+reads cannot block or race each other. Only operations that mutate the
+registry, issuance serial, or cursor state acquire the fail-closed token+epoch
+mutation lease; concurrent or reentrant mutations are rejected with a package
+Runtime error instead of interleaving between preflight and commit. The lease
+is released on success or failure, and a lease cleanup that detects a race
+raises instead of silently reporting success. `debug_guard_probe()` verifies
+that a nested mutation-lease acquisition is rejected. Unknown,
 evicted, detached, or redacted tokens fail closed on decode, and wrong-scope
 tokens are reported identically to absent tokens. Revocation is physical: `detach_view` (optional `{secret: "..."}` for deterministic hosts), `redact_view`, and
 `release_view(value)` (alias `release_handle`) remove the matching entry and
@@ -140,9 +152,9 @@ Sequential cursor handles (`vint_cursor` / `element_id_cursor`) accept the same
 options, defaulting the scope to `"cursor"`.
 Cursor handles are scoped: view-cache pressure never drops a live cursor,
 per-scope cursor quotas stay fail-closed, and global cursor pressure reclaims
-the globally oldest cursor entry across scopes. Cross-scope cursor tokens fail
-closed and `cursor_next` requires a binding that matches the live registry
-entry. `release_cursor(cursor)` physically removes a cursor so the 128-per-scope
+only the requesting scope and secret partition's oldest cursor, never another
+scope's live handles. Cross-scope cursor tokens fail closed and `cursor_next`
+requires a binding that matches the live registry entry. `release_cursor(cursor)` physically removes a cursor so the 128-per-scope
 and 512-global cursor budgets are reusable; releasing an already-removed handle is idempotent and reports
 `released: no`.
 

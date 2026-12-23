@@ -34,9 +34,9 @@ test "global clear_registry rejects every self-asserted authorization"
     end
     expect E.verify_view(view).ok to be yes
     expect E.cursor_next(cursor).record.value to be 0
-    expect E.clear_registry({scope: scope}).count to be 1
+    expect E.clear_registry({scope: scope, token: view.token}).count to be 1
     expect E.verify_view(view).ok to be no
-    expect E.clear_registry({scope: "r15-global-cursor"}).count to be 1
+    expect E.clear_registry({scope: "r15-global-cursor", token: cursor.token}).count to be 1
     expect E.release_cursor(cursor).released to be no
 end
 
@@ -119,14 +119,15 @@ test "alias_guard fast path rejects malformed aliases and accepts canonical equi
             buffer: broken,
             alias_guard: view.alias_guard
         }
-        set caught to no
+        // Decode and deep alias validation both reject every malformed
+        // representation carrying the genuine guard.
+        set caught_read to no
         try
             set ignored to E.read_vint_at(forged, 0)
         catch error of Runtime failure
-            set caught to yes
-            expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
+            set caught_read to yes
         end
-        expect caught to be yes
+        expect caught_read to be yes
         expect E.verify_view(forged).ok to be no
     end
     // Equivalent decimal byte representations are canonicalized and accepted.

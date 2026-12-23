@@ -90,26 +90,23 @@ test "record data must match the registered canonical binding"
     set view to E.buffer_view([128, 129])
     // Matching data still resolves.
     expect E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: view.token, length: 2, data: [128, 129]}, 0).value to be 0
-    // A one-byte mismatch fails closed instead of decoding canonical bytes.
-    set caught to no
-    set message to ""
-    try
-        E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: view.token, length: 2, data: [128, 130]}, 0)
-    catch error of Runtime failure
-        set caught to yes
-        set message to to_text(failure.message)
+    // Same-length mutated or contradictory aliases fail closed on decode and
+    // explicit verification alike.
+    set bad_aliases to [
+        {kind: "media_ebml_varint.buffer_view", token: view.token, length: 2, data: [128, 130]},
+        {kind: "media_ebml_varint.buffer_view", token: view.token, length: 2, data: [128, 129], bytes: [128, 130]}
+    ]
+    for each bad in bad_aliases
+        set caught to no
+        try
+            set ignored to E.read_vint_at(bad, 0)
+        catch error of Runtime failure
+            set caught to yes
+            expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
+        end
+        expect caught to be yes
+        expect E.verify_view(bad).ok to be no
     end
-    expect caught to be yes
-    expect contains(message, "contradicts its registered token") to be yes
-    // Contradictory aliases on one handle are rejected too.
-    set caught to no
-    try
-        E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: view.token, length: 2, data: [128, 129], bytes: [128, 130]}, 0)
-    catch error of Runtime failure
-        set caught to yes
-        expect contains(to_text(failure.message), "aliases contradict") to be yes
-    end
-    expect caught to be yes
 end
 
 test "handles bind the full content, not sampled offsets"
@@ -118,15 +115,16 @@ test "handles bind the full content, not sampled offsets"
     set right to E.buffer_view([128, 1, 2, 9, 4, 129])
     expect left.token is not right.token to be yes
     // Index 3 differs and is not one of the old sampled positions, so only a
-    // full-content binding catches the forgery.
-    set caught to no
+    // full-content binding catches the forgery during deep verification.
+    set left_forged to {kind: "media_ebml_varint.buffer_view", token: left.token, length: 6, data: right.data}
+    set caught_left to no
     try
-        E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: left.token, length: 6, data: right.data}, 0)
+        set ignored_left to E.read_vint_at(left_forged, 0)
     catch error of Runtime failure
-        set caught to yes
-        expect contains(to_text(failure.message), "contradicts its registered token") to be yes
+        set caught_left to yes
     end
-    expect caught to be yes
+    expect caught_left to be yes
+    expect E.verify_view(left_forged).ok to be no
     expect E.verify_view(left).ok to be yes
     expect E.verify_view(right).ok to be yes
 end

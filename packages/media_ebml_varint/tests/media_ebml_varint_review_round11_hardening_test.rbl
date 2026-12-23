@@ -4,7 +4,7 @@
 // - tokenized (live-handle) reads run the same full key-schema and witness
 //   reconciliation as tokenless reads, so forged metadata fails closed
 // - decimal byte lists are range-checked before any conversion
-// - clear_registry(scope) is scope-bounded and registry_stats() is read-only
+// - clear_registry is capability-bound and scope-bounded; registry_stats is read-only
 // - a failed validation cannot poison the shared work budget for later calls
 // - numeric NaN (when constructible) is never reported as unknown-size
 
@@ -155,7 +155,7 @@ test "clear_registry is scope-bounded and registry_stats is read-only"
     // Inspection never mutates.
     expect E.registry_stats().total to be 2
     expect E.registry_stats({scope: "r11-clear-a"}).total to be 1
-    set cleared to E.clear_registry({scope: "r11-clear-a"})
+    set cleared to E.clear_registry({scope: "r11-clear-a", token: scoped_a.token})
     expect cleared.cleared to be yes
     expect cleared.count to be 1
     expect cleared.scope to be "r11-clear-a"
@@ -171,7 +171,7 @@ test "clear_registry is scope-bounded and registry_stats is read-only"
         set caught to yes
     end
     expect caught to be yes
-    expect E.clear_registry("r11-clear-b").count to be 1
+    expect E.clear_registry({scope: "r11-clear-b", token: scoped_b.token}).count to be 1
     expect E.registry_stats().total to be 0
 end
 

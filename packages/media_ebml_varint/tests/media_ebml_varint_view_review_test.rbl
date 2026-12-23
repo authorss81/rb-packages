@@ -79,14 +79,17 @@ test "forged and evicted view handles cannot bypass validation"
         length: 2,
         data: [128, 130]
     }
-    set caught to no
+    // Decode and explicit verification both reject the forged same-length
+    // alias against the authoritative registry snapshot.
+    set caught_forged to no
     try
-        E.read_vint_at(forged, 0)
+        set ignored_forged to E.read_vint_at(forged, 0)
     catch error of Runtime failure
-        set caught to yes
-        expect contains(to_text(failure.message), "contradicts its registered token") to be yes
+        set caught_forged to yes
+        expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
     end
-    expect caught to be yes
+    expect caught_forged to be yes
+    expect E.verify_view(forged).ok to be no
     // A matching handle still resolves to the canonical bytes.
     expect E.read_vint_at({kind: "media_ebml_varint.buffer_view", token: real.token, length: 2, data: [128, 129]}, 0).value to be 0
     // A live token cannot be paired with a contradictory length.
