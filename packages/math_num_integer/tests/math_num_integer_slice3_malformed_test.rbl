@@ -400,25 +400,37 @@ test "slice3 malformed: overflow and zero-modulus failures recover cleanly"
     end
     expect iteration to be 60
 end
-test "slice3 malformed: finite guard never raises for non-numbers"
+test "slice3 malformed: public numeric guards fail closed for non-numbers"
     import math_num_integer to N
     set bad_values to [nothing, yes, no, "", "1", [], [1], {}, {value: 1}, decimal.from_text("1"), bytes.from_text("1")]
     set failures to 0
     for each value in bad_values
-        set result to yes
+        set caught_gcd to no
         try
-            set result to N._mni_is_finite(value)
+            N.gcd(value, 1)
         catch problem
-            set failures to failures + 1
+            set caught_gcd to yes
         end
-        if result is not no then
+        set caught_modulus to no
+        try
+            N.mod_inverse(1, value)
+        catch problem
+            set caught_modulus to yes
+        end
+        if caught_gcd is not yes or caught_modulus is not yes then
             set failures to failures + 1
         end
     end
     expect failures to be 0
-    expect N._mni_is_finite(0) to be yes
-    expect N._mni_is_finite(0 * (0 - 1)) to be yes
-    expect N._mni_is_finite(1.5) to be yes
-    expect N._mni_is_finite(9007199254740991) to be yes
-    expect N._mni_is_finite(0 - 9007199254740991) to be yes
+    expect N.gcd(0, 1) to be 1
+    expect N.gcd(0 * (0 - 1), 1) to be 1
+    expect N.gcd(9007199254740991, 1) to be 1
+    expect N.gcd(0 - 9007199254740991, 1) to be 1
+    set fractional_caught to no
+    try
+        N.gcd(1.5, 1)
+    catch problem
+        set fractional_caught to yes
+    end
+    expect fractional_caught to be yes
 end

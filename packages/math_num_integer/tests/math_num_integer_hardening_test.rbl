@@ -195,21 +195,44 @@ test "hardening: fractional and unsafe numbers are rejected everywhere"
     end
     expect failures to be 0
 end
-test "hardening: finite guard accepts ordinary values and rejects non-numbers"
+test "hardening: public guards accept whole values and reject malformed non-numbers"
     import math_num_integer to N
-    expect N._mni_is_finite(0) to be yes
-    expect N._mni_is_finite(0) to be yes
-    expect N._mni_is_finite(0 - 0) to be yes
-    expect N._mni_is_finite(1.5) to be yes
-    expect N._mni_is_finite(9007199254740991) to be yes
-    expect N._mni_is_finite(0 - 9007199254740991) to be yes
-    expect N._mni_is_finite(nothing) to be no
-    expect N._mni_is_finite(yes) to be no
-    expect N._mni_is_finite(no) to be no
-    expect N._mni_is_finite("1") to be no
-    expect N._mni_is_finite([1]) to be no
-    expect N._mni_is_finite({value: 1}) to be no
-    expect N._mni_is_finite(decimal.from_text("1")) to be no
+    expect N.gcd(0, 6) to be 6
+    expect N.gcd(0 - 0, 6) to be 6
+    expect N.gcd(9007199254740991, 1) to be 1
+    expect N.gcd(0 - 9007199254740991, 1) to be 1
+    set bad_values to [nothing, yes, no, "1", [1], {value: 1}, decimal.from_text("1"), 1.5]
+    set failures to 0
+    for each value in bad_values
+        set caught_gcd to no
+        try
+            N.gcd(value, 6)
+        catch problem
+            set caught_gcd to yes
+        end
+        set caught_lcm to no
+        try
+            N.lcm(6, value)
+        catch problem
+            set caught_lcm to yes
+        end
+        set caught_extended to no
+        try
+            N.extended_gcd(1, value)
+        catch problem
+            set caught_extended to yes
+        end
+        set caught_inverse to no
+        try
+            N.mod_inverse(value, 7)
+        catch problem
+            set caught_inverse to yes
+        end
+        if caught_gcd is not yes or caught_lcm is not yes or caught_extended is not yes or caught_inverse is not yes then
+            set failures to failures + 1
+        end
+    end
+    expect failures to be 0
     set gcd_zero to no
     try
         N.gcd(0 / 0, 6)

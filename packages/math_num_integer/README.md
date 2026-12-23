@@ -8,10 +8,9 @@ Concept id: `math_math_num_integer`
 
 ## Install and import
 
-The package exposes the module `math_num_integer` from the canonical
-`src/math_num_integer.rbl`. The legacy `src/math_num_integer.rb` entry is kept
-as a byte-for-byte mirror, and both forms have importable copies under
-`modules/`.
+The package exposes the module `math_num_integer` from the single canonical
+`src/math_num_integer.rbl`. `modules/math_num_integer.rbl` is a symlink to that
+canonical file, so loader, audit, and test paths cannot drift.
 
 ```redblue
 import math_num_integer to N
@@ -77,8 +76,8 @@ Zero inputs are handled consistently: `extended_gcd(0, 5)` reports
 ### `mod_inverse(value, modulus)`
 
 Returns the canonical modular inverse of `value` modulo `modulus`, in the range
-`0 <= inverse < modulus`. The modulus may be negative; its absolute value is
-used. A modulus of `1` yields `0`. A zero modulus, or a value that is not
+`0 <= inverse < |modulus|`. The modulus may be negative; its absolute value is
+used for the canonical residue range. A modulus of `1` yields `0`. A zero modulus, or a value that is not
 coprime with the modulus, raises a runtime error.
 
 ```redblue
@@ -182,5 +181,5 @@ whole-number float/negative-zero canonicalization, zero-argument invalid-second
 validation, signed-modulus inverse round trips, lcm overflow boundaries, sign-
 matrix Bezout checks, and deterministic stress with post-error recovery.
 
-The original `tests/math_num_integer_test.rb` remains runnable and is mirrored
-byte-for-byte by `tests/math_num_integer_test.rbl`.
+The original `tests/math_num_integer_test.rb` remains runnable alongside
+`tests/math_num_integer_test.rbl`.

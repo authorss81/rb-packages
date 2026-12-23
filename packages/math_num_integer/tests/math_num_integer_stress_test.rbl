@@ -186,3 +186,30 @@ test "stress: near-ceiling gcd lcm and Bezout portfolio"
     expect N.lcm(0 - maximum, maximum) to be maximum
     expect N.lcm(maximum, 0) to be 0
 end
+
+test "stress: near-ceiling lcm hard-coded independent references"
+    import math_num_integer to N
+    set maximum to 9007199254740991
+    set rows to [[6361, 69431, "441650591"], [441650591, 20394401, "9007199254740991"], [6361, 20394401, "129728784761"], [69431, 20394401, "1416003655831"], [9007199254740991, 6361, "9007199254740991"], [9007199254740991, 69431, "9007199254740991"], [9007199254740990, 2, "9007199254740990"], [9007199254740990, 3, "9007199254740990"], [9007199254740990, 5, "9007199254740990"], [9007199254740988, 2, "9007199254740988"], [123456, 7890, "162344640"], [999983, 1000003, "999985999949"], [7654321, 1234567, "9449772114007"], [45, 60, "180"]]
+    for each row in rows
+        expect to_text(N.lcm(row[0], row[1])) to be row[2]
+        expect to_text(N.lcm(0 - row[0], row[1])) to be row[2]
+        expect to_text(N.lcm(row[0], 0 - row[1])) to be row[2]
+    end
+    expect to_text(N.lcm(maximum, maximum)) to be "9007199254740991"
+    expect to_text(N.lcm(0 - maximum, maximum)) to be "9007199254740991"
+    set rejected to [[maximum, 2], [maximum, 3], [4503599627370496, 3], [8999999999999999, 3], [maximum, maximum - 1]]
+    set failures to 0
+    for each pair in rejected
+        set caught to no
+        try
+            N.lcm(pair[0], pair[1])
+        catch problem
+            set caught to yes
+        end
+        if caught is not yes then
+            set failures to failures + 1
+        end
+    end
+    expect failures to be 0
+end
