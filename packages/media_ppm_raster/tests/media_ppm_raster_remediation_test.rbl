@@ -28,6 +28,7 @@ test "remediation: set_pixel accepts whole-valued floats and rejects cap overflo
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
     M.clear_buffers()
 end
@@ -42,8 +43,10 @@ test "remediation: set_pixels leaves the canvas unchanged when a later entry is 
         M.set_pixels(canvas, [[0, 0, [9, 9, 9]], [2, 0, [8, 8, 8]]])
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
     M.clear_buffers()
 end
@@ -83,6 +86,7 @@ test "remediation: draw_line handles exact cap diagonal endpoints and rejects ba
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
     M.clear_buffers()
 end
@@ -114,6 +118,7 @@ test "remediation: get_pixel rejects the coordinate cap boundary with a package 
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "outside the buffer") to be yes
     expect M.get_pixel(canvas, 0, 0).r to be 4
     M.clear_buffers()
@@ -132,6 +137,7 @@ test "remediation: buffer_width rejects a list buffer argument"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "new_buffer") to be yes
     M.clear_buffers()
 end
@@ -148,6 +154,7 @@ test "remediation: buffer_height rejects a numeric buffer argument"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "new_buffer") to be yes
     M.clear_buffers()
@@ -166,6 +173,7 @@ test "remediation: delete_buffer rejects an empty handle and keeps live buffers"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "new_buffer") to be yes
     expect M.get_pixel(canvas, 0, 0).b to be 4

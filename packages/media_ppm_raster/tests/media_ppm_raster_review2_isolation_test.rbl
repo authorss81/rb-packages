@@ -11,22 +11,26 @@ test "review2: owner scopes isolate buffers and clear only their own owner"
     expect alice is not bob to be yes
     set a to M.new_buffer(2, 1, [1, 2, 3], alice)
     set b to M.new_buffer(2, 1, [4, 5, 6], bob)
-    expect a.owner to be alice
-    expect b.owner to be bob
+    expect "owner" is in keys(a) to be no
+    expect "owner" is in keys(b) to be no
     set rejected to no
     try
         M.get_pixel(a, 0, 0, bob)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M.get_pixel({handle: a.handle}, 0, 0)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(a, 0, 0, alice).r to be 1
     expect M.get_pixel(b, 1, 0, bob).b to be 6
     set rejected to no
@@ -34,23 +38,29 @@ test "review2: owner scopes isolate buffers and clear only their own owner"
         M.clear_buffers(no)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M.new_buffer(1, 1, nothing, "")
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers(alice)
     set rejected to no
     try
         M.buffer_width(a, alice)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(b, 0, 0, bob).r to be 4
     expect M.buffer_width(b, bob) to be 2
     M.clear_buffers(bob)
@@ -76,6 +86,7 @@ test "review2: per-owner quotas prevent one owner from exhausting another"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "total live pixels for this owner") to be yes
     set other to M.new_buffer(1000, 1000, [9, 8, 7], second_owner)
     expect M.get_pixel(other, 999, 999, second_owner).b to be 7
@@ -105,8 +116,10 @@ test "review2: max live registry handles resolve and mutate in bounded time"
         M.new_buffer(1, 1)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.delete_buffer(held[2048])
     expect M.buffer_width(held[4095]) to be 1
     set probe to 0
@@ -135,8 +148,10 @@ test "review2: deleted and cleared handles are tombstoned against collisions"
         M.get_pixel({handle: first_handle}, 0, 0)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers()
     expect M._mpr_handle_is_retired(second_handle) to be yes
     expect M._mpr_handle_is_available(second_handle) to be no
@@ -167,6 +182,7 @@ test "review2: PPM export validates tampered channels before table indexing"
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
     end
     set good to {handle: "ok", width: 1, height: 1, pixels: [0, 1, 255], background: [0, 0, 0]}

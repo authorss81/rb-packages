@@ -52,6 +52,7 @@ test "slice4: huge finite dimensions are rejected before multiplication"
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         set rejected to no
         set message to ""
         try
@@ -61,6 +62,7 @@ test "slice4: huge finite dimensions are rejected before multiplication"
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
     end
     set rejected to no
@@ -72,6 +74,7 @@ test "slice4: huge finite dimensions are rejected before multiplication"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
 end
 test "slice4: buffers expose opaque handles that cannot be forged from ids"
@@ -89,16 +92,20 @@ test "slice4: buffers expose opaque handles that cannot be forged from ids"
         M.set_pixel(forged_id, 0, 0, [1, 2, 3])
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set forged_handle to {id: first.id, handle: "00000000-0000-0000-0000-000000000000", width: 1, height: 1, pixels: [0, 0, 0], background: [0, 0, 0]}
     set rejected to no
     try
         M.set_pixel(forged_handle, 0, 0, [1, 2, 3])
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set borrowed to {id: 999, handle: first.handle, width: 1, height: 1, pixels: [9, 9, 9], background: [9, 9, 9]}
     M.set_pixel(borrowed, 0, 0, [4, 5, 6])
     expect M.get_pixel(first, 0, 0).r to be 4
@@ -123,6 +130,7 @@ test "slice4: live buffer registry and repeated allocations are bounded"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers()
     set fresh to M.new_buffer(1, 1, [1, 2, 3])
     expect M.get_pixel(fresh, 0, 0).b to be 3
@@ -141,6 +149,7 @@ test "slice4: internal repeat helper rejects malformed or unbounded counts"
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M._mpr_repeat_values([1, 2, 3], 0) to be []
     expect M._mpr_repeat_values([1, 2, 3], 2) to be [1, 2, 3, 1, 2, 3]
@@ -153,6 +162,7 @@ test "slice4: internal repeat helper rejects malformed or unbounded counts"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect length(M._mpr_repeat_values([1, 2, 3], 1000000)) to be 3000000
 end

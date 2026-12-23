@@ -20,20 +20,25 @@ test "slice4 edge: huge finite whole values are rejected at every cap"
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         set rejected to no
         try
             M._mpr_extent(value, "extent")
         catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         set rejected to no
         try
             M._mpr_dimension(value, "dimension")
         catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
 end
 test "slice4 edge: huge finite public arguments are rejected atomically"
@@ -46,29 +51,37 @@ test "slice4 edge: huge finite public arguments are rejected atomically"
         M.set_pixel(canvas, huge, 0, [1, 2, 3])
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M.draw_line(canvas, 0, 0, huge, huge, [1, 2, 3])
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M.fill_rect(canvas, 0, 0, huge, 1, [1, 2, 3])
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M.new_buffer(huge, 1)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
 end
 test "slice4 edge: Bresenham endpoints are exact in all directions at the cap"
@@ -117,6 +130,7 @@ test "slice4 edge: handles stay stable through mutation and die on deletion"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "unknown buffer") to be yes
     set replacement to M.new_buffer(1, 1)
     expect replacement.handle is not original_handle to be yes

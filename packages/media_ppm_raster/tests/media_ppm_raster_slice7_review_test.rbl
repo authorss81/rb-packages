@@ -94,6 +94,7 @@ test "slice7: strict error prefixes and messages on every public failure path"
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M.to_ppm(canvas) to be "P3\n2 2\n255\n1 2 3 1 2 3\n1 2 3 1 2 3\n"
     M.clear_buffers()
@@ -123,8 +124,10 @@ test "slice7: floats, NaN, and infinities are rejected everywhere"
                 end
             catch error of Runtime
                 set rejected to yes
+                set message to to_text(error)
             end
             expect rejected to be yes
+            expect text.contains(message, "media_ppm_raster:") to be yes
         end
     end
     // Negative zero is a float representation of integer zero and stays valid.
@@ -163,6 +166,7 @@ test "slice7: unicode text colors, whitespace, and handles are strict"
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     set ok to M.new_buffer(1, 1, "  #AbC  ")
     expect M.to_ppm(ok) to be "P3\n1 1\n255\n170 187 204\n"
@@ -171,16 +175,20 @@ test "slice7: unicode text colors, whitespace, and handles are strict"
         M.set_pixel(ok, 0, 0, "#ffé")
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     // A record handle containing unicode padding is not trimmed to the real one.
     set rejected to no
     try
         M.delete_buffer({handle: " " + ok.handle})
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_width(ok) to be 1
     M.clear_buffers()
 end
@@ -208,6 +216,7 @@ test "slice7: maximum dimensions are bounded and per-axis limits are enforced"
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
     end
     // Largest allowed single-axis canvas still succeeds and is addressable.
@@ -257,8 +266,10 @@ test "slice7: failed delete is atomic and leaves ledgers unchanged"
         M.delete_buffer({handle: first.handle + " "})
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_width(first) to be 2
     expect M.delete_buffer(first) to be nothing
     set rejected to no
@@ -266,8 +277,10 @@ test "slice7: failed delete is atomic and leaves ledgers unchanged"
         M.delete_buffer(first)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_width(second) to be 1
     expect M.delete_buffer(second) to be nothing
     M.clear_buffers()
@@ -289,8 +302,10 @@ test "slice7: handle lookup compares every character and never accepts prefixes"
             M.buffer_height({handle: candidate})
         catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M._mpr_allocation_for(handle) to be 1
     M.clear_buffers()

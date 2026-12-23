@@ -59,6 +59,7 @@ test "review fixes: _mpr_save validates once, stores a canonical copy, and rejec
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M.to_ppm(canvas) to be "P3\n2 1\n255\n0 8 9 4 5 6\n"
     M.clear_buffers()
@@ -78,14 +79,17 @@ test "review fixes: unchecked store flags cannot bypass validation or tamper the
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be "P3\n1 1\n255\n1 2 3\n"
     set rejected to no
     try
         M._mpr_store_with(forged, no, yes)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be "P3\n1 1\n255\n1 2 3\n"
     M._mpr_save({id: canvas.id, handle: canvas.handle, width: 1, height: 1, pixels: [0, 0, 0], background: [0, 0, 0]})
     expect M.to_ppm(canvas) to be "P3\n1 1\n255\n0 0 0\n"

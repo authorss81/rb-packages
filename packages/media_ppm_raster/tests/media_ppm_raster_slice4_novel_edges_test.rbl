@@ -29,6 +29,7 @@ test "novel: new_buffer ignores alpha in a four-channel background"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
 end
 test "novel: set_pixel rejects an empty color list without mutation"
     import media_ppm_raster to M
@@ -43,6 +44,7 @@ test "novel: set_pixel rejects an empty color list without mutation"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
     M.set_pixel(canvas, 0, 0, [8, 9, 10, 11])
@@ -64,6 +66,7 @@ test "novel: set_pixels rejects a boolean coordinate after a valid entry"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
     M.set_pixels(canvas, [[1, 1, {red: 10, green: 20, blue: 30}]])
@@ -128,6 +131,7 @@ test "novel: get_pixel rejects cap-plus-one coordinates and keeps the last pixel
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     set message to ""
     try
@@ -137,6 +141,7 @@ test "novel: get_pixel rejects cap-plus-one coordinates and keeps the last pixel
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(canvas, 1, 1).r to be 4
     expect M.get_pixel(canvas, 1, 1).g to be 5
@@ -156,6 +161,7 @@ test "novel: buffer_width rejects a whitespace-only handle without disturbing li
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_width(canvas) to be 3
 end
 test "novel: buffer_height resolves live fields and rejects a whitespace handle"
@@ -168,8 +174,10 @@ test "novel: buffer_height resolves live fields and rejects a whitespace handle"
         M.buffer_height({handle: " ", height: 42})
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_height(canvas) to be 3
 end
 test "novel: delete_buffer rejects a whitespace handle without removing anything"
@@ -185,6 +193,7 @@ test "novel: delete_buffer rejects a whitespace handle without removing anything
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(first, 0, 0).r to be 1
     expect M.get_pixel(second, 0, 0).r to be 4
@@ -204,8 +213,10 @@ test "novel: clear_buffers after deletion keeps identity fresh and ids monotonic
         M.get_pixel(second, 0, 0)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set fresh to M.new_buffer(1, 1, [7, 8, 9])
     expect fresh.id > second.id to be yes
     expect fresh.handle is not second.handle to be yes

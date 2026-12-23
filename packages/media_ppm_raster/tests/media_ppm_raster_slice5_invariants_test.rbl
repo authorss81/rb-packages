@@ -24,6 +24,7 @@ test "slice5: pixel entry lists must be exactly [x, y, color]"
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "exactly [x, y, color]") to be yes
     end
     expect M.to_ppm(canvas) to be before
@@ -62,6 +63,7 @@ test "slice5: unicode and multibyte hex colors are rejected without misparse"
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "media_ppm_raster") to be yes
     end
     set ok to M.new_buffer(1, 1, "#ABC")
@@ -102,6 +104,7 @@ test "slice5: internal _mpr_plot validates colors before mutating"
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "RGB triplet") to be yes
     end
     expect M.to_ppm(canvas) to be before
@@ -133,14 +136,17 @@ test "slice5: tampered canvas invariants fail closed in store and save paths"
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "not a valid canvas") to be yes
         set rejected to no
         try
             M._mpr_save(forged)
         catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect M.get_pixel(canvas, 0, 0).r to be 1
         expect M.get_pixel(canvas, 1, 0).b to be 3
         expect M.to_ppm(canvas) to be "P3\n2 1\n255\n1 2 3 1 2 3\n"
@@ -159,8 +165,10 @@ test "slice5: tampered canvas invariants fail closed in store and save paths"
             M._mpr_store(forged)
         catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     set canvas to M.new_buffer(1, 1, [1, 2, 3])
     set local_copy to {handle: canvas.handle, width: 1, height: 1, pixels: [999, 2, 3], background: [1, 2, 3]}
@@ -176,7 +184,9 @@ test "slice5: tampered canvas invariants fail closed in store and save paths"
         M._mpr_store(bad_handle)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers()
 end

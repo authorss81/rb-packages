@@ -54,6 +54,7 @@ test "hardening gaps: set_pixel accepts trimmed mixed-case short hex and rejects
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
 end
 test "hardening gaps: set_pixels rejects a non-list batch without changing the canvas"
@@ -69,6 +70,7 @@ test "hardening gaps: set_pixels rejects a non-list batch without changing the c
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "must be a list") to be yes
     expect M.to_ppm(canvas) to be before
@@ -125,6 +127,7 @@ test "hardening gaps: buffer_width accepts a handle-only record and rejects a no
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_width(canvas) to be 2
 end
 test "hardening gaps: buffer_height rejects a record that has sizes but no handle"
@@ -140,6 +143,7 @@ test "hardening gaps: buffer_height rejects a record that has sizes but no handl
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_height(canvas) to be 3
 end
 test "hardening gaps: delete_buffer rejects a numeric handle and leaves the registry intact"
@@ -154,6 +158,7 @@ test "hardening gaps: delete_buffer rejects a numeric handle and leaves the regi
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "new_buffer") to be yes
     expect M.buffer_width(canvas) to be 2
@@ -175,6 +180,7 @@ test "hardening gaps: clear_buffers rejects a forged record to a released handle
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "unknown buffer") to be yes
     set fresh to M.new_buffer(1, 1)
     expect fresh.id to be first.id + 1

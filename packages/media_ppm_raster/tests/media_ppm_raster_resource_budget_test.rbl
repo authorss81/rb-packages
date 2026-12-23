@@ -32,8 +32,10 @@ test "budget: aggregate live pixel cap rejects new buffers without overspending"
         M.new_buffer(1, 1)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers()
     set fresh to M.new_buffer(1000, 1000, [1, 2, 3])
     expect M.get_pixel(fresh, 0, 0).b to be 3
@@ -77,8 +79,10 @@ test "budget: failed oversized allocation does not consume aggregate budget"
         M.new_buffer(500001, 2)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set third to M.new_buffer(1000, 1000)
     set fourth to M.new_buffer(1000, 1000)
     expect M.buffer_width(fourth) to be 1000
@@ -127,7 +131,9 @@ test "budget: set_pixels batch entry cap is tied to buffer pixel count"
         M.set_pixels(medium, push(entries, [0, 0, [1, 1, 1]]))
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers()
 end

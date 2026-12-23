@@ -54,6 +54,7 @@ test "review: _mpr_store_trusted re-validates shape and channels and copies inpu
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M.to_ppm(canvas) to be expected
     set supplied_pixels to [7, 8, 9, 4, 5, 6]
@@ -80,8 +81,10 @@ test "review: _mpr_plot_many validates indexes and color and returns a defensive
             M._mpr_plot_many(canvas, bad_indexes, [9, 8, 7])
         catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     for each bad_color in [[9, 8], [9, 8, 256], [9, 8, 0 - 1], [9, 8, 1.5], [9, 8, "7"]]
         set rejected to no
@@ -89,8 +92,10 @@ test "review: _mpr_plot_many validates indexes and color and returns a defensive
             M._mpr_plot_many(canvas, [0], bad_color)
         catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M.to_ppm(canvas) to be "P3\n2 1\n255\n1 2 3 1 2 3\n"
     set plotted to M._mpr_plot_many(canvas, [1, 1, 0], [9, 8, 7])
@@ -116,8 +121,10 @@ test "review: delete_buffer releases pixels from the validated stored record"
             M._mpr_release_pixels(bad)
         catch error of Runtime
             set rejected to yes
+            set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set tampered_copy to {id: canvas.id, handle: canvas.handle, width: 1, height: 1, pixels: [0, 0, 0], background: [0, 0, 0]}
@@ -127,15 +134,19 @@ test "review: delete_buffer releases pixels from the validated stored record"
         M.get_pixel(canvas, 0, 0)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M.delete_buffer(canvas)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers()
 end
 
@@ -163,6 +174,7 @@ test "review: channel validator bounds and alpha bounds are unified"
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     set ppm to M.to_ppm(M.new_buffer(2, 1, [0, 0, 0]))
     expect text.contains(ppm, "-0") to be no
@@ -185,22 +197,28 @@ test "review: repeat boundaries cover non-powers of two and exact cap"
         M._mpr_repeat_values([1, 2, 3, 4], 750001)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M._mpr_repeat_values([1], 1000001)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M._mpr_repeat_values([1], 0 - 1)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
 end
 
 test "review: package errors remain catchable through the non-assert primitive"
@@ -217,12 +235,15 @@ test "review: package errors remain catchable through the non-assert primitive"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set rejected to no
     try
         M._mpr_plot_many(canvas, [1], [0, 0, 0])
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers()
 end

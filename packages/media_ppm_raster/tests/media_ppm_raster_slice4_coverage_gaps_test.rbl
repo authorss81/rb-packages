@@ -26,6 +26,7 @@ test "gaps: new_buffer failure at the registry boundary leaks no slot"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     set last to M.new_buffer(1, 1, [2, 3, 4])
     expect M.get_pixel(last, 0, 0).b to be 4
     set rejected to no
@@ -37,6 +38,7 @@ test "gaps: new_buffer failure at the registry boundary leaks no slot"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     M.clear_buffers()
 end
@@ -53,6 +55,7 @@ test "gaps: set_pixel rejects a short RGB list at the last pixel without mutatio
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
     M.set_pixel(canvas, 1, 1, "#0f0")
@@ -74,6 +77,7 @@ test "gaps: set_pixels rejects a malformed duplicate after a valid entry atomica
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
     M.set_pixels(canvas, [[0, 0, [9, 8, 7]], [0, 0, [6, 5, 4]]])
@@ -128,6 +132,7 @@ test "gaps: to_ppm exports exact samples and rejects a handle deleted afterwards
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "unknown buffer") to be yes
 end
 test "gaps: get_pixel rejects the far right and bottom edges but reads the last pixel"
@@ -150,6 +155,7 @@ test "gaps: get_pixel rejects the far right and bottom edges but reads the last 
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M.to_ppm(canvas) to be before
 end
@@ -170,6 +176,7 @@ test "gaps: buffer_width rejects malformed buffers and accepts a borrowed handle
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
 end
 test "gaps: buffer_height rejects malformed buffers and accepts a borrowed handle"
@@ -188,6 +195,7 @@ test "gaps: buffer_height rejects malformed buffers and accepts a borrowed handl
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
     end
 end
@@ -209,6 +217,7 @@ test "gaps: delete_buffer returns nothing and never reuses the deleted handle"
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "unknown buffer") to be yes
     set fresh to M.new_buffer(1, 1, [9, 9, 9])
     expect fresh.id > doomed_id to be yes
@@ -252,6 +261,7 @@ test "gaps: clear_buffers invalidates every public entry point at once"
             set message to to_text(error)
         end
         expect rejected to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
         set rejected_count to rejected_count + 1
     end

@@ -22,6 +22,7 @@ test "final edges: new_buffer rejects boolean dimensions without consuming ids"
         end
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
+        expect text.contains(message, "media_ppm_raster:") to be yes
     end
     set second to M.new_buffer(1, 1)
     expect second.id to be first.id + 1
@@ -46,6 +47,7 @@ test "final edges: set_pixel overwrites the last pixel and rejects the exact cap
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
 end
@@ -116,8 +118,10 @@ test "final edges: get_pixel reads live data through a borrowed handle after mut
         M.get_pixel(borrowed, 16777216, 0)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
 end
 test "final edges: buffer_width reads the live width, not borrowed record fields"
     import media_ppm_raster to M
@@ -152,6 +156,7 @@ test "final edges: delete_buffer through one borrowed handle invalidates another
         set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "unknown buffer") to be yes
     expect M.get_pixel(kept, 0, 0).b to be 3
     M.clear_buffers()
@@ -176,8 +181,10 @@ test "final edges: clear_buffers keeps ids monotonic across repeated clears"
         M.buffer_width(stale)
     catch error of Runtime
         set rejected to yes
+        set message to to_text(error)
     end
     expect rejected to be yes
+    expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(third, 0, 0).r to be 3
     M.clear_buffers()
 end

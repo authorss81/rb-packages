@@ -31,10 +31,11 @@ A canvas may contain at most 1,000,000 pixels, for example 1000 by 1000, and
 each individual width or height may be at most 1,000,000. Dimensions are
 validated before they are multiplied, so huge finite values such as `1e300`
 are rejected instead of overflowing or triggering an allocation. At most 4,096
-live buffers may be registered at once, and their combined live pixels may not
-exceed 4,000,000, so the registry cannot be used to hold many maximum-size
-canvases at once. The aggregate budget is released by `delete_buffer` and
-`clear_buffers`. A single `set_pixels` batch may contain at most 1,000,000
+live buffers may be registered for one owner (16,384 globally), each owner may
+hold at most 4,000,000 live pixels, and the registry-wide aggregate may not
+exceed 16,000,000 live pixels, so the registry cannot be used to hold many
+maximum-size canvases at once. The aggregate budget is released by
+`delete_buffer` and `clear_buffers`. A single `set_pixels` batch may contain at most 1,000,000
 entries, and no more than eight times the target canvas's pixel count (with a
 floor of 1,024 entries), so a tiny canvas cannot be used to allocate a huge
 batch of update records. Internal repetition counts are capped at 1,000,000,
@@ -46,7 +47,11 @@ Coordinates, rectangle origins, and rectangle extents are capped at
 span arithmetic, below `2^53`, so every permitted line is interpolated exactly
 by the VM's finite-number arithmetic. Values outside the inclusive cap raise a
 package-prefixed error before any arithmetic. Clipping still accepts values well
-outside a small canvas, such as `-1000000` or `1000000`.
+outside a small canvas, such as `-1000000` or `1000000`. Horizontal lines and
+vertical lines on one-pixel-wide canvases rasterize their clipped contiguous
+span directly, and coalesced pixel runs are merged as one repeated-color
+segment, so maximum-size 1,000,000-pixel edges do not allocate per-pixel point
+or segment lists.
 
 Buffers are live objects resolved by `handle`. The handle is unguessable, so a
 buffer record cannot be forged from another buffer's numeric `id`. A handle is
@@ -67,6 +72,43 @@ M.fill_rect(canvas, 0, 0, 2, 2, {r: 0, g: 0, b: 255})
 Buffers stay registered for the lifetime of the process unless you release
 them with `delete_buffer` or `clear_buffers`.
 
+Retired handles are tombstoned per owner using a bounded per-owner tombstone
+list, so purging an expired tenant scope costs O(k) in that tenant's own
+tombstones rather than scanning the global registry. Lifecycle state
+(including the private mutation capability, live registry, allocation ledger,
+and tombstone buckets) lives in module-private variables that are not
+readable or writable through the imported module namespace; all internal
+state-mutating helpers also require the private capability and reject it
+before any unbounded text conversion when a probe exceeds the 256-character
+token cap. Every reachable underscore lookup returns a defensive deep copy (or
+an authenticated helper rejects without the module-private lifecycle
+capability), so mutating a returned record, owner ledger, index entry, or
+pixel list can never alter live state. The lifecycle capability and the
+owner-capability HMAC key are separate domain-separated SHA-256 derivations
+from four samples gathered through the explicitly imported runtime
+`uuid.generate()` CSPRNG source.
+
+Owner revocation is recorded in an exact sparse paged bitmap, so revoked
+tokens reject and surrounding unrevoked gaps remain independently usable.
+When adding a genuinely new page would exceed the bounded page capacity
+(`MAX_REVOKED_PAGES`), `revoke_owner` fails closed atomically with a
+package-prefixed error. The failed revocation leaves every live scope,
+buffer, handle, and capability intact; it never clears other tenants or
+rotates a global epoch. Owner MAC and epoch internal helpers all require the
+module-private lifecycle capability, so direct probes cannot obtain an
+unauthenticated tag oracle.
+
+Owner scopes carry a clamped monotonic idle timestamp refreshed by every
+owner-scoped operation. The host exposes only wall-clock samples, so the
+package derives a monotonic millisecond baseline that holds across backward
+clock jumps and ignores oversized forward jumps instead of mass-expiring
+tenants. Under global quota pressure, scopes idle longer than
+`MAX_OWNER_IDLE_MILLISECONDS` are reclaimed automatically while excluding the
+requesting owner. `reclaim_idle_buffers(max_idle_milliseconds, owner)` reclaims
+only one validated scope on demand: when `owner` is omitted it targets the
+implicit default scope, and when supplied it requires a valid owner capability
+for that scope. Other tenants' live scopes are never touched.
+
 ## Colors
 
 A color may be any of these forms:
@@ -82,14 +124,36 @@ malformed values raise a Redblue runtime error. Text without a `#` or `0x`
 prefix, including bare digit strings such as `"123"` or `"0088ff"`, is
 malformed and rejected rather than parsed as hexadecimal.
 
+## Owner scopes
+
+Every buffer belongs to an owner scope. Omitting the optional final `owner`
+argument places the buffer in the implicit module-private `"default"` scope.
+Explicit owner values must be self-authenticating opaque UUID capability tokens
+returned by `new_owner()`; arbitrary display labels such as `"default"` or
+`"legacy-owner"` are rejected even if they name an existing scope. Tokens are
+signed with a module-private key; callers cannot fabricate, uppercase,
+truncate, or alter a token, and minting a token consumes no global table or
+finite token budget. A buffer can only be reached through its exact owner
+scope or capability, so `clear_buffers(owner)` releases only that owner's
+buffers. Authenticated capability scopes are bounded only by the live buffer
+registry itself, and each owner has its own 4,000,000-pixel aggregate budget.
+Do not expose `new_owner()` capability tokens to untrusted callers.
+
 ## API
 
-### `new_buffer(width, height, background)`
+### `new_owner()`
+
+Returns a new opaque UUID owner token, 36 characters long. Tokens are intended
+as unguessable bearer namespace names and are safe to pass as the optional
+final `owner` argument to the functions below.
+
+### `new_buffer(width, height, background, owner)`
 
 Creates a `width` by `height` canvas. `width` and `height` must be positive
 whole numbers, each may be at most 1,000,000, and their product may not exceed
 1,000,000 pixels. Both dimensions are validated before multiplication.
-`background` is optional and defaults to black (`[0, 0, 0]`).
+`background` is optional and defaults to black (`[0, 0, 0]`). `owner` is
+optional and defaults to `"default"`.
 
 ```redblue
 set canvas to M.new_buffer(2, 2)
@@ -165,6 +229,16 @@ set text to M.to_ppm(M.new_buffer(1, 1, [255, 0, 0]))
 expect text to be "P3\n1 1\n255\n255 0 0\n"
 ```
 
+### `reclaim_idle_buffers(max_idle_milliseconds, owner)`
+
+Reclaims one owner scope that has not been touched for at least
+`max_idle_milliseconds`, releasing its buffers, retiring its handles, and
+returning `1` when the scope was reclaimed or `0` when it was still active.
+The timeout must be a whole number of milliseconds at least 1000, preventing
+immediate reclamation of active tenants. Omitting `owner` targets only the
+implicit default scope; passing `owner` requires a valid owner capability and
+targets only that owner's scope. It can never reclaim another tenant's scope.
+
 ### Helpers
 
 - `get_pixel(buffer, x, y)` returns `{r, g, b}` for an in-bounds pixel.
@@ -199,6 +273,9 @@ rb test tests/media_ppm_raster_slice4_final_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_novel_edges_test.rbl
 rb test tests/media_ppm_raster_slice4_hardening_gaps_test.rbl
 rb test tests/media_ppm_raster_stress_test.rbl
+rb test tests/media_ppm_raster_slice10_owner_edges_test.rbl
+rb test tests/media_ppm_raster_slice4_final_hardening_test.rbl
+rb test tests/media_ppm_raster_slice21_public_edges_test.rbl
 ```
 
 The original suite covers default and colored buffers, every color form, single
@@ -257,3 +334,20 @@ The stress suite exercises 512 by 512 canvases, 2000-pixel-wide and tall
 canvases, a 10,000-pixel batch write, long diagonals and anti-diagonals, all
 256 gray levels, 200 live buffers, repeated clipped line sweeps, and 99 nested
 overlapping rectangles, all within the 1,000,000-pixel cap.
+
+The Slice 10 owner-edge suite adds one new edge or failure scenario for every
+exported function: repeated `new_owner()` UUID shape and uniqueness, owner name
+length bounds with exact 256-character acceptance, wrong-owner and non-text
+owner rejection across every buffer operation, whole-valued float line
+endpoints, malformed four-part batch entries, negative alpha rejection, scoped
+`to_ppm` and `clear_buffers` isolation, unknown-owner clears, and scoped
+deletion.
+
+The final Slice 4 hardening suite adds one fresh edge or failure scenario per
+exported function: owner-token issuance without registry or id side effects,
+malformed background rejection without consuming ids, negative-zero and
+whole-float pixel coordinates, out-of-range batch alpha atomicity, color
+validation for zero-sized rectangles, invalid line alpha rejection alongside
+alpha-zero drawing, bounded rejection of oversized token probes before any
+comparison scan across export, read, dimension, and deletion paths, exact
+two-by-two PPM output, and owner-scope release after `clear_buffers`.
