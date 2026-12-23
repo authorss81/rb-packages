@@ -124,7 +124,7 @@ test "edge: hidden and empty headers keep columns and strictness predictable"
     expect B.render_table([["A", "B"], ["x", "y"]], {headers: []}) to be "┌───┬───┐\n│ A │ B │\n│ x │ y │\n└───┴───┘"
     expect B.render_table({headers: ["A"], rows: []}, {show_header: no}) to be ""
     expect B.render_table([["A"], ["x"]], {has_header: no, show_header: yes}) to be "┌───┐\n│ A │\n│ x │\n└───┘"
-    expect B.render_table([["A", "B"]], {show_header: no}) to be ""
+    expect B.render_table([["A", "B"]], {show_header: no}) to be "┌───┬───┐\n│ A │ B │\n└───┴───┘"
     expect B.render_table({headers: ["A"], rows: [["x"]]}, {show_header: no}) to be "┌───┐\n│ x │\n└───┘"
     expect B.render_table([["A", "B"], ["x"]], {has_header: yes, row_separators: yes}) to be "┌───┬───┐\n│ A │ B │\n├───┼───┤\n│ x │   │\n└───┴───┘"
 end
@@ -165,7 +165,7 @@ test "edge: padding shorthand precedence is x, horizontal, then explicit sides"
     expect B.render_table([["A"]], {has_header: no, padding: {x: 0}}) to be "┌─┐\n│A│\n└─┘"
 end
 
-test "edge: extra column widths and alignments are validated, unused entries ignored"
+test "edge: extra column widths are ignored and extra alignments are rejected"
     import cli_box_table as B
 
     to cbt_e_rejected(action)
@@ -178,8 +178,8 @@ test "edge: extra column widths and alignments are validated, unused entries ign
     end
 
     expect B.render_table([["A", "B"], ["xx"]], {header_align: ["right", "center"]}) to be "┌────┬───┐\n│  A │ B │\n├────┼───┤\n│ xx │   │\n└────┴───┘"
-    expect B.render_table([["A", "B"], ["xx"]], {header_align: ["right", "center", "left"]}) to be "┌────┬───┐\n│  A │ B │\n├────┼───┤\n│ xx │   │\n└────┴───┘"
-    expect B.render_table([["A", "B"], ["xx"]], {align: ["right", "center", "left"]}) to be "┌────┬───┐\n│ A  │ B │\n├────┼───┤\n│ xx │   │\n└────┴───┘"
+    expect cbt_e_rejected(to() give back B.render_table([["A", "B"], ["xx"]], {header_align: ["right", "center", "left"]}) end) to be yes
+    expect cbt_e_rejected(to() give back B.render_table([["A", "B"], ["xx"]], {align: ["right", "center", "left"]}) end) to be yes
     expect B.render_table([["A"]], {has_header: no, column_widths: [3, 9]}) to be "┌─────┐\n│ A   │\n└─────┘"
     expect B.render_table([["A"]], {has_header: no, column_widths: [1, 0]}) to be "┌───┐\n│ A │\n└───┘"
 

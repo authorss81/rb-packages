@@ -31,9 +31,25 @@ module cli_box_table
     constant CBT_SGR_CHARS_PATTERN to "\\A[0-9;:]*\\z"
     constant CBT_ASCII_VISIBLE_PATTERN to "\\A[!-~]*\\z"
     constant CBT_ASCII_PRINTABLE_PATTERN to "\\A[ -~]*\\z"
+    constant CBT_ASCII_ONLY_PATTERN to "\\A[\\x00-\\x7f]*\\z"
     constant CBT_SGR_LONG_DIGITS_PATTERN to "[0-9]{10}"
-    constant CBT_RAW_CONTROL_PATTERN to "[\\x00-\\x1f\\x7f-\\x9f\\u061c\\u200e\\u200f\\u2028-\\u202e\\u2066-\\u2069\\ufeff]"
+    constant CBT_RAW_CONTROL_PATTERN to "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u061c\\u180e\\u200b\\u200c\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]"
     constant CBT_CJK_PATTERN to "\\A[\\u4e00-\\u9fff\\uac00-\\ud7a3]*\\z"
+    // Conservative non-deceptive, bounded SGR subset for bulk regex scanning:
+    // no 7/8 codes, no colon form, parameter tokens <= 9 digits. Any sequence
+    // with more than 256 parameter characters is rejected by the guard pattern.
+    constant CBT_SAFE_SGR_PARAM_PATTERN to "(?:[0-69]{0,9};){0,256}[0-69]{0,9}"
+    constant CBT_SAFE_SGR_SEQUENCE_PATTERN to "\\x1b\\[" + CBT_SAFE_SGR_PARAM_PATTERN + "m"
+    constant CBT_SAFE_SGR_TEXT_PATTERN to "\\A(?:[ -~]|" + CBT_SAFE_SGR_SEQUENCE_PATTERN + ")*\\z"
+    constant CBT_LONG_SGR_PATTERN to "\\x1b\\[[0-69;]{257,}"
+    // Conservative complete OSC-8 hyperlink stream subset for bulk regex
+    // scanning: BEL-terminated safe HTTP(S) links with printable-only text.
+    constant CBT_SAFE_OSC8_URI_PATTERN to "https?://[A-Za-z][A-Za-z0-9]{0,15}(?:\\.[A-Za-z][A-Za-z0-9]{0,15}){0,7}(?:/[A-Za-z0-9._~/-]{0,2033})?"
+    constant CBT_LONG_SAFE_OSC8_URI_PATTERN to "(?:https://[A-Za-z0-9._~/-]{2041,}|http://[A-Za-z0-9._~/-]{2042,})"
+    constant CBT_SAFE_OSC8_OPEN_PATTERN to "\\x1b\\]8;[A-Za-z0-9._-]{0,256};" + CBT_SAFE_OSC8_URI_PATTERN + "\\x07"
+    constant CBT_SAFE_OSC8_CLOSE_PATTERN to "\\x1b\\]8;;\\x07"
+    constant CBT_SAFE_OSC8_UNIT_PATTERN to CBT_SAFE_OSC8_OPEN_PATTERN + "[ -~]*" + CBT_SAFE_OSC8_CLOSE_PATTERN
+    constant CBT_SAFE_OSC8_TEXT_PATTERN to "\\A(?:[ -~]|" + CBT_SAFE_OSC8_UNIT_PATTERN + ")*\\z"
     constant CBT_ASCII_CONTROLS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f"
     constant CBT_MAX_WIDTH to 1000000
     constant CBT_MAX_PADDING to 10000
@@ -41,6 +57,8 @@ module cli_box_table
     constant CBT_MAX_COLUMNS to 1024
     constant CBT_MAX_CELLS to 200000
     constant CBT_MAX_TEXT to 1000000
+    constant CBT_MAX_ALIGN_CHARS to 16
+    constant CBT_MAX_ALIGN_OPTION_CHARS to 16384
     constant CBT_MAX_OUTPUT_CHARS to 4000000
     constant CBT_MAX_OUTPUT_LINES to 20000
     constant CBT_MAX_TABLE_TEXT to 4000000
@@ -82,6 +100,15 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         if code >= 127 and code < 160 then
             give back yes
         end
+        if code >= 8288 and code <= 8303 then
+            give back yes
+        end
+        if code is 173 or code is 6158 or code is 8204 then
+            give back yes
+        end
+        if code is 8206 or code is 8207 then
+            give back yes
+        end
         if code is 8232 or code is 8233 then
             give back yes
         end
@@ -96,7 +123,7 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         while cbt_sm_index < length(reason) and cbt_sm_index < 256
             set cbt_sm_char to text.slice(reason, cbt_sm_index, 1)
             set cbt_sm_code to _char_code(cbt_sm_char)
-            if _is_control_code(cbt_sm_code) then
+            if _is_control_code(cbt_sm_code) or cbt_sm_code is 8203 or cbt_sm_code is 8205 or cbt_sm_code is 173 or cbt_sm_code is 6158 then
                 set cbt_sm_parts to push(cbt_sm_parts, "?")
             else
                 set cbt_sm_parts to push(cbt_sm_parts, cbt_sm_char)
@@ -346,57 +373,24 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         if start >= cbt_as_total then
             give back -1
         end
-        set cbt_as_window_len to cbt_as_total - start
-        if cbt_as_window_len > CBT_MAX_OSC + 2 then
-            set cbt_as_window_len to CBT_MAX_OSC + 2
-        end
-        set cbt_as_window to text.slice(value, start, cbt_as_window_len)
-        set cbt_as_bel to text.index_of(cbt_as_window, CBT_BEL)
-        set cbt_as_st to text.index_of(cbt_as_window, CBT_C1_ST)
-        set cbt_as_esc to text.index_of(cbt_as_window, CBT_ESC)
-        set cbt_as_best to nothing
-        if cbt_as_bel is not nothing then
-            set cbt_as_best to cbt_as_bel
-        end
-        if cbt_as_st is not nothing then
-            if cbt_as_best is nothing then
-                set cbt_as_best to cbt_as_st
-            else if cbt_as_st < cbt_as_best then
-                set cbt_as_best to cbt_as_st
+        // Scan to the first terminator in place; never copy a fixed window per sequence.
+        set cbt_as_index to start
+        set cbt_as_scanned to 0
+        while cbt_as_index < cbt_as_total and cbt_as_scanned <= CBT_MAX_OSC
+            set cbt_as_char to text.slice(value, cbt_as_index, 1)
+            if cbt_as_char is CBT_BEL or cbt_as_char is CBT_C1_ST then
+                give back cbt_as_index + 1
             end
-        end
-        if cbt_as_esc is not nothing then
-            if cbt_as_best is nothing then
-                set cbt_as_best to cbt_as_esc
-            else if cbt_as_esc < cbt_as_best then
-                set cbt_as_best to cbt_as_esc
-            end
-        end
-        if cbt_as_best is nothing then
-            give back -1
-        end
-        if cbt_as_best > CBT_MAX_OSC then
-            give back -1
-        end
-        if cbt_as_bel is not nothing then
-            if cbt_as_best is cbt_as_bel then
-                give back start + cbt_as_best + 1
-            end
-        end
-        if cbt_as_st is not nothing then
-            if cbt_as_best is cbt_as_st then
-                give back start + cbt_as_best + 1
-            end
-        end
-        if cbt_as_esc is not nothing then
-            if cbt_as_best is cbt_as_esc then
-                if cbt_as_best + 1 < cbt_as_window_len then
-                    if text.slice(cbt_as_window, cbt_as_best + 1, 1) is "\\" then
-                        give back start + cbt_as_best + 2
+            if cbt_as_char is CBT_ESC then
+                if cbt_as_index + 1 < cbt_as_total then
+                    if text.slice(value, cbt_as_index + 1, 1) is "\\" then
+                        give back cbt_as_index + 2
                     end
                 end
                 give back -1
             end
+            set cbt_as_index to cbt_as_index + 1
+            set cbt_as_scanned to cbt_as_scanned + 1
         end
         give back -1
     end
@@ -631,7 +625,7 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                             give back yes
                         end
                         set cbt_sd_v5 to cbt_sd_parts[cbt_sd_index + 2]
-                        if length(cbt_sd_v5) > 9 or text.index_of(cbt_sd_v5, ":") is not nothing then
+                        if length(cbt_sd_v5) is 0 or length(cbt_sd_v5) > 9 or text.index_of(cbt_sd_v5, ":") is not nothing then
                             give back yes
                         end
                         set cbt_sd_v5_num to _sgr_number(cbt_sd_v5)
@@ -646,7 +640,7 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                         set cbt_sd_vk to cbt_sd_index + 2
                         while cbt_sd_vk <= cbt_sd_index + 4
                             set cbt_sd_vt to cbt_sd_parts[cbt_sd_vk]
-                            if length(cbt_sd_vt) > 9 or text.index_of(cbt_sd_vt, ":") is not nothing then
+                            if length(cbt_sd_vt) is 0 or length(cbt_sd_vt) > 9 or text.index_of(cbt_sd_vt, ":") is not nothing then
                                 give back yes
                             end
                             set cbt_sd_vt_num to _sgr_number(cbt_sd_vt)
@@ -677,26 +671,50 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         if start >= cbt_vs_total then
             give back -1
         end
-        set cbt_vs_window_len to cbt_vs_total - start
-        if cbt_vs_window_len > CBT_MAX_PARAMS + 1 then
-            set cbt_vs_window_len to CBT_MAX_PARAMS + 1
+        // Walk characters incrementally up to the terminating m / parameter cap.
+        // This avoids allocating a 257-char window for every minimal SGR sequence.
+        set cbt_vs_limit to start + CBT_MAX_PARAMS + 1
+        if cbt_vs_limit > cbt_vs_total then
+            set cbt_vs_limit to cbt_vs_total
         end
-        set cbt_vs_window to text.slice(value, start, cbt_vs_window_len)
-        set cbt_vs_mpos to text.index_of(cbt_vs_window, "m")
-        if cbt_vs_mpos is nothing then
-            give back -1
+        set cbt_vs_index to start
+        set cbt_vs_digit_run to 0
+        set cbt_vs_has_colon to no
+        set cbt_vs_has_7 to no
+        set cbt_vs_has_8 to no
+        while cbt_vs_index < cbt_vs_limit
+            set cbt_vs_char to text.slice(value, cbt_vs_index, 1)
+            if cbt_vs_char is "m" then
+                if cbt_vs_has_colon or cbt_vs_has_7 or cbt_vs_has_8 then
+                    set cbt_vs_params to text.slice(value, start, cbt_vs_index - start)
+                    if _sgr_is_deceptive(cbt_vs_params) then
+                        give back -1
+                    end
+                end
+                give back cbt_vs_index + 1
+            end
+            if cbt_vs_char is ":" then
+                set cbt_vs_has_colon to yes
+                set cbt_vs_digit_run to 0
+            else if cbt_vs_char is ";" then
+                set cbt_vs_digit_run to 0
+            else if cbt_vs_char is "0" or cbt_vs_char is "1" or cbt_vs_char is "2" or cbt_vs_char is "3" or cbt_vs_char is "4" or cbt_vs_char is "5" or cbt_vs_char is "6" or cbt_vs_char is "7" or cbt_vs_char is "8" or cbt_vs_char is "9" then
+                if cbt_vs_char is "7" then
+                    set cbt_vs_has_7 to yes
+                end
+                if cbt_vs_char is "8" then
+                    set cbt_vs_has_8 to yes
+                end
+                set cbt_vs_digit_run to cbt_vs_digit_run + 1
+                if cbt_vs_digit_run > 9 then
+                    give back -1
+                end
+            else
+                give back -1
+            end
+            set cbt_vs_index to cbt_vs_index + 1
         end
-        if cbt_vs_mpos > CBT_MAX_PARAMS then
-            give back -1
-        end
-        set cbt_vs_params to text.slice(cbt_vs_window, 0, cbt_vs_mpos)
-        if _sgr_chars_ok(cbt_vs_params) is no then
-            give back -1
-        end
-        if _sgr_is_deceptive(cbt_vs_params) then
-            give back -1
-        end
-        give back start + cbt_vs_mpos + 1
+        give back -1
     end
     to _uri_has_forbidden(value)
         for each cbt_uf_bad in ["\\", "\"", "'", "<", ">", "`", "{", "}", "|", "^"]
@@ -706,6 +724,19 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         end
         give back no
     end
+    to _uri_label_all_digits(label)
+        if length(label) is 0 then
+            give back no
+        end
+        set cbt_uld_index to 0
+        while cbt_uld_index < length(label)
+            if text.index_of(CBT_DIGITS, text.slice(label, cbt_uld_index, 1)) is nothing then
+                give back no
+            end
+            set cbt_uld_index to cbt_uld_index + 1
+        end
+        give back yes
+    end
     to _uri_host_ok(host)
         if length(host) is 0 or length(host) > 253 then
             give back no
@@ -714,6 +745,7 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
             give back no
         end
         set cbt_uh_labels to text.split(host, ".")
+        set cbt_uh_all_numeric to yes
         for each cbt_uh_label in cbt_uh_labels
             if length(cbt_uh_label) is 0 or length(cbt_uh_label) > 63 then
                 give back no
@@ -728,6 +760,38 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                 end
                 set cbt_uh_index to cbt_uh_index + 1
             end
+            if _uri_label_all_digits(cbt_uh_label) is no then
+                set cbt_uh_all_numeric to no
+            end
+            // Reject hexadecimal integer/octal-style spoofed hosts such as 0x7f000001.
+            if length(cbt_uh_label) > 1 and text.slice(cbt_uh_label, 0, 1) is "0" then
+                set cbt_uh_rest to text.slice(cbt_uh_label, 1, length(cbt_uh_label) - 1)
+                set cbt_uh_is_hex to yes
+                if length(cbt_uh_rest) > 1 and (text.slice(cbt_uh_rest, 0, 1) is "x" or text.slice(cbt_uh_rest, 0, 1) is "X") then
+                    set cbt_uh_hex_tail to text.slice(cbt_uh_rest, 1, length(cbt_uh_rest) - 1)
+                    set cbt_uh_is_hex to yes
+                    set cbt_uh_hindex to 0
+                    while cbt_uh_hindex < length(cbt_uh_hex_tail)
+                        if text.index_of("0123456789abcdefABCDEF", text.slice(cbt_uh_hex_tail, cbt_uh_hindex, 1)) is nothing then
+                            set cbt_uh_is_hex to no
+                        end
+                        set cbt_uh_hindex to cbt_uh_hindex + 1
+                    end
+                    if cbt_uh_is_hex then
+                        give back no
+                    end
+                end
+            end
+        end
+        // Numeric-only hosts must be canonical dotted-quad IPv4 addresses.
+        if cbt_uh_all_numeric then
+            if _uri_ipv4_ok(host) is no then
+                give back no
+            end
+        end
+        // Reject single-label decimal integer hosts (e.g. 2130706433) which are non-canonical.
+        if length(cbt_uh_labels) is 1 and _uri_label_all_digits(cbt_uh_labels[0]) then
+            give back no
         end
         give back yes
     end
@@ -754,6 +818,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         end
         for each cbt_u4_part in cbt_u4_parts
             if length(cbt_u4_part) is 0 or length(cbt_u4_part) > 3 then
+                give back no
+            end
+            if length(cbt_u4_part) > 1 and text.slice(cbt_u4_part, 0, 1) is "0" then
                 give back no
             end
             set cbt_u4_index to 0
@@ -961,15 +1028,17 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
             give back nothing
         end
         set cbt_po_params_start to start + 2
-        set cbt_po_window_len to cbt_po_total - cbt_po_params_start
-        if cbt_po_window_len > CBT_MAX_PARAMS + 1 then
-            set cbt_po_window_len to CBT_MAX_PARAMS + 1
+        set cbt_po_params_index to cbt_po_params_start
+        set cbt_po_params_len to 0
+        set cbt_po_semi to nothing
+        while cbt_po_params_index < cbt_po_total and cbt_po_params_len <= CBT_MAX_PARAMS
+            if text.slice(value, cbt_po_params_index, 1) is ";" then
+                set cbt_po_semi to cbt_po_params_len
+                break
+            end
+            set cbt_po_params_index to cbt_po_params_index + 1
+            set cbt_po_params_len to cbt_po_params_len + 1
         end
-        if cbt_po_window_len < 0 then
-            give back nothing
-        end
-        set cbt_po_params_window to text.slice(value, cbt_po_params_start, cbt_po_window_len)
-        set cbt_po_semi to text.index_of(cbt_po_params_window, ";")
         if cbt_po_semi is nothing then
             give back nothing
         end
@@ -987,37 +1056,35 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         if cbt_po_uri_start > cbt_po_total then
             give back nothing
         end
-        set cbt_po_uri_max to cbt_po_total - cbt_po_uri_start
-        if cbt_po_uri_max > CBT_MAX_URI + 3 then
-            set cbt_po_uri_max to CBT_MAX_URI + 3
-        end
-        set cbt_po_uri_window to text.slice(value, cbt_po_uri_start, cbt_po_uri_max)
-        set cbt_po_bel to text.index_of(cbt_po_uri_window, CBT_BEL)
-        set cbt_po_st to text.index_of(cbt_po_uri_window, CBT_C1_ST)
-        set cbt_po_esc to text.index_of(cbt_po_uri_window, CBT_ESC)
+        // Locate the first OSC terminator incrementally instead of slicing a
+        // fixed 2051-char window for every hyperlink.
         set cbt_po_term to nothing
         set cbt_po_term_kind to ""
-        if cbt_po_bel is not nothing then
-            set cbt_po_term to cbt_po_bel
-            set cbt_po_term_kind to "bel"
+        set cbt_po_scan to cbt_po_uri_start
+        set cbt_po_offset to 0
+        set cbt_po_scan_limit to cbt_po_uri_start + CBT_MAX_URI + 2
+        if cbt_po_scan_limit > cbt_po_total then
+            set cbt_po_scan_limit to cbt_po_total
         end
-        if cbt_po_st is not nothing then
-            if cbt_po_term is nothing then
-                set cbt_po_term to cbt_po_st
-                set cbt_po_term_kind to "st"
-            else if cbt_po_st < cbt_po_term then
-                set cbt_po_term to cbt_po_st
-                set cbt_po_term_kind to "st"
+        while cbt_po_scan < cbt_po_scan_limit
+            set cbt_po_char to text.slice(value, cbt_po_scan, 1)
+            if cbt_po_char is CBT_BEL then
+                set cbt_po_term to cbt_po_offset
+                set cbt_po_term_kind to "bel"
+                break
             end
-        end
-        if cbt_po_esc is not nothing then
-            if cbt_po_term is nothing then
-                set cbt_po_term to cbt_po_esc
-                set cbt_po_term_kind to "esc"
-            else if cbt_po_esc < cbt_po_term then
-                set cbt_po_term to cbt_po_esc
-                set cbt_po_term_kind to "esc"
+            if cbt_po_char is CBT_C1_ST then
+                set cbt_po_term to cbt_po_offset
+                set cbt_po_term_kind to "st"
+                break
             end
+            if cbt_po_char is CBT_ESC then
+                set cbt_po_term to cbt_po_offset
+                set cbt_po_term_kind to "esc"
+                break
+            end
+            set cbt_po_scan to cbt_po_scan + 1
+            set cbt_po_offset to cbt_po_offset + 1
         end
         if cbt_po_term is nothing then
             give back nothing
@@ -1067,10 +1134,13 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         set cbt_fo_have to no
         for each cbt_fo_name in names
             if _has(options, cbt_fo_name) then
-                set cbt_fo_value to _switch(_field(options, cbt_fo_name, fallback), fallback)
-                if not cbt_fo_have then
-                    set cbt_fo_selected to cbt_fo_value
-                    set cbt_fo_have to yes
+                set cbt_fo_raw to _field(options, cbt_fo_name, fallback)
+                if cbt_fo_raw is not nothing then
+                    set cbt_fo_value to _switch(cbt_fo_raw, fallback)
+                    if not cbt_fo_have then
+                        set cbt_fo_selected to cbt_fo_value
+                        set cbt_fo_have to yes
+                    end
                 end
             end
         end
@@ -1110,30 +1180,434 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         give back regex.is_match(value, CBT_ASCII_PRINTABLE_PATTERN)
     end
     to _sgr_state_after(params_text, was_open)
-        // Track SGR state conservatively: only a full reset (empty or 0 code)
-        // closes styling; partial resets such as 39/49 leave other attributes open.
+        // Parse SGR parameters sequentially so extended color arguments
+        // (38/48/58;5;n and 38/48/58;2;r;g;b) are consumed as arguments and
+        // cannot masquerade as a trailing reset code.
         if length(params_text) is 0 then
             give back no
         end
-        // Each token overwrites the previous state, so only the final
-        // semicolon-separated token decides whether styling is reset.
-        set cbt_ss_last to text.last_index_of(params_text, ";")
-        set cbt_ss_code to params_text
-        if cbt_ss_last is not nothing then
-            set cbt_ss_code to text.slice(params_text, cbt_ss_last + 1, length(params_text) - cbt_ss_last - 1)
-        end
-        if text.index_of(cbt_ss_code, ":") is not nothing then
-            // Valid colon tokens only carry non-resetting extended attributes.
+        // Fast path for ordinary SGR parameter lists with no extended color or
+        // colon-form tokens: only the final semicolon token can decide reset.
+        if text.index_of(params_text, ":") is nothing and text.index_of(params_text, "38") is nothing and text.index_of(params_text, "48") is nothing and text.index_of(params_text, "58") is nothing then
+            set cbt_ss_last to text.last_index_of(params_text, ";")
+            set cbt_ss_tail to params_text
+            if cbt_ss_last is not nothing then
+                set cbt_ss_tail to text.slice(params_text, cbt_ss_last + 1, length(params_text) - cbt_ss_last - 1)
+            end
+            if length(cbt_ss_tail) is 0 then
+                give back no
+            end
+            set cbt_ss_tail_code to _sgr_number(cbt_ss_tail)
+            if cbt_ss_tail_code is 0 then
+                give back no
+            end
             give back yes
         end
-        set cbt_ss_number to _sgr_number(cbt_ss_code)
-        if cbt_ss_number is 0 then
-            give back no
+        set cbt_ss_parts to text.split(params_text, ";")
+        set cbt_ss_total to length(cbt_ss_parts)
+        set cbt_ss_index to 0
+        set cbt_ss_open to was_open
+        while cbt_ss_index < cbt_ss_total
+            set cbt_ss_token to cbt_ss_parts[cbt_ss_index]
+            if text.index_of(cbt_ss_token, ":") is not nothing then
+                // Valid colon-form extended color/underline tokens only set
+                // attributes; fail closed if their leading code is ambiguous.
+                set cbt_ss_colon_pos to text.index_of(cbt_ss_token, ":")
+                set cbt_ss_colon_head to text.slice(cbt_ss_token, 0, cbt_ss_colon_pos)
+                if length(cbt_ss_colon_head) is 0 then
+                    give back yes
+                end
+                set cbt_ss_colon_code to _sgr_number(cbt_ss_colon_head)
+                if cbt_ss_colon_code < 0 or cbt_ss_colon_code is 0 then
+                    give back yes
+                end
+                set cbt_ss_open to yes
+                set cbt_ss_index to cbt_ss_index + 1
+            else
+                if length(cbt_ss_token) is 0 then
+                    set cbt_ss_code to 0
+                else
+                    set cbt_ss_code to _sgr_number(cbt_ss_token)
+                end
+                if cbt_ss_code < 0 then
+                    give back yes
+                end
+                if cbt_ss_code is 38 or cbt_ss_code is 48 or cbt_ss_code is 58 then
+                    if cbt_ss_index + 1 >= cbt_ss_total then
+                        give back yes
+                    end
+                    set cbt_ss_mode_token to cbt_ss_parts[cbt_ss_index + 1]
+                    if length(cbt_ss_mode_token) is 0 then
+                        give back yes
+                    end
+                    set cbt_ss_mode to _sgr_number(cbt_ss_mode_token)
+                    if cbt_ss_mode is 5 then
+                        if cbt_ss_index + 2 >= cbt_ss_total then
+                            give back yes
+                        end
+                        if length(cbt_ss_parts[cbt_ss_index + 2]) is 0 then
+                            give back yes
+                        end
+                        set cbt_ss_advance to 3
+                    else if cbt_ss_mode is 2 then
+                        if cbt_ss_index + 4 >= cbt_ss_total then
+                            give back yes
+                        end
+                        set cbt_ss_arg_index to 2
+                        while cbt_ss_arg_index <= 4
+                            if length(cbt_ss_parts[cbt_ss_index + cbt_ss_arg_index]) is 0 then
+                                give back yes
+                            end
+                            set cbt_ss_arg_index to cbt_ss_arg_index + 1
+                        end
+                        set cbt_ss_advance to 5
+                    else
+                        give back yes
+                    end
+                    set cbt_ss_open to yes
+                    set cbt_ss_index to cbt_ss_index + cbt_ss_advance
+                else
+                    if cbt_ss_code is 0 then
+                        set cbt_ss_open to no
+                    else
+                        set cbt_ss_open to yes
+                    end
+                    set cbt_ss_index to cbt_ss_index + 1
+                end
+            end
         end
-        give back yes
+        give back cbt_ss_open
+    end
+    to _bytes_text_range(source, start, finish)
+        set cbt_btr_bytes to []
+        set cbt_btr_index to start
+        while cbt_btr_index < finish
+            set cbt_btr_bytes to push(cbt_btr_bytes, source[cbt_btr_index])
+            set cbt_btr_index to cbt_btr_index + 1
+        end
+        give back bytes.text(cbt_btr_bytes)
+    end
+    to _ascii_sgr_end_bytes(source, start)
+        set cbt_asb_total to length(source)
+        if start >= cbt_asb_total then
+            give back -1
+        end
+        set cbt_asb_limit to start + CBT_MAX_PARAMS + 1
+        if cbt_asb_limit > cbt_asb_total then
+            set cbt_asb_limit to cbt_asb_total
+        end
+        set cbt_asb_index to start
+        set cbt_asb_digit_run to 0
+        set cbt_asb_has_colon to no
+        set cbt_asb_has_7 to no
+        set cbt_asb_has_8 to no
+        while cbt_asb_index < cbt_asb_limit
+            set cbt_asb_byte to source[cbt_asb_index]
+            if cbt_asb_byte is 109 then
+                if cbt_asb_has_colon or cbt_asb_has_7 or cbt_asb_has_8 then
+                    if _sgr_is_deceptive(_bytes_text_range(source, start, cbt_asb_index)) then
+                        give back -1
+                    end
+                end
+                give back cbt_asb_index + 1
+            end
+            if cbt_asb_byte is 58 then
+                set cbt_asb_has_colon to yes
+                set cbt_asb_digit_run to 0
+            else if cbt_asb_byte is 59 then
+                set cbt_asb_digit_run to 0
+            else if cbt_asb_byte >= 48 and cbt_asb_byte <= 57 then
+                if cbt_asb_byte is 55 then
+                    set cbt_asb_has_7 to yes
+                end
+                if cbt_asb_byte is 56 then
+                    set cbt_asb_has_8 to yes
+                end
+                set cbt_asb_digit_run to cbt_asb_digit_run + 1
+                if cbt_asb_digit_run > 9 then
+                    give back -1
+                end
+            else
+                give back -1
+            end
+            set cbt_asb_index to cbt_asb_index + 1
+        end
+        give back -1
+    end
+    to _ascii_osc_parse_bytes(source, start)
+        set cbt_aob_total to length(source)
+        if start + 2 > cbt_aob_total then
+            give back nothing
+        end
+        if source[start] is not 56 or source[start + 1] is not 59 then
+            give back nothing
+        end
+        set cbt_aob_params_start to start + 2
+        set cbt_aob_index to cbt_aob_params_start
+        set cbt_aob_params_len to 0
+        set cbt_aob_semi to nothing
+        while cbt_aob_index < cbt_aob_total and cbt_aob_params_len <= CBT_MAX_PARAMS
+            set cbt_aob_byte to source[cbt_aob_index]
+            if cbt_aob_byte is 59 then
+                set cbt_aob_semi to cbt_aob_params_len
+                break
+            end
+            if cbt_aob_byte < 33 or cbt_aob_byte > 126 then
+                give back nothing
+            end
+            set cbt_aob_index to cbt_aob_index + 1
+            set cbt_aob_params_len to cbt_aob_params_len + 1
+        end
+        if cbt_aob_semi is nothing then
+            give back nothing
+        end
+        if cbt_aob_semi > CBT_MAX_PARAMS then
+            give back nothing
+        end
+        set cbt_aob_uri_start to cbt_aob_params_start + cbt_aob_semi + 1
+        if cbt_aob_uri_start - start > CBT_MAX_OSC then
+            give back nothing
+        end
+        if cbt_aob_uri_start > cbt_aob_total then
+            give back nothing
+        end
+        set cbt_aob_term to nothing
+        set cbt_aob_term_kind to ""
+        set cbt_aob_scan to cbt_aob_uri_start
+        set cbt_aob_offset to 0
+        set cbt_aob_scan_limit to cbt_aob_uri_start + CBT_MAX_URI + 2
+        if cbt_aob_scan_limit > cbt_aob_total then
+            set cbt_aob_scan_limit to cbt_aob_total
+        end
+        while cbt_aob_scan < cbt_aob_scan_limit
+            set cbt_aob_byte to source[cbt_aob_scan]
+            if cbt_aob_byte is 7 then
+                set cbt_aob_term to cbt_aob_offset
+                set cbt_aob_term_kind to "bel"
+                break
+            end
+            if cbt_aob_byte is 156 then
+                set cbt_aob_term to cbt_aob_offset
+                set cbt_aob_term_kind to "st"
+                break
+            end
+            if cbt_aob_byte is 27 then
+                set cbt_aob_term to cbt_aob_offset
+                set cbt_aob_term_kind to "esc"
+                break
+            end
+            set cbt_aob_scan to cbt_aob_scan + 1
+            set cbt_aob_offset to cbt_aob_offset + 1
+        end
+        if cbt_aob_term is nothing then
+            give back nothing
+        end
+        set cbt_aob_term_abs to cbt_aob_uri_start + cbt_aob_term
+        if cbt_aob_term_abs - start > CBT_MAX_OSC then
+            give back nothing
+        end
+        if cbt_aob_term_abs - cbt_aob_uri_start > CBT_MAX_URI then
+            give back nothing
+        end
+        set cbt_aob_end to -1
+        if cbt_aob_term_kind is "esc" then
+            if cbt_aob_term_abs + 1 >= cbt_aob_total then
+                give back nothing
+            end
+            if source[cbt_aob_term_abs + 1] is not 92 then
+                give back nothing
+            end
+            set cbt_aob_end to cbt_aob_term_abs + 2
+        else
+            set cbt_aob_end to cbt_aob_term_abs + 1
+        end
+        set cbt_aob_uri_index to cbt_aob_uri_start
+        while cbt_aob_uri_index < cbt_aob_term_abs
+            set cbt_aob_uri_byte to source[cbt_aob_uri_index]
+            if cbt_aob_uri_byte < 33 or cbt_aob_uri_byte > 126 then
+                give back nothing
+            end
+            set cbt_aob_uri_index to cbt_aob_uri_index + 1
+        end
+        set cbt_aob_uri_len to cbt_aob_term_abs - cbt_aob_uri_start
+        set cbt_aob_close to no
+        set cbt_aob_uri to ""
+        if cbt_aob_uri_len is 0 then
+            if cbt_aob_params_len > 0 then
+                give back nothing
+            end
+            set cbt_aob_close to yes
+        else
+            set cbt_aob_uri to _bytes_text_range(source, cbt_aob_uri_start, cbt_aob_term_abs)
+            if _valid_uri(cbt_aob_uri) is no then
+                give back nothing
+            end
+        end
+        give back {stop: cbt_aob_end, uri: cbt_aob_uri, close: cbt_aob_close}
+    end
+    to _ansi_skip_escape_bytes(source, index)
+        set cbt_aseb_total to length(source)
+        if index + 1 >= cbt_aseb_total then
+            give back -1
+        end
+        set cbt_aseb_next to source[index + 1]
+        if cbt_aseb_next is 91 then
+            give back _ascii_sgr_end_bytes(source, index + 2)
+        end
+        if cbt_aseb_next is 93 then
+            set cbt_aseb_rec to _ascii_osc_parse_bytes(source, index + 2)
+            if cbt_aseb_rec is nothing then
+                give back -1
+            end
+            give back cbt_aseb_rec.stop
+        end
+        give back -1
+    end
+    to _ascii_display_width_limit(value, limit)
+        set cbt_adw_source to bytes.from_text(value)
+        set cbt_adw_total to length(cbt_adw_source)
+        set cbt_adw_index to 0
+        set cbt_adw_width to 0
+        while cbt_adw_index < cbt_adw_total
+            set cbt_adw_byte to cbt_adw_source[cbt_adw_index]
+            if cbt_adw_byte is 27 then
+                set cbt_adw_next to _ansi_skip_escape_bytes(cbt_adw_source, cbt_adw_index)
+                if cbt_adw_next < 0 then
+                    _fail("text contains a malformed escape sequence")
+                    give back 0
+                end
+                set cbt_adw_index to cbt_adw_next
+            else
+                if cbt_adw_byte >= 32 and cbt_adw_byte is not 127 then
+                    set cbt_adw_width to cbt_adw_width + 1
+                end
+                set cbt_adw_index to cbt_adw_index + 1
+                if limit is not nothing then
+                    if cbt_adw_width > limit then
+                        give back limit + 1
+                    end
+                end
+            end
+        end
+        give back cbt_adw_width
+    end
+    to _validate_ascii_control_text(value, label, policy)
+        set cbt_vac_source to bytes.from_text(value)
+        set cbt_vac_total to length(cbt_vac_source)
+        set cbt_vac_index to 0
+        set cbt_vac_parts to []
+        set cbt_vac_sgr_open to no
+        set cbt_vac_active to no
+        set cbt_vac_uri to ""
+        set cbt_vac_text_bytes to []
+        while cbt_vac_index < cbt_vac_total
+            set cbt_vac_byte to cbt_vac_source[cbt_vac_index]
+            if cbt_vac_byte is 27 then
+                if cbt_vac_index + 1 >= cbt_vac_total then
+                    _fail(label + " contains a truncated escape sequence")
+                end
+                set cbt_vac_next to cbt_vac_source[cbt_vac_index + 1]
+                if cbt_vac_next is 91 then
+                    set cbt_vac_end to _ascii_sgr_end_bytes(cbt_vac_source, cbt_vac_index + 2)
+                    if cbt_vac_end < 0 then
+                        _fail(label + " contains a malformed or deceptive SGR sequence")
+                    end
+                    if policy.strip is no and policy.sgr is no then
+                        _fail(label + " contains escape sequences; enable allow_ansi to preserve SGR")
+                    end
+                    if cbt_vac_end is cbt_vac_index + 3 then
+                        set cbt_vac_sgr_open to no
+                    else
+                        set cbt_vac_params to _bytes_text_range(cbt_vac_source, cbt_vac_index + 2, cbt_vac_end - 1)
+                        set cbt_vac_sgr_open to _sgr_state_after(cbt_vac_params, cbt_vac_sgr_open)
+                    end
+                    set cbt_vac_index to cbt_vac_end
+                else if cbt_vac_next is 93 then
+                    set cbt_vac_rec to _ascii_osc_parse_bytes(cbt_vac_source, cbt_vac_index + 2)
+                    if cbt_vac_rec is nothing then
+                        _fail(label + " contains a malformed or unsafe OSC-8 sequence")
+                    end
+                    set cbt_vac_state to {active: cbt_vac_active, uri: cbt_vac_uri, text: ""}
+                    if cbt_vac_active then
+                        set cbt_vac_state.text to bytes.text(cbt_vac_text_bytes)
+                    end
+                    set cbt_vac_new to _osc8_update(cbt_vac_rec, policy, cbt_vac_state)
+                    set cbt_vac_active to cbt_vac_new.active
+                    set cbt_vac_uri to cbt_vac_new.uri
+                    set cbt_vac_text_bytes to []
+                    set cbt_vac_index to cbt_vac_rec.stop
+                else
+                    _fail(label + " contains an unsupported escape sequence")
+                end
+            else
+                if cbt_vac_byte < 32 or cbt_vac_byte is 127 then
+                    _fail(label + " must not contain line breaks or control characters")
+                end
+                if cbt_vac_active then
+                    set cbt_vac_text_bytes to push(cbt_vac_text_bytes, cbt_vac_byte)
+                end
+                if policy.strip then
+                    set cbt_vac_parts to push(cbt_vac_parts, cbt_vac_byte)
+                end
+                set cbt_vac_index to cbt_vac_index + 1
+            end
+        end
+        if cbt_vac_active then
+            _fail(label + " contains an unclosed OSC-8 hyperlink")
+        end
+        if policy.strip then
+            give back bytes.text(cbt_vac_parts)
+        end
+        if cbt_vac_sgr_open then
+            give back value + CBT_ESC + "[0m"
+        end
+        give back value
     end
     to _has_raw_control(value)
         give back regex.is_match(value, CBT_RAW_CONTROL_PATTERN)
+    end
+    to _has_invalid_utf8(value)
+        set cbt_iu_len to length(value)
+        set cbt_iu_index to 0
+        while cbt_iu_index < cbt_iu_len
+            if _char_code(text.slice(value, cbt_iu_index, 1)) < 0 then
+                give back yes
+            end
+            set cbt_iu_index to cbt_iu_index + 1
+        end
+        give back no
+    end
+    to _has_invalid_format(value)
+        set cbt_hf_len to length(value)
+        set cbt_hf_index to 0
+        set cbt_hf_prev_base to 0
+        while cbt_hf_index < cbt_hf_len
+            set cbt_hf_code to _char_code(text.slice(value, cbt_hf_index, 1))
+            if cbt_hf_code is 8205 then
+                // Zero-width joiner is permitted (including standalone) as a
+                // zero-width mark; it is not a bidi/control spoof character.
+                set cbt_hf_prev_base to 0
+            else if cbt_hf_code is 173 or cbt_hf_code is 6158 or cbt_hf_code is 8204 or cbt_hf_code is 8206 or cbt_hf_code is 8207 then
+                give back yes
+            else if _is_emoji_zwj_base(cbt_hf_code) then
+                set cbt_hf_prev_base to cbt_hf_code
+            else if cbt_hf_code is not 65039 and cbt_hf_code is not 65038 and cbt_hf_code is not 8419 and not (cbt_hf_code >= 127995 and cbt_hf_code <= 127999) then
+                set cbt_hf_prev_base to 0
+            end
+            set cbt_hf_index to cbt_hf_index + 1
+        end
+        give back no
+    end
+    to _has_invalid_text(value)
+        set cbt_it_len to length(value)
+        set cbt_it_index to 0
+        while cbt_it_index < cbt_it_len
+            if _char_code(text.slice(value, cbt_it_index, 1)) < 0 then
+                give back yes
+            end
+            set cbt_it_index to cbt_it_index + 1
+        end
+        give back no
     end
     to _validate_text(value, label, policy)
         if length(value) > CBT_MAX_TEXT then
@@ -1142,9 +1616,56 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         if _ascii_printable(value) then
             give back value
         end
+        if regex.is_match(value, CBT_CJK_PATTERN) then
+            give back value
+        end
+        // ASCII-only text cannot contain malformed UTF-8 or non-ASCII format spoof characters.
+        set cbt_vt_ascii_only to regex.is_match(value, CBT_ASCII_ONLY_PATTERN)
+        if not cbt_vt_ascii_only then
+            if _has_invalid_text(value) then
+                _fail(label + " contains invalid UTF-8 text")
+            end
+            if _has_invalid_format(value) then
+                _fail(label + " must not contain line breaks or control characters")
+            end
+        end
         // Plain non-control Unicode has no escape/control grammar to validate.
         if _has_raw_control(value) is no then
             give back value
+        end
+        if cbt_vt_ascii_only then
+            if regex.is_match(value, CBT_SAFE_SGR_TEXT_PATTERN) and not regex.is_match(value, CBT_LONG_SGR_PATTERN) then
+                if policy.strip then
+                    give back regex.replace(value, CBT_SAFE_SGR_SEQUENCE_PATTERN, "")
+                end
+                if policy.sgr is no then
+                    _fail(label + " contains escape sequences; enable allow_ansi to preserve SGR")
+                end
+                // Determine whether the final safe SGR sequence leaves styling open.
+                set cbt_vt_last_esc to text.last_index_of(value, CBT_ESC)
+                set cbt_vt_tail to text.slice(value, cbt_vt_last_esc, length(value) - cbt_vt_last_esc)
+                set cbt_vt_tail_m to text.index_of(cbt_vt_tail, "m")
+                set cbt_vt_sgr_params to text.slice(cbt_vt_tail, 2, cbt_vt_tail_m - 2)
+                if _sgr_state_after(cbt_vt_sgr_params, no) then
+                    give back value + CBT_ESC + "[0m"
+                end
+                give back value
+            end
+            if regex.is_match(value, CBT_SAFE_OSC8_TEXT_PATTERN) and not regex.is_match(value, CBT_LONG_SAFE_OSC8_URI_PATTERN) then
+                if policy.strip then
+                    set cbt_vt_stripped to regex.replace(value, CBT_SAFE_OSC8_OPEN_PATTERN, "")
+                    give back regex.replace(cbt_vt_stripped, CBT_SAFE_OSC8_CLOSE_PATTERN, "")
+                end
+                if policy.links is no then
+                    _fail("hyperlinks are disabled; enable allow_links to preserve OSC-8")
+                end
+                // All links in this safe subset are closed in open/text/close order.
+                // Mismatch checks still need the detailed text-vs-URI comparison.
+                if policy.mismatch then
+                    give back value
+                end
+            end
+            give back _validate_ascii_control_text(value, label, policy)
         end
         set cbt_vt_parts to []
         set cbt_vt_state_parts to []
@@ -1168,8 +1689,12 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                     if policy.strip is no and policy.sgr is no then
                         _fail(label + " contains escape sequences; enable allow_ansi to preserve SGR")
                     end
-                    set cbt_vt_sgr_params to text.slice(value, cbt_vt_index + 2, cbt_vt_end - cbt_vt_index - 3)
-                    set cbt_vt_sgr_open to _sgr_state_after(cbt_vt_sgr_params, cbt_vt_sgr_open)
+                    if cbt_vt_end is cbt_vt_index + 3 then
+                        set cbt_vt_sgr_open to no
+                    else
+                        set cbt_vt_sgr_params to text.slice(value, cbt_vt_index + 2, cbt_vt_end - cbt_vt_index - 3)
+                        set cbt_vt_sgr_open to _sgr_state_after(cbt_vt_sgr_params, cbt_vt_sgr_open)
+                    end
                     set cbt_vt_index to cbt_vt_end
                 else if cbt_vt_next is "]" then
                     set cbt_vt_rec to _parse_osc8(value, cbt_vt_index + 2)
@@ -1193,8 +1718,12 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                 if policy.strip is no and policy.sgr is no then
                     _fail(label + " contains escape sequences; enable allow_ansi to preserve SGR")
                 end
-                set cbt_vt_sgr_params to text.slice(value, cbt_vt_index + 1, cbt_vt_end - cbt_vt_index - 2)
-                set cbt_vt_sgr_open to _sgr_state_after(cbt_vt_sgr_params, cbt_vt_sgr_open)
+                if cbt_vt_end is cbt_vt_index + 2 then
+                    set cbt_vt_sgr_open to no
+                else
+                    set cbt_vt_sgr_params to text.slice(value, cbt_vt_index + 1, cbt_vt_end - cbt_vt_index - 2)
+                    set cbt_vt_sgr_open to _sgr_state_after(cbt_vt_sgr_params, cbt_vt_sgr_open)
+                end
                 set cbt_vt_index to cbt_vt_end
             else if cbt_vt_char is CBT_C1_OSC then
                 set cbt_vt_rec to _parse_osc8(value, cbt_vt_index + 1)
@@ -1257,72 +1786,116 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
             end
             give back cbt_dw_cjk
         end
-        set cbt_dw_text to _strip_ansi(value)
-        if cbt_dw_text is nothing then
-            _fail("text contains a malformed escape sequence")
-            give back 0
+        if regex.is_match(value, CBT_SAFE_SGR_TEXT_PATTERN) and not regex.is_match(value, CBT_LONG_SGR_PATTERN) then
+            set cbt_dw_plain to regex.replace(value, CBT_SAFE_SGR_SEQUENCE_PATTERN, "")
+            set cbt_dw_plain_width to length(cbt_dw_plain)
+            if limit is not nothing then
+                if cbt_dw_plain_width > limit then
+                    give back limit + 1
+                end
+            end
+            give back cbt_dw_plain_width
         end
+        if regex.is_match(value, CBT_SAFE_OSC8_TEXT_PATTERN) and not regex.is_match(value, CBT_LONG_SAFE_OSC8_URI_PATTERN) then
+            set cbt_dw_link_plain to regex.replace(value, CBT_SAFE_OSC8_OPEN_PATTERN, "")
+            set cbt_dw_link_plain to regex.replace(cbt_dw_link_plain, CBT_SAFE_OSC8_CLOSE_PATTERN, "")
+            set cbt_dw_link_width to length(cbt_dw_link_plain)
+            if limit is not nothing then
+                if cbt_dw_link_width > limit then
+                    give back limit + 1
+                end
+            end
+            give back cbt_dw_link_width
+        end
+        if regex.is_match(value, CBT_ASCII_ONLY_PATTERN) then
+            give back _ascii_display_width_limit(value, limit)
+        end
+        // Measure in place, skipping validated ANSI sequences without building
+        // a stripped copy of the cell.
         set cbt_dw_total to 0
         set cbt_dw_index to 0
         set cbt_dw_prev_width to 0
         set cbt_dw_prev_code to 0
         set cbt_dw_join_next to no
-        set cbt_dw_len to length(cbt_dw_text)
+        set cbt_dw_len to length(value)
         while cbt_dw_index < cbt_dw_len
-            set cbt_dw_char to text.slice(cbt_dw_text, cbt_dw_index, 1)
-            set cbt_dw_code to _char_code(cbt_dw_char)
-            if cbt_dw_code is 8205 then
-                set cbt_dw_join_next to yes
-                set cbt_dw_index to cbt_dw_index + 1
-            else if cbt_dw_code >= 127995 and cbt_dw_code <= 127999 and _is_emoji_modifier_base(cbt_dw_prev_code) then
-                if cbt_dw_total > 0 and cbt_dw_prev_width < 2 then
-                    set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
-                    set cbt_dw_prev_width to 2
+            set cbt_dw_char to text.slice(value, cbt_dw_index, 1)
+            if cbt_dw_char is CBT_ESC then
+                set cbt_dw_next to _ansi_skip_escape(value, cbt_dw_index)
+                if cbt_dw_next < 0 then
+                    _fail("text contains a malformed escape sequence")
+                    give back 0
                 end
-                set cbt_dw_join_next to no
-                set cbt_dw_index to cbt_dw_index + 1
-            else if cbt_dw_code is 65038 then
-                // VS15 requests text presentation, narrowing emoji bases to 1 cell.
-                if _is_emoji_presentation(cbt_dw_prev_code) then
-                    if cbt_dw_total > 0 and cbt_dw_prev_width > 1 then
-                        set cbt_dw_total to cbt_dw_total - (cbt_dw_prev_width - 1)
-                        set cbt_dw_prev_width to 1
-                    end
+                set cbt_dw_index to cbt_dw_next
+            else if cbt_dw_char is CBT_C1_CSI then
+                set cbt_dw_next to _ansi_skip_csi(value, cbt_dw_index + 1)
+                if cbt_dw_next < 0 then
+                    _fail("text contains a malformed escape sequence")
+                    give back 0
                 end
-                set cbt_dw_join_next to no
-                set cbt_dw_index to cbt_dw_index + 1
-            else if cbt_dw_code is 65039 or cbt_dw_code is 8419 then
-                if cbt_dw_code is 8419 then
-                    if cbt_dw_total > 0 and cbt_dw_prev_width < 2 then
-                        set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
-                        set cbt_dw_prev_width to 2
-                    end
-                else if _is_emoji_presentation(cbt_dw_prev_code) then
-                    if cbt_dw_total > 0 and cbt_dw_prev_width < 2 then
-                        set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
-                        set cbt_dw_prev_width to 2
-                    end
+                set cbt_dw_index to cbt_dw_next
+            else if cbt_dw_char is CBT_C1_DCS or cbt_dw_char is CBT_C1_SOS or cbt_dw_char is CBT_C1_OSC or cbt_dw_char is CBT_C1_PM or cbt_dw_char is CBT_C1_APC then
+                set cbt_dw_next to _ansi_skip_string(value, cbt_dw_index + 1)
+                if cbt_dw_next < 0 then
+                    _fail("text contains a malformed escape sequence")
+                    give back 0
                 end
-                set cbt_dw_join_next to no
-                set cbt_dw_index to cbt_dw_index + 1
+                set cbt_dw_index to cbt_dw_next
             else
-                set cbt_dw_width to _char_width(cbt_dw_code)
-                if cbt_dw_width is 0 then
+                set cbt_dw_code to _char_code(cbt_dw_char)
+                if cbt_dw_code is 8205 then
+                    set cbt_dw_join_next to yes
                     set cbt_dw_index to cbt_dw_index + 1
-                else if cbt_dw_join_next and _is_emoji_zwj_base(cbt_dw_prev_code) and _is_emoji_zwj_base(cbt_dw_code) then
-                    if cbt_dw_width > cbt_dw_prev_width then
-                        set cbt_dw_total to cbt_dw_total + (cbt_dw_width - cbt_dw_prev_width)
-                        set cbt_dw_prev_width to cbt_dw_width
+                else if cbt_dw_code >= 127995 and cbt_dw_code <= 127999 and _is_emoji_modifier_base(cbt_dw_prev_code) then
+                    if cbt_dw_total > 0 and cbt_dw_prev_width < 2 then
+                        set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
+                        set cbt_dw_prev_width to 2
                     end
-                    set cbt_dw_prev_code to cbt_dw_code
+                    set cbt_dw_join_next to no
+                    set cbt_dw_index to cbt_dw_index + 1
+                else if cbt_dw_code is 65038 then
+                    // VS15 requests text presentation, narrowing emoji bases to 1 cell.
+                    if _is_emoji_presentation(cbt_dw_prev_code) then
+                        if cbt_dw_total > 0 and cbt_dw_prev_width > 1 then
+                            set cbt_dw_total to cbt_dw_total - (cbt_dw_prev_width - 1)
+                            set cbt_dw_prev_width to 1
+                        end
+                    end
+                    set cbt_dw_join_next to no
+                    set cbt_dw_index to cbt_dw_index + 1
+                else if cbt_dw_code is 65039 or cbt_dw_code is 8419 then
+                    if cbt_dw_code is 8419 then
+                        if cbt_dw_total > 0 and cbt_dw_prev_width < 2 then
+                            set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
+                            set cbt_dw_prev_width to 2
+                        end
+                    else if _is_emoji_presentation(cbt_dw_prev_code) then
+                        if cbt_dw_total > 0 and cbt_dw_prev_width < 2 then
+                            set cbt_dw_total to cbt_dw_total + (2 - cbt_dw_prev_width)
+                            set cbt_dw_prev_width to 2
+                        end
+                    end
                     set cbt_dw_join_next to no
                     set cbt_dw_index to cbt_dw_index + 1
                 else
-                    set cbt_dw_total to cbt_dw_total + cbt_dw_width
-                    set cbt_dw_prev_width to cbt_dw_width
-                    set cbt_dw_prev_code to cbt_dw_code
-                    set cbt_dw_join_next to no
-                    set cbt_dw_index to cbt_dw_index + 1
+                    set cbt_dw_width to _char_width(cbt_dw_code)
+                    if cbt_dw_width is 0 then
+                        set cbt_dw_index to cbt_dw_index + 1
+                    else if cbt_dw_join_next and _is_emoji_zwj_base(cbt_dw_prev_code) and _is_emoji_zwj_base(cbt_dw_code) then
+                        if cbt_dw_width > cbt_dw_prev_width then
+                            set cbt_dw_total to cbt_dw_total + (cbt_dw_width - cbt_dw_prev_width)
+                            set cbt_dw_prev_width to cbt_dw_width
+                        end
+                        set cbt_dw_prev_code to cbt_dw_code
+                        set cbt_dw_join_next to no
+                        set cbt_dw_index to cbt_dw_index + 1
+                    else
+                        set cbt_dw_total to cbt_dw_total + cbt_dw_width
+                        set cbt_dw_prev_width to cbt_dw_width
+                        set cbt_dw_prev_code to cbt_dw_code
+                        set cbt_dw_join_next to no
+                        set cbt_dw_index to cbt_dw_index + 1
+                    end
                 end
             end
             if limit is not nothing then
@@ -1394,6 +1967,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         end
         if not is_text(value) then
             _fail("alignment must be text")
+        end
+        if length(value) > CBT_MAX_ALIGN_CHARS then
+            _fail("alignment must not exceed " + to_text(CBT_MAX_ALIGN_CHARS) + " characters")
         end
         set cbt_align_word to text.lowercase(text.trim(_reject_controls(value, "alignment")))
         if cbt_align_word is "left" or cbt_align_word is "start" or cbt_align_word is "l" then
@@ -1596,6 +2172,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         if length(value) > CBT_MAX_COLUMNS then
             _fail("alignment list must not exceed " + to_text(CBT_MAX_COLUMNS) + " entries")
         end
+        if length(value) > count then
+            _fail("alignment list must not exceed " + to_text(count) + " columns")
+        end
         set cbt_aligns_values to []
         set cbt_aligns_pos to 0
         while cbt_aligns_pos < length(value)
@@ -1632,15 +2211,18 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
     to _table_requested_widths(options)
         set cbt_trw_selected to nothing
         set cbt_trw_have to no
-        if _has(options, "column_widths") then
-            set cbt_trw_selected to _table_normalize_widths(_field(options, "column_widths", nothing))
-            set cbt_trw_have to yes
-        end
-        if _has(options, "widths") then
-            set cbt_trw_alt to _table_normalize_widths(_field(options, "widths", nothing))
-            if not cbt_trw_have then
-                set cbt_trw_selected to cbt_trw_alt
-                set cbt_trw_have to yes
+        for each cbt_trw_name in ["column_widths", "widths"]
+            if _has(options, cbt_trw_name) then
+                set cbt_trw_raw to _field(options, cbt_trw_name, nothing)
+                if cbt_trw_raw is not nothing then
+                    set cbt_trw_norm to _table_normalize_widths(cbt_trw_raw)
+                    if cbt_trw_norm is not nothing then
+                        if not cbt_trw_have then
+                            set cbt_trw_selected to cbt_trw_norm
+                            set cbt_trw_have to yes
+                        end
+                    end
+                end
             end
         end
         if cbt_trw_selected is nothing then
@@ -1648,16 +2230,49 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         end
         give back cbt_trw_selected
     end
+    to _align_option_chars(value)
+        if is_text(value) then
+            give back length(value)
+        end
+        if is_list(value) then
+            set cbt_aoc_total to 0
+            for each cbt_aoc_item in value
+                if is_text(cbt_aoc_item) then
+                    set cbt_aoc_total to cbt_aoc_total + length(cbt_aoc_item)
+                end
+            end
+            give back cbt_aoc_total
+        end
+        give back 0
+    end
     to _aligns_option(options, count, fallback)
         set cbt_ao_names to ["aligns", "align", "column_aligns"]
         set cbt_ao_selected to nothing
         set cbt_ao_have to no
+        set cbt_ao_total to 0
         for each cbt_ao_name in cbt_ao_names
             if _has(options, cbt_ao_name) then
-                set cbt_ao_value to _aligns(_field(options, cbt_ao_name, nothing), count, fallback)
-                if not cbt_ao_have then
-                    set cbt_ao_selected to cbt_ao_value
-                    set cbt_ao_have to yes
+                set cbt_ao_raw to _field(options, cbt_ao_name, nothing)
+                if cbt_ao_raw is not nothing then
+                    set cbt_ao_value to _aligns(cbt_ao_raw, count, fallback)
+                    set cbt_ao_total to cbt_ao_total + _align_option_chars(cbt_ao_raw)
+                    if cbt_ao_total > CBT_MAX_ALIGN_OPTION_CHARS then
+                        _fail("alignment option text must not exceed " + to_text(CBT_MAX_ALIGN_OPTION_CHARS) + " characters")
+                    end
+                    if not cbt_ao_have then
+                        set cbt_ao_selected to cbt_ao_value
+                        set cbt_ao_have to yes
+                    end
+                end
+            end
+        end
+        if _has(options, "header_align") then
+            set cbt_ao_header_raw to _field(options, "header_align", nothing)
+            if cbt_ao_header_raw is not nothing then
+                set cbt_ao_header_value to _aligns(cbt_ao_header_raw, count, fallback)
+                set cbt_ao_total to cbt_ao_total + _align_option_chars(cbt_ao_header_raw)
+                if cbt_ao_total > CBT_MAX_ALIGN_OPTION_CHARS then
+                    _fail("alignment option text must not exceed " + to_text(CBT_MAX_ALIGN_OPTION_CHARS) + " characters")
                 end
             end
         end
@@ -1771,15 +2386,16 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
     to _style_option(options)
         set cbt_so_selected to nothing
         set cbt_so_have to no
-        if _has(options, "style") then
-            set cbt_so_selected to _style(_field(options, "style", nothing))
-            set cbt_so_have to yes
-        end
-        if _has(options, "charset") then
-            set cbt_so_charset to _style(_field(options, "charset", nothing))
-            if not cbt_so_have then
-                set cbt_so_selected to cbt_so_charset
-                set cbt_so_have to yes
+        for each cbt_so_name in ["style", "charset"]
+            if _has(options, cbt_so_name) then
+                set cbt_so_raw to _field(options, cbt_so_name, nothing)
+                if cbt_so_raw is not nothing then
+                    set cbt_so_value to _style(cbt_so_raw)
+                    if not cbt_so_have then
+                        set cbt_so_selected to cbt_so_value
+                        set cbt_so_have to yes
+                    end
+                end
             end
         end
         if not cbt_so_have then
@@ -1790,15 +2406,16 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
     to _divider_position_option(options)
         set cbt_dpo_selected to "middle"
         set cbt_dpo_have to no
-        if _has(options, "position") then
-            set cbt_dpo_selected to _rule_position(_field(options, "position", nothing))
-            set cbt_dpo_have to yes
-        end
-        if _has(options, "where") then
-            set cbt_dpo_where to _rule_position(_field(options, "where", nothing))
-            if not cbt_dpo_have then
-                set cbt_dpo_selected to cbt_dpo_where
-                set cbt_dpo_have to yes
+        for each cbt_dpo_name in ["position", "where"]
+            if _has(options, cbt_dpo_name) then
+                set cbt_dpo_raw to _field(options, cbt_dpo_name, nothing)
+                if cbt_dpo_raw is not nothing then
+                    set cbt_dpo_value to _rule_position(cbt_dpo_raw)
+                    if not cbt_dpo_have then
+                        set cbt_dpo_selected to cbt_dpo_value
+                        set cbt_dpo_have to yes
+                    end
+                end
             end
         end
         give back cbt_dpo_selected
@@ -2129,7 +2746,8 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
             end
             set cbt_tp_table_header_set to no
             if _has(table, "headers") then
-                set cbt_tp_norm_header to _table_normalize_header(_field(table, "headers", nothing), cbt_tp_chars_left)
+                set cbt_tp_headers_raw to _field(table, "headers", nothing)
+                set cbt_tp_norm_header to _table_normalize_header(cbt_tp_headers_raw, cbt_tp_chars_left)
                 if cbt_tp_norm_header is not nothing then
                     set cbt_tp_header to cbt_tp_norm_header.cells
                     set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_header.chars
@@ -2139,7 +2757,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                     set cbt_tp_header to nothing
                     set cbt_tp_header_from_field to no
                 end
-                set cbt_tp_table_header_set to yes
+                if cbt_tp_headers_raw is not nothing then
+                    set cbt_tp_table_header_set to yes
+                end
             end
             if _has(table, "header") then
                 set cbt_tp_norm_table_alt to _table_normalize_header(_field(table, "header", nothing), cbt_tp_chars_left)
@@ -2170,40 +2790,38 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
             _fail("table must be a list of rows or a record with rows")
         end
         set cbt_tp_option_header_set to no
+        // Explicit nothing means "no override": keep any inherited table header.
+        // A non-nothing list (including []) replaces or clears it.
         if _has(options, "headers") then
-            set cbt_tp_norm_opt_header to _table_normalize_header(_field(options, "headers", nothing), cbt_tp_chars_left)
-            set cbt_tp_option_header to nothing
-            if cbt_tp_norm_opt_header is not nothing then
-                set cbt_tp_option_header to cbt_tp_norm_opt_header.cells
-                set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_opt_header.chars
-            end
-            set cbt_tp_header to cbt_tp_option_header
-            if cbt_tp_option_header is not nothing then
-                set cbt_tp_header_from_field to yes
-                set cbt_tp_all_headers to push(cbt_tp_all_headers, cbt_tp_option_header)
-            else
-                set cbt_tp_header_from_field to no
-            end
-            set cbt_tp_option_header_set to yes
-        end
-        if _has(options, "header") then
-            set cbt_tp_norm_opt_alt to _table_normalize_header(_field(options, "header", nothing), cbt_tp_chars_left)
-            set cbt_tp_option_alt to nothing
-            if cbt_tp_norm_opt_alt is not nothing then
-                set cbt_tp_option_alt to cbt_tp_norm_opt_alt.cells
-                set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_opt_alt.chars
-            end
-            if cbt_tp_option_header_set is no then
-                set cbt_tp_header to cbt_tp_option_alt
-                if cbt_tp_option_alt is not nothing then
+            set cbt_tp_opt_headers_raw to _field(options, "headers", nothing)
+            if cbt_tp_opt_headers_raw is not nothing then
+                set cbt_tp_norm_opt_header to _table_normalize_header(cbt_tp_opt_headers_raw, cbt_tp_chars_left)
+                if cbt_tp_norm_opt_header is not nothing then
+                    set cbt_tp_option_header to cbt_tp_norm_opt_header.cells
+                    set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_opt_header.chars
+                    set cbt_tp_header to cbt_tp_option_header
                     set cbt_tp_header_from_field to yes
-                else
-                    set cbt_tp_header_from_field to no
+                    set cbt_tp_all_headers to push(cbt_tp_all_headers, cbt_tp_option_header)
                 end
                 set cbt_tp_option_header_set to yes
             end
-            if cbt_tp_option_alt is not nothing then
-                set cbt_tp_all_headers to push(cbt_tp_all_headers, cbt_tp_option_alt)
+        end
+        if _has(options, "header") then
+            set cbt_tp_opt_alt_raw to _field(options, "header", nothing)
+            if cbt_tp_opt_alt_raw is not nothing then
+                set cbt_tp_norm_opt_alt to _table_normalize_header(cbt_tp_opt_alt_raw, cbt_tp_chars_left)
+                if cbt_tp_norm_opt_alt is not nothing then
+                    set cbt_tp_option_alt to cbt_tp_norm_opt_alt.cells
+                    set cbt_tp_chars_left to cbt_tp_chars_left - cbt_tp_norm_opt_alt.chars
+                    if cbt_tp_option_header_set is no then
+                        set cbt_tp_header to cbt_tp_option_alt
+                        set cbt_tp_header_from_field to yes
+                    end
+                    set cbt_tp_all_headers to push(cbt_tp_all_headers, cbt_tp_option_alt)
+                end
+                if cbt_tp_option_header_set is no then
+                    set cbt_tp_option_header_set to yes
+                end
             end
         end
         set cbt_tp_has_header to no
@@ -2212,8 +2830,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         else
             set cbt_tp_has_header to _switch(_field(options, "has_header", yes), yes)
         end
+        set cbt_tp_show_header to _first_option(options, ["show_header", "include_header"], yes)
         set cbt_tp_source to cbt_tp_rows
-        if cbt_tp_header is nothing and cbt_tp_has_header then
+        if cbt_tp_header is nothing and cbt_tp_has_header and cbt_tp_show_header then
             if length(cbt_tp_rows) > 0 then
                 set cbt_tp_header to cbt_tp_rows[0]
                 set cbt_tp_header_from_field to no
@@ -2224,6 +2843,11 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                     set cbt_tp_index to cbt_tp_index + 1
                 end
             end
+        else if cbt_tp_header is nothing and cbt_tp_has_header and cbt_tp_show_header is no then
+            // Header display disabled with no explicit header: keep all rows as data.
+            set cbt_tp_header to nothing
+            set cbt_tp_header_from_field to no
+            set cbt_tp_source to cbt_tp_rows
         end
         if cbt_tp_header is nothing then
             give back {header: [], header_from_field: no, all_headers: cbt_tp_all_headers, rows: cbt_tp_source, extra_rows: cbt_tp_extra_rows}

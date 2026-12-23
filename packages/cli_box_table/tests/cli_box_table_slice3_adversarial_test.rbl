@@ -60,7 +60,7 @@ test "adversarial: nothing option values fall back to documented defaults"
     expect B.divider([1, 2], {style: nothing, fill: nothing, position: nothing}) to be "├─┼──┤"
     expect B.render_table({headers: ["H"], rows: [["x"]]}, {show_header: nothing}) to be "┌───┐\n│ H │\n├───┤\n│ x │\n└───┘"
     expect B.render_table([["A"], ["b"]], {headers: nothing}) to be "┌───┐\n│ A │\n├───┤\n│ b │\n└───┘"
-    expect B.render_table({headers: ["H"], rows: [["a"]]}, {headers: nothing}) to be "┌───┐\n│ a │\n└───┘"
+    expect B.render_table({headers: ["H"], rows: [["a"]]}, {headers: nothing}) to be "┌───┐\n│ H │\n├───┤\n│ a │\n└───┘"
 end
 
 test "adversarial: widths and alignment entries reject none and booleans"
