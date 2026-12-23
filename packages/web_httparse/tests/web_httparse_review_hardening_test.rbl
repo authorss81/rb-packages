@@ -131,21 +131,29 @@ test "raw invalid UTF-8 byte lists stay structured and never raise"
     expect parsed.headers[0].name to be "X"
     expect parsed.headers[0].value to be ""
     set request to H.parse_request_line([71, 69, 84, 32, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10])
-    expect request.status to be "complete"
-    expect request.method to be "GET"
-    expect request.target to be ""
-    expect request.version to be "HTTP/1.1"
+    expect request.status to be "error"
+    expect request.error_code to be "invalid_target"
+    set compat_request to H.parse_request_line([71, 69, 84, 32, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10], {permissive: yes})
+    expect compat_request.status to be "complete"
+    expect compat_request.method to be "GET"
+    expect compat_request.target to be ""
+    expect compat_request.version to be "HTTP/1.1"
 end
 
-test "malformed numeric limits fall back safely without raising"
+test "malformed numeric limits fail closed without raising"
     import web_httparse to H
-    expect H.parse_headers("A: 1\r\n\r\n", {limit: "bad"}).status to be "complete"
-    expect H.parse_headers("A: 1\r\n\r\n", {max_headers: nothing}).status to be "complete"
-    expect H.parse_headers("A: 1\r\n\r\n", {limit: 1.9}).status to be "complete"
-    expect H.parse_headers("A: 1\r\nB: 2\r\n\r\n", {limit: 1.9}).error_code to be "too_many_headers"
-    expect H.parse_headers("A: 1\r\n\r\n", {limit: -0.5}).error_code to be "too_many_headers"
-    expect H.parse_headers("A: 1\r\n\r\n", {limit: 1e308}).status to be "complete"
-    expect H.parse_headers("A: 1\r\n\r\n", {limit: -1e308}).error_code to be "too_many_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: "bad"}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: "0"}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: "1"}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {max_headers: nothing}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: 1.9}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\nB: 2\r\n\r\n", {limit: 1.9}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: -0.5}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: 1e308}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: -1e308}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: yes}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: 65537}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: 65536}).status to be "complete"
 end
 
 test "oversized line parser input returns input_too_large"
@@ -173,7 +181,8 @@ test "pathological obs-fold folding scales linearly across many headers"
     end
     set parts to push(parts, "\r\n")
     set message to text.join(parts, "")
-    set parsed to H.parse_headers(message)
+    expect H.parse_headers(message).error_code to be "obs_fold_rejected"
+    set parsed to H.parse_headers(message, {allow_obs_fold: yes})
     expect parsed.status to be "complete"
     expect parsed.count to be 600
     expect parsed.headers[0].value to be "x y z"

@@ -4,7 +4,9 @@
 
 test "framing helpers inspect raw bytes for invalid UTF-8 transfer-encoding"
     import web_httparse to H
-    set parsed to H.parse_headers([84, 114, 97, 110, 115, 102, 101, 114, 45, 69, 110, 99, 111, 100, 105, 110, 103, 58, 32, 255, 13, 10, 13, 10])
+    set raw_te to [84, 114, 97, 110, 115, 102, 101, 114, 45, 69, 110, 99, 111, 100, 105, 110, 103, 58, 32, 255, 13, 10, 13, 10]
+    expect H.parse_headers(raw_te).error_code to be "invalid_transfer_encoding"
+    set parsed to H.parse_headers(raw_te, {reject_smuggling: no})
     expect parsed.status to be "complete"
     expect parsed.headers[0].name to be "Transfer-Encoding"
     expect parsed.headers[0].value to be ""
@@ -22,7 +24,9 @@ end
 
 test "content_length uses raw bytes and rejects invalid UTF-8 values"
     import web_httparse to H
-    set parsed to H.parse_headers([67, 111, 110, 116, 101, 110, 116, 45, 76, 101, 110, 103, 116, 104, 58, 32, 255, 13, 10, 13, 10])
+    set raw_cl to [67, 111, 110, 116, 101, 110, 116, 45, 76, 101, 110, 103, 116, 104, 58, 32, 255, 13, 10, 13, 10]
+    expect H.parse_headers(raw_cl).error_code to be "invalid_content_length"
+    set parsed to H.parse_headers(raw_cl, {reject_smuggling: no})
     expect parsed.status to be "complete"
     expect H.content_length(parsed).ok to be no
     expect H.content_length(parsed).error_code to be "invalid_content_length"
@@ -33,7 +37,8 @@ end
 test "folded header spans are documented raw folds with normalized segments"
     import web_httparse to H
     set source to "X-Folded: a\r\n b\r\n\r\n"
-    set parsed to H.parse_headers(source)
+    expect H.parse_headers(source).error_code to be "obs_fold_rejected"
+    set parsed to H.parse_headers(source, {allow_obs_fold: yes})
     expect parsed.status to be "complete"
     set header to parsed.headers[0]
     expect header.value to be "a b"
@@ -53,19 +58,44 @@ test "folded header spans are documented raw folds with normalized segments"
     expect length(exact.headers[0].value_segments) to be 1
     expect exact.headers[0].value_segments[0].start to be exact.headers[0].value_start
     expect exact.headers[0].value_segments[0].stop to be exact.headers[0].value_end
+    set ws_source to "X-Folded: a\r\n \r\n\r\n"
+    expect H.parse_headers(ws_source).error_code to be "obs_fold_rejected"
+    set ws_parsed to H.parse_headers(ws_source, {allow_obs_fold: yes})
+    expect ws_parsed.status to be "complete"
+    set ws_header to ws_parsed.headers[0]
+    expect ws_header.value to be "a"
+    expect ws_header.folded to be yes
+    expect ws_header.continuation_count to be 1
+    expect ws_header.value_span_kind to be "raw_folded"
+    expect ws_header.value_start to be 10
+    expect ws_header.value_end to be 14
+    expect ws_header.value_span.start to be 10
+    expect ws_header.value_span.stop to be 14
+    expect text.slice(ws_source, ws_header.value_start, ws_header.value_end - ws_header.value_start) to be "a\r\n "
+    expect length(ws_header.value_segments) to be 2
+    expect ws_header.value_segments[0].start to be 10
+    expect ws_header.value_segments[0].stop to be 11
+    expect ws_header.value_segments[1].start to be 14
+    expect ws_header.value_segments[1].stop to be 14
 end
 
-test "spans and consumed offsets are byte offsets for non-ASCII text"
+test "spans and consumed offsets are explicit character and byte offsets for non-ASCII text"
     import web_httparse to H
     set line to "GET /caf\u00E9 HTTP/1.1\r\n"
-    set parsed to H.parse_request_line(line)
+    expect H.parse_request_line(line).error_code to be "invalid_target"
+    set parsed to H.parse_request_line(line, {permissive: yes})
     expect parsed.status to be "complete"
     expect parsed.target to be "/caf\u00E9"
     expect parsed.target_span.start to be 4
-    expect parsed.target_span.stop to be 10
-    expect parsed.consumed to be 21
+    expect parsed.target_span.stop to be 9
+    expect parsed.consumed to be 20
+    expect text.slice(line, parsed.target_span.start, parsed.target_span.stop - parsed.target_span.start) to be "/caf\u00E9"
+    expect text.slice(line, parsed.consumed, length(line) - parsed.consumed) to be ""
+    expect parsed.target_byte_span.start to be 4
+    expect parsed.target_byte_span.stop to be 10
+    expect parsed.consumed_bytes to be 21
     set line_bytes to bytes.from_text(line)
-    expect take(skip(line_bytes, parsed.target_span.start), parsed.target_span.stop - parsed.target_span.start) to be bytes.from_text("/caf\u00E9")
+    expect take(skip(line_bytes, parsed.target_byte_span.start), parsed.target_byte_span.stop - parsed.target_byte_span.start) to be bytes.from_text("/caf\u00E9")
     expect length(parsed.target_bytes) to be 6
 end
 

@@ -17,8 +17,9 @@ test "global continuation budget bounds many headers times many continuations"
         set hi to hi + 1
     end
     set block to block + "\r\n"
-    expect H.parse_headers(block).error_code to be "too_many_continuations"
-    expect H.parse_headers(block, {limit: 5}).error_code to be "too_many_continuations"
+    expect H.parse_headers(block).error_code to be "obs_fold_rejected"
+    expect H.parse_headers(block, {allow_obs_fold: yes}).error_code to be "too_many_continuations"
+    expect H.parse_headers(block, {limit: 5, allow_obs_fold: yes}).error_code to be "too_many_continuations"
 end
 
 test "global continuation budget also counts whitespace-only continuation lines"
@@ -36,7 +37,8 @@ test "global continuation budget also counts whitespace-only continuation lines"
         set hi to hi + 1
     end
     set block to block + "\r\n"
-    expect H.parse_headers(block).error_code to be "too_many_continuations"
+    expect H.parse_headers(block).error_code to be "obs_fold_rejected"
+    expect H.parse_headers(block, {allow_obs_fold: yes}).error_code to be "too_many_continuations"
 end
 
 test "continuations under the global budget still parse across headers"
@@ -54,7 +56,8 @@ test "continuations under the global budget still parse across headers"
         set hi to hi + 1
     end
     set block to block + "\r\n"
-    set parsed to H.parse_headers(block)
+    expect H.parse_headers(block).error_code to be "obs_fold_rejected"
+    set parsed to H.parse_headers(block, {allow_obs_fold: yes})
     expect parsed.status to be "complete"
     expect parsed.count to be 4
     expect parsed.headers[3].continuation_count to be 100
@@ -90,7 +93,8 @@ test "present empty or OWS-only Transfer-Encoding fails closed"
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: ""}]) to be yes
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: " \t "}]) to be yes
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value_bytes: [32, 9]}]) to be yes
-    set parsed to H.parse_headers("Transfer-Encoding: \r\n\r\n")
+    expect H.parse_headers("Transfer-Encoding: \r\n\r\n").error_code to be "invalid_transfer_encoding"
+    set parsed to H.parse_headers("Transfer-Encoding: \r\n\r\n", {reject_smuggling: no})
     expect parsed.status to be "complete"
     expect parsed.headers[0].value to be ""
     expect H.has_transfer_encoding(parsed) to be yes
@@ -203,4 +207,36 @@ test "returned byte-list fields are independent copies"
     expect folded.headers[0].raw_value to be [255]
     expect folded.headers[0].raw_value_bytes to be [255]
     expect folded.headers[0].value_utf8_valid to be no
+end
+
+test "nested lookup copies do not alias value_segments or nested records"
+    import web_httparse to H
+    set parsed to H.parse_headers("X-Fold: a\r\n b\r\n\r\n", {allow_obs_fold: yes})
+    expect parsed.status to be "complete"
+    set original_segments to parsed.headers[0].value_segments
+    expect length(original_segments) to be 2
+    set found to H.find_header(parsed, "x-fold")
+    expect length(found.value_segments) to be 2
+    set found_segments to found.value_segments
+    append("found_segments", {start: 99, stop: 100})
+    expect length(found_segments) to be 3
+    expect length(found.value_segments) to be 2
+    expect length(original_segments) to be 2
+    set found_segment to found.value_segments[0]
+    set found_segment.start to 777
+    set found_segment.stop to 888
+    expect parsed.headers[0].value_segments[0].start to be 8
+    expect parsed.headers[0].value_segments[0].stop to be 9
+    set looked_up to H.lookup_header(parsed, "x-fold")
+    set lookup_segments to looked_up.header.value_segments
+    append("lookup_segments", {start: 1, stop: 2})
+    expect length(lookup_segments) to be 3
+    expect length(looked_up.header.value_segments) to be 2
+    expect length(parsed.headers[0].value_segments) to be 2
+    set detailed to H.header_values_detailed(parsed, "x-fold")
+    set detail_segments to detailed.entries[0].header.value_segments
+    append("detail_segments", {start: 3, stop: 4})
+    expect length(detail_segments) to be 3
+    expect length(detailed.entries[0].header.value_segments) to be 2
+    expect length(parsed.headers[0].value_segments) to be 2
 end

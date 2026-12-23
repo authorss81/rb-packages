@@ -10,7 +10,8 @@ test "request lines accept authority and asterisk targets for all methods"
     expect connect.status to be "complete"
     expect connect.target to be "example.test:443"
     expect H.parse_request_line("m-search /x HTTP/1.9\n").error_code to be "bare_lf"
-    set lower to H.parse_request_line("m-search /x HTTP/1.9\n", {allow_lf: yes})
+    expect H.parse_request_line("m-search /x HTTP/1.9\n", {allow_lf: yes}).error_code to be "invalid_version"
+    set lower to H.parse_request_line("m-search /x HTTP/1.9\n", {allow_lf: yes, permissive: yes})
     expect lower.status to be "complete"
     expect lower.method to be "m-search"
     expect lower.version_minor to be 9
@@ -29,11 +30,12 @@ end
 test "status lines handle empty reasons, all three digit codes, and explicit LF mode"
     import web_httparse to H
     expect H.parse_status_line("HTTP/1.0 204\n").error_code to be "bare_lf"
-    set lf to H.parse_status_line("HTTP/1.0 204\n", {allow_lf: yes})
+    set lf to H.parse_status_line("HTTP/1.0 204 \n", {allow_lf: yes})
     expect lf.status to be "complete"
     expect lf.code to be 204
     expect lf.reason to be ""
-    set max_code to H.parse_status_line("HTTP/1.1 999 Done\r\n")
+    expect H.parse_status_line("HTTP/1.1 999 Done\r\n").error_code to be "invalid_status_code"
+    set max_code to H.parse_status_line("HTTP/1.1 999 Done\r\n", {permissive: yes})
     expect max_code.code to be 999
     set tab_reason to H.parse_status_line("HTTP/1.1 200 \tOK\r\n")
     expect tab_reason.status to be "complete"
@@ -92,14 +94,15 @@ end
 
 test "multiple obs-fold lines merge into one value while duplicates stay ordered"
     import web_httparse to H
-    set parsed to H.parse_headers("X-List: a\r\n b\r\n\tc\r\nX-List: d\r\nX-Other: e\r\n\r\n")
+    set parsed to H.parse_headers("X-List: a\r\n b\r\n\tc\r\nX-List: d\r\nX-Other: e\r\n\r\n", {allow_obs_fold: yes})
     expect parsed.status to be "complete"
     expect parsed.count to be 3
     expect parsed.headers[0].value to be "a b c"
     expect parsed.headers[0].folded to be yes
     expect parsed.headers[1].value to be "d"
     expect H.header_values(parsed, "x-list") to be ["a b c", "d"]
-    expect H.parse_headers("A: b\r\n \u0001bad\r\n\r\n").error_code to be "invalid_header_value"
+    expect H.parse_headers("A: b\r\n \u0001bad\r\n\r\n").error_code to be "obs_fold_rejected"
+    expect H.parse_headers("A: b\r\n \u0001bad\r\n\r\n", {allow_obs_fold: yes}).error_code to be "invalid_header_value"
 end
 
 test "zero and exact header limits are respected without off by one"
@@ -109,7 +112,7 @@ test "zero and exact header limits are respected without off by one"
     expect H.parse_headers("A: 1\r\n\r\n", 1).status to be "complete"
     expect H.parse_headers("A: 1\r\nB: 2\r\n\r\n", 1).error_code to be "too_many_headers"
     expect H.parse_headers("A: 1\r\nB: 2\r\n\r\n", {limit: 2}).status to be "complete"
-    expect H.parse_headers("A: 1\r\n\r\n", -1).error_code to be "too_many_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", -1).error_code to be "invalid_max_headers"
 end
 
 test "find_header and header_values compare case insensitively across folded values"

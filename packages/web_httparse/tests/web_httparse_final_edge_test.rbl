@@ -34,7 +34,8 @@ test "parse_status_line enforces the exact line length boundary and rejects doub
     set over_reason to text.slice(pad, 0, 65536 - 12)
     expect H.parse_status_line("HTTP/1.1 200 " + over_reason + "\r\n").error_code to be "line_too_large"
     expect H.parse_status_line("HTTP/1.1  200 OK\r\n").error_code to be "invalid_status_code"
-    expect H.parse_status_line("HTTP/1.1 200\r\n").status to be "complete"
+    expect H.parse_status_line("HTTP/1.1 200\r\n").error_code to be "invalid_status_code"
+    expect H.parse_status_line("HTTP/1.1 200 \r\n").status to be "complete"
 end
 
 test "parse_headers enforces the exact line length boundary and fold controls"
@@ -49,16 +50,18 @@ test "parse_headers enforces the exact line length boundary and fold controls"
     set exact to "X: " + value + "\r\n\r\n"
     expect length(exact) - 4 to be 65536
     expect H.parse_headers(exact).status to be "complete"
-    expect H.parse_headers("X: a\r\n b\u0001\r\n\r\n").error_code to be "invalid_header_value"
-    expect H.parse_headers("X: a\r\n\t\u007F\r\n\r\n").error_code to be "invalid_header_value"
+    expect H.parse_headers("X: a\r\n b\u0001\r\n\r\n").error_code to be "obs_fold_rejected"
+    expect H.parse_headers("X: a\r\n b\u0001\r\n\r\n", {allow_obs_fold: yes}).error_code to be "invalid_header_value"
+    expect H.parse_headers("X: a\r\n\t\u007F\r\n\r\n", {allow_obs_fold: yes}).error_code to be "invalid_header_value"
 end
 
 test "parse_headers_only omits uncommitted pending headers on partial input"
     import web_httparse to H
-    set partial to H.parse_headers_only("A: 1\r\n 2\r\n")
+    expect H.parse_headers_only("A: 1\r\n 2\r\n").error_code to be "obs_fold_rejected"
+    set partial to H.parse_headers_only("A: 1\r\n 2\r\n", {allow_obs_fold: yes})
     expect partial.status to be "partial"
     expect partial.count to be 0
-    expect partial.consumed to be 10
+    expect partial.consumed to be 0
     expect length(partial.headers) to be 0
     set empty to H.parse_headers_only("")
     expect empty.status to be "partial"
@@ -67,9 +70,11 @@ end
 
 test "parse_headers_strict rejects control bytes in folded continuations"
     import web_httparse to H
-    expect H.parse_headers_strict("X: a\r\n b\u0001\r\n\r\n").error_code to be "invalid_header_value"
-    expect H.parse_headers_strict("X: a\r\n\tb\r\n\r\n").status to be "complete"
-    expect H.parse_headers_strict("X: a\r\n\tb\r\n\r\n", {reject_obs_fold: yes}).error_code to be "obs_fold_rejected"
+    expect H.parse_headers_strict("X: a\r\n b\u0001\r\n\r\n").error_code to be "obs_fold_rejected"
+    expect H.parse_headers_strict("X: a\r\n b\u0001\r\n\r\n", {allow_obs_fold: yes}).error_code to be "invalid_header_value"
+    expect H.parse_headers_strict("X: a\r\n\tb\r\n\r\n").error_code to be "obs_fold_rejected"
+    expect H.parse_headers_strict("X: a\r\n\tb\r\n\r\n", {allow_obs_fold: yes}).status to be "complete"
+    expect H.parse_headers_strict("X: a\r\n\tb\r\n\r\n", {allow_obs_fold: yes, reject_obs_fold: yes}).error_code to be "obs_fold_rejected"
     expect H.parse_headers_strict("Host: x\r\n\r\n", {offset: -2}).error_code to be "invalid_offset"
 end
 
@@ -129,7 +134,7 @@ end
 test "content_length rejects trailing empty list items and non-exact names"
     import web_httparse to H
     expect H.content_length([{name: "Content-Length", value: "5,\t"}]).error_code to be "invalid_content_length"
-    expect H.content_length([{name: " Content-Length ", value: "5"}]).present to be no
+    expect H.content_length([{name: " Content-Length ", value: "5"}]).error_code to be "malformed_headers"
     expect H.content_length({headers: "bad"}).ok to be no
     expect H.content_length({headers: "bad"}).error_code to be "malformed_headers"
     set dup to H.content_length([{name: "Content-Length", value: "5, 5"}, {name: "x", value: "9"}, {name: "content-length", value: " 5 "}])

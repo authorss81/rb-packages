@@ -22,7 +22,8 @@ test "parse_status_line rejects bad separators and accepts boundary codes and ob
     set strict_lf to H.parse_status_line("HTTP/1.9 200 O\u0080K\n")
     expect strict_lf.status to be "error"
     expect strict_lf.error_code to be "bare_lf"
-    set obs to H.parse_status_line("HTTP/1.9 200 O\u0080K\n", {allow_lf: yes})
+    expect H.parse_status_line("HTTP/1.9 200 O\u0080K\n", {allow_lf: yes}).error_code to be "invalid_version"
+    set obs to H.parse_status_line("HTTP/1.9 200 O\u0080K\n", {allow_lf: yes, permissive: yes})
     expect obs.status to be "complete"
     expect obs.reason to be "O\u0080K"
     expect obs.version_minor to be 9
@@ -42,14 +43,18 @@ test "parse_headers skips only fully valid start-line prefixes"
     expect skipped.headers[0].name to be "Host"
 end
 
-test "parse_headers floors fractional limits and ignores whitespace-only continuations"
+test "parse_headers rejects fractional limits and marks whitespace-only folds"
     import web_httparse to H
-    expect H.parse_headers("A: 1\r\n\r\n", 1.9).status to be "complete"
-    expect H.parse_headers("A: 1\r\nB: 2\r\n\r\n", 1.9).error_code to be "too_many_headers"
-    set folded to H.parse_headers("A: one\r\n   \r\nB: two\r\n\r\n")
+    expect H.parse_headers("A: 1\r\n\r\n", 1.9).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\nB: 2\r\n\r\n", 1.9).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: one\r\n   \r\nB: two\r\n\r\n").error_code to be "obs_fold_rejected"
+    set folded to H.parse_headers("A: one\r\n   \r\nB: two\r\n\r\n", {allow_obs_fold: yes})
     expect folded.status to be "complete"
     expect folded.count to be 2
     expect folded.headers[0].value to be "one"
+    expect folded.headers[0].folded to be yes
+    expect folded.headers[0].continuation_count to be 1
+    expect folded.headers[0].value_span_kind to be "raw_folded"
     expect folded.headers[1].value to be "two"
 end
 

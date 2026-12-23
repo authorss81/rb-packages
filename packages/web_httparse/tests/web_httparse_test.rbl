@@ -70,10 +70,11 @@ test "status line parses version, code, reason, and spans"
     expect line.reason_phrase to be "Not Found"
     expect line.version to be "HTTP/1.1"
     expect line.consumed to be 24
-    set empty_reason to H.parse_status_line("HTTP/1.0 204\r\n")
+    set empty_reason to H.parse_status_line("HTTP/1.0 204 \r\n")
     expect empty_reason.status to be "complete"
     expect empty_reason.code to be 204
     expect empty_reason.reason to be ""
+    expect H.parse_status_line("HTTP/1.0 204\r\n").error_code to be "invalid_status_code"
 end
 
 test "status line rejects malformed codes and partial input stays partial"
@@ -180,7 +181,8 @@ end
 
 test "obs-fold continuation is appended to the previous header value"
     import web_httparse to H
-    set folded to H.parse_headers("X-Folded: one\r\n\ttwo\r\n  three\r\nNext: ok\r\n\r\n")
+    expect H.parse_headers("X-Folded: one\r\n\ttwo\r\n  three\r\nNext: ok\r\n\r\n").error_code to be "obs_fold_rejected"
+    set folded to H.parse_headers("X-Folded: one\r\n\ttwo\r\n  three\r\nNext: ok\r\n\r\n", {allow_obs_fold: yes})
     expect folded.status to be "complete"
     expect folded.count to be 2
     expect folded.headers[0].value to be "one two three"
@@ -252,6 +254,15 @@ test "default header cap and explicit smaller cap are enforced"
     set huge to H.parse_headers(lines + "\r\n")
     expect huge.status to be "error"
     expect huge.error_code to be "too_many_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: "1"}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {max_headers: "0"}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: 1.5}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", 1.5).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: nothing}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: -1}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: 65537}).error_code to be "invalid_max_headers"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: 65536}).status to be "complete"
+    expect H.parse_headers("A: 1\r\n\r\n", {limit: yes}).error_code to be "invalid_max_headers"
 end
 
 test "arbitrary control bytes return exact structured outcomes"

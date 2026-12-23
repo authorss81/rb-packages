@@ -126,7 +126,7 @@ test "validate_framing_headers and validate_framing summarize valid framing"
     expect chunked.has_transfer_encoding to be yes
     expect chunked.chunked to be yes
     expect chunked.transfer_encoding to be ["gzip", "chunked"]
-    set bad to H.validate_framing(H.parse_headers("Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n"))
+    set bad to H.validate_framing(H.parse_headers("Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n", {reject_smuggling: no}))
     expect bad.ok to be no
     expect bad.status to be "error"
     expect bad.error_code to be "transfer_encoding_and_content_length"
@@ -137,7 +137,8 @@ end
 test "strict and reject options enforce obs-fold and smuggling rules"
     import web_httparse to H
     set folded to "X: a\r\n b\r\n\r\n"
-    expect H.parse_headers(folded).status to be "complete"
+    expect H.parse_headers(folded).status to be "error"
+    expect H.parse_headers(folded).error_code to be "obs_fold_rejected"
     expect H.parse_headers(folded, {reject_obs_fold: yes}).error_code to be "obs_fold_rejected"
     expect H.parse_headers(folded, {strict_obs_fold: yes}).error_code to be "obs_fold_rejected"
     expect H.parse_headers(folded, {strict: yes}).error_code to be "obs_fold_rejected"
@@ -147,8 +148,11 @@ test "strict and reject options enforce obs-fold and smuggling rules"
     expect H.parse_headers(folded, {obs_fold: "allow"}).status to be "complete"
     expect H.parse_headers(folded, {allow_obs_fold: yes}).status to be "complete"
     set both to "Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n"
-    expect H.parse_headers(both).status to be "complete"
+    expect H.parse_headers(both).error_code to be "transfer_encoding_and_content_length"
     expect H.parse_headers(both, {reject_smuggling: yes}).error_code to be "transfer_encoding_and_content_length"
+    expect H.parse_headers(both, {reject_smuggling: no}).status to be "complete"
+    expect H.parse_headers(both, {allow_smuggling: yes}).status to be "complete"
+    expect H.parse_headers(both, {strict: yes, allow_smuggling: yes}).error_code to be "transfer_encoding_and_content_length"
     expect H.parse_headers(both, {strict_framing: yes}).error_code to be "transfer_encoding_and_content_length"
     expect H.parse_headers(both, {reject_framing_conflicts: yes}).error_code to be "transfer_encoding_and_content_length"
     expect H.parse_headers(both, {strict: yes}).error_code to be "transfer_encoding_and_content_length"
@@ -158,6 +162,39 @@ test "strict and reject options enforce obs-fold and smuggling rules"
     expect H.parse_headers("Transfer-Encoding: gzip\r\n\r\n", {strict_framing: yes}).error_code to be "chunked_not_final"
     expect H.parse_headers("Transfer-Encoding: gzip, chunked\r\n\r\n", {strict_framing: yes}).status to be "complete"
     expect H.parse_headers("Content-Length: 5\r\nHost: x\r\n\r\n", {strict: yes}).status to be "complete"
+    expect H.parse_headers(folded, {allow_obs_fold: yes, reject_obs_fold: yes}).error_code to be "obs_fold_rejected"
+    expect H.parse_headers(folded, {allow_obs_fold: yes, strict: yes}).error_code to be "obs_fold_rejected"
+end
+
+test "narrow compatibility options stay isolated from unrelated strict checks"
+    import web_httparse to H
+    set raw_target to [71, 69, 84, 32, 47, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10]
+    set non_ascii_message to chain(raw_target, bytes.from_text("Host: x\r\n\r\n"))
+    // Allowing extended status must not permit obsolete versions or non-ASCII targets.
+    expect H.parse_status_line("HTTP/1.1 999 Done\r\n", {allow_extended_status: yes}).status to be "complete"
+    expect H.parse_status_line("HTTP/1.9 200 OK\r\n", {allow_extended_status: yes}).error_code to be "invalid_version"
+    expect H.parse_request_line(raw_target, {allow_extended_status: yes}).error_code to be "invalid_target"
+    // Allowing non-ASCII targets must not permit obsolete versions or extended statuses.
+    expect H.parse_request_line(raw_target, {allow_non_ascii_target: yes}).status to be "complete"
+    expect H.parse_request_line("GET / HTTP/1.9\r\n", {allow_non_ascii_target: yes}).error_code to be "invalid_version"
+    expect H.parse_status_line("HTTP/1.1 999 Done\r\n", {allow_non_ascii_target: yes}).error_code to be "invalid_status_code"
+    // Allowing obsolete versions must not permit non-ASCII targets or extended statuses.
+    expect H.parse_request_line("GET / HTTP/1.9\r\n", {allow_obsolete_version: yes}).status to be "complete"
+    expect H.parse_request_line(raw_target, {allow_obsolete_version: yes}).error_code to be "invalid_target"
+    expect H.parse_status_line("HTTP/1.1 999 Done\r\n", {allow_obsolete_version: yes}).error_code to be "invalid_status_code"
+    expect H.parse_status_line("HTTP/1.9 200 OK\r\n", {allow_obsolete_version: yes}).status to be "complete"
+    // Start-line skipping follows the same isolated flags.
+    expect H.parse_headers(non_ascii_message, {skip_start_line: yes, allow_extended_status: yes}).error_code to be "missing_colon"
+    expect H.parse_headers(non_ascii_message, {skip_start_line: yes, allow_non_ascii_target: yes}).status to be "complete"
+    expect H.parse_headers("GET / HTTP/1.9\r\nHost: x\r\n\r\n", {skip_start_line: yes, allow_non_ascii_target: yes}).error_code to be "missing_colon"
+    expect H.parse_headers("GET / HTTP/1.9\r\nHost: x\r\n\r\n", {skip_start_line: yes, allow_obsolete_version: yes}).status to be "complete"
+    // Broad aliases still opt into the full compatibility grammar.
+    expect H.parse_request_line(raw_target, {permissive: yes}).status to be "complete"
+    expect H.parse_request_line("GET / HTTP/1.9\r\n", {permissive: yes}).status to be "complete"
+    expect H.parse_status_line("HTTP/1.1 999 Done\r\n", {permissive: yes}).status to be "complete"
+    // Strict always wins over narrow and broad compatibility flags.
+    expect H.parse_request_line(raw_target, {strict: yes, allow_non_ascii_target: yes}).error_code to be "invalid_target"
+    expect H.parse_status_line("HTTP/1.1 999 Done\r\n", {strict: yes, allow_extended_status: yes}).error_code to be "invalid_status_code"
 end
 
 test "oversized start lines are never skipped into the middle of the line"
@@ -200,7 +237,7 @@ test "header name, value, and continuation caps are enforced"
     end
     set value_parts to push(value_parts, "\r\n")
     set oversized_value to text.join(value_parts, "")
-    expect H.parse_headers(oversized_value).error_code to be "header_value_too_long"
+    expect H.parse_headers(oversized_value, {allow_obs_fold: yes}).error_code to be "header_value_too_long"
     set cont_parts to ["X: a\r\n"]
     set cont_i to 0
     while cont_i < 1024
@@ -208,7 +245,7 @@ test "header name, value, and continuation caps are enforced"
         set cont_i to cont_i + 1
     end
     set cont_parts to push(cont_parts, "\r\n")
-    set at_cap to H.parse_headers(text.join(cont_parts, ""))
+    set at_cap to H.parse_headers(text.join(cont_parts, ""), {allow_obs_fold: yes})
     expect at_cap.status to be "complete"
     expect at_cap.headers[0].continuation_count to be 1024
     set over_parts to ["X: a\r\n"]
@@ -218,7 +255,8 @@ test "header name, value, and continuation caps are enforced"
         set over_i to over_i + 1
     end
     set over_parts to push(over_parts, "\r\n")
-    expect H.parse_headers(text.join(over_parts, "")).error_code to be "too_many_continuations"
+    expect H.parse_headers(text.join(over_parts, "")).error_code to be "obs_fold_rejected"
+    expect H.parse_headers(text.join(over_parts, ""), {allow_obs_fold: yes}).error_code to be "too_many_continuations"
 end
 
 test "header lookups use ASCII-only case folding"
@@ -251,10 +289,10 @@ test "raw bytes and UTF-8 validity are exposed for headers and status reasons"
     set ok to H.parse_headers("X: y\r\n\r\n")
     expect ok.headers[0].value_bytes to be [121]
     expect ok.headers[0].value_utf8_valid to be yes
-    set folded to H.parse_headers("X: a\r\n b\r\n\r\n")
+    set folded to H.parse_headers("X: a\r\n b\r\n\r\n", {allow_obs_fold: yes})
     expect folded.headers[0].value_bytes to be [97, 32, 98]
     expect folded.headers[0].value_utf8_valid to be yes
-    set folded_bad to H.parse_headers(chain(bytes.from_text("X: a\r\n "), [255, 13, 10, 13, 10]))
+    set folded_bad to H.parse_headers(chain(bytes.from_text("X: a\r\n "), [255, 13, 10, 13, 10]), {allow_obs_fold: yes})
     expect folded_bad.status to be "complete"
     expect folded_bad.headers[0].value to be ""
     expect folded_bad.headers[0].value_bytes to be [97, 32, 255]
@@ -316,7 +354,7 @@ test "malformed framing records decode byte lists and fail closed"
     expect bad_both.error_code to be "transfer_encoding_and_content_length"
 end
 
-test "header helpers inspect entries beyond MAX_HEADER_COUNT without silent truncation"
+test "header helpers enforce a hard MAX_HEADER_COUNT cap fail-closed"
     import web_httparse to H
     set headers to [{name: "X-Filler", value: "v"}]
     while length(headers) < 65536
@@ -326,10 +364,27 @@ test "header helpers inspect entries beyond MAX_HEADER_COUNT without silent trun
     set with_te to push(headers, {name: "Transfer-Encoding", value: "chunked"})
     expect H.has_transfer_encoding(with_te) to be yes
     set with_host to push(headers, {name: "Host", value: "late.example"})
-    expect H.find_header(with_host, "host").value to be "late.example"
-    expect H.header_values(with_host, "host") to be ["late.example"]
+    expect H.find_header(with_host, "host") to be nothing
+    expect H.header_values(with_host, "host") to be []
+    expect H.lookup_header(with_host, "host").error_code to be "too_many_headers"
+    expect H.header_values_detailed(with_host, "host").error_code to be "too_many_headers"
     expect H.content_length(with_host).error_code to be "too_many_headers"
     expect H.validate_framing_headers(with_host).error_code to be "too_many_headers"
+    // Zero-weight empty records cannot bypass the hard count cap.
+    set empties to [{name: "", value: ""}]
+    while length(empties) < 65536
+        set empties to chain(empties, empties)
+    end
+    expect length(empties) to be 65536
+    set empty_cap to push(empties, {name: "", value: ""})
+    expect length(empty_cap) to be 65537
+    expect H.has_transfer_encoding(empty_cap) to be yes
+    expect H.find_header(empty_cap, "host") to be nothing
+    expect H.header_values(empty_cap, "host") to be []
+    expect H.lookup_header(empty_cap, "host").error_code to be "too_many_headers"
+    expect H.header_values_detailed(empty_cap, "host").error_code to be "too_many_headers"
+    expect H.content_length(empty_cap).error_code to be "too_many_headers"
+    expect H.validate_framing_headers(empty_cap).error_code to be "too_many_headers"
 end
 
 test "partial and error results never expose uncommitted pending headers"
@@ -337,27 +392,59 @@ test "partial and error results never expose uncommitted pending headers"
     set partial to H.parse_headers("Content-Length: 1")
     expect partial.status to be "partial"
     expect partial.count to be 0
+    expect partial.consumed to be 0
     expect partial.headers to be []
     expect H.content_length(partial).present to be no
     set partial2 to H.parse_headers("Content-Length: 1\r\n")
     expect partial2.status to be "partial"
     expect partial2.count to be 0
+    expect partial2.consumed to be 0
     expect partial2.headers to be []
-    set error_pending to H.parse_headers("Content-Length: 1\r\n bad\r\n\r\n")
+    // Resuming from consumed must not lose the pending header.
+    set source2 to "Content-Length: 1\r\n"
+    set tail2 to text.slice(source2, partial2.consumed, length(source2) - partial2.consumed)
+    set resumed2 to H.parse_headers(tail2 + "\r\n")
+    expect resumed2.status to be "complete"
+    expect resumed2.count to be 1
+    expect resumed2.headers[0].name to be "Content-Length"
+    set committed_partial to H.parse_headers("Host: x\r\nX: y\r\n")
+    expect committed_partial.status to be "partial"
+    expect committed_partial.count to be 1
+    expect committed_partial.headers[0].name to be "Host"
+    expect committed_partial.consumed to be 9
+    set source3 to "Host: x\r\nX: y\r\n"
+    set tail3 to text.slice(source3, committed_partial.consumed, length(source3) - committed_partial.consumed)
+    set resumed3 to H.parse_headers(tail3 + "\r\n")
+    expect resumed3.status to be "complete"
+    expect resumed3.count to be 1
+    expect resumed3.headers[0].name to be "X"
+    set committed_fold to H.parse_headers("Host: x\r\nX: y\r\n z\r\n", {allow_obs_fold: yes})
+    expect committed_fold.status to be "partial"
+    expect committed_fold.count to be 1
+    expect committed_fold.consumed to be 9
+    set source4 to "Host: x\r\nX: y\r\n z\r\n"
+    set tail4 to text.slice(source4, committed_fold.consumed, length(source4) - committed_fold.consumed)
+    set resumed4 to H.parse_headers(tail4 + "\r\n", {allow_obs_fold: yes})
+    expect resumed4.status to be "complete"
+    expect resumed4.count to be 1
+    expect resumed4.headers[0].value to be "y z"
+    set error_pending to H.parse_headers("Content-Length: 1\r\n bad\u0001\r\n\r\n", {allow_obs_fold: yes})
     expect error_pending.status to be "error"
     expect error_pending.error_code to be "invalid_header_value"
     expect error_pending.count to be 0
+    expect error_pending.consumed to be 0
     expect error_pending.headers to be []
     set committed_then_error to H.parse_headers("Host: x\r\nBad Header: y\r\n\r\n")
     expect committed_then_error.status to be "error"
     expect committed_then_error.error_code to be "invalid_header_name"
     expect committed_then_error.count to be 1
+    expect committed_then_error.consumed to be 9
     expect committed_then_error.headers[0].name to be "Host"
 end
 
 test "invalid UTF-8 text lookups report present-invalid instead of absent"
     import web_httparse to H
-    set parsed to H.parse_headers(chain(bytes.from_text("X: a\r\n "), [255, 13, 10, 13, 10]))
+    set parsed to H.parse_headers(chain(bytes.from_text("X: a\r\n "), [255, 13, 10, 13, 10]), {allow_obs_fold: yes})
     expect parsed.headers[0].value to be ""
     expect parsed.headers[0].value_utf8_valid to be no
     expect H.find_header(parsed, "X").value_utf8_valid to be no

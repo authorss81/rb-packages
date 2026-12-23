@@ -23,10 +23,12 @@ test "parse_request_line reports exact error positions and accepts option aliase
     expect asterisk.target to be "*"
     expect asterisk.consumed to be 20
     set obs_target to H.parse_request_line([71, 69, 84, 32, 47, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10])
-    expect obs_target.status to be "complete"
-    expect obs_target.target to be ""
-    expect obs_target.target_utf8_valid to be no
-    expect obs_target.target_bytes to be [47, 255]
+    expect obs_target.error_code to be "invalid_target"
+    set compat_target to H.parse_request_line([71, 69, 84, 32, 47, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10], {permissive: yes})
+    expect compat_target.status to be "complete"
+    expect compat_target.target to be ""
+    expect compat_target.target_utf8_valid to be no
+    expect compat_target.target_bytes to be [47, 255]
 end
 
 test "parse_status_line enforces tab separators and percent-encoded reason bytes"
@@ -37,7 +39,8 @@ test "parse_status_line enforces tab separators and percent-encoded reason bytes
     expect cr_only.consumed to be 0
     expect H.parse_status_line("HTTP/1.1 200 a\tb\r\n").reason to be "a\tb"
     expect H.parse_status_line("HTTP/1.1 200 a" + bytes.text([127]) + "b\r\n").error_code to be "invalid_reason"
-    set high to H.parse_status_line("HTTP/1.1 999 x\r\n")
+    expect H.parse_status_line("HTTP/1.1 999 x\r\n").error_code to be "invalid_status_code"
+    set high to H.parse_status_line("HTTP/1.1 999 x\r\n", {permissive: yes})
     expect high.status to be "complete"
     expect high.code to be 999
     expect H.parse_status_line("HTTP/1.1 200 OK\n", {line_endings: "lf"}).consumed to be 16
@@ -60,15 +63,27 @@ test "parse_headers handles fold edge cases and LF-only offsets"
     set bare_lf_late to H.parse_headers("A: 1\r\nB: 2\n\r\n")
     expect bare_lf_late.error_code to be "bare_lf"
     expect bare_lf_late.position to be 10
-    set empty_initial_fold to H.parse_headers("A:\r\n b\r\n\r\n")
+    expect H.parse_headers("A:\r\n b\r\n\r\n").error_code to be "obs_fold_rejected"
+    set empty_initial_fold to H.parse_headers("A:\r\n b\r\n\r\n", {allow_obs_fold: yes})
     expect empty_initial_fold.headers[0].value to be "b"
     expect empty_initial_fold.headers[0].folded to be yes
     expect empty_initial_fold.headers[0].continuation_count to be 1
     expect empty_initial_fold.headers[0].raw_value_bytes to be [98]
-    set whitespace_fold to H.parse_headers("A: 1\r\n \r\n\r\n")
+    set whitespace_fold_source to "A: 1\r\n \r\n\r\n"
+    expect H.parse_headers(whitespace_fold_source).error_code to be "obs_fold_rejected"
+    set whitespace_fold to H.parse_headers(whitespace_fold_source, {allow_obs_fold: yes})
     expect whitespace_fold.headers[0].value to be "1"
-    expect whitespace_fold.headers[0].folded to be no
+    expect whitespace_fold.headers[0].folded to be yes
     expect whitespace_fold.headers[0].continuation_count to be 1
+    expect whitespace_fold.headers[0].value_span_kind to be "raw_folded"
+    expect whitespace_fold.headers[0].value_start to be 3
+    expect whitespace_fold.headers[0].value_end to be 7
+    expect whitespace_fold.headers[0].value_span.start to be 3
+    expect whitespace_fold.headers[0].value_span.stop to be 7
+    expect length(whitespace_fold.headers[0].value_segments) to be 2
+    expect whitespace_fold.headers[0].value_segments[1].start to be 7
+    expect whitespace_fold.headers[0].value_segments[1].stop to be 7
+    expect text.slice(whitespace_fold_source, whitespace_fold.headers[0].value_start, whitespace_fold.headers[0].value_end - whitespace_fold.headers[0].value_start) to be "1\r\n "
     set lf_offset to H.parse_headers("A: 1\nB: 2\n\n", {allow_lf: yes, offset: 5})
     expect lf_offset.status to be "complete"
     expect lf_offset.count to be 1
@@ -82,7 +97,8 @@ test "parse_headers_only keeps headers-only mode on folds and errors"
     expect partial.status to be "partial"
     expect partial.count to be 0
     expect partial.headers to be []
-    set folded to H.parse_headers_only("A: 1\r\n\t2\r\n\r\n")
+    expect H.parse_headers_only("A: 1\r\n\t2\r\n\r\n").error_code to be "obs_fold_rejected"
+    set folded to H.parse_headers_only("A: 1\r\n\t2\r\n\r\n", {allow_obs_fold: yes})
     expect folded.status to be "complete"
     expect folded.headers[0].value to be "1 2"
     set bad_late to H.parse_headers_only("Host: x\r\nBad Header: y\r\n\r\n")
@@ -106,7 +122,7 @@ test "parse_message_headers handles truncated and status-line messages"
     set truncated to H.parse_message_headers("GET / HTTP/1.1\r\nHost: x\r\n")
     expect truncated.status to be "partial"
     expect truncated.count to be 0
-    expect truncated.consumed to be 25
+    expect truncated.consumed to be 0
     set empty_message to H.parse_message_headers("GET / HTTP/1.1\r\n\r\n")
     expect empty_message.status to be "complete"
     expect empty_message.count to be 0
@@ -183,8 +199,8 @@ test "content_length handles wrappers, byte precedence, and whitespace values"
     import web_httparse to H
     expect H.content_length({headers: [{name: "Content-Length", value: "3"}]}).value to be 3
     set triple to H.content_length([{name: "Content-Length", value: "5"}, {name: "content-length", value: "05"}, {name: "CONTENT-LENGTH", value: " 5 "}])
-    expect triple.ok to be yes
-    expect triple.value to be 5
+    expect triple.ok to be no
+    expect triple.error_code to be "conflicting_content_length"
     expect triple.count to be 3
     expect triple.value_count to be 3
     expect H.content_length([{name: "Content-Length", value: "0"}]).value to be 0
@@ -192,7 +208,7 @@ test "content_length handles wrappers, byte precedence, and whitespace values"
     expect H.content_length([{name: "Content-Length", value_bytes: [53, 256]}]).error_code to be "invalid_content_length"
     expect H.content_length([{name: "Content-Length", value_bytes: [32, 53, 32]}]).value to be 5
     expect H.content_length([{name: "Content-Length", value: "5", value_bytes: [54]}]).value to be 6
-    expect H.content_length([{name: "", value: "5"}]).present to be no
+    expect H.content_length([{name: "", value: "5"}]).error_code to be "malformed_headers"
 end
 
 test "has_transfer_encoding fails closed on malformed byte fields"
@@ -203,7 +219,7 @@ test "has_transfer_encoding fails closed on malformed byte fields"
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value: [9, 32]}]) to be yes
     expect H.has_transfer_encoding([{name: "Transfer-Encoding", value_bytes: [], value: "chunked"}]) to be yes
     expect H.has_transfer_encoding([{name: "", value: "x"}, {name: "transfer-encoding", value: "chunked"}]) to be yes
-    expect H.has_transfer_encoding([{name: "Transfer-Encoding ", value: "chunked"}]) to be no
+    expect H.has_transfer_encoding([{name: "Transfer-Encoding ", value: "chunked"}]) to be yes
 end
 
 test "smuggling_conflicts reports every conflict in deterministic order"

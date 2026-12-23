@@ -50,7 +50,7 @@ test "parse_headers returns partial with only committed headers and handles non-
     expect truncated.partial to be yes
     expect truncated.error to be nothing
     expect truncated.count to be 1
-    expect truncated.consumed to be 12
+    expect truncated.consumed to be 6
     expect truncated.headers[0].value to be "1"
     expect length(truncated.headers) to be 1
     set empty to H.parse_headers("")
@@ -67,7 +67,7 @@ test "parse_headers_only enforces headers-only mode and returns partial on trunc
     import web_httparse to H
     set truncated to H.parse_headers_only("Host: x\r\nX: y\r\n")
     expect truncated.status to be "partial"
-    expect truncated.consumed to be 15
+    expect truncated.consumed to be 9
     expect truncated.count to be 1
     expect truncated.headers[0].name to be "Host"
     expect length(truncated.headers) to be 1
@@ -94,7 +94,7 @@ test "parse_message_headers parses truncated messages and rejects malformed star
     import web_httparse to H
     set partial_msg to H.parse_message_headers("GET / HTTP/1.1\r\nHost: x\r\n")
     expect partial_msg.status to be "partial"
-    expect partial_msg.consumed to be 25
+    expect partial_msg.consumed to be 0
     expect partial_msg.count to be 0
     expect length(partial_msg.headers) to be 0
     set bad_start to H.parse_message_headers("GET\r\nHost: x\r\n\r\n")
@@ -172,11 +172,12 @@ test "content_length rejects empty values and propagates overflow"
     expect overflowed.ok to be no
     expect overflowed.error_code to be "content_length_overflow"
     set zeros to H.content_length([{name: "Content-Length", value: "7, 0007"}, {name: "content-length", value: "0007"}])
-    expect zeros.ok to be yes
-    expect zeros.value to be 7
+    expect zeros.ok to be no
+    expect zeros.error_code to be "conflicting_content_length"
     expect zeros.count to be 2
     expect zeros.value_count to be 3
-    set parsed to H.parse_headers("Content-Length: 9\r\nContent-Length: 8\r\n\r\n")
+    expect H.parse_headers("Content-Length: 9\r\nContent-Length: 8\r\n\r\n").error_code to be "conflicting_content_length"
+    set parsed to H.parse_headers("Content-Length: 9\r\nContent-Length: 8\r\n\r\n", {reject_smuggling: no})
     expect H.content_length(parsed).error_code to be "conflicting_content_length"
 end
 
