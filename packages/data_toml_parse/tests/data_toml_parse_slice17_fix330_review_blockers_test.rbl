@@ -91,7 +91,7 @@ test "slice17 fix330 serializer rejects non-text and duplicate keys closed"
         set rejected to no
         try
             T._dtp_format_key(bad_key)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         expect rejected to be yes
@@ -152,7 +152,7 @@ test "slice17 fix330 nested array-table parents resolve latest active instance"
         set rejected to no
         try
             T.parse_toml(bad_source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         expect rejected to be yes
@@ -196,7 +196,7 @@ test "slice17 fix330 speculative flat-array budget fails early and recovers"
     set nested_rejected to no
     try
         T.parse_toml(nested_source)
-    catch problem
+    catch error of Runtime failure
         set nested_rejected to yes
     end
     expect nested_rejected to be yes
@@ -219,7 +219,7 @@ test "slice17 fix330 interleaved public calls keep parser state isolated"
         set failed to no
         try
             T.parse_toml("bad = [1, " + to_text(round) + "\n")
-        catch problem
+        catch error of Runtime failure
             set failed to yes
         end
         expect failed to be yes
@@ -231,8 +231,108 @@ test "slice17 fix330 interleaved public calls keep parser state isolated"
     set stale_rejected to no
     try
         T.toml_get({a: stale}, "a")
-    catch problem
+    catch error of Runtime failure
         set stale_rejected to yes
     end
     expect stale_rejected to be yes
+end
+
+test "slice17 fix330 decimal integral serialization canonicalizes leading zeros"
+    import data_toml_parse as T
+    import decimal
+    expect T._dtp_format_decimal_expanded("0.5E+1") to be "5"
+    expect T._dtp_format_decimal_expanded("0E+3") to be "0"
+    expect T._dtp_format_decimal_expanded("-0.5E+1") to be "-5"
+    expect T._dtp_format_decimal_expanded("-0E+3") to be "0"
+    expect T._dtp_format_decimal_expanded("0.05E+2") to be "5"
+    expect T._dtp_format_decimal_expanded("0.05E+3") to be "50"
+    expect T._dtp_format_decimal_expanded("0005") to be "0005"
+    expect T._dtp_format_decimal_expanded("0.000E+5") to be "0"
+    expect T._dtp_format_decimal_text(decimal.from_text("5")) to be "5"
+    expect T._dtp_format_decimal_text(decimal.from_text("-0")) to be "0"
+    expect T.toml_stringify({a: decimal.from_text("5")}) to be "a = 5"
+    expect T.toml_stringify({a: decimal.from_text("0")}) to be "a = 0"
+    expect T.toml_stringify({a: decimal.from_text("-5")}) to be "a = -5"
+    // Multi-digit leading-zero integer source forms stay rejected.
+    for each bad_source in ["x = 05\n", "x = -05\n", "x = 00\n", "x = +05\n"]
+        set rejected to no
+        try
+            T.parse_toml(bad_source)
+        catch error of Runtime failure
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+    // Fractional exponents still fail closed.
+    for each bad_value in ["1.5E+0", "0.05E+1", "-0.5E-1"]
+        set rejected to no
+        try
+            T._dtp_format_decimal_expanded(bad_value)
+        catch error of Runtime failure
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+end
+
+test "slice17 fix330 oversized source rejected before byte conversion"
+    import data_toml_parse as T
+    set parts to []
+    set i to 0
+    while i < 11000
+        append("parts", "1111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111")
+        set i to i + 1
+    end
+    set source to text.join(parts, "")
+    expect length(source) is greater than 1048576 to be yes
+    set rejected to no
+    set message to ""
+    try
+        T.parse_toml(source)
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect contains(message, "source exceeds maximum supported size") to be yes
+    // Valid source still parses after the rejection.
+    expect T.toml_get(T.parse_toml("ok = 1\n"), "ok") to be 1
+end
+
+test "slice17 fix330 aliased record validation charges before key enumeration"
+    import data_toml_parse as T
+    import time
+    set names to []
+    set vals to []
+    set i to 0
+    while i < 64
+        append("names", "k" + to_text(i))
+        append("vals", i)
+        set i to i + 1
+    end
+    set big to collections.namedtuple(names, vals)
+    set refs to []
+    set i to 0
+    while i < 40000
+        append("refs", big)
+        set i to i + 1
+    end
+    set hostile to {items: refs}
+    set started to time.now()
+    set rejected to no
+    set message to ""
+    try
+        T.toml_table_keys(hostile)
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect rejected to be yes
+    expect contains(message, "maximum") to be yes
+    expect elapsed is less than 30 to be yes
+    // State and budgets recover for normal calls.
+    expect T.toml_get(T.parse_toml("ok = 7\n"), "ok") to be 7
+    expect T.toml_get({items: [big, big]}, ["items", 0, "k0"]) to be 0
 end

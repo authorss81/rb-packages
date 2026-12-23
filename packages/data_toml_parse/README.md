@@ -25,10 +25,13 @@ tables, comments, and local/offset dates and times (preserved as text).
 ## Errors and limits
 
 `parse_toml` accepts UTF-8 text and raises a catchable `Runtime failure` with
-line and column coordinates for malformed input. Parser state is local to a
-call and reset on both success and failure, so a caught parse error never
-leaks source text or position state into later calls; nested/reentrant public
-calls restore the outer call's parser state. Documents may nest up to
+line and column coordinates for malformed input. Public calls acquire a guarded
+busy lock through a module-private capability and restore the module state
+snapshot they entered with on success and failure,
+so a caught parse error never leaks source text or position state into later
+calls; overlapping/reentrant public calls are rejected with a catchable
+`concurrent or reentrant TOML API call is not supported` failure before they
+can touch the active call's parser state. Documents may nest up to
 1024 levels of dotted keys, tables, arrays, or inline tables; deeper input is
 rejected through the same catchable error path. Sources are capped at
 1,048,576 UTF-8 bytes, keys at 1024 UTF-8 bytes, and bare value tokens at
@@ -41,6 +44,13 @@ has no null value, so `toml_stringify` rejects records or arrays that contain
 Floating-point literals that overflow binary64 (for example `1e999`) are
 rejected through the same catchable error path with a `float is out of range`
 diagnostic; explicit `inf`, `+inf`, `-inf`, and `nan` tokens remain supported.
+For compatibility with the original API, `toml_get` represents TOML special
+floats as the ordinary text values `"inf"`, `"-inf"`, and `"nan"` (sign/NaN
+spelling variants canonicalize to these three forms). This means `inf` and the
+quoted string `"inf"` are indistinguishable once extracted via `toml_get`;
+callers that must preserve TOML types should keep the parsed document or use
+`toml_stringify` round-tripping, which preserves the wrapper and original
+spelling. `nan` sign bits are canonicalized to `"nan"`.
 Exponent digits may carry insignificant leading zeros as allowed by TOML
 (`1e000000000000000000000000000000001` is `10`), while significant exponent
 digits remain bounded and range-checked.

@@ -22,6 +22,9 @@ module data_toml_parse
     constant DTP_MAX_SAFE_INTEGER to 9007199254740991
     constant DTP_MAX_LIST_INDEX to 1048576
     constant DTP_MAX_INDEX_DIGITS to 16
+    constant DTP_MAX_AUTH_TEXT_LENGTH to 4096
+    constant DTP_MAX_AUTH_MESSAGE_BYTES to 2097152
+    constant DTP_MAX_CYCLE_CHECK_WORK to 4096
 
     set _dtp_source to ""
     set _dtp_source_bytes to []
@@ -41,11 +44,19 @@ module data_toml_parse
     set _dtp_key_registry to nothing
     set _dtp_parse_nodes to 0
     set _dtp_parse_work to 0
+    set _dtp_auth_work to 0
     set _dtp_speculative to no
     set _dtp_bare_slots to []
     set _dtp_bare_slot_seed to -1
     set _dtp_ascii_chars to []
     set _dtp_bom_offset to 0
+    set _dtp_call_busy to no
+    set _dtp_call_serial to 0
+    set _dtp_call_token to nothing
+    set _dtp_cycle_work_left to DTP_MAX_CYCLE_CHECK_WORK
+    set _dtp_decimal_bounds_ready to no
+    set _dtp_decimal_min to nothing
+    set _dtp_decimal_max to nothing
 
     to _dtp_char_at(index)
         if index is less than 0 or index is greater than or equal to _dtp_total then
@@ -107,6 +118,46 @@ module data_toml_parse
         set _dtp_bom_offset to 0
     end
 
+    to _dtp_decimal_to_text_bounded(value)
+        // Pre-check the built-in decimal range and bound the resulting text
+        // before formatting, so hostile or malformed decimal values cannot
+        // reach an unbounded decimal.to_text allocation. The maximum decimal
+        // magnitude is 128-bit and scale is at most 18, so in-range text is
+        // bounded well below DTP_MAX_NUMBER_TOKEN_LENGTH.
+        if type_of(value) is not "decimal" then
+            give back nothing
+        end
+        if _dtp_decimal_bounds_ready is not yes then
+            set db_min to might fail decimal.from_text("-170141183460469231731687303715884105728")
+            set db_max to might fail decimal.from_text("170141183460469231731687303715884105727")
+            if db_min is nothing or db_max is nothing then
+                give back nothing
+            end
+            set _dtp_decimal_min to db_min
+            set _dtp_decimal_max to db_max
+            set _dtp_decimal_bounds_ready to yes
+        end
+        set db_out_of_range to no
+        try
+            if value is greater than _dtp_decimal_max then
+                set db_out_of_range to yes
+            end
+            if value is less than _dtp_decimal_min then
+                set db_out_of_range to yes
+            end
+        catch problem
+            give back nothing
+        end
+        if db_out_of_range is yes then
+            give back nothing
+        end
+        set db_text to might fail decimal.to_text(value)
+        if db_text is nothing or not is_text(db_text) or length(db_text) is greater than DTP_MAX_NUMBER_TOKEN_LENGTH then
+            give back nothing
+        end
+        give back db_text
+    end
+
     to _dtp_copy_state_value(value)
         if value is nothing then
             give back nothing
@@ -143,7 +194,7 @@ module data_toml_parse
         // excluded: parse calls advance them and that must survive restore.
         // Every mutable parser state container is deep-copied so later
         // speculative in-place mutation cannot leak through the snapshot.
-        give back [_dtp_source, _dtp_copy_state_value(_dtp_chars), _dtp_pos, _dtp_total, _dtp_copy_state_value(_dtp_out_lines), _dtp_build_size, _dtp_out_size, _dtp_active, _dtp_copy_state_value(_dtp_char_sizes), _dtp_copy_state_value(_dtp_prefix_ids), _dtp_copy_state_value(_dtp_prefix_values), _dtp_prefix_serial, _dtp_copy_state_value(_dtp_source_bytes), _dtp_ascii_source, _dtp_parse_nodes, _dtp_parse_work, _dtp_bom_offset, _dtp_speculative, _dtp_copy_state_value(_dtp_key_registry)]
+        give back [_dtp_source, _dtp_copy_state_value(_dtp_chars), _dtp_pos, _dtp_total, _dtp_copy_state_value(_dtp_out_lines), _dtp_build_size, _dtp_out_size, _dtp_active, _dtp_copy_state_value(_dtp_char_sizes), _dtp_copy_state_value(_dtp_prefix_ids), _dtp_copy_state_value(_dtp_prefix_values), _dtp_prefix_serial, _dtp_copy_state_value(_dtp_source_bytes), _dtp_ascii_source, _dtp_parse_nodes, _dtp_parse_work, _dtp_bom_offset, _dtp_speculative, _dtp_copy_state_value(_dtp_key_registry), _dtp_auth_work]
     end
 
     to _dtp_restore_state(snapshot)
@@ -172,6 +223,9 @@ module data_toml_parse
         end
         if length(snapshot) is greater than 18 then
             set _dtp_key_registry to _dtp_copy_state_value(snapshot[18])
+        end
+        if length(snapshot) is greater than 19 then
+            set _dtp_auth_work to snapshot[19]
         end
         give back nothing
     end
@@ -259,6 +313,39 @@ module data_toml_parse
         give back length(ul_bytes)
     end
 
+    to _dtp_utf8_len_bounded(value, max_bytes)
+        // Validate and count UTF-8 bytes in bounded character chunks so an
+        // attacker cannot force a full multi-byte allocation for oversized
+        // text before the byte cap is checked. Returns -1 on invalid text or
+        // when the byte length exceeds max_bytes.
+        if not is_text(value) then
+            give back -1
+        end
+        set ulb_chars to length(value)
+        if ulb_chars is greater than max_bytes then
+            give back -1
+        end
+        set ulb_total to 0
+        set ulb_index to 0
+        while ulb_index is less than ulb_chars
+            set ulb_chunk_len to ulb_chars - ulb_index
+            if ulb_chunk_len is greater than 1024 then
+                set ulb_chunk_len to 1024
+            end
+            set ulb_chunk to text.slice(value, ulb_index, ulb_chunk_len)
+            set ulb_bytes to might fail bytes.from_text(ulb_chunk)
+            if ulb_bytes is nothing then
+                give back -1
+            end
+            set ulb_total to ulb_total + length(ulb_bytes)
+            if ulb_total is greater than max_bytes then
+                give back -1
+            end
+            set ulb_index to ulb_index + ulb_chunk_len
+        end
+        give back ulb_total
+    end
+
     to _dtp_excerpt(value)
         set ex_text to ""
         if value is not nothing then
@@ -267,10 +354,6 @@ module data_toml_parse
             else
                 set ex_text to to_text(value)
             end
-        end
-        set ex_bytes to might fail bytes.from_text(ex_text)
-        if ex_bytes is nothing then
-            give back "<invalid utf-8>"
         end
         set ex_hex to "0123456789abcdef"
         set ex_parts to []
@@ -286,18 +369,19 @@ module data_toml_parse
             set ex_character to text.slice(ex_text, ex_index, 1)
             set ex_piece to ""
             set ex_char_bytes to might fail bytes.from_text(ex_character)
+            if ex_char_bytes is nothing then
+                give back "<invalid utf-8>"
+            end
             set ex_code to 0
             set ex_escape_control to no
-            if ex_char_bytes is not nothing then
-                if length(ex_char_bytes) is 1 then
-                    set ex_code to ex_char_bytes[0]
-                else if length(ex_char_bytes) is 2 then
-                    set ex_code to (ex_char_bytes[0] - 192) * 64 + (ex_char_bytes[1] - 128)
-                else if length(ex_char_bytes) is 3 then
-                    set ex_code to (ex_char_bytes[0] - 224) * 4096 + (ex_char_bytes[1] - 128) * 64 + (ex_char_bytes[2] - 128)
-                else if length(ex_char_bytes) is 4 then
-                    set ex_code to (ex_char_bytes[0] - 240) * 262144 + (ex_char_bytes[1] - 128) * 4096 + (ex_char_bytes[2] - 128) * 64 + (ex_char_bytes[3] - 128)
-                end
+            if length(ex_char_bytes) is 1 then
+                set ex_code to ex_char_bytes[0]
+            else if length(ex_char_bytes) is 2 then
+                set ex_code to (ex_char_bytes[0] - 192) * 64 + (ex_char_bytes[1] - 128)
+            else if length(ex_char_bytes) is 3 then
+                set ex_code to (ex_char_bytes[0] - 224) * 4096 + (ex_char_bytes[1] - 128) * 64 + (ex_char_bytes[2] - 128)
+            else if length(ex_char_bytes) is 4 then
+                set ex_code to (ex_char_bytes[0] - 240) * 262144 + (ex_char_bytes[1] - 128) * 4096 + (ex_char_bytes[2] - 128) * 64 + (ex_char_bytes[3] - 128)
             end
             // Escape C0/C1/DEL and Unicode line/format/bidi controls so
             // hostile tokens cannot inject terminal escapes or log forgery
@@ -443,7 +527,16 @@ module data_toml_parse
             end
             set _dtp_hmac_ipad_bytes to es_ipad
             set _dtp_hmac_opad_bytes to es_opad
-            set es_builder_mac to _dtp_hmac_secret_hex("dtp-builder:" + _dtp_builder_field)
+            // Derive the dictionary/map hash salt from the OS-CSPRNG secret
+            // instead of time/weak RNG so chosen-key collision attacks cannot
+            // predict bucket placement.
+            set es_hash_seed_v to 1 + (_dtp_internal_secret_bytes[0] * 65536 + _dtp_internal_secret_bytes[1] * 256 + _dtp_internal_secret_bytes[2]) % 2147483646
+            set es_hash_base_v to 257 + ((_dtp_internal_secret_bytes[3] * 65536 + _dtp_internal_secret_bytes[4] * 256 + _dtp_internal_secret_bytes[5]) % 3920000)
+            set es_hash_mul_v to 257 + ((_dtp_internal_secret_bytes[6] * 65536 + _dtp_internal_secret_bytes[7] * 256 + _dtp_internal_secret_bytes[8]) % 3920000)
+            set _dtp_hash_seed to es_hash_seed_v
+            set _dtp_hash_base to es_hash_base_v
+            set _dtp_hash_mul to es_hash_mul_v
+            set es_builder_mac to _dtp_hmac_secret_hex("dtp-builder:" + _dtp_builder_field, _dtp_internal_secret)
             if is_text(es_builder_mac) and length(es_builder_mac) is 64 then
                 set es_builder_bytes to _dtp_hex_to_bytes(es_builder_mac)
                 if is_list(es_builder_bytes) and length(es_builder_bytes) is 32 then
@@ -542,6 +635,14 @@ module data_toml_parse
         if length(key_bytes) is 0 then
             give back nothing
         end
+        if length(key_bytes) is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
+            give back nothing
+        end
+        if is_text(message) then
+            if length(message) is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
+                give back nothing
+            end
+        end
         set hm_key to key_bytes
         if length(hm_key) is greater than 64 then
             set hm_hashed_key to nothing
@@ -574,6 +675,11 @@ module data_toml_parse
             set hm_index to hm_index + 1
         end
         set hm_message_bytes to message
+        if is_list(hm_message_bytes) then
+            if length(hm_message_bytes) is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
+                give back nothing
+            end
+        end
         if is_text(message) then
             set hm_message_bytes to might fail bytes.from_text(message)
             if hm_message_bytes is nothing then
@@ -581,6 +687,9 @@ module data_toml_parse
             end
         end
         if not is_list(hm_message_bytes) then
+            give back nothing
+        end
+        if length(hm_message_bytes) is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
             give back nothing
         end
         set hm_inner_digest to nothing
@@ -604,47 +713,21 @@ module data_toml_parse
         give back lowercase(hm_outer_digest)
     end
 
-    to _dtp_hmac_secret_hex(message)
-        // Fast path for the process-private HMAC key whose ipad/opad blocks
-        // are precomputed once when the CSPRNG secret is derived.
-        if _dtp_secret_ready is not yes then
-            give back nothing
-        end
-        set hs_message_bytes to message
-        if is_text(message) then
-            set hs_message_bytes to might fail bytes.from_text(message)
-            if hs_message_bytes is nothing then
-                give back nothing
-            end
-        end
-        if not is_list(hs_message_bytes) then
-            give back nothing
-        end
-        set hs_inner to nothing
-        try
-            set hs_inner to _dtp_hex_to_bytes(hash_sha256(chain(_dtp_hmac_ipad_bytes, hs_message_bytes)))
-        catch problem
-            set hs_inner to nothing
-        end
-        if hs_inner is nothing then
-            give back nothing
-        end
-        set hs_outer to nothing
-        try
-            set hs_outer to hash_sha256(chain(_dtp_hmac_opad_bytes, hs_inner))
-        catch problem
-            set hs_outer to nothing
-        end
-        if not is_text(hs_outer) or length(hs_outer) is not 64 then
-            give back nothing
-        end
-        give back lowercase(hs_outer)
-    end
-
     to _dtp_const_eq_text(left, right)
         // Constant-time text comparison: fixed iteration count over the longer
-        // input with length folded into the accumulated difference.
+        // input with length folded into the accumulated difference. Bound the
+        // character and UTF-8 byte lengths before allocating byte views so an
+        // oversized attacker capability is rejected in constant cheap work.
         if not is_text(left) or not is_text(right) then
+            give back no
+        end
+        if length(left) is greater than DTP_MAX_AUTH_TEXT_LENGTH or length(right) is greater than DTP_MAX_AUTH_TEXT_LENGTH then
+            give back no
+        end
+        if _dtp_utf8_len_bounded(left, DTP_MAX_AUTH_TEXT_LENGTH) is less than 0 then
+            give back no
+        end
+        if _dtp_utf8_len_bounded(right, DTP_MAX_AUTH_TEXT_LENGTH) is less than 0 then
             give back no
         end
         set ce_left to might fail bytes.from_text(left)
@@ -676,6 +759,144 @@ module data_toml_parse
             give back yes
         end
         give back no
+    end
+
+    to _dtp_capability_fail()
+        // Raise without resetting module state: an outer call may still own it.
+        assert(no, "data_toml_parse: invalid internal TOML capability")
+        set cf_guard to [][0]
+        give back cf_guard
+    end
+
+    to _dtp_capability_valid(capability)
+        if _dtp_secret_ready is not yes then
+            give back no
+        end
+        if not is_text(capability) then
+            give back no
+        end
+        if not is_text(_dtp_internal_secret) then
+            give back no
+        end
+        if length(capability) is greater than 128 then
+            give back no
+        end
+        if length(_dtp_internal_secret) is greater than 128 then
+            give back no
+        end
+        give back _dtp_const_eq_text(capability, _dtp_internal_secret)
+    end
+
+    to _dtp_frame_valid(frame)
+        if _dtp_call_busy is not yes then
+            give back no
+        end
+        if not is_text(frame) then
+            give back no
+        end
+        if not is_text(_dtp_call_token) then
+            give back no
+        end
+        if length(frame) is greater than 128 then
+            give back no
+        end
+        if length(_dtp_call_token) is greater than 128 then
+            give back no
+        end
+        give back _dtp_const_eq_text(frame, _dtp_call_token)
+    end
+
+    to _dtp_begin_call(capability)
+        // Guard the public API with an unforgeable module-private capability
+        // and mint a fresh per-call frame token. Direct module calls without
+        // the capability fail closed and never touch the busy lock.
+        if not _dtp_capability_valid(capability) then
+            _dtp_capability_fail()
+        end
+        if _dtp_call_busy is yes then
+            _dtp_busy_fail()
+        end
+        set _dtp_call_serial to _dtp_call_serial + 1
+        set _dtp_call_token to _dtp_internal_secret + ":" + to_text(_dtp_call_serial)
+        set _dtp_call_busy to yes
+        give back _dtp_call_token
+    end
+
+    to _dtp_end_call(capability, frame)
+        // A direct call cannot release another call's guard: both the private
+        // capability and the per-call frame token must match.
+        if not _dtp_capability_valid(capability) then
+            _dtp_capability_fail()
+        end
+        if not _dtp_frame_valid(frame) then
+            _dtp_capability_fail()
+        end
+        set _dtp_call_busy to no
+        set _dtp_call_token to nothing
+        give back nothing
+    end
+
+    to _dtp_busy_fail()
+        // Raise without resetting module state: the outer call still owns it.
+        assert(no, "data_toml_parse: concurrent or reentrant TOML API call is not supported")
+        set bf_guard to [][0]
+        give back bf_guard
+    end
+
+    to _dtp_hmac_secret_hex(message, capability)
+        // Fast path for the process-private HMAC key whose ipad/opad blocks
+        // are precomputed once when the CSPRNG secret is derived. The private
+        // capability check keeps this helper from acting as an external MAC
+        // oracle even though module-prefixed names are callable in Redblue.
+        if _dtp_secret_ready is not yes then
+            give back nothing
+        end
+        if not is_text(capability) then
+            give back nothing
+        end
+        if length(capability) is greater than DTP_MAX_AUTH_TEXT_LENGTH then
+            give back nothing
+        end
+        if not _dtp_const_eq_text(capability, _dtp_internal_secret) then
+            give back nothing
+        end
+        if is_text(message) then
+            if length(message) is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
+                give back nothing
+            end
+        end
+        set hs_message_bytes to message
+        if is_text(message) then
+            set hs_message_bytes to might fail bytes.from_text(message)
+            if hs_message_bytes is nothing then
+                give back nothing
+            end
+        end
+        if not is_list(hs_message_bytes) then
+            give back nothing
+        end
+        if length(hs_message_bytes) is greater than DTP_MAX_AUTH_MESSAGE_BYTES then
+            give back nothing
+        end
+        set hs_inner to nothing
+        try
+            set hs_inner to _dtp_hex_to_bytes(hash_sha256(chain(_dtp_hmac_ipad_bytes, hs_message_bytes)))
+        catch problem
+            set hs_inner to nothing
+        end
+        if hs_inner is nothing then
+            give back nothing
+        end
+        set hs_outer to nothing
+        try
+            set hs_outer to hash_sha256(chain(_dtp_hmac_opad_bytes, hs_inner))
+        catch problem
+            set hs_outer to nothing
+        end
+        if not is_text(hs_outer) or length(hs_outer) is not 64 then
+            give back nothing
+        end
+        give back lowercase(hs_outer)
     end
 
     to _dtp_const_eq_builder_tag(tag)
@@ -738,77 +959,134 @@ module data_toml_parse
         give back ht_hash
     end
 
-    to _dtp_rebuild_bare_slots()
-        set _dtp_bare_slots to []
-        set rbs_index to 0
-        while rbs_index < 64
-            set rbs_code to 0
-            if rbs_index < 26 then
-                set rbs_code to 97 + rbs_index
-            else if rbs_index < 52 then
-                set rbs_code to 65 + rbs_index - 26
-            else if rbs_index < 62 then
-                set rbs_code to 48 + rbs_index - 52
-            else if rbs_index is 62 then
-                set rbs_code to 95
-            else
-                set rbs_code to 45
-            end
-            set rbs_hash to _dtp_hash_seed
-            set rbs_hash to (rbs_hash * _dtp_hash_base + rbs_code + 1) % 2147483647
-            set rbs_hash to (rbs_hash * _dtp_hash_mul + _dtp_hash_seed) % 2147483647
-            append("_dtp_bare_slots", to_text(rbs_hash) + ":" + text.slice(DTP_BARE_KEY_CHARS, rbs_index, 1))
-            set rbs_index to rbs_index + 1
-        end
-        set _dtp_bare_slot_seed to _dtp_hash_seed
-    end
-
     to _dtp_map_slot(key)
-        // Salt every host-map key with a per-parse randomized hash prefix so a
-        // deterministic host map cannot be collision-attacked with chosen keys.
-        if _dtp_bare_slot_seed is not _dtp_hash_seed then
-            _dtp_rebuild_bare_slots()
-        end
-        if is_text(key) and length(key) is 1 then
-            set ms_bare_index to text.index_of(DTP_BARE_KEY_CHARS, key)
-            if ms_bare_index is not nothing then
-                give back _dtp_bare_slots[ms_bare_index]
-            end
-        end
+        // Maps are exact-key Redblue records.  The slot only normalizes the
+        // key to text, so lookups neither hash nor suffer host hash collisions.
         set ms_key_text to key
         if not is_text(ms_key_text) then
             set ms_key_text to to_text(ms_key_text)
         end
-        give back to_text(_dtp_hash_text(ms_key_text)) + ":" + ms_key_text
+        give back {key: ms_key_text}
+    end
+
+    to _dtp_map_entry_missing(entry)
+        if entry is nothing then
+            give back yes
+        end
+        if entry[0] is nothing then
+            give back yes
+        end
+        give back no
+    end
+
+    to _dtp_map_lookup_slot(map_root, slot)
+        if map_root is nothing then
+            give back nothing
+        end
+        set mls_value to nothing
+        try
+            set mls_value to collections.field(map_root.core, slot.key)
+        catch problem
+            give back nothing
+        end
+        if mls_value is nothing then
+            give back nothing
+        end
+        give back [mls_value]
+    end
+
+    to _dtp_map_put_slot_status(map_root, slot, value)
+        set mps_key to slot.key
+        if map_root is nothing then
+            set mps_names to [mps_key]
+            set mps_vals to [value]
+            give back [no, {names: mps_names, vals: mps_vals, core: collections.namedtuple(mps_names, mps_vals)}]
+        end
+        set mps_present to no
+        set mps_old to nothing
+        try
+            set mps_old to collections.field(map_root.core, mps_key)
+            set mps_present to yes
+        catch problem
+            set mps_present to no
+        end
+        set mps_found to no
+        if mps_present is yes and mps_old is not nothing then
+            set mps_found to yes
+        end
+        if mps_present is yes then
+            set mps_names to map_root.names
+            set mps_vals to []
+            set mps_index to 0
+            _dtp_parse_charge(length(mps_names) + 1)
+            while mps_index is less than length(mps_names)
+                if mps_names[mps_index] is mps_key then
+                    append("mps_vals", value)
+                else
+                    append("mps_vals", collections.field(map_root.core, mps_names[mps_index]))
+                end
+                set mps_index to mps_index + 1
+            end
+            give back [mps_found, {names: mps_names, vals: mps_vals, core: collections.namedtuple(mps_names, mps_vals)}]
+        end
+        set mps_names to map_root.names
+        append("mps_names", mps_key)
+        set mps_vals to map_root.vals
+        append("mps_vals", value)
+        give back [mps_found, {names: mps_names, vals: mps_vals, core: collections.namedtuple(mps_names, mps_vals)}]
+    end
+
+    to _dtp_map_add_slot_status(map_root, slot, value)
+        // Insert-only variant: when the key already exists the original map is
+        // returned unchanged, avoiding a rebuild for set membership and for
+        // builder membership where latest values live in the linked head.
+        set mas_key to slot.key
+        if map_root is nothing then
+            set mas_names to [mas_key]
+            set mas_vals to [value]
+            give back [no, {names: mas_names, vals: mas_vals, core: collections.namedtuple(mas_names, mas_vals)}]
+        end
+        set mas_present to no
+        set mas_old to nothing
+        try
+            set mas_old to collections.field(map_root.core, mas_key)
+            set mas_present to yes
+        catch problem
+            set mas_present to no
+        end
+        if mas_present is yes then
+            set mas_found to no
+            if mas_old is not nothing then
+                set mas_found to yes
+            end
+            give back [mas_found, map_root]
+        end
+        set mas_names to map_root.names
+        append("mas_names", mas_key)
+        set mas_vals to map_root.vals
+        append("mas_vals", value)
+        give back [no, {names: mas_names, vals: mas_vals, core: collections.namedtuple(mas_names, mas_vals)}]
+    end
+
+    to _dtp_map_put_slot(map_root, slot, value)
+        set mps_result to _dtp_map_put_slot_status(map_root, slot, value)
+        give back mps_result[1]
     end
 
     to _dtp_map_lookup(map_root, key)
         if map_root is nothing then
             give back nothing
         end
-        set ml_entry to collections.get(map_root, _dtp_map_slot(key))
-        if ml_entry is nothing then
-            give back nothing
-        end
-        if ml_entry.value is nothing then
-            give back nothing
-        end
-        give back ml_entry
+        give back _dtp_map_lookup_slot(map_root, _dtp_map_slot(key))
     end
 
     to _dtp_map_put(map_root, key, value)
-        set mp_base to map_root
-        if mp_base is nothing then
-            set mp_base to collections.defaultdict(nothing)
-        end
         set mp_slot to _dtp_map_slot(key)
-        if _dtp_active is yes then
-            set mp_existing to collections.get(mp_base, mp_slot)
-            if mp_existing is nothing or mp_existing.value is nothing then
-                _dtp_parse_node_charge()
-            end
+        set mp_result to _dtp_map_put_slot_status(map_root, mp_slot, value)
+        if _dtp_active is yes and mp_result[0] is no then
+            _dtp_parse_node_charge()
         end
-        give back collections.put(mp_base, mp_slot, value)
+        give back mp_result[1]
     end
 
     to _dtp_require_parse_phase()
@@ -912,27 +1190,49 @@ module data_toml_parse
     end
 
     to _dtp_builder_names_values(value)
-        // Collect insertion-order names and current values in one pass. Head
-        // nodes retain the slot hash computed when the key was inserted so
-        // values can be read back without rehashing every key text.
+        // Traverse the linked-order head once. Overwrites append an update
+        // marker at the head instead of rebuilding the list; the original
+        // insertion position is preserved and the latest value wins.
         set bnv_reversed to []
         set bnv_node to _dtp_builder_head(value)
+        set bnv_has_update to no
         while bnv_node is not nothing
             append("bnv_reversed", bnv_node)
+            if bnv_node.update is yes then
+                set bnv_has_update to yes
+            end
             set bnv_node to bnv_node.next
+        end
+        set bnv_updates to nothing
+        if bnv_has_update is yes then
+            set bnv_updates to collections.defaultdict(nothing)
+            set bnv_index to length(bnv_reversed) - 1
+            while bnv_index is greater than or equal to 0
+                set bnv_node to bnv_reversed[bnv_index]
+                if bnv_node.update is yes then
+                    set bnv_updates to collections.put(bnv_updates, bnv_node.slot, bnv_node.value)
+                end
+                set bnv_index to bnv_index - 1
+            end
         end
         set bnv_names to []
         set bnv_values to []
-        set bnv_map to _dtp_builder_map(value)
         set bnv_index to length(bnv_reversed) - 1
         while bnv_index is greater than or equal to 0
             set bnv_node to bnv_reversed[bnv_index]
-            append("bnv_names", bnv_node.key)
-            set bnv_entry to collections.get(bnv_map, bnv_node.slot)
-            if bnv_entry is nothing or bnv_entry.value is nothing then
-                _dtp_fail("invalid internal TOML builder")
+            if bnv_node.update is no then
+                append("bnv_names", bnv_node.key)
+                if bnv_updates is nothing then
+                    append("bnv_values", bnv_node.value)
+                else
+                    set bnv_updated to collections.get(bnv_updates, bnv_node.slot)
+                    if bnv_updated is nothing or bnv_updated.value is nothing then
+                        append("bnv_values", bnv_node.value)
+                    else
+                        append("bnv_values", bnv_updated.value)
+                    end
+                end
             end
-            append("bnv_values", bnv_entry.value)
             set bnv_index to bnv_index - 1
         end
         give back [bnv_names, bnv_values]
@@ -1017,26 +1317,40 @@ module data_toml_parse
 
     to _dtp_wrapper_value_text(value)
         if is_text(value) then
+            if _dtp_utf8_len_bounded(value, DTP_MAX_SOURCE_LENGTH) is less than 0 then
+                give back "invalid"
+            end
             give back "t:" + value
         end
         if type_of(value) is "decimal" then
-            set wv_decimal_text to might fail decimal.to_text(value)
+            set wv_decimal_text to _dtp_decimal_to_text_bounded(value)
             if wv_decimal_text is nothing then
+                give back "invalid"
+            end
+            if _dtp_utf8_len_bounded(wv_decimal_text, DTP_MAX_SOURCE_LENGTH) is less than 0 then
                 give back "invalid"
             end
             give back "d:" + wv_decimal_text
         end
         if is_number(value) then
-            give back "n:" + to_text(value)
+            set wv_number_text to might fail to_text(value)
+            if wv_number_text is nothing then
+                give back "invalid"
+            end
+            if _dtp_utf8_len_bounded(wv_number_text, DTP_MAX_SOURCE_LENGTH) is less than 0 then
+                give back "invalid"
+            end
+            give back "n:" + wv_number_text
+        end
+        if type_of(value) is "yes/no" then
+            give back "o:" + to_text(value)
         end
         if value is nothing then
             give back "z"
         end
-        set wv_other_text to might fail to_text(value)
-        if wv_other_text is nothing then
-            give back "invalid"
-        end
-        give back "o:" + wv_other_text
+        // Arbitrary records/lists/objects are not valid wrapper payloads and
+        // must never reach unbounded to_text() before authentication.
+        give back "invalid"
     end
 
     to _dtp_wrapper_digest(kind, value, raw, capability)
@@ -1048,7 +1362,13 @@ module data_toml_parse
         if _dtp_secret_ready is not yes then
             _dtp_fail("wrapper authentication entropy is unavailable")
         end
-        if not is_text(capability) or not _dtp_const_eq_text(capability, _dtp_internal_secret) then
+        if not is_text(capability) then
+            _dtp_fail("invalid internal wrapper capability")
+        end
+        if length(capability) is greater than DTP_MAX_AUTH_TEXT_LENGTH then
+            _dtp_fail("invalid internal wrapper capability")
+        end
+        if not _dtp_const_eq_text(capability, _dtp_internal_secret) then
             _dtp_fail("invalid internal wrapper capability")
         end
         set wd_kind_text to kind
@@ -1056,16 +1376,37 @@ module data_toml_parse
         if not is_text(wd_kind_text) or not is_text(wd_raw_text) then
             give back nothing
         end
+        set wd_kind_bytes to _dtp_utf8_len_bounded(wd_kind_text, 64)
+        if wd_kind_bytes is less than 0 then
+            give back nothing
+        end
+        set wd_raw_bytes to _dtp_utf8_len_bounded(wd_raw_text, DTP_MAX_SOURCE_LENGTH)
+        if wd_raw_bytes is less than 0 then
+            give back nothing
+        end
         set wd_value_text to _dtp_wrapper_value_text(value)
         if wd_value_text is "invalid" then
             give back nothing
+        end
+        set wd_value_bytes to _dtp_utf8_len_bounded(wd_value_text, DTP_MAX_SOURCE_LENGTH + 2)
+        if wd_value_bytes is less than 0 then
+            give back nothing
+        end
+        // Charge authentication work before concatenating the metadata or
+        // running the HMAC so hostile wrapper-shaped records cannot force
+        // uncharged hashing/allocation during validation and lookup.
+        if _dtp_active is no then
+            set _dtp_auth_work to _dtp_auth_work + wd_raw_bytes * 8 + wd_kind_bytes + wd_value_bytes
+            if _dtp_auth_work is greater than DTP_MAX_VALIDATION_WORK then
+                _dtp_fail("TOML validation exceeds maximum supported work")
+            end
         end
         set wd_meta to _dtp_wrapper_field + ":" + to_text(length(wd_kind_text)) + ":" + wd_kind_text + ":" + to_text(type_of(value)) + ":" + to_text(length(wd_value_text)) + ":" + wd_value_text + ":" + to_text(length(wd_raw_text)) + ":" + wd_raw_text
         set wd_bytes to might fail bytes.from_text(wd_meta)
         if wd_bytes is nothing then
             give back nothing
         end
-        set wd_mac to _dtp_hmac_secret_hex(wd_bytes)
+        set wd_mac to _dtp_hmac_secret_hex(wd_bytes, capability)
         if not is_text(wd_mac) or length(wd_mac) is not 64 then
             give back nothing
         end
@@ -1086,11 +1427,11 @@ module data_toml_parse
         if not is_text(kind) or not is_text(raw) then
             give back "w2:invalid"
         end
-        if length(kind) is greater than 64 or length(raw) is greater than DTP_MAX_SOURCE_LENGTH then
+        if _dtp_utf8_len_bounded(kind, 64) is less than 0 or _dtp_utf8_len_bounded(raw, DTP_MAX_SOURCE_LENGTH) is less than 0 then
             give back "w2:invalid"
         end
         if is_text(value) then
-            if length(value) is greater than DTP_MAX_SOURCE_LENGTH then
+            if _dtp_utf8_len_bounded(value, DTP_MAX_SOURCE_LENGTH) is less than 0 then
                 give back "w2:invalid"
             end
         end
@@ -1130,13 +1471,14 @@ module data_toml_parse
         if not is_text(iw_kind) or not is_text(iw_raw) then
             give back no
         end
-        // Bound validation work before touching arbitrary caller-supplied raw
-        // or value text so huge wrapper payloads are rejected in O(1).
-        if length(iw_kind) is greater than 64 or length(iw_raw) is greater than DTP_MAX_SOURCE_LENGTH then
+        // Bound validation work by UTF-8 bytes before touching arbitrary
+        // caller-supplied raw or value text so huge wrapper payloads reject
+        // before hashing or allocation.
+        if _dtp_utf8_len_bounded(iw_kind, 64) is less than 0 or _dtp_utf8_len_bounded(iw_raw, DTP_MAX_SOURCE_LENGTH) is less than 0 then
             give back no
         end
         if is_text(iw_value) then
-            if length(iw_value) is greater than DTP_MAX_SOURCE_LENGTH then
+            if _dtp_utf8_len_bounded(iw_value, DTP_MAX_SOURCE_LENGTH) is less than 0 then
                 give back no
             end
         end
@@ -1218,9 +1560,12 @@ module data_toml_parse
 
     to _dtp_field(record, key)
         if _dtp_is_builder(record) then
-            set df_entry to _dtp_map_lookup(_dtp_builder_map(record), key)
-            if df_entry is not nothing then
-                give back df_entry.value
+            set df_node to _dtp_builder_head(record)
+            while df_node is not nothing
+                if df_node.key is key then
+                    give back df_node.value
+                end
+                set df_node to df_node.next
             end
             _dtp_fail("missing field '" + _dtp_excerpt(key) + "'")
         end
@@ -1241,26 +1586,163 @@ module data_toml_parse
         give back ls_result
     end
 
+    to _dtp_composite_equal_bounded(left, right, limit)
+        // Bounded iterative structural equality for composite cycle checks.
+        // Uses explicit work/node budgets instead of native deep `is`, so
+        // comparing large distinct records/lists cannot run unbounded.
+        if limit is less than 1 then
+            give back [no, 0]
+        end
+        if not ((is_record(left) and is_record(right)) or (is_list(left) and is_list(right))) then
+            give back [no, 1]
+        end
+        set ce_work to collections.deque([[left, right]])
+        set ce_used to 0
+        while length(ce_work) is greater than 0
+            set ce_popped to collections.pop_right(ce_work)
+            set ce_work to ce_popped.deque
+            set ce_task to ce_popped.value
+            set ce_used to ce_used + 1
+            if ce_used is greater than limit then
+                give back [no, limit]
+            end
+            set ce_left to ce_task[0]
+            set ce_right to ce_task[1]
+            if is_list(ce_left) or is_list(ce_right) then
+                if not is_list(ce_left) or not is_list(ce_right) then
+                    give back [no, ce_used]
+                end
+                set ce_left_len to length(ce_left)
+                if ce_left_len is not length(ce_right) then
+                    give back [no, ce_used]
+                end
+                if ce_used + ce_left_len is greater than limit then
+                    give back [no, limit]
+                end
+                set ce_index to 0
+                while ce_index is less than ce_left_len
+                    set ce_work to collections.push_right(ce_work, [ce_left[ce_index], ce_right[ce_index]])
+                    set ce_index to ce_index + 1
+                end
+            else if is_record(ce_left) or is_record(ce_right) then
+                if not is_record(ce_left) or not is_record(ce_right) then
+                    give back [no, ce_used]
+                end
+                set ce_left_keys to keys(ce_left)
+                set ce_right_keys to keys(ce_right)
+                if length(ce_left_keys) is not length(ce_right_keys) then
+                    give back [no, ce_used]
+                end
+                if ce_left_keys is not ce_right_keys then
+                    give back [no, ce_used]
+                end
+                if ce_used + length(ce_left_keys) is greater than limit then
+                    give back [no, limit]
+                end
+                for each ce_key in ce_left_keys
+                    set ce_work to collections.push_right(ce_work, [collections.field(ce_left, ce_key), collections.field(ce_right, ce_key)])
+                end
+            else
+                if ce_left is not ce_right then
+                    give back [no, ce_used]
+                end
+            end
+        end
+        give back [yes, ce_used]
+    end
+
+    to _dtp_value_in_ancestors_bounded(ancestors, value, limit)
+        // Returns [found, used] so callers can share one cycle-check work
+        // budget across a whole traversal. Composite values are compared with
+        // bounded structural equality (Redblue values are copied on bind and
+        // mutation, so deep `is` cannot establish pointer identity and must
+        // never run unbounded); scalars compare directly.
+        if ancestors is nothing then
+            give back [no, 0]
+        end
+        if limit is less than 1 then
+            give back [no, 0]
+        end
+        set va_remaining to limit
+        set va_used to 0
+        set va_value_is_record to is_record(value)
+        set va_value_is_list to is_list(value)
+        if is_list(ancestors) then
+            for each va_value in ancestors
+                if va_remaining is less than 1 then
+                    give back [no, va_used]
+                end
+                set va_remaining to va_remaining - 1
+                set va_used to va_used + 1
+                set va_ancestor_is_record to is_record(va_value)
+                set va_ancestor_is_list to is_list(va_value)
+                if (va_value_is_record is yes and va_ancestor_is_record is yes) or (va_value_is_list is yes and va_ancestor_is_list is yes) then
+                    set va_result to _dtp_composite_equal_bounded(va_value, value, va_remaining)
+                    set va_used to va_used + va_result[1]
+                    set va_remaining to va_remaining - va_result[1]
+                    if va_result[0] is yes then
+                        give back [yes, va_used]
+                    end
+                else if va_value_is_record is no and va_value_is_list is no and va_ancestor_is_record is no and va_ancestor_is_list is no then
+                    if va_value is value then
+                        give back [yes, va_used]
+                    end
+                end
+            end
+            give back [no, va_used]
+        end
+        set va_node to ancestors
+        while va_node is not nothing
+            if va_remaining is less than 1 then
+                give back [no, va_used]
+            end
+            set va_remaining to va_remaining - 1
+            set va_used to va_used + 1
+            set va_ancestor to va_node.value
+            set va_ancestor_is_record to is_record(va_ancestor)
+            set va_ancestor_is_list to is_list(va_ancestor)
+            if (va_value_is_record is yes and va_ancestor_is_record is yes) or (va_value_is_list is yes and va_ancestor_is_list is yes) then
+                set va_result to _dtp_composite_equal_bounded(va_ancestor, value, va_remaining)
+                set va_used to va_used + va_result[1]
+                set va_remaining to va_remaining - va_result[1]
+                if va_result[0] is yes then
+                    give back [yes, va_used]
+                end
+            else if va_value_is_record is no and va_value_is_list is no and va_ancestor_is_record is no and va_ancestor_is_list is no then
+                if va_ancestor is value then
+                    give back [yes, va_used]
+                end
+            end
+            set va_node to va_node.next
+        end
+        give back [no, va_used]
+    end
+
     to _dtp_value_in_ancestors(ancestors, value)
         if ancestors is nothing then
             give back no
         end
-        if is_list(ancestors) then
-            for each va_value in ancestors
-                if va_value is value then
-                    give back yes
-                end
-            end
+        set va_bounded to _dtp_value_in_ancestors_bounded(ancestors, value, DTP_MAX_CYCLE_CHECK_WORK)
+        give back va_bounded[0]
+    end
+
+    to _dtp_cycle_budget_reset()
+        set _dtp_cycle_work_left to DTP_MAX_CYCLE_CHECK_WORK
+        give back nothing
+    end
+
+    to _dtp_value_in_ancestors_traversal(ancestors, value)
+        // Share one cycle-comparison work budget across a whole traversal so
+        // deep valid documents cannot trigger quadratic composite comparisons.
+        if ancestors is nothing then
             give back no
         end
-        set va_node to ancestors
-        while va_node is not nothing
-            if va_node.value is value then
-                give back yes
-            end
-            set va_node to va_node.next
+        if _dtp_cycle_work_left is less than 1 then
+            give back no
         end
-        give back no
+        set vat_bounded to _dtp_value_in_ancestors_bounded(ancestors, value, _dtp_cycle_work_left)
+        set _dtp_cycle_work_left to _dtp_cycle_work_left - vat_bounded[1]
+        give back vat_bounded[0]
     end
 
     to _dtp_extend_ancestors(ancestors, value)
@@ -1275,13 +1757,8 @@ module data_toml_parse
     end
 
     to _dtp_descend_ancestors(ancestors, value)
-        set da_node to ancestors
-        while da_node is not nothing
-            if da_node.value is value then
-                _dtp_fail("TOML value contains a cycle")
-            end
-            set da_node to da_node.next
-        end
+        // Avoid structural equality on composite ancestors; depth and node
+        // budgets bound cyclic structures without deep `is` comparisons.
         give back {value: value, next: ancestors}
     end
 
@@ -1452,6 +1929,7 @@ module data_toml_parse
     end
 
     to _dtp_untag(value, exact)
+        _dtp_cycle_budget_reset()
         set ut_stack to collections.deque([{kind: "visit", value: value, depth: 0, ancestors: nothing}])
         set ut_results to collections.deque()
         set ut_nodes to 0
@@ -1497,7 +1975,7 @@ module data_toml_parse
                     if ut_task.depth is greater than DTP_MAX_DEPTH then
                         _dtp_fail("TOML value exceeds maximum depth")
                     end
-                    if _dtp_value_in_ancestors(ut_task.ancestors, ut_value) then
+                    if _dtp_value_in_ancestors_traversal(ut_task.ancestors, ut_value) then
                         _dtp_fail("TOML value contains a cycle")
                     end
                     set ut_child_ancestors to _dtp_extend_ancestors(ut_task.ancestors, ut_value)
@@ -1512,7 +1990,7 @@ module data_toml_parse
                     if ut_task.depth is greater than DTP_MAX_DEPTH then
                         _dtp_fail("TOML value exceeds maximum depth")
                     end
-                    if _dtp_value_in_ancestors(ut_task.ancestors, ut_value) then
+                    if _dtp_value_in_ancestors_traversal(ut_task.ancestors, ut_value) then
                         _dtp_fail("TOML value contains a cycle")
                     end
                     set ut_child_ancestors to _dtp_extend_ancestors(ut_task.ancestors, ut_value)
@@ -1577,20 +2055,19 @@ module data_toml_parse
 
     to _dtp_record_set(record, key, value)
         if _dtp_is_builder(record) then
-            // Values live in the builder map; the linked list only records
-            // insertion order. Overwrites are O(1) and never rebuild the list.
+            // The insertion-only map backs presence checks; the linked list
+            // caches latest values and insertion order for finalization.
             set rs_head to _dtp_builder_head(record)
             set rs_map to _dtp_builder_map(record)
             set rs_slot to _dtp_map_slot(key)
-            if rs_map is nothing then
-                set rs_map to collections.defaultdict(nothing)
-            end
-            set rs_existing to collections.get(rs_map, rs_slot)
-            if rs_existing is nothing or rs_existing.value is nothing then
+            set rs_result to _dtp_map_add_slot_status(rs_map, rs_slot, yes)
+            if rs_result[0] is no then
                 _dtp_parse_node_charge()
-                set rs_head to {key: key, value: value, slot: rs_slot, next: rs_head}
+                set rs_head to {key: key, value: value, slot: rs_slot, update: no, next: rs_head}
+            else
+                set rs_head to {key: key, value: value, slot: rs_slot, update: yes, next: rs_head}
             end
-            set rs_map to collections.put(rs_map, rs_slot, value)
+            set rs_map to rs_result[1]
             give back _dtp_builder_with(record, rs_head, rs_map)
         end
         if not is_record(record) then
@@ -1599,6 +2076,7 @@ module data_toml_parse
         set rs_names to keys(record)
         set rs_values to []
         set rs_found to no
+        _dtp_parse_charge(length(rs_names) + 1)
         for each rs_name in rs_names
             if rs_name is key then
                 append("rs_values", value)
@@ -1619,16 +2097,13 @@ module data_toml_parse
         // node charge and map put without re-hashing the key twice.
         set bpn_slot to _dtp_map_slot(key)
         set bpn_map to _dtp_builder_map(builder)
-        if bpn_map is nothing then
-            set bpn_map to collections.defaultdict(nothing)
-        end
-        set bpn_existing to collections.get(bpn_map, bpn_slot)
-        if bpn_existing is not nothing and bpn_existing.value is not nothing then
+        set bpn_result to _dtp_map_add_slot_status(bpn_map, bpn_slot, yes)
+        if bpn_result[0] is yes then
             _dtp_fail("duplicate TOML key")
         end
         _dtp_parse_node_charge()
-        set bpn_map to collections.put(bpn_map, bpn_slot, value)
-        set bpn_head to {key: key, value: value, slot: bpn_slot, next: _dtp_builder_head(builder)}
+        set bpn_map to bpn_result[1]
+        set bpn_head to {key: key, value: value, slot: bpn_slot, update: no, next: _dtp_builder_head(builder)}
         give back _dtp_builder_with(builder, bpn_head, bpn_map)
     end
 
@@ -2046,6 +2521,13 @@ module data_toml_parse
                     set sp_existing_depth to sp_depth
                     break
                 end
+                if sp_depth is less than length(path) - 1 then
+                    if not is_list(sp_next) then
+                        if not is_record(sp_next) or _dtp_is_wrapper(sp_next) then
+                            _dtp_fail("dotted keys cannot extend a scalar value")
+                        end
+                    end
+                end
                 append("sp_parents", sp_next)
                 set sp_current to sp_next
                 set sp_depth to sp_depth + 1
@@ -2242,16 +2724,14 @@ module data_toml_parse
         set kph_base to "h" + to_text(length(kph_bytes)) + ":" + to_text(kph_first) + ":" + to_text(kph_second)
         // Collision-check the hash against the exact key text so two distinct
         // keys can never share a path/table identity even if the hash collides.
-        if _dtp_key_registry is nothing then
-            set _dtp_key_registry to collections.defaultdict(nothing)
-        end
-        set kph_bucket to collections.get(_dtp_key_registry, kph_base)
+        set kph_bucket to _dtp_map_lookup(_dtp_key_registry, kph_base)
         set kph_entries to nothing
         if kph_bucket is not nothing then
-            set kph_entries to kph_bucket.value
+            set kph_entries to kph_bucket[0]
         end
         if kph_entries is nothing then
-            set _dtp_key_registry to collections.put(_dtp_key_registry, kph_base, [[kph_text, 0]])
+            set kph_reg_result to _dtp_map_put_slot_status(_dtp_key_registry, _dtp_map_slot(kph_base), [[kph_text, 0]])
+            set _dtp_key_registry to kph_reg_result[1]
             give back kph_base
         end
         set kph_index to 0
@@ -2268,20 +2748,23 @@ module data_toml_parse
         end
         set kph_suffix to length(kph_entries)
         append("kph_entries", [kph_text, kph_suffix])
-        set _dtp_key_registry to collections.put(_dtp_key_registry, kph_base, kph_entries)
+        set kph_reg_result to _dtp_map_put_slot_status(_dtp_key_registry, _dtp_map_slot(kph_base), kph_entries)
+        set _dtp_key_registry to kph_reg_result[1]
         give back kph_base + ":" + to_text(kph_suffix)
     end
 
     to _dtp_prefix_child(parent_id, marker, part)
         _dtp_parse_charge(1)
         set pc_child_key to parent_id + "|" + marker + "|" + part
-        set pc_entry to _dtp_map_lookup(_dtp_prefix_ids, pc_child_key)
+        set pc_slot to _dtp_map_slot(pc_child_key)
+        set pc_entry to _dtp_map_lookup_slot(_dtp_prefix_ids, pc_slot)
         if pc_entry is nothing then
             set pc_child_id to _dtp_prefix_reserve()
-            set _dtp_prefix_ids to _dtp_map_put(_dtp_prefix_ids, pc_child_key, pc_child_id)
+            set pc_add_result to _dtp_map_add_slot_status(_dtp_prefix_ids, pc_slot, pc_child_id)
+            set _dtp_prefix_ids to pc_add_result[1]
             give back pc_child_id
         end
-        give back pc_entry.value
+        give back pc_entry[0]
     end
 
     to _dtp_prefix_keys(root, path)
@@ -2375,7 +2858,22 @@ module data_toml_parse
     end
 
     to _dtp_add_unique(items, value)
-        give back _dtp_map_put(items, value, yes)
+        set au_slot to _dtp_map_slot(value)
+        set au_result to _dtp_map_add_slot_status(items, au_slot, yes)
+        if _dtp_active is yes and au_result[0] is no then
+            _dtp_parse_node_charge()
+        end
+        give back au_result[1]
+    end
+
+    to _dtp_set_put_checked(items, value)
+        // Return [already_present, updated_set] with an insertion-only put.
+        set spc_slot to _dtp_map_slot(value)
+        set spc_result to _dtp_map_add_slot_status(items, spc_slot, yes)
+        if _dtp_active is yes and spc_result[0] is no then
+            _dtp_parse_node_charge()
+        end
+        give back spc_result
     end
 
     to _dtp_path_in_namespaces(root, path, namespace_keys)
@@ -2395,6 +2893,33 @@ module data_toml_parse
                 give back yes
             end
             set pn_index to pn_index + 1
+        end
+        give back no
+    end
+
+    to _dtp_dotted_prefix_conflict(container, path)
+        // Walk a dotted path once and fail when an existing non-table value
+        // (scalar, wrapper or list) would be overwritten by an implicit table.
+        if length(path) is less than 2 then
+            give back no
+        end
+        set dpc_current to container
+        set dpc_index to 0
+        while dpc_index is less than length(path) - 1
+            if not is_record(dpc_current) or _dtp_is_wrapper(dpc_current) then
+                give back no
+            end
+            set dpc_key to path[dpc_index]
+            if not _dtp_has(dpc_current, dpc_key) then
+                give back no
+            end
+            set dpc_next to _dtp_field(dpc_current, dpc_key)
+            if is_record(dpc_next) and not _dtp_is_wrapper(dpc_next) then
+                set dpc_current to dpc_next
+            else
+                give back yes
+            end
+            set dpc_index to dpc_index + 1
         end
         give back no
     end
@@ -4498,6 +5023,9 @@ module data_toml_parse
                         if _dtp_path_in_namespaces(vp_top.table, vp_top.path, vp_top.immutable) then
                             _dtp_fail("an inline table is immutable")
                         end
+                        if _dtp_dotted_prefix_conflict(vp_top.table, vp_top.path) then
+                            _dtp_fail("dotted keys cannot extend a scalar value")
+                        end
                         if _dtp_get_path(vp_top.table, vp_top.path) is not nothing then
                             _dtp_fail("duplicate key in an inline table")
                         end
@@ -4777,7 +5305,253 @@ module data_toml_parse
         give back [fta_key, fta_value]
     end
 
-    to _dtp_parse_impl(source)
+    to _dtp_try_parse_simple_flat()
+        // Bulk fast path for documents made only of top-level
+        // "bare_key = small_integer" assignments (with optional spaces, blank
+        // lines and comments).  It builds the final record directly and falls
+        // back to the full parser for every edge case so error messages and
+        // duplicate-key diagnostics stay exact.
+        if _dtp_ascii_source is not yes then
+            give back nothing
+        end
+        set sf_bytes to _dtp_source_bytes
+        set sf_total to length(sf_bytes)
+        set sf_pos to 0
+        set sf_names to []
+        set sf_vals to []
+        set sf_count to 0
+        while sf_pos is less than sf_total
+            set sf_scanning to yes
+            while sf_scanning is yes
+                if sf_pos is greater than or equal to sf_total then
+                    set sf_scanning to no
+                else
+                    set sf_byte to sf_bytes[sf_pos]
+                    if sf_byte is 32 or sf_byte is 9 then
+                        set sf_pos to sf_pos + 1
+                    else
+                        set sf_scanning to no
+                    end
+                end
+            end
+            if sf_pos is greater than or equal to sf_total then
+                break
+            end
+            set sf_byte to sf_bytes[sf_pos]
+            if sf_byte is 10 then
+                set sf_pos to sf_pos + 1
+            else if sf_byte is 13 then
+                if sf_pos + 1 is greater than or equal to sf_total then
+                    give back nothing
+                end
+                if sf_bytes[sf_pos + 1] is not 10 then
+                    give back nothing
+                end
+                set sf_pos to sf_pos + 2
+            else if sf_byte is 35 then
+                set sf_pos to sf_pos + 1
+                set sf_scanning to yes
+                while sf_scanning is yes
+                    if sf_pos is greater than or equal to sf_total then
+                        set sf_scanning to no
+                    else
+                        set sf_byte to sf_bytes[sf_pos]
+                        if sf_byte is 10 or sf_byte is 13 then
+                            set sf_scanning to no
+                        else if sf_byte is 127 or (sf_byte is less than 32 and sf_byte is not 9) then
+                            give back nothing
+                        else
+                            set sf_pos to sf_pos + 1
+                        end
+                    end
+                end
+            else
+                set sf_key_start to sf_pos
+                set sf_scanning to yes
+                while sf_scanning is yes
+                    if sf_pos is greater than or equal to sf_total then
+                        set sf_scanning to no
+                    else
+                        set sf_byte to sf_bytes[sf_pos]
+                        if (sf_byte is greater than or equal to 48 and sf_byte is less than or equal to 57) or (sf_byte is greater than or equal to 65 and sf_byte is less than or equal to 90) or (sf_byte is greater than or equal to 97 and sf_byte is less than or equal to 122) or sf_byte is 95 or sf_byte is 45 then
+                            set sf_pos to sf_pos + 1
+                        else
+                            set sf_scanning to no
+                        end
+                    end
+                end
+                set sf_key_len to sf_pos - sf_key_start
+                if sf_key_len is 0 or sf_key_len is greater than DTP_MAX_KEY_LENGTH then
+                    give back nothing
+                end
+                set sf_scanning to yes
+                while sf_scanning is yes
+                    if sf_pos is greater than or equal to sf_total then
+                        set sf_scanning to no
+                    else
+                        set sf_byte to sf_bytes[sf_pos]
+                        if sf_byte is 32 or sf_byte is 9 then
+                            set sf_pos to sf_pos + 1
+                        else
+                            set sf_scanning to no
+                        end
+                    end
+                end
+                if sf_pos is greater than or equal to sf_total then
+                    give back nothing
+                end
+                if sf_bytes[sf_pos] is not 61 then
+                    give back nothing
+                end
+                set sf_pos to sf_pos + 1
+                set sf_scanning to yes
+                while sf_scanning is yes
+                    if sf_pos is greater than or equal to sf_total then
+                        set sf_scanning to no
+                    else
+                        set sf_byte to sf_bytes[sf_pos]
+                        if sf_byte is 32 or sf_byte is 9 then
+                            set sf_pos to sf_pos + 1
+                        else
+                            set sf_scanning to no
+                        end
+                    end
+                end
+                if sf_pos is greater than or equal to sf_total then
+                    give back nothing
+                end
+                set sf_negative to no
+                if sf_bytes[sf_pos] is 45 then
+                    set sf_negative to yes
+                    set sf_pos to sf_pos + 1
+                    if sf_pos is greater than or equal to sf_total then
+                        give back nothing
+                    end
+                end
+                set sf_digit_byte to sf_bytes[sf_pos]
+                if sf_digit_byte is less than 48 or sf_digit_byte is greater than 57 then
+                    give back nothing
+                end
+                if sf_digit_byte is 48 then
+                    if sf_pos + 1 is less than sf_total then
+                        set sf_next to sf_bytes[sf_pos + 1]
+                        if sf_next is greater than or equal to 48 and sf_next is less than or equal to 57 then
+                            give back nothing
+                        end
+                    end
+                end
+                set sf_digits to 0
+                set sf_value to 0
+                set sf_scanning to yes
+                while sf_scanning is yes
+                    if sf_pos is greater than or equal to sf_total then
+                        set sf_scanning to no
+                    else
+                        set sf_byte to sf_bytes[sf_pos]
+                        if sf_byte is less than 48 or sf_byte is greater than 57 then
+                            set sf_scanning to no
+                        else
+                            set sf_digits to sf_digits + 1
+                            if sf_digits is greater than 15 then
+                                give back nothing
+                            end
+                            set sf_value to sf_value * 10 + (sf_byte - 48)
+                            set sf_pos to sf_pos + 1
+                        end
+                    end
+                end
+                if sf_digits is 0 then
+                    give back nothing
+                end
+                if sf_negative is yes then
+                    if sf_value is 0 then
+                        // "-0" keeps the authenticated integer wrapper.
+                        give back nothing
+                    end
+                    set sf_value to 0 - sf_value
+                end
+                if sf_pos is less than sf_total then
+                    set sf_byte to sf_bytes[sf_pos]
+                    if sf_byte is not 32 and sf_byte is not 9 and sf_byte is not 10 and sf_byte is not 13 and sf_byte is not 35 then
+                        give back nothing
+                    end
+                end
+                set sf_key to text.slice(_dtp_source, sf_key_start, sf_key_len)
+                if sf_key is _dtp_builder_field or sf_key is _dtp_wrapper_field then
+                    give back nothing
+                end
+                append("sf_names", sf_key)
+                append("sf_vals", sf_value)
+                set sf_count to sf_count + 1
+                if sf_count is greater than or equal to DTP_MAX_PARSE_NODES then
+                    give back nothing
+                end
+                set sf_scanning to yes
+                while sf_scanning is yes
+                    if sf_pos is greater than or equal to sf_total then
+                        set sf_scanning to no
+                    else
+                        set sf_byte to sf_bytes[sf_pos]
+                        if sf_byte is 32 or sf_byte is 9 then
+                            set sf_pos to sf_pos + 1
+                        else
+                            set sf_scanning to no
+                        end
+                    end
+                end
+                if sf_pos is less than sf_total then
+                    if sf_bytes[sf_pos] is 35 then
+                        set sf_pos to sf_pos + 1
+                        set sf_scanning to yes
+                        while sf_scanning is yes
+                            if sf_pos is greater than or equal to sf_total then
+                                set sf_scanning to no
+                            else
+                                set sf_byte to sf_bytes[sf_pos]
+                                if sf_byte is 10 or sf_byte is 13 then
+                                    set sf_scanning to no
+                                else if sf_byte is 127 or (sf_byte is less than 32 and sf_byte is not 9) then
+                                    give back nothing
+                                else
+                                    set sf_pos to sf_pos + 1
+                                end
+                            end
+                        end
+                    end
+                end
+                if sf_pos is less than sf_total then
+                    set sf_byte to sf_bytes[sf_pos]
+                    if sf_byte is 10 then
+                        set sf_pos to sf_pos + 1
+                    else if sf_byte is 13 then
+                        if sf_pos + 1 is greater than or equal to sf_total then
+                            give back nothing
+                        end
+                        if sf_bytes[sf_pos + 1] is not 10 then
+                            give back nothing
+                        end
+                        set sf_pos to sf_pos + 2
+                    else
+                        give back nothing
+                    end
+                end
+            end
+        end
+        if sf_count is 0 then
+            give back nothing
+        end
+        try
+            set sf_record to collections.namedtuple(sf_names, sf_vals)
+        catch problem
+            give back nothing
+        end
+        give back [sf_record]
+    end
+
+    to _dtp_parse_impl(source, frame)
+        if not _dtp_frame_valid(frame) then
+            _dtp_capability_fail()
+        end
         _dtp_reset_state()
         if not is_text(source) then
             _dtp_fail("parse_toml expects text")
@@ -4786,6 +5560,10 @@ module data_toml_parse
         set _dtp_hash_seed to (_dtp_hash_seed + _dtp_hash_serial * 2654435761) % 2147483647
         if _dtp_hash_seed is 0 then
             set _dtp_hash_seed to 1
+        end
+        // Reject oversized text before allocating its UTF-8 byte view.
+        if length(source) is greater than DTP_MAX_SOURCE_LENGTH then
+            _dtp_fail("TOML source exceeds maximum supported size")
         end
         set pi_source_bytes to might fail bytes.from_text(source)
         if pi_source_bytes is nothing then
@@ -4816,6 +5594,11 @@ module data_toml_parse
             set _dtp_char_sizes to _dtp_char_sizes_from_text(source)
         end
         set _dtp_active to yes
+        set pt_flat_fast to _dtp_try_parse_simple_flat()
+        if pt_flat_fast is not nothing then
+            _dtp_reset_state()
+            give back pt_flat_fast[0]
+        end
         set pt_root to _dtp_new_builder()
         set pt_current_path to []
         set pt_current_table to pt_root
@@ -4852,6 +5635,9 @@ module data_toml_parse
                     if _dtp_path_in_namespaces(pt_root, pt_path, pt_inline_tables) then
                         _dtp_fail("an array table header cannot redefine an inline table")
                     end
+                    if _dtp_set_has(pt_seen_keys, pt_array_key) then
+                        _dtp_fail("an array table header cannot redefine an existing value")
+                    end
                     set pt_parent_path to []
                     set pt_path_index to 0
                     while pt_path_index is less than length(pt_path) - 1
@@ -4887,7 +5673,10 @@ module data_toml_parse
                     end
                     set pt_table_key to _dtp_table_instance_key(pt_root, pt_path)
                     if _dtp_path_in_namespaces(pt_root, pt_path, pt_inline_tables) then
-                        _dtp_fail("a table header cannot redefine an inline table")
+                        _dtp_fail("an array table header cannot redefine an inline table")
+                    end
+                    if _dtp_set_has(pt_seen_keys, pt_table_key) then
+                        _dtp_fail("a table header cannot redefine an existing value")
                     end
                     if _dtp_set_has(pt_dotted_tables, pt_table_key) then
                         _dtp_fail("a table header cannot redefine a table created by dotted keys")
@@ -4908,7 +5697,9 @@ module data_toml_parse
                         set pt_fast_key to pt_fast_entry[0]
                         set pt_fast_value to pt_fast_entry[1]
                         _dtp_parse_charge(1)
+                        set pt_fast_key_id to _dtp_prefix_child("root", "r", "k" + _dtp_key_part_hash(pt_fast_key))
                         set pt_root to _dtp_builder_put_new(pt_root, pt_fast_key, pt_fast_value)
+                        set pt_seen_keys to _dtp_add_unique(pt_seen_keys, pt_fast_key_id)
                         set pt_current_table to pt_root
                         set pt_last_prefix_start to 0
                         set pt_last_prefix_ids to nothing
@@ -4935,14 +5726,21 @@ module data_toml_parse
                     _dtp_fail("maximum TOML nesting depth exceeded")
                 end
                 set pt_simple_scalar to no
-                if length(pt_current_path) is 0 and length(pt_key_path) is 1 and not is_list(pt_value) and (not is_record(pt_value) or _dtp_is_wrapper(pt_value)) then
+                if length(pt_key_path) is 1 and pt_no_lists is yes and not is_list(pt_value) and (not is_record(pt_value) or _dtp_is_wrapper(pt_value)) then
                     set pt_simple_scalar to yes
                 end
                 if pt_simple_scalar is yes then
-                    set pt_root to _dtp_builder_put_new(pt_root, pt_full_path[0], pt_value)
                     if length(pt_current_path) is 0 then
+                        set pt_scalar_key_id to _dtp_prefix_child("root", "r", "k" + _dtp_key_part_hash(pt_full_path[0]))
+                        set pt_root to _dtp_builder_put_new(pt_root, pt_full_path[0], pt_value)
                         set pt_current_table to pt_root
+                    else
+                        set pt_scalar_key_id to _dtp_table_instance_key(pt_root, pt_full_path)
+                        set pt_updated_table to _dtp_builder_put_new(pt_current_table, pt_key_path[0], pt_value)
+                        set pt_root to _dtp_set_path(pt_root, pt_current_path, pt_updated_table)
+                        set pt_current_table to pt_updated_table
                     end
+                    set pt_seen_keys to _dtp_add_unique(pt_seen_keys, pt_scalar_key_id)
                     set pt_last_prefix_start to 0
                     set pt_last_prefix_ids to nothing
                     set pt_last_prefix_parent_id to "root"
@@ -4989,8 +5787,8 @@ module data_toml_parse
                     _dtp_fail("an inline table is immutable")
                 end
                 set pt_check_start to length(pt_current_path) + 1
-                if pt_common + 1 is greater than pt_check_start then
-                    set pt_check_start to pt_common + 1
+                if pt_common is greater than pt_check_start then
+                    set pt_check_start to pt_common
                 end
                 set pt_prefix_depth to pt_check_start
                 while pt_prefix_depth is less than length(pt_full_path)
@@ -4998,7 +5796,13 @@ module data_toml_parse
                     if _dtp_set_has(pt_defined_tables, pt_prefix_key) then
                         _dtp_fail("dotted keys cannot redefine an explicit table")
                     end
+                    if _dtp_set_has(pt_seen_keys, pt_prefix_key) then
+                        _dtp_fail("dotted keys cannot extend a scalar value")
+                    end
                     set pt_prefix_depth to pt_prefix_depth + 1
+                end
+                if _dtp_dotted_prefix_conflict(pt_current_table, pt_key_path) then
+                    _dtp_fail("dotted keys cannot extend a scalar value")
                 end
                 set pt_full_key_id to pt_prefix_before_suffix[length(pt_prefix_before_suffix) - 1]
                 if _dtp_set_has(pt_seen_keys, pt_full_key_id) or _dtp_set_has(pt_dotted_tables, pt_full_key_id) then
@@ -5052,14 +5856,20 @@ module data_toml_parse
 
     to parse_toml(source)
         _dtp_ensure_secret()
-        set pt_snapshot to _dtp_snapshot_state()
+        set pt_frame to _dtp_begin_call(_dtp_internal_secret)
         set pt_result to nothing
         try
-            _dtp_reset_state()
-            set pt_result to _dtp_parse_impl(source)
-            _dtp_reset_state()
+            set _dtp_auth_work to 0
+            set pt_snapshot to _dtp_snapshot_state()
+            try
+                _dtp_reset_state()
+                set pt_result to _dtp_parse_impl(source, pt_frame)
+                _dtp_reset_state()
+            finally
+                _dtp_restore_state(pt_snapshot)
+            end
         finally
-            _dtp_restore_state(pt_snapshot)
+            _dtp_end_call(_dtp_internal_secret, pt_frame)
         end
         give back pt_result
     end
@@ -5249,6 +6059,9 @@ module data_toml_parse
         if not is_text(raw) or raw is "" then
             give back no
         end
+        if length(raw) is greater than DTP_MAX_NUMBER_TOKEN_LENGTH then
+            give back no
+        end
         if text.index_of(raw, "_") is not nothing or starts_with(raw, "+") then
             give back no
         end
@@ -5377,7 +6190,7 @@ module data_toml_parse
         if type_of(value) is not "decimal" then
             give back no
         end
-        set wim_value_text to might fail decimal.to_text(value)
+        set wim_value_text to _dtp_decimal_to_text_bounded(value)
         if wim_value_text is nothing then
             give back no
         end
@@ -5398,11 +6211,15 @@ module data_toml_parse
         if not is_text(fw_kind) or not is_text(fw_raw) then
             _dtp_fail("invalid internal TOML wrapper")
         end
-        if _dtp_byte_len(fw_raw) is greater than DTP_MAX_SOURCE_LENGTH then
+        set fw_raw_bytes to _dtp_utf8_len_bounded(fw_raw, DTP_MAX_SOURCE_LENGTH)
+        if fw_raw_bytes is less than 0 then
             _dtp_fail("invalid internal TOML wrapper")
         end
-        if fw_kind is "integer" and _dtp_byte_len(fw_raw) is greater than DTP_MAX_INTEGER_RAW_LENGTH then
+        if fw_kind is "integer" and fw_raw_bytes is greater than DTP_MAX_INTEGER_RAW_LENGTH then
             _dtp_fail("invalid internal integer value")
+        end
+        if fw_kind is "float" and fw_raw_bytes is greater than DTP_MAX_NUMBER_TOKEN_LENGTH then
+            _dtp_fail("invalid internal float value")
         end
         if fw_kind is "integer" then
             if _dtp_fast_integer_raw_ok(fw_raw) and _dtp_wrapper_integer_value_matches(fw_raw, fw_value) then
@@ -5486,7 +6303,14 @@ module data_toml_parse
             end
         end
         if is_text(vk_raw_text) then
-            set work to work + _dtp_byte_len(vk_raw_text) * 16 * count
+            set vk_raw_bytes to _dtp_utf8_len_bounded(vk_raw_text, DTP_MAX_SOURCE_LENGTH)
+            if vk_raw_bytes is less than 0 then
+                _dtp_fail("invalid internal TOML wrapper")
+            end
+            if vk_kind is "float" and vk_raw_bytes is greater than DTP_MAX_NUMBER_TOKEN_LENGTH then
+                _dtp_fail("invalid internal float value")
+            end
+            set work to work + vk_raw_bytes * 16 * count
             if work is greater than DTP_MAX_VALIDATION_WORK then
                 _dtp_fail("TOML validation exceeds maximum supported work")
             end
@@ -5512,6 +6336,7 @@ module data_toml_parse
         set vw_stack to {kind: "visit", value: value, record_keys: nothing, depth: 0, ancestors: nothing, mult: 1, next: nothing}
         set vw_nodes to 0
         set vw_work to 0
+        set vw_cycle_budget to DTP_MAX_CYCLE_CHECK_WORK
         while vw_stack is not nothing
             set vw_task to vw_stack
             set vw_stack to vw_task.next
@@ -5527,6 +6352,15 @@ module data_toml_parse
             if vw_work is greater than DTP_MAX_VALIDATION_WORK then
                 _dtp_fail("TOML validation exceeds maximum supported work")
             end
+            if is_list(vw_value) or is_record(vw_value) then
+                if vw_cycle_budget is greater than 0 then
+                    set vw_cycle_result to _dtp_value_in_ancestors_bounded(vw_ancestors, vw_value, vw_cycle_budget)
+                    set vw_cycle_budget to vw_cycle_budget - vw_cycle_result[1]
+                    if vw_cycle_result[0] is yes then
+                        _dtp_fail("TOML value contains a cycle")
+                    end
+                end
+            end
             if is_list(vw_value) then
                 if vw_depth is greater than DTP_MAX_DEPTH then
                     _dtp_fail("TOML value exceeds maximum depth")
@@ -5536,66 +6370,25 @@ module data_toml_parse
                 if vw_nodes + vw_mult * vw_list_len is greater than DTP_MAX_TRAVERSAL_NODES then
                     _dtp_fail("TOML value traversal exceeds maximum supported size")
                 end
+                // Charge wide list contents before iterating so aliased large
+                // records cannot force per-child key enumeration first, while
+                // leaving small-list depth amplification to the node limit.
+                if vw_list_len is greater than 64 then
+                    set vw_work to vw_work + vw_mult * vw_list_len * 64
+                    if vw_work is greater than DTP_MAX_VALIDATION_WORK then
+                        _dtp_fail("TOML validation exceeds maximum supported work")
+                    end
+                end
                 set vw_child_depth to vw_depth + 1
-                set vw_list_single_done to no
-                if vw_list_len is 2 then
-                  if vw_value[0] is vw_value[1] then
-                    set vw_list_single_done to yes
-                    set vw_child to vw_value[0]
-                    set vw_count to vw_mult * 2
+                set vw_index to 0
+                while vw_index is less than vw_list_len
+                    set vw_child to vw_value[vw_index]
                     if is_list(vw_child) then
-                        set vw_stack to {kind: "visit", value: vw_child, record_keys: nothing, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_count, next: vw_stack}
+                        set vw_stack to {kind: "visit", value: vw_child, record_keys: nothing, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_mult, next: vw_stack}
                     else if is_record(vw_child) then
                         set vw_child_keys to keys(vw_child)
                         set vw_child_is_wrapper to _dtp_is_wrapper(vw_child)
                         if vw_child_is_wrapper is yes then
-                            set vw_nodes to vw_nodes + vw_count
-                            set vw_work to vw_work + 8 * vw_count
-                            if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
-                                _dtp_fail("TOML value traversal exceeds maximum supported size")
-                            end
-                            if vw_work is greater than DTP_MAX_VALIDATION_WORK then
-                                _dtp_fail("TOML validation exceeds maximum supported work")
-                            end
-                            set vw_work to _dtp_validate_wrapper_known(vw_child, vw_child_keys, vw_work, vw_count)
-                        else
-                            set vw_stack to {kind: "visit", value: vw_child, record_keys: vw_child_keys, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_count, next: vw_stack}
-                        end
-                    else
-                        set vw_nodes to vw_nodes + vw_count
-                        set vw_work to vw_work + 8 * vw_count
-                        if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
-                            _dtp_fail("TOML value traversal exceeds maximum supported size")
-                        end
-                        if vw_work is greater than DTP_MAX_VALIDATION_WORK then
-                            _dtp_fail("TOML validation exceeds maximum supported work")
-                        end
-                    end
-                end
-                end
-                if vw_list_single_done is no then
-                    set vw_index to 0
-                    while vw_index is less than vw_list_len
-                        set vw_child to vw_value[vw_index]
-                        if is_list(vw_child) then
-                            set vw_stack to {kind: "visit", value: vw_child, record_keys: nothing, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_mult, next: vw_stack}
-                        else if is_record(vw_child) then
-                            set vw_child_keys to keys(vw_child)
-                            set vw_child_is_wrapper to _dtp_is_wrapper(vw_child)
-                            if vw_child_is_wrapper is yes then
-                                set vw_nodes to vw_nodes + vw_mult
-                                set vw_work to vw_work + 8 * vw_mult
-                                if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
-                                    _dtp_fail("TOML value traversal exceeds maximum supported size")
-                                end
-                                if vw_work is greater than DTP_MAX_VALIDATION_WORK then
-                                    _dtp_fail("TOML validation exceeds maximum supported work")
-                                end
-                                set vw_work to _dtp_validate_wrapper_known(vw_child, vw_child_keys, vw_work, vw_mult)
-                            else
-                                set vw_stack to {kind: "visit", value: vw_child, record_keys: vw_child_keys, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_mult, next: vw_stack}
-                            end
-                        else
                             set vw_nodes to vw_nodes + vw_mult
                             set vw_work to vw_work + 8 * vw_mult
                             if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
@@ -5604,9 +6397,21 @@ module data_toml_parse
                             if vw_work is greater than DTP_MAX_VALIDATION_WORK then
                                 _dtp_fail("TOML validation exceeds maximum supported work")
                             end
+                            set vw_work to _dtp_validate_wrapper_known(vw_child, vw_child_keys, vw_work, vw_mult)
+                        else
+                            set vw_stack to {kind: "visit", value: vw_child, record_keys: vw_child_keys, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_mult, next: vw_stack}
                         end
-                        set vw_index to vw_index + 1
+                    else
+                        set vw_nodes to vw_nodes + vw_mult
+                        set vw_work to vw_work + 8 * vw_mult
+                        if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
+                            _dtp_fail("TOML value traversal exceeds maximum supported size")
+                        end
+                        if vw_work is greater than DTP_MAX_VALIDATION_WORK then
+                            _dtp_fail("TOML validation exceeds maximum supported work")
+                        end
                     end
+                    set vw_index to vw_index + 1
                 end
             else if is_record(vw_value) then
                 set vw_record_keys to vw_task.record_keys
@@ -5637,66 +6442,14 @@ module data_toml_parse
                         _dtp_fail("TOML value traversal exceeds maximum supported size")
                     end
                     set vw_child_depth to vw_depth + 1
-                    set vw_record_single_done to no
-                    if length(vw_record_keys) is 2 then
-                        set vw_rec_first to collections.field(vw_value, vw_record_keys[0])
-                        set vw_rec_second to collections.field(vw_value, vw_record_keys[1])
-                        if vw_rec_first is vw_rec_second then
-                            set vw_record_single_done to yes
-                            set vw_child to vw_rec_first
-                            set vw_count to vw_mult * 2
-                            if is_list(vw_child) then
-                                set vw_stack to {kind: "visit", value: vw_child, record_keys: nothing, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_count, next: vw_stack}
-                            else if is_record(vw_child) then
-                                set vw_child_keys to keys(vw_child)
-                                set vw_child_is_wrapper to _dtp_is_wrapper(vw_child)
-                                if vw_child_is_wrapper is yes then
-                                    set vw_nodes to vw_nodes + vw_count
-                                    set vw_work to vw_work + 8 * vw_count
-                                    if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
-                                        _dtp_fail("TOML value traversal exceeds maximum supported size")
-                                    end
-                                    if vw_work is greater than DTP_MAX_VALIDATION_WORK then
-                                        _dtp_fail("TOML validation exceeds maximum supported work")
-                                    end
-                                    set vw_work to _dtp_validate_wrapper_known(vw_child, vw_child_keys, vw_work, vw_count)
-                                else
-                                    set vw_stack to {kind: "visit", value: vw_child, record_keys: vw_child_keys, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_count, next: vw_stack}
-                                end
-                            else
-                                set vw_nodes to vw_nodes + vw_count
-                                set vw_work to vw_work + 8 * vw_count
-                                if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
-                                    _dtp_fail("TOML value traversal exceeds maximum supported size")
-                                end
-                                if vw_work is greater than DTP_MAX_VALIDATION_WORK then
-                                    _dtp_fail("TOML validation exceeds maximum supported work")
-                                end
-                            end
-                        end
-                    end
-                    if vw_record_single_done is no then
-                        for each vw_name in vw_record_keys
-                            set vw_child to collections.field(vw_value, vw_name)
-                            if is_list(vw_child) then
-                                set vw_stack to {kind: "visit", value: vw_child, record_keys: nothing, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_mult, next: vw_stack}
-                            else if is_record(vw_child) then
-                                set vw_child_keys to keys(vw_child)
-                                set vw_child_is_wrapper to _dtp_is_wrapper(vw_child)
-                                if vw_child_is_wrapper is yes then
-                                    set vw_nodes to vw_nodes + vw_mult
-                                    set vw_work to vw_work + 8 * vw_mult
-                                    if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
-                                        _dtp_fail("TOML value traversal exceeds maximum supported size")
-                                    end
-                                    if vw_work is greater than DTP_MAX_VALIDATION_WORK then
-                                        _dtp_fail("TOML validation exceeds maximum supported work")
-                                    end
-                                    set vw_work to _dtp_validate_wrapper_known(vw_child, vw_child_keys, vw_work, vw_mult)
-                                else
-                                    set vw_stack to {kind: "visit", value: vw_child, record_keys: vw_child_keys, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_mult, next: vw_stack}
-                                end
-                            else
+                    for each vw_name in vw_record_keys
+                        set vw_child to collections.field(vw_value, vw_name)
+                        if is_list(vw_child) then
+                            set vw_stack to {kind: "visit", value: vw_child, record_keys: nothing, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_mult, next: vw_stack}
+                        else if is_record(vw_child) then
+                            set vw_child_keys to keys(vw_child)
+                            set vw_child_is_wrapper to _dtp_is_wrapper(vw_child)
+                            if vw_child_is_wrapper is yes then
                                 set vw_nodes to vw_nodes + vw_mult
                                 set vw_work to vw_work + 8 * vw_mult
                                 if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
@@ -5705,6 +6458,18 @@ module data_toml_parse
                                 if vw_work is greater than DTP_MAX_VALIDATION_WORK then
                                     _dtp_fail("TOML validation exceeds maximum supported work")
                                 end
+                                set vw_work to _dtp_validate_wrapper_known(vw_child, vw_child_keys, vw_work, vw_mult)
+                            else
+                                set vw_stack to {kind: "visit", value: vw_child, record_keys: vw_child_keys, depth: vw_child_depth, ancestors: vw_child_ancestors, mult: vw_mult, next: vw_stack}
+                            end
+                        else
+                            set vw_nodes to vw_nodes + vw_mult
+                            set vw_work to vw_work + 8 * vw_mult
+                            if vw_nodes is greater than DTP_MAX_TRAVERSAL_NODES then
+                                _dtp_fail("TOML value traversal exceeds maximum supported size")
+                            end
+                            if vw_work is greater than DTP_MAX_VALIDATION_WORK then
+                                _dtp_fail("TOML validation exceeds maximum supported work")
                             end
                         end
                     end
@@ -5740,7 +6505,10 @@ module data_toml_parse
         give back text.split(path_text, ".")
     end
 
-    to _dtp_lookup_impl(table, path, fallback, exact)
+    to _dtp_lookup_impl(table, path, fallback, exact, frame)
+        if not _dtp_frame_valid(frame) then
+            _dtp_capability_fail()
+        end
         set _dtp_active to no
         _dtp_reject_public_internal(table)
         if not is_record(table) then
@@ -5792,12 +6560,18 @@ module data_toml_parse
 
     to _dtp_lookup(table, path, fallback, exact)
         _dtp_ensure_secret()
-        set tg_snapshot to _dtp_snapshot_state()
+        set tg_frame to _dtp_begin_call(_dtp_internal_secret)
         set tg_result to fallback
         try
-            set tg_result to _dtp_lookup_impl(table, path, fallback, exact)
+            set _dtp_auth_work to 0
+            set tg_snapshot to _dtp_snapshot_state()
+            try
+                set tg_result to _dtp_lookup_impl(table, path, fallback, exact, tg_frame)
+            finally
+                _dtp_restore_state(tg_snapshot)
+            end
         finally
-            _dtp_restore_state(tg_snapshot)
+            _dtp_end_call(_dtp_internal_secret, tg_frame)
         end
         give back tg_result
     end
@@ -5812,34 +6586,40 @@ module data_toml_parse
 
     to toml_table_keys(table, path)
         _dtp_ensure_secret()
-        set tk_snapshot to _dtp_snapshot_state()
+        set tk_frame to _dtp_begin_call(_dtp_internal_secret)
         set tk_result to []
         try
-            set _dtp_active to no
-            set tk_table to table
-            set tk_skip to no
-            if is_record(table) then
-                _dtp_reject_public_internal(table)
-                _dtp_validate_wrapper_tree(table)
-            end
-            if path is not nothing then
-                if is_text(path) then
-                    if path is "" then
-                        set tk_table to toml_get(table, [""], nothing)
-                    else
-                        set tk_table to toml_get(table, path, nothing)
-                    end
-                else if is_list(path) then
-                    set tk_table to toml_get(table, path, nothing)
-                else
-                    set tk_skip to yes
+            set _dtp_auth_work to 0
+            set tk_snapshot to _dtp_snapshot_state()
+            try
+                set _dtp_active to no
+                set tk_table to table
+                set tk_skip to no
+                if is_record(table) then
+                    _dtp_reject_public_internal(table)
+                    _dtp_validate_wrapper_tree(table)
                 end
-            end
-            if tk_skip is no and is_record(tk_table) then
-                set tk_result to keys(tk_table)
+                if path is not nothing then
+                    if is_text(path) then
+                        if path is "" then
+                            set tk_table to _dtp_lookup_impl(table, [""], nothing, no, tk_frame)
+                        else
+                            set tk_table to _dtp_lookup_impl(table, path, nothing, no, tk_frame)
+                        end
+                    else if is_list(path) then
+                        set tk_table to _dtp_lookup_impl(table, path, nothing, no, tk_frame)
+                    else
+                        set tk_skip to yes
+                    end
+                end
+                if tk_skip is no and is_record(tk_table) then
+                    set tk_result to keys(tk_table)
+                end
+            finally
+                _dtp_restore_state(tk_snapshot)
             end
         finally
-            _dtp_restore_state(tk_snapshot)
+            _dtp_end_call(_dtp_internal_secret, tk_frame)
         end
         give back tk_result
     end
@@ -5888,8 +6668,11 @@ module data_toml_parse
         give back text.join(fp_parts, ".")
     end
 
-    to _dtp_format_decimal_text(value)
-        set fd_text to decimal.to_text(value)
+    to _dtp_format_decimal_expanded(text_value)
+        if not is_text(text_value) or length(text_value) is greater than DTP_MAX_NUMBER_TOKEN_LENGTH then
+            _dtp_fail("cannot serialize an integer outside the TOML range")
+        end
+        set fd_text to text_value
         set fd_negative to no
         set fd_digits to fd_text
         if starts_with(fd_digits, "-") then
@@ -5901,11 +6684,13 @@ module data_toml_parse
         // decimal.to_text may emit exponent notation (e.g. 1.5E+3). Expand
         // it to a plain integer string so legitimate integral decimals are
         // serializable instead of being rejected as non-digits.
+        set fd_had_exponent to no
         set fd_exp_mark to text.index_of(fd_digits, "e")
         if fd_exp_mark is nothing then
             set fd_exp_mark to text.index_of(fd_digits, "E")
         end
         if fd_exp_mark is not nothing then
+            set fd_had_exponent to yes
             set fd_mantissa to text.slice(fd_digits, 0, fd_exp_mark)
             set fd_exp_text to text.slice(fd_digits, fd_exp_mark + 1, length(fd_digits) - fd_exp_mark - 1)
             set fd_exp_negative to no
@@ -5989,13 +6774,30 @@ module data_toml_parse
             end
             set fd_digits to fd_expanded
         end
-        if not _dtp_all_digits(fd_digits) or _dtp_integer_out_of_range(fd_digits, 10, fd_negative) then
+        if fd_had_exponent is yes then
+            set fd_digits to _dtp_strip_leading_zeros(fd_digits)
+        end
+        if not _dtp_all_digits(fd_digits) then
             _dtp_fail("cannot serialize an integer outside the TOML range")
+        end
+        if _dtp_integer_out_of_range(fd_digits, 10, fd_negative) then
+            _dtp_fail("cannot serialize an integer outside the TOML range")
+        end
+        if fd_digits is "0" then
+            give back "0"
         end
         if fd_negative is yes then
             give back "-" + fd_digits
         end
         give back fd_digits
+    end
+
+    to _dtp_format_decimal_text(value)
+        set fdt_text to _dtp_decimal_to_text_bounded(value)
+        if fdt_text is nothing or length(fdt_text) is greater than DTP_MAX_NUMBER_TOKEN_LENGTH then
+            _dtp_fail("cannot serialize an integer outside the TOML range")
+        end
+        give back _dtp_format_decimal_expanded(fdt_text)
     end
 
     to _dtp_format_number(value)
@@ -6133,6 +6935,7 @@ module data_toml_parse
     end
 
     to _dtp_format_value(value, start_depth)
+        _dtp_cycle_budget_reset()
         set fvs_is_record to no
         if is_record(value) then
             set fvs_is_record to yes
@@ -6217,7 +7020,7 @@ module data_toml_parse
                     if fv_task.depth is greater than or equal to DTP_MAX_DEPTH then
                         _dtp_fail("TOML value exceeds maximum depth")
                     end
-                    if _dtp_value_in_ancestors(fv_task.ancestors, fv_value) then
+                    if _dtp_value_in_ancestors_traversal(fv_task.ancestors, fv_value) then
                         _dtp_fail("TOML value contains a cycle")
                     end
                     set fv_child_ancestors to _dtp_extend_ancestors(fv_task.ancestors, fv_value)
@@ -6257,7 +7060,7 @@ module data_toml_parse
                     if fv_task.depth is greater than or equal to DTP_MAX_DEPTH then
                         _dtp_fail("TOML value exceeds maximum depth")
                     end
-                    if _dtp_value_in_ancestors(fv_task.ancestors, fv_value) then
+                    if _dtp_value_in_ancestors_traversal(fv_task.ancestors, fv_value) then
                         _dtp_fail("TOML value contains a cycle")
                     end
                     if length(fv_value) is 0 then
@@ -6302,6 +7105,7 @@ module data_toml_parse
     end
 
     to _dtp_emit_table(record, path)
+        _dtp_cycle_budget_reset()
         set em_root_path_text to ""
         if length(path) is greater than 0 then
             set em_root_path_text to _dtp_format_path(path)
@@ -6330,10 +7134,13 @@ module data_toml_parse
                     end
                     set em_value to _dtp_field(em_task.record, em_key)
                     set em_formatted_key to _dtp_format_key(em_key)
-                    if _dtp_set_has(em_seen, em_formatted_key) then
-                        _dtp_fail("duplicate TOML serialized key")
+                    if starts_with(em_formatted_key, "\"") then
+                        set em_seen_result to _dtp_set_put_checked(em_seen, em_formatted_key)
+                        if em_seen_result[0] is yes then
+                            _dtp_fail("duplicate TOML serialized key")
+                        end
+                        set em_seen to em_seen_result[1]
                     end
-                    set em_seen to _dtp_add_unique(em_seen, em_formatted_key)
                     set em_key_bytes to _dtp_byte_len(em_formatted_key)
                     if is_record(em_value) and not _dtp_is_wrapper(em_value) then
                         append("em_tables", em_key)
@@ -6375,7 +7182,7 @@ module data_toml_parse
                     if em_task.depth is greater than or equal to DTP_MAX_DEPTH then
                         _dtp_fail("TOML value exceeds maximum depth")
                     end
-                    if _dtp_value_in_ancestors(em_task.ancestors, em_task.value) then
+                    if _dtp_value_in_ancestors_traversal(em_task.ancestors, em_task.value) then
                         _dtp_fail("TOML value contains a cycle")
                     end
                     set em_child_ancestors to _dtp_extend_ancestors(em_task.ancestors, em_task.value)
@@ -6408,7 +7215,7 @@ module data_toml_parse
                 if em_task.depth is greater than or equal to DTP_MAX_DEPTH then
                     _dtp_fail("TOML value exceeds maximum depth")
                 end
-                if _dtp_value_in_ancestors(em_task.ancestors, em_task.item) then
+                if _dtp_value_in_ancestors_traversal(em_task.ancestors, em_task.item) then
                     _dtp_fail("TOML value contains a cycle")
                 end
                 set em_item_ancestors to _dtp_extend_ancestors(em_task.ancestors, em_task.item)
@@ -6443,7 +7250,11 @@ module data_toml_parse
             _dtp_fail("invalid internal TOML wrapper")
         end
         if is_text(ffw_raw) then
-            set ffw_work_add to _dtp_byte_len(ffw_raw) * 16
+            set ffw_raw_bytes to _dtp_utf8_len_bounded(ffw_raw, DTP_MAX_SOURCE_LENGTH)
+            if ffw_raw_bytes is less than 0 then
+                _dtp_fail("invalid internal TOML wrapper")
+            end
+            set ffw_work_add to ffw_raw_bytes * 16
         else
             set ffw_work_add to 0
         end
@@ -6494,10 +7305,13 @@ module data_toml_parse
                 end
             end
             set ftf_key_text to _dtp_format_key(ftf_key)
-            if _dtp_set_has(ftf_seen, ftf_key_text) then
-                _dtp_fail("duplicate TOML serialized key")
+            if starts_with(ftf_key_text, "\"") then
+                set ftf_seen_result to _dtp_set_put_checked(ftf_seen, ftf_key_text)
+                if ftf_seen_result[0] is yes then
+                    _dtp_fail("duplicate TOML serialized key")
+                end
+                set ftf_seen to ftf_seen_result[1]
             end
-            set ftf_seen to _dtp_add_unique(ftf_seen, ftf_key_text)
             set ftf_piece to nothing
             if is_record(ftf_value) then
                 set ftf_fast_wrap to _dtp_fast_flat_wrapper_piece(ftf_value)
@@ -6556,14 +7370,20 @@ module data_toml_parse
 
     to toml_stringify(value)
         _dtp_ensure_secret()
-        set ts_snapshot to _dtp_snapshot_state()
+        set ts_frame to _dtp_begin_call(_dtp_internal_secret)
         set ts_final to ""
         try
-            _dtp_reset_state()
-            set ts_final to _dtp_stringify_impl(value)
-            _dtp_reset_state()
+            set _dtp_auth_work to 0
+            set ts_snapshot to _dtp_snapshot_state()
+            try
+                _dtp_reset_state()
+                set ts_final to _dtp_stringify_impl(value)
+                _dtp_reset_state()
+            finally
+                _dtp_restore_state(ts_snapshot)
+            end
         finally
-            _dtp_restore_state(ts_snapshot)
+            _dtp_end_call(_dtp_internal_secret, ts_frame)
         end
         give back ts_final
     end
