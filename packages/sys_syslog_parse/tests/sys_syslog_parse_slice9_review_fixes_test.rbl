@@ -199,3 +199,35 @@ test "slice9: parse_priority rejects inputs above the global input cap before sc
     expect S.severity_of(huge) to be nothing
     expect S.facility_of(huge) to be nothing
 end
+
+test "slice9: every RFC 5424 timestamp failure clears timestamp fields"
+    import sys_syslog_parse to S
+    set cases to [
+        "<34>1 not-a-timestamp host app - - - SECRET",
+        "<34>1 2024-13-02T03:04:05Z host app - - - SECRET",
+        "<34>1 2024-02-30T03:04:05Z host app - - - SECRET",
+        "<34>1 2024-01-02T25:04:05Z host app - - - SECRET",
+        "<34>1 2024-01-02T03:61:05Z host app - - - SECRET",
+        "<34>1 2024-01-02T03:04:61Z host app - - - SECRET",
+        "<34>1 2024-01-02T03:04:05+99:00 host app - - - SECRET",
+        "<34>1 2024-01-02T03:04:05 host app - - - SECRET",
+        "<34>1 2024-01-02 03:04:05Z host app - - - SECRET"
+    ]
+    for each candidate in cases
+        set parsed to S.parse_rfc5424(candidate)
+        expect parsed.ok to be no
+        expect parsed.valid to be no
+        expect parsed.error is nothing to be no
+        expect parsed.timestamp to be nothing
+        expect parsed.timestamp_format to be nothing
+        expect parsed.safe_timestamp to be nothing
+        expect parsed.message to be nothing
+        expect parsed.safe_message to be nothing
+        expect contains(to_text(parsed.safe_timestamp), "SECRET") to be no
+    end
+    set routed to S.parse_syslog("<34>1 2024-13-02T03:04:05Z host app - - - SECRET")
+    expect routed.ok to be no
+    expect routed.timestamp to be nothing
+    expect routed.timestamp_format to be nothing
+    expect routed.safe_timestamp to be nothing
+end

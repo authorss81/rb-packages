@@ -5,6 +5,17 @@ test "sys_syslog_parse: BOM and CRLF framing are handled without panic"
     expect bom.priority to be 34
     expect bom.hostname to be "host"
     expect bom.message to be "bom framed"
+    expect bom.input_has_control to be no
+    expect bom.has_control to be no
+    set bom_bytes to [239, 187, 191, 60, 51, 52, 62, 32, 79, 99, 116, 32, 49, 49, 32, 50, 50, 58, 49, 52, 58, 49, 53, 32, 104, 111, 115, 116, 32, 97, 112, 112, 58, 32, 98, 111, 109, 32, 102, 114, 97, 109, 101, 100]
+    set bom_list to S.parse_syslog(bom_bytes)
+    expect bom_list.ok to be yes
+    expect bom_list.priority to be 34
+    expect bom_list.hostname to be "host"
+    expect bom_list.message to be "bom framed"
+    expect bom_list.input_length to be length(bom_bytes)
+    expect bom_list.input_has_control to be no
+    expect bom_list.has_control to be no
     set crlf to S.parse_syslog("<34> Oct 11 22:14:15 host app: line\r\n")
     expect crlf.ok to be no
     expect crlf.message to be "line\r\n"
@@ -70,4 +81,33 @@ test "sys_syslog_parse: unterminated structured data is bounded and low confiden
     expect parsed.confidence_label to be "low"
     expect parsed.facility to be 4
     expect parsed.severity to be 2
+end
+
+test "sys_syslog_parse: Egyptian Hieroglyph Format Controls U+13430-U+13455 fail closed"
+    import sys_syslog_parse to S
+    set controls to ["𓐰", "𓐿", "𓑀", "𓑕"]
+    for each ch in controls
+        set parsed to S.parse_syslog("<34>1 2024-01-02T03:04:05Z host app - - - hi" + ch + "there")
+        expect parsed.ok to be no
+        expect parsed.valid to be no
+        expect parsed.has_control to be yes
+        expect parsed.input_has_control to be yes
+        expect "message" is in parsed.control_fields to be yes
+        expect parsed.error is nothing to be no
+        expect contains(parsed.safe_message, ch) to be no
+        expect parsed.message to be "hi" + ch + "there"
+        expect contains(parsed.safe_message, "\\U000134") to be yes
+        set priority to S.parse_priority("<34>" + ch)
+        expect priority.ok to be no
+        expect priority.valid to be no
+        expect S.severity_of("<34>" + ch) to be nothing
+        expect S.facility_of("<34>" + ch) to be nothing
+    end
+    // Boundary just past the Cf block stays clean (U+13456 is a letter).
+    set clean to S.parse_syslog("<34>1 2024-01-02T03:04:05Z host app - - - hi𓑖there")
+    expect clean.ok to be yes
+    expect clean.has_control to be no
+    expect length(clean.control_fields) to be 0
+    expect clean.message to be "hi𓑖there"
+    expect contains(clean.safe_message, "𓑖") to be yes
 end

@@ -1,10 +1,12 @@
 // Additional hardening for sys_syslog_parse review findings.
-test "review2: RFC 3164 requires a separator after a valid PRI"
+test "review2: RFC 3164 accepts canonical PRI>TIMESTAMP and rejects double separators"
     import sys_syslog_parse to S
-    set missing to S.parse_syslog("<34>Oct 11 22:14:15 host app: hi")
-    expect missing.ok to be no
-    expect missing.error is nothing to be no
-    expect missing.confidence_label to be "low"
+    set canonical to S.parse_syslog("<34>Oct 11 22:14:15 host app: hi")
+    expect canonical.ok to be yes
+    expect canonical.priority to be 34
+    expect canonical.timestamp to be "Oct 11 22:14:15"
+    expect canonical.hostname to be "host"
+    expect canonical.message to be "hi"
     set double to S.parse_syslog("<34>>Oct 11 22:14:15 host app: hi")
     expect double.ok to be no
     expect double.error is nothing to be no

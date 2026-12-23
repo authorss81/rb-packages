@@ -247,7 +247,7 @@ test "slice6: RFC3339 timestamps require T/t separator consistent with tokenizat
     set bad_5424 to S.parse_rfc5424("<34>1 2024-01-02 03:04:05Z host app - - - msg")
     expect bad_5424.ok to be no
     expect bad_5424.error is nothing to be no
-    expect bad_5424.timestamp_format to be "unknown"
+    expect bad_5424.timestamp_format to be nothing
     set bad_3164 to S.parse_rfc3164("<34> 2024-01-02 03:04:05Z host app: msg")
     expect bad_3164.ok to be no
     expect bad_3164.error is nothing to be no

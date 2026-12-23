@@ -37,7 +37,7 @@ test "slice4: parse_rfc5424 validates RFC 3339 calendar ranges"
     set ssp4_bad_month to S.parse_rfc5424("<34>1 2024-13-02T03:04:05Z host app - - - msg")
     expect ssp4_bad_month.ok to be no
     expect ssp4_bad_month.error is nothing to be no
-    expect ssp4_bad_month.timestamp to be "2024-13-02T03:04:05Z"
+    expect ssp4_bad_month.timestamp to be nothing
     expect ssp4_bad_month.confidence_label to be "low"
     set ssp4_bad_day to S.parse_rfc5424("<34>1 2024-02-30T03:04:05Z host app - - - msg")
     expect ssp4_bad_day.ok to be no
@@ -71,9 +71,12 @@ test "slice4: parse_rfc3164 rejects out-of-range BSD calendar days"
     set ssp4_short_zero to S.parse_rfc3164("<34> Oct 0 22:14:15 host app: hi")
     expect ssp4_short_zero.ok to be no
     expect ssp4_short_zero.error is nothing to be no
-    set ssp4_good to S.parse_rfc3164("<34> Oct 31 23:59:60 host app: ok")
+    set ssp4_good to S.parse_rfc3164("<34> Dec 31 23:59:60 host app: ok")
     expect ssp4_good.ok to be yes
-    expect ssp4_good.timestamp to be "Oct 31 23:59:60"
+    expect ssp4_good.timestamp to be "Dec 31 23:59:60"
+    set ssp4_bad_leap_date to S.parse_rfc3164("<34> Oct 31 23:59:60 host app: no")
+    expect ssp4_bad_leap_date.ok to be no
+    expect ssp4_bad_leap_date.timestamp to be nothing
 end
 test "slice4: severity_of rejects invalid record values"
     import sys_syslog_parse to S
@@ -146,8 +149,14 @@ test "slice4: priority digit caps agree between parse_syslog and parse_priority"
     expect S.parse_syslog(ssp4_nine + " Oct 11 22:14:15 host app: hi").ok to be no
     expect S.parse_syslog(ssp4_nine + " Oct 11 22:14:15 host app: hi").priority to be nothing
     set ssp4_eight to S.parse_syslog("<00000034> Oct 11 22:14:15 host app: hi")
-    expect ssp4_eight.ok to be yes
-    expect ssp4_eight.priority to be 34
+    expect ssp4_eight.ok to be no
+    expect ssp4_eight.priority to be nothing
+    set ssp4_three to S.parse_priority("<034>")
+    expect ssp4_three.ok to be yes
+    expect ssp4_three.priority to be 34
+    set ssp4_four to S.parse_syslog("<0034> Oct 11 22:14:15 host app: hi")
+    expect ssp4_four.ok to be no
+    expect ssp4_four.priority to be nothing
 end
 test "slice4: BOM stripping happens before truncation boundary"
     import sys_syslog_parse to S
@@ -205,25 +214,32 @@ test "slice4: oversized priority still flags embedded controls"
     expect ssp4_clean.has_control to be no
     expect length(ssp4_clean.control_fields) to be 0
 end
-test "slice4: BSD leap second only allowed at 23:59"
+test "slice4: BSD leap second only allowed at 23:59 on leap dates"
     import sys_syslog_parse to S
-    set ssp4_valid to S.parse_rfc3164("<34> Oct 11 23:59:60 host app: ok")
+    set ssp4_valid to S.parse_rfc3164("<34> Jun 30 23:59:60 host app: ok")
     expect ssp4_valid.ok to be yes
-    expect ssp4_valid.timestamp to be "Oct 11 23:59:60"
-    set ssp4_bad_hour to S.parse_rfc3164("<34> Oct 11 12:00:60 host app: no")
+    expect ssp4_valid.timestamp to be "Jun 30 23:59:60"
+    set ssp4_valid_dec to S.parse_rfc3164("<34> Dec 31 23:59:60 host app: ok")
+    expect ssp4_valid_dec.ok to be yes
+    set ssp4_bad_date to S.parse_rfc3164("<34> Oct 11 23:59:60 host app: no")
+    expect ssp4_bad_date.ok to be no
+    expect ssp4_bad_date.error is nothing to be no
+    expect ssp4_bad_date.timestamp to be nothing
+    set ssp4_bad_hour to S.parse_rfc3164("<34> Dec 31 12:00:60 host app: no")
     expect ssp4_bad_hour.ok to be no
     expect ssp4_bad_hour.error is nothing to be no
     expect ssp4_bad_hour.timestamp to be nothing
     expect ssp4_bad_hour.hostname to be nothing
     expect ssp4_bad_hour.confidence_label to be "low"
-    set ssp4_bad_min to S.parse_rfc3164("<34> Oct 11 23:58:60 host app: no")
+    set ssp4_bad_min to S.parse_rfc3164("<34> Dec 31 23:58:60 host app: no")
     expect ssp4_bad_min.ok to be no
     expect ssp4_bad_min.timestamp to be nothing
     set ssp4_short_bad to S.parse_rfc3164("<34> Oct 9 12:00:60 host app: no")
     expect ssp4_short_bad.ok to be no
     expect ssp4_short_bad.timestamp to be nothing
-    set ssp4_short_ok to S.parse_rfc3164("<34> Oct 9 23:59:60 host app: ok")
-    expect ssp4_short_ok.ok to be yes
+    set ssp4_short_ok to S.parse_rfc3164("<34> Oct 9 23:59:60 host app: no")
+    expect ssp4_short_ok.ok to be no
+    expect ssp4_short_ok.timestamp to be nothing
 end
 test "slice4: multibyte structured data is capped by UTF-8 bytes"
     import sys_syslog_parse to S

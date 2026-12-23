@@ -196,3 +196,29 @@ test "sys_syslog_parse: timestamps, nil values, and legacy variants"
     expect rfc.structured_data to be nothing
     expect rfc.message to be nothing
 end
+
+test "sys_syslog_parse: severity_of/facility_of prefix fallback matches parse_priority"
+    import sys_syslog_parse to S
+    set bad to [
+        "<34>x",
+        "<34>-",
+        "<34><35>",
+        "<34>\n",
+        "<34>‮",
+        "<34>𓑀"
+    ]
+    for each candidate in bad
+        expect S.parse_priority(candidate).ok to be no
+        expect S.severity_of(candidate) to be nothing
+        expect S.facility_of(candidate) to be nothing
+    end
+    // Valid prefix plus whitespace-separated printable text still resolves.
+    expect S.severity_of("<34> Oct 11 22:14:15 host app: hi") to be 2
+    expect S.facility_of("<34> Oct 11 22:14:15 host app: hi") to be 4
+    expect S.severity_of("<34>") to be 2
+    expect S.facility_of("<34>") to be 4
+    expect S.severity_of("<34>\tmessage") to be 2
+    expect S.facility_of("<34>\tmessage") to be 4
+    expect S.severity_of("<34>\n") to be nothing
+    expect S.facility_of("<34>\n") to be nothing
+end

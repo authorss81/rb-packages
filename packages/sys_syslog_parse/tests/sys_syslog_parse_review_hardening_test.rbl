@@ -88,9 +88,15 @@ test "review: parse_priority bounds input length and digit runs"
     expect S.parse_priority(long_text).error is nothing to be no
     expect S.parse_priority("<" + long_text + ">").ok to be no
     expect S.parse_priority("<" + long_text + ">").error is nothing to be no
-    expect S.parse_priority("<00000034>").ok to be yes
-    expect S.parse_priority("<00000034>").priority to be 34
+    expect S.parse_priority("<034>").ok to be yes
+    expect S.parse_priority("<034>").priority to be 34
+    expect S.parse_priority("<00000034>").ok to be no
+    expect S.parse_priority("<00000034>").error is nothing to be no
+    expect S.parse_priority("<0034>").ok to be no
     expect S.parse_priority("<000000034>").ok to be no
+    expect S.parse_syslog("<00000034> Oct 11 22:14:15 host app: hi").ok to be no
+    expect S.parse_rfc5424("<00000034>1 2024-01-02T03:04:05Z host app - - - hi").ok to be no
+    expect S.parse_rfc3164("<00000034> Oct 11 22:14:15 host app: hi").ok to be no
 end
 test "review: leap seconds and invalid seconds are validated in RFC 3339 and BSD forms"
     import sys_syslog_parse to S
@@ -110,11 +116,18 @@ test "review: leap seconds and invalid seconds are validated in RFC 3339 and BSD
     set bad_sec to S.parse_rfc5424("<34>1 2024-01-02T03:04:61Z host app - - - no")
     expect bad_sec.ok to be no
     expect bad_sec.error is nothing to be no
-    expect bad_sec.timestamp to be "2024-01-02T03:04:61Z"
-    set bsd_leap to S.parse_rfc3164("<34> Oct 31 23:59:60 host app: ok")
+    expect bad_sec.timestamp to be nothing
+    set bsd_leap to S.parse_rfc3164("<34> Dec 31 23:59:60 host app: ok")
     expect bsd_leap.ok to be yes
-    set bsd_bad to S.parse_rfc3164("<34> Oct 31 23:59:61 host app: no")
+    set bsd_jun_leap to S.parse_rfc3164("<34> Jun 30 23:59:60 host app: ok")
+    expect bsd_jun_leap.ok to be yes
+    set bsd_bad_date to S.parse_rfc3164("<34> Oct 31 23:59:60 host app: no")
+    expect bsd_bad_date.ok to be no
+    expect bsd_bad_date.error is nothing to be no
+    set bsd_bad to S.parse_rfc3164("<34> Dec 31 23:59:61 host app: no")
     expect bsd_bad.ok to be no
+    set bsd_bad_short_leap to S.parse_rfc3164("<34> Oct 9 23:59:60 host app: no")
+    expect bsd_bad_short_leap.ok to be no
 end
 test "review: RFC 3164 fails closed on timestamp errors without field shifting"
     import sys_syslog_parse to S
