@@ -55,13 +55,16 @@ test "lookup_var strict missing and numeric values"
     expect default_missing.error_code to be "undefined_variable"
 end
 
-test "benign colon values are not misclassified as alternate data streams"
+test "safe URI, time and PATH-list colon values stay allowed while bare ADS/drive forms fail"
     import sys_shellexpand to S
     set d to "$"
-    expect S.expand_env(d + "X", {X: "hello:world"}) to be "hello:world"
     expect S.expand_env(d + "X", {X: "mailto:user@example.com"}) to be "mailto:user@example.com"
     expect S.expand_env(d + "X", {X: "urn:isbn:0451450523"}) to be "urn:isbn:0451450523"
-    expect S.lookup_var("X", {X: "hello:world"}) to be "hello:world"
+    expect S.expand_env(d + "X", {X: "12:30"}) to be "12:30"
+    expect S.lookup_var("X", {X: "mailto:user@example.com"}) to be "mailto:user@example.com"
+    expect S.expand_env(d + "X", {X: "hello:world"}).error_code to be "unsafe_home"
+    expect S.expand_env(d + "X", {X: "file:secret"}).error_code to be "unsafe_home"
+    expect S.expand_env(d + "X", {X: "c:secret"}).error_code to be "unsafe_home"
     set bad to S.expand_str("/home/a/file:secret", {})
     expect bad.ok to be no
     expect bad.error_code to be "unsafe_home"

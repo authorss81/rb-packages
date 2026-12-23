@@ -22,13 +22,13 @@ end
 test "colon-suffixed ADS and reserved device suffixes are rejected"
     import sys_shellexpand to S
     set d to "$"
-    set blocked to ["/home/a/file:", "/tmp/dir:", "/home/a/file:secret", "/home/a/CON:secret", "CON:secret", "con:secret", "CON.txt:secret", "CON:secret/x", "file:CON", "COM1:secret", "NUL:$DATA"]
+    set blocked to ["/home/a/file:", "/tmp/dir:", "/home/a/file:secret", "/home/a/CON:secret", "CON:secret", "con:secret", "CON.txt:secret", "CON:secret/x", "file:CON", "COM1:secret", "NUL:$DATA", "note:value", "hello:world", "a:b", "x:y", "x:y:z", "c:secret", "file:secret", "c:$DATA", "a:b"]
     for each candidate in blocked
         set result to S.expand_env(d + "X", {X: candidate})
         expect result.ok to be no
         expect result.error_code to be "unsafe_home"
     end
-    set benign to ["note:value", "hello:world", "a:b", "x:y", "x:y:z", "mailto:user@example.com", "urn:isbn:0451450523", "12:30", "/bin:/usr/bin"]
+    set benign to ["mailto:user@example.com", "urn:isbn:0451450523", "12:30", "/bin:/usr/bin"]
     for each token in benign
         expect S.expand_env(d + "X", {X: token}) to be token
     end
@@ -54,16 +54,15 @@ test "tilde expansion rejects controls in non-selected tilde-exempt keys"
 end
 test "prepared capability derivation is fail-closed, fresh and state-bound"
     import sys_shellexpand to S
-    set p1 to S._sse_env_prepare_with_controls({A: "one"}, no)
-    set p2 to S._sse_env_prepare_with_controls({A: "two"}, no)
+    set p1 to S.prepare_environment({A: "one"}, {})
+    set p2 to S.prepare_environment({A: "two"}, {})
     set cap1 to collections.field(p1, "capability")
     set cap2 to collections.field(p2, "capability")
     expect is_text(cap1) to be yes
     expect length(cap1) to be 64
     expect cap1 is not cap2 to be yes
-    expect S._sse_prepared_valid(p1) to be yes
-    expect S._sse_prepared_valid(p2) to be yes
-    expect S._sse_env_lookup(p1, "A").value to be "one"
+    expect S.lookup_prepared(p1, "A", {}).value to be "one"
+    expect S.lookup_prepared(p2, "A", {}).value to be "two"
     random_seed(424242)
     set pub1 to S.prepare_environment({A: "same"}, {})
     set pubcap1 to collections.field(pub1, "capability")
@@ -72,15 +71,22 @@ test "prepared capability derivation is fail-closed, fresh and state-bound"
     set pubcap2 to collections.field(pub2, "capability")
     expect pubcap1 is not pubcap2 to be yes
     expect S.lookup_prepared(pub2, "A", {}).value to be "same"
-    // Cross-scope replay is rejected after the public call clears the registry.
+    // Live prepared environments survive unrelated public expansions and
+    // interleaved lookups; explicit release invalidates only that token.
     set old to S.prepare_environment({A: "old"}, {})
+    set other to S.prepare_environment({B: "other"}, {})
     expect S.expand_env("plain", {}) to be "plain"
+    expect S.lookup_prepared(old, "A", {}).value to be "old"
+    expect S.lookup_prepared(other, "B", {}).value to be "other"
+    expect S.release_prepared(old).released to be yes
     set stale_lookup to S.lookup_prepared(old, "A", {})
     expect stale_lookup.ok to be no
     expect stale_lookup.error_code to be "capability_invalid"
     set stale_release to S.release_prepared(old)
     expect stale_release.ok to be no
     expect stale_release.error_code to be "capability_invalid"
+    expect S.lookup_prepared(other, "B", {}).value to be "other"
+    expect S.release_prepared(other).released to be yes
 end
 test "dense mixed compatibility paths are rejected within bounded work"
     import sys_shellexpand to S

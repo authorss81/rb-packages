@@ -64,15 +64,10 @@ test "percent-encoded and overlong UTF-8 traversal bytes fail closed"
     expect S.expand_tilde("~/x", {HOME: "/home/%c0%ae/a"}).error_code to be "invalid_encoding"
     expect S.expand_env(d + "A", {A: "http://example.com/a/file%3Asecret"}).error_code to be "unsafe_home"
 end
-test "forged mutated and evicted prepared capabilities fail closed"
+test "forged and mutated prepared capabilities fail closed while live ones survive"
     import sys_shellexpand to S
     to sse_capability_message(environment)
-        set sse_probe_sse_capability_message to nothing
-        try
-            set sse_probe_sse_capability_message to S._sse_env_lookup(environment, "A")
-        catch error of Runtime failure
-            give back failure.message
-        end
+        set sse_probe_sse_capability_message to S.lookup_prepared(environment, "A", {})
         if is_record(sse_probe_sse_capability_message) then
             if sse_probe_sse_capability_message.ok is no then
                 give back sse_probe_sse_capability_message.message
@@ -86,17 +81,20 @@ test "forged mutated and evicted prepared capabilities fail closed"
     expect contains(sse_capability_message(wrong_type), "prepared environment capability is invalid") to be yes
     set extra_key to {__sse_prepared: yes, capability: "forged", list: no, encoded: no, allow_controls: no, extra: yes}
     expect contains(sse_capability_message(extra_key), "prepared environment capability is invalid") to be yes
-    set prepared to S._sse_env_prepare_with_controls({A: "ok"}, no)
-    expect S._sse_env_lookup(prepared, "A").value to be "ok"
+    set prepared to S.prepare_environment({A: "ok"}, {})
+    expect S.lookup_prepared(prepared, "A", {}).value to be "ok"
+    expect S.release_prepared(prepared).released to be yes
     set cap to collections.field(prepared, "capability")
     set mutated to {__sse_prepared: yes, capability: cap, list: yes, encoded: no, allow_controls: no}
     expect contains(sse_capability_message(mutated), "prepared environment capability is invalid") to be yes
-    set first to S._sse_env_prepare_with_controls({A: "first"}, no)
+    set first to S.prepare_environment({A: "first"}, {})
     set idx to 0
     while idx < 129
-        set junk to S._sse_env_prepare_with_controls({A: "junk"}, no)
+        set junk to S.prepare_environment({A: "junk"}, {})
         set idx to idx + 1
     end
+    expect S.lookup_prepared(first, "A", {}).value to be "first"
+    expect S.release_prepared(first).released to be yes
     expect contains(sse_capability_message(first), "prepared environment capability is invalid") to be yes
     set reserved_result to S.expand_env("$A", forged)
     expect reserved_result.error_code to be "capability_invalid"

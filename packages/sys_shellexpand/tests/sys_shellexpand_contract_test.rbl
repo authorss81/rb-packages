@@ -27,13 +27,13 @@ end
 test "drive-path detection is anchored and allows label-like text"
     import sys_shellexpand to S
     set d to "$"
-    for each benign in ["note:value", "hello:world", "a:b", "x:y", "x:y:z", "mailto:user@example.com", "urn:isbn:0451450523", "12:30"]
+    for each benign in ["mailto:user@example.com", "urn:isbn:0451450523", "12:30", "/bin:/usr/bin"]
         expect S.expand_env(d + "X", {X: benign}) to be benign
     end
-    for each bad in ["C:foo", "C:/x", "c:/x", "C:\\x", "a:/b", "/home/C:/Windows", "/bin:/home/C:/Windows"]
+    for each bad in ["C:foo", "c:secret", "C:/x", "c:/x", "C:\\x", "a:/b", "file:secret", "a:b", "note:value", "/home/C:/Windows", "/bin:/home/C:/Windows"]
         expect S.expand_env(d + "X", {X: bad}).error_code to be "unsafe_home"
+        expect S.expand_env(d + "X", {X: bad}, {guard_path: yes}).ok to be no
     end
-    expect S.expand_env(d + "X", {X: "a:b"}, {guard_path: yes}) to be "a:b"
 end
 test "forged __sse_prepared records fail closed through every public entry"
     import sys_shellexpand to S
@@ -149,4 +149,120 @@ test "ill-formed Unicode cannot enter text and surrogates are rejected"
     expect S.release_prepared({__sse_prepared: yes, capability: "forged", list: no, encoded: no, allow_controls: no}).error_code to be "capability_invalid"
     expect S.prepare_environment(42, {}).error_code to be "invalid_argument"
     expect S.lookup_prepared({A: "x"}, "A", {}).error_code to be "invalid_argument"
+end
+test "prepared capabilities are usable only through lookup_prepared and release_prepared"
+    import sys_shellexpand to S
+    set d to "$"
+    expect S._sse_constant_time_equals("abc", "abc") to be yes
+    expect S._sse_constant_time_equals("abc", "abd") to be no
+    expect S._sse_constant_time_equals("abc", "ab") to be no
+    expect S._sse_constant_time_equals("", "") to be yes
+    expect S._sse_constant_time_equals("abc", 42) to be no
+    set live to S.prepare_environment({A: "prep", HOME: "/home/a"}, {})
+    set cap to collections.field(live, "capability")
+    expect is_text(cap) to be yes
+    expect length(cap) to be 64
+    expect S.lookup_prepared(live, "A", {}).value to be "prep"
+    expect S.expand_env("plain", {}) to be "plain"
+    expect S.lookup_prepared(live, "A", {}).value to be "prep"
+    expect S.release_prepared(live).released to be yes
+    expect S.lookup_prepared(live, "A", {}).error_code to be "capability_invalid"
+    // Each ordinary expansion entry rejects a valid capability and revokes
+    // only that misused token.
+    set e1 to S.prepare_environment({A: "x"}, {})
+    expect S.expand_env(d + "A", e1).error_code to be "capability_invalid"
+    expect S.lookup_prepared(e1, "A", {}).error_code to be "capability_invalid"
+    set e2 to S.prepare_environment({A: "x"}, {})
+    expect S.expand_str(d + "A", e2).error_code to be "capability_invalid"
+    expect S.lookup_prepared(e2, "A", {}).error_code to be "capability_invalid"
+    set e3 to S.prepare_environment({A: "x"}, {})
+    expect S.expand_full(d + "A", e3).error_code to be "capability_invalid"
+    expect S.lookup_prepared(e3, "A", {}).error_code to be "capability_invalid"
+    set e4 to S.prepare_environment({HOME: "/home/a"}, {})
+    expect S.expand_tilde("~/x", e4).error_code to be "capability_invalid"
+    expect S.lookup_prepared(e4, "HOME", {}).error_code to be "capability_invalid"
+    set e5 to S.prepare_environment({A: "x"}, {})
+    expect S.lookup_var("A", e5).error_code to be "capability_invalid"
+    expect S.lookup_prepared(e5, "A", {}).error_code to be "capability_invalid"
+    set survivor to S.prepare_environment({B: "kept"}, {})
+    expect S.expand_env(d + "MISSING", {}) to be d + "MISSING"
+    expect S.lookup_prepared(survivor, "B", {}).value to be "kept"
+    expect S.release_prepared(survivor).released to be yes
+end
+test "tilde control exemption applies only to the exact selected source key"
+    import sys_shellexpand to S
+    set esc to "\u001B"
+    set ansi to esc + "[31m"
+    set bidi to "\u202E"
+    // Nested container wins over the alias, so controls on the unread alias
+    // must be rejected eagerly instead of retained in prepared state.
+    set user_alias_controls to {users: {alice: "/home/alice"}, HOME_alice: "/home/alice" + ansi}
+    expect S.expand_tilde("~alice", user_alias_controls).error_code to be "invalid_argument"
+    // A later container is not the selected source; its controls cannot hide
+    // behind the selected users.alice entry.
+    set later_container to {users: {alice: "/home/alice"}, homes: {alice: "/home/alice" + bidi}}
+    expect S.expand_tilde("~alice", later_container).error_code to be "invalid_argument"
+    // The selected container entry itself still reaches structured unsafe_home.
+    expect S.expand_tilde("~alice", {users: {alice: "/home/alice" + ansi}}).error_code to be "unsafe_home"
+    // Top-level alias precedence is ~user, home_user, HOME_user, user:user.
+    // Only the selected alias may defer to structured unsafe_home; other
+    // alias keys with controls are rejected eagerly.
+    expect S.expand_tilde("~alice", {HOME_alice: "/home/alice" + ansi}).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice", {home_alice: "/home/alice", HOME_alice: "/home/alice" + ansi}).error_code to be "invalid_argument"
+    expect S.expand_tilde("~alice", {home_alice: "/home/alice" + ansi, HOME_alice: "/home/alice"}).error_code to be "unsafe_home"
+    // List selection exempts only the selected candidate name; selected
+    // controls still produce structured unsafe_home.
+    expect S.expand_tilde("~alice", ["HOME_alice=/home/alice" + ansi]).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice", ["home_alice=/home/alice", "HOME_alice=/home/a" + ansi]).error_code to be "invalid_argument"
+    expect S.expand_tilde("~alice", ["home_alice=/home/alice" + ansi, "HOME_alice=/home/alice"]).error_code to be "unsafe_home"
+    // allow_controls remains the explicit opt-in.
+    expect S.expand_tilde("~alice", later_container, {allow_controls: yes}) to be "/home/alice"
+end
+test "numeric values canonicalize consistently and count toward total-character bounds"
+    import sys_shellexpand to S
+    set d to "$"
+    set expected to S.lookup_var("N", {N: 1e300})
+    expect is_text(expected) to be yes
+    expect length(expected) > 100 to be yes
+    expect S.expand_env(d + "N", {N: 1e300}) to be expected
+    expect S.expand_full(d + "N", {N: 1e300}) to be expected
+    expect S.expand_str(d + "N", {N: 1e300}) to be expected
+    expect S.lookup_var("N", {N: 1e300}) to be expected
+    set prep to S.prepare_environment({N: 42, users: {alice: 123}}, {})
+    expect S.lookup_prepared(prep, "N", {}).value to be "42"
+    expect S.lookup_prepared(prep, "N", {}).value to be "42"
+    expect S.release_prepared(prep).released to be yes
+    expect S.expand_tilde("~", {HOME: 0}).error_code to be "unsafe_home"
+    expect S.expand_tilde("~alice", {users: {alice: 123}}).error_code to be "unsafe_home"
+    expect S.expand_env(d + "N", ["N=1"]) to be "1"
+    // Numeric rendered lengths contribute to the 8MB aggregate bound.
+    set per to length(expected)
+    set count to math.floor(8388608 / per) + 2
+    set names to []
+    set values to []
+    set idx to 0
+    while idx < count
+        append("names", "N" + to_text(idx))
+        append("values", 1e300)
+        set idx to idx + 1
+    end
+    set big_numeric to collections.namedtuple(names, values)
+    set over to S.expand_env("plain", big_numeric)
+    expect over.ok to be no
+    expect over.error_code to be "invalid_argument"
+    expect contains(over.message, "characters in total") to be yes
+end
+test "controls are rejected consistently across expansion entries"
+    import sys_shellexpand to S
+    set d to "$"
+    set ansi to "\u001B[31m"
+    expect S.expand_env(d + "A", {A: ansi}).error_code to be "invalid_argument"
+    expect S.expand_full(d + "A", {A: ansi}).error_code to be "invalid_argument"
+    expect S.expand_str(d + "A", {A: ansi}).error_code to be "invalid_argument"
+    expect S.lookup_var("A", {A: ansi}).error_code to be "invalid_argument"
+    expect S.expand_tilde("~/x", {HOME: "/home/a", HOME_X: ansi}).error_code to be "invalid_argument"
+    expect S.expand_env(d + "A", {A: "ok" + bytes.text([243, 160, 128, 161])}).error_code to be "invalid_argument"
+    expect S.expand_str(d + "A", {A: "ok" + bytes.text([243, 160, 128, 161])}).error_code to be "invalid_argument"
+    expect S.expand_full(d + "A", {A: "ok" + bytes.text([243, 160, 128, 161])}).error_code to be "invalid_argument"
+    expect S.lookup_var("A", {A: "ok" + bytes.text([243, 160, 128, 161])}).error_code to be "invalid_argument"
 end

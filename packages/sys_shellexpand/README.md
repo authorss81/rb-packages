@@ -126,7 +126,10 @@ expect S.lookup_var("MISSING", {}, "strict").error_code to be "undefined_variabl
 
 ## Environment maps
 
-Records use field names as variable names. Numeric values are converted to text.
+Records use field names as variable names. Finite numeric values are validated
+against the same length and total-character bounds as text and canonicalized to
+their canonical text form when an environment is prepared, so every lookup and
+expansion path observes text consistently. Non-finite numbers are rejected.
 Lists use `NAME=value` entries; the last duplicate wins. Malformed entries,
 invalid names and non-text list entries raise a catchable package-prefixed
 error. Record and list environments are validated and indexed once per call;
@@ -181,8 +184,9 @@ variables only.
 
 - Input and expanded text are capped at 1,048,576 characters.
 - Environment maps and lists are capped at 100,000 entries and 8,388,608 total
-  characters per call, and are validated and indexed once per call. The prepared
-  lookup stores already-validated text values, so repeated lookups do not
+  characters per call (numeric record values count by their canonical rendered
+  length), and are validated and indexed once per call. The prepared lookup
+  stores already-validated canonical text values, so repeated lookups do not
   rescan values and large or aliased maps cannot amplify validation work.
 - Nested `users`/`USERS`/`homes`/`HOMES` records are retained as tilde user
   containers and kept separate from scalar variables, so a scalar `users` value
@@ -274,8 +278,17 @@ API: `prepare_environment(environment, options)` returns an authenticated
 record, `lookup_prepared(prepared, name, options)` returns `{ok: yes, found:
 yes, name, value}` or a structured miss, and `release_prepared(prepared)`
 revokes the capability. Forged, mutated or revoked capabilities fail closed
-with `capability_invalid`. Capabilities are call-local and are cleared by
-expansion entry points.
+with `capability_invalid`.
+
+Prepared environments are valid **only** with `lookup_prepared` and
+`release_prepared`. Passing a valid prepared record to `expand_tilde`,
+`expand_env`, `expand_full`, `expand_str` or `lookup_var` is a boundary misuse:
+it fails closed with `capability_invalid` and revokes that misused token.
+Unrelated live capabilities survive ordinary expansion calls and are not
+cleared by them; they remain usable until released or evicted from the bounded
+registry. Capability validation is O(1) (the state digest is computed once at
+creation and cached in an immutable binding) and uses constant-time comparison
+for secret-derived capability/token values.
 
 ## Attribution
 

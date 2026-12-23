@@ -12,6 +12,14 @@
 //   expand_full(value, environment, options)
 //   expand_str(value, environment, options)
 //   lookup_var(name, environment, options)
+//   prepare_environment(environment, options)
+//   lookup_prepared(prepared, name, options)
+//   release_prepared(prepared)
+//
+// Prepared environments are opaque capabilities consumable only through
+// lookup_prepared and release_prepared. Ordinary expansion entries reject a
+// prepared capability with capability_invalid rather than treating it as a
+// plain environment record.
 //
 // The optional third argument may be absent, a yes/no strict flag, a policy
 // name ("strict", "lenient", "full", "single"), or an options record with
@@ -33,7 +41,10 @@ module sys_shellexpand
     constant SSE_BULK_ENV_THRESHOLD to 1024
     constant SSE_MAX_ERROR_DETAIL_CHARS to 4096
     constant SSE_MAX_OPTION_CHARS to 64
-    constant SSE_MAX_PREPARED_TOKENS to 128
+    constant SSE_MAX_PREPARED_TOKENS to 4096
+    constant SSE_PREPARED_MIN_DISTINCT_HEX to 8
+    constant SSE_HEX_CHARS to "0123456789abcdefABCDEF"
+    constant SSE_UUID_VARIANT_CHARS to "89abAB"
     constant SSE_BUILDER_FLUSH to 4096
     constant SSE_NAME_START to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_"
     constant SSE_NAME_CONTINUE to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789"
@@ -86,6 +97,7 @@ module sys_shellexpand
     set _sse_prepared_states to []
     set _sse_prepared_digests to []
     set _sse_prepared_index to collections.defaultdict(nothing)
+    set _sse_prepared_bindings to collections.defaultdict(nothing)
     set _sse_prepared_counter to 0
     // Bounded per-call fold caches + precomputed fullwidth lookup pairs for
     // chunked single-pass compatibility folding. Cleared on every public entry
@@ -116,21 +128,104 @@ module sys_shellexpand
         give back sse_fail_guard[length(sse_fail_guard) + 1]
     end
 
-    to _sse_prepared_rotate_secret()
-        // Every fresh scope receives a new strongly random secret. Any CSPRNG
-        // failure, malformed UUID, or repeated UUID material fails closed by
-        // marking the prepared capability layer unavailable.
+    to _sse_prepared_validate_uuid_v4(candidate)
+        // Public validation/test hook: accept only canonical 36-character
+        // RFC 4122 version 4 UUID text (version nibble 4, variant 8/9/A/B)
+        // whose uuid_parse round-trip is exact. Time/MAC v1, nil, malformed
+        // and non-canonical inputs are rejected so weak host randomness can
+        // never be used for prepared capability secrets or nonces.
+        if not is_text(candidate) then
+            give back no
+        end
+        if length(candidate) is not 36 then
+            give back no
+        end
+        set sse_puv_i to 0
+        while sse_puv_i < 36
+            set sse_puv_ch to text.slice(candidate, sse_puv_i, 1)
+            if sse_puv_i is 8 or sse_puv_i is 13 or sse_puv_i is 18 or sse_puv_i is 23 then
+                if sse_puv_ch is not "-" then
+                    give back no
+                end
+            else if text.index_of(SSE_HEX_CHARS, sse_puv_ch) is nothing then
+                give back no
+            end
+            set sse_puv_i to sse_puv_i + 1
+        end
+        if text.slice(candidate, 14, 1) is not "4" then
+            give back no
+        end
+        if text.index_of(SSE_UUID_VARIANT_CHARS, text.slice(candidate, 19, 1)) is nothing then
+            give back no
+        end
+        set sse_puv_parsed to nothing
+        try
+            set sse_puv_parsed to uuid_parse(candidate)
+        catch error of Runtime failure
+            give back no
+        end
+        if not is_text(sse_puv_parsed) then
+            give back no
+        end
+        if sse_puv_parsed is not candidate then
+            give back no
+        end
+        give back yes
+    end
+
+    to _sse_prepared_entropy_check(samples)
+        // Test hook sharing the production entropy policy: exactly two
+        // distinct canonical UUIDv4 values from the host CSPRNG, plus a
+        // minimum hex-nibble diversity floor that rejects fixed or constant
+        // pseudo-v4 samples. Returns {ok: yes, secret: ...} or {ok: no}.
+        if not is_list(samples) or length(samples) is not 2 then
+            give back {ok: no, reason: "prepared entropy requires exactly two UUID samples"}
+        end
+        set sse_pec_a to samples[0]
+        set sse_pec_b to samples[1]
+        if not _sse_prepared_validate_uuid_v4(sse_pec_a) or not _sse_prepared_validate_uuid_v4(sse_pec_b) then
+            give back {ok: no, reason: "prepared entropy requires canonical RFC4122 version 4 UUIDs"}
+        end
+        if sse_pec_a is sse_pec_b then
+            give back {ok: no, reason: "prepared entropy UUID samples must be distinct"}
+        end
+        set sse_pec_seen to ""
+        set sse_pec_digits to sse_pec_a + sse_pec_b
+        set sse_pec_i to 0
+        while sse_pec_i < length(sse_pec_digits)
+            set sse_pec_ch to text.slice(sse_pec_digits, sse_pec_i, 1)
+            if text.index_of(SSE_HEX_CHARS, sse_pec_ch) is not nothing then
+                set sse_pec_lower to text.lowercase(sse_pec_ch)
+                if text.index_of(sse_pec_seen, sse_pec_lower) is nothing then
+                    set sse_pec_seen to sse_pec_seen + sse_pec_lower
+                end
+            end
+            set sse_pec_i to sse_pec_i + 1
+        end
+        if length(sse_pec_seen) < SSE_PREPARED_MIN_DISTINCT_HEX then
+            give back {ok: no, reason: "prepared entropy samples failed diversity health check"}
+        end
+        set sse_pec_secret to hash_sha256("sys_shellexpand|prepared|scope|" + sse_pec_a + "|" + sse_pec_b)
+        if not is_text(sse_pec_secret) or length(sse_pec_secret) is not 64 then
+            give back {ok: no, reason: "prepared secret derivation failed"}
+        end
+        give back {ok: yes, secret: sse_pec_secret}
+    end
+
+    set _sse_prepared_rotate_secret to to ()
+        // Every fresh scope receives a new strongly random secret derived
+        // only from two validated, distinct RFC4122 v4 host CSPRNG UUIDs.
+        // Any CSPRNG failure, malformed/v1 UUID, repeated or low-diversity
+        // material fails closed by marking the capability layer unavailable.
         set _sse_prepared_secret to ""
         set _sse_prepared_secret_ok to no
         set sse_prrs_try to 0
         while sse_prrs_try < 4 and _sse_prepared_secret_ok is not yes
             try
-                set sse_prrs_uuid_a to uuid_generate()
-                set sse_prrs_uuid_b to uuid_generate()
-                set sse_prrs_parsed_a to uuid_parse(sse_prrs_uuid_a)
-                set sse_prrs_parsed_b to uuid_parse(sse_prrs_uuid_b)
-                if is_text(sse_prrs_uuid_a) and is_text(sse_prrs_uuid_b) and length(sse_prrs_uuid_a) > 0 and length(sse_prrs_uuid_b) > 0 and sse_prrs_uuid_a is not sse_prrs_uuid_b and sse_prrs_parsed_a is sse_prrs_uuid_a and sse_prrs_parsed_b is sse_prrs_uuid_b then
-                    set _sse_prepared_secret to hash_sha256("sys_shellexpand|prepared|scope|" + sse_prrs_uuid_a + "|" + sse_prrs_uuid_b)
+                set sse_prrs_samples to [uuid_generate(), uuid_generate()]
+                set sse_prrs_check to _sse_prepared_entropy_check(sse_prrs_samples)
+                if sse_prrs_check.ok is yes then
+                    set _sse_prepared_secret to sse_prrs_check.secret
                     set _sse_prepared_secret_ok to yes
                 end
             catch error of Runtime failure
@@ -141,22 +236,35 @@ module sys_shellexpand
         give back _sse_prepared_secret_ok
     end
 
-    to _sse_prepared_scope_clear()
-        // Prepared environments and path-fold caches are call-local: every
-        // public entry point clears them on entry and in a finally block so
-        // caller environments and path strings never remain retained.
+    set _sse_prepared_cache_clear to to ()
+        // Path-fold caches are call-local so caller paths never remain
+        // retained across public calls. Prepared capabilities are independent
+        // of these caches and live in the bounded registry until released or
+        // evicted. Unrelated ordinary expansions preserve live capabilities,
+        // but prepared environments are only consumable through
+        // lookup_prepared/release_prepared: passing a capability to an
+        // ordinary expansion entry fails closed with capability_invalid and
+        // revokes that misused token.
+        set _sse_ff_cache to collections.defaultdict(nothing)
+        set _sse_fa_cache to collections.defaultdict(nothing)
+        set _sse_fold_cache_count to 0
+    end
+
+    set _sse_prepared_scope_clear to to ()
+        // Explicit full reset used by internal diagnostics/tests. Public
+        // prepared capabilities are NOT cleared on ordinary expansion calls;
+        // see _sse_prepared_cache_clear and release_prepared.
         set _sse_prepared_ids to []
         set _sse_prepared_states to []
         set _sse_prepared_digests to []
         set _sse_prepared_index to collections.defaultdict(nothing)
+        set _sse_prepared_bindings to collections.defaultdict(nothing)
         set _sse_prepared_counter to 0
-        set _sse_ff_cache to collections.defaultdict(nothing)
-        set _sse_fa_cache to collections.defaultdict(nothing)
-        set _sse_fold_cache_count to 0
+        _sse_prepared_cache_clear()
         _sse_prepared_rotate_secret()
     end
 
-    to _sse_fail_capability()
+    set _sse_fail_capability to to ()
         // A record that claims to be a prepared environment but carries a
         // forged, mutated or evicted capability fails closed with a distinct
         // code instead of silently degrading into a plain record lookup.
@@ -181,6 +289,25 @@ module sys_shellexpand
             _sse_fail(label + " must not contain reserved private-use sentinel characters")
         end
         give back value
+    end
+
+    to _sse_require_source_controls(value, label, allow_controls)
+        // Source text and final expansion output share the environment-value
+        // control policy unless the caller explicitly opts in with
+        // allow_controls: yes. Identity paths and public entries therefore
+        // cannot leak ESC/ANSI sequences, bidi overrides or zero-width/log
+        // injection characters. Tabs and ordinary line breaks stay allowed.
+        if allow_controls is not yes and _sse_has_value_controls(value) then
+            _sse_fail(label + " must not contain control characters")
+        end
+        give back value
+    end
+
+    to _sse_finalize_output_text(result, options)
+        if not is_record(result) and is_text(result) then
+            _sse_require_source_controls(result, "expanded text", _sse_field_or(options, "allow_controls", no))
+        end
+        give back result
     end
 
     to _sse_require_text(value, label)
@@ -533,7 +660,7 @@ module sys_shellexpand
                 input: sse_err_input}}
     end
 
-    to _sse_entry_failure(failure)
+    set _sse_entry_failure to to (failure)
         // Public entries never leak host-specific throw behavior: every
         // validation failure surfaces as a structured record with ok=no, a
         // stable error_code and a sanitized message. Internal validation
@@ -1098,6 +1225,15 @@ module sys_shellexpand
                     if not _sse_is_finite_number(sse_ve_raw) then
                         _sse_fail("environment value for '" + sse_ve_name + "' must be a finite number")
                     end
+                    set sse_ve_num_text to _sse_format_number(sse_ve_raw)
+                    _sse_require_text(sse_ve_num_text, "environment value for '" + sse_ve_name + "'")
+                    if length(sse_ve_num_text) > SSE_MAX_TEXT then
+                        _sse_fail("environment value for '" + sse_ve_name + "' must be at most " + to_text(SSE_MAX_TEXT) + " characters")
+                    end
+                    set sse_ve_total_chars to sse_ve_total_chars + length(sse_ve_num_text)
+                    if sse_ve_total_chars > SSE_MAX_ENV_TOTAL_CHARS then
+                        _sse_fail("environment must contain at most " + to_text(SSE_MAX_ENV_TOTAL_CHARS) + " characters in total")
+                    end
                 else if is_record(sse_ve_raw) then
                     if sse_ve_name is in ["users", "USERS", "homes", "HOMES"] then
                         set sse_ve_subkeys to keys(sse_ve_raw)
@@ -1124,6 +1260,15 @@ module sys_shellexpand
                             else if is_number(sse_ve_subraw) then
                                 if not _sse_is_finite_number(sse_ve_subraw) then
                                     _sse_fail("environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "' must be a finite number")
+                                end
+                                set sse_ve_subnum_text to _sse_format_number(sse_ve_subraw)
+                                _sse_require_text(sse_ve_subnum_text, "environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "'")
+                                if length(sse_ve_subnum_text) > SSE_MAX_TEXT then
+                                    _sse_fail("environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "' must be at most " + to_text(SSE_MAX_TEXT) + " characters")
+                                end
+                                set sse_ve_total_chars to sse_ve_total_chars + length(sse_ve_subnum_text)
+                                if sse_ve_total_chars > SSE_MAX_ENV_TOTAL_CHARS then
+                                    _sse_fail("environment must contain at most " + to_text(SSE_MAX_ENV_TOTAL_CHARS) + " characters in total")
                                 end
                             else
                                 _sse_fail("environment value for '" + sse_ve_name + "." + to_text(sse_ve_subname) + "' must be text or a number")
@@ -1392,7 +1537,7 @@ module sys_shellexpand
         give back sse_tl_left_len < sse_tl_right_len
     end
 
-    to _sse_prepared_list_lookup(table, name)
+    set _sse_prepared_list_lookup to to (table, name)
         // Sorted parallel name/value arrays, searched in O(log n). This
         // replaces namedtuple construction so arbitrary validated list key
         // names and 100k-entry duplicate-bearing lists index without any
@@ -1416,7 +1561,7 @@ module sys_shellexpand
         give back {found: no, value: nothing}
     end
 
-    to _sse_prepared_state_lookup(state, name)
+    set _sse_prepared_state_lookup to to (state, name)
         // Record wrappers index exact validated record field names. List
         // wrappers use a sorted parallel name/value table with a binary
         // search, so keyword names, "~user", "user:user", hyphens, dots and
@@ -1438,10 +1583,23 @@ module sys_shellexpand
             end
             give back {found: sse_pl_found, value: sse_pl_value}
         end
+        set sse_pl_state_record to state.index
+        if is_record(sse_pl_state_record) then
+            set sse_pl_record_keys to keys(sse_pl_state_record)
+            if length(sse_pl_record_keys) is 2 and "names" is in sse_pl_record_keys and "values" is in sse_pl_record_keys then
+                if is_list(collections.field(sse_pl_state_record, "names")) and is_list(collections.field(sse_pl_state_record, "values")) then
+                    give back _sse_prepared_list_lookup(sse_pl_state_record, name)
+                end
+            end
+            if name is in sse_pl_record_keys then
+                give back {found: yes, value: collections.field(sse_pl_state_record, name)}
+            end
+            give back {found: no, value: nothing}
+        end
         set sse_pl_found to no
         set sse_pl_value to nothing
         try
-            set sse_pl_value to collections.field(state.index, name)
+            set sse_pl_value to collections.field(sse_pl_state_record, name)
             set sse_pl_found to yes
         catch error of Runtime failure
             set sse_pl_found to no
@@ -1449,139 +1607,220 @@ module sys_shellexpand
         give back {found: sse_pl_found, value: sse_pl_value}
     end
 
-    to _sse_prepared_registry_state(token_id)
+    to _sse_constant_time_equals(left, right)
+        // Constant-time byte equality for secret-derived capabilities and
+        // digests: compares UTF-8 bytes (injective for text equality), scans
+        // the full maximum length, and accumulates a numeric difference
+        // instead of returning early on the first mismatch.
+        if not is_text(left) or not is_text(right) then
+            give back no
+        end
+        set sse_cte_left_bytes to bytes.from_text(left)
+        set sse_cte_right_bytes to bytes.from_text(right)
+        set sse_cte_left_len to length(sse_cte_left_bytes)
+        set sse_cte_right_len to length(sse_cte_right_bytes)
+        set sse_cte_longest to sse_cte_left_len
+        if sse_cte_right_len > sse_cte_longest then
+            set sse_cte_longest to sse_cte_right_len
+        end
+        set sse_cte_difference to sse_cte_left_len - sse_cte_right_len
+        if sse_cte_difference < 0 then
+            set sse_cte_difference to 0 - sse_cte_difference
+        end
+        set sse_cte_index to 0
+        while sse_cte_index < sse_cte_longest
+            set sse_cte_left_byte to 0
+            set sse_cte_right_byte to 0
+            if sse_cte_index < sse_cte_left_len then
+                set sse_cte_left_byte to sse_cte_left_bytes[sse_cte_index]
+            end
+            if sse_cte_index < sse_cte_right_len then
+                set sse_cte_right_byte to sse_cte_right_bytes[sse_cte_index]
+            end
+            set sse_cte_delta to sse_cte_left_byte - sse_cte_right_byte
+            if sse_cte_delta < 0 then
+                set sse_cte_delta to 0 - sse_cte_delta
+            end
+            set sse_cte_difference to sse_cte_difference + sse_cte_delta
+            set sse_cte_index to sse_cte_index + 1
+        end
+        if sse_cte_difference is 0 then
+            give back yes
+        end
+        give back no
+    end
+
+    set _sse_prepared_binding to to (token_id)
+        // O(1) capability lookup returns the immutable state and the digest
+        // cached once at creation. Validation never re-serializes or rehashes
+        // the prepared state, so per-lookup work stays constant even for a
+        // maximum-size prepared environment. Fallback scans use the
+        // constant-time comparison helper.
         if not is_text(token_id) then
             give back nothing
+        end
+        if is_record(_sse_prepared_bindings) then
+            set sse_pb_indexed to collections.get(_sse_prepared_bindings, token_id).value
+            if is_record(sse_pb_indexed) then
+                set sse_pb_indexed_token to _sse_field_or(sse_pb_indexed, "token", nothing)
+                set sse_pb_indexed_state to _sse_field_or(sse_pb_indexed, "state", nothing)
+                set sse_pb_indexed_digest to _sse_field_or(sse_pb_indexed, "digest", nothing)
+                if is_text(sse_pb_indexed_token) and _sse_constant_time_equals(sse_pb_indexed_token, token_id) and is_record(sse_pb_indexed_state) and is_text(sse_pb_indexed_digest) and length(sse_pb_indexed_digest) > 0 then
+                    give back sse_pb_indexed
+                end
+            end
         end
         if not is_list(_sse_prepared_ids) or not is_list(_sse_prepared_states) then
             give back nothing
         end
-        // O(1) lookup through the capability index so per-reference work does
-        // not scale with the bounded registry size. collections.get does not
-        // insert on misses, so forged tokens cannot grow the index.
-        if is_record(_sse_prepared_index) then
-            set sse_prs_indexed to collections.get(_sse_prepared_index, token_id).value
-            if is_record(sse_prs_indexed) then
-                give back sse_prs_indexed
-            end
-        end
-        // Fallback linear scan keeps behavior self-healing if the index is
-        // missing or stale.
-        set sse_prs_index to 0
-        set sse_prs_total to length(_sse_prepared_ids)
-        while sse_prs_index < sse_prs_total
-            if _sse_prepared_ids[sse_prs_index] is token_id then
-                if sse_prs_index < length(_sse_prepared_states) then
-                    set sse_prs_state to _sse_prepared_states[sse_prs_index]
-                    if is_record(sse_prs_state) then
-                        give back sse_prs_state
+        set sse_pb_index to 0
+        set sse_pb_total to length(_sse_prepared_ids)
+        while sse_pb_index < sse_pb_total
+            if is_text(_sse_prepared_ids[sse_pb_index]) and _sse_constant_time_equals(_sse_prepared_ids[sse_pb_index], token_id) then
+                if sse_pb_index < length(_sse_prepared_states) then
+                    set sse_pb_state to _sse_prepared_states[sse_pb_index]
+                    if is_record(sse_pb_state) then
+                        set sse_pb_digest to ""
+                        if is_list(_sse_prepared_digests) and sse_pb_index < length(_sse_prepared_digests) then
+                            if is_text(_sse_prepared_digests[sse_pb_index]) then
+                                set sse_pb_digest to _sse_prepared_digests[sse_pb_index]
+                            end
+                        end
+                        if is_text(sse_pb_digest) and length(sse_pb_digest) > 0 then
+                            give back {token: token_id, state: sse_pb_state, digest: sse_pb_digest}
+                        end
                     end
                 end
                 give back nothing
             end
-            set sse_prs_index to sse_prs_index + 1
+            set sse_pb_index to sse_pb_index + 1
         end
         give back nothing
     end
 
-    to _sse_prepared_state_digest(state)
-        try
-            set sse_psd_json to json_stringify(state)
-            if is_text(sse_psd_json) then
-                give back hash_sha256("sys_shellexpand|state|" + sse_psd_json)
-            end
-        catch error of Runtime failure
-            set sse_psd_json to ""
+    set _sse_prepared_registry_state to to (token_id)
+        set sse_prs_binding to _sse_prepared_binding(token_id)
+        if is_record(sse_prs_binding) then
+            give back _sse_field_or(sse_prs_binding, "state", nothing)
         end
-        set sse_psd_fallback to "list=" + to_text(_sse_field_or(state, "list", "?")) + "|encoded=" + to_text(_sse_field_or(state, "encoded", "?")) + "|allow=" + to_text(_sse_field_or(state, "allow_controls", "?"))
-        give back hash_sha256("sys_shellexpand|state|fallback|" + sse_psd_fallback)
+        give back nothing
     end
 
-    to _sse_prepared_binding_digest(token_id)
-        if not is_text(token_id) or not is_list(_sse_prepared_ids) or not is_list(_sse_prepared_digests) then
-            give back ""
+    set _sse_prepared_state_digest to to (state)
+        // Canonical state serialization must cover the complete private state
+        // (index, nested and control flags). Computed once at capability
+        // creation and cached in the immutable binding record; if
+        // serialization fails for any reason the capability layer fails
+        // closed instead of using a weak partial fallback digest.
+        set sse_psd_json to nothing
+        try
+            set sse_psd_json to json_stringify(state)
+        catch error of Runtime failure
+            set sse_psd_json to nothing
         end
-        set sse_pbd_index to 0
-        set sse_pbd_total to length(_sse_prepared_ids)
-        while sse_pbd_index < sse_pbd_total
-            if _sse_prepared_ids[sse_pbd_index] is token_id then
-                if sse_pbd_index < length(_sse_prepared_digests) then
-                    set sse_pbd_digest to _sse_prepared_digests[sse_pbd_index]
-                    if is_text(sse_pbd_digest) then
-                        give back sse_pbd_digest
-                    end
-                end
-                give back ""
+        if not is_text(sse_psd_json) then
+            _sse_fail_capability()
+        end
+        if length(sse_psd_json) is 0 then
+            _sse_fail_capability()
+        end
+        give back hash_sha256("sys_shellexpand|state|" + sse_psd_json)
+    end
+
+    set _sse_prepared_binding_digest to to (token_id)
+        set sse_pbd_binding to _sse_prepared_binding(token_id)
+        if is_record(sse_pbd_binding) then
+            set sse_pbd_digest to _sse_field_or(sse_pbd_binding, "digest", "")
+            if is_text(sse_pbd_digest) then
+                give back sse_pbd_digest
             end
-            set sse_pbd_index to sse_pbd_index + 1
         end
         give back ""
     end
 
-    to _sse_prepared_valid(environment)
+    set _sse_prepared_validated_state to to (environment)
         // A prepared record carries an opaque capability id backed by a
         // module-private registry entry. Forged, mutated or evicted
         // capabilities fail closed before any state operation.
         if not is_record(environment) then
-            give back no
+            give back nothing
         end
-        set sse_pv_keys to keys(environment)
-        if length(sse_pv_keys) is not 5 then
-            give back no
+        set sse_pvs_keys to keys(environment)
+        if length(sse_pvs_keys) is not 5 then
+            give back nothing
         end
-        if not ("__sse_prepared" is in sse_pv_keys) or not ("capability" is in sse_pv_keys) or not ("list" is in sse_pv_keys) or not ("encoded" is in sse_pv_keys) or not ("allow_controls" is in sse_pv_keys) then
-            give back no
+        if not ("__sse_prepared" is in sse_pvs_keys) or not ("capability" is in sse_pvs_keys) or not ("list" is in sse_pvs_keys) or not ("encoded" is in sse_pvs_keys) or not ("allow_controls" is in sse_pvs_keys) then
+            give back nothing
         end
         if collections.field(environment, "__sse_prepared") is not yes then
-            give back no
+            give back nothing
         end
-        set sse_pv_capability to collections.field(environment, "capability")
-        if not is_text(sse_pv_capability) then
-            give back no
+        set sse_pvs_capability to collections.field(environment, "capability")
+        if not is_text(sse_pvs_capability) then
+            give back nothing
         end
-        set sse_pv_list to collections.field(environment, "list")
-        if sse_pv_list is not yes and sse_pv_list is not no then
-            give back no
+        set sse_pvs_list to collections.field(environment, "list")
+        if sse_pvs_list is not yes and sse_pvs_list is not no then
+            give back nothing
         end
-        set sse_pv_encoded to collections.field(environment, "encoded")
-        if sse_pv_encoded is not yes and sse_pv_encoded is not no then
-            give back no
+        set sse_pvs_encoded to collections.field(environment, "encoded")
+        if sse_pvs_encoded is not yes and sse_pvs_encoded is not no then
+            give back nothing
         end
-        if sse_pv_list is no and sse_pv_encoded is yes then
-            give back no
+        if sse_pvs_list is no and sse_pvs_encoded is yes then
+            give back nothing
         end
-        set sse_pv_allow to collections.field(environment, "allow_controls")
-        if sse_pv_allow is not yes and sse_pv_allow is not no then
-            give back no
+        set sse_pvs_allow to collections.field(environment, "allow_controls")
+        if sse_pvs_allow is not yes and sse_pvs_allow is not no then
+            give back nothing
         end
-        set sse_pv_state to _sse_prepared_registry_state(sse_pv_capability)
-        if not is_record(sse_pv_state) then
-            give back no
+        // Validate in O(1): look up the immutable binding record and compare
+        // the presented capability against its bound token in constant time.
+        // The state digest was computed once at capability creation and cached
+        // in the binding, so validation never rehashes attacker-sized state.
+        set sse_pvs_binding to _sse_prepared_binding(sse_pvs_capability)
+        if not is_record(sse_pvs_binding) then
+            give back nothing
         end
-        if _sse_field_or(sse_pv_state, "list", nothing) is not sse_pv_list then
-            give back no
+        set sse_pvs_bound_token to _sse_field_or(sse_pvs_binding, "token", nothing)
+        if not is_text(sse_pvs_bound_token) then
+            give back nothing
         end
-        if _sse_field_or(sse_pv_state, "encoded", nothing) is not sse_pv_encoded then
-            give back no
+        if not _sse_constant_time_equals(sse_pvs_bound_token, sse_pvs_capability) then
+            give back nothing
         end
-        if _sse_field_or(sse_pv_state, "allow_controls", nothing) is not sse_pv_allow then
-            give back no
+        set sse_pvs_cached_digest to _sse_field_or(sse_pvs_binding, "digest", nothing)
+        if not is_text(sse_pvs_cached_digest) then
+            give back nothing
         end
-        // The capability token is bound to a cryptographic digest of the
-        // private prepared state. If the registry binding or state digest is
-        // missing or no longer matches, fail closed rather than accepting a
-        // token that only happens to match the public flag fields.
-        set sse_pv_binding to _sse_prepared_binding_digest(sse_pv_capability)
-        if not is_text(sse_pv_binding) or length(sse_pv_binding) is 0 then
-            give back no
+        if length(sse_pvs_cached_digest) is 0 then
+            give back nothing
         end
-        if sse_pv_binding is not _sse_prepared_state_digest(sse_pv_state) then
-            give back no
+        set sse_pvs_state to _sse_field_or(sse_pvs_binding, "state", nothing)
+        if not is_record(sse_pvs_state) then
+            give back nothing
         end
-        give back yes
+        if _sse_field_or(sse_pvs_state, "list", nothing) is not sse_pvs_list then
+            give back nothing
+        end
+        if _sse_field_or(sse_pvs_state, "encoded", nothing) is not sse_pvs_encoded then
+            give back nothing
+        end
+        if _sse_field_or(sse_pvs_state, "allow_controls", nothing) is not sse_pvs_allow then
+            give back nothing
+        end
+        give back sse_pvs_state
     end
 
-    to _sse_env_is_prepared(environment)
+    set _sse_prepared_valid to to (environment)
+        set sse_pv_state to _sse_prepared_validated_state(environment)
+        if is_record(sse_pv_state) then
+            give back yes
+        end
+        give back no
+    end
+
+    set _sse_env_is_prepared to to (environment)
         // Any record that claims to be a prepared environment is authenticated
         // here. A forged, mutated or evicted capability raises a distinct
         // capability_invalid failure instead of downgrading into plain record
@@ -1614,22 +1853,63 @@ module sys_shellexpand
         give back "fe" + sse_ef_result
     end
 
-    to _sse_prepared_lookup(container, name)
-        if not _sse_prepared_valid(container) then
-            give back {found: no, value: nothing}
+    set _sse_prepared_state_fast to to (environment)
+        // Internal fast path for environments that were minted by
+        // _sse_env_prepare_with_controls during the current public call or
+        // already authenticated by the public boundary. Shape is re-checked
+        // and the token is matched against the immutable registry binding
+        // before exposing the private state; no per-character constant-time
+        // scan is repeated for every reference expansion.
+        if not is_record(environment) then
+            give back nothing
         end
-        set sse_pl_state to _sse_prepared_registry_state(_sse_field_or(container, "capability", nothing))
+        set sse_psf_keys to keys(environment)
+        if length(sse_psf_keys) is not 5 then
+            give back nothing
+        end
+        if not ("__sse_prepared" is in sse_psf_keys) or not ("capability" is in sse_psf_keys) then
+            give back nothing
+        end
+        if collections.field(environment, "__sse_prepared") is not yes then
+            give back nothing
+        end
+        set sse_psf_token to collections.field(environment, "capability")
+        if not is_text(sse_psf_token) then
+            give back nothing
+        end
+        if not is_record(_sse_prepared_bindings) then
+            give back nothing
+        end
+        set sse_psf_binding to collections.get(_sse_prepared_bindings, sse_psf_token).value
+        if not is_record(sse_psf_binding) then
+            give back nothing
+        end
+        if _sse_field_or(sse_psf_binding, "token", nothing) is not sse_psf_token then
+            give back nothing
+        end
+        set sse_psf_state to _sse_field_or(sse_psf_binding, "state", nothing)
+        if not is_record(sse_psf_state) then
+            give back nothing
+        end
+        if _sse_field_or(sse_psf_state, "list", nothing) is not collections.field(environment, "list") then
+            give back nothing
+        end
+        if _sse_field_or(sse_psf_state, "encoded", nothing) is not collections.field(environment, "encoded") then
+            give back nothing
+        end
+        give back sse_psf_state
+    end
+
+    set _sse_prepared_lookup to to (container, name)
+        set sse_pl_state to _sse_prepared_validated_state(container)
         if not is_record(sse_pl_state) then
             give back {found: no, value: nothing}
         end
         give back _sse_prepared_state_lookup(sse_pl_state, name)
     end
 
-    to _sse_prepared_nested_lookup(container, container_name, name)
-        if not _sse_prepared_valid(container) then
-            give back {found: no, value: ""}
-        end
-        set sse_pnl_state to _sse_prepared_registry_state(_sse_field_or(container, "capability", nothing))
+    set _sse_prepared_nested_lookup to to (container, container_name, name)
+        set sse_pnl_state to _sse_prepared_validated_state(container)
         if not is_record(sse_pnl_state) then
             give back {found: no, value: ""}
         end
@@ -1638,10 +1918,10 @@ module sys_shellexpand
             give back {found: no, value: ""}
         end
         set sse_pnl_value to collections.get(sse_pnl_nested, container_name).value
-        if sse_pnl_value is nothing then
+        if not is_record(sse_pnl_value) then
             give back {found: no, value: ""}
         end
-        set sse_pnl_result to _sse_prepared_lookup(sse_pnl_value, name)
+        set sse_pnl_result to _sse_prepared_state_lookup(sse_pnl_value, name)
         if not is_record(sse_pnl_result) then
             give back {found: no, value: ""}
         end
@@ -1651,21 +1931,24 @@ module sys_shellexpand
         give back {found: yes, value: _sse_field_or(sse_pnl_result, "value", "")}
     end
 
-    to _sse_prepared_strong_nonce()
-        try
-            set sse_psn_uuid to uuid_generate()
-            set sse_psn_parsed to uuid_parse(sse_psn_uuid)
-            if is_text(sse_psn_uuid) and length(sse_psn_uuid) > 0 and sse_psn_parsed is sse_psn_uuid then
-                give back sse_psn_uuid
+    set _sse_prepared_strong_nonce to to ()
+        set sse_psn_try to 0
+        while sse_psn_try < 4
+            try
+                set sse_psn_uuid to uuid_generate()
+                if _sse_prepared_validate_uuid_v4(sse_psn_uuid) then
+                    give back sse_psn_uuid
+                end
+            catch error of Runtime failure
+                set sse_psn_uuid to ""
             end
-        catch error of Runtime failure
-            set sse_psn_uuid to ""
+            set sse_psn_try to sse_psn_try + 1
         end
         _sse_fail_capability()
         give back ""
     end
 
-    to _sse_make_prepared_capability(state)
+    set _sse_make_prepared_capability to to (state)
         if _sse_prepared_secret_ok is not yes or not is_text(_sse_prepared_secret) or length(_sse_prepared_secret) is 0 then
             _sse_prepared_rotate_secret()
         end
@@ -1687,62 +1970,127 @@ module sys_shellexpand
         if sse_mc_token_id is "" then
             _sse_fail_capability()
         end
+        if length(_sse_prepared_ids) >= SSE_MAX_PREPARED_TOKENS or length(_sse_prepared_states) >= SSE_MAX_PREPARED_TOKENS then
+            // Explicit no-eviction semantics: never invalidate a live
+            // capability belonging to another caller. Refuse to mint new
+            // capabilities until callers release some, instead of rewriting
+            // the registry and causing cross-caller capability_invalid DoS.
+            _sse_fail("prepared environment registry is full; release unused capabilities")
+        end
         set _sse_prepared_counter to _sse_prepared_counter + 1
         set _sse_prepared_ids to push(_sse_prepared_ids, sse_mc_token_id)
         set _sse_prepared_states to push(_sse_prepared_states, state)
         set _sse_prepared_digests to push(_sse_prepared_digests, sse_mc_digest)
         set _sse_prepared_index to collections.put(_sse_prepared_index, sse_mc_token_id, state)
-        // Evict the oldest capability when the bounded registry is full.
-        if length(_sse_prepared_ids) > SSE_MAX_PREPARED_TOKENS or length(_sse_prepared_states) > SSE_MAX_PREPARED_TOKENS then
-            set sse_mc_total to length(_sse_prepared_ids)
-            if length(_sse_prepared_states) < sse_mc_total then
-                set sse_mc_total to length(_sse_prepared_states)
-            end
-            set sse_mc_keep_from to sse_mc_total - SSE_MAX_PREPARED_TOKENS
-            if sse_mc_keep_from < 0 then
-                set sse_mc_keep_from to 0
-            end
-            set sse_mc_ids_trimmed to []
-            set sse_mc_states_trimmed to []
-            set sse_mc_digests_trimmed to []
-            set sse_mc_reg_index to 0
-            while sse_mc_reg_index < sse_mc_total
-                if sse_mc_reg_index >= sse_mc_keep_from then
-                    append("sse_mc_ids_trimmed", _sse_prepared_ids[sse_mc_reg_index])
-                    append("sse_mc_states_trimmed", _sse_prepared_states[sse_mc_reg_index])
-                    if sse_mc_reg_index < length(_sse_prepared_digests) then
-                        append("sse_mc_digests_trimmed", _sse_prepared_digests[sse_mc_reg_index])
-                    end
-                end
-                set sse_mc_reg_index to sse_mc_reg_index + 1
-            end
-            set _sse_prepared_ids to sse_mc_ids_trimmed
-            set _sse_prepared_states to sse_mc_states_trimmed
-            set _sse_prepared_digests to sse_mc_digests_trimmed
-            set _sse_prepared_index to collections.defaultdict(nothing)
-            set sse_mc_rebuild_index to 0
-            while sse_mc_rebuild_index < length(_sse_prepared_ids)
-                set _sse_prepared_index to collections.put(_sse_prepared_index, _sse_prepared_ids[sse_mc_rebuild_index], _sse_prepared_states[sse_mc_rebuild_index])
-                set sse_mc_rebuild_index to sse_mc_rebuild_index + 1
-            end
-        end
+        set _sse_prepared_bindings to collections.put(_sse_prepared_bindings, sse_mc_token_id, {token: sse_mc_token_id, state: state, digest: sse_mc_digest})
         give back sse_mc_token_id
     end
 
-    to _sse_build_prepared_state(list_flag, encoded_flag, index, nested, allow_controls)
+    set _sse_record_table_build to to (names, values)
+        // Build a deterministic sorted parallel name/value table without
+        // constructing a namedtuple, so wide records, arbitrary non-identifier
+        // key names and nested containers never hit field-count or field-name
+        // limits and never misreport allocation failure as capability_invalid.
+        set sse_rtb_count_text to to_text(length(names))
+        set sse_rtb_width to 8
+        if length(sse_rtb_count_text) > sse_rtb_width then
+            set sse_rtb_width to length(sse_rtb_count_text)
+        end
+        set sse_rtb_zeros to "00000000"
+        while length(sse_rtb_zeros) < sse_rtb_width
+            set sse_rtb_zeros to sse_rtb_zeros + "00000000"
+        end
+        set sse_rtb_keys to []
+        set sse_rtb_i to 0
+        for each sse_rtb_name in names
+            set sse_rtb_i_text to to_text(sse_rtb_i)
+            set sse_rtb_pad to text.slice(sse_rtb_zeros, 0, sse_rtb_width - length(sse_rtb_i_text))
+            append("sse_rtb_keys", sse_rtb_name + SSE_NUL + sse_rtb_pad + sse_rtb_i_text)
+            set sse_rtb_i to sse_rtb_i + 1
+        end
+        set sse_rtb_sorted to sort(sse_rtb_keys)
+        set sse_rtb_out_names to []
+        set sse_rtb_out_values to []
+        for each sse_rtb_record in sse_rtb_sorted
+            set sse_rtb_nul to text.index_of(sse_rtb_record, SSE_NUL)
+            set sse_rtb_name to text.slice(sse_rtb_record, 0, sse_rtb_nul)
+            set sse_rtb_pos to to_number(text.slice(sse_rtb_record, sse_rtb_nul + 1, length(sse_rtb_record) - sse_rtb_nul - 1))
+            append("sse_rtb_out_names", sse_rtb_name)
+            append("sse_rtb_out_values", values[sse_rtb_pos])
+        end
+        give back {names: sse_rtb_out_names, values: sse_rtb_out_values}
+    end
+
+    to _sse_clone_flat_record(record)
+        // Clone a validated flat environment record/container into a sorted
+        // parallel-table record instead of a namedtuple. Validation admits
+        // only text/number values at environment depth, so this never aliases
+        // caller storage and stays safe at the 100k entry cap.
+        set sse_cfr_keys to keys(record)
+        set sse_cfr_values to []
+        for each sse_cfr_key in sse_cfr_keys
+            set sse_cfr_raw to collections.field(record, sse_cfr_key)
+            if is_text(sse_cfr_raw) or sse_cfr_raw is nothing then
+                append("sse_cfr_values", sse_cfr_raw)
+            else if is_number(sse_cfr_raw) then
+                if not _sse_is_finite_number(sse_cfr_raw) then
+                    _sse_fail("environment value for '" + to_text(sse_cfr_key) + "' must be a finite number")
+                end
+                set sse_cfr_num_text to _sse_format_number(sse_cfr_raw)
+                if not is_text(sse_cfr_num_text) or length(sse_cfr_num_text) is 0 then
+                    _sse_fail("environment value for '" + to_text(sse_cfr_key) + "' must be a finite number")
+                end
+                append("sse_cfr_values", sse_cfr_num_text)
+            else
+                _sse_fail_capability()
+            end
+        end
+        give back _sse_record_table_build(sse_cfr_keys, sse_cfr_values)
+    end
+
+    to _sse_clone_environment_record(environment)
+        set sse_cer_keys to keys(environment)
+        set sse_cer_values to []
+        for each sse_cer_key in sse_cer_keys
+            set sse_cer_raw to collections.field(environment, sse_cer_key)
+            if is_text(sse_cer_raw) or sse_cer_raw is nothing then
+                append("sse_cer_values", sse_cer_raw)
+            else if is_number(sse_cer_raw) then
+                if not _sse_is_finite_number(sse_cer_raw) then
+                    _sse_fail("environment value for '" + to_text(sse_cer_key) + "' must be a finite number")
+                end
+                set sse_cer_num_text to _sse_format_number(sse_cer_raw)
+                if not is_text(sse_cer_num_text) or length(sse_cer_num_text) is 0 then
+                    _sse_fail("environment value for '" + to_text(sse_cer_key) + "' must be a finite number")
+                end
+                append("sse_cer_values", sse_cer_num_text)
+            else if is_record(sse_cer_raw) and sse_cer_key is in ["users", "USERS", "homes", "HOMES"] then
+                append("sse_cer_values", _sse_clone_flat_record(sse_cer_raw))
+            else
+                _sse_fail_capability()
+            end
+        end
+        give back _sse_record_table_build(sse_cer_keys, sse_cer_values)
+    end
+
+    set _sse_build_prepared_state to to (list_flag, encoded_flag, index, nested, allow_controls)
         give back {list: list_flag, encoded: encoded_flag, index: index, nested: nested, allow_controls: allow_controls}
     end
 
-    to _sse_build_prepared_record(state)
+    set _sse_build_prepared_record to to (state)
         give back {__sse_prepared: yes, capability: _sse_make_prepared_capability(state), list: _sse_field_or(state, "list", no), encoded: _sse_field_or(state, "encoded", no), allow_controls: _sse_field_or(state, "allow_controls", no)}
     end
 
-    to _sse_env_prepare_container(container, allow_controls)
-        set sse_epc_state to _sse_build_prepared_state(no, no, container, collections.defaultdict(nothing), allow_controls)
-        give back _sse_build_prepared_record(sse_epc_state)
+    set _sse_env_prepare_container to to (container, allow_controls)
+        // Nested containers live only inside the authenticated outer prepared
+        // state; they do not mint extra public capability tokens, so one
+        // preparation consumes exactly one registry slot.
+        set sse_epc_clone to _sse_clone_flat_record(container)
+        set sse_epc_state to _sse_build_prepared_state(no, no, sse_epc_clone, collections.defaultdict(nothing), allow_controls)
+        give back sse_epc_state
     end
 
-    to _sse_env_prepare_list(environment, allow_controls)
+    set _sse_env_prepare_list to to (environment, allow_controls)
         set sse_lp_names to []
         set sse_lp_values to []
         for each sse_lp_entry in environment
@@ -1803,7 +2151,7 @@ module sys_shellexpand
         give back _sse_build_prepared_record(sse_lp_encoded_state)
     end
 
-    to _sse_env_prepare_with_controls(environment, allow_controls)
+    set _sse_env_prepare_with_controls to to (environment, allow_controls)
         if environment is nothing then
             give back nothing
         end
@@ -1834,26 +2182,31 @@ module sys_shellexpand
                     set sse_ep_nested to collections.put(sse_ep_nested, sse_ep_container_name, _sse_env_prepare_container(sse_ep_container_raw, allow_controls))
                 end
             end
-            set sse_ep_state to _sse_build_prepared_state(no, no, environment, sse_ep_nested, allow_controls)
+            set sse_ep_clone to _sse_clone_environment_record(environment)
+            set sse_ep_state to _sse_build_prepared_state(no, no, sse_ep_clone, sse_ep_nested, allow_controls)
             give back _sse_build_prepared_record(sse_ep_state)
         end
         _sse_fail("environment must be a record, a list, or nothing")
         give back nothing
     end
 
-    to _sse_env_prepare(environment)
+    set _sse_env_prepare to to (environment)
         give back _sse_env_prepare_with_controls(environment, no)
     end
 
-    to _sse_env_lookup(environment, name)
+    set _sse_env_lookup to to (environment, name)
         if environment is nothing then
             give back {found: no, value: ""}
         end
         if not is_record(environment) then
             _sse_fail("environment must be a record, a list, or nothing")
         end
-        if _sse_env_is_prepared(environment) then
-            set sse_el_hit to _sse_prepared_lookup(environment, name)
+        if is_record(environment) and "__sse_prepared" is in keys(environment) then
+            set sse_el_state to _sse_prepared_state_fast(environment)
+            if not is_record(sse_el_state) then
+                _sse_fail_capability()
+            end
+            set sse_el_hit to _sse_prepared_state_lookup(sse_el_state, name)
             if not sse_el_hit.found then
                 give back {found: no, value: ""}
             end
@@ -1881,7 +2234,7 @@ module sys_shellexpand
         give back {found: no, value: ""}
     end
 
-    to _sse_nested_lookup(environment, container_name, name)
+    set _sse_nested_lookup to to (environment, container_name, name)
         if environment is nothing then
             give back {found: no, value: ""}
         end
@@ -2318,7 +2671,7 @@ module sys_shellexpand
         give back _sse_ff_pairs
     end
 
-    to _sse_alias_pairs()
+    to _sse_alias_pairs_table()
         if length(_sse_alias_pairs) is 0 then
             set sse_uap_index to 0
             while sse_uap_index < length(SSE_PATH_ALIAS_FROM)
@@ -2365,7 +2718,7 @@ module sys_shellexpand
             _sse_fold_cache_store(no, path, sse_fpa_path)
             give back sse_fpa_path
         end
-        set sse_fpa_result to _sse_fold_with_table(sse_fpa_path, SSE_PATH_ALIAS_PATTERN, _sse_alias_pairs())
+        set sse_fpa_result to _sse_fold_with_table(sse_fpa_path, SSE_PATH_ALIAS_PATTERN, _sse_alias_pairs_table())
         _sse_fold_cache_store(no, path, sse_fpa_result)
         give back sse_fpa_result
     end
@@ -2446,11 +2799,10 @@ module sys_shellexpand
 
     to _sse_has_drive_prefix(path)
         // Drive-path detection is anchored at the start of a path segment.
-        // A colon is only a drive separator when a single ASCII letter starts
-        // the segment and the colon is followed by a path separator, ends the
-        // path, or (for the drive-relative "C:name" form) uses an uppercase
-        // drive letter in a path-shaped value. Lowercase label-like text such
-        // as "a:b", "x:y" or "x:y:z" is not a path and is not rejected.
+        // Any single ASCII letter followed by a colon is a drive prefix,
+        // including suffixless drive-relative forms ("c:secret", "C:name")
+        // regardless of letter case. URL/PATH-list/time handling exempts only
+        // deliberate scheme separators before this check.
         set sse_hdp_norm to _sse_strip_guard_padding(_sse_normalize_path_slashes(path))
         if text.index_of(sse_hdp_norm, ":") is nothing then
             give back no
@@ -2459,17 +2811,7 @@ module sys_shellexpand
         for each sse_hdp_segment in sse_hdp_segments
             if length(sse_hdp_segment) >= 2 then
                 if text.slice(sse_hdp_segment, 1, 1) is ":" and _sse_is_ascii_letter(text.slice(sse_hdp_segment, 0, 1)) then
-                    if length(sse_hdp_segment) is 2 then
-                        give back yes
-                    end
-                    set sse_hdp_after to text.slice(sse_hdp_segment, 2, 1)
-                    if sse_hdp_after is "/" or sse_hdp_after is "\\" then
-                        give back yes
-                    end
-                    set sse_hdp_letter to text.slice(sse_hdp_segment, 0, 1)
-                    if sse_hdp_letter is text.uppercase(sse_hdp_letter) then
-                        give back yes
-                    end
+                    give back yes
                 end
             end
         end
@@ -2630,13 +2972,33 @@ module sys_shellexpand
         give back _sse_path_list_entries(value) is not nothing
     end
 
+    to _sse_is_opaque_uri_like(value)
+        // Preserve explicit non-local URI schemes that do not use "://".
+        // They are not filesystem paths or Windows stream operands.
+        set sse_ioul_trimmed to text.trim(value)
+        set sse_ioul_colon to text.index_of(sse_ioul_trimmed, ":")
+        if sse_ioul_colon is nothing then
+            give back no
+        end
+        if sse_ioul_colon is 0 then
+            give back no
+        end
+        if sse_ioul_colon > 16 then
+            give back no
+        end
+        set sse_ioul_scheme to text.lowercase(text.slice(sse_ioul_trimmed, 0, sse_ioul_colon))
+        if sse_ioul_scheme is in ["mailto", "urn", "tel", "news", "sms", "sip", "xmpp"] then
+            give back yes
+        end
+        give back no
+    end
+
     to _sse_is_ads_path(path)
-        // Any colon inside a path segment is a Windows alternate data stream
-        // marker ("file:secret") or a drive reference, including forms such as
-        // "/home/a/file:secret" that the single-letter drive check misses.
-        // URLs, timestamps and PATH-list separators keep colons literal, and
-        // bare tokens without a path separator ("hello:world", "mailto:x")
-        // are benign instead of being rejected as streams.
+        // Under path guarding any colon inside a (non-URL) path segment or a
+        // bare token is treated as a Windows alternate data stream marker
+        // ("file:secret", "c:secret") or drive reference. Only URLs,
+        // explicit non-local URI schemes, timestamps and POSIX PATH-list
+        // separators keep their colons literal.
         if _sse_is_time_like(path) then
             give back no
         end
@@ -2646,23 +3008,17 @@ module sys_shellexpand
             // (http://host/a/file:secret) still count, and file:// URLs are
             // not URL-like at all.
             set sse_ia_subject to _sse_url_remainder(path)
+        else if _sse_is_opaque_uri_like(path) then
+            give back no
         end
         set sse_ia_norm to _sse_strip_guard_padding(_sse_normalize_path_slashes(sse_ia_subject))
         if text.index_of(sse_ia_norm, ":") is nothing then
             give back no
         end
         if text.index_of(sse_ia_norm, "/") is nothing then
-            // Bare names cannot hide a stream behind a separator, but a
-            // trailing colon ("file:") or an explicit NTFS stream suffix
-            // ("file::$DATA", "file:$DATA") is still a stream operand.
-            if _sse_ends_with(sse_ia_norm, ":") then
-                give back yes
-            end
-            set sse_ia_lower to text.lowercase(sse_ia_norm)
-            if text.index_of(sse_ia_lower, "::$data") is not nothing or text.index_of(sse_ia_lower, ":$data") is not nothing then
-                give back yes
-            end
-            give back no
+            // Any bare colon operand ("file:secret", "c:$DATA", "a:b") is
+            // ambiguous with an NTFS stream suffix and must fail closed.
+            give back yes
         end
         if _sse_is_path_list_like(sse_ia_subject) then
             give back no
@@ -3066,20 +3422,25 @@ module sys_shellexpand
         if remainder is "" then
             give back home
         end
-        set sse_jh_first to text.slice(remainder, 0, 1)
-        if sse_jh_first is "/" or sse_jh_first is "\\" then
-            if home is "/" then
-                give back remainder
+        // Normalize both separators before joining so mixed-separator
+        // remainders cannot smuggle a root-relative backslash path past the
+        // guard on root or non-root homes.
+        set sse_jh_home to text.replace(home, "\\", "/")
+        set sse_jh_remainder to text.replace(remainder, "\\", "/")
+        set sse_jh_first to text.slice(sse_jh_remainder, 0, 1)
+        if sse_jh_first is "/" then
+            if sse_jh_home is "/" then
+                give back sse_jh_remainder
             end
-            if _sse_ends_with(home, "/") then
-                give back home + text.slice(remainder, 1, length(remainder) - 1)
+            if _sse_ends_with(sse_jh_home, "/") then
+                give back sse_jh_home + text.slice(sse_jh_remainder, 1, length(sse_jh_remainder) - 1)
             end
-            give back home + remainder
+            give back sse_jh_home + sse_jh_remainder
         end
-        if _sse_ends_with(home, "/") then
-            give back home + remainder
+        if _sse_ends_with(sse_jh_home, "/") then
+            give back sse_jh_home + sse_jh_remainder
         end
-        give back home + "/" + remainder
+        give back sse_jh_home + "/" + sse_jh_remainder
     end
 
     to _sse_expand_tilde_impl(source, environment, options)
@@ -3479,10 +3840,72 @@ module sys_shellexpand
         give back nothing
     end
 
+    to _sse_env_mentions_in_source(environment, source)
+        // Conservative fast identity check: returns no only when no supplied
+        // key can possibly be referenced by "$NAME" or "${NAME}". Callers
+        // still fall back to the full scanner on any possible match.
+        if environment is nothing then
+            give back no
+        end
+        set sse_em_state to nothing
+        set sse_em_keys to []
+        if is_record(environment) and "__sse_prepared" is in keys(environment) then
+            set sse_em_state to _sse_prepared_state_fast(environment)
+            if not is_record(sse_em_state) then
+                give back yes
+            end
+            if _sse_field_or(sse_em_state, "list", no) is yes then
+                // List environments use a sorted table; skip the shortcut and
+                // let the indexed lookup handle them.
+                give back yes
+            end
+            set sse_em_index to _sse_field_or(sse_em_state, "index", nothing)
+            if not is_record(sse_em_index) then
+                give back yes
+            end
+            set sse_em_index_keys to keys(sse_em_index)
+            if length(sse_em_index_keys) is 2 and "names" is in sse_em_index_keys and "values" is in sse_em_index_keys then
+                if is_list(collections.field(sse_em_index, "names")) then
+                    set sse_em_keys to collections.field(sse_em_index, "names")
+                else
+                    give back yes
+                end
+            else
+                set sse_em_keys to sse_em_index_keys
+            end
+        else if is_record(environment) then
+            set sse_em_keys to keys(environment)
+        else
+            if is_list(environment) then
+                give back yes
+            end
+            give back no
+        end
+        for each sse_em_key in sse_em_keys
+            if text.index_of(source, "$" + sse_em_key) is not nothing then
+                give back yes
+            end
+            if text.index_of(source, "${" + sse_em_key + "}") is not nothing then
+                give back yes
+            end
+        end
+        give back no
+    end
+
     to _sse_expand_env_simple(source, environment, options)
         // Pure-dollar runs are their own literal expansion; skip the scanner
         // entirely so maximum-length "$" input stays O(1) after validation.
         if text.replace(source, "$", "") is "" then
+            if length(source) > SSE_MAX_TEXT then
+                give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
+            end
+            give back source
+        end
+        if options.strict is not yes and not _sse_env_mentions_in_source(environment, source) then
+            // No supplied key can match any reference in this already-validated
+            // simple form (no quotes, escapes, backticks, or braces), so the
+            // expansion is an identity transform. This keeps maximum-length
+            // repeated undefined references O(1) instead of per-reference work.
             if length(source) > SSE_MAX_TEXT then
                 give back _sse_error("output_too_large", "expanded text must be at most " + to_text(SSE_MAX_TEXT) + " characters", {input: source})
             end
@@ -4202,6 +4625,16 @@ module sys_shellexpand
                     give back sse_eo_home
                 end
             end
+            if options.guard_path then
+                // Check the raw home/remainder join before escape processing
+                // removes a backslash separator: on a root home, "~/\etc"
+                // would otherwise collapse to "/etc" and hide the UNC form.
+                set sse_eo_raw_join to _sse_join_home(sse_eo_home, sse_eo_remainder)
+                set sse_eo_raw_guard to _sse_trim_path_guard_chars(sse_eo_raw_join)
+                if _sse_is_unc_path(sse_eo_raw_guard) then
+                    give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: sse_eo_raw_guard})
+                end
+            end
             set sse_eo_result to _sse_expand_env_impl(sse_eo_remainder, environment, options)
             if is_record(sse_eo_result) then
                 if sse_eo_result.ok is no then
@@ -4340,18 +4773,31 @@ module sys_shellexpand
         give back {refs: sse_sr_refs, truncated: no}
     end
 
-    to _sse_has_defined_ref(source, environment)
+    set _sse_has_defined_ref to to (source, environment)
         // Shares the single quote/escape-aware reference scanner used by
         // unresolved-name reporting, so brace-state handling cannot diverge.
+        // Bound the scan and memoize names so dense repeated references
+        // cannot trigger unbounded environment lookups per pass.
         if not is_text(source) then
             give back no
         end
         if text.index_of(source, "$") is nothing then
             give back no
         end
-        set sse_hd_scan to _sse_scan_references(source, nothing)
+        set sse_hd_scan to _sse_scan_references(source, SSE_MAX_PROVENANCE_REFS)
+        if sse_hd_scan.truncated then
+            // A truncated scan cannot prove that no defined reference remains;
+            // fail closed so cycle/partial handling still triggers.
+            give back yes
+        end
+        set sse_hd_seen to collections.defaultdict(no)
         for each sse_hd_ref in sse_hd_scan.refs
-            if _sse_env_lookup(environment, sse_hd_ref.name).found then
+            set sse_hd_name to sse_hd_ref.name
+            if collections.get(sse_hd_seen, sse_hd_name).value is yes then
+                skip
+            end
+            set sse_hd_seen to collections.put(sse_hd_seen, sse_hd_name, yes)
+            if _sse_env_lookup(environment, sse_hd_name).found then
                 give back yes
             end
         end
@@ -4615,6 +5061,21 @@ module sys_shellexpand
             give back sse_ei_single
         end
         set sse_ei_options to _sse_internal_options_deferred(options, yes, yes)
+        if with_tilde and options.guard_path and not options.source_protected and text.starts_with(source, "~") then
+            set sse_ei_raw_slash to text.index_of(source, "/")
+            if sse_ei_raw_slash is not nothing then
+                set sse_ei_raw_prefix to text.slice(source, 0, sse_ei_raw_slash)
+                set sse_ei_raw_tail to text.slice(source, sse_ei_raw_slash, length(source) - sse_ei_raw_slash)
+                set sse_ei_raw_home to _sse_expand_tilde_impl(sse_ei_raw_prefix, environment, options)
+                if is_text(sse_ei_raw_home) then
+                    set sse_ei_raw_join to _sse_join_home(sse_ei_raw_home, sse_ei_raw_tail)
+                    set sse_ei_raw_guard to _sse_trim_path_guard_chars(sse_ei_raw_join)
+                    if _sse_is_unc_path(sse_ei_raw_guard) then
+                        give back _sse_error("unsafe_home", "expanded path must not be a UNC path", {input: source, value: sse_ei_raw_guard})
+                    end
+                end
+            end
+        end
         if options.source_protected then
             set sse_ei_original to source
         else
@@ -4700,9 +5161,106 @@ module sys_shellexpand
         give back sse_ei_output
     end
 
-    to _sse_entry_prepare_environment(environment, options)
+    set _sse_guard_prepared_environment to to (environment, source)
+        // Path guards apply to every environment value at preparation time
+        // when requested, including nested user/homes containers and list
+        // entries. Returns the first structured guard error or nothing.
+        if environment is nothing then
+            give back nothing
+        end
+        if is_record(environment) then
+            for each sse_gpe_name in keys(environment)
+                set sse_gpe_raw to collections.field(environment, sse_gpe_name)
+                if is_text(sse_gpe_raw) then
+                    set sse_gpe_error to _sse_path_guard_check(sse_gpe_raw, "$" + sse_gpe_name, sse_gpe_raw)
+                    if sse_gpe_error is not nothing then
+                        give back sse_gpe_error
+                    end
+                else if is_record(sse_gpe_raw) and sse_gpe_name is in ["users", "USERS", "homes", "HOMES"] then
+                    for each sse_gpe_subname in keys(sse_gpe_raw)
+                        set sse_gpe_subraw to collections.field(sse_gpe_raw, sse_gpe_subname)
+                        if is_text(sse_gpe_subraw) then
+                            set sse_gpe_error to _sse_path_guard_check(sse_gpe_subraw, "$" + sse_gpe_name + "." + sse_gpe_subname, sse_gpe_subraw)
+                            if sse_gpe_error is not nothing then
+                                give back sse_gpe_error
+                            end
+                        end
+                    end
+                end
+            end
+            give back nothing
+        end
+        if is_list(environment) then
+            for each sse_gpe_entry in environment
+                if is_text(sse_gpe_entry) then
+                    set sse_gpe_equals to text.index_of(sse_gpe_entry, "=")
+                    if sse_gpe_equals is not nothing then
+                        set sse_gpe_value to text.slice(sse_gpe_entry, sse_gpe_equals + 1, length(sse_gpe_entry) - sse_gpe_equals - 1)
+                        set sse_gpe_error to _sse_path_guard_check(sse_gpe_value, "$" + text.slice(sse_gpe_entry, 0, sse_gpe_equals), sse_gpe_value)
+                        if sse_gpe_error is not nothing then
+                            give back sse_gpe_error
+                        end
+                    end
+                end
+            end
+        end
+        give back nothing
+    end
+
+    set _sse_reject_prepared_environment to to (environment)
+        // Prepared capabilities are only consumed through lookup_prepared and
+        // release_prepared. Passing one to a public expansion entry is a
+        // capability-invalid boundary misuse; revoke only that misused token
+        // so unrelated live prepared environments remain usable.
+        if not is_record(environment) then
+            give back nothing
+        end
+        if "__sse_prepared" is in keys(environment) then
+            if _sse_prepared_valid(environment) then
+                set sse_rpe_token to collections.field(environment, "capability")
+                set sse_rpe_ids to []
+                set sse_rpe_states to []
+                set sse_rpe_digests to []
+                set sse_rpe_index to collections.defaultdict(nothing)
+                set sse_rpe_bindings to collections.defaultdict(nothing)
+                set sse_rpe_i to 0
+                while sse_rpe_i < length(_sse_prepared_ids)
+                    if not (is_text(_sse_prepared_ids[sse_rpe_i]) and _sse_constant_time_equals(_sse_prepared_ids[sse_rpe_i], sse_rpe_token)) then
+                        set sse_rpe_digest to ""
+                        if sse_rpe_i < length(_sse_prepared_digests) then
+                            if is_text(_sse_prepared_digests[sse_rpe_i]) then
+                                set sse_rpe_digest to _sse_prepared_digests[sse_rpe_i]
+                            end
+                        end
+                        append("sse_rpe_ids", _sse_prepared_ids[sse_rpe_i])
+                        append("sse_rpe_states", _sse_prepared_states[sse_rpe_i])
+                        append("sse_rpe_digests", sse_rpe_digest)
+                        set sse_rpe_index to collections.put(sse_rpe_index, _sse_prepared_ids[sse_rpe_i], _sse_prepared_states[sse_rpe_i])
+                        set sse_rpe_bindings to collections.put(sse_rpe_bindings, _sse_prepared_ids[sse_rpe_i], {token: _sse_prepared_ids[sse_rpe_i], state: _sse_prepared_states[sse_rpe_i], digest: sse_rpe_digest})
+                    end
+                    set sse_rpe_i to sse_rpe_i + 1
+                end
+                set _sse_prepared_ids to sse_rpe_ids
+                set _sse_prepared_states to sse_rpe_states
+                set _sse_prepared_digests to sse_rpe_digests
+                set _sse_prepared_index to sse_rpe_index
+                set _sse_prepared_bindings to sse_rpe_bindings
+            end
+            _sse_fail_capability()
+        end
+        give back nothing
+    end
+
+    set _sse_entry_prepare_environment to to (environment, options)
         set sse_eprep_options to _sse_options(options, no, no, no)
+        _sse_reject_prepared_environment(environment)
         _sse_validate_environment(environment, sse_eprep_options.allow_controls)
+        if sse_eprep_options.guard_path then
+            set sse_eprep_guard to _sse_guard_prepared_environment(environment, environment)
+            if sse_eprep_guard is not nothing then
+                give back sse_eprep_guard
+            end
+        end
         set sse_eprep_env to _sse_env_prepare_with_controls(environment, sse_eprep_options.allow_controls)
         if not is_record(sse_eprep_env) then
             _sse_fail("environment must be a record, a list, or nothing")
@@ -4710,7 +5268,7 @@ module sys_shellexpand
         give back sse_eprep_env
     end
 
-    to _sse_entry_lookup_prepared(environment, name, options)
+    set _sse_entry_lookup_prepared to to (environment, name, options)
         set sse_elp_options to _sse_options(options, no, no, no)
         if not is_record(environment) or not _sse_env_is_prepared(environment) then
             _sse_fail("environment must be a prepared environment record")
@@ -4724,10 +5282,16 @@ module sys_shellexpand
             give back _sse_error("undefined_variable", "environment variable '" + sse_elp_name + "' is not defined", {name: sse_elp_name, input: sse_elp_name})
         end
         _sse_require_value(sse_elp_entry.value, "environment value for '" + sse_elp_name + "'", sse_elp_options.allow_controls)
+        if sse_elp_options.guard_path then
+            set sse_elp_guard to _sse_path_guard_check(sse_elp_entry.value, "$" + sse_elp_name, sse_elp_entry.value)
+            if sse_elp_guard is not nothing then
+                give back sse_elp_guard
+            end
+        end
         give back {ok: yes, found: yes, name: sse_elp_name, value: sse_elp_entry.value}
     end
 
-    to _sse_entry_release_prepared(environment)
+    set _sse_entry_release_prepared to to (environment)
         if not is_record(environment) then
             _sse_fail("environment must be a prepared environment record")
         end
@@ -4742,15 +5306,21 @@ module sys_shellexpand
         set sse_erp_states to []
         set sse_erp_digests to []
         set sse_erp_index to collections.defaultdict(nothing)
+        set sse_erp_bindings to collections.defaultdict(nothing)
         set sse_erp_i to 0
         while sse_erp_i < length(_sse_prepared_ids)
-            if _sse_prepared_ids[sse_erp_i] is not sse_erp_token then
+            if not (is_text(_sse_prepared_ids[sse_erp_i]) and _sse_constant_time_equals(_sse_prepared_ids[sse_erp_i], sse_erp_token)) then
+                set sse_erp_digest to ""
+                if sse_erp_i < length(_sse_prepared_digests) then
+                    if is_text(_sse_prepared_digests[sse_erp_i]) then
+                        set sse_erp_digest to _sse_prepared_digests[sse_erp_i]
+                    end
+                end
                 append("sse_erp_ids", _sse_prepared_ids[sse_erp_i])
                 append("sse_erp_states", _sse_prepared_states[sse_erp_i])
-                if sse_erp_i < length(_sse_prepared_digests) then
-                    append("sse_erp_digests", _sse_prepared_digests[sse_erp_i])
-                end
+                append("sse_erp_digests", sse_erp_digest)
                 set sse_erp_index to collections.put(sse_erp_index, _sse_prepared_ids[sse_erp_i], _sse_prepared_states[sse_erp_i])
+                set sse_erp_bindings to collections.put(sse_erp_bindings, _sse_prepared_ids[sse_erp_i], {token: _sse_prepared_ids[sse_erp_i], state: _sse_prepared_states[sse_erp_i], digest: sse_erp_digest})
             end
             set sse_erp_i to sse_erp_i + 1
         end
@@ -4758,17 +5328,44 @@ module sys_shellexpand
         set _sse_prepared_states to sse_erp_states
         set _sse_prepared_digests to sse_erp_digests
         set _sse_prepared_index to sse_erp_index
+        set _sse_prepared_bindings to sse_erp_bindings
         give back {ok: yes, found: yes, released: yes}
     end
 
-    to _sse_tilde_selected_environment(sse_pt_value)
-        // Identify only the home keys the leading tilde actually selects.
-        // These keys may defer control-character rejection to the structured
-        // unsafe_home check; every other environment entry must satisfy the
-        // caller's allow_controls setting eagerly.
-        set sse_tse_result to {names: [], users: []}
+    to _sse_tilde_list_has_name(environment, name)
+        if not is_list(environment) then
+            give back no
+        end
+        for each sse_tlhn_entry in environment
+            if is_text(sse_tlhn_entry) then
+                set sse_tlhn_equals to text.index_of(sse_tlhn_entry, "=")
+                if sse_tlhn_equals is not nothing and sse_tlhn_equals > 0 then
+                    if text.slice(sse_tlhn_entry, 0, sse_tlhn_equals) is name then
+                        give back yes
+                    end
+                end
+            end
+        end
+        give back no
+    end
+
+    to _sse_tilde_selected_environment(sse_pt_value, environment)
+        // Identify the exact single source key that the leading tilde will
+        // read, mirroring _sse_user_home precedence (nested containers first,
+        // then ~user/home_user/HOME_user/user:user; lists use the first
+        // candidate name present with last-entry-wins lookup). Only that exact
+        // entry may defer control-character rejection to _sse_safe_home.
+        set sse_tse_result to {name: nothing, container: nothing, user: nothing}
         if not is_text(sse_pt_value) or not text.starts_with(sse_pt_value, "~") then
             give back sse_tse_result
+        end
+        if not is_record(environment) and not is_list(environment) then
+            give back sse_tse_result
+        end
+        if is_record(environment) then
+            if "__sse_prepared" is in keys(environment) then
+                give back sse_tse_result
+            end
         end
         set sse_tse_rest to text.slice(sse_pt_value, 1, length(sse_pt_value) - 1)
         set sse_tse_slash to text.index_of(sse_tse_rest, "/")
@@ -4777,22 +5374,74 @@ module sys_shellexpand
             set sse_tse_user to text.slice(sse_tse_rest, 0, sse_tse_slash)
         end
         if sse_tse_user is "" then
-            set sse_tse_result to {names: ["HOME"], users: []}
-        else if sse_tse_user is "+" then
-            set sse_tse_result to {names: ["PWD"], users: []}
-        else if sse_tse_user is "-" then
-            set sse_tse_result to {names: ["OLDPWD"], users: []}
-        else
-            set sse_tse_result to {names: ["~" + sse_tse_user, "home_" + sse_tse_user, "HOME_" + sse_tse_user, "user:" + sse_tse_user], users: [sse_tse_user]}
+            if _sse_tilde_list_has_name(environment, "HOME") then
+                give back {name: "HOME", container: nothing, user: nothing}
+            end
+            if is_record(environment) then
+                if "HOME" is in keys(environment) then
+                    give back {name: "HOME", container: nothing, user: nothing}
+                end
+            end
+            give back sse_tse_result
+        end
+        if sse_tse_user is "+" then
+            if _sse_tilde_list_has_name(environment, "PWD") then
+                give back {name: "PWD", container: nothing, user: nothing}
+            end
+            if is_record(environment) then
+                if "PWD" is in keys(environment) then
+                    give back {name: "PWD", container: nothing, user: nothing}
+                end
+            end
+            give back sse_tse_result
+        end
+        if sse_tse_user is "-" then
+            if _sse_tilde_list_has_name(environment, "OLDPWD") then
+                give back {name: "OLDPWD", container: nothing, user: nothing}
+            end
+            if is_record(environment) then
+                if "OLDPWD" is in keys(environment) then
+                    give back {name: "OLDPWD", container: nothing, user: nothing}
+                end
+            end
+            give back sse_tse_result
+        end
+        set sse_tse_candidates to ["~" + sse_tse_user, "home_" + sse_tse_user, "HOME_" + sse_tse_user, "user:" + sse_tse_user]
+        if is_record(environment) then
+            for each sse_tse_container in ["users", "USERS", "homes", "HOMES"]
+                if sse_tse_container is in keys(environment) then
+                    set sse_tse_container_raw to collections.field(environment, sse_tse_container)
+                    if is_record(sse_tse_container_raw) then
+                        if sse_tse_user is in keys(sse_tse_container_raw) then
+                            give back {name: nothing, container: sse_tse_container, user: sse_tse_user}
+                        end
+                    end
+                end
+            end
+            for each sse_tse_candidate in sse_tse_candidates
+                if sse_tse_candidate is in keys(environment) then
+                    give back {name: sse_tse_candidate, container: nothing, user: sse_tse_user}
+                end
+            end
+            give back sse_tse_result
+        end
+        if is_list(environment) then
+            for each sse_tse_candidate in sse_tse_candidates
+                if _sse_tilde_list_has_name(environment, sse_tse_candidate) then
+                    give back {name: sse_tse_candidate, container: nothing, user: sse_tse_user}
+                end
+            end
         end
         give back sse_tse_result
     end
 
     to _sse_validate_tilde_environment_controls(environment, allow_controls, selected)
-        // Reject ANSI/bidi/log-injection controls in every non-selected
-        // environment entry before recursive tilde expansion can consult or
-        // retain it. Selected home values still reach _sse_safe_home so they
-        // report their structured unsafe_home failure.
+        // Reject ANSI/bidi/log-injection controls in every entry except the
+        // single exact source key selected for this tilde expansion. The
+        // selected home value still reaches _sse_safe_home so it reports its
+        // structured unsafe_home failure; all aliases and containers that will
+        // not be read are validated eagerly and never retained in prepared
+        // state.
         if allow_controls is yes or environment is nothing then
             give back nothing
         end
@@ -4804,20 +5453,29 @@ module sys_shellexpand
                 give back nothing
             end
         end
-        set sse_vtec_names to _sse_field_or(selected, "names", [])
-        set sse_vtec_users to _sse_field_or(selected, "users", [])
+        set sse_vtec_sel_name to _sse_field_or(selected, "name", nothing)
+        set sse_vtec_sel_container to _sse_field_or(selected, "container", nothing)
+        set sse_vtec_sel_user to _sse_field_or(selected, "user", nothing)
         if is_record(environment) then
             for each sse_vtec_name in keys(environment)
                 set sse_vtec_raw to collections.field(environment, sse_vtec_name)
                 if is_text(sse_vtec_raw) then
-                    if not (sse_vtec_name is in sse_vtec_names) and _sse_has_value_controls(sse_vtec_raw) then
+                    set sse_vtec_is_selected to no
+                    if is_text(sse_vtec_sel_name) and sse_vtec_name is sse_vtec_sel_name then
+                        set sse_vtec_is_selected to yes
+                    end
+                    if not sse_vtec_is_selected and _sse_has_value_controls(sse_vtec_raw) then
                         _sse_require_environment_value(sse_vtec_name, sse_vtec_raw, "environment value for '" + sse_vtec_name + "'", no)
                     end
                 else if is_record(sse_vtec_raw) and sse_vtec_name is in ["users", "USERS", "homes", "HOMES"] then
                     for each sse_vtec_subname in keys(sse_vtec_raw)
                         set sse_vtec_subraw to collections.field(sse_vtec_raw, sse_vtec_subname)
                         if is_text(sse_vtec_subraw) then
-                            if not (sse_vtec_subname is in sse_vtec_users) and _sse_has_value_controls(sse_vtec_subraw) then
+                            set sse_vtec_sub_selected to no
+                            if is_text(sse_vtec_sel_container) and is_text(sse_vtec_sel_user) and sse_vtec_name is sse_vtec_sel_container and sse_vtec_subname is sse_vtec_sel_user then
+                                set sse_vtec_sub_selected to yes
+                            end
+                            if not sse_vtec_sub_selected and _sse_has_value_controls(sse_vtec_subraw) then
                                 _sse_require_environment_value(sse_vtec_name + "." + sse_vtec_subname, sse_vtec_subraw, "environment value for '" + sse_vtec_name + "." + sse_vtec_subname + "'", no)
                             end
                         end
@@ -4832,7 +5490,11 @@ module sys_shellexpand
                 if sse_vtec_equals is not nothing and sse_vtec_equals > 0 then
                     set sse_vtec_list_name to text.slice(sse_vtec_entry, 0, sse_vtec_equals)
                     set sse_vtec_list_value to text.slice(sse_vtec_entry, sse_vtec_equals + 1, length(sse_vtec_entry) - sse_vtec_equals - 1)
-                    if not (sse_vtec_list_name is in sse_vtec_names) and _sse_has_value_controls(sse_vtec_list_value) then
+                    set sse_vtec_list_selected to no
+                    if is_text(sse_vtec_sel_name) and sse_vtec_list_name is sse_vtec_sel_name then
+                        set sse_vtec_list_selected to yes
+                    end
+                    if not sse_vtec_list_selected and _sse_has_value_controls(sse_vtec_list_value) then
                         _sse_require_environment_value(sse_vtec_list_name, sse_vtec_list_value, "environment value for '" + sse_vtec_list_name + "'", no)
                     end
                 end
@@ -4841,19 +5503,16 @@ module sys_shellexpand
         give back nothing
     end
 
-    to _sse_entry_expand_tilde(value, environment, options)
+    set _sse_entry_expand_tilde to to (value, environment, options)
         set sse_pt_value to _sse_require_source_text(value, "value")
         set sse_pt_options to _sse_options(options, no, no, yes)
+        _sse_reject_prepared_environment(environment)
         // Tilde expansion only reads HOME/PWD/OLDPWD/user homes. Validate the
-        // map structure and reject controls in every non-selected entry per
-        // the caller's allow_controls setting; only the selected home keeps
+        // map structure first, then reject controls in every entry except the
+        // single exact source key this tilde selects; that selected home keeps
         // the exemption so _sse_safe_home can report structured unsafe_home.
-        if sse_pt_options.allow_controls is yes then
-            _sse_validate_environment(environment, yes, no)
-        else
-            _sse_validate_environment(environment, yes, yes)
-        end
-        set sse_pt_selected to _sse_tilde_selected_environment(sse_pt_value)
+        _sse_validate_environment(environment, yes, no)
+        set sse_pt_selected to _sse_tilde_selected_environment(sse_pt_value, environment)
         _sse_validate_tilde_environment_controls(environment, sse_pt_options.allow_controls, sse_pt_selected)
         set sse_pt_env to _sse_env_prepare_with_controls(environment, sse_pt_options.allow_controls)
         // Tilde-only expansion ignores environment references by default, but
@@ -4899,32 +5558,37 @@ module sys_shellexpand
         give back sse_pt_result
     end
 
-    to _sse_entry_expand_env(value, environment, options)
+    set _sse_entry_expand_env to to (value, environment, options)
         set sse_pe_value to _sse_require_source_text(value, "value")
         set sse_pe_options to _sse_options(options, no, no, yes)
+        _sse_reject_prepared_environment(environment)
         _sse_validate_environment(environment, sse_pe_options.allow_controls)
         set sse_pe_env to _sse_env_prepare_with_controls(environment, sse_pe_options.allow_controls)
-        give back _sse_expand_iterative(sse_pe_value, sse_pe_env, sse_pe_options, no)
+        set sse_pe_result to _sse_expand_iterative(sse_pe_value, sse_pe_env, sse_pe_options, no)
+        give back _sse_finalize_output_text(sse_pe_result, sse_pe_options)
     end
 
-    to _sse_entry_expand_full(value, environment, options)
+    set _sse_entry_expand_full to to (value, environment, options)
         set sse_pf_value to _sse_require_source_text(value, "value")
         set sse_pf_options to _sse_options(options, yes, yes, yes)
+        _sse_reject_prepared_environment(environment)
         _sse_validate_environment(environment, sse_pf_options.allow_controls)
         set sse_pf_env to _sse_env_prepare_with_controls(environment, sse_pf_options.allow_controls)
-        give back _sse_expand_iterative(sse_pf_value, sse_pf_env, sse_pf_options, yes)
+        set sse_pf_result to _sse_expand_iterative(sse_pf_value, sse_pf_env, sse_pf_options, yes)
+        give back _sse_finalize_output_text(sse_pf_result, sse_pf_options)
     end
 
-    to _sse_entry_expand_str(value, environment, options)
+    set _sse_entry_expand_str to to (value, environment, options)
         set sse_ps_value to _sse_require_source_text(value, "value")
         set sse_ps_options to _sse_options(options, no, no, yes)
+        _sse_reject_prepared_environment(environment)
         _sse_validate_environment(environment, sse_ps_options.allow_controls)
         set sse_ps_env to _sse_env_prepare_with_controls(environment, sse_ps_options.allow_controls)
         set sse_ps_result to _sse_expand_iterative(sse_ps_value, sse_ps_env, sse_ps_options, yes)
-        give back sse_ps_result
+        give back _sse_finalize_output_text(sse_ps_result, sse_ps_options)
     end
 
-    to _sse_entry_lookup_var(name, environment, options)
+    set _sse_entry_lookup_var to to (name, environment, options)
         set sse_lv_name to _sse_require_text(name, "name")
         if text.starts_with(sse_lv_name, "${") and _sse_ends_with(sse_lv_name, "}") then
             set sse_lv_name to text.slice(sse_lv_name, 2, length(sse_lv_name) - 3)
@@ -4935,6 +5599,7 @@ module sys_shellexpand
             _sse_fail("name must be a valid environment variable name")
         end
         set sse_lv_options to _sse_options(options, no, no, yes)
+        _sse_reject_prepared_environment(environment)
         _sse_validate_environment(environment, sse_lv_options.allow_controls)
         set sse_lv_env to _sse_env_prepare_with_controls(environment, sse_lv_options.allow_controls)
         set sse_lv_entry to _sse_env_lookup(sse_lv_env, sse_lv_name)
@@ -4969,97 +5634,105 @@ module sys_shellexpand
     end
 
     to prepare_environment(environment, options)
-        _sse_prepared_scope_clear()
+        _sse_prepared_cache_clear()
         set sse_wrap_prepare to nothing
         try
             set sse_wrap_prepare to _sse_entry_prepare_environment(environment, options)
         catch error of Runtime failure
             set sse_wrap_prepare to _sse_entry_failure(failure)
+        finally
+            _sse_prepared_cache_clear()
         end
         give back sse_wrap_prepare
     end
 
     to lookup_prepared(environment, name, options)
+        _sse_prepared_cache_clear()
         set sse_wrap_lp to nothing
         try
             set sse_wrap_lp to _sse_entry_lookup_prepared(environment, name, options)
         catch error of Runtime failure
             set sse_wrap_lp to _sse_entry_failure(failure)
+        finally
+            _sse_prepared_cache_clear()
         end
         give back sse_wrap_lp
     end
 
     to release_prepared(environment)
+        _sse_prepared_cache_clear()
         set sse_wrap_rp to nothing
         try
             set sse_wrap_rp to _sse_entry_release_prepared(environment)
         catch error of Runtime failure
             set sse_wrap_rp to _sse_entry_failure(failure)
+        finally
+            _sse_prepared_cache_clear()
         end
         give back sse_wrap_rp
     end
 
     to expand_tilde(value, environment, options)
-        _sse_prepared_scope_clear()
+        _sse_prepared_cache_clear()
         set sse_wrap_tilde to nothing
         try
             set sse_wrap_tilde to _sse_entry_expand_tilde(value, environment, options)
         catch error of Runtime failure
             set sse_wrap_tilde to _sse_entry_failure(failure)
         finally
-            _sse_prepared_scope_clear()
+            _sse_prepared_cache_clear()
         end
         give back sse_wrap_tilde
     end
 
     to expand_env(value, environment, options)
-        _sse_prepared_scope_clear()
+        _sse_prepared_cache_clear()
         set sse_wrap_env to nothing
         try
             set sse_wrap_env to _sse_entry_expand_env(value, environment, options)
         catch error of Runtime failure
             set sse_wrap_env to _sse_entry_failure(failure)
         finally
-            _sse_prepared_scope_clear()
+            _sse_prepared_cache_clear()
         end
         give back sse_wrap_env
     end
 
     to expand_full(value, environment, options)
-        _sse_prepared_scope_clear()
+        _sse_prepared_cache_clear()
         set sse_wrap_full to nothing
         try
             set sse_wrap_full to _sse_entry_expand_full(value, environment, options)
         catch error of Runtime failure
             set sse_wrap_full to _sse_entry_failure(failure)
         finally
-            _sse_prepared_scope_clear()
+            _sse_prepared_cache_clear()
         end
         give back sse_wrap_full
     end
 
     to expand_str(value, environment, options)
-        _sse_prepared_scope_clear()
+        _sse_prepared_cache_clear()
         set sse_wrap_str to nothing
         try
             set sse_wrap_str to _sse_entry_expand_str(value, environment, options)
         catch error of Runtime failure
             set sse_wrap_str to _sse_entry_failure(failure)
         finally
-            _sse_prepared_scope_clear()
+            _sse_prepared_cache_clear()
         end
         give back sse_wrap_str
     end
 
     to lookup_var(name, environment, options)
-        _sse_prepared_scope_clear()
+        _sse_prepared_cache_clear()
         set sse_wrap_lookup to nothing
         try
             set sse_wrap_lookup to _sse_entry_lookup_var(name, environment, options)
         catch error of Runtime failure
             set sse_wrap_lookup to _sse_entry_failure(failure)
         finally
-            _sse_prepared_scope_clear()
+            _sse_prepared_cache_clear()
         end
         give back sse_wrap_lookup
     end

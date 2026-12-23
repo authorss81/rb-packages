@@ -177,14 +177,7 @@ test "lookup_var enforces finite numeric values and capped text conversion"
         expect nan_lookup.ok to be no
         expect nan_lookup.error_code to be "invalid_argument"
         expect contains(nan_lookup.message, "finite number") to be yes
-        to sse_r4_raw_lookup(environment)
-            try
-                give back {ok: yes, value: S._sse_env_lookup(S._sse_env_prepare(environment), "A").value}
-            catch error of Runtime failure
-                give back {ok: no, value: nothing, message: failure.message}
-            end
-        end
-        set raw_nan to sse_r4_raw_lookup({A: probe.value})
+        set raw_nan to S.expand_env("$A", {A: probe.value})
         expect raw_nan.ok to be no
         expect raw_nan.error_code to be "invalid_argument"
         expect contains(raw_nan.message, "finite number") to be yes

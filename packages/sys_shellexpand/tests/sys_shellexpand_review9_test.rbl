@@ -143,14 +143,15 @@ test "percent decoding re-trims rejects NUL and re-validates aliases"
     expect S.expand_env(d + "X", {X: "%5c%5cserver%5cshare"}).error_code to be "unsafe_home"
     expect S.expand_env(d + "X", {X: "%43%3A%5CWindows"}).error_code to be "unsafe_home"
 end
-test "bare alternate data stream names are rejected while benign colons remain"
+test "bare alternate data stream names are rejected while explicit URI/time colons remain"
     import sys_shellexpand to S
     set d to "$"
     expect S.expand_env(d + "X", {X: "file:"}).error_code to be "unsafe_home"
     expect S.expand_env(d + "X", {X: "file:$DATA"}).error_code to be "unsafe_home"
     expect S.expand_env(d + "X", {X: "file::$DATA"}).error_code to be "unsafe_home"
     expect S.expand_env(d + "X", {X: "file:\uFF04DATA"}).error_code to be "unsafe_home"
-    expect S.expand_env(d + "X", {X: "hello:world"}) to be "hello:world"
+    expect S.expand_env(d + "X", {X: "file:secret"}).error_code to be "unsafe_home"
+    expect S.expand_env(d + "X", {X: "hello:world"}).error_code to be "unsafe_home"
     expect S.expand_env(d + "X", {X: "mailto:user@example.com"}) to be "mailto:user@example.com"
     expect S.expand_env(d + "X", {X: "urn:isbn:0451450523"}) to be "urn:isbn:0451450523"
 end
