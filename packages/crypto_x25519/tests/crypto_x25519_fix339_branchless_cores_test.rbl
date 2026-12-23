@@ -21,6 +21,10 @@ test "fix339 branchless: internal cores contain no secret-value branches or guar
     expect contract.branchless_core_claimed to be yes
     expect contract.truly_branchless_core to be "_x_bl_ladder_loop"
     expect contract.validation_in_hot_path to be no
+    expect text.contains(source, "_x_ladder_core_active") to be no
+    // The mutable global call gate is gone entirely; cores validate
+    // unconditionally on every invocation.
+    expect text.contains(source, "_x_ladder_core_call_token") to be no
     for each name in contract.branchless_internal_cores
         set in_fn to no
         set found_fn to no

@@ -45,6 +45,8 @@ module crypto_x25519
     // proportional entropy-health floor is 24 distinct byte values (the same
     // half-of-raw-bytes ratio as 32 distinct bytes over 64 production bytes).
     constant _x_secure_random_min_distinct_bytes to 24
+    // Max entropy-health floor accepted from callers (matches max raw width 16*16).
+    constant _x_random_entropy_min_distinct_max to 256
     // Bound caller-controlled candidate text before trim so oversized inputs
     // cannot force an unbounded whitespace scan/allocation. The bound leaves
     // room for padded canonical v4 UUID samples while failing closed fast.
@@ -63,22 +65,18 @@ module crypto_x25519
     constant _x_max_sq_count to 1024
     // Explicit test-only capability contract for deterministic entropy and
     // keypair construction seams. Redblue has no module privacy, so every
-    // reachable seam requires this per-call capability and fails closed without
-    // it. The internal production path uses a module-local capability value
-    // that is never returned by any exported helper; tests must explicitly
-    // request the scoped test-only marker via x25519_test_seam_capability().
+    // reachable test seam requires this per-call capability and fails closed
+    // without it. Tests explicitly request the scoped non-production marker
+    // via x25519_test_seam_capability().
     constant _x_test_seam_capability_scope to "test-only-non-production-seams"
     constant _x_test_seam_capability_kind to "crypto_x25519_test_seam_capability"
     set _x_test_seam_token to uuid.generate() + "-" + uuid.generate()
-    set _x_internal_seam_capability to {
-        kind: _x_test_seam_capability_kind,
-        version: 1,
-        scope: _x_test_seam_capability_scope,
-        test_only: yes,
-        production_use_allowed: no,
-        internal: yes,
-        test_seam_token: _x_test_seam_token
-    }
+    // Independent module-local token for the fixed-shape _x_blc_* arithmetic
+    // cores. This token is only an accidental-use marker, never a validation
+    // bypass: every _x_blc_* core validates its inputs unconditionally on every
+    // call even when this exact token is supplied. There is no mutable active
+    // call gate and no exported getter for the token.
+    set _x_ladder_core_capability_token to uuid.generate() + "-" + uuid.generate()
 
     to _x_fail(reason)
         if is_text(reason) then
@@ -94,22 +92,40 @@ module crypto_x25519
             give back no
         end
         try
-            if capability.kind is not _x_test_seam_capability_kind then
+            set cap_kind to capability.kind
+            set cap_version to capability.version
+            set cap_scope to capability.scope
+            set cap_test_only to capability.test_only
+            set cap_prod to capability.production_use_allowed
+            set cap_internal to capability.internal
+            set cap_token to capability.test_seam_token
+            // Exact-shape probe rejects omitted, extra, or conflicting fields
+            // without calling keys() on caller-controlled records.
+            if not (capability is {kind: cap_kind, version: cap_version, scope: cap_scope, test_only: cap_test_only, production_use_allowed: cap_prod, internal: cap_internal, test_seam_token: cap_token}) then
                 give back no
             end
-            if capability.version is not 1 then
+            if cap_kind is not _x_test_seam_capability_kind then
                 give back no
             end
-            if capability.scope is not _x_test_seam_capability_scope then
+            if cap_version is not 1 then
                 give back no
             end
-            if capability.test_only is not yes then
+            if cap_scope is not _x_test_seam_capability_scope then
                 give back no
             end
-            if capability.production_use_allowed is not no then
+            if cap_test_only is not yes then
                 give back no
             end
-            if capability.test_seam_token is not _x_test_seam_token then
+            if cap_prod is not no then
+                give back no
+            end
+            // No internal/privileged capability branch: an internal=yes
+            // marker is always rejected because Redblue cannot keep its token
+            // private. Only the explicit non-production test marker is valid.
+            if cap_internal is not no then
+                give back no
+            end
+            if cap_token is not _x_test_seam_token then
                 give back no
             end
         catch problem
@@ -123,6 +139,19 @@ module crypto_x25519
             give back _x_fail("explicit test-only seam capability required; obtain one with x25519_test_seam_capability(\"test-only-non-production-seams\")")
         end
         give back yes
+    end
+
+    // There is intentionally no caller-obtainable production/internal seam
+    // capability. Under Redblue's lack of module privacy any stored token or
+    // returned capability record could be read by a direct caller, so the
+    // internal-only seams are permanently closed and production paths call
+    // their fixed validation/construction cores directly.
+    to _x_is_valid_internal_seam_capability(capability)
+        give back no
+    end
+
+    to _x_require_internal_seam_capability(capability)
+        give back _x_fail("internal production seam capability is not callable; use the public keypair/entropy API")
     end
 
     to x25519_test_seam_capability(scope)
@@ -182,27 +211,33 @@ module crypto_x25519
         give back yes
     end
 
-    // Detect negative zero defensively for canonical field-limb contracts.
-    // This runtime normalizes -0.0 to 0 in arithmetic/text, so this is a
-    // defensive no-op guard that preserves the canonicality contract.
-    to _x_is_negative_zero(value)
-        if not is_number(value) then
-            give back no
-        end
-        if value is 0 then
-            // Runtime does not preserve IEEE-754 -0.0; keep check cheap/total.
-            give back no
-        end
-        give back no
-    end
-
     // Canonicalize a validated field limb: adding +0 turns IEEE-754 -0.0
-    // into positive zero so field outputs match the byte-path contract.
+    // into positive zero so every field value stored or returned matches the
+    // canonical +0 contract.
     to _x_norm_limb(value)
         if not _x_is_finite_number(value) then
             give back _x_fail("field limb must be a finite number")
         end
         give back value + 0
+    end
+
+    // Normalize every limb of an already-validated output list to canonical
+    // +0 so arithmetic results can never leak a negative-zero representation.
+    to _x_norm_limbs(values)
+        if not is_list(values) then
+            give back _x_fail("field limb list must be a list")
+        end
+        set xnl_out to []
+        set xnl_i to 0
+        while xnl_i < length(values)
+            set xnl_v to values[xnl_i]
+            if not _x_is_finite_number(xnl_v) then
+                give back _x_fail("field limb list entries must be finite numbers")
+            end
+            append("xnl_out", xnl_v + 0)
+            set xnl_i to xnl_i + 1
+        end
+        give back xnl_out
     end
 
     // Canonicalize a validated byte value. IEEE-754 negative zero (-0.0)
@@ -313,7 +348,9 @@ module crypto_x25519
         set xgl_i to 0
         while xgl_i < width
             set xgl_v to value[xgl_i]
-            if not _x_is_finite_number(xgl_v) then
+            // Direct range/integrality check also rejects NaN and +/-Infinity
+            // without an extra helper call on the hot ladder path.
+            if not is_number(xgl_v) then
                 give back _x_fail(_x_diag_text(label, 64) + " limbs must be whole numbers between 0 and " + to_text(max_value))
             end
             if xgl_v < 0 or xgl_v > max_value or xgl_v % 1 is not 0 then
@@ -340,7 +377,7 @@ module crypto_x25519
         set xcf_i to 0
         while xcf_i < _x_limbs
             set xcf_v to value[xcf_i]
-            if not _x_is_finite_number(xcf_v) then
+            if not is_number(xcf_v) then
                 give back _x_fail(_x_diag_text(label, 64) + " limbs must be whole numbers between 0 and " + to_text(_x_base - 1))
             end
             if xcf_v < 0 or xcf_v >= _x_base or xcf_v % 1 is not 0 then
@@ -403,7 +440,7 @@ module crypto_x25519
         set xgb_i to 0
         while xgb_i < _x_limbs
             set xgb_v to value[xgb_i]
-            if not _x_is_finite_number(xgb_v) then
+            if not is_number(xgb_v) then
                 give back _x_fail(_x_diag_text(label, 64) + " limbs must be whole numbers between 0 and " + to_text(_x_base - 1))
             end
             if xgb_v < 0 or xgb_v >= _x_base or xgb_v % 1 is not 0 then
@@ -1546,7 +1583,7 @@ module crypto_x25519
         if xn_carry is not 0 then
             give back _x_fail("limb carry propagation exceeded its fixed width")
         end
-        give back xn_out
+        give back _x_norm_limbs(xn_out)
     end
 
     // Core carry normalizer. For any validated input list of length N it
@@ -1594,7 +1631,7 @@ module crypto_x25519
             end
             set xp_i to xp_i + 1
         end
-        give back xp_out
+        give back _x_norm_limbs(xp_out)
     end
 
     to _x_add_raw(left, right)
@@ -1622,15 +1659,16 @@ module crypto_x25519
         while xa_i < _x_limbs
             set xa_v to left[xa_i] + right[xa_i] + xa_carry
             set xa_carry to math.floor(xa_v / _x_base)
-            append("xa_out", xa_v - xa_carry * _x_base)
+            append("xa_out", (xa_v - xa_carry * _x_base) + 0)
             set xa_i to xa_i + 1
         end
-        // Preserve the full-width carry out of limb 10 instead of silently
-        // dropping it for non-canonical direct-helper inputs.
-        if xa_carry is not 0 then
-            append("xa_out", xa_carry)
+        // Fixed 11+1 limb output: always emit the carry limb (0 or 1) so the
+        // output shape never depends on the value-dependent carry bit.
+        if xa_carry < 0 or xa_carry > 1 or xa_carry % 1 is not 0 then
+            give back _x_fail("raw addition carry overflowed the fixed 12-limb width")
         end
-        give back xa_out
+        append("xa_out", xa_carry + 0)
+        give back _x_norm_limbs(xa_out)
     end
 
     to _x_sub_raw(left, right)
@@ -1662,7 +1700,7 @@ module crypto_x25519
             append("xs_out", xs_t - xs_q * _x_base)
             set xs_i to xs_i + 1
         end
-        give back {limbs: xs_out, borrow: xs_borrow}
+        give back {limbs: _x_norm_limbs(xs_out), borrow: xs_borrow}
     end
 
     // Non-raising canonical predicate over bounded 11-limb field elements:
@@ -1814,7 +1852,7 @@ module crypto_x25519
             append("xcu_out", xcu_diff[xcu_i] * (1 - xcu_borrow) + values[xcu_i] * xcu_borrow)
             set xcu_i to xcu_i + 1
         end
-        give back xcu_out
+        give back _x_norm_limbs(xcu_out)
     end
 
     // Checked raw conditional subtraction. Same "< 2p" precondition as the
@@ -1835,7 +1873,7 @@ module crypto_x25519
             append("xc_out", xc_diff.limbs[xc_i] * (1 - xc_mask) + values[xc_i] * xc_mask)
             set xc_i to xc_i + 1
         end
-        give back xc_out
+        give back _x_norm_limbs(xc_out)
     end
 
     to _x_scale_limbs_core(values, factor)
@@ -1933,7 +1971,7 @@ module crypto_x25519
         if xcf_carry is not 0 then
             give back _x_fail("limb carry propagation exceeded its fixed width")
         end
-        give back xcf_out
+        give back _x_norm_limbs(xcf_out)
     end
 
     to _x_sub_raw_loop(left, right)
@@ -1965,7 +2003,7 @@ module crypto_x25519
             append("xsrf_out", xsrf_t - xsrf_q * _x_base)
             set xsrf_i to xsrf_i + 1
         end
-        give back {limbs: xsrf_out, borrow: xsrf_borrow}
+        give back {limbs: _x_norm_limbs(xsrf_out), borrow: xsrf_borrow}
     end
 
     // Single-subtraction raw loop over bounded 11-limb values. This primitive
@@ -2056,7 +2094,7 @@ module crypto_x25519
         if length(xcsf_reduced) is not _x_limbs then
             give back _x_fail("fast conditional subtraction did not produce a canonical field element")
         end
-        give back xcsf_reduced
+        give back _x_norm_limbs(xcsf_reduced)
     end
 
     // Fixed-width 2^255-19 fold for validated 12-limb inputs. Every loop has a
@@ -2116,7 +2154,7 @@ module crypto_x25519
         if length(xfff_result) is not _x_limbs then
             give back _x_fail("reduced field element is not canonical")
         end
-        give back xfff_result
+        give back _x_norm_limbs(xfff_result)
     end
 
     to _x_fold_255_fixed_loop(values)
@@ -2180,7 +2218,7 @@ module crypto_x25519
         if length(xfff_result) is not _x_limbs then
             give back _x_fail("reduced field element is not canonical")
         end
-        give back xfff_result
+        give back _x_norm_limbs(xfff_result)
     end
 
     to _x_add_raw_loop(left, right)
@@ -2208,13 +2246,16 @@ module crypto_x25519
         while xarf_i < _x_limbs
             set xarf_v to left[xarf_i] + right[xarf_i] + xarf_carry
             set xarf_carry to math.floor(xarf_v / _x_base)
-            append("xarf_out", xarf_v - xarf_carry * _x_base)
+            append("xarf_out", (xarf_v - xarf_carry * _x_base) + 0)
             set xarf_i to xarf_i + 1
         end
-        if xarf_carry is not 0 then
-            append("xarf_out", xarf_carry)
+        // Fixed 11+1 limb output: always emit the carry limb (0 or 1) so the
+        // output shape never depends on the value-dependent carry bit.
+        if xarf_carry < 0 or xarf_carry > 1 or xarf_carry % 1 is not 0 then
+            give back _x_fail("fast raw addition carry overflowed the fixed 12-limb width")
         end
-        give back xarf_out
+        append("xarf_out", xarf_carry + 0)
+        give back _x_norm_limbs(xarf_out)
     end
 
     // Single fixed-schedule 21-coefficient reduction shared by the fast
@@ -2348,7 +2389,7 @@ module crypto_x25519
         if length(xrpc_result) is not _x_limbs then
             give back _x_fail("reduced field element is not canonical")
         end
-        give back xrpc_result
+        give back _x_norm_limbs(xrpc_result)
     end
 
     to _x_reduce_product_loop(coeffs)
@@ -2474,7 +2515,7 @@ module crypto_x25519
         if length(xrsff_result) is not _x_limbs then
             give back _x_fail("reduced field element is not canonical")
         end
-        give back xrsff_result
+        give back _x_norm_limbs(xrsff_result)
     end
 
     // Fixed-schedule field multiplication for validated canonical operands.
@@ -2611,7 +2652,7 @@ module crypto_x25519
             set xsnfu_result to _x_sq_loop_unchecked(xsnfu_result)
             set xsnfu_i to xsnfu_i + 1
         end
-        give back xsnfu_result
+        give back _x_norm_limbs(xsnfu_result)
     end
 
     to _x_sq_n_loop(value, count)
@@ -2678,11 +2719,11 @@ module crypto_x25519
             give back nothing
         end
         set xaf_raw to _x_add_raw_loop(left, right)
-        if length(xaf_raw) is _x_limbs then
-            set xaf_pad to _x_copy(xaf_raw)
-            append("xaf_pad", 0)
-            give back _x_fold_255_fixed_loop(xaf_pad)
+        if not is_list(xaf_raw) then
+            give back nothing
         end
+        // Fixed 12-limb raw addition shape: fold unconditionally with no
+        // value-dependent width branch.
         if length(xaf_raw) is not _x_limbs + 1 then
             give back _x_fail("fast addition produced an unexpected limb width")
         end
@@ -2703,16 +2744,19 @@ module crypto_x25519
         append("xsf_rpad", 0)
         set xsf_right to _x_fold_255_fixed_loop(xsf_rpad)
         set xsf_temp to _x_add_raw_loop(xsf_left, _x_p)
-        // left is canonical (< p), so left + p is < 2p < 2^256 and must fit
-        // in 11 base-2^24 limbs. A 12th limb is a real carry-out/overflow, not
-        // a normal shape; any other width is an internal invariant failure.
-        if length(xsf_temp) is _x_limbs + 1 then
-            give back _x_fail("fast subtraction intermediate overflowed")
+        // left is canonical (< p), so left + p is < 2p < 2^256: the fixed
+        // 12th carry limb must be zero and the first 11 limbs hold the sum.
+        if not is_list(xsf_temp) then
+            give back nothing
         end
-        if length(xsf_temp) is not _x_limbs then
+        if length(xsf_temp) is not _x_limbs + 1 then
             give back _x_fail("fast subtraction intermediate had an unexpected limb width")
         end
-        set xsf_diff to _x_sub_raw_loop(xsf_temp, xsf_right)
+        if xsf_temp[11] is not 0 then
+            give back _x_fail("fast subtraction intermediate overflowed")
+        end
+        set xsf_temp11 to [xsf_temp[0], xsf_temp[1], xsf_temp[2], xsf_temp[3], xsf_temp[4], xsf_temp[5], xsf_temp[6], xsf_temp[7], xsf_temp[8], xsf_temp[9], xsf_temp[10]]
+        set xsf_diff to _x_sub_raw_loop(xsf_temp11, xsf_right)
         if xsf_diff.borrow is not 0 then
             give back _x_fail("fast field subtraction underflowed for non-canonical operands")
         end
@@ -2738,7 +2782,7 @@ module crypto_x25519
         end
         append("xaclu_raw", xaclu_carry)
         set xaclu_result to _x_fold_255_fixed_unchecked(xaclu_raw)
-        give back xaclu_result
+        give back _x_norm_limbs(xaclu_result)
     end
 
     // Ladder hot-path canonical subtraction: computes (left + p) - right in
@@ -2779,7 +2823,7 @@ module crypto_x25519
             set xsclu_i to xsclu_i + 1
         end
         set xsclu_result to _x_cond_sub_p_11_raw_unchecked(xsclu_diff)
-        give back xsclu_result
+        give back _x_norm_limbs(xsclu_result)
     end
 
     // Ladder hot-path constant-factor multiplication over validated limbs.
@@ -2846,7 +2890,7 @@ module crypto_x25519
             append("xswu_z3", z3[xswu_i] - xswu_dz * bit)
             set xswu_i to xswu_i + 1
         end
-        give back {x2: xswu_x2, x3: xswu_x3, z2: xswu_z2, z3: xswu_z3}
+        give back {x2: _x_norm_limbs(xswu_x2), x3: _x_norm_limbs(xswu_x3), z2: _x_norm_limbs(xswu_z2), z3: _x_norm_limbs(xswu_z3)}
     end
 
     to _x_add_canonical_loop(left, right)
@@ -3162,7 +3206,7 @@ module crypto_x25519
         if _x_is_canonical_ok(xf_result) is not 1 then
             give back _x_fail("folded field element is not canonical")
         end
-        give back xf_result
+        give back _x_norm_limbs(xf_result)
     end
 
     // Canonicalizing conditional subtraction contract: accepts any 11 bounded
@@ -3226,7 +3270,7 @@ module crypto_x25519
         if _x_is_canonical_ok(xc_result) is not 1 then
             give back nothing
         end
-        give back xc_result
+        give back _x_norm_limbs(xc_result)
     end
 
     to _x_cond_sub_p_11_fast_core(values)
@@ -3242,7 +3286,7 @@ module crypto_x25519
         if _x_is_canonical_ok(xcsc_result) is not 1 then
             give back _x_fail("fast conditional subtraction did not produce a canonical field element")
         end
-        give back xcsc_result
+        give back _x_norm_limbs(xcsc_result)
     end
 
     to _x_fold_255_core(values)
@@ -3317,7 +3361,7 @@ module crypto_x25519
         if length(xrw_current) is not _x_limbs + 1 then
             give back _x_fail("product coefficient reduction produced an unexpected width")
         end
-        give back xrw_current
+        give back _x_norm_limbs(xrw_current)
     end
 
     to _x_reduce_round_validate(limbs, high_width, wide_width)
@@ -3392,7 +3436,7 @@ module crypto_x25519
         if _x_is_canonical_ok(xrr_out) is not 1 then
             give back _x_fail("reduction round did not produce a canonical field element")
         end
-        give back xrr_out
+        give back _x_norm_limbs(xrr_out)
     end
 
     to _x_reduce_round(limbs, high_width, wide_width)
@@ -3621,13 +3665,12 @@ module crypto_x25519
         if not is_list(xad_raw) then
             give back nothing
         end
-        set xad_out to xad_raw
-        if length(xad_raw) is _x_limbs + 1 then
-            // Full-width carry: fold the 12th limb (weight 2^264) modulo p.
-            set xad_out to _x_fold_255_fixed(xad_raw)
-        else
-            set xad_out to _x_cond_sub_p_11(xad_raw)
+        if length(xad_raw) is not _x_limbs + 1 then
+            give back _x_fail("field addition produced an unexpected limb width")
         end
+        // Fixed 12-limb raw addition: always fold the fixed-width carry limb
+        // deterministically with no value-dependent shape/control branch.
+        set xad_out to _x_fold_255_fixed(xad_raw)
         if not is_list(xad_out) then
             give back nothing
         end
@@ -3636,7 +3679,7 @@ module crypto_x25519
         if _x_is_canonical_ok(xad_out) is not 1 then
             give back _x_fail("field addition did not produce a canonical field element")
         end
-        give back xad_out
+        give back _x_norm_limbs(xad_out)
     end
 
     to _x_sub(left, right)
@@ -3655,13 +3698,16 @@ module crypto_x25519
         if not is_list(xsu_temp) then
             give back nothing
         end
-        if length(xsu_temp) is _x_limbs + 1 then
-            set xsu_temp to _x_fold_255_fixed(xsu_temp)
-            if not is_list(xsu_temp) then
-                give back nothing
-            end
+        // Fixed 12-limb addition output: left (< p) + p < 2p < 2^256, so the
+        // 12th carry limb must be zero and the sum occupies limbs 0..10.
+        if length(xsu_temp) is not _x_limbs + 1 then
+            give back _x_fail("field subtraction intermediate had an unexpected limb width")
         end
-        set xsu_diff to _x_sub_raw(xsu_temp, xsu_right)
+        if xsu_temp[11] is not 0 then
+            give back _x_fail("field subtraction intermediate overflowed")
+        end
+        set xsu_temp11 to [xsu_temp[0], xsu_temp[1], xsu_temp[2], xsu_temp[3], xsu_temp[4], xsu_temp[5], xsu_temp[6], xsu_temp[7], xsu_temp[8], xsu_temp[9], xsu_temp[10]]
+        set xsu_diff to _x_sub_raw(xsu_temp11, xsu_right)
         if not is_record(xsu_diff) then
             give back nothing
         end
@@ -3675,7 +3721,7 @@ module crypto_x25519
         if _x_is_canonical_ok(xsu_out) is not 1 then
             give back _x_fail("field subtraction did not produce a canonical field element")
         end
-        give back xsu_out
+        give back _x_norm_limbs(xsu_out)
     end
 
     to _x_from_bytes(data)
@@ -3741,12 +3787,124 @@ module crypto_x25519
     // a fixed 10+1 limb loop over already validated canonical limbs. Redblue
     // interpreter timing is not guaranteed data-independent; the fixed loop
     // shape is an algorithmic property, not a formal constant-time claim.
+    // Fail-closed entry checks for module-visible branchless wrappers. The
+    // documented _x_bl_* seams validate shape, numeric bounds, canonicality,
+    // and fixed-width preconditions here before delegating to the fixed-shape
+    // _x_blc_* cores. Redblue has no module privacy, so these direct entry
+    // points must reject malformed inputs instead of indexing unchecked.
+    to _x_blc_require_capability(token)
+        // Accidental-use marker only, never a validation bypass. There is no
+        // mutable active-call gate: every _x_blc_* core validates its inputs
+        // unconditionally on every call, including calls from the ladder loop.
+        if token is not _x_ladder_core_capability_token then
+            give back _x_fail("branchless core requires internal ladder capability")
+        end
+        give back 1
+    end
+
+    to _x_blc_check_limbs(value, width, max_value, label)
+        if _x_guard_limbs(value, width, max_value, label) is not 1 then
+            give back nothing
+        end
+        give back 1
+    end
+
+    to _x_blc_check_canonical(value, label)
+        if _x_guard_canonical_field(value, label) is not 1 then
+            give back nothing
+        end
+        give back 1
+    end
+
+    to _x_blc_check_below_2p(value, label)
+        if _x_guard_below_2p_field(value, label) is not 1 then
+            give back nothing
+        end
+        give back 1
+    end
+
+    to _x_blc_check_factor(factor, label)
+        set xblc_label to _x_diag_text(label, 64)
+        if not _x_is_finite_number(factor) then
+            give back _x_fail(xblc_label + " must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
+        if factor < 0 or factor > _x_max_scale_factor or factor % 1 is not 0 then
+            give back _x_fail(xblc_label + " must be a whole number between 0 and " + to_text(_x_max_scale_factor))
+        end
+        give back 1
+    end
+
+    to _x_blc_check_count(count, label)
+        set xblc_label to _x_diag_text(label, 64)
+        if not _x_is_finite_number(count) then
+            give back _x_fail(xblc_label + " must be a whole number between 0 and " + to_text(_x_max_sq_count))
+        end
+        if count < 0 or count > _x_max_sq_count or count % 1 is not 0 then
+            give back _x_fail(xblc_label + " must be a whole number between 0 and " + to_text(_x_max_sq_count))
+        end
+        give back 1
+    end
+
+    to _x_blc_check_bit(bit, label)
+        set xblc_label to _x_diag_text(label, 64)
+        if not _x_is_finite_number(bit) then
+            give back _x_fail(xblc_label + " must be 0 or 1")
+        end
+        if bit is not 0 and bit is not 1 then
+            give back _x_fail(xblc_label + " must be 0 or 1")
+        end
+        give back 1
+    end
+
+    to _x_blc_check_fold(values, label)
+        set xblc_label to _x_diag_text(label, 64)
+        if not is_list(values) then
+            give back _x_fail(xblc_label + " must be a list of 12 or 13 limbs")
+        end
+        if length(values) is not _x_limbs + 1 and length(values) is not _x_limbs + 2 then
+            give back _x_fail(xblc_label + " must be a list of 12 or 13 limbs")
+        end
+        if length(values) is _x_limbs + 2 then
+            set xblc_extra to values[12]
+            if not _x_is_finite_number(xblc_extra) then
+                give back _x_fail(xblc_label + " extra limb must be zero")
+            end
+            if xblc_extra is not 0 then
+                give back _x_fail(xblc_label + " extra limb must be zero")
+            end
+        end
+        if _x_guard_limbs(values, length(values), _x_base - 1, xblc_label) is not 1 then
+            give back nothing
+        end
+        give back 1
+    end
+
+    to _x_blc_check_ladder_encoder(value, label)
+        set xblc_label to _x_diag_text(label, 64)
+        if _x_guard_limbs(value, _x_limbs, _x_base - 1, xblc_label) is not 1 then
+            give back nothing
+        end
+        if value[10] >= 65536 then
+            give back _x_fail(xblc_label + " top limb must be below 65536")
+        end
+        if _x_is_canonical_ok(value) is not 1 then
+            give back _x_fail(xblc_label + " must be a canonical field element below p")
+        end
+        give back 1
+    end
+
+
     // Fixed-width ladder output encoder with entry guards used by the ladder
     // boundary guard has validated its inputs. Its body writes limb 10 as
     // exactly two bytes and performs no canonicality or value comparisons.
     // Internal truly branchless fixed-shape core: _x_bl_encode_limbs_ladder.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_encode_limbs_ladder(value)
+    to _x_blc_encode_limbs_ladder(value, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_ladder_encoder(value, "branchless ladder output encoder")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
         set xelr_u_out to []
         set xelr_u_i to 0
         while xelr_u_i < 10
@@ -3761,6 +3919,12 @@ module crypto_x25519
         give back xelr_u_out
     end
 
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_encode_limbs_ladder(value)
+        set xblc_entry to _x_blc_check_ladder_encoder(value, "branchless ladder output encoder")
+        give back _x_blc_encode_limbs_ladder(value, _x_ladder_core_capability_token)
+    end
+
     to _x_encode_limbs_ladder_noguard(value)
         if _x_guard_limbs(value, _x_limbs, _x_base - 1, "noguard ladder output limbs") is not 1 then
             give back nothing
@@ -3771,7 +3935,7 @@ module crypto_x25519
         if _x_is_canonical_ok(value) is not 1 then
             give back _x_fail("noguard ladder output limbs must be a canonical field element below p")
         end
-        give back _x_bl_encode_limbs_ladder(value)
+        give back _x_blc_encode_limbs_ladder(value, _x_ladder_core_capability_token)
     end
 
     to _x_encode_limbs_ladder_unchecked(value)
@@ -3827,7 +3991,7 @@ module crypto_x25519
             set xsn_result to _x_sq(xsn_result)
             set xsn_i to xsn_i + 1
         end
-        give back xsn_result
+        give back _x_norm_limbs(xsn_result)
     end
 
     to _x_inv(z)
@@ -3910,7 +4074,7 @@ module crypto_x25519
             append("xsw_z3", z3[xsw_i] - xsw_dz * bit)
             set xsw_i to xsw_i + 1
         end
-        give back {x2: xsw_x2, x3: xsw_x3, z2: xsw_z2, z3: xsw_z3}
+        give back {x2: _x_norm_limbs(xsw_x2), x3: _x_norm_limbs(xsw_x3), z2: _x_norm_limbs(xsw_z2), z3: _x_norm_limbs(xsw_z3)}
     end
 
     // Validated module-visible entry points for the fast arithmetic helpers.
@@ -3959,7 +4123,7 @@ module crypto_x25519
         if not is_list(xcsf_out) then
             give back nothing
         end
-        give back xcsf_out
+        give back _x_norm_limbs(xcsf_out)
     end
 
     to _x_add_raw_fast(left, right)
@@ -3986,7 +4150,7 @@ module crypto_x25519
         if _x_is_canonical_ok(xaf_out) is not 1 then
             give back nothing
         end
-        give back xaf_out
+        give back _x_norm_limbs(xaf_out)
     end
 
     to _x_sub_fast(left, right)
@@ -4003,7 +4167,7 @@ module crypto_x25519
         if _x_is_canonical_ok(xsf_out) is not 1 then
             give back nothing
         end
-        give back xsf_out
+        give back _x_norm_limbs(xsf_out)
     end
 
     to _x_fold_255_fixed_fast(values)
@@ -4129,7 +4293,12 @@ module crypto_x25519
     // formal interpreter-level timing claim.
     // Internal truly branchless fixed-shape core: _x_bl_cond_sub_p_11.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_cond_sub_p_11(values)
+    to _x_blc_cond_sub_p_11(values, token)
+        set xblcap_check to _x_blc_require_capability(token)
+        set xblc_core_guard to _x_blc_check_below_2p(values, "branchless conditional subtraction operand")
+        if xblc_core_guard is not 1 then
+            give back nothing
+        end
         set xcng_borrow to 0
         set xcng_r to ((values[0] - 16777197 - xcng_borrow) % _x_base + _x_base) % _x_base
         set xcng_q to (values[0] - 16777197 - xcng_borrow - xcng_r) / _x_base
@@ -4187,12 +4356,23 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + values[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + values[10] * xcng_borrow
         set xcng_out to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xcng_out
+        give back _x_norm_limbs(xcng_out)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_cond_sub_p_11(values)
+        set xblc_entry to _x_blc_check_below_2p(values, "branchless conditional subtraction operand")
+        give back _x_blc_cond_sub_p_11(values, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_carry_11_extra1.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_carry_11_extra1(v)
+    to _x_blc_carry_11_extra1(v, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_limbs(v, _x_limbs, _x_max_coeff, "branchless carry coefficients")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
         set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
         set xch_r0 to v[0] - xch_k0 * _x_base
         set xch_c1 to v[1] + xch_k0
@@ -4227,13 +4407,23 @@ module crypto_x25519
         set xch_r10 to xch_c10 - xch_k10 * _x_base
         set xch_r11 to xch_k10 % _x_base
         set xch_k11 to (xch_k10 - xch_r11) / _x_base
-        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_k11]
+        give back _x_norm_limbs([xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_k11])
+    end
 
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_carry_11_extra1(v)
+        set xblc_entry to _x_blc_check_limbs(v, _x_limbs, _x_max_coeff, "branchless carry coefficients")
+        give back _x_blc_carry_11_extra1(v, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_carry_11_extra2.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_carry_11_extra2(v)
+    to _x_blc_carry_11_extra2(v, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_limbs(v, _x_limbs, _x_max_coeff, "branchless carry coefficients")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
         set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
         set xch_r0 to v[0] - xch_k0 * _x_base
         set xch_c1 to v[1] + xch_k0
@@ -4270,13 +4460,24 @@ module crypto_x25519
         set xch_k11 to (xch_k10 - xch_r11) / _x_base
         set xch_r12 to xch_k11 % _x_base
         set xch_k12 to (xch_k11 - xch_r12) / _x_base
-        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_k12]
+        give back _x_norm_limbs([xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_k12])
 
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_carry_11_extra2(v)
+        set xblc_entry to _x_blc_check_limbs(v, _x_limbs, _x_max_coeff, "branchless carry coefficients")
+        give back _x_blc_carry_11_extra2(v, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_carry_12_extra1.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_carry_12_extra1(v)
+    to _x_blc_carry_12_extra1(v, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_limbs(v, _x_limbs + 1, _x_max_coeff, "branchless carry coefficients")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
         set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
         set xch_r0 to v[0] - xch_k0 * _x_base
         set xch_c1 to v[1] + xch_k0
@@ -4314,13 +4515,24 @@ module crypto_x25519
         set xch_r11 to xch_c11 - xch_k11 * _x_base
         set xch_r12 to xch_k11 % _x_base
         set xch_k12 to (xch_k11 - xch_r12) / _x_base
-        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_k12]
+        give back _x_norm_limbs([xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_k12])
 
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_carry_12_extra1(v)
+        set xblc_entry to _x_blc_check_limbs(v, _x_limbs + 1, _x_max_coeff, "branchless carry coefficients")
+        give back _x_blc_carry_12_extra1(v, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_carry_21_extra2.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_carry_21_extra2(v)
+    to _x_blc_carry_21_extra2(v, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_limbs(v, 21, _x_max_coeff, "branchless carry coefficients")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
         set xch_k0 to (v[0] - v[0] % _x_base) / _x_base
         set xch_r0 to v[0] - xch_k0 * _x_base
         set xch_c1 to v[1] + xch_k0
@@ -4387,13 +4599,24 @@ module crypto_x25519
         set xch_k21 to (xch_k20 - xch_r21) / _x_base
         set xch_r22 to xch_k21 % _x_base
         set xch_k22 to (xch_k21 - xch_r22) / _x_base
-        give back [xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_r13, xch_r14, xch_r15, xch_r16, xch_r17, xch_r18, xch_r19, xch_r20, xch_r21, xch_r22, xch_k22]
+        give back _x_norm_limbs([xch_r0, xch_r1, xch_r2, xch_r3, xch_r4, xch_r5, xch_r6, xch_r7, xch_r8, xch_r9, xch_r10, xch_r11, xch_r12, xch_r13, xch_r14, xch_r15, xch_r16, xch_r17, xch_r18, xch_r19, xch_r20, xch_r21, xch_r22, xch_k22])
 
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_carry_21_extra2(v)
+        set xblc_entry to _x_blc_check_limbs(v, 21, _x_max_coeff, "branchless carry coefficients")
+        give back _x_blc_carry_21_extra2(v, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_fold_255_fixed.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_fold_255_fixed(values)
+    to _x_blc_fold_255_fixed(values, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_fold(values, "branchless folded limbs")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
         set xfr_limb11 to values[11]
         set xfr_high to (values[10] - values[10] % 32768) / 32768
         set xfr_low0 to values[0] + 19 * xfr_high + 9728 * xfr_limb11
@@ -4491,42 +4714,68 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + xfr_11[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + xfr_11[10] * xcng_borrow
         set xfr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xfr_result
+        give back _x_norm_limbs(xfr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_fold_255_fixed(values)
+        set xblc_entry to _x_blc_check_fold(values, "branchless folded limbs")
+        give back _x_blc_fold_255_fixed(values, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_add_canonical.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_add_canonical(left, right)
-        set xch_k0 to ([left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][0] - [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][0] % _x_base) / _x_base
-        set xch_r0 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][0] - xch_k0 * _x_base
-        set xch_c1 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][1] + xch_k0
+    to _x_blc_add_canonical(left, right, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard_left to _x_blc_check_canonical(left, "branchless addition left operand")
+            if xblc_core_guard_left is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_right to _x_blc_check_canonical(right, "branchless addition right operand")
+            if xblc_core_guard_right is not 1 then
+                give back nothing
+            end
+        set xacr_s0 to left[0] + right[0]
+        set xacr_s1 to left[1] + right[1]
+        set xacr_s2 to left[2] + right[2]
+        set xacr_s3 to left[3] + right[3]
+        set xacr_s4 to left[4] + right[4]
+        set xacr_s5 to left[5] + right[5]
+        set xacr_s6 to left[6] + right[6]
+        set xacr_s7 to left[7] + right[7]
+        set xacr_s8 to left[8] + right[8]
+        set xacr_s9 to left[9] + right[9]
+        set xacr_s10 to left[10] + right[10]
+        set xch_k0 to (xacr_s0 - xacr_s0 % _x_base) / _x_base
+        set xch_r0 to xacr_s0 - xch_k0 * _x_base
+        set xch_c1 to xacr_s1 + xch_k0
         set xch_k1 to (xch_c1 - xch_c1 % _x_base) / _x_base
         set xch_r1 to xch_c1 - xch_k1 * _x_base
-        set xch_c2 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][2] + xch_k1
+        set xch_c2 to xacr_s2 + xch_k1
         set xch_k2 to (xch_c2 - xch_c2 % _x_base) / _x_base
         set xch_r2 to xch_c2 - xch_k2 * _x_base
-        set xch_c3 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][3] + xch_k2
+        set xch_c3 to xacr_s3 + xch_k2
         set xch_k3 to (xch_c3 - xch_c3 % _x_base) / _x_base
         set xch_r3 to xch_c3 - xch_k3 * _x_base
-        set xch_c4 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][4] + xch_k3
+        set xch_c4 to xacr_s4 + xch_k3
         set xch_k4 to (xch_c4 - xch_c4 % _x_base) / _x_base
         set xch_r4 to xch_c4 - xch_k4 * _x_base
-        set xch_c5 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][5] + xch_k4
+        set xch_c5 to xacr_s5 + xch_k4
         set xch_k5 to (xch_c5 - xch_c5 % _x_base) / _x_base
         set xch_r5 to xch_c5 - xch_k5 * _x_base
-        set xch_c6 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][6] + xch_k5
+        set xch_c6 to xacr_s6 + xch_k5
         set xch_k6 to (xch_c6 - xch_c6 % _x_base) / _x_base
         set xch_r6 to xch_c6 - xch_k6 * _x_base
-        set xch_c7 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][7] + xch_k6
+        set xch_c7 to xacr_s7 + xch_k6
         set xch_k7 to (xch_c7 - xch_c7 % _x_base) / _x_base
         set xch_r7 to xch_c7 - xch_k7 * _x_base
-        set xch_c8 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][8] + xch_k7
+        set xch_c8 to xacr_s8 + xch_k7
         set xch_k8 to (xch_c8 - xch_c8 % _x_base) / _x_base
         set xch_r8 to xch_c8 - xch_k8 * _x_base
-        set xch_c9 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][9] + xch_k8
+        set xch_c9 to xacr_s9 + xch_k8
         set xch_k9 to (xch_c9 - xch_c9 % _x_base) / _x_base
         set xch_r9 to xch_c9 - xch_k9 * _x_base
-        set xch_c10 to [left[0] + right[0], left[1] + right[1], left[2] + right[2], left[3] + right[3], left[4] + right[4], left[5] + right[5], left[6] + right[6], left[7] + right[7], left[8] + right[8], left[9] + right[9], left[10] + right[10]][10] + xch_k9
+        set xch_c10 to xacr_s10 + xch_k9
         set xch_k10 to (xch_c10 - xch_c10 % _x_base) / _x_base
         set xch_r10 to xch_c10 - xch_k10 * _x_base
         set xch_r11 to xch_k10 % _x_base
@@ -4629,12 +4878,28 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + xfr_11[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + xfr_11[10] * xcng_borrow
         set xacr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xacr_result
+        give back _x_norm_limbs(xacr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_add_canonical(left, right)
+        set xblc_entry_left to _x_blc_check_canonical(left, "branchless addition left operand")
+        set xblc_entry_right to _x_blc_check_canonical(right, "branchless addition right operand")
+        give back _x_blc_add_canonical(left, right, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_sub_canonical.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_sub_canonical(left, right)
+    to _x_blc_sub_canonical(left, right, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard_left to _x_blc_check_canonical(left, "branchless subtraction left operand")
+            if xblc_core_guard_left is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_right to _x_blc_check_canonical(right, "branchless subtraction right operand")
+            if xblc_core_guard_right is not 1 then
+                give back nothing
+            end
         set xscr_carry to 0
         set xscr_t0 to left[0] + 16777197 + xscr_carry
         set xscr_carry to (xscr_t0 - xscr_t0 % _x_base) / _x_base
@@ -4772,12 +5037,24 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + xscr_diff[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + xscr_diff[10] * xcng_borrow
         set xscr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xscr_result
+        give back _x_norm_limbs(xscr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_sub_canonical(left, right)
+        set xblc_entry_left to _x_blc_check_canonical(left, "branchless subtraction left operand")
+        set xblc_entry_right to _x_blc_check_canonical(right, "branchless subtraction right operand")
+        give back _x_blc_sub_canonical(left, right, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_reduce_product_21.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_reduce_product_21(coeffs)
+    to _x_blc_reduce_product_21(coeffs, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_limbs(coeffs, 21, _x_max_coeff, "branchless product coefficients")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
         set xch_k0 to (coeffs[0] - coeffs[0] % _x_base) / _x_base
         set xch_r0 to coeffs[0] - xch_k0 * _x_base
         set xch_c1 to coeffs[1] + xch_k0
@@ -5016,12 +5293,27 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + xrpr_11[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + xrpr_11[10] * xcng_borrow
         set xrpr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xrpr_result
+        give back _x_norm_limbs(xrpr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_reduce_product_21(coeffs)
+        set xblc_entry to _x_blc_check_limbs(coeffs, 21, _x_max_coeff, "branchless product coefficients")
+        give back _x_blc_reduce_product_21(coeffs, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_mul_loop.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_mul_loop(left, right)
+    to _x_blc_mul_loop(left, right, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard_left to _x_blc_check_canonical(left, "branchless multiplication left operand")
+            if xblc_core_guard_left is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_right to _x_blc_check_canonical(right, "branchless multiplication right operand")
+            if xblc_core_guard_right is not 1 then
+                give back nothing
+            end
         set xmr_c0 to left[0] * right[0]
         set xmr_c1 to left[0] * right[1] + left[1] * right[0]
         set xmr_c2 to left[0] * right[2] + left[1] * right[1] + left[2] * right[0]
@@ -5282,12 +5574,25 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + xrpr_11[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + xrpr_11[10] * xcng_borrow
         set xmr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xmr_result
+        give back _x_norm_limbs(xmr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    // Field multiplication operands are canonical field elements below p.
+    to _x_bl_mul_loop(left, right)
+        set xblc_entry_left to _x_blc_check_canonical(left, "branchless multiplication left operand")
+        set xblc_entry_right to _x_blc_check_canonical(right, "branchless multiplication right operand")
+        give back _x_blc_mul_loop(left, right, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_sq_loop.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_sq_loop(value)
+    to _x_blc_sq_loop(value, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_canonical(value, "branchless squaring operand")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
         set xsr_c0 to value[0] * value[0]
         set xsr_c1 to 2 * value[0] * value[1]
         set xsr_c2 to 2 * value[0] * value[2] + value[1] * value[1]
@@ -5548,12 +5853,24 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + xrpr_11[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + xrpr_11[10] * xcng_borrow
         set xsr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xsr_result
+        give back _x_norm_limbs(xsr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    // Squaring operands are canonical field elements below p.
+    to _x_bl_sq_loop(value)
+        set xblc_entry to _x_blc_check_canonical(value, "branchless squaring operand")
+        give back _x_blc_sq_loop(value, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_reduce_scalar.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_reduce_scalar(coeffs)
+    to _x_blc_reduce_scalar(coeffs, token)
+        set xblcap_check to _x_blc_require_capability(token)
+        set xblc_core_guard to _x_blc_check_limbs(coeffs, _x_limbs, _x_max_coeff, "branchless scalar coefficients")
+        if xblc_core_guard is not 1 then
+            give back nothing
+        end
         set xch_k0 to (coeffs[0] - coeffs[0] % _x_base) / _x_base
         set xch_r0 to coeffs[0] - xch_k0 * _x_base
         set xch_c1 to coeffs[1] + xch_k0
@@ -5723,12 +6040,27 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + xrsr_11[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + xrsr_11[10] * xcng_borrow
         set xrsr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xrsr_result
+        give back _x_norm_limbs(xrsr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_reduce_scalar(coeffs)
+        set xblc_entry to _x_blc_check_limbs(coeffs, _x_limbs, _x_max_coeff, "branchless scalar coefficients")
+        give back _x_blc_reduce_scalar(coeffs, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_mul_scalar_loop.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_mul_scalar_loop(value, factor)
+    to _x_blc_mul_scalar_loop(value, factor, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_canonical(value, "branchless scalar field operand")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_factor to _x_blc_check_factor(factor, "branchless scalar field multiplier")
+            if xblc_core_guard_factor is not 1 then
+                give back nothing
+            end
         set xmsr_coeffs to [value[0] * factor, value[1] * factor, value[2] * factor, value[3] * factor, value[4] * factor, value[5] * factor, value[6] * factor, value[7] * factor, value[8] * factor, value[9] * factor, value[10] * factor]
         set xch_k0 to (xmsr_coeffs[0] - xmsr_coeffs[0] % _x_base) / _x_base
         set xch_r0 to xmsr_coeffs[0] - xch_k0 * _x_base
@@ -5899,12 +6231,28 @@ module crypto_x25519
         set xcng_o9 to xcng_d9 * (1 - xcng_borrow) + xrsr_11[9] * xcng_borrow
         set xcng_o10 to xcng_d10 * (1 - xcng_borrow) + xrsr_11[10] * xcng_borrow
         set xmsr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
-        give back xmsr_result
+        give back _x_norm_limbs(xmsr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_mul_scalar_loop(value, factor)
+        set xblc_entry to _x_blc_check_canonical(value, "branchless scalar field operand")
+        set xblc_entry_factor to _x_blc_check_factor(factor, "branchless scalar field multiplier")
+        give back _x_blc_mul_scalar_loop(value, factor, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_sq_n_loop.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_sq_n_loop(value, count)
+    to _x_blc_sq_n_loop(value, count, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_canonical(value, "branchless repeated squaring operand")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_count to _x_blc_check_count(count, "branchless repeated squaring count")
+            if xblc_core_guard_count is not 1 then
+                give back nothing
+            end
         set xsnr_result to value
         set xsnr_i to 0
         while xsnr_i < count
@@ -6170,42 +6518,81 @@ module crypto_x25519
             set xsnr_result to [xcng_o0, xcng_o1, xcng_o2, xcng_o3, xcng_o4, xcng_o5, xcng_o6, xcng_o7, xcng_o8, xcng_o9, xcng_o10]
             set xsnr_i to xsnr_i + 1
         end
-        give back xsnr_result
+        give back _x_norm_limbs(xsnr_result)
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_sq_n_loop(value, count)
+        set xblc_entry to _x_blc_check_canonical(value, "branchless repeated squaring operand")
+        set xblc_entry_count to _x_blc_check_count(count, "branchless repeated squaring count")
+        give back _x_blc_sq_n_loop(value, count, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_inv_loop.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_inv_loop(z)
-        set xir_t0 to _x_bl_sq_loop(z)
-        set xir_t1 to _x_bl_sq_n_loop(xir_t0, 2)
-        set xir_t1 to _x_bl_mul_loop(z, xir_t1)
-        set xir_t0 to _x_bl_mul_loop(xir_t0, xir_t1)
-        set xir_t2 to _x_bl_sq_loop(xir_t0)
-        set xir_t1 to _x_bl_mul_loop(xir_t1, xir_t2)
-        set xir_t2 to _x_bl_sq_loop(xir_t1)
-        set xir_t2 to _x_bl_sq_n_loop(xir_t2, 4)
-        set xir_t1 to _x_bl_mul_loop(xir_t2, xir_t1)
-        set xir_t2 to _x_bl_sq_n_loop(xir_t1, 10)
-        set xir_t2 to _x_bl_mul_loop(xir_t2, xir_t1)
-        set xir_t3 to _x_bl_sq_n_loop(xir_t2, 20)
-        set xir_t2 to _x_bl_mul_loop(xir_t3, xir_t2)
-        set xir_t2 to _x_bl_sq_n_loop(xir_t2, 10)
-        set xir_t1 to _x_bl_mul_loop(xir_t1, xir_t2)
-        set xir_t2 to _x_bl_sq_n_loop(xir_t1, 50)
-        set xir_t2 to _x_bl_mul_loop(xir_t2, xir_t1)
-        set xir_t3 to _x_bl_sq_n_loop(xir_t2, 100)
-        set xir_t2 to _x_bl_mul_loop(xir_t3, xir_t2)
-        set xir_t2 to _x_bl_sq_n_loop(xir_t2, 50)
-        set xir_t1 to _x_bl_mul_loop(xir_t1, xir_t2)
-        set xir_t1 to _x_bl_sq_n_loop(xir_t1, 5)
-        set xir_result to _x_bl_mul_loop(xir_t1, xir_t0)
-        give back xir_result
+    to _x_blc_inv_loop(z, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard to _x_blc_check_canonical(z, "branchless inversion operand")
+            if xblc_core_guard is not 1 then
+                give back nothing
+            end
+        set xir_t0 to _x_blc_sq_loop(z, token)
+        set xir_t1 to _x_blc_sq_n_loop(xir_t0, 2, token)
+        set xir_t1 to _x_blc_mul_loop(z, xir_t1, token)
+        set xir_t0 to _x_blc_mul_loop(xir_t0, xir_t1, token)
+        set xir_t2 to _x_blc_sq_loop(xir_t0, token)
+        set xir_t1 to _x_blc_mul_loop(xir_t1, xir_t2, token)
+        set xir_t2 to _x_blc_sq_loop(xir_t1, token)
+        set xir_t2 to _x_blc_sq_n_loop(xir_t2, 4, token)
+        set xir_t1 to _x_blc_mul_loop(xir_t2, xir_t1, token)
+        set xir_t2 to _x_blc_sq_n_loop(xir_t1, 10, token)
+        set xir_t2 to _x_blc_mul_loop(xir_t2, xir_t1, token)
+        set xir_t3 to _x_blc_sq_n_loop(xir_t2, 20, token)
+        set xir_t2 to _x_blc_mul_loop(xir_t3, xir_t2, token)
+        set xir_t2 to _x_blc_sq_n_loop(xir_t2, 10, token)
+        set xir_t1 to _x_blc_mul_loop(xir_t1, xir_t2, token)
+        set xir_t2 to _x_blc_sq_n_loop(xir_t1, 50, token)
+        set xir_t2 to _x_blc_mul_loop(xir_t2, xir_t1, token)
+        set xir_t3 to _x_blc_sq_n_loop(xir_t2, 100, token)
+        set xir_t2 to _x_blc_mul_loop(xir_t3, xir_t2, token)
+        set xir_t2 to _x_blc_sq_n_loop(xir_t2, 50, token)
+        set xir_t1 to _x_blc_mul_loop(xir_t1, xir_t2, token)
+        set xir_t1 to _x_blc_sq_n_loop(xir_t1, 5, token)
+        set xir_result to _x_blc_mul_loop(xir_t1, xir_t0, token)
+        give back _x_norm_limbs(xir_result)
 
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    to _x_bl_inv_loop(z)
+        set xblc_entry to _x_blc_check_canonical(z, "branchless inversion operand")
+        give back _x_blc_inv_loop(z, _x_ladder_core_capability_token)
     end
 
     // Internal truly branchless fixed-shape core: _x_bl_cswap_loop.
     // Fixed-shape arithmetic with no control-flow conditionals on secret values.
-    to _x_bl_cswap_loop(x2, x3, z2, z3, bit)
+    to _x_blc_cswap_loop(x2, x3, z2, z3, bit, token)
+        set xblcap_check to _x_blc_require_capability(token)
+            set xblc_core_guard_x2 to _x_blc_check_canonical(x2, "branchless swap x2")
+            if xblc_core_guard_x2 is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_x3 to _x_blc_check_canonical(x3, "branchless swap x3")
+            if xblc_core_guard_x3 is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_z2 to _x_blc_check_canonical(z2, "branchless swap z2")
+            if xblc_core_guard_z2 is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_z3 to _x_blc_check_canonical(z3, "branchless swap z3")
+            if xblc_core_guard_z3 is not 1 then
+                give back nothing
+            end
+            set xblc_core_guard_bit to _x_blc_check_bit(bit, "branchless swap bit")
+            if xblc_core_guard_bit is not 1 then
+                give back nothing
+            end
         set xcsr_dx0 to x3[0] - x2[0]
         set xcsr_dx1 to x3[1] - x2[1]
         set xcsr_dx2 to x3[2] - x2[2]
@@ -6234,7 +6621,19 @@ module crypto_x25519
             z2: [z2[0] + xcsr_dz0 * bit, z2[1] + xcsr_dz1 * bit, z2[2] + xcsr_dz2 * bit, z2[3] + xcsr_dz3 * bit, z2[4] + xcsr_dz4 * bit, z2[5] + xcsr_dz5 * bit, z2[6] + xcsr_dz6 * bit, z2[7] + xcsr_dz7 * bit, z2[8] + xcsr_dz8 * bit, z2[9] + xcsr_dz9 * bit, z2[10] + xcsr_dz10 * bit],
             z3: [z3[0] - xcsr_dz0 * bit, z3[1] - xcsr_dz1 * bit, z3[2] - xcsr_dz2 * bit, z3[3] - xcsr_dz3 * bit, z3[4] - xcsr_dz4 * bit, z3[5] - xcsr_dz5 * bit, z3[6] - xcsr_dz6 * bit, z3[7] - xcsr_dz7 * bit, z3[8] - xcsr_dz8 * bit, z3[9] - xcsr_dz9 * bit, z3[10] - xcsr_dz10 * bit]
         }
-        give back xcsr_result
+        give back {x2: _x_norm_limbs(xcsr_result.x2), x3: _x_norm_limbs(xcsr_result.x3), z2: _x_norm_limbs(xcsr_result.z2), z3: _x_norm_limbs(xcsr_result.z3)}
+    end
+
+    // Guarded module-visible branchless seam; delegates to fixed-shape core.
+    // The swap returns its inputs when bit is 0, so all four state operands
+    // must already be canonical field elements below p.
+    to _x_bl_cswap_loop(x2, x3, z2, z3, bit)
+        set xblc_entry_x2 to _x_blc_check_canonical(x2, "branchless swap x2")
+        set xblc_entry_x3 to _x_blc_check_canonical(x3, "branchless swap x3")
+        set xblc_entry_z2 to _x_blc_check_canonical(z2, "branchless swap z2")
+        set xblc_entry_z3 to _x_blc_check_canonical(z3, "branchless swap z3")
+        set xblc_entry_bit to _x_blc_check_bit(bit, "branchless swap bit")
+        give back _x_blc_cswap_loop(x2, x3, z2, z3, bit, _x_ladder_core_capability_token)
     end
 
 
@@ -6315,8 +6714,10 @@ module crypto_x25519
             shared_arithmetic: "truly_branchless_fixed_schedule_internal_cores_with_unconditional_entry_guards",
             // Every module-visible branchless/raw/noguard/unchecked helper and
             // every _x_hot_* core unconditionally enforces public-shape/range/
-            // canonicality preconditions at its own entry; internal _x_bl_*
-            // cores perform no value-dependent validation or branches.
+            // canonicality preconditions at its own entry. The guarded _x_bl_*
+            // entry seams delegate to fixed-shape _x_blc_* cores that perform
+            // no value-dependent validation or branches; _x_bl_ladder_loop is
+            // the truly branchless hot loop.
             hot_core_guards: yes,
             ladder_entry_guards: yes,
             carry_invariant_checks: yes,
@@ -6404,35 +6805,35 @@ module crypto_x25519
         if xcng_b2_borrow is not 1 then
             give back _x_fail("noguard conditional subtraction operand must be below 2p")
         end
-        give back _x_bl_cond_sub_p_11(values)
+        give back _x_blc_cond_sub_p_11(values, _x_ladder_core_capability_token)
     end
 
     to _x_carry_11_extra1_noguard(v)
         if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "noguard carry coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_carry_11_extra1(v)
+        give back _x_blc_carry_11_extra1(v, _x_ladder_core_capability_token)
     end
 
     to _x_carry_11_extra2_noguard(v)
         if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "noguard carry coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_carry_11_extra2(v)
+        give back _x_blc_carry_11_extra2(v, _x_ladder_core_capability_token)
     end
 
     to _x_carry_12_extra1_noguard(v)
         if _x_guard_limbs(v, _x_limbs + 1, _x_max_coeff, "noguard carry coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_carry_12_extra1(v)
+        give back _x_blc_carry_12_extra1(v, _x_ladder_core_capability_token)
     end
 
     to _x_carry_21_extra2_noguard(v)
         if _x_guard_limbs(v, 21, _x_max_coeff, "noguard carry coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_carry_21_extra2(v)
+        give back _x_blc_carry_21_extra2(v, _x_ladder_core_capability_token)
     end
 
     to _x_fold_255_fixed_noguard(values)
@@ -6456,7 +6857,7 @@ module crypto_x25519
         if _x_guard_limbs(values, length(values), _x_base - 1, "noguard folded limbs") is not 1 then
             give back nothing
         end
-        give back _x_bl_fold_255_fixed(values)
+        give back _x_blc_fold_255_fixed(values, _x_ladder_core_capability_token)
     end
 
     to _x_add_canonical_noguard(left, right)
@@ -6472,7 +6873,7 @@ module crypto_x25519
         if _x_is_canonical_ok(right) is not 1 then
             give back _x_fail("noguard addition right operand must be a canonical field element")
         end
-        give back _x_bl_add_canonical(left, right)
+        give back _x_blc_add_canonical(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_sub_canonical_noguard(left, right)
@@ -6488,14 +6889,14 @@ module crypto_x25519
         if _x_is_canonical_ok(right) is not 1 then
             give back _x_fail("noguard subtraction right operand must be a canonical field element")
         end
-        give back _x_bl_sub_canonical(left, right)
+        give back _x_blc_sub_canonical(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_reduce_product_21_noguard(coeffs)
         if _x_guard_limbs(coeffs, 21, _x_max_coeff, "noguard product coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_reduce_product_21(coeffs)
+        give back _x_blc_reduce_product_21(coeffs, _x_ladder_core_capability_token)
     end
 
     to _x_mul_loop_noguard(left, right)
@@ -6505,21 +6906,21 @@ module crypto_x25519
         if _x_guard_limbs(right, _x_limbs, _x_base - 1, "noguard multiplication right operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_mul_loop(left, right)
+        give back _x_blc_mul_loop(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_sq_loop_noguard(value)
         if _x_guard_limbs(value, _x_limbs, _x_base - 1, "noguard squaring operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_sq_loop(value)
+        give back _x_blc_sq_loop(value, _x_ladder_core_capability_token)
     end
 
     to _x_reduce_scalar_noguard(coeffs)
         if _x_guard_limbs(coeffs, _x_limbs, _x_max_coeff, "noguard scalar coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_reduce_scalar(coeffs)
+        give back _x_blc_reduce_scalar(coeffs, _x_ladder_core_capability_token)
     end
 
     to _x_mul_scalar_loop_noguard(value, factor)
@@ -6532,7 +6933,7 @@ module crypto_x25519
         if factor < 0 or factor > _x_max_scale_factor or factor % 1 is not 0 then
             give back _x_fail("noguard scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
         end
-        give back _x_bl_mul_scalar_loop(value, factor)
+        give back _x_blc_mul_scalar_loop(value, factor, _x_ladder_core_capability_token)
     end
 
     to _x_sq_n_loop_noguard(value, count)
@@ -6545,14 +6946,14 @@ module crypto_x25519
         if count < 0 or count > _x_max_sq_count or count % 1 is not 0 then
             give back _x_fail("noguard repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
         end
-        give back _x_bl_sq_n_loop(value, count)
+        give back _x_blc_sq_n_loop(value, count, _x_ladder_core_capability_token)
     end
 
     to _x_inv_loop_noguard(z)
         if _x_guard_limbs(z, _x_limbs, _x_base - 1, "noguard inversion operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_inv_loop(z)
+        give back _x_blc_inv_loop(z, _x_ladder_core_capability_token)
     end
 
     to _x_cswap_loop_noguard(x2, x3, z2, z3, bit)
@@ -6574,7 +6975,7 @@ module crypto_x25519
         if bit is not 0 and bit is not 1 then
             give back _x_fail("noguard swap bit must be 0 or 1")
         end
-        give back _x_bl_cswap_loop(x2, x3, z2, z3, bit)
+        give back _x_blc_cswap_loop(x2, x3, z2, z3, bit, _x_ladder_core_capability_token)
     end
 
 
@@ -6949,70 +7350,68 @@ module crypto_x25519
     // Fixed-schedule arithmetic cores used by the ladder path. Each entry
     // unconditionally validates its public shape/range/canonicality
     // preconditions before the fixed schedule, including internal ladder calls.
-    to _x_hot_cond_sub_p_11_core_impl(values, ignored_arg)
+    to _x_hot_cond_sub_p_11_core_impl(values, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_below_2p_field(values, "hot conditional subtraction operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_cond_sub_p_11(values)
+        give back _x_blc_cond_sub_p_11(values, _x_ladder_core_capability_token)
     end
 
     to _x_hot_cond_sub_p_11_core(values)
-        give back _x_hot_cond_sub_p_11_core_impl(values, no)
+        give back _x_hot_cond_sub_p_11_core_impl(values, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_carry_11_extra1_core_impl(v, ignored_arg)
-        if yes then
+    to _x_hot_carry_11_extra1_core_impl(v, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "hot carry coefficients") is not 1 then
             give back nothing
         end
-        end
-        give back _x_bl_carry_11_extra1(v)
+        give back _x_blc_carry_11_extra1(v, _x_ladder_core_capability_token)
     end
 
     to _x_hot_carry_11_extra1_core(v)
-        give back _x_hot_carry_11_extra1_core_impl(v, no)
+        give back _x_hot_carry_11_extra1_core_impl(v, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_carry_11_extra2_core_impl(v, ignored_arg)
-        if yes then
+    to _x_hot_carry_11_extra2_core_impl(v, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "hot carry coefficients") is not 1 then
             give back nothing
         end
-        end
-        give back _x_bl_carry_11_extra2(v)
+        give back _x_blc_carry_11_extra2(v, _x_ladder_core_capability_token)
     end
 
     to _x_hot_carry_11_extra2_core(v)
-        give back _x_hot_carry_11_extra2_core_impl(v, no)
+        give back _x_hot_carry_11_extra2_core_impl(v, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_carry_12_extra1_core_impl(v, ignored_arg)
-        if yes then
+    to _x_hot_carry_12_extra1_core_impl(v, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_limbs(v, _x_limbs + 1, _x_max_coeff, "hot carry coefficients") is not 1 then
             give back nothing
         end
-        end
-        give back _x_bl_carry_12_extra1(v)
+        give back _x_blc_carry_12_extra1(v, _x_ladder_core_capability_token)
     end
 
     to _x_hot_carry_12_extra1_core(v)
-        give back _x_hot_carry_12_extra1_core_impl(v, no)
+        give back _x_hot_carry_12_extra1_core_impl(v, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_carry_21_extra2_core_impl(v, ignored_arg)
-        if yes then
+    to _x_hot_carry_21_extra2_core_impl(v, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_limbs(v, 21, _x_max_coeff, "hot carry coefficients") is not 1 then
             give back nothing
         end
-        end
-        give back _x_bl_carry_21_extra2(v)
+        give back _x_blc_carry_21_extra2(v, _x_ladder_core_capability_token)
     end
 
     to _x_hot_carry_21_extra2_core(v)
-        give back _x_hot_carry_21_extra2_core_impl(v, no)
+        give back _x_hot_carry_21_extra2_core_impl(v, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_fold_255_fixed_core_impl(values, ignored_arg)
+    to _x_hot_fold_255_fixed_core_impl(values, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if not is_list(values) then
             give back _x_fail("hot folded limbs must be a list of 12 or 13 limbs")
         end
@@ -7030,78 +7429,84 @@ module crypto_x25519
         if _x_guard_limbs(values, length(values), _x_base - 1, "hot folded limbs") is not 1 then
             give back nothing
         end
-        give back _x_bl_fold_255_fixed(values)
+        give back _x_blc_fold_255_fixed(values, _x_ladder_core_capability_token)
     end
 
     to _x_hot_fold_255_fixed_core(values)
-        give back _x_hot_fold_255_fixed_core_impl(values, no)
+        give back _x_hot_fold_255_fixed_core_impl(values, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_add_canonical_core_impl(left, right, ignored_arg)
+    to _x_hot_add_canonical_core_impl(left, right, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_canonical_field(left, "hot addition left operand") is not 1 then
             give back nothing
         end
         if _x_guard_canonical_field(right, "hot addition right operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_add_canonical(left, right)
+        give back _x_blc_add_canonical(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_hot_add_canonical_core(left, right)
-        give back _x_hot_add_canonical_core_impl(left, right, no)
+        give back _x_hot_add_canonical_core_impl(left, right, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_sub_canonical_core_impl(left, right, ignored_arg)
+    to _x_hot_sub_canonical_core_impl(left, right, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_canonical_field(left, "hot subtraction left operand") is not 1 then
             give back nothing
         end
         if _x_guard_canonical_field(right, "hot subtraction right operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_sub_canonical(left, right)
+        give back _x_blc_sub_canonical(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_hot_sub_canonical_core(left, right)
-        give back _x_hot_sub_canonical_core_impl(left, right, no)
+        give back _x_hot_sub_canonical_core_impl(left, right, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_reduce_product_21_core_impl(coeffs, ignored_arg)
+    to _x_hot_reduce_product_21_core_impl(coeffs, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_limbs(coeffs, 21, _x_max_coeff, "hot product coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_reduce_product_21(coeffs)
+        give back _x_blc_reduce_product_21(coeffs, _x_ladder_core_capability_token)
     end
 
     to _x_hot_reduce_product_21_core(coeffs)
-        give back _x_hot_reduce_product_21_core_impl(coeffs, no)
+        give back _x_hot_reduce_product_21_core_impl(coeffs, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_mul_loop_core_impl(left, right, ignored_arg)
+    to _x_hot_mul_loop_core_impl(left, right, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_canonical_field(left, "hot multiplication left operand") is not 1 then
             give back nothing
         end
         if _x_guard_canonical_field(right, "hot multiplication right operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_mul_loop(left, right)
+        give back _x_blc_mul_loop(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_hot_mul_loop_core(left, right)
-        give back _x_hot_mul_loop_core_impl(left, right, no)
+        give back _x_hot_mul_loop_core_impl(left, right, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_sq_loop_core_impl(value, ignored_arg)
+    to _x_hot_sq_loop_core_impl(value, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_canonical_field(value, "hot squaring operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_sq_loop(value)
+        give back _x_blc_sq_loop(value, _x_ladder_core_capability_token)
     end
 
     to _x_hot_sq_loop_core(value)
-        give back _x_hot_sq_loop_core_impl(value, no)
+        give back _x_hot_sq_loop_core_impl(value, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_reduce_scalar_core_impl(coeffs, ignored_arg)
+    to _x_hot_reduce_scalar_core_impl(coeffs, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_limbs(coeffs, _x_limbs, _x_max_coeff, "hot scalar coefficients") is not 1 then
             give back nothing
         end
@@ -7141,14 +7546,15 @@ module crypto_x25519
         set xch_k11 to (xch_k10 - xch_r11) / _x_base
         set xch_r12 to xch_k11 % _x_base
         set xch_k12 to (xch_k11 - xch_r12) / _x_base
-        give back _x_bl_reduce_scalar(coeffs)
+        give back _x_blc_reduce_scalar(coeffs, _x_ladder_core_capability_token)
     end
 
     to _x_hot_reduce_scalar_core(coeffs)
-        give back _x_hot_reduce_scalar_core_impl(coeffs, no)
+        give back _x_hot_reduce_scalar_core_impl(coeffs, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_mul_scalar_loop_core_impl(value, factor, ignored_arg)
+    to _x_hot_mul_scalar_loop_core_impl(value, factor, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_canonical_field(value, "hot scalar field operand") is not 1 then
             give back nothing
         end
@@ -7158,14 +7564,15 @@ module crypto_x25519
         if factor < 0 or factor > _x_max_scale_factor or factor % 1 is not 0 then
             give back _x_fail("hot scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
         end
-        give back _x_bl_mul_scalar_loop(value, factor)
+        give back _x_blc_mul_scalar_loop(value, factor, _x_ladder_core_capability_token)
     end
 
     to _x_hot_mul_scalar_loop_core(value, factor)
-        give back _x_hot_mul_scalar_loop_core_impl(value, factor, no)
+        give back _x_hot_mul_scalar_loop_core_impl(value, factor, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_sq_n_loop_core_impl(value, count, ignored_arg)
+    to _x_hot_sq_n_loop_core_impl(value, count, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_canonical_field(value, "hot repeated squaring operand") is not 1 then
             give back nothing
         end
@@ -7175,30 +7582,30 @@ module crypto_x25519
         if count < 0 or count > _x_max_sq_count or count % 1 is not 0 then
             give back _x_fail("hot repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
         end
-        give back _x_bl_sq_n_loop(value, count)
+        give back _x_blc_sq_n_loop(value, count, _x_ladder_core_capability_token)
     end
 
     to _x_hot_sq_n_loop_core(value, count)
-        give back _x_hot_sq_n_loop_core_impl(value, count, no)
+        give back _x_hot_sq_n_loop_core_impl(value, count, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_inv_loop_core_impl(z, ignored_arg)
-        if yes then
+    to _x_hot_inv_loop_core_impl(z, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_limbs(z, _x_limbs, _x_base - 1, "hot inversion operand") is not 1 then
             give back nothing
         end
         if _x_is_canonical_ok(z) is not 1 then
             give back _x_fail("hot inversion operand must be a canonical field element")
         end
-        end
-        give back _x_bl_inv_loop(z)
+        give back _x_blc_inv_loop(z, _x_ladder_core_capability_token)
     end
 
     to _x_hot_inv_loop_core(z)
-        give back _x_hot_inv_loop_core_impl(z, no)
+        give back _x_hot_inv_loop_core_impl(z, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_cswap_loop_core_impl(x2, x3, z2, z3, bit, ignored_arg)
+    to _x_hot_cswap_loop_core_impl(x2, x3, z2, z3, bit, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_canonical_field(x2, "hot swap x2") is not 1 then
             give back nothing
         end
@@ -7217,15 +7624,15 @@ module crypto_x25519
         if bit is not 0 and bit is not 1 then
             give back _x_fail("hot swap bit must be 0 or 1")
         end
-        give back _x_bl_cswap_loop(x2, x3, z2, z3, bit)
+        give back _x_blc_cswap_loop(x2, x3, z2, z3, bit, _x_ladder_core_capability_token)
     end
 
     to _x_hot_cswap_loop_core(x2, x3, z2, z3, bit)
-        give back _x_hot_cswap_loop_core_impl(x2, x3, z2, z3, bit, no)
+        give back _x_hot_cswap_loop_core_impl(x2, x3, z2, z3, bit, _x_ladder_core_capability_token)
     end
 
-    to _x_hot_encode_limbs_ladder_core_impl(value, ignored_arg)
-        if yes then
+    to _x_hot_encode_limbs_ladder_core_impl(value, token)
+        set xhot_cap_guard to _x_blc_require_capability(token)
         if _x_guard_limbs(value, _x_limbs, _x_base - 1, "hot ladder encoder limbs") is not 1 then
             give back nothing
         end
@@ -7235,12 +7642,11 @@ module crypto_x25519
         if _x_is_canonical_ok(value) is not 1 then
             give back _x_fail("hot ladder encoder limbs must be a canonical field element below p")
         end
-        end
-        give back _x_bl_encode_limbs_ladder(value)
+        give back _x_blc_encode_limbs_ladder(value, _x_ladder_core_capability_token)
     end
 
     to _x_hot_encode_limbs_ladder_core(value)
-        give back _x_hot_encode_limbs_ladder_core_impl(value, no)
+        give back _x_hot_encode_limbs_ladder_core_impl(value, _x_ladder_core_capability_token)
     end
 
     to _x_cond_sub_p_11_branchless(values)
@@ -7254,35 +7660,35 @@ module crypto_x25519
         if _x_is_below_2p(values) is not 1 then
             give back _x_fail("branchless conditional subtraction operand must be below 2p")
         end
-        give back _x_bl_cond_sub_p_11(values)
+        give back _x_blc_cond_sub_p_11(values, _x_ladder_core_capability_token)
     end
 
     to _x_carry_11_extra1_branchless(v)
         if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "branchless carry coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_carry_11_extra1(v)
+        give back _x_blc_carry_11_extra1(v, _x_ladder_core_capability_token)
     end
 
     to _x_carry_11_extra2_branchless(v)
         if _x_guard_limbs(v, _x_limbs, _x_max_coeff, "branchless carry coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_carry_11_extra2(v)
+        give back _x_blc_carry_11_extra2(v, _x_ladder_core_capability_token)
     end
 
     to _x_carry_12_extra1_branchless(v)
         if _x_guard_limbs(v, _x_limbs + 1, _x_max_coeff, "branchless carry coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_carry_12_extra1(v)
+        give back _x_blc_carry_12_extra1(v, _x_ladder_core_capability_token)
     end
 
     to _x_carry_21_extra2_branchless(v)
         if _x_guard_limbs(v, 21, _x_max_coeff, "branchless carry coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_carry_21_extra2(v)
+        give back _x_blc_carry_21_extra2(v, _x_ladder_core_capability_token)
     end
 
     to _x_fold_255_fixed_branchless(values)
@@ -7306,7 +7712,7 @@ module crypto_x25519
         if _x_guard_limbs(values, length(values), _x_base - 1, "branchless folded limbs") is not 1 then
             give back nothing
         end
-        give back _x_bl_fold_255_fixed(values)
+        give back _x_blc_fold_255_fixed(values, _x_ladder_core_capability_token)
     end
 
     to _x_add_canonical_branchless(left, right)
@@ -7322,7 +7728,7 @@ module crypto_x25519
         if _x_is_canonical_ok(right) is not 1 then
             give back _x_fail("branchless addition right operand must be a canonical field element")
         end
-        give back _x_bl_add_canonical(left, right)
+        give back _x_blc_add_canonical(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_sub_canonical_branchless(left, right)
@@ -7338,14 +7744,14 @@ module crypto_x25519
         if _x_is_canonical_ok(right) is not 1 then
             give back _x_fail("branchless subtraction right operand must be a canonical field element")
         end
-        give back _x_bl_sub_canonical(left, right)
+        give back _x_blc_sub_canonical(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_reduce_product_21_branchless(coeffs)
         if _x_guard_limbs(coeffs, 21, _x_max_coeff, "branchless product coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_reduce_product_21(coeffs)
+        give back _x_blc_reduce_product_21(coeffs, _x_ladder_core_capability_token)
     end
 
     to _x_mul_loop_branchless(left, right)
@@ -7355,21 +7761,21 @@ module crypto_x25519
         if _x_guard_limbs(right, _x_limbs, _x_base - 1, "branchless multiplication right operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_mul_loop(left, right)
+        give back _x_blc_mul_loop(left, right, _x_ladder_core_capability_token)
     end
 
     to _x_sq_loop_branchless(value)
         if _x_guard_limbs(value, _x_limbs, _x_base - 1, "branchless squaring operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_sq_loop(value)
+        give back _x_blc_sq_loop(value, _x_ladder_core_capability_token)
     end
 
     to _x_reduce_scalar_branchless(coeffs)
         if _x_guard_limbs(coeffs, _x_limbs, _x_max_coeff, "branchless scalar coefficients") is not 1 then
             give back nothing
         end
-        give back _x_bl_reduce_scalar(coeffs)
+        give back _x_blc_reduce_scalar(coeffs, _x_ladder_core_capability_token)
     end
 
     to _x_mul_scalar_loop_branchless(value, factor)
@@ -7382,7 +7788,7 @@ module crypto_x25519
         if factor < 0 or factor > _x_max_scale_factor or factor % 1 is not 0 then
             give back _x_fail("branchless scalar field multiplier must be a whole number between 0 and " + to_text(_x_max_scale_factor))
         end
-        give back _x_bl_mul_scalar_loop(value, factor)
+        give back _x_blc_mul_scalar_loop(value, factor, _x_ladder_core_capability_token)
     end
 
     to _x_sq_n_loop_branchless(value, count)
@@ -7395,14 +7801,14 @@ module crypto_x25519
         if count < 0 or count > _x_max_sq_count or count % 1 is not 0 then
             give back _x_fail("branchless repeated squaring count must be a whole number between 0 and " + to_text(_x_max_sq_count))
         end
-        give back _x_bl_sq_n_loop(value, count)
+        give back _x_blc_sq_n_loop(value, count, _x_ladder_core_capability_token)
     end
 
     to _x_inv_loop_branchless(z)
         if _x_guard_limbs(z, _x_limbs, _x_base - 1, "branchless inversion operand") is not 1 then
             give back nothing
         end
-        give back _x_bl_inv_loop(z)
+        give back _x_blc_inv_loop(z, _x_ladder_core_capability_token)
     end
 
     to _x_cswap_loop_branchless(x2, x3, z2, z3, bit)
@@ -7424,7 +7830,7 @@ module crypto_x25519
         if bit is not 0 and bit is not 1 then
             give back _x_fail("branchless swap bit must be 0 or 1")
         end
-        give back _x_bl_cswap_loop(x2, x3, z2, z3, bit)
+        give back _x_blc_cswap_loop(x2, x3, z2, z3, bit, _x_ladder_core_capability_token)
     end
 
     to _x_encode_limbs_ladder_branchless(value)
@@ -7437,7 +7843,7 @@ module crypto_x25519
         if _x_is_canonical_ok(value) is not 1 then
             give back _x_fail("branchless ladder output limbs must be a canonical field element below p")
         end
-        give back _x_bl_encode_limbs_ladder(value)
+        give back _x_blc_encode_limbs_ladder(value, _x_ladder_core_capability_token)
     end
 
     // Entry checks invoked unconditionally by the module-visible branchless
@@ -7461,54 +7867,65 @@ module crypto_x25519
     // Fixed 11-limb shape; direct calls are checked by the entry helper.
     to _x_bl_copy_11(values)
         set xbc11_entry to _x_copy11_entry_check(values)
-        give back [values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10]]
+        give back _x_norm_limbs([values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], values[8], values[9], values[10]])
     end
 
-    // Internal truly branchless fixed-schedule ladder loop: _x_bl_ladder_loop.
-    // Direct calls are checked by the entry helper; after validation the core
-    // runs a fixed 255-step schedule with no per-iteration validation.
-    to _x_bl_ladder_loop(scalar_clamped, u_canonical)
-        set xl_entry to _x_ladder_entry_check(scalar_clamped, u_canonical)
-        set xl_u_data to _x_bl_copy_11(u_canonical)
-        set xl_x1 to _x_bl_copy_11(xl_u_data)
-        set xl_x2 to _x_bl_copy_11(_x_one)
-        set xl_z2 to _x_bl_copy_11(_x_zero)
-        set xl_x3 to _x_bl_copy_11(xl_u_data)
-        set xl_z3 to _x_bl_copy_11(_x_one)
-        set xl_swap to 0
-        set xl_i to 254
-        while xl_i >= 0
-            set xl_byte_i to math.floor(xl_i / 8)
-            set xl_bit_i to xl_i % 8
-            set xl_bit to math.floor(scalar_clamped[xl_byte_i] / _x_pow2[xl_bit_i]) % 2
-            set xl_swap to xl_swap + xl_bit - 2 * xl_swap * xl_bit
-            set xl_pair to _x_bl_cswap_loop(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
+    // Internal fixed-schedule ladder loop: _x_bl_ladder_loop.
+    // Direct calls are checked by the entry helper; arithmetic cores always
+    // validate inputs (no mutable global gate), so errors cannot leak state.
+    to _x_bl_ladder_run(scalar_clamped, u_canonical)
+        set xl_entry_run to _x_ladder_entry_check(scalar_clamped, u_canonical)
+        set xlr_call_token to _x_ladder_core_capability_token
+        try
+            set xl_u_data to _x_bl_copy_11(u_canonical)
+            set xl_x1 to _x_bl_copy_11(xl_u_data)
+            set xl_x2 to _x_bl_copy_11(_x_one)
+            set xl_z2 to _x_bl_copy_11(_x_zero)
+            set xl_x3 to _x_bl_copy_11(xl_u_data)
+            set xl_z3 to _x_bl_copy_11(_x_one)
+            set xl_swap to 0
+            set xl_i to 254
+            while xl_i >= 0
+                set xl_byte_i to math.floor(xl_i / 8)
+                set xl_bit_i to xl_i % 8
+                set xl_bit to math.floor(scalar_clamped[xl_byte_i] / _x_pow2[xl_bit_i]) % 2
+                set xl_swap to xl_swap + xl_bit - 2 * xl_swap * xl_bit
+                set xl_pair to _x_blc_cswap_loop(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap, xlr_call_token)
+                set xl_x2 to xl_pair.x2
+                set xl_x3 to xl_pair.x3
+                set xl_z2 to xl_pair.z2
+                set xl_z3 to xl_pair.z3
+                set xl_swap to xl_bit
+                set xl_a to _x_blc_add_canonical(xl_x2, xl_z2, xlr_call_token)
+                set xl_aa to _x_blc_sq_loop(xl_a, xlr_call_token)
+                set xl_b to _x_blc_sub_canonical(xl_x2, xl_z2, xlr_call_token)
+                set xl_bb to _x_blc_sq_loop(xl_b, xlr_call_token)
+                set xl_e to _x_blc_sub_canonical(xl_aa, xl_bb, xlr_call_token)
+                set xl_c to _x_blc_add_canonical(xl_x3, xl_z3, xlr_call_token)
+                set xl_d to _x_blc_sub_canonical(xl_x3, xl_z3, xlr_call_token)
+                set xl_da to _x_blc_mul_loop(xl_d, xl_a, xlr_call_token)
+                set xl_cb to _x_blc_mul_loop(xl_c, xl_b, xlr_call_token)
+                set xl_x3 to _x_blc_sq_loop(_x_blc_add_canonical(xl_da, xl_cb, xlr_call_token), xlr_call_token)
+                set xl_z3 to _x_blc_mul_loop(xl_x1, _x_blc_sq_loop(_x_blc_sub_canonical(xl_da, xl_cb, xlr_call_token), xlr_call_token), xlr_call_token)
+                set xl_x2 to _x_blc_mul_loop(xl_aa, xl_bb, xlr_call_token)
+                set xl_z2 to _x_blc_mul_loop(xl_e, _x_blc_add_canonical(xl_aa, _x_blc_mul_scalar_loop(xl_e, _x_a24, xlr_call_token), xlr_call_token), xlr_call_token)
+                set xl_i to xl_i - 1
+            end
+            set xl_pair to _x_blc_cswap_loop(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap, xlr_call_token)
             set xl_x2 to xl_pair.x2
             set xl_x3 to xl_pair.x3
             set xl_z2 to xl_pair.z2
             set xl_z3 to xl_pair.z3
-            set xl_swap to xl_bit
-            set xl_a to _x_bl_add_canonical(xl_x2, xl_z2)
-            set xl_aa to _x_bl_sq_loop(xl_a)
-            set xl_b to _x_bl_sub_canonical(xl_x2, xl_z2)
-            set xl_bb to _x_bl_sq_loop(xl_b)
-            set xl_e to _x_bl_sub_canonical(xl_aa, xl_bb)
-            set xl_c to _x_bl_add_canonical(xl_x3, xl_z3)
-            set xl_d to _x_bl_sub_canonical(xl_x3, xl_z3)
-            set xl_da to _x_bl_mul_loop(xl_d, xl_a)
-            set xl_cb to _x_bl_mul_loop(xl_c, xl_b)
-            set xl_x3 to _x_bl_sq_loop(_x_bl_add_canonical(xl_da, xl_cb))
-            set xl_z3 to _x_bl_mul_loop(xl_x1, _x_bl_sq_loop(_x_bl_sub_canonical(xl_da, xl_cb)))
-            set xl_x2 to _x_bl_mul_loop(xl_aa, xl_bb)
-            set xl_z2 to _x_bl_mul_loop(xl_e, _x_bl_add_canonical(xl_aa, _x_bl_mul_scalar_loop(xl_e, _x_a24)))
-            set xl_i to xl_i - 1
+            set xl_encoded to _x_blc_encode_limbs_ladder(_x_blc_mul_loop(xl_x2, _x_blc_inv_loop(xl_z2, xlr_call_token), xlr_call_token), xlr_call_token)
+        catch problem
+            assert(no, "crypto_x25519: internal ladder arithmetic failed")
         end
-        set xl_pair to _x_bl_cswap_loop(xl_x2, xl_x3, xl_z2, xl_z3, xl_swap)
-        set xl_x2 to xl_pair.x2
-        set xl_x3 to xl_pair.x3
-        set xl_z2 to xl_pair.z2
-        set xl_z3 to xl_pair.z3
-        give back _x_bl_encode_limbs_ladder(_x_bl_mul_loop(xl_x2, _x_bl_inv_loop(xl_z2)))
+        give back xl_encoded
+    end
+
+    to _x_bl_ladder_loop(scalar_clamped, u_canonical)
+        set xl_entry to _x_ladder_entry_check(scalar_clamped, u_canonical)
+        give back _x_bl_ladder_run(scalar_clamped, u_canonical)
     end
 
     to _x_ladder_branchless(scalar_clamped, u_canonical)
@@ -8021,8 +8438,7 @@ module crypto_x25519
     // entropy-health floor, and SHA-256 derivation of 32 bytes. The production
     // 4-sample path and the 3-sample deterministic/live seam both route here so
     // no weaker seam can bypass entropy-health validation.
-    to _x_random_samples_check(samples, expected_count, min_distinct, source, unit, capability)
-        set xrsc_guard to _x_require_test_seam_capability(capability)
+    to _x_random_samples_validate(samples, expected_count, min_distinct, source, unit)
         // Validate text/shape parameters before any string concatenation or
         // diagnostic construction so non-text source/unit values fail closed
         // instead of raising a runtime type error during error reporting.
@@ -8041,7 +8457,18 @@ module crypto_x25519
         if not _x_is_finite_number(min_distinct) then
             give back {ok: 0, reason: source + " entropy-health contract is invalid"}
         end
-        if min_distinct is not math.floor(min_distinct) or min_distinct < 0 then
+        if min_distinct is not math.floor(min_distinct) then
+            give back {ok: 0, reason: source + " entropy-health contract is invalid"}
+        end
+        // Bound the entropy-health floor as a strict contract: it can never be
+        // zero (which would disable health checks) or exceed the raw byte width
+        // expected_count * 16 (which would force unconditional rejection). Also
+        // cap against an absolute maximum to prevent absurd caller-controlled
+        // floors on direct/internal validation calls.
+        if min_distinct < 1 or min_distinct > expected_count * 16 then
+            give back {ok: 0, reason: source + " entropy-health contract is invalid"}
+        end
+        if min_distinct > _x_random_entropy_min_distinct_max then
             give back {ok: 0, reason: source + " entropy-health contract is invalid"}
         end
         if not is_list(samples) then
@@ -8121,11 +8548,27 @@ module crypto_x25519
         give back {ok: 1, bytes: xrsc_parsed.bytes}
     end
 
+    to _x_random_samples_check(samples, expected_count, min_distinct, source, unit, capability)
+        set xrsc_guard to _x_require_test_seam_capability(capability)
+        give back _x_random_samples_validate(samples, expected_count, min_distinct, source, unit)
+    end
+
+    to _x_random_samples_check_internal(samples, expected_count, min_distinct, source, unit, capability)
+        set xrsc_int_guard to _x_require_internal_seam_capability(capability)
+        give back nothing
+    end
+
     to _x_secure_random_check_mode(uuids, capability)
         set xsr_guard to _x_require_test_seam_capability(capability)
-        // Deterministic/runtime 3-sample seam and live path both share the
-        // same strict validation and entropy-health floor as production.
-        give back _x_random_samples_check(uuids, 3, _x_secure_random_min_distinct_bytes, "operating system random source", "UUIDs", capability)
+        // Deterministic test-only 3-sample seam shares the strict validation
+        // and entropy-health floor with production, but only accepts the
+        // explicit test marker.
+        give back _x_random_samples_validate(uuids, 3, _x_secure_random_min_distinct_bytes, "operating system random source", "UUIDs")
+    end
+
+    to _x_secure_random_check_mode_internal(uuids, capability)
+        set xsr_int_guard to _x_require_internal_seam_capability(capability)
+        give back nothing
     end
 
     to _x_secure_random_check(uuids, capability)
@@ -8135,10 +8578,15 @@ module crypto_x25519
     end
 
     to _x_secure_random_check_live(uuids, capability)
-        // Live host samples must also be strictly canonical v4 CSPRNG output;
-        // non-v4/predictable UUID formats fail closed.
+        // Test-only validation seam over live host samples.
         set xsr_guard to _x_require_test_seam_capability(capability)
         give back _x_secure_random_check_mode(uuids, capability)
+    end
+
+    to _x_secure_random_check_live_internal(uuids, capability)
+        // No caller-readable production capability exists; fail closed.
+        set xsr_int_live_guard to _x_require_internal_seam_capability(capability)
+        give back nothing
     end
 
     to _x_secure_random_from(uuids, capability)
@@ -8214,11 +8662,20 @@ module crypto_x25519
     // low-diversity sample fails closed; there is no fallback to weak
     // timestamp/MAC UUIDs. The deterministic seam is explicitly named
     // _x_os_random_bytes_from and shares the same validation.
+    to _x_os_random_bytes_validate(samples)
+        give back _x_random_samples_validate(samples, _x_os_random_samples, _x_os_random_min_distinct_bytes, "operating system random-byte source", "UUID samples")
+    end
+
     to _x_os_random_bytes_check(samples, capability)
         set xobc_guard to _x_require_test_seam_capability(capability)
-        // Production 4-sample OS source shares the exact validation/health
-        // implementation used by every other reachable random seam.
-        give back _x_random_samples_check(samples, _x_os_random_samples, _x_os_random_min_distinct_bytes, "operating system random-byte source", "UUID samples", capability)
+        // Test-only seam shares the exact validation/health implementation
+        // with production but requires the explicit test marker.
+        give back _x_os_random_bytes_validate(samples)
+    end
+
+    to _x_os_random_bytes_check_internal(samples, capability)
+        set xobc_int_guard to _x_require_internal_seam_capability(capability)
+        give back nothing
     end
 
     to _x_os_random_bytes_from(samples, capability)
@@ -8249,7 +8706,7 @@ module crypto_x25519
                 end
                 set xobr_i to xobr_i + 1
             end
-            set xobr_result to _x_os_random_bytes_check(xobr_samples, _x_internal_seam_capability)
+            set xobr_result to _x_os_random_bytes_validate(xobr_samples)
             if xobr_result.ok is 1 then
                 give back xobr_result
             end
@@ -8281,6 +8738,8 @@ module crypto_x25519
             deterministic_seams_isolated: no,
             deterministic_seams_capability_gated: yes,
             deterministic_seams_require_explicit_test_capability: yes,
+            production_validation_requires_internal_capability: no,
+            test_capability_rejected_on_production_paths: yes,
             test_seam_capability_export: "x25519_test_seam_capability",
             test_seam_capability_not_a_security_boundary: yes,
             deterministic_seams: ["_x_secure_random_from", "_x_secure_random_bytes_from", "_x_os_random_bytes_from", "_x_keypair_from_raw"],
@@ -8317,7 +8776,7 @@ module crypto_x25519
                 end
                 set xsr_i to xsr_i + 1
             end
-            set xsr_result to _x_secure_random_check_live(xsr_uuids, _x_internal_seam_capability)
+            set xsr_result to _x_random_samples_validate(xsr_uuids, 3, _x_secure_random_min_distinct_bytes, "operating system random source", "UUIDs")
             if xsr_result.ok is 1 then
                 give back xsr_result
             end
@@ -8345,8 +8804,7 @@ module crypto_x25519
     // privacy modifier, so reachability is contained by strict input
     // validation (exactly 32 material bytes) and by documentation: production
     // callers should use x25519_keypair/1 instead of this helper.
-    to _x_keypair_from_raw(raw, capability)
-        set xkr_guard to _x_require_test_seam_capability(capability)
+    to _x_keypair_from_raw_core(raw)
         set xkr_raw to _x_material_bytes(raw, _x_max_key_bytes, "seed")
         if not is_list(xkr_raw) then
             give back nothing
@@ -8363,6 +8821,16 @@ module crypto_x25519
             give back nothing
         end
         give back {private_key: _x_copy(xkr_raw), secret_key: _x_copy(xkr_raw), seed: _x_copy(xkr_raw), scalar: _x_copy(xkr_scalar), clamped_scalar: _x_copy(xkr_scalar), private_key_clamped: _x_copy(xkr_scalar), public_key: _x_copy(xkr_public), public: _x_copy(xkr_public)}
+    end
+
+    to _x_keypair_from_raw(raw, capability)
+        set xkr_guard to _x_require_test_seam_capability(capability)
+        give back _x_keypair_from_raw_core(raw)
+    end
+
+    to _x_keypair_from_raw_internal(raw, capability)
+        set xkr_int_guard to _x_require_internal_seam_capability(capability)
+        give back nothing
     end
 
     to x25519_clamp_scalar(scalar)
@@ -8462,31 +8930,58 @@ module crypto_x25519
             end
             set xz_strict to xz_list
         else
-            if is_text(value) then
-                if length(value) is 64 then
-                    if not _x_is_hex_text(value) then
-                        give back _x_fail("all-zero predicate 64-character text must be hexadecimal")
-                    end
-                    set xz_hex to _x_hex_bytes(value, _x_max_key_bytes, "all-zero predicate input")
-                    if not is_list(xz_hex) then
-                        give back _x_fail("all-zero predicate input must decode to 32 bytes")
-                    end
-                    set xz_strict to xz_hex
-                else
-                    if length(value) is not _x_max_key_bytes then
-                        give back _x_fail("all-zero predicate requires exactly 32 bytes, 32 ASCII characters, or 64 hexadecimal characters")
-                    end
-                    if _x_is_hex_text(value) then
-                        give back _x_fail("all-zero predicate implicit text is ambiguous because it looks like hexadecimal; use {hex:...} or {text:...}")
-                    end
-                    set xz_text to _x_text_bytes(value, _x_max_key_bytes, "all-zero predicate input")
-                    if not is_list(xz_text) then
-                        give back _x_fail("all-zero predicate input must encode to 32 bytes")
-                    end
-                    set xz_strict to xz_text
+            if is_record(value) then
+                // Validate explicit record forms with the same exact-shape
+                // parser used by key material inputs. Malformed, conflicting,
+                // oversized, or unknown-field records fail closed.
+                set xz_kind to _x_material_record_kind(value)
+                if not is_text(xz_kind) then
+                    give back _x_fail("all-zero predicate record must be exactly {hex:text}, {text:text}, or {bytes:list}")
                 end
+                if xz_kind is "hex" then
+                    set xz_rec to _x_hex_bytes(value.hex, _x_max_key_bytes, "all-zero predicate input")
+                else
+                    if xz_kind is "text" then
+                        set xz_rec to _x_text_bytes(value.text, _x_max_key_bytes, "all-zero predicate input")
+                    else
+                        if xz_kind is "bytes" then
+                            set xz_rec to _x_material_bytes(value.bytes, _x_max_key_bytes, "all-zero predicate input")
+                        else
+                            give back _x_fail("all-zero predicate record must be exactly {hex:text}, {text:text}, or {bytes:list}")
+                        end
+                    end
+                end
+                if not is_list(xz_rec) then
+                    give back _x_fail("all-zero predicate input record must encode to 32 bytes")
+                end
+                set xz_strict to xz_rec
             else
-                give back _x_fail("all-zero predicate input must be a 32-byte list or text")
+                if is_text(value) then
+                    if length(value) is 64 then
+                        if not _x_is_hex_text(value) then
+                            give back _x_fail("all-zero predicate 64-character text must be hexadecimal")
+                        end
+                        set xz_hex to _x_hex_bytes(value, _x_max_key_bytes, "all-zero predicate input")
+                        if not is_list(xz_hex) then
+                            give back _x_fail("all-zero predicate input must decode to 32 bytes")
+                        end
+                        set xz_strict to xz_hex
+                    else
+                        if length(value) is not _x_max_key_bytes then
+                            give back _x_fail("all-zero predicate requires exactly 32 bytes, 32 ASCII characters, or 64 hexadecimal characters")
+                        end
+                        // A 32-character string can only be raw 32-byte text;
+                        // hex-looking characters are not ambiguous at this
+                        // width and must be accepted as raw text bytes.
+                        set xz_text to _x_text_bytes(value, _x_max_key_bytes, "all-zero predicate input")
+                        if not is_list(xz_text) then
+                            give back _x_fail("all-zero predicate input must encode to 32 bytes")
+                        end
+                        set xz_strict to xz_text
+                    end
+                else
+                    give back _x_fail("all-zero predicate input must be a 32-byte list, text, or explicit {hex:text}/{text:text}/{bytes:list} record")
+                end
             end
         end
         set xz_accumulator to 0
@@ -8700,7 +9195,7 @@ module crypto_x25519
         if length(xk_raw) is not 32 then
             give back _x_fail("seed could not be validated as 32 bytes")
         end
-        give back _x_keypair_from_raw(xk_raw, _x_internal_seam_capability)
+        give back _x_keypair_from_raw_core(xk_raw)
     end
 
     to x25519_keypair_random()
@@ -8711,28 +9206,34 @@ module crypto_x25519
         if length(xkr_random) is not 32 then
             give back _x_fail("operating system random source did not produce 32 bytes")
         end
-        give back _x_keypair_from_raw(xkr_random, _x_internal_seam_capability)
+        give back _x_keypair_from_raw_core(xkr_random)
     end
 
     // Non-erasure secret hygiene helpers. Pure Redblue values are immutable,
     // so these cannot scrub the original list or interpreter/GC memory in
-    // place; x25519_wipe returns a fresh zero-filled list of the same length
-    // for callers that want an explicit replacement value and never silently
-    // accepts non-list secret text.
-    to x25519_wipe(values)
+    // place. x25519_zero_replacement returns a fresh zero-filled list of the
+    // same length for callers that want an explicit replacement value; it does
+    // not erase its input and never silently accepts non-list secret text.
+    // x25519_wipe is retained only as a compatibility alias.
+    to x25519_zero_replacement(values)
         if not is_list(values) then
-            give back _x_fail("wipe input must be a list of secret entries; text and other non-list secrets cannot be wiped")
+            give back _x_fail("zero replacement input must be a list of secret entries; text and other non-list secrets cannot be erased")
         end
         if length(values) > _x_max_copy_len then
-            give back _x_fail("wipe input must contain at most " + to_text(_x_max_copy_len) + " entries")
+            give back _x_fail("zero replacement input must contain at most " + to_text(_x_max_copy_len) + " entries")
         end
-        set xw_out to []
-        set xw_i to 0
-        while xw_i < length(values)
-            append("xw_out", 0)
-            set xw_i to xw_i + 1
+        set xzr_out to []
+        set xzr_i to 0
+        while xzr_i < length(values)
+            append("xzr_out", 0)
+            set xzr_i to xzr_i + 1
         end
-        give back xw_out
+        give back xzr_out
+    end
+
+    to x25519_wipe(values)
+        // Compatibility alias; this is not an in-place wipe.
+        give back x25519_zero_replacement(values)
     end
 
     to x25519_zeroization_supported()
@@ -8744,7 +9245,10 @@ module crypto_x25519
             zeroization_supported: no,
             in_place_wipe_supported: no,
             immutable_values: yes,
-            wipe_helper: "x25519_wipe",
+            zero_replacement_helper: "x25519_zero_replacement",
+            wipe_helper: "x25519_zero_replacement",
+            legacy_wipe_alias: "x25519_wipe",
+            in_place_erasure_supported: no,
             wipe_returns_fresh_zero_list: yes,
             keypair_record_field_count: 8,
             keypair_secret_alias_fields: [
@@ -8757,7 +9261,7 @@ module crypto_x25519
             ],
             keypair_public_alias_fields: ["public_key", "public"],
             keypair_alias_expansion_note: "keypair records expose compatibility aliases as independent byte-list copies; avoid retaining keypair records longer than necessary",
-            guidance: "pure Redblue values cannot be securely wiped in place; avoid retaining secrets, replace them with x25519_wipe output when practical, keep secrets out of logs/snapshots, and use an audited native backend with explicit zeroization for production"
+            guidance: "pure Redblue values cannot be securely wiped in place; avoid retaining secrets, replace them with x25519_zero_replacement output when practical, keep secrets out of logs/snapshots, and use an audited native backend with explicit zeroization for production"
         }
     end
 
@@ -8812,7 +9316,9 @@ module crypto_x25519
             legacy_api_contract: "x25519_legacy_api_contract",
             secret_hygiene_contract: "x25519_secret_hygiene_contract",
             zeroization_supported: no,
-            secret_wipe_helper: "x25519_wipe"
+            secret_wipe_helper: "x25519_zero_replacement",
+            zero_replacement_helper: "x25519_zero_replacement",
+            legacy_wipe_alias: "x25519_wipe"
         }
     end
 
@@ -8860,5 +9366,5 @@ module crypto_x25519
         give back x25519_require_production_safe()
     end
 
-    export x25519_test_seam_capability, x25519_clamp_scalar, x25519_is_all_zero, x25519_is_all_zero_total, x25519, x25519_base, x25519_keypair, x25519_keypair_random, x25519_security_boundary, x25519_require_production_safe, x25519_hardened_backend_available, x25519_hardened_backend_requirement, x25519_production_secret_use_allowed, x25519_production_shared_secret, x25519_production_public_key, x25519_production_keypair, x25519_wipe, x25519_zeroization_supported, x25519_secret_hygiene_contract, x25519_legacy_api_contract
+    export x25519_test_seam_capability, x25519_clamp_scalar, x25519_is_all_zero, x25519_is_all_zero_total, x25519, x25519_base, x25519_keypair, x25519_keypair_random, x25519_security_boundary, x25519_require_production_safe, x25519_hardened_backend_available, x25519_hardened_backend_requirement, x25519_production_secret_use_allowed, x25519_production_shared_secret, x25519_production_public_key, x25519_production_keypair, x25519_zero_replacement, x25519_wipe, x25519_zeroization_supported, x25519_secret_hygiene_contract, x25519_legacy_api_contract
 end

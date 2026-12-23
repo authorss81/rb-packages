@@ -120,17 +120,15 @@ expect keypair.private_key to be keypair.seed
 ### `x25519_is_all_zero(value)` and `x25519_is_all_zero_total(value)`
 
 `x25519_is_all_zero(value)` returns `yes` when `value` is an exactly 32-byte
-list, 32 ASCII bytes of text, or 64-character hexadecimal text whose bytes are
-all zero, and `no` for a valid non-zero value. It fails closed: malformed,
-wrong-width, non-byte, ambiguous, explicit-record, or unsupported inputs raise
-a catchable `crypto_x25519:` error instead of returning `no`, so
+list, 32 ASCII bytes of raw text, validated `{hex:...}`, `{text:...}`, or
+`{bytes:...}` record encoding exactly 32 bytes, or 64-character hexadecimal
+text whose bytes are all zero, and `no` for a valid non-zero value. A
+32-character string is always raw 32-byte text, even when its characters are
+hexadecimal (so an ASCII `"0000..."` string is accepted as raw text and returns
+`no`, because ASCII `0` is byte 48, not byte zero). The predicate fails closed:
+malformed, wrong-width, non-byte, ambiguous, conflicting-record, or unsupported
+inputs raise a catchable `crypto_x25519:` error instead of returning `no`, so
 `if not x25519_is_all_zero(secret)` is safe as a standalone rejection guard.
-
-A 32-character hex-looking string is ambiguous (raw 32-byte text versus a
-16-byte hex form) and is therefore rejected with an error rather than guessed.
-Explicit `{hex:...}`, `{text:...}`, and `{bytes:...}` records are intentionally
-not unwrapped by this predicate and fail closed; pass the contained list or
-text directly.
 
 `x25519_is_all_zero_total(value)` is the explicitly named legacy total/raw
 predicate: it returns `no` for malformed, wrong-width, ambiguous, or record
@@ -204,15 +202,19 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   `*_noguard`, and `*_unchecked` compatibility seams are independently guarded
   at their own boundaries as well. Inside the 255-step ladder loop, no
   validation, canonicality, carry-invariant, or swap-bit branches execute:
-  all arithmetic is delegated to the fixed-shape `_x_bl_*` cores
-  (`_x_bl_add_canonical`, `_x_bl_sub_canonical`, `_x_bl_mul_loop`,
-  `_x_bl_sq_loop`, `_x_bl_sq_n_loop`, `_x_bl_mul_scalar_loop`,
-  `_x_bl_inv_loop`, `_x_bl_cswap_loop`, `_x_bl_fold_255_fixed`,
-  `_x_bl_cond_sub_p_11`, `_x_bl_encode_limbs_ladder`,
-  `_x_bl_carry_11_extra1`, `_x_bl_carry_11_extra2`,
-  `_x_bl_carry_12_extra1`, `_x_bl_carry_21_extra2`,
-  `_x_bl_reduce_product_21`, `_x_bl_reduce_scalar`, and `_x_bl_copy_11`),
-  which contain no `if` branches and no value-dependent validation.
+  all arithmetic is delegated to the fixed-shape `_x_blc_*` cores
+  (`_x_blc_add_canonical`, `_x_blc_sub_canonical`, `_x_blc_mul_loop`,
+  `_x_blc_sq_loop`, `_x_blc_sq_n_loop`, `_x_blc_mul_scalar_loop`,
+  `_x_blc_inv_loop`, `_x_blc_cswap_loop`, `_x_blc_fold_255_fixed`,
+  `_x_blc_cond_sub_p_11`, `_x_blc_encode_limbs_ladder`,
+  `_x_blc_carry_11_extra1`, `_x_blc_carry_11_extra2`,
+  `_x_blc_carry_12_extra1`, `_x_blc_carry_21_extra2`,
+  `_x_blc_reduce_product_21`, `_x_blc_reduce_scalar`, and the guarded
+  `_x_bl_copy_11`), which contain no `if` branches and no value-dependent
+  validation. Every module-visible `_x_bl_*` seam wraps its matching
+  `_x_blc_*` core with fail-closed shape, range, canonicality, and parameter
+  checks before delegating, so direct callers cannot reach fixed-shape indexing
+  with malformed inputs.
   `_x_ladder_hot_path_contract()` reports `validation_in_hot_path: no`,
   `hot_path_guard_calls: "per_module_visible_entry_unconditional"`,
   `hot_path_validation_calls: "per_module_visible_entry_unconditional"`,
@@ -268,16 +270,16 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   call that gate before any argument validation, scalar work, or entropy work.
   The boundary record also advertises `legacy_api_contract` and
   `secret_hygiene_contract` names, `zeroization_supported: no`, and
-  `secret_wipe_helper: "x25519_wipe"`. The legacy unprefixed API remains
+  `secret_wipe_helper: "x25519_zero_replacement"` and `legacy_wipe_alias: "x25519_wipe"`. The legacy unprefixed API remains
   available only for non-production testing, RFC 7748 reference vectors, and
   interoperability diagnostics; `x25519_legacy_api_contract()` records that
   status and why legacy entry points remain callable in a module-privacy-free
   runtime.
-- `x25519_is_all_zero` accepts exactly 32 bytes (or a 64-character hexadecimal
-  string) and raises for short, oversized, malformed containers, ambiguous
-  implicit text, and explicit `{hex:...}`/`{text:...}`/`{bytes:...}` records
-  without scanning them; `x25519_is_all_zero_total` is the explicit non-raising
-  raw companion. Scalar multiplication uses a fail-closed rejection check whose
+- `x25519_is_all_zero` accepts exactly 32 bytes, 32-character raw text,
+  64-character hexadecimal text, or validated `{hex:...}`/`{text:...}`/
+  `{bytes:...}` records encoding exactly 32 bytes, and raises for short,
+  oversized, malformed, conflicting, unknown-field, or unsupported containers;
+  `x25519_is_all_zero_total` is the explicit non-raising raw companion. Scalar multiplication uses a fail-closed rejection check whose
   reason distinguishes malformed/wrong-width/non-byte ladder output from a
   genuine low-order all-zero shared secret instead of conflating the causes.
 - Hex validation (`_x_is_hex_text`) rejects text longer than 128 characters
@@ -307,9 +309,14 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   `_x_keypair_from_raw`) requires an explicit per-call test-only capability
   minted only for the exact scope `test-only-non-production-seams`; omitted or
   forged capabilities fail closed before any caller material is inspected.
-  Production callers use module-local internal capability state that is never
-  returned by an exported helper. The scoped marker is an accidental-use
-  opt-in, not an unforgeable security boundary. Both reject non-v4/time-based versions and case-insensitive
+  Production callers do not use a caller-readable internal capability or token:
+  the internal-seam entry points fail closed for every caller (the capability
+  predicate always reports invalid), and production keypair/entropy paths call
+  their fixed validation/construction cores directly. The public test-only
+  capability is exact-shaped and carries only the distinct non-production test
+  token; relabelling it as internal or adding/removing fields fails closed.
+  Because Redblue has no module privacy, the scoped test marker is an
+  accidental-use opt-in rather than a process isolation boundary. Both reject non-v4/time-based versions and case-insensitive
   duplicates, and all low-diversity/all-zero/repeated/sequential sample sets
   fail closed. The entropy seam accepts only literal `yes` or `no` and rejects
   other values such as `1` or `"yes"` with a distinct error instead of falling
@@ -386,9 +393,11 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   timing is not under package control. Key material copies created by
   `_x_keypair_from_raw`/`x25519_keypair` and Montgomery-ladder locals remain in
   process memory until collected or the process exits. `x25519_zeroization_supported()`
-  returns `no`; `x25519_wipe(list)` is only a non-erasure helper that returns a
-  fresh zero-filled list of the same bounded length, cannot scrub the original
-  immutable value or GC memory, and rejects non-list secrets. Keypair records
+  returns `no`; `x25519_zero_replacement(list)` returns a fresh zero-filled
+  list of the same bounded length without erasing its input, cannot scrub the
+  original immutable value or GC memory, and rejects non-list secrets.
+  `x25519_wipe(list)` is retained only as a compatibility alias with identical
+  non-erasure semantics. Keypair records
   expose six secret alias fields and two public alias fields as independent
   byte-list copies, so callers should avoid retaining keypair records longer
   than necessary. `x25519_secret_hygiene_contract()` describes these limits.
@@ -410,7 +419,7 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   `x25519_hardened_backend_available`, `x25519_hardened_backend_requirement`,
   `x25519_production_secret_use_allowed`, `x25519_production_shared_secret`,
   `x25519_production_public_key`, and `x25519_production_keypair`), plus the
-  non-erasure hygiene/policy helpers (`x25519_wipe`,
+  non-erasure hygiene/policy helpers (`x25519_zero_replacement`, `x25519_wipe`,
   `x25519_zeroization_supported`, `x25519_secret_hygiene_contract`, and
   `x25519_legacy_api_contract`); implementation constants are module-level
   immutable `constant` values.

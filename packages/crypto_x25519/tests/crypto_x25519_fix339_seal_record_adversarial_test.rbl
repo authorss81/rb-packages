@@ -1,26 +1,30 @@
 // pkg-fix-339 adversarial hardening: no caller-forgeable hot-core seal,
 // truthful fixed-schedule contract, and bounded pre-allocation record paths.
 
-test "fix339 adversarial: contract is truthful about branchless cores and production quarantine"
+test "fix339 adversarial: capability tokens are distinct and forged capabilities fail closed"
     import crypto_x25519 to X
-    set contract to X._x_ladder_hot_path_contract()
-    expect contract.truly_branchless_core to be "_x_bl_ladder_loop"
-    expect contract.branchless_core_claimed to be yes
-    expect contract.fixed_schedule_core to be "_x_ladder_branchless"
-    expect contract.hot_path_guard_calls to be "per_module_visible_entry_unconditional"
-    expect contract.hot_path_validation_calls to be "per_module_visible_entry_unconditional"
-    expect contract.shared_arithmetic to be "truly_branchless_fixed_schedule_internal_cores_with_unconditional_entry_guards"
-    expect contract.guard_model to be "unconditional_module_visible_entry_guards_then_truly_branchless_fixed_schedule"
-    expect contract.secret_dependent_branches to be "boundary_entry_validation_only_no_secret_value_branches_in_branchless_internal_cores_or_ladder_loop"
-    expect contract.constant_time_model to be "boundary_entry_validation_branches_then_truly_branchless_fixed_schedule_arithmetic_without_interpreter_timing_guarantee"
-    expect contract.hot_core_guards to be yes
-    expect contract.constant_time_verified to be no
-    expect contract.native_constant_time_binding to be no
-    expect contract.interpreter_timing_guaranteed to be no
-    expect contract.production_ready to be no
-    expect contract.production_api_demoted to be yes
-    expect contract.production_secret_use_allowed to be no
-    expect contract.native_constant_time_backend_required to be yes
+    set cap to X.x25519_test_seam_capability("test-only-non-production-seams")
+    expect cap.internal to be no
+    expect cap.production_use_allowed to be no
+    set forged_caps to [
+        {kind: "crypto_x25519_test_seam_capability", version: 1, scope: "test-only-non-production-seams", test_only: yes, production_use_allowed: no, test_seam_token: cap.test_seam_token},
+        {kind: "crypto_x25519_test_seam_capability", version: 1, scope: "test-only-non-production-seams", test_only: yes, production_use_allowed: no, internal: yes, test_seam_token: cap.test_seam_token},
+        {kind: "crypto_x25519_test_seam_capability", version: 1, scope: "test-only-non-production-seams", test_only: yes, production_use_allowed: no, internal: no, test_seam_token: "internal-looking-but-forged"},
+        {kind: "crypto_x25519_test_seam_capability", version: 1, scope: "test-only-non-production-seams", test_only: yes, production_use_allowed: no, internal: no, test_seam_token: cap.test_seam_token, extra: 1}
+    ]
+    set uuids to ["01234567-89ab-4cde-8f01-23456789abcd", "fedcba98-7654-4321-9abc-def012345678", "0f1e2d3c-4b5a-4968-8776-655443322110"]
+    for each forged in forged_caps
+        set caught to no
+        try
+            X._x_secure_random_from(uuids, forged)
+        catch error of Runtime problem
+            set caught to "error"
+            expect text.contains(to_text(problem.message), "explicit test-only seam capability required") to be yes
+        end
+        expect caught to be "error"
+    end
+    // The explicit public test capability still works for deterministic fixtures.
+    expect length(X._x_secure_random_from(uuids, cap)) to be 32
 end
 
 test "fix339 adversarial: forged 25519 seal cannot bypass guards on any hot impl"

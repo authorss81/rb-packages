@@ -73,7 +73,7 @@ test "pkg333 raw loops: mul, sq, raw add/sub validate operands"
         end
         expect caught to be 7
     end
-    expect X._x_add_raw_loop(one11, one11) to be [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect X._x_add_raw_loop(one11, one11) to be [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     expect X._x_sub_raw_loop(zero11, one11).borrow to be 1
 end
 

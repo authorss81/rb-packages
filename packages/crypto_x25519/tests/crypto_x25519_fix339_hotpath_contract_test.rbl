@@ -327,15 +327,22 @@ test "fix339: public all-zero predicate fails closed and total companion is expl
     expect X.x25519_is_all_zero(zero32) to be yes
     expect X.x25519_is_all_zero(zero_hex) to be yes
     expect X.x25519_is_all_zero(nul_text) to be yes
+    expect X.x25519_is_all_zero({bytes: zero32}) to be yes
+    expect X.x25519_is_all_zero({hex: zero_hex}) to be yes
+    expect X.x25519_is_all_zero({text: nul_text}) to be yes
+    // A 32-character string is raw 32-byte text even when it looks hex; ASCII "0" bytes are non-zero.
+    expect X.x25519_is_all_zero("00000000000000000000000000000000") to be no
+    expect X.x25519_is_all_zero("0123456789abcdef0123456789abcdef") to be no
     expect X.x25519_is_all_zero([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be no
     set malformed to [
         nothing,
         yes,
         42,
-        {bytes: zero32},
-        {hex: zero_hex},
         "not-bytes",
-        "00000000000000000000000000000000",
+        {hex: "zzzz"},
+        {bytes: [0, 0, 0]},
+        {hex: zero_hex, text: nul_text},
+        {bytes: zero32, extra: 1},
         [0, 0, 0],
         [1.5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         [256, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

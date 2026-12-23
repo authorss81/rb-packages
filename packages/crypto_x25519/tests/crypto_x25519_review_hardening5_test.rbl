@@ -177,8 +177,11 @@ test "hardening5: add/sub preserve full-width carry and reject underflow"
         expect raw_sum[i] < base to be yes
         set i to i + 1
     end
-    // Canonical inputs still produce the 11-limb shape.
-    expect length(X._x_add_raw(one11, one11)) to be 11
+    // The raw addition contract is fixed 12-limb width regardless of carry.
+    expect length(X._x_add_raw(one11, one11)) to be 12
+    expect X._x_add_raw(one11, one11) to be [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    expect length(X._x_add_raw(zero11, zero11)) to be 12
+    expect X._x_add_raw(zero11, zero11) to be [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     // _x_add folds the full-width carry and returns a canonical 11-limb value.
     set folded_add to X._x_add(max11, max11)
     expect length(folded_add) to be 11
