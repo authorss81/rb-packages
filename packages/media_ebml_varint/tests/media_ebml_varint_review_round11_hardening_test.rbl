@@ -21,7 +21,11 @@ test "empty view records behave like empty raw buffers"
     expect detached.length to be 0
     expect E.release_view(detached).released to be yes
     set verified to E.verify_view({kind: "media_ebml_varint.buffer_view", data: []})
-    expect verified.ok to be yes
+    expect verified.ok to be no
+    expect verified.verified to be no
+    expect verified.registered to be no
+    expect verified.content_only to be yes
+    expect verified.content_valid to be yes
     expect verified.length to be 0
     // An empty buffer has no VINT, so encoded-byte witnesses fail closed
     // instead of being silently ignored.

@@ -77,6 +77,15 @@ are rejected during view construction.
 An optional second options record `{scope: "document-a"}` (or
 `{session: "parse-1"}`) namespaces the bounded view registry for one document
 or parse session. `validate_buffer(data, options)` accepts the same options.
+Handle tokens are bearer capabilities used by decode and lifecycle operations,
+derived from required host CSPRNG entropy (`uuid_generate()` version-4 samples).
+Deterministic or entropy-free hosts must supply their own high-entropy
+`{secret: "..."}` in the options record; without either, registration fails
+closed. Caller secrets MUST be generated from a host CSPRNG (for example at
+least 16 random bytes encoded as text) and are validated as 32 to 256
+characters with at least 12 distinct characters, no character exceeding half
+the secret, and no repeated shorter pattern. Keep live handle records
+confidential.
 
 Every decoder and `is_unknown_size` accepts a view in place of its buffer
 argument. Decoders that receive a bound live handle validate scope, token,
@@ -89,25 +98,37 @@ amplification. A tokenless view-shaped record is the explicit unvalidated path:
 all supplied aliases, length/size witnesses, scope/session metadata, flags and
 optional binding are validated and must agree. `verify_view` requires a
 view-shaped record and returns `ok: no` for raw text, lists, numbers, or other
-non-handle values.
+non-handle values. A consistent tokenless record is reported only as a
+content-only result (`ok: no, verified: no, registered: no, content_only: yes,
+content_valid: yes`); only a live registered token can produce
+`ok: yes, verified: yes, registered: yes, content_only: no`.
 
 The package keeps a bounded process-local handle cache (at most 64 live
 non-cursor views per scope, 512 entries globally, and 32 MiB total snapshot
 bytes split evenly between 16 MiB view and 16 MiB cursor budgets, with a
-4 MiB per-scope quota for each kind). **Handles are not a security boundary
-or authentication tokens**: they are local cache keys, not secrets, and the
+4 MiB per-scope quota for each kind). **Handle tokens are bearer
+capabilities**: they are derived from host CSPRNG entropy or a caller-supplied
+secret, authorize lifecycle and decode operations, and must be kept
+confidential. Scopes are cache partitions, not isolated trust domains; the
 registry is shared by the module process unless callers supply distinct
 `scope` values. Eviction first drops the requesting scope's oldest non-cursor
 views, then reclaims the globally oldest non-cursor views across scopes (LRU)
-so synthetic scopes cannot permanently pin shared capacity. `clear_registry()`
-provides explicit bulk cleanup of all view and cursor registrations;
-`clear_registry(scope)` (or `clear_registry({scope: "..."})`) clears only that
-scope, and `registry_stats(scope)` reports totals without mutating anything.
-**Ownership:** the registry, issuance serial, and validation work budget are
-module-global mutable state, so this package is single-threaded-owner only.
-Hosts must serialize calls into one module instance; scopes partition the
-bounded cache but are not thread-safety primitives. Unknown,
-evicted, detached, or redacted tokens fail closed on decode. Revocation is physical: `detach_view`, `redact_view`, and
+so synthetic scopes cannot permanently pin shared capacity. `clear_registry(scope)`
+(or `clear_registry({scope: "..."})` / `clear_registry({session: "..."})`)
+clears only that scope so unrelated live handles are never disturbed; blanket
+global cleanup is disabled because caller-asserted booleans, identity text, or
+arbitrary text are not capabilities bound to the registry. Release individual
+handles with their bearer tokens or clear each scope explicitly.
+`registry_stats(scope)` reports totals without mutating anything.
+**Concurrency and reentrancy:** the registry, issuance serial, cursor state,
+and validation work budget are module-global mutable state, but every public
+operation that reads or mutates them holds a fail-closed single-flight
+token+epoch lease. Concurrent or reentrant public calls are rejected with a
+package Runtime error instead of interleaving between preflight and commit;
+the lease is released unconditionally on success or failure, and
+`debug_guard_probe()` verifies that a nested public call is rejected. Unknown,
+evicted, detached, or redacted tokens fail closed on decode, and wrong-scope
+tokens are reported identically to absent tokens. Revocation is physical: `detach_view` (optional `{secret: "..."}` for deterministic hosts), `redact_view`, and
 `release_view(value)` (alias `release_handle`) remove the matching entry and
 free its slot and snapshot bytes immediately instead of retaining tombstones.
 `verify_view` never raises: malformed, non-handle, wrong-scope, detached,
@@ -115,7 +136,8 @@ redacted, evicted, nested, or contradictory handles all return
 `{ok: no, verified: no, ...}`.
 
 Sequential cursor handles (`vint_cursor` / `element_id_cursor`) accept the same
-`{scope: "..."}` (or `{session: "..."}`) option, defaulting to `"cursor"`.
+`{scope: "..."}` (or `{session: "..."}`) and optional `{secret: "..."}`
+options, defaulting the scope to `"cursor"`.
 Cursor handles are scoped: view-cache pressure never drops a live cursor,
 per-scope cursor quotas stay fail-closed, and global cursor pressure reclaims
 the globally oldest cursor entry across scopes. Cross-scope cursor tokens fail
@@ -293,7 +315,9 @@ accepts:
 
 - raw bytes or text, with the second argument always a record
   `{offset: n, width: n}` (both optional); a scalar second argument is rejected
-  as ambiguous, and out-of-range offsets or malformed buffers raise;
+  as ambiguous, and out-of-range offsets or malformed buffers raise. Empty
+  buffers still validate offsets and widths: a nonzero offset or declared width
+  raises instead of silently answering `no`;
 - a number or decimal with an optional width, either as the second argument or
   as `{width: n}`; decimals outside the EBML range are simply not sentinels,
   while non-finite numbers and numeric magnitudes above `2^53` fail closed with

@@ -212,20 +212,35 @@ test "per-scope quotas prevent cursor and view starvation across scopes"
     expect E.release_view(source_view).released to be yes
 end
 
-test "global registry pressure reclaims oldest handles across scopes"
+test "global registry pressure reclaims LRU and never permanently blocks scopes"
     import media_ebml_varint to E
-    set protected_view to E.buffer_view([128, 129], {scope: "protected-tenant"})
     set index to 0
-    while index < 600
+    while index < 511
         set filler to E.buffer_view([255], {scope: "filler-" + to_text(index % 10)})
         set index to index + 1
     end
-    // Global LRU reclamation keeps registrations working under pressure:
-    // the oldest handle (protected_view) was reclaimed rather than pinning
-    // the shared budget forever.
-    expect E.verify_view(protected_view).ok to be no
+    // A fresh tenant can still allocate under global pressure; oldest filler
+    // entries are reclaimed instead of permanently denying new scopes.
+    set protected_view to E.buffer_view([128, 129], {scope: "protected-tenant"})
+    expect E.verify_view(protected_view).ok to be yes
+    expect E.read_vint_at(protected_view, 1).value to be 1
     set fresh to E.buffer_view([191], {scope: "fresh-tenant-at-cap"})
     expect E.verify_view(fresh).ok to be yes
-    expect E.read_vint_at(fresh, 0).value to be 63
-    expect E.clear_registry().cleared to be yes
+    expect E.read_vint(fresh, 0) to be 63
+    expect E.verify_view(protected_view).ok to be yes
+    // Bare global cleanup is still rejected without mutating live handles.
+    set caught_global to no
+    try
+        set ignored_clear to E.clear_registry({all: yes, identity: "test-suite"})
+    catch error of Runtime failure
+        set caught_global to yes
+    end
+    expect caught_global to be yes
+    expect E.verify_view(protected_view).ok to be yes
+    set clear_scopes to ["fresh-tenant-at-cap", "protected-tenant", "filler-0", "filler-1", "filler-2", "filler-3", "filler-4", "filler-5", "filler-6", "filler-7", "filler-8", "filler-9"]
+    for each clear_scope in clear_scopes
+        set ignored_clear_scope to E.clear_registry({scope: clear_scope})
+    end
+    expect E.verify_view(protected_view).ok to be no
+    expect E.verify_view(fresh).ok to be no
 end

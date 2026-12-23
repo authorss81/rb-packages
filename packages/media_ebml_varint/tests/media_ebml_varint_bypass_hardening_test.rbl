@@ -297,3 +297,130 @@ test "view records reconcile witness metadata in is_unknown_size"
     expect E.is_unknown_size(sentinel_view) to be yes
     expect E.is_unknown_size(value_view) to be no
 end
+
+test "alias_guard cannot authorize forged or post-mutation view aliases"
+    import media_ebml_varint to E
+    set view to E.buffer_view([128, 129])
+    expect "alias_guard" is in keys(view) to be yes
+    expect E.read_vint_at(view, 0).value to be 0
+    // Copy the genuine token, binding, metadata, and public alias_guard while
+    // mutating only the presented alias contents. The guard must never skip
+    // canonical content comparison.
+    set forged to {
+        kind: "media_ebml_varint.buffer_view",
+        token: view.token,
+        view_token: view.token,
+        handle: view.token,
+        scope: "default",
+        session: "default",
+        binding: view.binding,
+        length: 2,
+        size: 2,
+        data: [128, 130],
+        bytes: [128, 130],
+        buffer: [128, 130],
+        alias_guard: view.alias_guard
+    }
+    set candidates to [
+        forged,
+        {
+            kind: "media_ebml_varint.buffer_view",
+            token: view.token,
+            view_token: view.token,
+            handle: view.token,
+            scope: "default",
+            session: "default",
+            binding: view.binding,
+            length: 2,
+            size: 2,
+            data: [128, 130],
+            bytes: [128, 129],
+            buffer: [128, 129],
+            alias_guard: view.alias_guard
+        },
+        {
+            kind: "media_ebml_varint.buffer_view",
+            token: view.token,
+            view_token: view.token,
+            handle: view.token,
+            scope: "default",
+            session: "default",
+            binding: view.binding,
+            length: 2,
+            size: 2,
+            data: [128, 129],
+            bytes: [128, 129],
+            buffer: [128, 130],
+            alias_guard: view.alias_guard
+        }
+    ]
+    for each candidate in candidates
+        set caught to no
+        set message to ""
+        try
+            E.read_vint_at(candidate, 0)
+        catch error of Runtime failure
+            set caught to yes
+            set message to to_text(failure.message)
+        end
+        expect caught to be yes
+        expect contains(message, "contradicts its registered token") to be yes
+        set caught to no
+        try
+            E.is_unknown_size(candidate)
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
+        set caught to no
+        try
+            set ignored to E.detach_view(candidate)
+        catch error of Runtime failure
+            set caught to yes
+        end
+        expect caught to be yes
+        expect E.verify_view(candidate).ok to be no
+    end
+    // A forged guard value itself is never trusted either.
+    set forged_guard to {
+        kind: "media_ebml_varint.buffer_view",
+        token: view.token,
+        scope: "default",
+        length: 2,
+        data: [128, 129],
+        alias_guard: "forged"
+    }
+    expect E.read_vint_at(forged_guard, 0).value to be 0
+    expect E.verify_view(view).ok to be yes
+end
+
+test "record source buffers and buffer_length witnesses fail closed"
+    import media_ebml_varint to E
+    // Unpositioned source buffers are reconciled at position zero.
+    expect E.is_unknown_size({width: 1, raw: 255, bytes: [255], buffer: [255, 0]}) to be yes
+    expect E.is_unknown_size({width: 1, raw: 128, bytes: [128], buffer: [128, 0], start: 0}) to be no
+    // Contradictory source slices, full-buffer aliases, and buffer_length
+    // witnesses must raise instead of returning a decoded answer.
+    set bad_records to [
+        {width: 1, raw: 255, bytes: [255], buffer: [128, 0]},
+        {width: 1, raw: 255, bytes: [255, 1], buffer: [255, 0]},
+        {width: 1, raw: 255, bytes: [255], buffer: [255, 0], buffer_length: 1},
+        {width: 1, raw: 255, bytes: [255], buffer_length: 0},
+        {width: 1, raw: 255, bytes: [255], start: 0, buffer_length: 0},
+        {width: 1, raw: 255, bytes: [255, 0], start: 0, buffer_length: 3},
+        {width: 2, raw: 32767, bytes: [255, 255], buffer: [255]},
+        {width: 1, raw: 255, bytes: [255], buffer: [255, 0], buffer_length: 3}
+    ]
+    for each candidate in bad_records
+        set caught to no
+        set message to ""
+        try
+            set ignored to E.is_unknown_size(candidate)
+        catch error of Runtime failure
+            set caught to yes
+            set message to to_text(failure.message)
+        end
+        expect caught to be yes
+        expect contains(message, "media_ebml_varint:") to be yes
+    end
+end

@@ -189,8 +189,12 @@ test "tokenless verify_view reconciles schema and every witness field"
         marker_included: no,
         allow_unknown: no
     }
-    expect E.verify_view(clean_known).ok to be yes
-    expect E.verify_view(clean_known).verified to be yes
+    set clean_known_result to E.verify_view(clean_known)
+    expect clean_known_result.ok to be no
+    expect clean_known_result.verified to be no
+    expect clean_known_result.registered to be no
+    expect clean_known_result.content_only to be yes
+    expect clean_known_result.content_valid to be yes
     expect E.read_vint_at(clean_known, 0).value to be 0
     expect E.read_vint_at(clean_known, 1).value to be 1
     set clean_unknown to {
@@ -208,7 +212,12 @@ test "tokenless verify_view reconciles schema and every witness field"
         all_ones: yes,
         minimal: yes
     }
-    expect E.verify_view(clean_unknown).ok to be yes
+    set clean_unknown_result to E.verify_view(clean_unknown)
+    expect clean_unknown_result.ok to be no
+    expect clean_unknown_result.verified to be no
+    expect clean_unknown_result.registered to be no
+    expect clean_unknown_result.content_only to be yes
+    expect clean_unknown_result.content_valid to be yes
     expect E.is_unknown_size(clean_unknown) to be yes
     expect E.read_vint_at(clean_unknown, 0).unknown to be yes
     // Contradictory derived metadata on an unknown sentinel fails both paths.

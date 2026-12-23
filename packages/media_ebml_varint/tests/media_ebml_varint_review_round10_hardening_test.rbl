@@ -62,35 +62,104 @@ test "uint records never reinterpret raw bytes as a VINT sentinel"
     expect caught to be yes
 end
 
-test "global multi-scope view pressure reclaims and bulk cleanup works"
+test "global multi-scope view pressure reclaims oldest entries across scopes"
     import media_ebml_varint to E
     set first to E.buffer_view([128, 129], {scope: "pin-scope-0"})
     set index to 0
-    while index < 540
-        set filler to E.buffer_view([191], {scope: "pin-scope-" + to_text(index % 12)})
+    while index < 511
+        set filler to E.buffer_view([191], {scope: "pin-scope-" + to_text((index % 8) + 1)})
         set index to index + 1
     end
-    // The shared 512-entry view cap is reclaimed by global LRU eviction;
-    // synthetic scopes cannot permanently pin it.
-    expect E.verify_view(first).ok to be no
+    // Shared pressure reclaims the globally oldest non-cursor view so a fresh
+    // scope succeeds and the reclaimed handle fails closed.
     set fresh to E.buffer_view([192], {scope: "pin-fresh"})
     expect E.verify_view(fresh).ok to be yes
-    expect E.clear_registry().cleared to be yes
+    expect E.verify_view(first).ok to be no
+    expect E.read_vint_at(fresh, 0).value to be 64
+    // Bare global cleanup is rejected without mutating any live handle.
+    set caught to no
+    try
+        set ignored to E.clear_registry()
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
+    end
+    expect caught to be yes
+    expect E.verify_view(fresh).ok to be yes
+    // Explicit scoped cleanup drops every synthetic scope touched here.
+    set cleared_count to 0
+    set clear_index to 0
+    while clear_index <= 8
+        set cleared_scope to E.clear_registry({scope: "pin-scope-" + to_text(clear_index)})
+        expect cleared_scope.cleared to be yes
+        set cleared_count to cleared_count + cleared_scope.count
+        set clear_index to clear_index + 1
+    end
+    expect cleared_count to be 511
+    set ignored_fresh_clear to E.clear_registry({scope: "pin-fresh"})
     expect E.verify_view(fresh).ok to be no
     set after_clear to E.buffer_view([193], {scope: "pin-after-clear"})
     expect E.verify_view(after_clear).ok to be yes
     expect E.release_view(after_clear).released to be yes
 end
 
-test "global multi-scope cursor pressure reclaims instead of pinning"
+test "global multi-scope cursor pressure reclaims oldest cursor instead of blocking"
     import media_ebml_varint to E
+    set first_cursor to E.vint_cursor([128], {scope: "cursor-pin-keep"})
     set index to 0
-    while index < 512
+    while index < 511
         set scratch to E.vint_cursor([128], {scope: "cursor-pin-" + to_text(index % 8)})
         set index to index + 1
     end
+    // Fresh scope registration succeeds by reclaiming the oldest cursor.
     set fresh_cursor to E.vint_cursor([129], {scope: "cursor-pin-fresh"})
     expect E.cursor_next(fresh_cursor).record.value to be 1
-    expect E.clear_registry().cleared to be yes
+    set reclaimed to no
+    try
+        E.cursor_next(first_cursor)
+    catch error of Runtime failure
+        set reclaimed to yes
+    end
+    expect reclaimed to be yes
+    set caught to no
+    try
+        set ignored to E.clear_registry()
+    catch error of Runtime failure
+        set caught to yes
+    end
+    expect caught to be yes
+    set ignored_cleared_fresh to E.clear_registry({scope: "cursor-pin-fresh"})
+    set clear_index to 0
+    while clear_index < 8
+        set ignored_cleared_cursor to E.clear_registry({scope: "cursor-pin-" + to_text(clear_index)})
+        set clear_index to clear_index + 1
+    end
     expect E.release_cursor(fresh_cursor).released to be no
+end
+test "per-scope cursor quota fails closed without evicting other scopes"
+    import media_ebml_varint to E
+    set anchor_cursor to E.vint_cursor([128], {scope: "cursor-quota-anchor"})
+    set cursors to []
+    set index to 0
+    while index < 128
+        append("cursors", E.vint_cursor([128], {scope: "cursor-quota-full"}))
+        set index to index + 1
+    end
+    set caught to no
+    set message to ""
+    try
+        set overflow_cursor to E.vint_cursor([129], {scope: "cursor-quota-full"})
+    catch error of Runtime failure
+        set caught to yes
+        set message to to_text(failure.message)
+    end
+    expect caught to be yes
+    expect contains(message, "media_ebml_varint:") to be yes
+    expect contains(message, "limit") to be yes
+    // Neither the full scope's handles nor the anchor cursor were evicted.
+    expect E.cursor_next(cursors[0]).record.value to be 0
+    expect E.cursor_next(anchor_cursor).record.value to be 0
+    expect E.clear_registry({scope: "cursor-quota-full"}).count to be 128
+    expect E.clear_registry({scope: "cursor-quota-anchor"}).count to be 1
+    expect E.release_cursor(anchor_cursor).released to be no
 end

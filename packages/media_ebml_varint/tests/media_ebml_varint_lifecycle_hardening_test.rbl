@@ -28,9 +28,15 @@ test "tokenless view records validate every supplied alias and binding"
         end
         expect caught to be yes
     end
-    // A fully consistent tokenless record remains usable and verifies.
+    // A fully consistent tokenless record remains usable, but verify_view
+    // reports it as content-only and never as a registry-verified handle.
     set clean to {kind: "media_ebml_varint.buffer_view", data: [128], bytes: [128], buffer: [128], length: 1, size: 1, scope: "default"}
-    expect E.verify_view(clean).ok to be yes
+    set clean_result to E.verify_view(clean)
+    expect clean_result.ok to be no
+    expect clean_result.verified to be no
+    expect clean_result.registered to be no
+    expect clean_result.content_only to be yes
+    expect clean_result.content_valid to be yes
     expect E.read_vint_at(clean, 0).value to be 0
     // A tokenless record with a binding from another scope is rejected; a
     // token-stripped record cannot smuggle a foreign binding.
@@ -204,7 +210,7 @@ test "forged cursors without binding are rejected and release frees slots physic
     end
 end
 
-test "global cursor capacity is reclaimed across scopes by LRU"
+test "global cursor capacity reclaims LRU so new scopes are not starved"
     import media_ebml_varint to E
     set cursors to []
     set step to 0
@@ -212,14 +218,24 @@ test "global cursor capacity is reclaimed across scopes by LRU"
         append("cursors", E.vint_cursor([128], {scope: "global-cursor-" + to_text(step % 8)}))
         set step to step + 1
     end
-    // Global pressure evicts the oldest cursor instead of permanently
-    // pinning the shared cursor budget across synthetic scopes.
+    // Global pressure reclaims the oldest cursor across synthetic scopes so
+    // a fresh scope can still register instead of being permanently blocked.
     set replacement to E.vint_cursor([129], {scope: "global-cursor-replacement"})
     expect E.cursor_next(replacement).record.value to be 1
-    expect E.release_cursor(cursors[0]).released to be no
-    expect E.release_cursor(replacement).released to be yes
-    // Explicit bulk cleanup reclaims all remaining registrations.
-    expect E.clear_registry().cleared to be yes
+    set reclaimed to no
+    try
+        E.cursor_next(cursors[0])
+    catch error of Runtime failure
+        set reclaimed to yes
+    end
+    expect reclaimed to be yes
+    // Explicit scoped cleanup reclaims the remaining synthetic registrations.
+    set clear_scope to 0
+    while clear_scope < 8
+        expect E.clear_registry({scope: "global-cursor-" + to_text(clear_scope)}).cleared to be yes
+        set clear_scope to clear_scope + 1
+    end
+    set ignored_replacement_clear to E.clear_registry({scope: "global-cursor-replacement"})
     set recovery to E.vint_cursor([128], {scope: "global-cursor-recovery"})
     expect E.cursor_next(recovery).record.value to be 0
     expect E.release_cursor(recovery).released to be yes
