@@ -61,7 +61,16 @@ test "parse and format security options reject malformed types and unknown polic
         {duplicate_policy: []},
         {duplicate_policy: ""},
         {duplicate_policy: "unknown"},
-        {duplicate_policy: "error-ish"}
+        {duplicate_policy: "error-ish"},
+        {strict: yes, duplicate_policy: 42},
+        {strict: yes, duplicate_policy: "unknown"},
+        {strict: yes, duplicate_policy: yes},
+        {strict: no, duplicate_policy: 42},
+        {reject_duplicates: yes, duplicate_policy: []},
+        {reject_duplicate: yes},
+        {strict_: no},
+        {strict: yes, reject_duplicate: yes},
+        {duplicate_policy: "error", strict_: yes}
     ]
     for each options in bad_options
         set message to ""
@@ -106,6 +115,20 @@ test "parse and format security options reject malformed types and unknown polic
         expect parsed.duplicates to be ["a"]
     end
     expect C.parse_content_type("text/plain; a=1; A=2", {strict: no}).duplicates to be ["a"]
+    set combined_message to ""
+    try
+        C.parse_content_type("text/plain; a=1; A=2", {strict: yes, duplicate_policy: "first"})
+    catch error of Runtime failure
+        set combined_message to lowercase(failure.message)
+    end
+    expect contains(combined_message, "web_content_type: duplicate_parameter:") to be yes
+    set policy_wins_message to ""
+    try
+        C.parse_content_type("text/plain; a=1; A=2", {strict: no, duplicate_policy: "ERROR"})
+    catch error of Runtime failure
+        set policy_wins_message to lowercase(failure.message)
+    end
+    expect contains(policy_wins_message, "web_content_type: duplicate_parameter:") to be yes
     set reject_message to ""
     try
         C.parse_content_type("text/plain; a=1; A=2", {reject_duplicates: yes})
@@ -124,6 +147,21 @@ test "parse and format security options reject malformed types and unknown polic
         set message to ""
         try
             C.format_content_type("text/plain", [["b", "2"], ["a", "1"]], options)
+        catch error of Runtime failure
+            set message to lowercase(failure.message)
+        end
+        expect contains(message, "web_content_type: invalid_option:") to be yes
+    end
+    set bad_format_options to [
+        {srot: yes},
+        {sort: yes, strict_: no},
+        {sort: yes, reject_duplicate: yes},
+        {sort: yes, bogus: 1}
+    ]
+    for each options in bad_format_options
+        set message to ""
+        try
+            C.format_content_type("text/plain", [["b", "2"]], options)
         catch error of Runtime failure
             set message to lowercase(failure.message)
         end
@@ -160,14 +198,17 @@ test "all public rejection categories carry the exact package prefix"
         ["text/*", "invalid_media_type"],
         ["text/plain; charset", "invalid_parameter"]
     ]
+    set case_index to 0
     for each pair in raw_inputs
+        expect cases[case_index][1] to be pair[1]
         set message to ""
         try
             C.parse_content_type(pair[0])
         catch error of Runtime failure
             set message to lowercase(failure.message)
         end
-        expect contains(message, "web_content_type: " + pair[1] + ":") to be yes
+        expect contains(message, "web_content_type: " + cases[case_index][1] + ":") to be yes
+        set case_index to case_index + 1
     end
 
     set duplicate_message to ""

@@ -68,32 +68,55 @@ end
 
 test "non-finite numbers are rejected with finite validation"
     import web_content_type as C
-    set nan_message to ""
-    try
-        set nan_value to to_number("nan")
-        C.format_content_type({type: "text/plain", parameters: {n: nan_value}})
-    catch error of Runtime failure
-        set nan_message to lowercase(failure.message)
+    to wct_rf_try_number(make_value)
+        set wct_rf_holder to {ok: no, value: 0, reason: ""}
+        try
+            set wct_rf_holder.value to make_value()
+            set wct_rf_holder.ok to yes
+        catch error of Runtime failure
+            set wct_rf_holder.reason to lowercase(failure.message)
+        end
+        give back wct_rf_holder
     end
-    expect contains(nan_message, "finite") to be yes
+    to wct_rf_number_message(value)
+        set wct_rf_number_msg to ""
+        try
+            C.format_content_type({type: "text/plain", parameters: {n: value}})
+        catch error of Runtime failure
+            set wct_rf_number_msg to lowercase(failure.message)
+        end
+        give back wct_rf_number_msg
+    end
 
-    set inf_message to ""
-    try
-        set inf_value to to_number("inf")
-        C.format_content_type({type: "text/plain", parameters: {n: inf_value}})
-    catch error of Runtime failure
-        set inf_message to lowercase(failure.message)
+    // Real non-finite constructions. Hosts that reject the arithmetic before a
+    // non-finite value exists leave the fixture unconstructed, which is
+    // verified explicitly instead of being mistaken for package rejection.
+    set wct_rf_attempts to [
+        ["nan", to () 0.0 / 0.0 end, to () to_number("nan") end],
+        ["inf", to () 1.0 / 0.0 end, to () 1e308 * 10 end],
+        ["-inf", to () (0 - 1.0) / 0.0 end, to () (0 - 1e308) * 10 end]
+    ]
+    for each wct_rf_case in wct_rf_attempts
+        set wct_rf_construct to wct_rf_try_number(wct_rf_case[1])
+        if wct_rf_construct.ok is no then
+            set wct_rf_construct to wct_rf_try_number(wct_rf_case[2])
+        end
+        if wct_rf_construct.ok then
+            set wct_rf_msg to wct_rf_number_message(wct_rf_construct.value)
+            expect is_number(wct_rf_construct.value) to be yes
+            expect contains(wct_rf_msg, "web_content_type: invalid_parameter:") to be yes
+            expect contains(wct_rf_msg, "finite") to be yes
+        else
+            // Hosts that reject NaN/Infinity construction cannot materialize
+            // the fixture. Never pass vacuously: assert the package-level
+            // finite fail-closed path unconditionally with an out-of-range
+            // numeric value instead.
+            expect length(wct_rf_construct.reason) > 0 to be yes
+            set wct_rf_fallback_msg to wct_rf_number_message(1000000000000001)
+            expect contains(wct_rf_fallback_msg, "web_content_type: invalid_parameter:") to be yes
+            expect contains(wct_rf_fallback_msg, "finite") to be yes
+        end
     end
-    expect contains(inf_message, "finite") to be yes
-
-    set ninf_message to ""
-    try
-        set ninf_value to to_number("-inf")
-        C.format_content_type({type: "text/plain", parameters: {n: ninf_value}})
-    catch error of Runtime failure
-        set ninf_message to lowercase(failure.message)
-    end
-    expect contains(ninf_message, "finite") to be yes
 
     set magnitude_message to ""
     try
@@ -101,7 +124,9 @@ test "non-finite numbers are rejected with finite validation"
     catch error of Runtime failure
         set magnitude_message to lowercase(failure.message)
     end
-    expect contains(magnitude_message, "invalid_parameter") to be yes
+    expect contains(magnitude_message, "web_content_type: invalid_parameter:") to be yes
+    expect contains(magnitude_message, "finite") to be yes
+    expect contains(magnitude_message, "magnitude") to be yes
     expect C.format_content_type({type: "text/plain", parameters: {n: 1000000000000000}}) to be "text/plain; n=1000000000000000"
     expect C.format_content_type({type: "text/plain", parameters: {n: -1000000000000000}}) to be "text/plain; n=-1000000000000000"
 end
@@ -315,11 +340,44 @@ test "null alias containers fall through and case variants are deterministic"
     expect C.get_parameter({parameters: nothing, params: nothing, y: "2"}, "y") to be "2"
     expect C.get_charset({params: nothing, charset: "utf-8"}) to be "utf-8"
 
-    set forward to C.get_charset({CharSet: "utf-8", CHARSET: "iso-8859-1"})
-    set reverse to C.get_charset({CHARSET: "iso-8859-1", CharSet: "utf-8"})
-    expect forward to be reverse
-    expect forward to be "iso-8859-1"
-    expect C.get_parameter({charset: "exact", CharSet: "variant", CHARSET: "other"}, "charset") to be "exact"
+    // Conflicting case variants of security parameters fail closed on every
+    // record/getter path instead of silently choosing a winner.
+    set security_inputs to [
+        {CharSet: "utf-8", CHARSET: "iso-8859-1"},
+        {CHARSET: "iso-8859-1", CharSet: "utf-8"},
+        {charset: "exact", CharSet: "variant", CHARSET: "other"}
+    ]
+    for each security_input in security_inputs
+        set charset_message to ""
+        try
+            C.get_charset(security_input)
+        catch error of Runtime failure
+            set charset_message to lowercase(failure.message)
+        end
+        expect contains(charset_message, "web_content_type: duplicate_parameter:") to be yes
+    end
+
+    // Non-security record maps still select the same deterministic variant.
+    expect C.format_content_type({type: "text/plain", parameters: {x: "1", X: "2"}}) to be "text/plain; x=1"
+    expect C.format_content_type({type: "text/plain", parameters: {X: "2", x: "1"}}) to be "text/plain; x=1"
+    expect C.format_content_type({type: "text/plain", parameters: {X: "2", x: "1"}}, nothing, {sort: no}) to be "text/plain; x=1"
+    expect C.get_parameter({X: "2", x: "1"}, "x") to be "1"
+    expect C.format_content_type({type: "text/plain", parameters: {x: "1", X: "2"}, parameter_order: ["X"]}) to be "text/plain; x=1"
+    set security_records to [
+        {type: "text/plain", parameters: {CharSet: "utf-8", CHARSET: "iso-8859-1"}},
+        {type: "text/plain", parameters: {CHARSET: "iso-8859-1", CharSet: "utf-8"}},
+        {type: "text/plain", parameters: {CharSet: "utf-8", CHARSET: "iso-8859-1"}, parameter_order: ["charset"]},
+        {type: "text/plain", parameters: {boundary: "a", Boundary: "b"}}
+    ]
+    for each security_record in security_records
+        set record_message to ""
+        try
+            C.format_content_type(security_record)
+        catch error of Runtime failure
+            set record_message to lowercase(failure.message)
+        end
+        expect contains(record_message, "web_content_type: duplicate_parameter:") to be yes
+    end
 end
 
 test "duplicate parameter_order entries are deduplicated before formatting"

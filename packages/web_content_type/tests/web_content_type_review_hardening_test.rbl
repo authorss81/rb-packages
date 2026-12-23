@@ -21,6 +21,87 @@ test "getters only expose text parameter values"
     expect C.get_charset(parsed) to be "utf-8"
 end
 
+test "getters reject unsanitized record text values"
+    import web_content_type as C
+    set crlf_message to ""
+    try
+        C.get_charset({Charset: "utf-8\r\nSet-Cookie: x"})
+    catch error of Runtime failure
+        set crlf_message to lowercase(failure.message)
+    end
+    expect contains(crlf_message, "web_content_type: injection:") to be yes
+
+    set control_message to ""
+    try
+        C.get_parameter({x: "a\u0000b"}, "x")
+    catch error of Runtime failure
+        set control_message to lowercase(failure.message)
+    end
+    expect contains(control_message, "web_content_type: invalid_control:") to be yes
+
+    set nel_message to ""
+    try
+        C.get_parameter({x: "a\u0085b"}, "x")
+    catch error of Runtime failure
+        set nel_message to lowercase(failure.message)
+    end
+    expect contains(nel_message, "web_content_type: injection:") to be yes
+end
+
+test "explicit sort option controls record parameter maps"
+    import web_content_type as C
+    set record_params to collections.namedtuple(["b", "a"], ["2", "1"])
+    expect C.format_content_type({type: "text/plain", parameters: record_params}) to be "text/plain; a=1; b=2"
+    expect C.format_content_type({type: "text/plain", parameters: record_params}, nothing, {sort: yes}) to be "text/plain; a=1; b=2"
+    expect C.format_content_type({type: "text/plain", parameters: record_params}, nothing, {sort: no}) to be "text/plain; b=2; a=1"
+    expect C.format_content_type({type: "text/plain", parameters: record_params, parameter_order: ["b", "a"]}, nothing, {sort: no}) to be "text/plain; b=2; a=1"
+end
+
+test "duplicate_policy option is bounded and scanned before normalization"
+    import web_content_type as C
+    set huge_parts to []
+    set index to 0
+    while index < 9000
+        set huge_parts to push(huge_parts, "a")
+        set index to index + 1
+    end
+    set huge_policy to text.join(huge_parts, "")
+    set huge_message to ""
+    try
+        C.parse_content_type("text/plain", {duplicate_policy: huge_policy})
+    catch error of Runtime failure
+        set huge_message to lowercase(failure.message)
+    end
+    expect contains(huge_message, "web_content_type: invalid_option:") to be yes
+    expect contains(huge_message, "limit") to be yes
+
+    set crlf_message to ""
+    try
+        C.parse_content_type("text/plain", {duplicate_policy: "error\r\nX: y"})
+    catch error of Runtime failure
+        set crlf_message to lowercase(failure.message)
+    end
+    expect contains(crlf_message, "web_content_type: invalid_option:") to be yes
+
+    set control_message to ""
+    try
+        C.parse_content_type("text/plain", {duplicate_policy: "error\u0000"})
+    catch error of Runtime failure
+        set control_message to lowercase(failure.message)
+    end
+    expect contains(control_message, "web_content_type: invalid_option:") to be yes
+end
+
+test "explicit parameters clear inherited parameter_order"
+    import web_content_type as C
+    set inherited to collections.namedtuple(["type", "parameters", "parameter_order"], ["text/plain", {a: "1", b: "2"}, ["b", "a"]])
+    expect C.format_content_type(inherited) to be "text/plain; b=2; a=1"
+    expect C.format_content_type(inherited, {a: "1", b: "2"}) to be "text/plain; a=1; b=2"
+    expect C.format_content_type(inherited, {a: "1", b: "2"}, {sort: no}) to be "text/plain; a=1; b=2"
+    set stale to collections.namedtuple(["type", "parameters", "parameter_order"], ["text/plain", {x: "1", y: "2"}, ["stale", "y"]])
+    expect C.format_content_type(stale, {x: "1", y: "2"}) to be "text/plain; x=1; y=2"
+end
+
 test "has_parameter presence matches get_parameter text semantics"
     import web_content_type as C
     expect C.has_parameter({x: nothing}, "x") to be no
@@ -211,7 +292,7 @@ test "malformed parameter_order shapes fail closed instead of disabling sorting"
     // otherwise discard it, and even when parameters are absent.
     set sort_message to ""
     try
-        C.format_content_type({type: "text/plain", parameters: {b: "2", a: "1"}, parameter_order: "bogus"}, {sort: yes})
+        C.format_content_type({type: "text/plain", parameters: {b: "2", a: "1"}, parameter_order: "bogus"}, nothing, {sort: yes})
     catch error of Runtime failure
         set sort_message to lowercase(failure.message)
     end
@@ -306,4 +387,294 @@ test "error paths abort with catchable Runtime failures on hostile input"
         expect contains(lowercase(failure.message), "web_content_type: invalid_parameter:") to be yes
     end
     expect failures to be 4
+end
+
+test "adversarial long common-prefix record keys are budget-bounded before grouping"
+    import web_content_type as C
+    set pieces to []
+    set index to 0
+    while index < 8192
+        set pieces to push(pieces, "a")
+        set index to index + 1
+    end
+    set long_tail to text.join(pieces, "")
+
+    // 64 distinct near-maximum-length common-prefix names each fit alone,
+    // but their cumulative minimum serialized size exceeds the output budget.
+    // The budget must reject them during the initial key scan/grouping rather
+    // than running quadratic case-variant normalization first.
+    set names to []
+    set values to []
+    set index to 0
+    while index < 64
+        set prefix to "k" + to_text(index)
+        set name to prefix + text.slice(long_tail, 0, 8189 - length(prefix))
+        set names to push(names, name)
+        set values to push(values, "v")
+        set index to index + 1
+    end
+    set parameters to collections.namedtuple(names, values)
+    set message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: parameters})
+    catch error of Runtime failure
+        set message to lowercase(failure.message)
+    end
+    expect contains(message, "invalid_parameter") to be yes
+    expect contains(message, "output length limit") to be yes
+
+    // A single maximum-length key also fails the minimum fragment budget.
+    set max_name to text.slice(long_tail, 0, 8192)
+    set max_parameters to collections.namedtuple([max_name], ["v"])
+    set max_message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: max_parameters})
+    catch error of Runtime failure
+        set max_message to lowercase(failure.message)
+    end
+    expect contains(max_message, "invalid_parameter") to be yes
+    expect contains(max_message, "output length limit") to be yes
+end
+
+test "long case-variant record keys collapse once and agree with getters"
+    import web_content_type as C
+    set pieces to []
+    set index to 0
+    while index < 1024
+        set pieces to push(pieces, "a")
+        set index to index + 1
+    end
+    set suffix to text.join(pieces, "")
+    set names to []
+    set values to []
+    set index to 0
+    while index < 64
+        set mask to index
+        set prefix to ""
+        set bit to 0
+        while bit < 6
+            if mask % 2 is 1 then
+                set prefix to prefix + "A"
+            else
+                set prefix to prefix + "a"
+            end
+            set mask to math.floor(mask / 2)
+            set bit to bit + 1
+        end
+        set names to push(names, prefix + suffix)
+        set values to push(values, to_text(index))
+        set index to index + 1
+    end
+    set parameters to collections.namedtuple(names, values)
+    set normalized to "aaaaaa" + suffix
+    set expected to "text/plain; " + normalized + "=0"
+    expect C.format_content_type({type: "text/plain", parameters: parameters}) to be expected
+    expect C.get_parameter(parameters, normalized) to be "0"
+    expect C.has_parameter(parameters, normalized) to be yes
+    // A normalized duplicate carrying a non-text value is rejected instead of
+    // being silently dropped during case-variant selection.
+    set mixed to collections.namedtuple(["x", "X"], [42, "1"])
+    set mixed_message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: mixed})
+    catch error of Runtime failure
+        set mixed_message to lowercase(failure.message)
+    end
+    expect contains(mixed_message, "web_content_type: invalid_parameter:") to be yes
+    expect C.get_parameter(mixed, "x") to be "1"
+    set reverse_mixed to collections.namedtuple(["X", "x"], ["1", nothing])
+    set reverse_message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: reverse_mixed})
+    catch error of Runtime failure
+        set reverse_message to lowercase(failure.message)
+    end
+    expect contains(reverse_message, "web_content_type: invalid_parameter:") to be yes
+    expect C.get_parameter(reverse_mixed, "x") to be "1"
+end
+
+test "list-form 64 pairs enforce the exact output budget with escaping"
+    import web_content_type as C
+    to wct_lf_repeat(piece, count)
+        set wct_lf_parts to []
+        set wct_lf_index to 0
+        while wct_lf_index < count
+            set wct_lf_parts to push(wct_lf_parts, piece)
+            set wct_lf_index to wct_lf_index + 1
+        end
+        give back text.join(wct_lf_parts, "")
+    end
+    set quote_value to wct_lf_repeat("\"", 60)
+    set slash_value to wct_lf_repeat("\\", 60)
+    set exact_pairs to []
+    set index to 0
+    while index < 64
+        if index % 2 is 0 then
+            set pairs_value to quote_value
+        else
+            set pairs_value to slash_value
+        end
+        set exact_pairs to push(exact_pairs, ["k" + to_text(index), pairs_value])
+        set index to index + 1
+    end
+    set exact_out to C.format_content_type("text/plain", exact_pairs)
+    expect length(exact_out) to be 8192
+    expect text.slice(exact_out, 0, 13) to be "text/plain; k"
+
+    set over_pairs to []
+    set index to 0
+    while index < 64
+        if index is 63 then
+            set pairs_value to quote_value + "a"
+        else if index % 2 is 0 then
+            set pairs_value to quote_value
+        else
+            set pairs_value to slash_value
+        end
+        set over_pairs to push(over_pairs, ["k" + to_text(index), pairs_value])
+        set index to index + 1
+    end
+    set over_message to ""
+    try
+        C.format_content_type("text/plain", over_pairs)
+    catch error of Runtime failure
+        set over_message to lowercase(failure.message)
+    end
+    expect contains(over_message, "web_content_type: invalid_parameter:") to be yes
+    expect contains(over_message, "output length limit") to be yes
+end
+
+test "typed failures use an assertion-independent carrier"
+    import web_content_type as C
+    set checks to 0
+    try
+        C.parse_content_type("text/plain\r\nX: y")
+    catch error of Runtime failure
+        set checks to checks + 1
+        expect contains(lowercase(failure.message), "web_content_type: injection:") to be yes
+    end
+    try
+        C.get_parameter("text/plain", 9)
+    catch error of Runtime failure
+        set checks to checks + 1
+        expect contains(lowercase(failure.message), "web_content_type: invalid_argument:") to be yes
+    end
+    try
+        C.format_content_type("text/plain", [["x", "1"]], {bogus: yes})
+    catch error of Runtime failure
+        set checks to checks + 1
+        expect contains(lowercase(failure.message), "web_content_type: invalid_option:") to be yes
+    end
+    expect checks to be 3
+end
+
+test "option records and has_parameter malformed inputs are bounded"
+    import web_content_type as C
+    set option_names to []
+    set option_values to []
+    set index to 0
+    while index < 65
+        set option_names to push(option_names, "o" + to_text(index))
+        set option_values to push(option_values, yes)
+        set index to index + 1
+    end
+    set big_options to collections.namedtuple(option_names, option_values)
+    set big_message to ""
+    try
+        C.parse_content_type("text/plain", big_options)
+    catch error of Runtime failure
+        set big_message to lowercase(failure.message)
+    end
+    expect contains(big_message, "web_content_type: invalid_option:") to be yes
+    expect contains(big_message, "too many") to be yes
+
+    set long_option to "o"
+    set index to 0
+    while index < 8192
+        set long_option to long_option + "a"
+        set index to index + 1
+    end
+    set long_options to collections.namedtuple([long_option], [yes])
+    set long_message to ""
+    try
+        C.format_content_type("text/plain", [["x", "1"]], long_options)
+    catch error of Runtime failure
+        set long_message to lowercase(failure.message)
+    end
+    expect contains(long_message, "web_content_type: invalid_option:") to be yes
+    expect contains(long_message, "limit") to be yes
+
+    set malformed_message to ""
+    try
+        C.has_parameter("text/plain; x=\"unterminated", 9)
+    catch error of Runtime failure
+        set malformed_message to lowercase(failure.message)
+    end
+    expect contains(malformed_message, "web_content_type: malformed_quoted_string:") to be yes
+    expect C.has_parameter("text/plain", 9) to be no
+    expect C.has_parameter({}, 9) to be no
+
+    set missing_message to ""
+    try
+        C.has_parameter(nothing, 9)
+    catch error of Runtime failure
+        set missing_message to lowercase(failure.message)
+    end
+    expect contains(missing_message, "web_content_type: invalid_input:") to be yes
+end
+
+test "plain parameter budget excludes skipped structural fields"
+    import web_content_type as C
+    set names to ["ok", "error", "type"]
+    set values to [yes, "", "text/plain"]
+    set index to 0
+    while index < 64
+        set names to push(names, "k" + to_text(index))
+        set values to push(values, "v" + to_text(index))
+        set index to index + 1
+    end
+    set full_record to collections.namedtuple(names, values)
+    expect C.get_parameter(full_record, "k0") to be "v0"
+    expect C.get_parameter(full_record, "k63") to be "v63"
+    expect C.has_parameter(full_record, "k63") to be yes
+    expect C.get_parameter(full_record, "ok") is nothing to be yes
+    expect C.get_parameter(full_record, "type") is nothing to be yes
+
+    set overflow_names to ["ok", "error", "type"]
+    set overflow_values to [yes, "", "text/plain"]
+    set index to 0
+    while index < 65
+        set overflow_names to push(overflow_names, "k" + to_text(index))
+        set overflow_values to push(overflow_values, "v" + to_text(index))
+        set index to index + 1
+    end
+    set overflow_record to collections.namedtuple(overflow_names, overflow_values)
+    set overflow_message to ""
+    try
+        C.get_parameter(overflow_record, "k0")
+    catch error of Runtime failure
+        set overflow_message to lowercase(failure.message)
+    end
+    expect contains(overflow_message, "web_content_type: invalid_parameter:") to be yes
+    expect contains(overflow_message, "too many parameters") to be yes
+end
+
+test "parsed-shape records with nil aliases normalize consistently"
+    import web_content_type as C
+    set nil_parameters to {ok: yes, error: "", type: "text/plain", parameters: nothing, x: "1"}
+    set nil_params to {ok: yes, error: "", type: "text/plain", params: nothing, x: "1"}
+    set nil_both to {ok: yes, error: "", type: "text/plain", parameters: nothing, params: nothing, x: "1"}
+    for each record in [nil_parameters, nil_params, nil_both]
+        expect C.get_parameter(record, "x") to be "1"
+        expect C.has_parameter(record, "x") to be yes
+        expect C.get_parameter(record, "x", "fallback") to be "1"
+    end
+    set malformed_alias to {ok: yes, error: "", type: "text/plain", parameters: "bad", x: "1"}
+    set malformed_message to ""
+    try
+        C.get_parameter(malformed_alias, "x")
+    catch error of Runtime failure
+        set malformed_message to lowercase(failure.message)
+    end
+    expect contains(malformed_message, "web_content_type: invalid_parameter:") to be yes
 end

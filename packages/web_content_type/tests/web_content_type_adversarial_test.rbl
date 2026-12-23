@@ -38,21 +38,23 @@ test "malformed parameters and params alias containers raise invalid_parameter"
         end
         expect contains(lowercase(message), "invalid_parameter") to be yes
     end
-    set get_message to ""
-    try
-        C.get_parameter({parameters: 42}, "x")
-    catch error of Runtime failure
-        set get_message to failure.message
-    end
-    expect contains(lowercase(get_message), "invalid_parameter") to be yes
+    // Plain parameter bags may use the valid token names parameters/params;
+    // only structurally recognized alias containers are parsed as wrappers.
+    expect C.get_parameter({parameters: 42}, "x") is nothing to be yes
+    expect C.get_parameter({parameters: "1", x: "2"}, "x") to be "2"
+    expect C.get_parameter({parameters: "1", x: "2"}, "parameters") to be "1"
+    expect C.has_parameter({parameters: "1", x: "2"}, "parameters") to be yes
+    expect C.has_parameter({params: "bad"}, "x") to be no
+    expect C.get_parameter({params: "bad"}, "params") to be "bad"
+    expect C.has_parameter({params: "bad"}, "params") to be yes
 
-    set has_message to ""
+    set malformed_parsed_message to ""
     try
-        C.has_parameter({params: "bad"}, "x")
+        C.get_parameter({ok: yes, error: "", type: "text/plain", parameters: 42}, "x")
     catch error of Runtime failure
-        set has_message to failure.message
+        set malformed_parsed_message to failure.message
     end
-    expect contains(lowercase(has_message), "invalid_parameter") to be yes
+    expect contains(lowercase(malformed_parsed_message), "invalid_parameter") to be yes
 end
 
 test "numbers must be finite and within the supported magnitude range"
