@@ -168,9 +168,9 @@ test "full mode validates raw env and home shell syntax at every depth"
     expect S.expand_tilde("~/x", {HOME: "/home/" + d + "(id)"}, "full").error_code to be "command_substitution"
     expect S.expand_full("~alice/x", {HOME_alice: "/home/" + d + "(id)"}).error_code to be "command_substitution"
     expect S.expand_full("~bob/x", {users: {bob: "/home/" + d + "(id)"}}).error_code to be "command_substitution"
-    // Literal non-dollar value forms remain permitted in full mode.
-    expect S.expand_full(d + "A", {A: "tick`x"}) to be "tick`x"
-    expect S.expand_full(d + "A", {A: "quote't and \"double\""}) to be "quote't and \"double\""
+    // Non-dollar shell-active value syntax must also fail closed in full mode.
+    expect S.expand_full(d + "A", {A: "tick`x"}).error_code to be "command_substitution"
+    expect S.expand_full(d + "A", {A: "quote't and \"double\""}).error_code to be "invalid_syntax"
 end
 test "file URL and percent-encoded PATH-list operands stay guarded"
     import sys_shellexpand to S

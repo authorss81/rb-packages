@@ -412,9 +412,10 @@ test "strict provenance budget exhaustion reports truncated origin instead of po
     expect truncated.error_code to be "partial_expansion"
     expect truncated.unresolved to be ["C"]
     expect contains(truncated.value, d + "C") to be no
+    // A remaining undefined reference is not expandable at any depth, so it
+    // is complete literal output rather than max_depth truncation.
     set final_missing to S.expand_full(d + "A", {A: d + "MISSING"}, {strict: yes, max_depth: 1})
-    expect final_missing.ok to be no
-    expect final_missing.error_code to be "max_depth_exceeded"
+    expect final_missing to be d + "MISSING"
     set boundary_names to ["V0", "V1", "V2", "V3", "V4", "V5", "V6", "V7"]
     set boundary_values to [d + "V1", d + "V2", d + "V3", d + "V4", d + "V5", d + "V6", d + "V7", "done"]
     set boundary_env to collections.namedtuple(boundary_names, boundary_values)
@@ -453,4 +454,44 @@ test "reserved Windows names with trailing spaces before extensions are rejected
         expect bad.error_code to be "unsafe_home"
     end
     expect S.expand_str("/home/a/CONsole .txt", {}) to be "/home/a/CONsole .txt"
+end
+// Review follow-up: opaque URI schemes are an explicit non-path policy and
+// must not blanket-exempt ADS-like bare colon tokens under guard_path.
+test "opaque URI lookalikes cannot bypass the Windows ADS colon guard"
+    import sys_shellexpand to S
+    set d to "$"
+    set x to "X"
+    for each bad in ["mailto:secret", "tel:stream", "urn:foo", "sms:word", "sip:host", "xmpp:node", "news:group"]
+        set result to S.expand_env(d + x, {X: bad}, {guard_path: yes})
+        expect result.ok to be no
+        expect result.error_code to be "unsafe_home"
+    end
+    for each good in ["mailto:user@example.com", "urn:isbn:0451450523", "tel:+15551234567", "sms:+15551234567", "sip:alice@example.com", "xmpp:alice@example.com", "news:comp.lang.python"]
+        expect S.expand_env(d + x, {X: good}, {guard_path: yes}) to be good
+    end
+    expect S.expand_env(d + x, {X: "/home/a/file:secret"}, {guard_path: yes}).error_code to be "unsafe_home"
+end
+// Review follow-up: scalar sort keys align prepared-table ordering with the
+// binary-search comparator on both UTF-8 and UTF-16 host sort implementations.
+test "astral and BMP boundary record keys sort and binary-search consistently"
+    import sys_shellexpand to S
+    set ascii_key to "A"
+    set bmp_low to "\uE100"
+    set bmp_high to "\uFFFD"
+    set astral_low to bytes.text([240, 144, 128, 128])
+    set astral_high to bytes.text([240, 159, 152, 128])
+    set names to [astral_high, bmp_low, astral_low, ascii_key, bmp_high]
+    set values to ["astral-high", "bmp-low", "astral-low", "ascii", "bmp-high"]
+    set table to S._sse_record_table_build(names, values)
+    expect table.names to be [ascii_key, bmp_low, bmp_high, astral_low, astral_high]
+    expect S._sse_prepared_list_lookup(table, astral_low).value to be "astral-low"
+    expect S._sse_prepared_list_lookup(table, astral_high).value to be "astral-high"
+    expect S._sse_prepared_list_lookup(table, bmp_low).value to be "bmp-low"
+    expect S._sse_prepared_list_lookup(table, bmp_high).value to be "bmp-high"
+    expect S._sse_prepared_list_lookup(table, ascii_key).value to be "ascii"
+    expect S._sse_prepared_list_lookup(table, bytes.text([240, 159, 152, 129])).found to be no
+    set record_env to collections.namedtuple(names, values)
+    set prepared to S.prepare_environment(record_env, {})
+    expect S.lookup_prepared(prepared, "A", {}).value to be "ascii"
+    expect S.release_prepared(prepared).released to be yes
 end

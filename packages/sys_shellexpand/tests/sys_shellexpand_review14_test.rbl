@@ -58,7 +58,7 @@ test "unguarded tilde expansion preserves literal backslash bytes"
     expect S.expand_str("~/x", {HOME: "/home/u" + bs + "dir" + bs}) to be "/home/u/dir/x"
     expect S.expand_tilde("~alice/.." + bs + "etc", {HOME_alice: "/home/alice"}).error_code to be "path_traversal"
 end
-test "prepared registry bounds retained state and evicts without starving callers"
+test "prepared registry bounds retained state without evicting live capabilities"
     import sys_shellexpand to S
     set piece to "a"
     while length(piece) < 1048576
@@ -67,36 +67,46 @@ test "prepared registry bounds retained state and evicts without starving caller
     set chunk to text.slice(piece, 0, 1048576)
     set protected to S.prepare_environment({A: "protected"}, {})
     expect S.lookup_prepared(protected, "A", {}).value to be "protected"
+    set created to []
     set first_big to nothing
-    set previous_big to nothing
     set last_big to nothing
+    set failure to nothing
     set idx to 0
-    while idx < 36
+    while idx < 40
         set current to S.prepare_environment({B: chunk}, {})
+        if "error_code" is in keys(current) then
+            set failure to current
+            break
+        end
         if idx is 0 then
             set first_big to current
         end
-        if idx > 0 then
-            set previous_big to last_big
-        end
         set last_big to current
-        expect S.lookup_prepared(protected, "A", {}).value to be "protected"
+        append("created", current)
         set idx to idx + 1
     end
-    // The newest large state, the oldest large state from the other caller,
-    // and the repeatedly used small state remain usable even after ~36 MiB
-    // of large preparations pressure the 32 MiB global retained-state budget.
-    expect S.lookup_prepared(last_big, "B", {}).value to be chunk
-    expect S.lookup_prepared(first_big, "B", {}).value to be chunk
+    // Capacity pressure fails new minting instead of evicting a live token.
+    expect failure is not nothing to be yes
+    expect failure.ok to be no
+    expect failure.error_code to be "invalid_argument"
+    expect contains(failure.message, "no capacity") to be yes
+    expect length(created) >= 20 to be yes
+    expect length(created) < 40 to be yes
     expect S.lookup_prepared(protected, "A", {}).value to be "protected"
-    // Recent excess entries were evicted instead of accumulating unbounded
-    // module-global state.
-    set evicted to S.lookup_prepared(previous_big, "B", {})
-    expect evicted.ok to be no
-    expect evicted.error_code to be "capability_invalid"
-    expect S.release_prepared(protected).released to be yes
+    expect S.lookup_prepared(first_big, "B", {}).value to be chunk
+    expect S.lookup_prepared(last_big, "B", {}).value to be chunk
+    // Releasing one capability restores exactly one mintable slot.
     expect S.release_prepared(first_big).released to be yes
-    expect S.release_prepared(last_big).released to be yes
+    set reused to S.prepare_environment({C: "reused"}, {})
+    expect "error_code" is in keys(reused) to be no
+    expect S.lookup_prepared(reused, "C", {}).value to be "reused"
+    expect S.lookup_prepared(protected, "A", {}).value to be "protected"
+    expect S.lookup_prepared(first_big, "B", {}).error_code to be "capability_invalid"
+    expect S.release_prepared(reused).released to be yes
+    for each item in created
+        S.release_prepared(item)
+    end
+    expect S.release_prepared(protected).released to be yes
     // A single oversized prepared scope is rejected by the per-scope
     // accounting cap rather than consuming the global budget.
     set control_piece to "\u0001"

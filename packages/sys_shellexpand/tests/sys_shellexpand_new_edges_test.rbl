@@ -58,11 +58,11 @@ test "expand_full keeps escaped backticks literal instead of rejecting them"
     expect S.expand_full("\"\\`cmd\\`\"", {}, "strict") to be "\"`cmd`\""
     expect S.expand_full("`cmd`", {}).error_code to be "command_substitution"
 end
-test "expand_str keeps inserted shell syntax literal in single mode and rejects it in full mode"
+test "expand_str rejects inserted shell syntax in strict single mode and full mode"
     import sys_shellexpand to S
     set d to "$"
     set env to {A: d + "(echo hi)"}
-    expect S.expand_str(d + "A", env, "strict") to be d + "(echo hi)"
+    expect S.expand_str(d + "A", env, "strict").error_code to be "command_substitution"
     expect S.expand_str(d + "A", env, "full").error_code to be "command_substitution"
     expect S.expand_str(d + "A", env, {full: yes, strict: yes}).error_code to be "command_substitution"
     expect S.expand_str("~//server", {HOME: "/"}).error_code to be "unsafe_home"

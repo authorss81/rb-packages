@@ -116,6 +116,8 @@ test "unresolved error payloads stay bounded in count and total size"
         set target to "M" + to_text(idx) + "_" + suffix
         append("names", name)
         append("values", d + target + " ")
+        append("names", target)
+        append("values", "ok")
         append("parts", d + name + " ")
         set idx to idx + 1
     end

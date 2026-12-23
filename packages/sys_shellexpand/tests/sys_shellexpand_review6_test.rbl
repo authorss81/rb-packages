@@ -59,14 +59,14 @@ test "lookup_var honors guard_path and rejects unsafe values by default"
     expect S.lookup_var("A", {A: "/home/ok"}, {guard_path: yes}) to be "/home/ok"
 end
 
-test "full-mode preserves literal backslash quote and backtick from env values"
+test "full-mode validates shell-active quote and backtick env values while preserving escapes"
     import sys_shellexpand to S
     set d to "$"
-    // values containing backslash/quote/backtick must remain literal after full expansion
+    // balanced escapes stay literal, while shell-active quote/backtick values fail closed
     set env to {A: "a\\b", B: "say\"hi", C: "tick`x", D: d + "A"}
     expect S.expand_full(d + "A", env, {guard_path: no}) to be "a\\b"
-    expect S.expand_full(d + "B", env, {guard_path: no}) to be "say\"hi"
-    expect S.expand_full(d + "C", env, {guard_path: no}) to be "tick`x"
+    expect S.expand_full(d + "B", env, {guard_path: no}).error_code to be "invalid_syntax"
+    expect S.expand_full(d + "C", env, {guard_path: no}).error_code to be "command_substitution"
     // nested reference resolves but inserted literal chars from value stay literal
     expect S.expand_full(d + "D", env, {guard_path: no}) to be "a\\b"
     // value with $ should not be re-expanded as a new reference in single pass
@@ -147,8 +147,9 @@ test "full-mode nested value protection preserves literal escapes across passes"
     set env to {A: d + "B", B: "x\\\"y"}
     set r to S.expand_full(d + "A", env, {guard_path: no})
     expect r to be "x\\\"y"
-    // Literal single quote in value should not start quoting
+    // Unmatched single quote in value fails closed instead of toggling quoting
     set env2 to {A: d + "B", B: "it's", C: "ok"}
     set r2 to S.expand_full(d + "A-" + d + "C", env2, {guard_path: no})
-    expect r2 to be "it's-ok"
+    expect r2.ok to be no
+    expect r2.error_code to be "invalid_syntax"
 end

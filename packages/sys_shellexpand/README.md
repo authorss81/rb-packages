@@ -285,14 +285,19 @@ Prepared environments are valid **only** with `lookup_prepared` and
 `expand_env`, `expand_full`, `expand_str` or `lookup_var` is a boundary misuse:
 it fails closed with `capability_invalid` and revokes that misused token.
 Unrelated live capabilities survive ordinary expansion calls and are not
-cleared by them; they remain usable until released or evicted from the bounded
-registry. Each prepared scope is capped at 16 MiB of serialized retained state
-and the module-wide registry is capped at 32 MiB; under capacity or token-count
-pressure the least-used live binding (newest first on ties) is evicted so a
-single caller's churn cannot evict older capabilities held by another caller or
-grow retained memory without bound. Capability validation is O(1) (the state
-digest is computed once at creation and cached in an immutable binding) and
-uses constant-time comparison for secret-derived capability/token values.
+cleared by them; they remain usable until explicitly released. Each prepared
+scope is capped at 16 MiB of serialized retained state and the module-wide
+registry is capped at 32 MiB and 4096 live tokens. Live capabilities are never
+silently evicted: once a budget or token slot limit is reached, new preparation
+fails closed with a structured `invalid_argument` error while every issued
+handle stays valid; releasing a handle restores its slot. Registry operations
+are synchronous and atomic per public call under the Redblue single-threaded
+execution model, and callers must not share one prepared capability across
+parallel host threads without external serialization. Capability validation is
+O(1) (the state digest is computed once at creation and cached in an immutable
+binding) and uses constant-time comparison for secret-derived capability/token
+values. Numeric environment values serialize to one canonical plain-decimal
+form (no exponent notation, no negative zero, no trailing `.0`).
 
 ## Attribution
 

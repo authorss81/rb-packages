@@ -44,12 +44,18 @@ module sys_shellexpand
     constant SSE_MAX_PREPARED_TOKENS to 4096
     // Bounded retained prepared-state budgets: one prepared scope/environment
     // may retain at most 16 MiB of serialized state, and the whole module
-    // registry at most 32 MiB. Oldest-used capabilities are evicted in LRU
-    // order under pressure so a single caller cannot retain unbounded memory
-    // or permanently starve another caller from minting a capability.
+    // registry at most 32 MiB. Live capabilities are never silently evicted:
+    // once either budget or the token-slot cap is reached, new preparation
+    // fails closed with a structured invalid_argument error while all issued
+    // handles remain valid until explicitly released. All registry mutations
+    // are synchronous and atomic per public call; callers must not assume
+    // cross-host parallel execution of the same module instance.
     constant SSE_MAX_PREPARED_SCOPE_CHARS to 16777216
     constant SSE_MAX_PREPARED_TOTAL_CHARS to 33554432
-    constant SSE_PREPARED_MIN_DISTINCT_HEX to 8
+    constant SSE_PREPARED_MIN_DISTINCT_HEX to 11
+    constant SSE_PREPARED_MAX_NIBBLE_REPEAT to 9
+    constant SSE_PREPARED_MIN_UNION_HEX to 14
+    constant SSE_PREPARED_MAX_SHARED_HEX_POSITIONS to 8
     constant SSE_HEX_CHARS to "0123456789abcdefABCDEF"
     constant SSE_UUID_VARIANT_CHARS to "89abAB"
     constant SSE_BUILDER_FLUSH to 4096
@@ -77,9 +83,9 @@ module sys_shellexpand
     // Central compatibility-normalization alias table (NFKC/NFKD and
     // host-path equivalents that a host normalizer may fold onto ASCII
     // separators, dots, ellipses, or colons).
-    constant SSE_PATH_ALIAS_FROM to ["\uFF0F", "\uFF3C", "\u2215", "\u2044", "\u29F8", "\uFE68", "\u2026", "\uFE19", "\uFE30", "\u2025", "\uFF0E", "\u2024", "\uFE52", "\uFE12", "\u3002", "\uFF61", "\u2A74", "\uFF1A", "\uFE55", "\uFE13"]
-    constant SSE_PATH_ALIAS_TO to ["/", "\\", "/", "/", "/", "\\", "...", "...", "..", "..", ".", ".", ".", ".", ".", ".", "::=", ":", ":", ":"]
-    constant SSE_PATH_ALIAS_PATTERN to "[\\uFF0F\\uFF3C\\u2215\\u2044\\u29F8\\uFE68\\u2026\\uFE19\\uFE30\\u2025\\uFF0E\\u2024\\uFE52\\uFE12\\u3002\\uFF61\\u2A74\\uFF1A\\uFE55\\uFE13]"
+    constant SSE_PATH_ALIAS_FROM to ["\uFF0F", "\uFF3C", "\u2215", "\u2044", "\u29F8", "\uFE68", "\u2026", "\uFE19", "\uFE30", "\u2025", "\uFF0E", "\u2024", "\uFE52", "\uFE12", "\u3002", "\uFF61", "\u2A74", "\uFF1A", "\uFE55", "\uFE13", "\u02D0", "\u02F8", "\u1365", "\u1804", "\u205D", "\u2236", "\u2237", "\u2238", "\u2239", "\u223A", "\u2254", "\u2255", "\u2360", "\u2982", "\u2AF6", "\uA6F4", "\uA789", "𐞁", "𑂼", "𒑱", "𒑲", "𝪊", "󠀺"]
+    constant SSE_PATH_ALIAS_TO to ["/", "\\", "/", "/", "/", "\\", "...", "...", "..", "..", ".", ".", ".", ".", ".", ".", "::=", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":", ":"]
+    constant SSE_PATH_ALIAS_PATTERN to "[\\uFF0F\\uFF3C\\u2215\\u2044\\u29F8\\uFE68\\u2026\\uFE19\\uFE30\\u2025\\uFF0E\\u2024\\uFE52\\uFE12\\u3002\\uFF61\\u2A74\\uFF1A\\uFE55\\uFE13\\u02D0\\u02F8\\u1365\\u1804\\u205D\\u2236\\u2237\\u2238\\u2239\\u223A\\u2254\\u2255\\u2360\\u2982\\u2AF6\\uA6F4\\uA789𐞁𑂼𒑱𒑲𝪊󠀺]"
     // Full Default_Ignorable_Code_Point astral members (TAG characters,
     // shorthand format controls and musical symbol format controls) that
     // host Unicode normalizers and log pipelines may silently drop.
@@ -89,8 +95,8 @@ module sys_shellexpand
     constant SSE_FULLWIDTH_FROM to "\uFF01\uFF02\uFF03\uFF04\uFF05\uFF06\uFF07\uFF08\uFF09\uFF0A\uFF0B\uFF0C\uFF0D\uFF0E\uFF0F\uFF10\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19\uFF1A\uFF1B\uFF1C\uFF1D\uFF1E\uFF1F\uFF20\uFF21\uFF22\uFF23\uFF24\uFF25\uFF26\uFF27\uFF28\uFF29\uFF2A\uFF2B\uFF2C\uFF2D\uFF2E\uFF2F\uFF30\uFF31\uFF32\uFF33\uFF34\uFF35\uFF36\uFF37\uFF38\uFF39\uFF3A\uFF3B\uFF3C\uFF3D\uFF3E\uFF3F\uFF40\uFF41\uFF42\uFF43\uFF44\uFF45\uFF46\uFF47\uFF48\uFF49\uFF4A\uFF4B\uFF4C\uFF4D\uFF4E\uFF4F\uFF50\uFF51\uFF52\uFF53\uFF54\uFF55\uFF56\uFF57\uFF58\uFF59\uFF5A\uFF5B\uFF5C\uFF5D\uFF5E"
     constant SSE_FULLWIDTH_TO to "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
     constant SSE_FULLWIDTH_PATTERN to "[\\uFF01-\\uFF5E]"
-    constant SSE_UNSUPPORTED_NFKC_BMP_PATTERN to "[\\u00A8\\u00AA\\u00AF\\u00B2-\\u00B5\\u00B8-\\u00BA\\u00BC-\\u00BE\\u0132\\u0133\\u013F\\u0140\\u0149\\u017F\\u01C4-\\u01CC\\u01F1-\\u01F3\\u02B0-\\u02B8\\u02D8-\\u02DD\\u02E0-\\u02E4\\u0340\\u0341\\u0343\\u0344\\u0374\\u037A\\u037E\\u0384\\u0385\\u0387\\u03D0-\\u03D6\\u03F0-\\u03F2\\u03F4\\u03F5\\u03F9\\u0587\\u0675-\\u0678\\u0958-\\u095F\\u09DC\\u09DD\\u09DF\\u0A33\\u0A36\\u0A59-\\u0A5B\\u0A5E\\u0B5C\\u0B5D\\u0E33\\u0EB3\\u0EDC\\u0EDD\\u0F0C\\u0F43\\u0F4D\\u0F52\\u0F57\\u0F5C\\u0F69\\u0F73\\u0F75-\\u0F79\\u0F81\\u0F93\\u0F9D\\u0FA2\\u0FA7\\u0FAC\\u0FB9\\u10FC\\u1D2C-\\u1D2E\\u1D30-\\u1D3A\\u1D3C-\\u1D4D\\u1D4F-\\u1D6A\\u1D78\\u1D9B-\\u1DBF\\u1E9A\\u1E9B\\u1F71\\u1F73\\u1F75\\u1F77\\u1F79\\u1F7B\\u1F7D\\u1FBB\\u1FBD-\\u1FC1\\u1FC9\\u1FCB\\u1FCD-\\u1FCF\\u1FD3\\u1FDB\\u1FDD-\\u1FDF\\u1FE3\\u1FEB\\u1FED-\\u1FEF\\u1FF9\\u1FFB\\u1FFD\\u1FFE\\u2011\\u2017\\u2033\\u2034\\u2036\\u2037\\u203C\\u203E\\u2047-\\u2049\\u2057\\u2070\\u2071\\u2074-\\u208E\\u2090-\\u209C\\u20A8\\u2100-\\u2103\\u2105-\\u2107\\u2109-\\u2113\\u2115\\u2116\\u2119-\\u211D\\u2120-\\u2122\\u2124\\u2126\\u2128\\u212A-\\u212D\\u212F-\\u2131\\u2133-\\u2139\\u213B-\\u2140\\u2145-\\u2149\\u2150-\\u217F\\u2189\\u222C\\u222D\\u222F\\u2230\\u2329\\u232A\\u2460-\\u24EA\\u2A0C\\u2A75\\u2A76\\u2ADC\\u2C7C\\u2C7D\\u2D6F\\u2E9F\\u2EF3\\u2F00-\\u2FD5\\u3036\\u3038-\\u303A\\u309B\\u309C\\u309F\\u30FF\\u3131-\\u3163\\u3165-\\u318E\\u3192-\\u319F\\u3200-\\u321E\\u3220-\\u3247\\u3250-\\u327E\\u3280-\\u33FF\\uA69C\\uA69D\\uA770\\uA7F2-\\uA7F4\\uA7F8\\uA7F9\\uAB5C-\\uAB5F\\uAB69\\uF900-\\uFA0D\\uFA10\\uFA12\\uFA15-\\uFA1E\\uFA20\\uFA22\\uFA25\\uFA26\\uFA2A-\\uFA6D\\uFA70-\\uFAD9\\uFB00-\\uFB06\\uFB13-\\uFB17\\uFB1D\\uFB1F-\\uFB36\\uFB38-\\uFB3C\\uFB3E\\uFB40\\uFB41\\uFB43\\uFB44\\uFB46-\\uFBB1\\uFBD3-\\uFD3D\\uFD50-\\uFD8F\\uFD92-\\uFDC7\\uFDF0-\\uFDFC\\uFE10\\uFE11\\uFE14-\\uFE18\\uFE31-\\uFE44\\uFE47-\\uFE51\\uFE54\\uFE56-\\uFE66\\uFE69-\\uFE6B\\uFE70-\\uFE72\\uFE74\\uFE76-\\uFEFC\\uFF5F\\uFF60\\uFF62-\\uFF9F\\uFFA1-\\uFFBE\\uFFC2-\\uFFC7\\uFFCA-\\uFFCF\\uFFD2-\\uFFD7\\uFFDA-\\uFFDC\\uFFE0-\\uFFE6\\uFFE8-\\uFFEE]"
-    constant SSE_UNSUPPORTED_NFKC_ASTRAL_PATTERN to "[𐞁-𐞅𐞇-𐞰𐞲-𐞺𜳖-𜳹𝅗𝅥-𝅘𝅥𝅲𝆹𝅥-𝆺𝅥𝅯𝐀-𝑔𝑖-𝒜𝒞𝒟𝒢𝒥𝒦𝒩-𝒬𝒮-𝒹𝒻𝒽-𝓃𝓅-𝔅𝔇-𝔊𝔍-𝔔𝔖-𝔜𝔞-𝔹𝔻-𝔾𝕀-𝕄𝕆𝕊-𝕐𝕒-𝚥𝚨-𝟋𝟎-𝟿𞀰-𞁭𞸀-𞸃𞸅-𞸟𞸡𞸢𞸤𞸧𞸩-𞸲𞸴-𞸷𞸹𞸻𞹂𞹇𞹉𞹋𞹍-𞹏𞹑𞹒𞹔𞹗𞹙𞹛𞹝𞹟𞹡𞹢𞹤𞹧-𞹪𞹬-𞹲𞹴-𞹷𞹹-𞹼𞹾𞺀-𞺉𞺋-𞺛𞺡-𞺣𞺥-𞺩𞺫-𞺻🄀-🄊🄐-🄮🄰-🅏🅪-🅬🆐🈀-🈂🈐-🈻🉀-🉈🉐🉑🯰-🯹丽-𪘀]"
+    constant SSE_UNSUPPORTED_NFKC_BMP_PATTERN to "[\\u00A8\\u00AA\\u00AF\\u00B2-\\u00B5\\u00B8-\\u00BA\\u00BC-\\u00BE\\u0132-\\u0133\\u013F-\\u0140\\u0149\\u017F\\u01C4-\\u01CC\\u01F1-\\u01F3\\u02B0-\\u02B8\\u02D8-\\u02DD\\u02E0-\\u02E4\\u0340-\\u0341\\u0343-\\u0344\\u0374\\u037A\\u037E\\u0384-\\u0385\\u0387\\u03D0-\\u03D6\\u03F0-\\u03F2\\u03F4-\\u03F5\\u03F9\\u0587\\u0675-\\u0678\\u0958-\\u095F\\u09DC-\\u09DD\\u09DF\\u0A33\\u0A36\\u0A59-\\u0A5B\\u0A5E\\u0B5C-\\u0B5D\\u0E33\\u0EB3\\u0EDC-\\u0EDD\\u0F0C\\u0F43\\u0F4D\\u0F52\\u0F57\\u0F5C\\u0F69\\u0F73\\u0F75-\\u0F79\\u0F81\\u0F93\\u0F9D\\u0FA2\\u0FA7\\u0FAC\\u0FB9\\u10FC\\u1D2C-\\u1D2E\\u1D30-\\u1D3A\\u1D3C-\\u1D4D\\u1D4F-\\u1D6A\\u1D78\\u1D9B-\\u1DBF\\u1E9A-\\u1E9B\\u1F71\\u1F73\\u1F75\\u1F77\\u1F79\\u1F7B\\u1F7D\\u1FBB\\u1FBD-\\u1FC1\\u1FC9\\u1FCB\\u1FCD-\\u1FCF\\u1FD3\\u1FDB\\u1FDD-\\u1FDF\\u1FE3\\u1FEB\\u1FED-\\u1FEF\\u1FF9\\u1FFB\\u1FFD-\\u1FFE\\u2011\\u2017\\u2033-\\u2034\\u2036-\\u2037\\u203C\\u203E\\u2047-\\u2049\\u2057\\u2070-\\u2071\\u2074-\\u208E\\u2090-\\u209C\\u20A8\\u2100-\\u2103\\u2105-\\u2107\\u2109-\\u2113\\u2115-\\u2116\\u2119-\\u211D\\u2120-\\u2122\\u2124\\u2126\\u2128\\u212A-\\u212D\\u212F-\\u2131\\u2133-\\u2139\\u213B-\\u2140\\u2145-\\u2149\\u2150-\\u217F\\u2189\\u222C-\\u222D\\u222F-\\u2230\\u2329-\\u232A\\u2460-\\u24EA\\u2A0C\\u2A75-\\u2A76\\u2ADC\\u2C7C-\\u2C7D\\u2D6F\\u2E9F\\u2EF3\\u2F00-\\u2FD5\\u3036\\u3038-\\u303A\\u309B-\\u309C\\u309F\\u30FF\\u3131-\\u3163\\u3165-\\u318E\\u3192-\\u319F\\u3200-\\u321E\\u3220-\\u3247\\u3250-\\u327E\\u3280-\\u33FF\\uA69C-\\uA69D\\uA770\\uA7F2-\\uA7F4\\uA7F8-\\uA7F9\\uAB5C-\\uAB5F\\uAB69\\uF900-\\uFA0D\\uFA10\\uFA12\\uFA15-\\uFA1E\\uFA20\\uFA22\\uFA25-\\uFA26\\uFA2A-\\uFA6D\\uFA70-\\uFAD9\\uFB00-\\uFB06\\uFB13-\\uFB17\\uFB1D\\uFB1F-\\uFB36\\uFB38-\\uFB3C\\uFB3E\\uFB40-\\uFB41\\uFB43-\\uFB44\\uFB46-\\uFBB1\\uFBD3-\\uFD3D\\uFD50-\\uFD8F\\uFD92-\\uFDC7\\uFDF0-\\uFDFC\\uFE10-\\uFE11\\uFE14-\\uFE18\\uFE31-\\uFE44\\uFE47-\\uFE51\\uFE54\\uFE56-\\uFE66\\uFE69-\\uFE6B\\uFE70-\\uFE72\\uFE74\\uFE76-\\uFEFC\\uFF5F-\\uFF60\\uFF62-\\uFF9F\\uFFA1-\\uFFBE\\uFFC2-\\uFFC7\\uFFCA-\\uFFCF\\uFFD2-\\uFFD7\\uFFDA-\\uFFDC\\uFFE0-\\uFFE6\\uFFE8-\\uFFEE]"
+    constant SSE_UNSUPPORTED_NFKC_ASTRAL_PATTERN to "[𐞂-𐞅𐞇-𐞰𐞲-𐞺𜳖-𜳹𝅗𝅥-𝅘𝅥𝅲𝆹𝅥-𝆺𝅥𝅯𝐀-𝑔𝑖-𝒜𝒞-𝒟𝒢𝒥-𝒦𝒩-𝒬𝒮-𝒹𝒻𝒽-𝓃𝓅-𝔅𝔇-𝔊𝔍-𝔔𝔖-𝔜𝔞-𝔹𝔻-𝔾𝕀-𝕄𝕆𝕊-𝕐𝕒-𝚥𝚨-𝟋𝟎-𝟿𞀰-𞁭𞸀-𞸃𞸅-𞸟𞸡-𞸢𞸤𞸧𞸩-𞸲𞸴-𞸷𞸹𞸻𞹂𞹇𞹉𞹋𞹍-𞹏𞹑-𞹒𞹔𞹗𞹙𞹛𞹝𞹟𞹡-𞹢𞹤𞹧-𞹪𞹬-𞹲𞹴-𞹷𞹹-𞹼𞹾𞺀-𞺉𞺋-𞺛𞺡-𞺣𞺥-𞺩𞺫-𞺻🄀-🄊🄐-🄮🄰-🅏🅪-🅬🆐🈀-🈂🈐-🈻🉀-🉈🉐-🉑🯰-🯹丽-𪘀]"
 
     // Opaque capability secret: derived only from host CSPRNG UUID material
     // (two independently validated, distinct UUIDs), never from predictable
@@ -109,6 +115,12 @@ module sys_shellexpand
     set _sse_prepared_free_head to nothing
     set _sse_prepared_counter to 0
     set _sse_prepared_clock to 0
+    // Tokens minted for internal per-call prepared environments are tracked
+    // and deterministically released when the public entry completes (on
+    // success and every error path), so ordinary expansion calls never leak
+    // capability slots or retained caller environment state.
+    set _sse_internal_scope_depth to 0
+    set _sse_internal_tokens to []
     // Bounded per-call fold caches + precomputed fullwidth lookup pairs for
     // chunked single-pass compatibility folding. Cleared on every public entry
     // point and in its finally block so neither caller paths nor environments
@@ -399,11 +411,41 @@ module sys_shellexpand
         give back yes
     end
 
+    to _sse_prepared_hex_profile(candidate)
+        set sse_php_hex to ""
+        set sse_php_seen to ""
+        set sse_php_i to 0
+        while sse_php_i < 36
+            set sse_php_ch to text.lowercase(text.slice(candidate, sse_php_i, 1))
+            if sse_php_ch is not "-" then
+                set sse_php_hex to sse_php_hex + sse_php_ch
+                if text.index_of(sse_php_seen, sse_php_ch) is nothing then
+                    set sse_php_seen to sse_php_seen + sse_php_ch
+                end
+            end
+            set sse_php_i to sse_php_i + 1
+        end
+        set sse_php_max to 0
+        set sse_php_j to 0
+        while sse_php_j < length(sse_php_seen)
+            set sse_php_c to text.slice(sse_php_seen, sse_php_j, 1)
+            set sse_php_count to length(sse_php_hex) - length(text.replace(sse_php_hex, sse_php_c, ""))
+            if sse_php_count > sse_php_max then
+                set sse_php_max to sse_php_count
+            end
+            set sse_php_j to sse_php_j + 1
+        end
+        give back {hex: sse_php_hex, distinct: length(sse_php_seen), max_repeat: sse_php_max}
+    end
+
     to _sse_prepared_entropy_check(samples)
         // Test hook sharing the production entropy policy: exactly two
-        // distinct canonical UUIDv4 values from the host CSPRNG, plus a
-        // minimum hex-nibble diversity floor that rejects fixed or constant
-        // pseudo-v4 samples. Returns {ok: yes, secret: ...} or {ok: no}.
+        // distinct canonical UUIDv4 values from the host CSPRNG. Beyond
+        // syntax/version validation this enforces per-sample nibble diversity,
+        // bounded repetition, combined-symbol coverage and positional
+        // independence so counters/timestamps that merely print in v4 shape
+        // cannot satisfy the capability contract. Returns {ok: yes, secret}
+        // or {ok: no}.
         if not is_list(samples) or length(samples) is not 2 then
             give back {ok: no, reason: "prepared entropy requires exactly two UUID samples"}
         end
@@ -415,21 +457,39 @@ module sys_shellexpand
         if sse_pec_a is sse_pec_b then
             give back {ok: no, reason: "prepared entropy UUID samples must be distinct"}
         end
-        set sse_pec_seen to ""
-        set sse_pec_digits to sse_pec_a + sse_pec_b
+        set sse_pec_pa to _sse_prepared_hex_profile(sse_pec_a)
+        set sse_pec_pb to _sse_prepared_hex_profile(sse_pec_b)
+        if sse_pec_pa.distinct < SSE_PREPARED_MIN_DISTINCT_HEX or sse_pec_pb.distinct < SSE_PREPARED_MIN_DISTINCT_HEX then
+            give back {ok: no, reason: "prepared entropy samples failed diversity health check"}
+        end
+        if sse_pec_pa.max_repeat > SSE_PREPARED_MAX_NIBBLE_REPEAT or sse_pec_pb.max_repeat > SSE_PREPARED_MAX_NIBBLE_REPEAT then
+            give back {ok: no, reason: "prepared entropy samples failed repetition health check"}
+        end
+        set sse_pec_union to ""
+        set sse_pec_union_src to sse_pec_pa.hex + sse_pec_pb.hex
         set sse_pec_i to 0
-        while sse_pec_i < length(sse_pec_digits)
-            set sse_pec_ch to text.slice(sse_pec_digits, sse_pec_i, 1)
-            if text.index_of(SSE_HEX_CHARS, sse_pec_ch) is not nothing then
-                set sse_pec_lower to text.lowercase(sse_pec_ch)
-                if text.index_of(sse_pec_seen, sse_pec_lower) is nothing then
-                    set sse_pec_seen to sse_pec_seen + sse_pec_lower
+        while sse_pec_i < length(sse_pec_union_src)
+            set sse_pec_ch to text.slice(sse_pec_union_src, sse_pec_i, 1)
+            if text.index_of(sse_pec_union, sse_pec_ch) is nothing then
+                set sse_pec_union to sse_pec_union + sse_pec_ch
+            end
+            set sse_pec_i to sse_pec_i + 1
+        end
+        if length(sse_pec_union) < SSE_PREPARED_MIN_UNION_HEX then
+            give back {ok: no, reason: "prepared entropy samples failed combined diversity health check"}
+        end
+        set sse_pec_shared to 0
+        set sse_pec_i to 0
+        while sse_pec_i < 36
+            if sse_pec_i is not 8 and sse_pec_i is not 13 and sse_pec_i is not 14 and sse_pec_i is not 18 and sse_pec_i is not 19 and sse_pec_i is not 23 then
+                if text.slice(sse_pec_a, sse_pec_i, 1) is text.slice(sse_pec_b, sse_pec_i, 1) then
+                    set sse_pec_shared to sse_pec_shared + 1
                 end
             end
             set sse_pec_i to sse_pec_i + 1
         end
-        if length(sse_pec_seen) < SSE_PREPARED_MIN_DISTINCT_HEX then
-            give back {ok: no, reason: "prepared entropy samples failed diversity health check"}
+        if sse_pec_shared > SSE_PREPARED_MAX_SHARED_HEX_POSITIONS then
+            give back {ok: no, reason: "prepared entropy samples failed positional independence check"}
         end
         set sse_pec_secret to hash_sha256("sys_shellexpand|prepared|scope|" + sse_pec_a + "|" + sse_pec_b)
         if not is_text(sse_pec_secret) or length(sse_pec_secret) is not 64 then
@@ -438,18 +498,60 @@ module sys_shellexpand
         give back {ok: yes, secret: sse_pec_secret}
     end
 
+    to _sse_prepared_csprng_samples_check(samples)
+        // Production CSPRNG contract: validate only provider health signals
+        // (canonical RFC4122 v4 syntax/version/variant and uniqueness plus a
+        // 64-character SHA-256 derivation). Statistical diversity/positional
+        // heuristics live in _sse_prepared_entropy_check for tests/diagnostics
+        // only; rejecting an unlucky fresh CSPRNG sample in production would
+        // turn a benign statistical fluctuation into a spurious outage.
+        if not is_list(samples) or length(samples) is not 4 then
+            give back {ok: no, reason: "host CSPRNG contract requires exactly four UUIDv4 samples"}
+        end
+        set sse_pcs_seen to collections.defaultdict(no)
+        for each sse_pcs_sample in samples
+            if not _sse_prepared_validate_uuid_v4(sse_pcs_sample) then
+                give back {ok: no, reason: "host CSPRNG contract rejected malformed UUIDv4"}
+            end
+            if collections.get(sse_pcs_seen, sse_pcs_sample).value is yes then
+                give back {ok: no, reason: "host CSPRNG contract rejected repeated UUIDv4"}
+            end
+            set sse_pcs_seen to collections.put(sse_pcs_seen, sse_pcs_sample, yes)
+        end
+        set sse_pcs_secret to hash_sha256("sys_shellexpand|prepared|contract|" + text.join(samples, "|"))
+        if not is_text(sse_pcs_secret) or length(sse_pcs_secret) is not 64 then
+            give back {ok: no, reason: "prepared secret derivation failed"}
+        end
+        give back {ok: yes, secret: sse_pcs_secret}
+    end
+
+    set _sse_prepared_csprng_contract to to ()
+        // Direct cryptographic randomness contract: capabilities may only be
+        // minted from fresh host uuid_generate() values (the runtime's
+        // OS-CSPRNG-backed UUIDv4 provider) passed through the production
+        // provider-health validator. There is no caller-supplied sample path
+        // and no fallback to deterministic random().
+        set sse_pcc_samples to []
+        set sse_pcc_i to 0
+        while sse_pcc_i < 4
+            append("sse_pcc_samples", uuid_generate())
+            set sse_pcc_i to sse_pcc_i + 1
+        end
+        give back _sse_prepared_csprng_samples_check(sse_pcc_samples)
+    end
+
     set _sse_prepared_rotate_secret to to ()
         // Every fresh scope receives a new strongly random secret derived
-        // only from two validated, distinct RFC4122 v4 host CSPRNG UUIDs.
-        // Any CSPRNG failure, malformed/v1 UUID, repeated or low-diversity
-        // material fails closed by marking the capability layer unavailable.
+        // only from validated, distinct RFC4122 v4 host CSPRNG UUIDs under
+        // the direct contract above. Any CSPRNG failure, malformed/v1 UUID,
+        // or repeated provider output fails closed by marking the capability
+        // layer unavailable.
         set _sse_prepared_secret to ""
         set _sse_prepared_secret_ok to no
         set sse_prrs_try to 0
         while sse_prrs_try < 4 and _sse_prepared_secret_ok is not yes
             try
-                set sse_prrs_samples to [uuid_generate(), uuid_generate()]
-                set sse_prrs_check to _sse_prepared_entropy_check(sse_prrs_samples)
+                set sse_prrs_check to _sse_prepared_csprng_contract()
                 if sse_prrs_check.ok is yes then
                     set _sse_prepared_secret to sse_prrs_check.secret
                     set _sse_prepared_secret_ok to yes
@@ -489,8 +591,30 @@ module sys_shellexpand
         set _sse_prepared_free_head to nothing
         set _sse_prepared_counter to 0
         set _sse_prepared_clock to 0
+        set _sse_internal_scope_depth to 0
+        set _sse_internal_tokens to []
         _sse_prepared_cache_clear()
         _sse_prepared_rotate_secret()
+    end
+
+    set _sse_internal_scope_begin to to ()
+        set _sse_internal_scope_depth to _sse_internal_scope_depth + 1
+    end
+
+    set _sse_internal_scope_finish to to ()
+        if _sse_internal_scope_depth > 0 then
+            set _sse_internal_scope_depth to _sse_internal_scope_depth - 1
+        end
+        if _sse_internal_scope_depth <= 0 then
+            set _sse_internal_scope_depth to 0
+            set sse_isf_tokens to _sse_internal_tokens
+            set _sse_internal_tokens to []
+            set sse_isf_i to 0
+            while sse_isf_i < length(sse_isf_tokens)
+                _sse_prepared_drop_token(sse_isf_tokens[sse_isf_i])
+                set sse_isf_i to sse_isf_i + 1
+            end
+        end
     end
 
     set _sse_fail_capability to to ()
@@ -685,17 +809,23 @@ module sys_shellexpand
     to _sse_sanitize_text_limit(value, max_chars)
         // Linear, length-counting builder. A multi-character escape is either
         // emitted whole or not at all, so a capped detail never ends with a
-        // truncated "\\u00" sequence that log parsers cannot decode.
+        // truncated "\\u00" sequence that log parsers cannot decode. Every
+        // input character emits at least one output character, so scanning
+        // beyond max_chars input characters can never affect a capped result.
         if not is_text(value) or value is "" then
             give back {text: "", length: 0}
         end
-        if not regex.is_match(value, SSE_SANITIZE_PATTERN) and not regex.is_match(value, SSE_ASTRAL_IGNORABLE_PATTERN) then
-            if max_chars >= 0 and length(value) > max_chars then
-                give back {text: text.slice(value, 0, max_chars), length: max_chars}
+        if max_chars >= 0 and length(value) > max_chars then
+            set value to text.slice(value, 0, max_chars)
+            if value is "" then
+                give back {text: "", length: 0}
             end
+        end
+        if not regex.is_match(value, SSE_SANITIZE_PATTERN) and not regex.is_match(value, SSE_ASTRAL_IGNORABLE_PATTERN) then
             give back {text: value, length: length(value)}
         end
         set sse_snl_chunks to []
+        set sse_snl_batches to []
         set sse_snl_size to 0
         set sse_snl_total to length(value)
         set sse_snl_index to 0
@@ -710,10 +840,14 @@ module sys_shellexpand
             set sse_snl_size to sse_snl_size + sse_snl_piece_len
             set sse_snl_index to sse_snl_index + 1
             if length(sse_snl_chunks) >= SSE_BUILDER_FLUSH then
-                set sse_snl_chunks to [text.join(sse_snl_chunks, "")]
+                append("sse_snl_batches", text.join(sse_snl_chunks, ""))
+                set sse_snl_chunks to []
             end
         end
-        give back {text: text.join(sse_snl_chunks, ""), length: sse_snl_size}
+        if length(sse_snl_chunks) > 0 then
+            append("sse_snl_batches", text.join(sse_snl_chunks, ""))
+        end
+        give back {text: text.join(sse_snl_batches, ""), length: sse_snl_size}
     end
 
     to _sse_sanitize_text(value)
@@ -1355,38 +1489,129 @@ module sys_shellexpand
     end
 
     to _sse_format_number(value)
-        // Canonical, host-independent number text: finite numbers render in
-        // plain decimal unless the host already emits scientific notation, in
-        // which case the exponent is normalized to lowercase "e", no plus
-        // sign and no leading zeros ("1e-07" -> "1e-7"). Non-finite values
-        // and NaN never reach formatting; they are rejected by validation.
+        // Canonical, host-independent number text. Every finite value is
+        // normalized to one policy: plain decimal, no scientific exponent,
+        // no leading plus, no trailing fractional zeros, and negative zero
+        // renders as "0". Hosts may hand `to_text` back as plain decimal,
+        // scientific notation, "1.0" or "-0"; parsing and re-rendering here
+        // makes all of those produce the same byte sequence and state digest.
         if not is_number(value) or not _sse_is_finite_number(value) then
             give back ""
         end
-        set sse_fn_raw to to_text(value)
-        set sse_fn_epos to text.index_of(sse_fn_raw, "e")
-        if sse_fn_epos is nothing then
-            set sse_fn_epos to text.index_of(sse_fn_raw, "E")
+        if value is 0 then
+            give back "0"
         end
-        if sse_fn_epos is nothing then
+        set sse_fn_raw to to_text(value)
+        set sse_fn_total to length(sse_fn_raw)
+        if sse_fn_total is 0 then
+            give back ""
+        end
+        // Already canonical plain integer text: avoid reparsing long
+        // decimal expansions (for example 1e300) character by character.
+        if text.index_of(sse_fn_raw, "e") is nothing and text.index_of(sse_fn_raw, "E") is nothing and text.index_of(sse_fn_raw, ".") is nothing and not text.starts_with(sse_fn_raw, "+") then
             give back sse_fn_raw
         end
-        set sse_fn_mantissa to text.slice(sse_fn_raw, 0, sse_fn_epos)
-        set sse_fn_exp to text.slice(sse_fn_raw, sse_fn_epos + 1, length(sse_fn_raw) - sse_fn_epos - 1)
+        set sse_fn_index to 0
+        set sse_fn_negative to no
+        set sse_fn_first to text.slice(sse_fn_raw, 0, 1)
+        if sse_fn_first is "-" then
+            set sse_fn_negative to yes
+            set sse_fn_index to 1
+        else if sse_fn_first is "+" then
+            set sse_fn_index to 1
+        end
+        set sse_fn_digits to []
+        set sse_fn_point to nothing
+        while sse_fn_index < sse_fn_total
+            set sse_fn_char to text.slice(sse_fn_raw, sse_fn_index, 1)
+            if sse_fn_char is "." then
+                if sse_fn_point is not nothing then
+                    give back ""
+                end
+                set sse_fn_point to length(sse_fn_digits)
+                set sse_fn_index to sse_fn_index + 1
+                skip
+            end
+            if sse_fn_char is "e" or sse_fn_char is "E" then
+                break
+            end
+            if text.index_of("0123456789", sse_fn_char) is nothing then
+                give back ""
+            end
+            append("sse_fn_digits", sse_fn_char)
+            set sse_fn_index to sse_fn_index + 1
+        end
+        if length(sse_fn_digits) is 0 then
+            give back ""
+        end
+        if sse_fn_point is nothing then
+            set sse_fn_point to length(sse_fn_digits)
+        end
+        set sse_fn_exponent to 0
+        if sse_fn_index < sse_fn_total then
+            set sse_fn_index to sse_fn_index + 1
+            set sse_fn_exp_negative to no
+            if sse_fn_index < sse_fn_total then
+                set sse_fn_esign to text.slice(sse_fn_raw, sse_fn_index, 1)
+                if sse_fn_esign is "-" then
+                    set sse_fn_exp_negative to yes
+                    set sse_fn_index to sse_fn_index + 1
+                else if sse_fn_esign is "+" then
+                    set sse_fn_index to sse_fn_index + 1
+                end
+            end
+            set sse_fn_exp_digits to no
+            while sse_fn_index < sse_fn_total
+                set sse_fn_echar to text.slice(sse_fn_raw, sse_fn_index, 1)
+                set sse_fn_edigit to text.index_of("0123456789", sse_fn_echar)
+                if sse_fn_edigit is nothing then
+                    give back ""
+                end
+                set sse_fn_exponent to sse_fn_exponent * 10 + sse_fn_edigit
+                if sse_fn_exponent > 10000 then
+                    give back ""
+                end
+                set sse_fn_exp_digits to yes
+                set sse_fn_index to sse_fn_index + 1
+            end
+            if sse_fn_exp_digits is not yes then
+                give back ""
+            end
+            if sse_fn_exp_negative then
+                set sse_fn_exponent to 0 - sse_fn_exponent
+            end
+        end
+        set sse_fn_lead to 0
+        while sse_fn_lead < length(sse_fn_digits) and sse_fn_digits[sse_fn_lead] is "0"
+            set sse_fn_lead to sse_fn_lead + 1
+        end
+        if sse_fn_lead >= length(sse_fn_digits) then
+            give back "0"
+        end
+        set sse_fn_sig_end to length(sse_fn_digits)
+        while sse_fn_sig_end > sse_fn_lead + 1 and sse_fn_digits[sse_fn_sig_end - 1] is "0"
+            set sse_fn_sig_end to sse_fn_sig_end - 1
+        end
+        set sse_fn_sig to ""
+        set sse_fn_k to sse_fn_lead
+        while sse_fn_k < sse_fn_sig_end
+            set sse_fn_sig to sse_fn_sig + sse_fn_digits[sse_fn_k]
+            set sse_fn_k to sse_fn_k + 1
+        end
+        set sse_fn_pos to sse_fn_point + sse_fn_exponent - sse_fn_lead
         set sse_fn_sign to ""
-        if text.starts_with(sse_fn_exp, "+") then
-            set sse_fn_exp to text.slice(sse_fn_exp, 1, length(sse_fn_exp) - 1)
-        else if text.starts_with(sse_fn_exp, "-") then
+        if sse_fn_negative then
             set sse_fn_sign to "-"
-            set sse_fn_exp to text.slice(sse_fn_exp, 1, length(sse_fn_exp) - 1)
         end
-        while length(sse_fn_exp) > 1 and text.starts_with(sse_fn_exp, "0")
-            set sse_fn_exp to text.slice(sse_fn_exp, 1, length(sse_fn_exp) - 1)
+        if sse_fn_pos <= 0 then
+            set sse_fn_zeros to _sse_repeat_text("0", 0 - sse_fn_pos)
+            give back sse_fn_sign + "0." + sse_fn_zeros + sse_fn_sig
         end
-        if sse_fn_exp is "" then
-            set sse_fn_exp to "0"
+        if sse_fn_pos >= length(sse_fn_sig) then
+            set sse_fn_pad to _sse_repeat_text("0", sse_fn_pos - length(sse_fn_sig))
+            give back sse_fn_sign + sse_fn_sig + sse_fn_pad
         end
-        give back sse_fn_mantissa + "e" + sse_fn_sign + sse_fn_exp
+        give back sse_fn_sign + text.slice(sse_fn_sig, 0, sse_fn_pos) + "." + text.slice(sse_fn_sig, sse_fn_pos, length(sse_fn_sig) - sse_fn_pos)
     end
 
     to _sse_value_text(value, label)
@@ -1731,7 +1956,7 @@ module sys_shellexpand
             if sse_ve_lf_ok then
                 set sse_ve_lf_joined to text.join(environment, "")
                 set sse_ve_lf_clean to yes
-                if text.index_of(sse_ve_lf_joined, SSE_SENT_DOLLAR) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKSLASH) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_SINGLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_DOUBLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKTICK) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_TILDE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_LITERAL_BACKSLASH) is not nothing then
+                if text.index_of(sse_ve_lf_joined, SSE_NUL) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_DOLLAR) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKSLASH) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_SINGLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_DOUBLE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_BACKTICK) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_TILDE) is not nothing or text.index_of(sse_ve_lf_joined, SSE_SENT_LITERAL_BACKSLASH) is not nothing then
                     set sse_ve_lf_clean to no
                 end
                 if sse_ve_lf_clean and _sse_has_value_controls(sse_ve_lf_joined) then
@@ -1753,7 +1978,7 @@ module sys_shellexpand
         if not is_text(name) then
             give back no
         end
-        if _sse_valid_name(name) then
+        if _sse_valid_name_syntax(name) then
             give back yes
         end
         if text.starts_with(name, "~") then
@@ -1765,30 +1990,120 @@ module sys_shellexpand
         give back no
     end
 
+    to _sse_bytes_compare(left, right)
+        // Direct UTF-8 byte comparison. UTF-8 preserves Unicode scalar order,
+        // so this is total and host-independent without materializing hex
+        // expansion strings or per-character slices.
+        set sse_bc_left_len to length(left)
+        set sse_bc_right_len to length(right)
+        set sse_bc_limit to sse_bc_left_len
+        if sse_bc_right_len < sse_bc_limit then
+            set sse_bc_limit to sse_bc_right_len
+        end
+        set sse_bc_index to 0
+        while sse_bc_index < sse_bc_limit
+            set sse_bc_lb to left[sse_bc_index]
+            set sse_bc_rb to right[sse_bc_index]
+            if sse_bc_lb < sse_bc_rb then
+                give back -1
+            end
+            if sse_bc_lb > sse_bc_rb then
+                give back 1
+            end
+            set sse_bc_index to sse_bc_index + 1
+        end
+        if sse_bc_left_len < sse_bc_right_len then
+            give back -1
+        end
+        if sse_bc_left_len > sse_bc_right_len then
+            give back 1
+        end
+        give back 0
+    end
+
     to _sse_text_less(left, right)
-        // Lexicographic Unicode scalar comparison. This matches sort()'s
-        // codepoint ordering (verified by the contract tests) and does not
-        // depend on sort() stability or on is/ordering consistency for
-        // equal-valued elements, so the binary search over prepared list
-        // tables is total and consistent.
+        // Lexicographic Unicode scalar comparison over UTF-8 bytes. Prepared
+        // tables are sorted with the same comparator, so binary search is
+        // total and consistent across UTF-8 and UTF-16 hosts.
         if not is_text(left) or not is_text(right) then
             give back no
         end
-        set sse_tl_left_len to length(left)
-        set sse_tl_right_len to length(right)
-        set sse_tl_index to 0
-        while sse_tl_index < sse_tl_left_len and sse_tl_index < sse_tl_right_len
-            set sse_tl_lc to text.slice(left, sse_tl_index, 1)
-            set sse_tl_rc to text.slice(right, sse_tl_index, 1)
-            if sse_tl_lc is not sse_tl_rc then
-                give back _sse_character_codepoint(sse_tl_lc) < _sse_character_codepoint(sse_tl_rc)
-            end
-            set sse_tl_index to sse_tl_index + 1
-        end
-        give back sse_tl_left_len < sse_tl_right_len
+        give back _sse_bytes_compare(bytes.from_text(left), bytes.from_text(right)) < 0
     end
 
-    set _sse_prepared_list_lookup to to (table, name)
+    to _sse_entry_before(first, second)
+        set sse_eb_cmp to _sse_bytes_compare(first.raw, second.raw)
+        if sse_eb_cmp < 0 then
+            give back yes
+        end
+        if sse_eb_cmp > 0 then
+            give back no
+        end
+        give back first.index < second.index
+    end
+
+    to _sse_sort_name_entries(entries)
+        // ASCII keys use native string sort (identical scalar order on UTF-8
+        // and UTF-16 hosts) with no key expansion. Non-ASCII keys use a
+        // bottom-up merge sort over pre-encoded UTF-8 bytes; each entry
+        // retains one bounded byte copy of its key and no expanded
+        // per-character sort strings or arrays are built.
+        set sse_sne_values to entries
+        set sse_sne_count to length(sse_sne_values)
+        if sse_sne_count < 2 then
+            give back sse_sne_values
+        end
+        set sse_sne_ascii to yes
+        for each sse_sne_probe in sse_sne_values
+            if length(sse_sne_probe.name) is not length(sse_sne_probe.raw) then
+                set sse_sne_ascii to no
+                break
+            end
+        end
+        if sse_sne_ascii then
+            give back sort(sse_sne_values, "name")
+        end
+        set sse_sne_width to 1
+        while sse_sne_width < sse_sne_count
+            set sse_sne_merged to []
+            set sse_sne_start to 0
+            while sse_sne_start < sse_sne_count
+                set sse_sne_middle to sse_sne_start + sse_sne_width
+                set sse_sne_stop to sse_sne_middle + sse_sne_width
+                if sse_sne_middle > sse_sne_count then
+                    set sse_sne_middle to sse_sne_count
+                end
+                if sse_sne_stop > sse_sne_count then
+                    set sse_sne_stop to sse_sne_count
+                end
+                set sse_sne_left to sse_sne_start
+                set sse_sne_right to sse_sne_middle
+                while sse_sne_left < sse_sne_middle and sse_sne_right < sse_sne_stop
+                    if _sse_entry_before(sse_sne_values[sse_sne_right], sse_sne_values[sse_sne_left]) then
+                        append("sse_sne_merged", sse_sne_values[sse_sne_right])
+                        set sse_sne_right to sse_sne_right + 1
+                    else
+                        append("sse_sne_merged", sse_sne_values[sse_sne_left])
+                        set sse_sne_left to sse_sne_left + 1
+                    end
+                end
+                while sse_sne_left < sse_sne_middle
+                    append("sse_sne_merged", sse_sne_values[sse_sne_left])
+                    set sse_sne_left to sse_sne_left + 1
+                end
+                while sse_sne_right < sse_sne_stop
+                    append("sse_sne_merged", sse_sne_values[sse_sne_right])
+                    set sse_sne_right to sse_sne_right + 1
+                end
+                set sse_sne_start to sse_sne_stop
+            end
+            set sse_sne_values to sse_sne_merged
+            set sse_sne_width to sse_sne_width + sse_sne_width
+        end
+        give back sse_sne_values
+    end
+
+    to _sse_prepared_list_lookup(table, name)
         // Sorted parallel name/value arrays, searched in O(log n). This
         // replaces namedtuple construction so arbitrary validated list key
         // names and 100k-entry duplicate-bearing lists index without any
@@ -1797,13 +2112,14 @@ module sys_shellexpand
         set sse_pll_values to collections.field(table, "values")
         set sse_pll_low to 0
         set sse_pll_high to length(sse_pll_names)
+        set sse_pll_target to bytes.from_text(name)
         while sse_pll_low < sse_pll_high
             set sse_pll_mid to math.floor((sse_pll_low + sse_pll_high) / 2)
             set sse_pll_name to sse_pll_names[sse_pll_mid]
             if sse_pll_name is name then
                 give back {found: yes, value: sse_pll_values[sse_pll_mid]}
             end
-            if _sse_text_less(sse_pll_name, name) then
+            if _sse_bytes_compare(bytes.from_text(sse_pll_name), sse_pll_target) < 0 then
                 set sse_pll_low to sse_pll_mid + 1
             else
                 set sse_pll_high to sse_pll_mid
@@ -2020,10 +2336,10 @@ module sys_shellexpand
         if not is_number(sse_hb_right_seq) then
             set sse_hb_right_seq to 0
         end
-        if sse_hb_left_seq > sse_hb_right_seq then
+        if sse_hb_left_seq < sse_hb_right_seq then
             give back yes
         end
-        if sse_hb_left_seq < sse_hb_right_seq then
+        if sse_hb_left_seq > sse_hb_right_seq then
             give back no
         end
         set sse_hb_left_slot to _sse_field_or(left, "slot", 0)
@@ -2161,54 +2477,6 @@ module sys_shellexpand
         give back yes
     end
 
-    set _sse_prepared_evict_one to to ()
-        // Bounded fair eviction: evict the least-used live binding, breaking
-        // ties toward the newest creation. The binary heap yields the victim
-        // in O(log n) with lazy stale-entry validation; sequential token churn
-        // therefore costs O(log n), never an O(n) scan or registry rebuild.
-        if _sse_prepared_live_count <= 0 then
-            give back no
-        end
-        if _sse_prepared_heap_size <= 0 then
-            _sse_prepared_heap_rebuild()
-        end
-        set sse_peo_guard to 0
-        while _sse_prepared_heap_size > 0 and sse_peo_guard < 16384
-            set sse_peo_entry to _sse_heap_pop()
-            set sse_peo_guard to sse_peo_guard + 1
-            if is_record(sse_peo_entry) then
-                set sse_peo_slot_index to _sse_field_or(sse_peo_entry, "slot", -1)
-                if is_number(sse_peo_slot_index) and sse_peo_slot_index >= 0 and sse_peo_slot_index < 4096 then
-                    set sse_peo_slot to _sse_slot_get(_sse_prepared_slots, sse_peo_slot_index)
-                    if is_record(sse_peo_slot) and _sse_field_or(sse_peo_slot, "live", no) is yes then
-                        set sse_peo_slot_version to _sse_field_or(sse_peo_slot, "version", -1)
-                        set sse_peo_entry_version to _sse_field_or(sse_peo_entry, "version", -2)
-                        if sse_peo_slot_version is sse_peo_entry_version then
-                            set sse_peo_token to _sse_field_or(sse_peo_slot, "token", "")
-                            if _sse_prepared_drop_token(sse_peo_token) then
-                                give back yes
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        // Defensive fallback for an internally inconsistent heap: scan slots
-        // once so capacity pressure cannot deadlock.
-        set sse_peo_i to 0
-        while sse_peo_i < 4096
-            set sse_peo_slot to _sse_slot_get(_sse_prepared_slots, sse_peo_i)
-            if is_record(sse_peo_slot) and _sse_field_or(sse_peo_slot, "live", no) is yes then
-                set sse_peo_token to _sse_field_or(sse_peo_slot, "token", "")
-                if _sse_prepared_drop_token(sse_peo_token) then
-                    give back yes
-                end
-            end
-            set sse_peo_i to sse_peo_i + 1
-        end
-        give back no
-    end
-
     set _sse_prepared_touch to to (token_id)
         if not is_text(token_id) then
             give back no
@@ -2228,11 +2496,11 @@ module sys_shellexpand
         if not is_text(sse_ptouch_stored) or not _sse_constant_time_equals(sse_ptouch_stored, token_id) then
             give back no
         end
-        set sse_ptouch_uses to _sse_field_or(sse_ptouch_slot, "uses", 1)
-        if not is_number(sse_ptouch_uses) then
-            set sse_ptouch_uses to 1
-        end
-        set sse_ptouch_uses to sse_ptouch_uses + 1
+        // Recency is updated on every successful touch: the monotonically
+        // increasing call clock becomes the eviction priority so high-use
+        // stale capabilities cannot pin the registry forever.
+        set _sse_prepared_clock to _sse_prepared_clock + 1
+        set sse_ptouch_uses to _sse_prepared_clock
         set sse_ptouch_version to _sse_field_or(sse_ptouch_slot, "version", 0)
         if not is_number(sse_ptouch_version) then
             set sse_ptouch_version to 0
@@ -2240,7 +2508,6 @@ module sys_shellexpand
         set sse_ptouch_version to sse_ptouch_version + 1
         set sse_ptouch_updated to {live: yes, token: sse_ptouch_stored, state: _sse_field_or(sse_ptouch_slot, "state", nothing), digest: _sse_field_or(sse_ptouch_slot, "digest", ""), chars: _sse_field_or(sse_ptouch_slot, "chars", 0), uses: sse_ptouch_uses, seq: _sse_field_or(sse_ptouch_slot, "seq", 0), version: sse_ptouch_version, next_free: nothing}
         set _sse_prepared_slots to _sse_slot_set(_sse_prepared_slots, sse_ptouch_index, sse_ptouch_updated)
-        set _sse_prepared_clock to _sse_prepared_clock + 1
         _sse_heap_push({uses: sse_ptouch_uses, seq: _sse_field_or(sse_ptouch_updated, "seq", 0), version: sse_ptouch_version, slot: sse_ptouch_index})
         give back yes
     end
@@ -2449,10 +2716,13 @@ module sys_shellexpand
             // callers even before eviction runs.
             _sse_fail("prepared environment exceeds retained registry capacity")
         end
-        while _sse_prepared_live_count >= SSE_MAX_PREPARED_TOKENS or _sse_prepared_total_chars + sse_mc_chars > SSE_MAX_PREPARED_TOTAL_CHARS
-            if not _sse_prepared_evict_one() then
-                _sse_fail("prepared environment registry has no capacity")
-            end
+        if _sse_prepared_live_count >= SSE_MAX_PREPARED_TOKENS then
+            // Never evict another live capability to satisfy minting: fail
+            // closed so every issued handle remains valid until released.
+            _sse_fail("prepared environment registry has no capacity")
+        end
+        if _sse_prepared_total_chars + sse_mc_chars > SSE_MAX_PREPARED_TOTAL_CHARS then
+            _sse_fail("prepared environment registry has no capacity")
         end
         set sse_mc_slot_index to nothing
         set sse_mc_previous_version to 0
@@ -2495,45 +2765,34 @@ module sys_shellexpand
         set _sse_prepared_counter to _sse_prepared_counter + 1
         set _sse_prepared_clock to _sse_prepared_clock + 1
         set sse_mc_new_version to sse_mc_previous_version + 1
-        set sse_mc_slot_record to {live: yes, token: sse_mc_token_id, state: state, digest: sse_mc_digest, chars: sse_mc_chars, uses: 1, seq: _sse_prepared_counter, version: sse_mc_new_version, next_free: nothing}
+        set sse_mc_slot_record to {live: yes, token: sse_mc_token_id, state: state, digest: sse_mc_digest, chars: sse_mc_chars, uses: _sse_prepared_clock, seq: _sse_prepared_counter, version: sse_mc_new_version, next_free: nothing}
         set _sse_prepared_slots to _sse_slot_set(_sse_prepared_slots, sse_mc_slot_index, sse_mc_slot_record)
         set _sse_prepared_live_count to _sse_prepared_live_count + 1
         set _sse_prepared_total_chars to _sse_prepared_total_chars + sse_mc_chars
-        _sse_heap_push({uses: 1, seq: _sse_prepared_counter, version: sse_mc_new_version, slot: sse_mc_slot_index})
+        _sse_heap_push({uses: _sse_prepared_clock, seq: _sse_prepared_counter, version: sse_mc_new_version, slot: sse_mc_slot_index})
+        if _sse_internal_scope_depth > 0 then
+            append("_sse_internal_tokens", sse_mc_token_id)
+        end
         give back sse_mc_token_id
     end
 
-    set _sse_record_table_build to to (names, values)
+    to _sse_record_table_build(names, values)
         // Build a deterministic sorted parallel name/value table without
         // constructing a namedtuple, so wide records, arbitrary non-identifier
         // key names and nested containers never hit field-count or field-name
         // limits and never misreport allocation failure as capability_invalid.
-        set sse_rtb_count_text to to_text(length(names))
-        set sse_rtb_width to 8
-        if length(sse_rtb_count_text) > sse_rtb_width then
-            set sse_rtb_width to length(sse_rtb_count_text)
-        end
-        set sse_rtb_zeros to "00000000"
-        while length(sse_rtb_zeros) < sse_rtb_width
-            set sse_rtb_zeros to sse_rtb_zeros + "00000000"
-        end
-        set sse_rtb_keys to []
+        set sse_rtb_entries to []
         set sse_rtb_i to 0
         for each sse_rtb_name in names
-            set sse_rtb_i_text to to_text(sse_rtb_i)
-            set sse_rtb_pad to text.slice(sse_rtb_zeros, 0, sse_rtb_width - length(sse_rtb_i_text))
-            append("sse_rtb_keys", sse_rtb_name + SSE_NUL + sse_rtb_pad + sse_rtb_i_text)
+            append("sse_rtb_entries", {name: sse_rtb_name, raw: bytes.from_text(sse_rtb_name), index: sse_rtb_i})
             set sse_rtb_i to sse_rtb_i + 1
         end
-        set sse_rtb_sorted to sort(sse_rtb_keys)
+        set sse_rtb_sorted to _sse_sort_name_entries(sse_rtb_entries)
         set sse_rtb_out_names to []
         set sse_rtb_out_values to []
         for each sse_rtb_record in sse_rtb_sorted
-            set sse_rtb_nul to text.index_of(sse_rtb_record, SSE_NUL)
-            set sse_rtb_name to text.slice(sse_rtb_record, 0, sse_rtb_nul)
-            set sse_rtb_pos to to_number(text.slice(sse_rtb_record, sse_rtb_nul + 1, length(sse_rtb_record) - sse_rtb_nul - 1))
-            append("sse_rtb_out_names", sse_rtb_name)
-            append("sse_rtb_out_values", values[sse_rtb_pos])
+            append("sse_rtb_out_names", sse_rtb_record.name)
+            append("sse_rtb_out_values", values[sse_rtb_record.index])
         end
         give back {names: sse_rtb_out_names, values: sse_rtb_out_values}
     end
@@ -2620,43 +2879,37 @@ module sys_shellexpand
         // search. No namedtuple is constructed here, so list width, keyword
         // names and names with tilde/colon/hyphen/dot never hit field-count or
         // field-name limits at the 100k entry cap and prep stays O(n log n).
-        set sse_lp_keys to []
-        set sse_lp_width to 8
-        set sse_lp_count_text to to_text(length(sse_lp_names))
-        if length(sse_lp_count_text) > sse_lp_width then
-            set sse_lp_width to length(sse_lp_count_text)
-        end
-        set sse_lp_zeros to "00000000"
-        while length(sse_lp_zeros) < sse_lp_width
-            set sse_lp_zeros to sse_lp_zeros + "00000000"
-        end
+        set sse_lp_entries to []
         set sse_lp_index to 0
         for each sse_lp_name in sse_lp_names
-            set sse_lp_index_text to to_text(sse_lp_index)
-            set sse_lp_pad to text.slice(sse_lp_zeros, 0, sse_lp_width - length(sse_lp_index_text))
-            append("sse_lp_keys", sse_lp_name + SSE_NUL + sse_lp_pad + sse_lp_index_text)
+            append("sse_lp_entries", {name: sse_lp_name, raw: bytes.from_text(sse_lp_name), index: sse_lp_index})
             set sse_lp_index to sse_lp_index + 1
         end
-        set sse_lp_sorted to sort(sse_lp_keys)
+        set sse_lp_sorted to _sse_sort_name_entries(sse_lp_entries)
         set sse_lp_final_names to []
         set sse_lp_final_values to []
         set sse_lp_pending_name to nothing
         set sse_lp_pending_value to ""
+        set sse_lp_pending_index to -1
         for each sse_lp_record in sse_lp_sorted
-            set sse_lp_first_nul to text.index_of(sse_lp_record, SSE_NUL)
-            set sse_lp_name to text.slice(sse_lp_record, 0, sse_lp_first_nul)
-            set sse_lp_position to to_number(text.slice(sse_lp_record, sse_lp_first_nul + 1, length(sse_lp_record) - sse_lp_first_nul - 1))
+            set sse_lp_name to sse_lp_record.name
+            set sse_lp_position to sse_lp_record.index
             set sse_lp_value to sse_lp_values[sse_lp_position]
             if sse_lp_pending_name is nothing then
                 set sse_lp_pending_name to sse_lp_name
                 set sse_lp_pending_value to sse_lp_value
+                set sse_lp_pending_index to sse_lp_position
             else if sse_lp_name is sse_lp_pending_name then
-                set sse_lp_pending_value to sse_lp_value
+                if sse_lp_position > sse_lp_pending_index then
+                    set sse_lp_pending_value to sse_lp_value
+                    set sse_lp_pending_index to sse_lp_position
+                end
             else
                 append("sse_lp_final_names", sse_lp_pending_name)
                 append("sse_lp_final_values", sse_lp_pending_value)
                 set sse_lp_pending_name to sse_lp_name
                 set sse_lp_pending_value to sse_lp_value
+                set sse_lp_pending_index to sse_lp_position
             end
         end
         if sse_lp_pending_name is not nothing then
@@ -2940,11 +3193,12 @@ module sys_shellexpand
     end
 
     to _sse_percent_decode(path)
-        // Decode %XX octets one round. Returns {ok: no} when the decoded byte
-        // stream is not valid UTF-8 (overlong encodings such as %C0%AE for "."
-        // or lone continuation bytes), so callers can fail closed.
+        // Decode %XX octets one round. Malformed or truncated "%" sequences
+        // and invalid UTF-8 byte streams (overlong encodings such as %C0%AE
+        // for "." or lone continuation bytes) fail closed instead of being
+        // left literal for a lenient host decoder to reinterpret.
         if not is_text(path) or text.index_of(path, "%") is nothing then
-            give back {ok: yes, changed: no, text: path}
+            give back {ok: yes, changed: no, text: path, malformed: no}
         end
         set sse_pd_source to bytes.from_text(path)
         set sse_pd_total to length(sse_pd_source)
@@ -2952,33 +3206,37 @@ module sys_shellexpand
         set sse_pd_changed to no
         set sse_pd_index to 0
         while sse_pd_index < sse_pd_total
-            if sse_pd_source[sse_pd_index] is 37 and sse_pd_index + 2 < sse_pd_total then
+            if sse_pd_source[sse_pd_index] is 37 then
+                if sse_pd_index + 2 >= sse_pd_total then
+                    give back {ok: no, changed: no, text: "", malformed: yes}
+                end
                 set sse_pd_hi to _sse_hex_byte(sse_pd_source[sse_pd_index + 1])
                 set sse_pd_lo to _sse_hex_byte(sse_pd_source[sse_pd_index + 2])
-                if sse_pd_hi >= 0 and sse_pd_lo >= 0 then
-                    append("sse_pd_bytes", sse_pd_hi * 16 + sse_pd_lo)
-                    set sse_pd_index to sse_pd_index + 3
-                    set sse_pd_changed to yes
-                    skip
+                if sse_pd_hi < 0 or sse_pd_lo < 0 then
+                    give back {ok: no, changed: no, text: "", malformed: yes}
                 end
+                append("sse_pd_bytes", sse_pd_hi * 16 + sse_pd_lo)
+                set sse_pd_index to sse_pd_index + 3
+                set sse_pd_changed to yes
+                skip
             end
             append("sse_pd_bytes", sse_pd_source[sse_pd_index])
             set sse_pd_index to sse_pd_index + 1
         end
         if not sse_pd_changed then
-            give back {ok: yes, changed: no, text: path}
+            give back {ok: yes, changed: no, text: path, malformed: no}
         end
         try
             set sse_pd_text to bytes.text(sse_pd_bytes)
         catch error of Runtime failure
-            give back {ok: no, changed: yes, text: ""}
+            give back {ok: no, changed: yes, text: "", malformed: no}
         end
         if text.index_of(sse_pd_text, SSE_NUL) is not nothing then
             // %00 must never reach a host path API, where it truncates or
             // splits the operand before the structural checks run.
-            give back {ok: no, changed: yes, text: ""}
+            give back {ok: no, changed: yes, text: "", malformed: no}
         end
-        give back {ok: yes, changed: yes, text: sse_pd_text}
+        give back {ok: yes, changed: yes, text: sse_pd_text, malformed: no}
     end
 
     to _sse_percent_guard_problem(path, source, value_text)
@@ -2994,6 +3252,9 @@ module sys_shellexpand
         while sse_pg_round < 3
             set sse_pg_decode to _sse_percent_decode(sse_pg_current)
             if not sse_pg_decode.ok then
+                if _sse_field_or(sse_pg_decode, "malformed", no) is yes then
+                    give back _sse_error("invalid_encoding", "expanded path must not contain malformed or truncated percent escapes", {input: source, value: value_text})
+                end
                 give back _sse_error("invalid_encoding", "expanded path must not contain invalid percent-encoded bytes", {input: source, value: value_text})
             end
             if not sse_pg_decode.changed then
@@ -3091,6 +3352,19 @@ module sys_shellexpand
         end
         set sse_chp_first to text.slice(path, 0, 1)
         if text.replace(path, sse_chp_first, "") is "" then
+            // Uniform repetitions are allowed as a closed-form fold only when
+            // the mapping stays one character. Multi-character expansions
+            // (e.g. U+2026 -> "...", U+2A74 -> "::=") must not bypass the
+            // pathological-fold budget and amplify path text beyond budget.
+            set sse_chp_pair_i to 0
+            while sse_chp_pair_i < length(SSE_PATH_ALIAS_FROM)
+                if SSE_PATH_ALIAS_FROM[sse_chp_pair_i] is sse_chp_first then
+                    if length(SSE_PATH_ALIAS_TO[sse_chp_pair_i]) > 1 then
+                        give back yes
+                    end
+                end
+                set sse_chp_pair_i to sse_chp_pair_i + 1
+            end
             give back no
         end
         give back yes
@@ -3130,7 +3404,17 @@ module sys_shellexpand
                 while sse_fwt_pair_index < length(pairs)
                     set sse_fwt_pair to pairs[sse_fwt_pair_index]
                     if sse_fwt_pair[0] is sse_fwt_first then
-                        give back text.replace(path, sse_fwt_first, sse_fwt_pair[1])
+                        if length(sse_fwt_pair[1]) > 1 then
+                            // Multi-character compatibility mappings on a
+                            // uniform run are rejected instead of folded in
+                            // closed form (prevents 3x amplification).
+                            _sse_fail("path contains excessive Unicode compatibility folding")
+                        end
+                        set sse_fwt_uniform to text.replace(path, sse_fwt_first, sse_fwt_pair[1])
+                        if length(sse_fwt_uniform) > SSE_MAX_TEXT then
+                            _sse_fail("path contains excessive Unicode compatibility folding")
+                        end
+                        give back sse_fwt_uniform
                     end
                     set sse_fwt_pair_index to sse_fwt_pair_index + 1
                 end
@@ -3140,6 +3424,7 @@ module sys_shellexpand
         set sse_fwt_chunks to []
         set sse_fwt_total to length(path)
         set sse_fwt_offset to 0
+        set sse_fwt_out_len to 0
         while sse_fwt_offset < sse_fwt_total
             set sse_fwt_len to SSE_FOLD_CHUNK_CHARS
             if sse_fwt_total - sse_fwt_offset < sse_fwt_len then
@@ -3147,15 +3432,41 @@ module sys_shellexpand
             end
             set sse_fwt_chunk to text.slice(path, sse_fwt_offset, sse_fwt_len)
             if regex.is_match(sse_fwt_chunk, pattern) then
-                set sse_fwt_index to 0
-                while sse_fwt_index < length(pairs)
-                    set sse_fwt_pair to pairs[sse_fwt_index]
-                    set sse_fwt_from to sse_fwt_pair[0]
-                    if text.index_of(sse_fwt_chunk, sse_fwt_from) is not nothing then
-                        set sse_fwt_chunk to text.replace(sse_fwt_chunk, sse_fwt_from, sse_fwt_pair[1])
+                // Discover only compatibility characters actually present in
+                // this chunk and fold each distinct character once. This is a
+                // per-chunk present-codepoint pass instead of rescanning the
+                // chunk for every table pair: sparse maximum-length paths do
+                // work proportional to the matches, not chunks x pairs x size.
+                set sse_fwt_steps to 0
+                while sse_fwt_steps < length(pairs)
+                    set sse_fwt_match to regex.match(sse_fwt_chunk, pattern)
+                    if sse_fwt_match is nothing then
+                        break
                     end
-                    set sse_fwt_index to sse_fwt_index + 1
+                    set sse_fwt_from to collections.field(sse_fwt_match, "text")
+                    set sse_fwt_to to nothing
+                    set sse_fwt_index to 0
+                    while sse_fwt_index < length(pairs)
+                        set sse_fwt_pair to pairs[sse_fwt_index]
+                        if sse_fwt_pair[0] is sse_fwt_from then
+                            set sse_fwt_to to sse_fwt_pair[1]
+                            break
+                        end
+                        set sse_fwt_index to sse_fwt_index + 1
+                    end
+                    if sse_fwt_to is nothing then
+                        _sse_fail("path contains excessive Unicode compatibility folding")
+                    end
+                    set sse_fwt_chunk to text.replace(sse_fwt_chunk, sse_fwt_from, sse_fwt_to)
+                    set sse_fwt_steps to sse_fwt_steps + 1
                 end
+            end
+            // Enforce the folded-output cap before retaining or caching the
+            // result so compatibility expansion can never exceed the module
+            // text budget or multiply cache-retained memory.
+            set sse_fwt_out_len to sse_fwt_out_len + length(sse_fwt_chunk)
+            if sse_fwt_out_len > SSE_MAX_TEXT then
+                _sse_fail("path contains excessive Unicode compatibility folding")
             end
             append("sse_fwt_chunks", sse_fwt_chunk)
             set sse_fwt_offset to sse_fwt_offset + sse_fwt_len
@@ -3164,6 +3475,14 @@ module sys_shellexpand
     end
 
     to _sse_fold_cache_store(fullwidth_flag, path, folded)
+        if not is_text(path) or not is_text(folded) then
+            _sse_fail("path contains excessive Unicode compatibility folding")
+        end
+        // Never cache a fold that amplifies past the module text cap; an
+        // unchanged internal diagnostic input passed through is not a fold.
+        if length(folded) > SSE_MAX_TEXT and length(folded) > length(path) then
+            _sse_fail("path contains excessive Unicode compatibility folding")
+        end
         if _sse_fold_cache_count >= SSE_FOLD_CACHE_MAX then
             set _sse_ff_cache to collections.defaultdict(nothing)
             set _sse_fa_cache to collections.defaultdict(nothing)
@@ -3490,8 +3809,9 @@ module sys_shellexpand
     end
 
     to _sse_is_opaque_uri_like(value)
-        // Preserve explicit non-local URI schemes that do not use "://".
-        // They are not filesystem paths or Windows stream operands.
+        // Preserve explicit well-formed non-local URI schemes that do not use
+        // "://". Bare "scheme:word" tokens are rejected so they still pass
+        // through the Windows ADS colon guard.
         set sse_ioul_trimmed to text.trim(value)
         set sse_ioul_colon to text.index_of(sse_ioul_trimmed, ":")
         if sse_ioul_colon is nothing then
@@ -3503,8 +3823,57 @@ module sys_shellexpand
         if sse_ioul_colon > 16 then
             give back no
         end
+        if sse_ioul_colon >= length(sse_ioul_trimmed) - 1 then
+            give back no
+        end
         set sse_ioul_scheme to text.lowercase(text.slice(sse_ioul_trimmed, 0, sse_ioul_colon))
-        if sse_ioul_scheme is in ["mailto", "urn", "tel", "news", "sms", "sip", "xmpp"] then
+        set sse_ioul_body to text.slice(sse_ioul_trimmed, sse_ioul_colon + 1, length(sse_ioul_trimmed) - sse_ioul_colon - 1)
+        if length(sse_ioul_body) is 0 then
+            give back no
+        end
+        if sse_ioul_scheme is "mailto" or sse_ioul_scheme is "sip" or sse_ioul_scheme is "sips" or sse_ioul_scheme is "xmpp" then
+            set sse_ioul_at to text.index_of(sse_ioul_body, "@")
+            if sse_ioul_at is nothing then
+                give back no
+            end
+            if sse_ioul_at is 0 then
+                give back no
+            end
+            if sse_ioul_at >= length(sse_ioul_body) - 1 then
+                give back no
+            end
+            give back yes
+        end
+        if sse_ioul_scheme is "urn" then
+            set sse_ioul_second to text.index_of(sse_ioul_body, ":")
+            if sse_ioul_second is nothing then
+                give back no
+            end
+            if sse_ioul_second is 0 then
+                give back no
+            end
+            if sse_ioul_second >= length(sse_ioul_body) - 1 then
+                give back no
+            end
+            give back yes
+        end
+        if sse_ioul_scheme is "tel" or sse_ioul_scheme is "sms" then
+            set sse_ioul_first to text.slice(sse_ioul_body, 0, 1)
+            if sse_ioul_first is "+" then
+                give back yes
+            end
+            if text.index_of("0123456789", sse_ioul_first) is nothing then
+                give back no
+            end
+            give back yes
+        end
+        if sse_ioul_scheme is "news" then
+            if text.index_of(sse_ioul_body, "@") is not nothing then
+                give back yes
+            end
+            if text.index_of(sse_ioul_body, ".") is nothing then
+                give back no
+            end
             give back yes
         end
         give back no
@@ -4032,11 +4401,11 @@ module sys_shellexpand
                 give back sse_et_percent_problem
             end
         end
+        set sse_et_home to _sse_trim_home(sse_et_home, _sse_field_or(options, "normalize_home", options.guard_path))
         set sse_et_home_syntax to _sse_value_syntax_problem(sse_et_home, options)
         if sse_et_home_syntax is not nothing then
             give back sse_et_home_syntax
         end
-        set sse_et_home to _sse_trim_home(sse_et_home, _sse_field_or(options, "normalize_home", options.guard_path))
         set sse_et_projected to length(sse_et_home) + length(sse_et_remainder)
         if sse_et_remainder is not "" and not text.starts_with(sse_et_remainder, "/") and not _sse_ends_with(sse_et_home, "/") then
             set sse_et_projected to sse_et_projected + 1
@@ -4094,7 +4463,10 @@ module sys_shellexpand
         give back yes
     end
 
-    to _sse_valid_name(name)
+    to _sse_valid_name_syntax(name)
+        // Syntax check only; callers that require the environment key cap use
+        // _sse_valid_name so dedicated key-length diagnostics still surface
+        // after per-character syntax validation.
         if not is_text(name) then
             give back no
         end
@@ -4112,6 +4484,19 @@ module sys_shellexpand
             set sse_vn_index to sse_vn_index + 1
         end
         give back yes
+    end
+
+    to _sse_valid_name(name)
+        if not is_text(name) then
+            give back no
+        end
+        // Environment key cap applies to every name validator, including
+        // lookup_var after stripping ${...}/$ and lookup_prepared, before any
+        // per-character scanning or prepared-table binary search.
+        if length(name) > SSE_MAX_KEY_CHARS then
+            give back no
+        end
+        give back _sse_valid_name_syntax(name)
     end
 
     to _sse_name_end(source, start)
@@ -4351,28 +4736,65 @@ module sys_shellexpand
 
     to _sse_value_syntax_problem(value, options)
         // Inserted environment/home values are literal text, but in strict
-        // recursive/full modes shell-active dollar syntax must be rejected
-        // against the raw value at insertion time. Validating only on a later
-        // pass would let max_depth: 1 or a protected delimiter bypass it.
-        if not is_text(value) or options.protect_values is not yes then
+        // and full modes (single-pass and recursive) shell-active syntax must
+        // be rejected against the raw value at insertion time. Validating
+        // only on a later pass would let max_depth: 1 or a protected
+        // delimiter bypass it, and gating on protect_values skipped the
+        // single-pass strict path entirely.
+        if not is_text(value) then
             give back nothing
         end
-        if options.strict then
-            give back _sse_shell_syntax_problem(value, options)
-        end
-        if options.full and text.index_of(value, "$") is not nothing then
-            give back _sse_shell_syntax_problem(value, options)
+        if options.strict or options.full then
+            // A trailing backslash in a protected inserted value is restored
+            // verbatim as literal text and remains supported (including
+            // unguarded tilde homes), so close it with a harmless character
+            // during validation. Backticks and unmatched quotes still fail.
+            set sse_vsp_probe to value
+            if _sse_ends_with(value, "\\") then
+                set sse_vsp_probe to value + "x"
+            end
+            set sse_vsp_problem to _sse_shell_syntax_problem(sse_vsp_probe, options)
+            if sse_vsp_problem is not nothing and sse_vsp_probe is not value and is_record(sse_vsp_problem) then
+                give back _sse_error(_sse_field_or(sse_vsp_problem, "code", "invalid_syntax"), _sse_field_or(sse_vsp_problem, "message", ""), {name: _sse_field_or(sse_vsp_problem, "name", ""), user: _sse_field_or(sse_vsp_problem, "user", ""), position: _sse_field_or(sse_vsp_problem, "position", nothing), input: value, provenance: _sse_field_or(sse_vsp_problem, "provenance", ""), partial: _sse_field_or(sse_vsp_problem, "partial", no), unresolved: _sse_field_or(sse_vsp_problem, "unresolved", [])})
+            end
+            give back sse_vsp_problem
         end
         give back nothing
+    end
+
+    to _sse_mention_name_from_part(part)
+        if not is_text(part) then
+            give back nothing
+        end
+        if part is "" then
+            give back nothing
+        end
+        if not _sse_is_name_start(text.slice(part, 0, 1)) then
+            give back nothing
+        end
+        set sse_mnf_len to 1
+        set sse_mnf_total to length(part)
+        while sse_mnf_len <= SSE_MAX_KEY_CHARS
+            if sse_mnf_len >= sse_mnf_total then
+                break
+            end
+            if not _sse_is_name_continue(text.slice(part, sse_mnf_len, 1)) then
+                break
+            end
+            set sse_mnf_len to sse_mnf_len + 1
+        end
+        if sse_mnf_len > SSE_MAX_KEY_CHARS then
+            give back nothing
+        end
+        give back text.slice(part, 0, sse_mnf_len)
     end
 
     to _sse_env_mentions_in_source(environment, source)
         // Conservative fast identity check: returns no only when no supplied
         // key can possibly be referenced by "$NAME" or "${NAME}". Collapse
-        // literal "$$" pairs once in a single linear pass, split the remaining
-        // dollar positions, and probe each referenced name against the prepared
-        // environment index. This avoids O(keys * source-length) scans and
-        // per-character loops on maximum-length sources.
+        // literal "$$" pairs once in a single linear pass, then walk bounded
+        // source chunks so a maximum-length "$A$A..." source never materializes
+        // one list element per dollar reference at once.
         if environment is nothing then
             give back no
         end
@@ -4398,38 +4820,92 @@ module sys_shellexpand
             give back yes
         end
         set sse_em_collapsed to regex.replace(source, "\\$\\$", SSE_SENT_DOLLAR)
-        set sse_em_parts to text.split(sse_em_collapsed, "$")
-        if length(sse_em_parts) <= 1 then
-            give back no
-        end
-        set sse_em_index to 1
-        set sse_em_count to length(sse_em_parts)
-        set sse_em_last_name to ""
-        set sse_em_last_found to no
-        while sse_em_index < sse_em_count
-            set sse_em_part to sse_em_parts[sse_em_index]
-            set sse_em_index to sse_em_index + 1
-            if sse_em_part is "" then
-                skip
+        set sse_em_total to length(sse_em_collapsed)
+        set sse_em_chunk_size to 8192
+        set sse_em_offset to 0
+        set sse_em_carry to ""
+        set sse_em_carry_active to no
+        set sse_em_memo to collections.defaultdict(nothing)
+        set sse_em_memo_count to 0
+        while sse_em_offset < sse_em_total
+            set sse_em_chunk_len to sse_em_chunk_size
+            if sse_em_offset + sse_em_chunk_len > sse_em_total then
+                set sse_em_chunk_len to sse_em_total - sse_em_offset
             end
-            set sse_em_name to regex.capture(sse_em_part, "^[A-Za-z_][A-Za-z0-9_]*", 0)
-            if sse_em_name is nothing then
-                skip
+            set sse_em_chunk to text.slice(sse_em_collapsed, sse_em_offset, sse_em_chunk_len)
+            set sse_em_offset to sse_em_offset + sse_em_chunk_len
+            set sse_em_parts to text.split(sse_em_chunk, "$")
+            set sse_em_count to length(sse_em_parts)
+            set sse_em_work to []
+            set sse_em_idx to 1
+            if sse_em_carry_active then
+                if sse_em_count is 1 then
+                    if sse_em_offset < sse_em_total then
+                        set sse_em_combined to sse_em_carry + sse_em_parts[0]
+                        if length(sse_em_combined) > SSE_MAX_KEY_CHARS + 1 then
+                            set sse_em_combined to text.slice(sse_em_combined, 0, SSE_MAX_KEY_CHARS + 1)
+                        end
+                        set sse_em_carry to sse_em_combined
+                        skip
+                    end
+                    append("sse_em_work", sse_em_carry + sse_em_parts[0])
+                    set sse_em_carry_active to no
+                    set sse_em_idx to 1
+                else
+                    append("sse_em_work", sse_em_carry + sse_em_parts[0])
+                    set sse_em_carry_active to no
+                    set sse_em_idx to 1
+                end
             end
-            if length(sse_em_name) > SSE_MAX_KEY_CHARS then
-                skip
+            set sse_em_last_complete to sse_em_count - 1
+            if sse_em_offset < sse_em_total then
+                set sse_em_last_complete to sse_em_count - 2
             end
-            if sse_em_name is sse_em_last_name then
-                if sse_em_last_found then
+            while sse_em_idx <= sse_em_last_complete
+                append("sse_em_work", sse_em_parts[sse_em_idx])
+                set sse_em_idx to sse_em_idx + 1
+            end
+            if sse_em_offset < sse_em_total then
+                if sse_em_count > 1 then
+                    set sse_em_tail to sse_em_parts[sse_em_count - 1]
+                    if length(sse_em_tail) > SSE_MAX_KEY_CHARS + 1 then
+                        set sse_em_tail to text.slice(sse_em_tail, 0, SSE_MAX_KEY_CHARS + 1)
+                    end
+                    set sse_em_carry to sse_em_tail
+                    set sse_em_carry_active to yes
+                end
+            else
+                set sse_em_carry_active to no
+            end
+            for each sse_em_part in sse_em_work
+                set sse_em_name to _sse_mention_name_from_part(sse_em_part)
+                if sse_em_name is nothing then
+                    skip
+                end
+                set sse_em_cached to collections.get(sse_em_memo, sse_em_name).value
+                if sse_em_cached is yes then
                     give back yes
                 end
-                skip
-            end
-            set sse_em_hit to _sse_prepared_state_lookup(sse_em_state, sse_em_name)
-            set sse_em_last_name to sse_em_name
-            set sse_em_last_found to no
-            if is_record(sse_em_hit) and _sse_field_or(sse_em_hit, "found", no) is yes then
-                give back yes
+                if sse_em_cached is no then
+                    skip
+                end
+                if sse_em_memo_count >= SSE_MAX_PROVENANCE_REFS then
+                    // Too many distinct candidate names to memoize cheaply:
+                    // stay conservative and let the bounded expander decide.
+                    give back yes
+                end
+                set sse_em_hit to _sse_prepared_state_lookup(sse_em_state, sse_em_name)
+                set sse_em_found to no
+                if is_record(sse_em_hit) then
+                    if _sse_field_or(sse_em_hit, "found", no) is yes then
+                        set sse_em_found to yes
+                    end
+                end
+                set sse_em_memo to collections.put(sse_em_memo, sse_em_name, sse_em_found)
+                set sse_em_memo_count to sse_em_memo_count + 1
+                if sse_em_found is yes then
+                    give back yes
+                end
             end
         end
         give back no
@@ -5317,32 +5793,130 @@ module sys_shellexpand
     end
 
     set _sse_has_defined_ref to to (source, environment)
-        // Shares the single quote/escape-aware reference scanner used by
-        // unresolved-name reporting, so brace-state handling cannot diverge.
-        // Bound the scan and memoize names so dense repeated references
-        // cannot trigger unbounded environment lookups per pass.
+        // Streaming quote/escape-aware scanner sharing the same brace-state
+        // rules as _sse_scan_references. It never materializes a reference
+        // list and exits immediately on the first defined reference, so dense
+        // distinct/undefined inputs stay O(source length) with bounded memory.
         if not is_text(source) then
             give back no
         end
         if text.index_of(source, "$") is nothing then
             give back no
         end
-        set sse_hd_scan to _sse_scan_references(source, SSE_MAX_PROVENANCE_REFS)
-        if sse_hd_scan.truncated then
-            // A truncated scan cannot prove that no defined reference remains;
-            // fail closed so cycle/partial handling still triggers.
-            give back yes
-        end
-        set sse_hd_seen to collections.defaultdict(no)
-        for each sse_hd_ref in sse_hd_scan.refs
-            set sse_hd_name to sse_hd_ref.name
-            if collections.get(sse_hd_seen, sse_hd_name).value is yes then
+        set sse_hd_miss1 to nothing
+        set sse_hd_miss2 to nothing
+        set sse_hd_miss3 to nothing
+        set sse_hd_miss4 to nothing
+        set sse_hd_total to length(source)
+        set sse_hd_index to 0
+        set sse_hd_state to "plain"
+        set sse_hd_no_brace to no
+        while sse_hd_index < sse_hd_total
+            set sse_hd_character to text.slice(source, sse_hd_index, 1)
+            if sse_hd_state is "single" then
+                if sse_hd_character is "'" then
+                    set sse_hd_state to "plain"
+                end
+                set sse_hd_index to sse_hd_index + 1
                 skip
             end
-            set sse_hd_seen to collections.put(sse_hd_seen, sse_hd_name, yes)
-            if _sse_env_lookup(environment, sse_hd_name).found then
-                give back yes
+            if sse_hd_state is "double" then
+                if sse_hd_character is "\\" and sse_hd_index + 1 < sse_hd_total then
+                    set sse_hd_index to sse_hd_index + 2
+                    skip
+                end
+                if sse_hd_character is "\"" then
+                    set sse_hd_state to "plain"
+                end
+                set sse_hd_index to sse_hd_index + 1
+                skip
             end
+            if sse_hd_character is "\\" then
+                if sse_hd_index + 1 < sse_hd_total then
+                    set sse_hd_index to sse_hd_index + 2
+                else
+                    set sse_hd_index to sse_hd_index + 1
+                end
+                skip
+            end
+            if sse_hd_character is "'" then
+                set sse_hd_state to "single"
+                set sse_hd_index to sse_hd_index + 1
+                skip
+            end
+            if sse_hd_character is "\"" then
+                set sse_hd_state to "double"
+                set sse_hd_index to sse_hd_index + 1
+                skip
+            end
+            if sse_hd_character is not "$" then
+                set sse_hd_index to sse_hd_index + 1
+                skip
+            end
+            if sse_hd_index + 1 >= sse_hd_total then
+                set sse_hd_index to sse_hd_index + 1
+                skip
+            end
+            set sse_hd_next to text.slice(source, sse_hd_index + 1, 1)
+            if sse_hd_next is "$" then
+                set sse_hd_index to sse_hd_index + 2
+                skip
+            end
+            if sse_hd_next is "{" then
+                if sse_hd_no_brace then
+                    set sse_hd_index to sse_hd_index + 1
+                    skip
+                end
+                set sse_hd_after_brace to sse_hd_index + 2
+                set sse_hd_close to _sse_find_close_brace(source, sse_hd_after_brace)
+                if sse_hd_close is nothing then
+                    set sse_hd_no_brace to yes
+                    set sse_hd_index to sse_hd_index + 1
+                    skip
+                end
+                set sse_hd_name to text.slice(source, sse_hd_after_brace, sse_hd_close - sse_hd_after_brace)
+                set sse_hd_index to sse_hd_close + 1
+                if _sse_valid_name(sse_hd_name) then
+                    if sse_hd_name is not sse_hd_miss1 and sse_hd_name is not sse_hd_miss2 and sse_hd_name is not sse_hd_miss3 and sse_hd_name is not sse_hd_miss4 then
+                        if _sse_env_lookup(environment, sse_hd_name).found then
+                            give back yes
+                        end
+                        if sse_hd_miss1 is nothing then
+                            set sse_hd_miss1 to sse_hd_name
+                        else if sse_hd_miss2 is nothing then
+                            set sse_hd_miss2 to sse_hd_name
+                        else if sse_hd_miss3 is nothing then
+                            set sse_hd_miss3 to sse_hd_name
+                        else if sse_hd_miss4 is nothing then
+                            set sse_hd_miss4 to sse_hd_name
+                        end
+                    end
+                end
+                skip
+            end
+            if _sse_is_name_start(sse_hd_next) then
+                set sse_hd_name_end to _sse_name_end(source, sse_hd_index + 1)
+                set sse_hd_name to text.slice(source, sse_hd_index + 1, sse_hd_name_end - sse_hd_index - 1)
+                set sse_hd_index to sse_hd_name_end
+                if _sse_valid_name(sse_hd_name) then
+                    if sse_hd_name is not sse_hd_miss1 and sse_hd_name is not sse_hd_miss2 and sse_hd_name is not sse_hd_miss3 and sse_hd_name is not sse_hd_miss4 then
+                        if _sse_env_lookup(environment, sse_hd_name).found then
+                            give back yes
+                        end
+                        if sse_hd_miss1 is nothing then
+                            set sse_hd_miss1 to sse_hd_name
+                        else if sse_hd_miss2 is nothing then
+                            set sse_hd_miss2 to sse_hd_name
+                        else if sse_hd_miss3 is nothing then
+                            set sse_hd_miss3 to sse_hd_name
+                        else if sse_hd_miss4 is nothing then
+                            set sse_hd_miss4 to sse_hd_name
+                        end
+                    end
+                end
+                skip
+            end
+            set sse_hd_index to sse_hd_index + 1
         end
         give back no
     end
@@ -5559,7 +6133,15 @@ module sys_shellexpand
                 set sse_ewo_orig_unknown to collections.field(error, "position_unknown")
             end
         end
-        set sse_ewo_protected_source to _sse_protect(source)
+        // Protection is length-preserving or shortening and detail output is
+        // capped at SSE_MAX_ERROR_DETAIL_CHARS, so protecting at most one
+        // extra character beyond the cap yields the exact same cleaned detail
+        // without transforming an entire 1 MiB source on error paths.
+        if is_text(source) and length(source) > SSE_MAX_ERROR_DETAIL_CHARS + 1 then
+            set sse_ewo_protected_source to _sse_protect(text.slice(source, 0, SSE_MAX_ERROR_DETAIL_CHARS + 1))
+        else
+            set sse_ewo_protected_source to _sse_protect(source)
+        end
         set sse_ewo_protected_input to _sse_clean_detail(sse_ewo_protected_source)
         set sse_ewo_raw_input to _sse_clean_detail(source)
         set sse_ewo_error_input to _sse_field_or(error, "input", "")
@@ -5603,7 +6185,10 @@ module sys_shellexpand
             end
             give back sse_ei_single
         end
-        set sse_ei_options to _sse_internal_options_deferred(options, yes, yes)
+        // Preserve the original source-protection flag: protect the caller's
+        // source exactly once before the first pass, while still protecting
+        // values inserted on each recursive pass.
+        set sse_ei_options to _sse_internal_options_deferred(options, yes, options.source_protected)
         if with_tilde and options.guard_path and not options.source_protected and text.starts_with(source, "~") then
             set sse_ei_raw_slash to text.index_of(source, "/")
             if sse_ei_raw_slash is not nothing then
@@ -5678,7 +6263,7 @@ module sys_shellexpand
                 give back _sse_error_with_origin(sse_ei_output_guard, source, environment, options)
             end
         end
-        if sse_ei_pass >= options.max_depth and length(_sse_scan_references(sse_ei_current, 1).refs) > 0 then
+        if sse_ei_pass >= options.max_depth and _sse_has_defined_ref(sse_ei_current, environment) then
             // Strict mode reports the hard depth budget. A non-strict caller
             // that explicitly chose on_partial: "error" gets the generic
             // partial_expansion record from the block below instead.
@@ -6165,6 +6750,14 @@ module sys_shellexpand
                     give back sse_lv_guard
                 end
             end
+            if sse_lv_options.strict or sse_lv_options.full then
+                // Single-pass strict/full lookup must apply the same raw-value
+                // shell-syntax validation as recursive lookup and expansion.
+                set sse_lv_value_syntax to _sse_shell_syntax_problem(sse_lv_entry.value, sse_lv_options)
+                if sse_lv_value_syntax is not nothing then
+                    give back _sse_error_with_origin(sse_lv_value_syntax, sse_lv_entry.value, sse_lv_env, sse_lv_options)
+                end
+            end
             give back sse_lv_entry.value
         end
         // Missing variables always return the same structured not-found record
@@ -6214,12 +6807,14 @@ module sys_shellexpand
 
     to expand_tilde(value, environment, options)
         _sse_prepared_cache_clear()
+        _sse_internal_scope_begin()
         set sse_wrap_tilde to nothing
         try
             set sse_wrap_tilde to _sse_entry_expand_tilde(value, environment, options)
         catch error of Runtime failure
             set sse_wrap_tilde to _sse_entry_failure(failure)
         finally
+            _sse_internal_scope_finish()
             _sse_prepared_cache_clear()
         end
         give back sse_wrap_tilde
@@ -6227,12 +6822,14 @@ module sys_shellexpand
 
     to expand_env(value, environment, options)
         _sse_prepared_cache_clear()
+        _sse_internal_scope_begin()
         set sse_wrap_env to nothing
         try
             set sse_wrap_env to _sse_entry_expand_env(value, environment, options)
         catch error of Runtime failure
             set sse_wrap_env to _sse_entry_failure(failure)
         finally
+            _sse_internal_scope_finish()
             _sse_prepared_cache_clear()
         end
         give back sse_wrap_env
@@ -6240,12 +6837,14 @@ module sys_shellexpand
 
     to expand_full(value, environment, options)
         _sse_prepared_cache_clear()
+        _sse_internal_scope_begin()
         set sse_wrap_full to nothing
         try
             set sse_wrap_full to _sse_entry_expand_full(value, environment, options)
         catch error of Runtime failure
             set sse_wrap_full to _sse_entry_failure(failure)
         finally
+            _sse_internal_scope_finish()
             _sse_prepared_cache_clear()
         end
         give back sse_wrap_full
@@ -6253,12 +6852,14 @@ module sys_shellexpand
 
     to expand_str(value, environment, options)
         _sse_prepared_cache_clear()
+        _sse_internal_scope_begin()
         set sse_wrap_str to nothing
         try
             set sse_wrap_str to _sse_entry_expand_str(value, environment, options)
         catch error of Runtime failure
             set sse_wrap_str to _sse_entry_failure(failure)
         finally
+            _sse_internal_scope_finish()
             _sse_prepared_cache_clear()
         end
         give back sse_wrap_str
@@ -6266,15 +6867,21 @@ module sys_shellexpand
 
     to lookup_var(name, environment, options)
         _sse_prepared_cache_clear()
+        _sse_internal_scope_begin()
         set sse_wrap_lookup to nothing
         try
             set sse_wrap_lookup to _sse_entry_lookup_var(name, environment, options)
         catch error of Runtime failure
             set sse_wrap_lookup to _sse_entry_failure(failure)
         finally
+            _sse_internal_scope_finish()
             _sse_prepared_cache_clear()
         end
         give back sse_wrap_lookup
+    end
+
+    to _sse_prepared_registry_stats()
+        give back {live: _sse_prepared_live_count, chars: _sse_prepared_total_chars, slots: _sse_prepared_next_slot}
     end
 
     to version()
