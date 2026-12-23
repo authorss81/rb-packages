@@ -168,8 +168,11 @@ enforces the following limits before allocating output:
 - Each image dimension, target dimension, crop size, and crop origin must be at
   most `1,000,000`.
 - Hard ceilings allow at most `4,000,000` pixels, `16,000,000` samples, and
-  `64,000,000` work units per call. The default per-call budgets are lower:
-  `1,000,000` pixels, `4,000,000` samples, and `16,000,000` work units.
+  `112,000,000` work units per call. The default per-call budgets are lower:
+  `1,000,000` pixels, `4,000,000` samples, and `28,000,000` work units.
+  The work ceilings scale with the sample ceilings because rotation/bilinear
+  charge up to 7x samples: validation plus source copy (2x source) and 5x
+  output for rotation, or 2x source plus 4x target for bilinear.
 - Every pixel must use at most `256` channels.
 - Every channel value must be finite and have magnitude at most `1e300`.
   This prevents extreme finite inputs from overflowing during bilinear
@@ -189,7 +192,11 @@ enforces the following limits before allocating output:
   allocated. Non-quadrant free rotation checks destination pixel-footprint
   overlap against the continuous source rectangle and uses the background
   where there is no overlap instead of tolerance-clamping outside samples to
-  image edges. Image and limits records reject more than 16 fields.
+  image edges. Image records accept only the documented fields (`width`,
+  `height`, `pixels` or `data`, `channels`, `all_whole`); unknown keys,
+  records carrying both `pixels` and `data`, and records with more than 16
+  fields are rejected. Limits records reject unknown fields and more than 16
+  fields.
 
 Every public function accepts an optional trailing `limits` record, for
 example `{max_pixels: 100000, max_samples: 400000, max_work: 1000000}`.
@@ -216,12 +223,14 @@ rb test tests/media_image_resize_hardening_test.rbl
 rb test tests/media_image_resize_internal_helpers_test.rbl
 rb test tests/media_image_resize_public_final_edge_test.rbl
 rb test tests/media_image_resize_review_edge_test.rbl
+rb test tests/media_image_resize_review_round8_adversarial_test.rbl
 rb test tests/media_image_resize_review_round2_edge_test.rbl
 rb test tests/media_image_resize_review_round3_edge_test.rbl
 rb test tests/media_image_resize_review_round4_edge_test.rbl
 rb test tests/media_image_resize_review_round5_test.rbl
 rb test tests/media_image_resize_rotation_hardening_test.rbl
 rb test tests/media_image_resize_slice3_adversarial_test.rbl
+rb test tests/media_image_resize_slice3_completion_test.rbl
 rb test tests/media_image_resize_slice3_contract_test.rbl
 rb test tests/media_image_resize_slice3_edge_cases_test.rbl
 rb test tests/media_image_resize_slice3_edge_round10_test.rbl
@@ -239,6 +248,7 @@ rb test tests/media_image_resize_slice3_hardening2_test.rbl
 rb test tests/media_image_resize_slice3_hardening_test.rbl
 rb test tests/media_image_resize_slice3_regression_test.rbl
 rb test tests/media_image_resize_slice3_resume_edge_test.rbl
+rb test tests/media_image_resize_slice3_resume_final_test.rbl
 rb test tests/media_image_resize_slice3_spec_test.rbl
 rb test tests/media_image_resize_slice3_stress_test.rbl
 rb test tests/media_image_resize_stress_test.rbl

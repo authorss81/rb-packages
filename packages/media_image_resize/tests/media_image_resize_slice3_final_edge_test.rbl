@@ -245,10 +245,20 @@ test "slice3 final: every public operation rejects malformed images cleanly"
     expect failures to be 0
 end
 
-test "slice3 final: pixels take precedence over data and rows stay equivalent"
+test "slice3 final: ambiguous pixels/data records are rejected and rows stay equivalent"
     import media_image_resize to R
     set both to {width: 2, height: 1, pixels: [1, 2], data: [3, 4]}
-    expect R.resize_nearest(both, 2, 1).pixels to be [1, 2]
+    set caught to no
+    set message to ""
+    try
+        R.resize_nearest(both, 2, 1)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_image_resize:") to be yes
+    expect text.contains(message, "cannot contain both pixels and data") to be yes
     set alias to {width: 2, height: 1, data: [3, 4]}
     expect R.resize_nearest(alias, 2, 1).pixels to be [3, 4]
     set flat to {width: 3, height: 2, pixels: [1, 2, 3, 4, 5, 6]}

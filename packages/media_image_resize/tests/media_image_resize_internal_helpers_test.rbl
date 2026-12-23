@@ -97,7 +97,7 @@ test "slice3 internal: enforce_work rejects malformed, negative, and oversized w
     R._mir_enforce_work(20, good_limits, "probe")
     set failures to 0
     set checks to 0
-    for each bad in [nothing, "1", yes, no, [], {}, 0 - 1, 0 - 0.5, 0.25, 21, 64000001, 1e300]
+    for each bad in [nothing, "1", yes, no, [], {}, 0 - 1, 0 - 0.5, 0.25, 21, 112000001, 1e300]
         set caught to no
         try
             R._mir_enforce_work(bad, good_limits, "probe")

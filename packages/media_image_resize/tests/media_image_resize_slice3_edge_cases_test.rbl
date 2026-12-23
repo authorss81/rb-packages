@@ -221,9 +221,9 @@ test "slice3 edge: pixel probes accept valid shapes and reject hostile shapes"
         expect R._mir_pixel_is_valid(bad) to be no
         expect R._mir_pixel_in_range(bad) to be no
     end
-    expect R._mir_pixel_is_valid(1.7e308) to be yes
+    expect R._mir_pixel_is_valid(1.7e308) to be no
     expect R._mir_pixel_in_range(1.7e308) to be no
-    expect R._mir_pixel_is_valid(0 - 1.7e308) to be yes
+    expect R._mir_pixel_is_valid(0 - 1.7e308) to be no
     expect R._mir_pixel_in_range(0 - 1.7e308) to be no
     expect R._mir_pixel_in_range([1, 1.7e308]) to be no
     expect R._mir_pixel_width(5) to be 1
@@ -371,12 +371,31 @@ test "slice3 edge: rotation backgrounds honor channel count and magnitude caps"
     expect failures to be 0
 end
 
-test "slice3 edge: pixels field takes precedence over data and extra fields are ignored"
+test "slice3 edge: ambiguous pixels/data records and extra fields are rejected"
     import media_image_resize to R
-    set both to {width: 2, height: 1, pixels: [[1, 2], [3, 4]], data: [[9, 9], [9, 9]], label: "kept-out"}
-    set result to R.resize_nearest(both, 2, 1)
-    expect result.pixels to be [[1, 2], [3, 4]]
-    set alias to {width: 2, height: 1, data: [[1, 2], [3, 4]], label: "ignored"}
+    set both to {width: 2, height: 1, pixels: [[1, 2], [3, 4]], data: [[9, 9], [9, 9]]}
+    set caught to no
+    set message to ""
+    try
+        R.resize_nearest(both, 2, 1)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "cannot contain both pixels and data") to be yes
+    set labeled to {width: 2, height: 1, pixels: [[1, 2], [3, 4]], label: "kept-out"}
+    set caught to no
+    set message to ""
+    try
+        R.resize_nearest(labeled, 2, 1)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "unknown field") to be yes
+    set alias to {width: 2, height: 1, data: [[1, 2], [3, 4]]}
     set alias_result to R.crop_image(alias, 0, 0, 2, 1)
     expect alias_result.pixels to be [[1, 2], [3, 4]]
     set broken to {width: 2, height: 1, pixels: nothing, data: [[1, 2], [3, 4]]}

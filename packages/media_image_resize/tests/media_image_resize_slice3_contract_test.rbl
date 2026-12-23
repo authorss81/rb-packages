@@ -42,10 +42,25 @@ test "slice3 contract: right-angle rotations honor the expand flag"
         expect free.width to be 4
         expect free.height to be 3
         expect clipped.pixels to be free.pixels
-        if angle is 90 or angle is 270 or angle is 0 - 90 then
+        if angle is 90 then
+            // Exact pixel remapping on the fixed 4x3 canvas: expanded 3x4
+            // rotated image is centered with one exposed background column.
+            expect clipped.pixels to be [0, 8, 4, 0, 0, 9, 5, 1, 0, 10, 6, 2]
             expect expanded.width to be 3
             expect expanded.height to be 4
+            expect expanded.pixels to be [8, 4, 0, 9, 5, 1, 10, 6, 2, 11, 7, 3]
+        else if angle is 270 or angle is 0 - 90 then
+            expect clipped.pixels to be [0, 3, 7, 11, 0, 2, 6, 10, 0, 1, 5, 9]
+            expect expanded.width to be 3
+            expect expanded.height to be 4
+            expect expanded.pixels to be [3, 7, 11, 2, 6, 10, 1, 5, 9, 0, 4, 8]
+        else if angle is 180 or angle is 0 - 180 then
+            expect clipped.pixels to be [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
+            expect expanded.width to be 4
+            expect expanded.height to be 3
+            expect clipped.pixels to be expanded.pixels
         else
+            expect clipped.pixels to be source.pixels
             expect expanded.width to be 4
             expect expanded.height to be 3
             expect clipped.pixels to be expanded.pixels

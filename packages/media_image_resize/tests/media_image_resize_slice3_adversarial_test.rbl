@@ -381,10 +381,25 @@ test "slice3 adversarial: rotation helper normalizes huge finite angles safely"
     expect zero_turn.height to be 2
     expect zero_turn.pixels to be [1, 2, 3, 4]
     set bad_angle to no
+    set bad_angle_message to ""
     try
-        R._mir_rotate_free(source, 1.0 / 0.0, yes, nothing)
+        R._mir_rotate_free(source, "not-a-number", yes, nothing)
     catch error of Runtime
         set bad_angle to yes
+        set bad_angle_message to to_text(error)
     end
     expect bad_angle to be yes
+    expect text.contains(bad_angle_message, "media_image_resize:") to be yes
+    // A non-finite literal is refused by the runtime before the helper is
+    // entered; this is runtime-level coverage, not package coverage.
+    set non_finite_runtime to no
+    set non_finite_message to ""
+    try
+        set non_finite_angle to 1.0 / 0.0
+    catch error of Runtime
+        set non_finite_runtime to yes
+        set non_finite_message to to_text(error)
+    end
+    expect non_finite_runtime to be yes
+    expect text.contains(non_finite_message, "media_image_resize:") to be no
 end

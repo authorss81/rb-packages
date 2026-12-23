@@ -7,10 +7,10 @@
 test "review round3: validation and operation share one cumulative work budget"
     import media_image_resize to R
     set crop_source to {width: 3, height: 1, pixels: [1, 2, 3]}
-    expect R.crop_image(crop_source, 0, 0, 1, 1, {max_work: 4}).pixels to be [1]
+    expect R.crop_image(crop_source, 0, 0, 1, 1, {max_work: 7}).pixels to be [1]
     set message to ""
     try
-        R.crop_image(crop_source, 0, 0, 1, 1, {max_work: 3})
+        R.crop_image(crop_source, 0, 0, 1, 1, {max_work: 6})
     catch error of Runtime
         set message to to_text(error)
     end
@@ -38,21 +38,21 @@ test "review round3: validation and operation share one cumulative work budget"
     end
     expect text.contains(message, "configured work limit") to be yes
 
-    // Validation 2 + exact rotation copy 2 * 5 = 12.
-    expect R._mir_rotate_exact_validated(source, 1, {max_work: 12}).width to be 1
+    // Validation and source copy 2 * 2 = 4, output work 2 * 5 = 10, total = 14.
+    expect R._mir_rotate_exact_validated(source, 1, {max_work: 14}).width to be 1
     set message to ""
     try
-        R._mir_rotate_exact_validated(source, 1, {max_work: 11})
+        R._mir_rotate_exact_validated(source, 1, {max_work: 13})
     catch error of Runtime
         set message to to_text(error)
     end
     expect text.contains(message, "configured work limit") to be yes
 
-    // Validation 2 + free rotation canvas 2 * 5 = 12.
-    expect R._mir_rotate_free_validated(source, 90, no, nothing, {max_work: 12}).width to be 2
+    // Validation and source copy 2 * 2 = 4, free canvas 2 * 5 = 10, total = 14.
+    expect R._mir_rotate_free_validated(source, 90, no, nothing, {max_work: 14}).width to be 2
     set message to ""
     try
-        R._mir_rotate_free_validated(source, 90, no, nothing, {max_work: 11})
+        R._mir_rotate_free_validated(source, 90, no, nothing, {max_work: 13})
     catch error of Runtime
         set message to to_text(error)
     end
@@ -91,7 +91,7 @@ test "review round3: direct bilinear sampler rejects forged metadata and enforce
         expect text.contains(message, "media_image_resize:") to be yes
         expect text.contains(message, item[1]) to be yes
     end
-    expect R._mir_bilinear_sample(image, 0.5, 0, yes, {max_pixels: 3, max_samples: 3, max_work: 3}) to be 2
+    expect R._mir_bilinear_sample(image, 0.5, 0, yes, {max_pixels: 3, max_samples: 3, max_work: 6}) to be 2
 end
 
 test "review round3: direct validated rotation helpers reject unvalidated records"
@@ -209,7 +209,7 @@ test "review round3: forged validated sampler records fail through full validati
     expect caught to be yes
     expect text.contains(message, "media_image_resize:") to be yes
     expect text.contains(message, "configured pixel limit") to be yes
-    expect R._mir_bilinear_sample_validated(image, 0.5, 0, yes, {max_pixels: 3, max_samples: 3, max_work: 3}) to be 2
+    expect R._mir_bilinear_sample_validated(image, 0.5, 0, yes, {max_pixels: 3, max_samples: 3, max_work: 6}) to be 2
 end
 
 test "review round3: direct validated blank and background helpers reject malformed images"

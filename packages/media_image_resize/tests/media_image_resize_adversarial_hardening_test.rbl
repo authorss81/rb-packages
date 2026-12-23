@@ -163,7 +163,7 @@ test "adversarial hardening: configured limits accept exact boundary and reject 
     set sample_limits to {max_samples: 3}
     set work_limits to {max_work: 8}
     set target_pixel_limits to {max_pixels: 5}
-    set bad_limits to [0, "x", yes, [], {unknown: 1}, {max_pixels: 0}, {max_pixels: 0 - 1}, {max_pixels: 1.5}, {max_pixels: 4000001}, {max_samples: 16000001}, {max_work: 64000001}, {max_pixels: "4"}]
+    set bad_limits to [0, "x", yes, [], {unknown: 1}, {max_pixels: 0}, {max_pixels: 0 - 1}, {max_pixels: 1.5}, {max_pixels: 4000001}, {max_samples: 16000001}, {max_work: 112000001}, {max_pixels: "4"}]
     set checks to 0
     set failures to 0
     for each limits in [pixel_limits, sample_limits, work_limits]
@@ -206,7 +206,7 @@ test "adversarial hardening: configured limits accept exact boundary and reject 
     set target_ok to R.resize_nearest({width: 1, height: 1, pixels: [7]}, 3, 2, {max_pixels: 6})
     expect target_ok.width to be 3
     expect target_ok.height to be 2
-    set raised to R.resize_nearest(source, 1, 1, {max_pixels: 4000000, max_samples: 16000000, max_work: 64000000})
+    set raised to R.resize_nearest(source, 1, 1, {max_pixels: 4000000, max_samples: 16000000, max_work: 112000000})
     expect raised.width to be 1
 end
 

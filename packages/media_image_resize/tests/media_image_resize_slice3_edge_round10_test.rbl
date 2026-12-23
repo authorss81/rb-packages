@@ -1,15 +1,27 @@
 // Slice 3 hardening, round 10: row-form validation parity and fresh edge/failure
 // coverage for every exported operation plus direct helper validation.
 
-test "slice3 round10: resize_nearest reads row-shaped pixels before malformed data and never falls back from empty pixels"
+test "slice3 round10: resize_nearest reads row-shaped pixels and rejects ambiguous records"
     import media_image_resize to R
-    set source to {width: 2, height: 2, pixels: [[1, 2], [3, 4]], data: "malformed"}
+    set source to {width: 2, height: 2, pixels: [[1, 2], [3, 4]]}
     set result to R.resize_nearest(source, 1, 1)
     expect result.width to be 1
     expect result.height to be 1
     expect result.pixels to be [4]
     set top to R.resize_nearest(source, 2, 1)
     expect top.pixels to be [3, 4]
+    set ambiguous to {width: 2, height: 2, pixels: [[1, 2], [3, 4]], data: "malformed"}
+    set caught to no
+    set message to ""
+    try
+        R.resize_nearest(ambiguous, 1, 1)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_image_resize:") to be yes
+    expect text.contains(message, "cannot contain both pixels and data") to be yes
     set broken to {width: 2, height: 2, pixels: [], data: [[1, 2], [3, 4]]}
     set caught to no
     set message to ""
@@ -21,7 +33,7 @@ test "slice3 round10: resize_nearest reads row-shaped pixels before malformed da
     end
     expect caught to be yes
     expect text.contains(message, "media_image_resize:") to be yes
-    expect text.contains(message, "width times height") to be yes
+    expect text.contains(message, "cannot contain both pixels and data") to be yes
 end
 
 test "slice3 round10: resize_bilinear interpolates fractional row-shaped RGB records and rejects ragged ones"

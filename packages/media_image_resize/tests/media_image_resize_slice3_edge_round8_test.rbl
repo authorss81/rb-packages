@@ -96,6 +96,7 @@ test "slice3 round8: rotate_image reads the data alias for free rotation and pix
     expect actual.pixels to be expected.pixels
     // An explicit empty pixels field is a malformed image, not a request to
     // fall back to the data alias.
+    // A record carrying both pixels and data is ambiguous and rejected.
     set shadowed to {width: 2, height: 1, pixels: nothing, data: [10, 20]}
     set message to ""
     try
@@ -104,7 +105,7 @@ test "slice3 round8: rotate_image reads the data alias for free rotation and pix
         set message to to_text(error)
     end
     expect text.contains(message, "media_image_resize:") to be yes
-    expect text.contains(message, "image pixels must be a list") to be yes
+    expect text.contains(message, "cannot contain both pixels and data") to be yes
 end
 
 test "slice3 round8: rotate_image owns its background list and rejects an empty background"

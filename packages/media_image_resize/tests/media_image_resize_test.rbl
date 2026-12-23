@@ -446,14 +446,14 @@ test "bilinear work limit is cumulative across validation and operation"
 end
 test "free rotation work limit is cumulative across validation and operation"
     import media_image_resize to R
-    // Validation = 4; operation = 3x3 expanded canvas * 5 = 45; total = 49.
+    // Validation and source copy = 2 * 4 = 8; expanded canvas 3x3 * 5 = 45; total = 53.
     set image to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set result to R.rotate_image(image, 45, yes, 0, {max_work: 49})
+    set result to R.rotate_image(image, 45, yes, 0, {max_work: 53})
     expect result.width to be 3
     expect result.height to be 3
     set message to ""
     try
-        R.rotate_image(image, 45, yes, 0, {max_work: 48})
+        R.rotate_image(image, 45, yes, 0, {max_work: 52})
     catch error of Runtime
         set message to to_text(error)
     end

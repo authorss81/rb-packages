@@ -4,7 +4,8 @@
 //   1. rotate_image honors expand=no on exact quadrant angles (cropped canvas
 //      + background) and agrees with the free-rotation contract.
 //   2. Every directly reachable private _mir_* helper fails closed with a
-//      package-prefixed error on malformed/forged inputs.
+//      package-prefixed error on malformed/forged inputs, including pixel
+//      copy/build contracts, channel caps, and row-form work-budget ordering.
 //   3. Records with oversized metadata key sets are rejected.
 
 test "review round4: exact quadrant rotation honors expand=no and matches free rotation"
@@ -235,6 +236,122 @@ test "review round4: pixel builder, source coord, and interpolation validate inp
     expect R._mir_build_pixel([3], 1, yes) to be 3
     expect calls to be length(bad_builds) + length(bad_coords) + length(bad_weights)
     expect failures to be 0
+end
+
+test "review round4: pixel helpers enforce channel caps and contracts on direct calls"
+    import media_image_resize to R
+    set oversized_values to []
+    set oversized_channels to []
+    set index to 0
+    while index < 257
+        append("oversized_values", 1)
+        append("oversized_channels", 1)
+        set index to index + 1
+    end
+    set oversized_template to oversized_channels
+    set calls to 0
+    set failures to 0
+    set bad_copies to [
+        [],
+        [nothing],
+        ["x"],
+        [1e301],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, nothing],
+        oversized_values
+    ]
+    for each bad in bad_copies
+        set caught to no
+        try
+            R._mir_copy_pixel(bad)
+        catch error of Runtime
+            set caught to yes
+            if not text.contains(to_text(error), "media_image_resize:") then
+                set failures to failures + 1
+            end
+        end
+        if caught is not yes then
+            set failures to failures + 1
+        else
+            set calls to calls + 1
+        end
+    end
+    set bad_builders to [
+        [oversized_values, 1, yes],
+        [oversized_values, oversized_template, yes],
+        [oversized_values, nothing, yes],
+        [[1, 2], oversized_template, yes]
+    ]
+    for each item in bad_builders
+        set caught to no
+        try
+            R._mir_build_pixel(item[0], item[1], item[2])
+        catch error of Runtime
+            set caught to yes
+            if not text.contains(to_text(error), "media_image_resize:") then
+                set failures to failures + 1
+            end
+        end
+        if caught is not yes then
+            set failures to failures + 1
+        else
+            set calls to calls + 1
+        end
+    end
+    expect R._mir_copy_pixel(5) to be 5
+    expect R._mir_copy_pixel([1, 2]) to be [1, 2]
+    expect R._mir_build_pixel([1, 2], [0, 0], no) to be [1, 2]
+    expect calls to be length(bad_copies) + length(bad_builders)
+    expect failures to be 0
+end
+
+test "review round4: row-form pre-scan charges work before scanning rows"
+    import media_image_resize to R
+    set rows to [[1, 2], [3, 4], [5, 6]]
+    set malformed_rows to [[1, 2], [3, 4], [5, 6, 7]]
+    set record to {width: 2, height: 3, data: rows}
+    set bad_record to {width: 2, height: 3, data: malformed_rows}
+    set tight to {max_work: 1}
+    set message to ""
+    set caught to no
+    try
+        R._mir_helper_validate_image(record, tight)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_image_resize:") to be yes
+    expect text.contains(message, "work limit") to be yes
+    set caught to no
+    try
+        R._mir_normalize(record, tight)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "work limit") to be yes
+    set caught to no
+    try
+        R._mir_helper_validate_image(bad_record, tight)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "work limit") to be yes
+    set caught to no
+    try
+        R._mir_normalize(bad_record, tight)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "work limit") to be yes
+    expect R._mir_rows_have_shape(rows, 2, 3) to be yes
+    expect R._mir_rows_have_shape(malformed_rows, 2, 3) to be no
+    expect R._mir_helper_validate_image(record, nothing).pixels to be [1, 2, 3, 4, 5, 6]
 end
 
 test "review round4: image records with too many metadata keys are rejected"

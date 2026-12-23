@@ -109,7 +109,7 @@ end
 test "slice3 round11: every public operation accepts the inclusive hard limit ceilings"
     import media_image_resize to R
     set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set ceilings to {max_pixels: 4000000, max_samples: 16000000, max_work: 64000000}
+    set ceilings to {max_pixels: 4000000, max_samples: 16000000, max_work: 112000000}
     set nearest to R.resize_nearest(source, 2, 2, ceilings)
     expect nearest.pixels to be [1, 2, 3, 4]
     set bilinear to R.resize_bilinear(source, 2, 2, ceilings)
