@@ -242,10 +242,10 @@ test "fix339 final: secret hygiene helpers are explicit non-erasure and fail clo
     expect text.contains(legacy.reason, "production callers must use") to be yes
 
     set hot to X._x_ladder_hot_path_contract()
-    expect hot.secret_rejection_branchless to be yes
+    expect hot.secret_rejection_branchless to be no
     expect hot.secret_rejection_core to be "_x_bl_byte_mask"
     expect length(hot.secret_rejection_arithmetic_masks) to be 3
-    expect hot.record_validation_uses_branchless_ladder to be yes
+    expect hot.record_validation_uses_branchless_ladder to be no
     set limitations to X._x_constant_time_limitations()
     expect length(limitations.mitigated) to be 8
 end

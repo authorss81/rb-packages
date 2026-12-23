@@ -37,7 +37,7 @@ test "fix339 adversarial: forged 25519 seal cannot bypass guards on any hot impl
     for each bad in ["not-a-list", short3, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]
         set caught to no
         try
-            X._x_hot_cond_sub_p_11_core_impl(bad, 25519)
+            X._x_hot_cond_sub_p_11_core_impl(bad)
         catch error of Runtime problem
             set caught to "error"
         end
@@ -45,7 +45,7 @@ test "fix339 adversarial: forged 25519 seal cannot bypass guards on any hot impl
     end
     set caught to no
     try
-        X._x_hot_cond_sub_p_11_core_impl([m, m, m, m, m, m, m, m, m, m, m], 25519)
+        X._x_hot_cond_sub_p_11_core_impl([m, m, m, m, m, m, m, m, m, m, m])
     catch error of Runtime problem
         set caught to "error"
     end
@@ -54,14 +54,14 @@ test "fix339 adversarial: forged 25519 seal cannot bypass guards on any hot impl
     for each bad in ["not-a-list", short3, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9999999999999999]]
         set caught to no
         try
-            X._x_hot_carry_11_extra1_core_impl(bad, 25519)
+            X._x_hot_carry_11_extra1_core_impl(bad)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_carry_11_extra2_core_impl(bad, 25519)
+            X._x_hot_carry_11_extra2_core_impl(bad)
         catch error of Runtime problem
             set caught to "error"
         end
@@ -69,28 +69,28 @@ test "fix339 adversarial: forged 25519 seal cannot bypass guards on any hot impl
     end
     set caught to no
     try
-        X._x_hot_carry_12_extra1_core_impl(short3, 25519)
+        X._x_hot_carry_12_extra1_core_impl(short3)
     catch error of Runtime problem
         set caught to "error"
     end
     expect caught to be "error"
     set caught to no
     try
-        X._x_hot_carry_21_extra2_core_impl(short3, 25519)
+        X._x_hot_carry_21_extra2_core_impl(short3)
     catch error of Runtime problem
         set caught to "error"
     end
     expect caught to be "error"
     set caught to no
     try
-        X._x_hot_fold_255_fixed_core_impl([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], 25519)
+        X._x_hot_fold_255_fixed_core_impl([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1])
     catch error of Runtime problem
         set caught to "error"
     end
     expect caught to be "error"
     set caught to no
     try
-        X._x_hot_fold_255_fixed_core_impl([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 25519)
+        X._x_hot_fold_255_fixed_core_impl([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
     catch error of Runtime problem
         set caught to "error"
     end
@@ -99,70 +99,70 @@ test "fix339 adversarial: forged 25519 seal cannot bypass guards on any hot impl
     for each bad in ["not-a-list", short3, p_exact]
         set caught to no
         try
-            X._x_hot_add_canonical_core_impl(bad, zero11, 25519)
+            X._x_hot_add_canonical_core_impl(bad, zero11)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_add_canonical_core_impl(zero11, bad, 25519)
+            X._x_hot_add_canonical_core_impl(zero11, bad)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_sub_canonical_core_impl(bad, zero11, 25519)
+            X._x_hot_sub_canonical_core_impl(bad, zero11)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_sub_canonical_core_impl(zero11, bad, 25519)
+            X._x_hot_sub_canonical_core_impl(zero11, bad)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_mul_loop_core_impl(bad, zero11, 25519)
+            X._x_hot_mul_loop_core_impl(bad, zero11)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_mul_loop_core_impl(zero11, bad, 25519)
+            X._x_hot_mul_loop_core_impl(zero11, bad)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_sq_loop_core_impl(bad, 25519)
+            X._x_hot_sq_loop_core_impl(bad)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_inv_loop_core_impl(bad, 25519)
+            X._x_hot_inv_loop_core_impl(bad)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_encode_limbs_ladder_core_impl(bad, 25519)
+            X._x_hot_encode_limbs_ladder_core_impl(bad)
         catch error of Runtime problem
             set caught to "error"
         end
         expect caught to be "error"
         set caught to no
         try
-            X._x_hot_cswap_loop_core_impl(bad, zero11, zero11, zero11, 0, 25519)
+            X._x_hot_cswap_loop_core_impl(bad, zero11, zero11, zero11, 0)
         catch error of Runtime problem
             set caught to "error"
         end
@@ -171,35 +171,35 @@ test "fix339 adversarial: forged 25519 seal cannot bypass guards on any hot impl
 
     set caught to no
     try
-        X._x_hot_reduce_product_21_core_impl(short3, 25519)
+        X._x_hot_reduce_product_21_core_impl(short3)
     catch error of Runtime problem
         set caught to "error"
     end
     expect caught to be "error"
     set caught to no
     try
-        X._x_hot_reduce_scalar_core_impl(short3, 25519)
+        X._x_hot_reduce_scalar_core_impl(short3)
     catch error of Runtime problem
         set caught to "error"
     end
     expect caught to be "error"
     set caught to no
     try
-        X._x_hot_mul_scalar_loop_core_impl(short3, 121665, 25519)
+        X._x_hot_mul_scalar_loop_core_impl(short3, 121665)
     catch error of Runtime problem
         set caught to "error"
     end
     expect caught to be "error"
     set caught to no
     try
-        X._x_hot_sq_n_loop_core_impl(short3, 2, 25519)
+        X._x_hot_sq_n_loop_core_impl(short3, 2)
     catch error of Runtime problem
         set caught to "error"
     end
     expect caught to be "error"
     set caught to no
     try
-        X._x_hot_cswap_loop_core_impl(zero11, zero11, zero11, zero11, 2, 25519)
+        X._x_hot_cswap_loop_core_impl(zero11, zero11, zero11, zero11, 2)
     catch error of Runtime problem
         set caught to "error"
     end
@@ -212,7 +212,7 @@ test "fix339 adversarial: forged seal still rejects bad factors, counts, and swa
     for each bad_factor in [-1, 536870913, 1.5]
         set caught to no
         try
-            X._x_hot_mul_scalar_loop_core_impl(zero11, bad_factor, 25519)
+            X._x_hot_mul_scalar_loop_core_impl(zero11, bad_factor)
         catch error of Runtime problem
             set caught to "error"
         end
@@ -221,7 +221,7 @@ test "fix339 adversarial: forged seal still rejects bad factors, counts, and swa
     for each bad_count in [-1, 1025, 1.5]
         set caught to no
         try
-            X._x_hot_sq_n_loop_core_impl(zero11, bad_count, 25519)
+            X._x_hot_sq_n_loop_core_impl(zero11, bad_count)
         catch error of Runtime problem
             set caught to "error"
         end
@@ -229,14 +229,14 @@ test "fix339 adversarial: forged seal still rejects bad factors, counts, and swa
     end
     set caught to no
     try
-        X._x_hot_cswap_loop_core_impl(zero11, zero11, zero11, zero11, 2, 25519)
+        X._x_hot_cswap_loop_core_impl(zero11, zero11, zero11, zero11, 2)
     catch error of Runtime problem
         set caught to "error"
     end
     expect caught to be "error"
     set caught to no
     try
-        X._x_hot_cswap_loop_core_impl(zero11, zero11, zero11, zero11, -1, 25519)
+        X._x_hot_cswap_loop_core_impl(zero11, zero11, zero11, zero11, -1)
     catch error of Runtime problem
         set caught to "error"
     end

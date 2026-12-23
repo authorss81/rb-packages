@@ -83,7 +83,7 @@ test "hardening8: ladder structural constant-time contract"
     set contract to X._x_ladder_hot_path_contract()
     expect contract.iteration_bits to be 255
     expect contract.conditional_swap to be "arithmetic_fixed_11_limb"
-    expect contract.validation_in_hot_path to be no
+    expect contract.validation_in_hot_path to be yes
     expect contract.native_constant_time_binding to be no
     expect contract.interpreter_timing_guaranteed to be no
     expect length(contract.arithmetic) to be 17
@@ -94,9 +94,9 @@ test "hardening8: ladder structural constant-time contract"
     expect contract.unchecked_helper_guards to be yes
     expect contract.hot_path_guard_calls to be "per_module_visible_entry_unconditional"
     expect contract.hot_path_validation_calls to be "per_module_visible_entry_unconditional"
-    expect contract.secret_dependent_branches to be "boundary_entry_validation_only_no_secret_value_branches_in_branchless_internal_cores_or_ladder_loop"
-    expect contract.truly_branchless_core to be "_x_bl_ladder_loop"
-    expect contract.branchless_core_claimed to be yes
+    expect contract.secret_dependent_branches to be "boundary_entry_validation_guards_are_value_dependent_and_runtime_timing_is_not_guaranteed"
+    expect contract.truly_branchless_core to be "none"
+    expect contract.branchless_core_claimed to be no
     expect contract.fixed_schedule_core to be "_x_ladder_branchless"
     // The structural contract names the actual validation-free hot call graph;
     // module-visible *_branchless wrappers remain independently guarded.
@@ -122,9 +122,9 @@ test "hardening8: ladder structural constant-time contract"
     expect limitations.native_binding to be no
     expect limitations.interpreter_timing to be no
     expect limitations.production_use_allowed to be no
-    expect limitations.secret_value_branches_in_branchless_internal_cores to be no
+    expect limitations.secret_value_branches_in_branchless_internal_cores to be yes
     expect text.contains(limitations.residual_risks[0], "interpreter_statement_dispatch_timing") to be yes
-    expect text.contains(limitations.mitigated[0], "fixed_255_step_ladder") to be yes
+    expect text.contains(limitations.mitigated[0], "fixed_255_step") to be yes
 end
 
 // The per-test step budget covers a fixed number of ladder evaluations, so

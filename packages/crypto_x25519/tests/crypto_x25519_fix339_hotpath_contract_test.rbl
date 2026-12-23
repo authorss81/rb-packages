@@ -3,16 +3,16 @@
 test "fix339 hotpath contract: branchless internal cores and guarded boundaries are aligned"
     import crypto_x25519 to X
     set contract to X._x_ladder_hot_path_contract()
-    expect contract.truly_branchless_core to be "_x_bl_ladder_loop"
-    expect contract.branchless_core_claimed to be yes
+    expect contract.truly_branchless_core to be "none"
+    expect contract.branchless_core_claimed to be no
     expect contract.ladder_hot_loop to be "_x_bl_ladder_loop"
     expect contract.fixed_schedule_core to be "_x_ladder_branchless"
     expect contract.ladder_core to be "_x_ladder_core_unchecked"
     expect contract.boundary_validation to be "_x_ladder_core"
-    expect contract.validation_in_hot_path to be no
+    expect contract.validation_in_hot_path to be yes
     expect contract.hot_path_guard_calls to be "per_module_visible_entry_unconditional"
     expect contract.hot_path_validation_calls to be "per_module_visible_entry_unconditional"
-    expect contract.secret_dependent_branches to be "boundary_entry_validation_only_no_secret_value_branches_in_branchless_internal_cores_or_ladder_loop"
+    expect contract.secret_dependent_branches to be "boundary_entry_validation_guards_are_value_dependent_and_runtime_timing_is_not_guaranteed"
     expect contract.hot_core_guards to be yes
     expect contract.ladder_entry_guards to be yes
     expect contract.carry_invariant_checks to be yes
@@ -29,9 +29,9 @@ test "fix339 hotpath contract: branchless internal cores and guarded boundaries 
     expect contract.native_constant_time_backend_bundled to be no
     expect contract.native_constant_time_backend_required to be yes
     expect contract.production_guard to be "x25519_require_production_safe"
-    expect contract.shared_arithmetic to be "truly_branchless_fixed_schedule_internal_cores_with_unconditional_entry_guards"
-    expect contract.guard_model to be "unconditional_module_visible_entry_guards_then_truly_branchless_fixed_schedule"
-    expect contract.constant_time_model to be "boundary_entry_validation_branches_then_truly_branchless_fixed_schedule_arithmetic_without_interpreter_timing_guarantee"
+    expect contract.shared_arithmetic to be "fixed_schedule_fixed_width_internal_helpers_with_unconditional_entry_validation_no_constant_time_guarantee"
+    expect contract.guard_model to be "unconditional_module_visible_entry_validation_with_value_dependent_guards_no_constant_time_guarantee"
+    expect contract.constant_time_model to be "pure_redblue_no_constant_time_guarantee_entry_validation_and_interpreter_timing_are_value_dependent"
     expect length(contract.branchless_internal_cores) to be 19
     for each name in contract.branchless_internal_cores
         expect text.contains(name, "_x_bl_") to be yes
@@ -43,7 +43,7 @@ test "fix339 hotpath contract: branchless internal cores and guarded boundaries 
     expect limits.native_constant_time_backend_bundled to be no
     expect limits.native_constant_time_backend_required to be yes
     expect limits.boundary_entry_validation_branches to be yes
-    expect limits.secret_value_branches_in_branchless_internal_cores to be no
+    expect limits.secret_value_branches_in_branchless_internal_cores to be yes
     expect limits.residual_risks to be [
         "interpreter_statement_dispatch_timing",
         "allocator_and_gc_timing",
@@ -239,18 +239,17 @@ test "fix339 entropy: OS random bytes seam rejects unavailable/malformed/duplica
     expect X._x_os_random_bytes_check(nothing, X.x25519_test_seam_capability("test-only-non-production-seams")).ok to be 0
     expect X._x_os_random_bytes_result("yes").ok to be 0
     expect X._x_os_random_bytes_result("yes").reason to be "entropy seam argument must be exactly yes or no"
-    // predictable low-diversity (all-zero-like bytes encoded as v4-shaped but low diversity) fails health check
-    // use valid v4-form UUIDs but with very low byte diversity pattern
+    // Structural validation only: canonical distinct v4 UUIDs are accepted
+    // regardless of byte-distribution shape because there is no ad-hoc
+    // statistical entropy-health filter on CSPRNG output.
     set low to X._x_os_random_bytes_check([
         "00000000-0000-4000-8000-000000000000",
         "00000000-0000-4000-8000-000000000001",
         "00000000-0000-4000-8000-000000000002",
         "00000000-0000-4000-8000-000000000003"
     ], X.x25519_test_seam_capability("test-only-non-production-seams"))
-    // four v4-shaped UUIDs with only 6 distinct bytes deterministically fail
-    // the 32-distinct-byte entropy-health floor
-    expect low.ok to be 0
-    expect low.reason to be "operating system random-byte source failed entropy health check"
+    expect low.ok to be 1
+    expect length(low.bytes) to be 32
     // deterministic seam fails closed on bad input
     set caught to no
     try
@@ -284,7 +283,10 @@ test "fix339 entropy: random source contract is explicit and production path use
     expect c.production_source to be "_x_os_random_bytes_32"
     expect c.native_random_bytes_binding to be no
     expect c.fail_closed to be yes
-    expect c.entropy_health_check to be yes
+    expect c.entropy_health_check to be no
+    expect c.statistical_screening_enabled to be no
+    expect c.entropy_health_checks to be []
+    expect c.entropy_health_kind to be "native_csprng_trust_with_structural_validation_no_statistical_screening"
     expect c.deterministic_seams_isolated to be no
     expect c.deterministic_seams_capability_gated to be yes
     expect c.deterministic_seams_require_explicit_test_capability to be yes
@@ -330,9 +332,18 @@ test "fix339: public all-zero predicate fails closed and total companion is expl
     expect X.x25519_is_all_zero({bytes: zero32}) to be yes
     expect X.x25519_is_all_zero({hex: zero_hex}) to be yes
     expect X.x25519_is_all_zero({text: nul_text}) to be yes
-    // A 32-character string is raw 32-byte text even when it looks hex; ASCII "0" bytes are non-zero.
-    expect X.x25519_is_all_zero("00000000000000000000000000000000") to be no
-    expect X.x25519_is_all_zero("0123456789abcdef0123456789abcdef") to be no
+    // Unified fail-closed decoding contract with _x_key_bytes: 32-character
+    // hex-looking implicit text is ambiguous and rejected.
+    for each ambiguous in ["00000000000000000000000000000000", "0123456789abcdef0123456789abcdef"]
+        set caught_ambiguous to no
+        try
+            X.x25519_is_all_zero(ambiguous)
+        catch error of Runtime problem
+            set caught_ambiguous to "error"
+            expect text.contains(to_text(problem.message), "ambiguous") to be yes
+        end
+        expect caught_ambiguous to be "error"
+    end
     expect X.x25519_is_all_zero([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) to be no
     set malformed to [
         nothing,

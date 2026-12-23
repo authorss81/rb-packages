@@ -106,11 +106,11 @@ test "fix339 review timing/bounds: random diagnostic source and unit are sanitiz
     expect text.contains(nontext_unit.reason, "sample count contract is invalid") to be yes
 end
 
-test "fix339 review timing/bounds: deterministic 32-distinct-byte patterns fail entropy screening"
+test "fix339 review timing/bounds: structural UUID validation accepts deterministic layouts without statistical screening"
     import crypto_x25519 to X
     set cap to X.x25519_test_seam_capability("test-only-non-production-seams")
-    // Sequential byte pattern modified to valid v4 UUID shape: 58 distinct
-    // bytes, but deterministic low-entropy byte layout.
+    // Sequential byte pattern modified to valid v4 UUID shape: accepted on
+    // structural validation because no ad-hoc statistical filter is applied.
     set seq to [
         "00010203-0405-4607-8809-0a0b0c0d0e0f",
         "10111213-1415-4617-8819-1a1b1c1d1e1f",
@@ -118,15 +118,11 @@ test "fix339 review timing/bounds: deterministic 32-distinct-byte patterns fail 
         "30313233-3435-4637-8839-3a3b3c3d3e3f"
     ]
     set seq_res to X._x_os_random_bytes_check(seq, cap)
-    expect seq_res.ok to be 0
-    expect text.contains(seq_res.reason, "entropy health check") to be yes
-    // Same deterministic pattern over the 3-sample seam (48 bytes).
+    expect seq_res.ok to be 1
+    expect length(seq_res.bytes) to be 32
     set seq3_res to X._x_secure_random_check([seq[0], seq[1], seq[2]], cap)
-    expect seq3_res.ok to be 0
-    expect text.contains(seq3_res.reason, "entropy health check") to be yes
-    // Arithmetic-progression multiples of four spanning all octants: 57
-    // distinct bytes with balanced mean and bucket occupancy but all bytes
-    // occupy only residues 0 and 4 modulo 8.
+    expect seq3_res.ok to be 1
+    // Arithmetic-progression pattern over canonical v4 UUIDs is also accepted.
     set progress to [
         "0004080c-1014-481c-a024-282c3034383c",
         "4044484c-5054-485c-a064-686c7074787c",
@@ -134,9 +130,8 @@ test "fix339 review timing/bounds: deterministic 32-distinct-byte patterns fail 
         "c0c4c8cc-d0d4-48dc-a0e4-e8ecf0f4f8fc"
     ]
     set progress_res to X._x_os_random_bytes_check(progress, cap)
-    expect progress_res.ok to be 0
-    expect text.contains(progress_res.reason, "entropy health check") to be yes
-    // Low-diversity set with fewer than 32 distinct bytes still fails the floor.
+    expect progress_res.ok to be 1
+    // Low-diversity but distinct canonical v4 UUIDs are structurally valid.
     set low to [
         "00000000-0000-4000-8000-000000000000",
         "00000000-0000-4000-8000-000000000001",
@@ -144,8 +139,18 @@ test "fix339 review timing/bounds: deterministic 32-distinct-byte patterns fail 
         "00000000-0000-4000-8000-000000000003"
     ]
     set low_res to X._x_os_random_bytes_check(low, cap)
-    expect low_res.ok to be 0
-    expect text.contains(low_res.reason, "entropy health check") to be yes
+    expect low_res.ok to be 1
+    expect length(low_res.bytes) to be 32
+    // Malformed version/variant/duplicate remains rejected structurally.
+    set bad_shape to X._x_os_random_bytes_check([
+        "00010203-0405-1607-8809-0a0b0c0d0e0f",
+        "10111213-1415-4617-8819-1a1b1c1d1e1f",
+        "20212223-2425-4627-8829-2a2b2c2d2e2f",
+        "30313233-3435-4637-8839-3a3b3c3d3e3f"
+    ], cap)
+    expect bad_shape.ok to be 0
+    set repeated to X._x_os_random_bytes_check([seq[0], seq[1], seq[2], seq[2]], cap)
+    expect repeated.ok to be 0
     // Positive control remains accepted and hashes deterministically.
     set good to [
         "550e8400-e29b-41d4-a716-446655440000",
@@ -291,7 +296,9 @@ test "fix339 review timing/bounds: branchless secret validators and honest non-t
     expect legacy.secret_validation_constant_time_claim to be no
     expect text.contains(legacy.non_constant_time_warning, "NOT constant-time") to be yes
     set source_contract to X.x25519_random_source_contract()
-    expect source_contract.entropy_health_check to be yes
+    expect source_contract.entropy_health_check to be no
+    expect source_contract.statistical_screening_enabled to be no
+    expect source_contract.entropy_health_checks to be []
     expect source_contract.entropy_health_check_is_proof to be no
     expect source_contract.direct_os_csprng_binding to be no
     set caught_prod to no

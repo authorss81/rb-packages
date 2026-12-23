@@ -18,9 +18,9 @@ test "fix339 branchless: internal cores contain no secret-value branches or guar
     expect length(source) > 100000 to be yes
     set lines to text.split(source, "\n")
     set contract to X._x_ladder_hot_path_contract()
-    expect contract.branchless_core_claimed to be yes
-    expect contract.truly_branchless_core to be "_x_bl_ladder_loop"
-    expect contract.validation_in_hot_path to be no
+    expect contract.branchless_core_claimed to be no
+    expect contract.truly_branchless_core to be "none"
+    expect contract.validation_in_hot_path to be yes
     expect text.contains(source, "_x_ladder_core_active") to be no
     // The mutable global call gate is gone entirely; cores validate
     // unconditionally on every invocation.
