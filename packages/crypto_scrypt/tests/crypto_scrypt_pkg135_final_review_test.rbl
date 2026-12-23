@@ -94,13 +94,15 @@ test "pkg-135 review4: host-comparator CT verify fails closed and no global prov
         if length(left) is not length(right) then
             give back no
         end
-        set diff to 0
+        set mismatch to no
         set index to 0
         while index < length(left)
-            set diff to diff + (left[index] - right[index])
+            if left[index] is not right[index] then
+                set mismatch to yes
+            end
             set index to index + 1
         end
-        give back diff is 0
+        give back mismatch is no
     end
     set mismatch_ct to S.scrypt_verify_result_ct("wrong", "NaCl", 16, 1, 1, key, host_ct_equal, 1)
     expect mismatch_ct.ok to be no

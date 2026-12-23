@@ -1565,22 +1565,8 @@ test "push-based base64 encoder and decoder round-trip boundaries and reject mal
     expect S.scrypt_base64_encode("fo") to be "Zm8"
     expect S.scrypt_base64_encode("foo") to be "Zm9v"
     expect S.scrypt_base64_encode("foobar") to be "Zm9vYmFy"
-    set empty_caught to no
-    try
-        S.scrypt_base64_decode("")
-    catch error of Runtime failure
-        set empty_caught to yes
-        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
-    end
-    expect empty_caught to be yes
-    set empty_internal_caught to no
-    try
-        S._s2_b64_decode("")
-    catch error of Runtime failure
-        set empty_internal_caught to yes
-        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
-    end
-    expect empty_internal_caught to be yes
+    expect S.scrypt_base64_decode("") to be []
+    expect S._s2_b64_decode("") to be []
     expect S.scrypt_base64_decode("Zg") to be [102]
     expect S.scrypt_base64_decode("Zm8") to be [102, 111]
     expect S.scrypt_base64_decode("Zm9v") to be [102, 111, 111]

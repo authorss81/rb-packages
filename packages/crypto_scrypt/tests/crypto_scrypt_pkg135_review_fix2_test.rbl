@@ -103,28 +103,22 @@ test "pkg-135 review2: weak PHC decode and verify errors preserve work factor"
     expect tiny_verify.work_factor to be 2
 end
 
-test "pkg-135 review2: base64 decode rejects empty input while round-trip remains intact"
+test "pkg-135 review2: base64 empty input round-trips canonically while PHC rejects empty fields"
     import crypto_scrypt to S
-    set caught to no
-    try
-        S.scrypt_base64_decode("")
-    catch error of Runtime failure
-        set caught to yes
-        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
-        expect contains(failure.message, "must not be empty") to be yes
-    end
-    expect caught to be yes
-    set internal_caught to no
-    try
-        S._s2_b64_decode("")
-    catch error of Runtime failure
-        set internal_caught to yes
-        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
-    end
-    expect internal_caught to be yes
     expect S.scrypt_base64_encode("") to be ""
+    expect S.scrypt_base64_encode([]) to be ""
+    expect S.scrypt_base64_decode("") to be []
+    expect S._s2_b64_decode("") to be []
     expect S.scrypt_base64_decode("AA") to be [0]
     expect S.scrypt_base64_decode("Zm9v") to be [102, 111, 111]
+    // PHC fields still require non-empty salt/hash even though generic
+    // base64 accepts the canonical empty encoding.
+    set empty_fields to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$$", 1)
+    expect empty_fields.ok to be no
+    expect empty_fields.kind to be "bad_format"
+    set empty_hash to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$", 1)
+    expect empty_hash.ok to be no
+    expect empty_hash.kind to be "output_too_short"
 end
 
 test "pkg-135 review2: failure-message limits are byte-accurate and markers authenticate once"

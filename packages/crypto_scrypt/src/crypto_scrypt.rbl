@@ -2039,15 +2039,19 @@ module crypto_scrypt
     end
 
     to _s2_romix_words_core(words, n, r)
-        // This helper is import-reachable, so it cannot trust callers to have
-        // run preflight. Enforce the derivation-wide parameter envelope and
-        // word shape here before any loop or V-table allocation. Internal
-        // derivation calls use profiles up to the 131,072-work envelope (above
-        // the smaller public per-call ROMix cap), so validate against
-        // _s2_params_error rather than the primitive work ceiling.
+        // This helper is import-reachable, so it enforces the same public
+        // per-call parameter, work, and word-shape ceiling as scrypt_romix
+        // before any loop or V-table allocation. The larger derivation-wide
+        // envelope is only reachable through the full KDF entry point, which
+        // inlines its own validated ROMix loop instead of exposing an
+        // uncapped core primitive.
         set s2_rmc_error to _s2_params_error(n, r, 1, 1, 0)
         if length(s2_rmc_error) > 0 then
             _s2_fail(s2_rmc_error[0], s2_rmc_error[1])
+        end
+        set s2_rmc_work_error to _s2_romix_work_error(n, r)
+        if length(s2_rmc_work_error) > 0 then
+            _s2_fail(s2_rmc_work_error[0], s2_rmc_work_error[1])
         end
         if not is_list(words) then
             _s2_fail("bad_type", "ROMix word input must be a list")
@@ -2103,23 +2107,14 @@ module crypto_scrypt
     end
 
     to _s2_romix_words_validated(words, n, r)
-        // Import-reachable entry point: validate exactly once per call before
-        // touching the input. The internal derivation path uses the validated
-        // core directly under its derivation envelope.
-        set s2_rmv_preflight to _s2_romix_words_preflight(words, n, r)
-        if length(s2_rmv_preflight) > 0 then
-            _s2_fail(s2_rmv_preflight[0], s2_rmv_preflight[1])
-        end
+        // Import-reachable entry point: the core validates params, public
+        // per-call work, and word shape before touching the input.
         give back _s2_romix_words_core(words, n, r)
     end
 
     to _s2_romix_words(words, n, r)
-        // Import-reachable internal entry point: validate params, work, and
-        // word shape once before the shared mixing core.
-        set s2_rm_preflight to _s2_romix_words_preflight(words, n, r)
-        if length(s2_rm_preflight) > 0 then
-            _s2_fail(s2_rm_preflight[0], s2_rm_preflight[1])
-        end
+        // Import-reachable internal entry point: validate params, public
+        // per-call work, and word shape before the shared mixing core.
         give back _s2_romix_words_core(words, n, r)
     end
 
@@ -2169,6 +2164,13 @@ module crypto_scrypt
         if s2_pfd_marker_at is nothing then
             give back ["internal_error", _s2_internal_error_detail]
         end
+        // Exactly one structured marker is permitted. Reject reflected or
+        // host-appended forged markers even when a genuine marker is also
+        // present elsewhere in the message; fail closed instead of trusting
+        // last-index selection or empty-token re-authentication.
+        if text.index_of(message, _s2_failure_marker) is not s2_pfd_marker_at then
+            give back ["internal_error", _s2_internal_error_detail]
+        end
         set s2_pfd_start to s2_pfd_marker_at + length(_s2_failure_marker)
         set s2_pfd_rest_len to length(message) - s2_pfd_start
         if s2_pfd_rest_len < 4 then
@@ -2190,9 +2192,13 @@ module crypto_scrypt
         set s2_pfd_body to text.slice(s2_pfd_token, 0, s2_pfd_bang)
         set s2_pfd_embedded_token to text.slice(s2_pfd_token, s2_pfd_bang + 1, length(s2_pfd_token) - s2_pfd_bang - 1)
         if allow_empty_token is yes then
-            // Internal re-authentication path only: accept an empty token or
-            // the wrapper token already present on a nested failure marker.
-            if s2_pfd_embedded_token is not "" and s2_pfd_embedded_token is not expected_token then
+            // Internal re-authentication path only: accept only when a real
+            // wrapper token is present and matches exactly. Never accept
+            // empty-token markers (they are forgeable without local context).
+            if expected_token is "" then
+                give back ["internal_error", _s2_internal_error_detail]
+            end
+            if s2_pfd_embedded_token is not expected_token then
                 give back ["internal_error", _s2_internal_error_detail]
             end
         else
@@ -2257,20 +2263,30 @@ module crypto_scrypt
     end
 
     to _s2_derive(password, salt, n, r, p, output_length, min_work_factor, limits, auth_token)
+        // The throwing public APIs pass no wrapper nonce, but validation
+        // failures still need an authenticated local token so the catch below
+        // can preserve their typed error taxonomy without ever accepting
+        // attacker-forged empty-token markers.
+        set s2_dv_auth to auth_token
+        if not is_text(s2_dv_auth) then
+            set s2_dv_auth to uuid.generate()
+        else if length(s2_dv_auth) == 0 or length(s2_dv_auth) > 128 then
+            set s2_dv_auth to uuid.generate()
+        end
         try
             set s2_dv_password_error to _s2_data_error(password, "password")
             if length(s2_dv_password_error) > 0 then
-                _s2_fail(s2_dv_password_error[0], s2_dv_password_error[1], auth_token)
+                _s2_fail(s2_dv_password_error[0], s2_dv_password_error[1], s2_dv_auth)
             end
             set s2_dv_salt_error to _s2_data_error(salt, "salt")
             if length(s2_dv_salt_error) > 0 then
-                _s2_fail(s2_dv_salt_error[0], s2_dv_salt_error[1], auth_token)
+                _s2_fail(s2_dv_salt_error[0], s2_dv_salt_error[1], s2_dv_auth)
             end
             set s2_dv_password to _s2_to_bytes(password)
             set s2_dv_salt to _s2_to_bytes(salt)
             set s2_dv_error to _s2_params_error(n, r, p, output_length, length(s2_dv_salt), min_work_factor, limits)
             if length(s2_dv_error) > 0 then
-                _s2_fail(s2_dv_error[0], s2_dv_error[1], auth_token)
+                _s2_fail(s2_dv_error[0], s2_dv_error[1], s2_dv_auth)
             end
             set s2_dv_block_bytes to 128 * r
             set s2_dv_b to _s2_pbkdf2(s2_dv_password, s2_dv_salt, 1, p * s2_dv_block_bytes)
@@ -2281,10 +2297,25 @@ module crypto_scrypt
                 set s2_dv_lane_bytes to _s2_slice_bytes(s2_dv_b, s2_dv_offset, s2_dv_block_bytes)
                 set s2_dv_words to _s2_words_from_bytes(s2_dv_lane_bytes)
                 // Params and lane word bounds were validated once by
-                // _s2_params_error above; call the validated core directly so the
-                // internal hot path does not pay for duplicate parameter or
-                // import-guard revalidation.
-                set s2_dv_rm_x to _s2_romix_words_core(s2_dv_words, n, r)
+                // _s2_params_error above. Keep the derivation-wide ROMix
+                // envelope local to this KDF so no import-reachable primitive
+                // can be called directly for more than the public per-call cap.
+                set s2_dv_rm_v to []
+                set s2_dv_rm_x to _s2_copy_words(s2_dv_words, 32 * r)
+                set s2_dv_rm_index to 0
+                while s2_dv_rm_index < n
+                    append("s2_dv_rm_v", s2_dv_rm_x)
+                    set s2_dv_rm_x to _s2_blockmix_words(s2_dv_rm_x, r)
+                    set s2_dv_rm_index to s2_dv_rm_index + 1
+                end
+                set s2_dv_rm_index to 0
+                while s2_dv_rm_index < n
+                    set s2_dv_rm_offset to (2 * r - 1) * 16
+                    set s2_dv_rm_j to s2_dv_rm_x[s2_dv_rm_offset] % n
+                    set s2_dv_rm_x to _s2_xor_words(s2_dv_rm_x, s2_dv_rm_v[s2_dv_rm_j])
+                    set s2_dv_rm_x to _s2_blockmix_words(s2_dv_rm_x, r)
+                    set s2_dv_rm_index to s2_dv_rm_index + 1
+                end
                 set s2_dv_lane_bytes_out to _s2_bytes_from_words(s2_dv_rm_x)
                 append("s2_dv_mixed_parts", hex.encode(s2_dv_lane_bytes_out))
                 set s2_dv_lane to s2_dv_lane + 1
@@ -2292,17 +2323,13 @@ module crypto_scrypt
             set s2_dv_mixed to hex.decode(text.join(s2_dv_mixed_parts, ""))
             give back _s2_pbkdf2_bytes(s2_dv_password, s2_dv_mixed, 1, output_length)
         catch error of Runtime failure
-            // Deep trusted helpers report structured but unauthenticated
-            // failures. Re-bind the failure to this call's wrapper-local
-            // nonce before returning through the typed result channel. The
-            // public throwing APIs pass no nonce, so keep their readable typed
-            // failure while still verifying the structured marker shape.
-            set s2_dv_expected_token to auth_token
-            if not is_text(s2_dv_expected_token) then
-                set s2_dv_expected_token to ""
-            end
-            set s2_dv_reauth to _s2_parse_failure_details(failure.message, s2_dv_expected_token, yes)
-            _s2_fail(s2_dv_reauth[0], s2_dv_reauth[1], auth_token)
+            // Re-authenticate the structured failure against this call's
+            // effective local token before re-emitting it. For result/verify
+            // callers this is the wrapper's per-call nonce; for the throwing
+            // public KDF APIs it is the local token minted above. Forged
+            // empty-token or mismatched markers still fail closed.
+            set s2_dv_reauth to _s2_parse_failure_details(failure.message, s2_dv_auth)
+            _s2_fail(s2_dv_reauth[0], s2_dv_reauth[1], s2_dv_auth)
         end
     end
 
@@ -2549,9 +2576,6 @@ module crypto_scrypt
         if length(value) > _s2_max_internal_b64_chars then
             _s2_fail("input_too_large", "base64 input exceeds the internal encoded-character ceiling")
         end
-        if length(value) is 0 then
-            _s2_fail("bad_length", "base64 input must not be empty")
-        end
         set s2_bd_text_error to _s2_text_utf8_byte_error(value, _s2_max_internal_b64_chars)
         if length(s2_bd_text_error) > 0 then
             if s2_bd_text_error[0] is "input_too_large" then
@@ -2560,6 +2584,9 @@ module crypto_scrypt
             _s2_fail("bad_type", "base64 input contains a non-alphabet character")
         end
         set s2_bd_text_length to length(value)
+        if s2_bd_text_length is 0 then
+            give back []
+        end
         set s2_bd_input_bytes to nothing
         try
             set s2_bd_input_bytes to bytes.from_text(value)
@@ -2665,9 +2692,6 @@ module crypto_scrypt
         if length(value) > _s2_max_public_b64_chars then
             _s2_fail("input_too_large", "base64 input exceeds the " + to_text(_s2_max_public_b64_chars) + "-character public limit")
         end
-        if length(value) is 0 then
-            _s2_fail("bad_length", "base64 input must not be empty")
-        end
         set s2_bdd_text_error to _s2_text_utf8_byte_error(value, _s2_max_public_b64_chars)
         if length(s2_bdd_text_error) > 0 then
             if s2_bdd_text_error[0] is "input_too_large" then
@@ -2683,6 +2707,9 @@ module crypto_scrypt
         end
         if length(s2_bdd_bytes) > _s2_max_public_b64_chars then
             _s2_fail("input_too_large", "base64 input exceeds the " + to_text(_s2_max_public_b64_chars) + "-byte public limit")
+        end
+        if length(value) is 0 then
+            give back []
         end
         give back _s2_b64_decode(value)
     end
@@ -2845,12 +2872,42 @@ module crypto_scrypt
         give back {ok: yes, n: 16384, N: 16384, r: 8, p: 1, dk_len: 32, dklen: 32, work_factor: 131072, min_work_factor: 131072, memory_bytes: 16777216, v_words: 4194304}
     end
 
+    to _s2_probe_single_byte_mismatch(comparator, base, position)
+        // Build a same-length single-byte mutation at `position` and require
+        // the comparator to reject both argument orders.
+        if position < 0 or position >= length(base) then
+            give back no
+        end
+        set s2_psbm_mutated to []
+        set s2_psbm_index to 0
+        while s2_psbm_index < length(base)
+            set s2_psbm_value to base[s2_psbm_index]
+            if s2_psbm_index is position then
+                set s2_psbm_value to (s2_psbm_value + 1) % 256
+            end
+            append("s2_psbm_mutated", s2_psbm_value)
+            set s2_psbm_index to s2_psbm_index + 1
+        end
+        if comparator(base, s2_psbm_mutated) is not no then
+            give back no
+        end
+        if comparator(s2_psbm_mutated, base) is not no then
+            give back no
+        end
+        give back yes
+    end
+
     to _s2_host_comparator_probe(comparator)
         // Probe the caller-supplied host-backed comparator with public
         // inputs before any secret derivation work. A comparator that only
-        // checks one byte, cancels reordered bytes, or returns non-boolean
-        // values must fail closed. Equal-length matches must return yes;
-        // every first/middle/last/reordered/length mismatch must return no.
+        // checks one byte, skips any byte position, truncates long digests,
+        // ignores tails or lengths, or returns non-boolean values must fail
+        // closed.
+        // NOTE: this is only a behavioral sanity check on public probe values.
+        // The host comparator is trusted executable code, not merely
+        // shape-validated: a stateful or malicious comparator that behaves
+        // correctly on these probes can still miscompare secret inputs, so
+        // callers must only pass a trusted constant-time host primitive.
         if comparator is nothing then
             give back no
         end
@@ -2915,6 +2972,101 @@ module crypto_scrypt
             if comparator([1, 2, 3], [1, 2]) is not no then
                 give back no
             end
+            // Probe representative digest lengths. <=64 bytes: mutate every byte
+            // (position-skip). Larger lengths: mutate boundary/tail positions to
+            // catch >32-byte truncation and ignored tails. Length-coverage checks
+            // reject missing/extra-byte acceptance (fail closed on length coverage).
+            // Keep the largest probe bounded so the behavioral probe stays well
+            // inside the interpreter step budget across repeated CT API calls.
+            set s2_hcp_lengths to [1, 16, 32, 33, 64, 65, 256, 1025]
+            set s2_hcp_length_index to 0
+            while s2_hcp_length_index < length(s2_hcp_lengths)
+                set s2_hcp_len to s2_hcp_lengths[s2_hcp_length_index]
+                set s2_hcp_base to []
+                set s2_hcp_fill to 0
+                while s2_hcp_fill < s2_hcp_len
+                    append("s2_hcp_base", (s2_hcp_fill * 37 + 11) % 256)
+                    set s2_hcp_fill to s2_hcp_fill + 1
+                end
+                if comparator(s2_hcp_base, s2_hcp_base) is not yes then
+                    give back no
+                end
+                // Length coverage (catches truncation/length-ignore).
+                if s2_hcp_len is 16 or s2_hcp_len is 32 or s2_hcp_len is 33 or s2_hcp_len is 64 or s2_hcp_len is 256 then
+                    set s2_hcp_shorter to []
+                    set s2_hcp_fill2 to 0
+                    while s2_hcp_fill2 < s2_hcp_len - 1
+                        append("s2_hcp_shorter", s2_hcp_base[s2_hcp_fill2])
+                        set s2_hcp_fill2 to s2_hcp_fill2 + 1
+                    end
+                    if comparator(s2_hcp_base, s2_hcp_shorter) is not no then
+                        give back no
+                    end
+                    if comparator(s2_hcp_shorter, s2_hcp_base) is not no then
+                        give back no
+                    end
+                    set s2_hcp_longer to []
+                    set s2_hcp_fill3 to 0
+                    while s2_hcp_fill3 < s2_hcp_len
+                        append("s2_hcp_longer", s2_hcp_base[s2_hcp_fill3])
+                        set s2_hcp_fill3 to s2_hcp_fill3 + 1
+                    end
+                    append("s2_hcp_longer", 0)
+                    if comparator(s2_hcp_base, s2_hcp_longer) is not no then
+                        give back no
+                    end
+                    if comparator(s2_hcp_longer, s2_hcp_base) is not no then
+                        give back no
+                    end
+                end
+                if s2_hcp_len <= 64 then
+                    set s2_hcp_pos to 0
+                    while s2_hcp_pos < s2_hcp_len
+                        if _s2_probe_single_byte_mismatch(comparator, s2_hcp_base, s2_hcp_pos) is not yes then
+                            give back no
+                        end
+                        set s2_hcp_pos to s2_hcp_pos + 1
+                    end
+                else
+                    set s2_hcp_candidates to [0, 15, 31, 32, 33, 63, 127, 255, s2_hcp_len - 2, s2_hcp_len - 1]
+                    set s2_hcp_candidate_index to 0
+                    while s2_hcp_candidate_index < length(s2_hcp_candidates)
+                        set s2_hcp_candidate to s2_hcp_candidates[s2_hcp_candidate_index]
+                        if s2_hcp_candidate >= 0 and s2_hcp_candidate < s2_hcp_len then
+                            if _s2_probe_single_byte_mismatch(comparator, s2_hcp_base, s2_hcp_candidate) is not yes then
+                                give back no
+                            end
+                        end
+                        set s2_hcp_candidate_index to s2_hcp_candidate_index + 1
+                    end
+                end
+                set s2_hcp_length_index to s2_hcp_length_index + 1
+            end
+            // Reordered tail with an identical first four bytes must not
+            // cancel, in either direction.
+            set s2_hcp_16a to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            set s2_hcp_16_reordered to [0, 1, 2, 3, 5, 4, 7, 6, 9, 8, 11, 10, 13, 12, 15, 14]
+            if comparator(s2_hcp_16a, s2_hcp_16_reordered) is not no then
+                give back no
+            end
+            if comparator(s2_hcp_16_reordered, s2_hcp_16a) is not no then
+                give back no
+            end
+            // Long prefix/suffix length mismatches, both directions.
+            set s2_hcp_16_prefix to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+            set s2_hcp_16_suffix to [99, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+            if comparator(s2_hcp_16a, s2_hcp_16_prefix) is not no then
+                give back no
+            end
+            if comparator(s2_hcp_16_prefix, s2_hcp_16a) is not no then
+                give back no
+            end
+            if comparator(s2_hcp_16a, s2_hcp_16_suffix) is not no then
+                give back no
+            end
+            if comparator(s2_hcp_16_suffix, s2_hcp_16a) is not no then
+                give back no
+            end
             give back yes
         catch problem
             give back no
@@ -2945,11 +3097,18 @@ module crypto_scrypt
         // Explicit host-backed constant-time comparison entry point. The
         // caller must supply a host-backed comparator returning yes/no; the
         // portable interpreter loop never handles the secret comparison.
+        // Error/empty contract matches scrypt_equal_bytes: non-list and
+        // invalid/empty/unequal inputs return no, oversized inputs raise
+        // input_too_large, and the comparator contract is validated even for
+        // empty inputs so a bad comparator cannot silently pass a helper call.
         if not is_list(left) or not is_list(right) then
             give back no
         end
         if length(left) > _s2_max_equal_bytes or length(right) > _s2_max_equal_bytes then
             _s2_fail("input_too_large", "byte comparison input exceeds the " + to_text(_s2_max_equal_bytes) + "-byte public limit")
+        end
+        if _s2_host_comparator_probe(comparator) is not yes then
+            give back no
         end
         if length(left) < 1 or length(right) < 1 then
             give back no
@@ -2963,9 +3122,6 @@ module crypto_scrypt
                 give back no
             end
             set s2_eqwc_index to s2_eqwc_index + 1
-        end
-        if _s2_host_comparator_probe(comparator) is not yes then
-            give back no
         end
         set s2_eqwc_cmp to _s2_host_compare_equal(left, right, comparator)
         if s2_eqwc_cmp[0] is not yes then

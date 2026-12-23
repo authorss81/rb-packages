@@ -285,3 +285,99 @@ test "pkg-135 closure: branchless validated comparator handles every byte positi
     expect S._s2_verify_equal_validated("x", "x") to be no
     expect S._s2_verify_equal_validated([], []) to be no
 end
+
+test "pkg-135 closure: comparator probe rejects long-digest prefix, truncated-tail, and length-confused flaws"
+    import crypto_scrypt to S
+    to host_ct_equal(left, right)
+        if length(left) is not length(right) then
+            give back no
+        end
+        set mismatch to no
+        set index to 0
+        while index < length(left)
+            if left[index] is not right[index] then
+                set mismatch to yes
+            end
+            set index to index + 1
+        end
+        give back mismatch is no
+    end
+    to prefix_four_comparator(left, right)
+        // Passes every short 1-4 byte probe but ignores bytes after index 3.
+        if length(left) is not length(right) then
+            give back no
+        end
+        set limit to length(left)
+        if limit > 4 then
+            set limit to 4
+        end
+        set mismatch to no
+        set index to 0
+        while index < limit
+            if left[index] is not right[index] then
+                set mismatch to yes
+            end
+            set index to index + 1
+        end
+        give back mismatch is no
+    end
+    to truncated_tail_comparator(left, right)
+        // Passes short probes but drops the last two bytes of long digests.
+        if length(left) is not length(right) then
+            give back no
+        end
+        set limit to length(left)
+        if limit > 8 then
+            set limit to limit - 2
+        end
+        set mismatch to no
+        set index to 0
+        while index < limit
+            if left[index] is not right[index] then
+                set mismatch to yes
+            end
+            set index to index + 1
+        end
+        give back mismatch is no
+    end
+    to length_confused_comparator(left, right)
+        // Compares only the overlapping prefix and ignores unequal lengths.
+        set limit to length(left)
+        if length(right) < limit then
+            set limit to length(right)
+        end
+        set mismatch to no
+        set index to 0
+        while index < limit
+            if left[index] is not right[index] then
+                set mismatch to yes
+            end
+            set index to index + 1
+        end
+        give back mismatch is no
+    end
+    set left_16 to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    set byte5_wrong to [0, 1, 2, 3, 99, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    set tail_wrong to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 14]
+    expect S._s2_host_comparator_probe(host_ct_equal) to be yes
+    expect S._s2_host_comparator_probe(prefix_four_comparator) to be no
+    expect S._s2_host_comparator_probe(truncated_tail_comparator) to be no
+    expect S._s2_host_comparator_probe(length_confused_comparator) to be no
+    // Failing comparators must be rejected even for genuinely equal input.
+    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, prefix_four_comparator) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, byte5_wrong, prefix_four_comparator) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, truncated_tail_comparator) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, tail_wrong, truncated_tail_comparator) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, length_confused_comparator) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, host_ct_equal) to be yes
+    expect S.scrypt_equal_bytes_with_comparator(left_16, byte5_wrong, host_ct_equal) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, tail_wrong, host_ct_equal) to be no
+    // A wrong password whose key shares the first four bytes with the
+    // expected digest must return constant_time_unavailable, never verified.
+    set shared_prefix_key to [0, 1, 2, 3, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211]
+    set rejected to S.scrypt_verify_result_ct("password", "NaCl", 16, 1, 1, shared_prefix_key, prefix_four_comparator, 1)
+    expect rejected.ok to be no
+    expect rejected.verified to be no
+    expect rejected.kind to be "constant_time_unavailable"
+    expect S.scrypt_verify_ct("password", "NaCl", 16, 1, 1, shared_prefix_key, prefix_four_comparator, 1) to be no
+end

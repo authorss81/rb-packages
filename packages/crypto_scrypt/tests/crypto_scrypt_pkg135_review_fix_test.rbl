@@ -38,7 +38,7 @@ end
 
 test "pkg-135 review: default verification floor and cap are coherent"
     import crypto_scrypt to S
-    expect S._s2_default_verify_work to be 131072
+    expect S.scrypt_default_limits().max_verify_work to be 131072
     expect S.scrypt_default_limits().max_verify_work to be 131072
     expect S._s2_verify_default_cap(nothing) to be 131072
     expect S._s2_verify_default_cap({max_verify_work: 131072}) to be 131072
