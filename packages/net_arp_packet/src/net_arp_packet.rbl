@@ -35,6 +35,7 @@ module net_arp_packet
     constant NPA_MAX_FRAME_LENGTH to 65535
     constant NPA_TEXT_CHUNK_SIZE to 4096
     constant NPA_MAX_UNWRAP_DEPTH to 32
+    constant NPA_MAX_PAYLOAD_WORK to 16384
     constant NPA_MAX_RECORD_FIELDS to 128
     constant NPA_MAX_RECORD_KEY_LENGTH to 128
     constant NPA_MAX_RECORD_KEY_BYTES to 8192
@@ -307,6 +308,40 @@ module net_arp_packet
         give back not (_npa_pad_min_length(value) is nothing)
     end
 
+    to _npa_pad_control_view_budget(view, budget)
+        // View-aware pad control resolution threaded with the shared field
+        // work budget. Returns {valid, present, min, budget}; budget
+        // exhaustion fails closed (valid: no).
+        if budget.exceeded then
+            give back {valid: no, present: no, min: 0, budget: budget}
+        end
+        set npa_pcv_names to ["pad", "pad_frame"]
+        set npa_pcv_present to no
+        set npa_pcv_min to 0
+        set npa_pcv_index to 0
+        while npa_pcv_index < length(npa_pcv_names)
+            set npa_pcv_name to npa_pcv_names[npa_pcv_index]
+            set npa_pcv_lookup to _npa_view_lookup_budget(view, npa_pcv_name, nothing, budget)
+            set budget to npa_pcv_lookup.budget
+            if budget.exceeded then
+                give back {valid: no, present: no, min: 0, budget: budget}
+            end
+            if npa_pcv_lookup.found then
+                set npa_pcv_value_min to _npa_pad_min_length(npa_pcv_lookup.value)
+                if npa_pcv_value_min is nothing then
+                    give back {valid: no, present: no, min: 0, budget: budget}
+                end
+                if npa_pcv_present and npa_pcv_min is not npa_pcv_value_min then
+                    give back {valid: no, present: no, min: 0, budget: budget}
+                end
+                set npa_pcv_min to npa_pcv_value_min
+                set npa_pcv_present to yes
+            end
+            set npa_pcv_index to npa_pcv_index + 1
+        end
+        give back {valid: yes, present: npa_pcv_present, min: npa_pcv_min, budget: budget}
+    end
+
     to _npa_pad_control_c(record, cached_names)
         // Resolve both pad aliases (`pad`, `pad_frame`) to one canonical
         // minimum frame length. Aliases are compared after canonicalization,
@@ -315,27 +350,12 @@ module net_arp_packet
         if not is_record(record) or cached_names is nothing then
             give back {valid: no, present: no, min: 0}
         end
-        set npa_pc_names to ["pad", "pad_frame"]
-        set npa_pc_present to no
-        set npa_pc_min to 0
-        set npa_pc_index to 0
-        while npa_pc_index < length(npa_pc_names)
-            set npa_pc_name to npa_pc_names[npa_pc_index]
-            if _npa_has_field_c(record, cached_names, npa_pc_name) then
-                set npa_pc_value to _npa_field_c(record, cached_names, npa_pc_name, nothing)
-                set npa_pc_value_min to _npa_pad_min_length(npa_pc_value)
-                if npa_pc_value_min is nothing then
-                    give back {valid: no, present: no, min: 0}
-                end
-                if npa_pc_present and npa_pc_min is not npa_pc_value_min then
-                    give back {valid: no, present: no, min: 0}
-                end
-                set npa_pc_min to npa_pc_value_min
-                set npa_pc_present to yes
-            end
-            set npa_pc_index to npa_pc_index + 1
+        set npa_pc_state to _npa_live_view_budget_c(record, cached_names, _npa_field_budget_new())
+        if npa_pc_state.view is nothing then
+            give back {valid: no, present: no, min: 0}
         end
-        give back {valid: yes, present: npa_pc_present, min: npa_pc_min}
+        set npa_pc_out to _npa_pad_control_view_budget(npa_pc_state.view, npa_pc_state.budget)
+        give back {valid: npa_pc_out.valid, present: npa_pc_out.present, min: npa_pc_out.min}
     end
 
     to _npa_canonical_zero(value)
@@ -527,6 +547,38 @@ module net_arp_packet
             give back npa_opc_encoded.status is "too_long"
         end
         give back no
+    end
+
+    to _npa_byte_list_ok(value)
+        // Bounded read-only canonical byte-list validator. Enforces the frame
+        // length cap and whole 0..255 canonical-octet rules without cloning, so
+        // strict zero-padding paths can validate raw/padding lists before any
+        // slicing/skipping or zero-tail comparison.
+        if not is_list(value) then
+            give back no
+        end
+        if length(value) > NPA_MAX_FRAME_LENGTH then
+            give back no
+        end
+        for each npa_blo_item in value
+            if npa_blo_item is yes or npa_blo_item is no then
+                give back no
+            end
+            if not is_number(npa_blo_item) then
+                give back no
+            end
+            if not (npa_blo_item >= -1.0e308) or not (npa_blo_item <= 1.0e308) then
+                give back no
+            end
+            set npa_blo_value to math.floor(npa_blo_item)
+            if npa_blo_item is not npa_blo_value then
+                give back no
+            end
+            if npa_blo_value < 0 or npa_blo_value > 255 then
+                give back no
+            end
+        end
+        give back yes
     end
 
     to _npa_try_bytes(value, label)
@@ -1233,71 +1285,110 @@ module net_arp_packet
         give back nothing
     end
 
-    to _npa_live_view_c(record, cached_names)
-        // Single verified (names, values) view for a record and its cache.
-        // Never trust a forgeable `admitted` marker or cached values: bind
-        // fresh live values to a stable live key order around the values()
-        // read, and validate the cache's key names/byte budgets once.
-        set npa_lv_names to _npa_cache_names(cached_names)
-        if npa_lv_names is nothing then
-            give back nothing
+    to _npa_field_budget_new()
+        // Shared work budget for one top-level record validation operation.
+        // Redblue records are value-semantic, so every helper returns the
+        // updated budget in its result record; callers must adopt it.
+        give back {remaining: NPA_MAX_FIELD_WORK, exceeded: no}
+    end
+
+    to _npa_budget_spend(budget, cost)
+        if budget.exceeded then
+            give back budget
+        end
+        if not _npa_whole(cost) then
+            set budget.exceeded to yes
+            set budget.remaining to 0
+            give back budget
+        end
+        set npa_bs_cost to math.floor(cost)
+        if npa_bs_cost < 0 or npa_bs_cost > budget.remaining then
+            set budget.exceeded to yes
+            set budget.remaining to 0
+            give back budget
+        end
+        set budget.remaining to budget.remaining - npa_bs_cost
+        give back budget
+    end
+
+    to _npa_live_view_budget_c(record, cached_names, budget)
+        // Budgeted verified (names, values) view materialization. The key
+        // validation and lockstep key/value binding cost are charged once to
+        // the caller's shared field-work budget, so repeated metadata probes
+        // cannot amplify unaccounted key scans.
+        if budget.exceeded then
+            give back {view: nothing, budget: budget}
+        end
+        set npa_lvb_names to _npa_cache_names(cached_names)
+        if npa_lvb_names is nothing then
+            give back {view: nothing, budget: budget}
+        end
+        set npa_lvb_key_cost to 4 + length(npa_lvb_names) * 8
+        for each npa_lvb_key in npa_lvb_names
+            set npa_lvb_key_cost to npa_lvb_key_cost + length(npa_lvb_key) * 2
+        end
+        set budget to _npa_budget_spend(budget, npa_lvb_key_cost)
+        if budget.exceeded then
+            give back {view: nothing, budget: budget}
         end
         if not is_record(record) then
-            give back nothing
+            give back {view: nothing, budget: budget}
         end
         if is_record(cached_names) then
             if not is_list(cached_names.names) or not is_list(cached_names.values) then
-                give back nothing
+                give back {view: nothing, budget: budget}
             end
             if length(cached_names.names) is not length(cached_names.values) then
-                give back nothing
+                give back {view: nothing, budget: budget}
             end
         end
-        // Key names were validated arithmetically by _npa_cache_names without
-        // concatenating them; the live-key equality below binds every key we
-        // return to that admitted key list.
-        set npa_lv_keys to nothing
-        set npa_lv_keys_caught to no
+        set npa_lvb_keys to nothing
+        set npa_lvb_keys_caught to no
         try
-            set npa_lv_keys to keys(record)
-        catch npa_lv_key_error
-            set npa_lv_keys_caught to yes
+            set npa_lvb_keys to keys(record)
+        catch npa_lvb_key_error
+            set npa_lvb_keys_caught to yes
         end
-        if npa_lv_keys_caught or not is_list(npa_lv_keys) then
-            give back nothing
+        if npa_lvb_keys_caught or not is_list(npa_lvb_keys) then
+            give back {view: nothing, budget: budget}
         end
-        if not (npa_lv_keys is npa_lv_names) then
-            give back nothing
+        if not (npa_lvb_keys is npa_lvb_names) then
+            give back {view: nothing, budget: budget}
         end
-        set npa_lv_values to nothing
-        set npa_lv_values_caught to no
+        set npa_lvb_values to nothing
+        set npa_lvb_values_caught to no
         try
-            set npa_lv_values to values(record)
-        catch npa_lv_value_error
-            set npa_lv_values_caught to yes
+            set npa_lvb_values to values(record)
+        catch npa_lvb_value_error
+            set npa_lvb_values_caught to yes
         end
-        if npa_lv_values_caught or not is_list(npa_lv_values) then
-            give back nothing
+        if npa_lvb_values_caught or not is_list(npa_lvb_values) then
+            give back {view: nothing, budget: budget}
         end
-        if length(npa_lv_values) is not length(npa_lv_keys) then
-            give back nothing
+        if length(npa_lvb_values) is not length(npa_lvb_keys) then
+            give back {view: nothing, budget: budget}
         end
-        // Confirm the key order did not change across the values() read;
-        // otherwise the live values cannot be proven bound to live keys.
-        set npa_lv_recheck to nothing
-        set npa_lv_recheck_caught to no
+        set npa_lvb_recheck to nothing
+        set npa_lvb_recheck_caught to no
         try
-            set npa_lv_recheck to keys(record)
-        catch npa_lv_recheck_error
-            set npa_lv_recheck_caught to yes
+            set npa_lvb_recheck to keys(record)
+        catch npa_lvb_recheck_error
+            set npa_lvb_recheck_caught to yes
         end
-        if npa_lv_recheck_caught or not is_list(npa_lv_recheck) then
-            give back nothing
+        if npa_lvb_recheck_caught or not is_list(npa_lvb_recheck) then
+            give back {view: nothing, budget: budget}
         end
-        if not (npa_lv_recheck is npa_lv_keys) then
-            give back nothing
+        if not (npa_lvb_recheck is npa_lvb_keys) then
+            give back {view: nothing, budget: budget}
         end
-        give back {names: npa_lv_keys, values: npa_lv_values}
+        give back {view: {names: npa_lvb_keys, values: npa_lvb_values}, budget: budget}
+    end
+
+    to _npa_live_view_c(record, cached_names)
+        // Compatibility wrapper for direct helper callers: one verified live
+        // view with a fresh bounded budget.
+        set npa_lv_state to _npa_live_view_budget_c(record, cached_names, _npa_field_budget_new())
+        give back npa_lv_state.view
     end
 
     to _npa_cache_values(record, cached)
@@ -1308,22 +1399,102 @@ module net_arp_packet
         give back npa_cv_view.values
     end
 
+    to _npa_view_index(view, name)
+        // Linear lookup over an already-verified view. Callers that perform
+        // many lookups hoist one _npa_live_view_c and pass the view down so
+        // key()/values() binding work is not repeated per field.
+        set npa_vi_names to view.names
+        set npa_vi_index to 0
+        set npa_vi_count to length(npa_vi_names)
+        while npa_vi_index < npa_vi_count
+            if npa_vi_names[npa_vi_index] is name then
+                give back npa_vi_index
+            end
+            set npa_vi_index to npa_vi_index + 1
+        end
+        give back -1
+    end
+
+    to _npa_view_field(view, name, fallback)
+        set npa_vf_index to _npa_view_index(view, name)
+        if npa_vf_index < 0 or npa_vf_index >= length(view.values) then
+            give back fallback
+        end
+        give back view.values[npa_vf_index]
+    end
+
+    to _npa_view_has_field(view, name)
+        if _npa_view_index(view, name) >= 0 then
+            give back yes
+        end
+        give back no
+    end
+
+    to _npa_view_has_any(view, names)
+        set npa_vha_index to 0
+        while npa_vha_index < length(names)
+            if _npa_view_has_field(view, names[npa_vha_index]) then
+                give back yes
+            end
+            set npa_vha_index to npa_vha_index + 1
+        end
+        give back no
+    end
+
+    to _npa_view_lookup_budget(view, name, fallback, budget)
+        // One charged lookup against an already-verified live view. Returns
+        // {found, value, budget}; callers that loop over fields thread the
+        // returned budget so the whole top-level operation shares one cap.
+        if budget.exceeded then
+            give back {found: no, value: fallback, budget: budget}
+        end
+        set budget to _npa_budget_spend(budget, 2 + length(view.names))
+        if budget.exceeded then
+            give back {found: no, value: fallback, budget: budget}
+        end
+        set npa_vlb_index to _npa_view_index(view, name)
+        if npa_vlb_index < 0 or npa_vlb_index >= length(view.values) then
+            give back {found: no, value: fallback, budget: budget}
+        end
+        give back {found: yes, value: view.values[npa_vlb_index], budget: budget}
+    end
+
+    to _npa_view_field_budget(view, name, fallback, budget)
+        set npa_vfb_state to _npa_view_lookup_budget(view, name, fallback, budget)
+        give back {value: npa_vfb_state.value, budget: npa_vfb_state.budget}
+    end
+
+    to _npa_view_has_field_budget(view, name, budget)
+        set npa_vhb_state to _npa_view_lookup_budget(view, name, nothing, budget)
+        give back {present: npa_vhb_state.found, budget: npa_vhb_state.budget}
+    end
+
+    to _npa_view_has_any_budget(view, names, budget)
+        if not is_list(names) or length(names) > NPA_MAX_FIELD_ALIASES then
+            set budget to _npa_budget_spend(budget, NPA_MAX_FIELD_WORK + 1)
+            give back {present: yes, budget: budget}
+        end
+        set npa_vhab_index to 0
+        while npa_vhab_index < length(names)
+            set npa_vhab_state to _npa_view_has_field_budget(view, names[npa_vhab_index], budget)
+            set budget to npa_vhab_state.budget
+            if budget.exceeded then
+                give back {present: yes, budget: budget}
+            end
+            if npa_vhab_state.present then
+                give back {present: yes, budget: budget}
+            end
+            set npa_vhab_index to npa_vhab_index + 1
+        end
+        give back {present: no, budget: budget}
+    end
+
     to _npa_field_c(record, cached_names, name, fallback)
         set npa_f_view to _npa_live_view_c(record, cached_names)
         if npa_f_view is nothing then
             give back fallback
         end
-        set npa_f_names to npa_f_view.names
-        set npa_f_values to npa_f_view.values
-        set npa_f_index to 0
-        set npa_f_count to length(npa_f_names)
-        while npa_f_index < npa_f_count
-            if npa_f_names[npa_f_index] is name then
-                give back npa_f_values[npa_f_index]
-            end
-            set npa_f_index to npa_f_index + 1
-        end
-        give back fallback
+        give back _npa_view_field(npa_f_view, name, fallback)
     end
 
     to _npa_field(record, name, fallback)
@@ -1337,16 +1508,7 @@ module net_arp_packet
         if npa_hf_view is nothing then
             give back no
         end
-        set npa_hf_names to npa_hf_view.names
-        set npa_hf_index to 0
-        set npa_hf_count to length(npa_hf_names)
-        while npa_hf_index < npa_hf_count
-            if npa_hf_names[npa_hf_index] is name then
-                give back yes
-            end
-            set npa_hf_index to npa_hf_index + 1
-        end
-        give back no
+        give back _npa_view_has_field(npa_hf_view, name)
     end
 
     to _npa_has_field(record, name)
@@ -1647,62 +1809,73 @@ module net_arp_packet
         give back npa_sv_state.same
     end
 
-    to _npa_field_any_view_c(view, names, fallback, label)
-        // Shared alias resolution over one verified live key/value view.
-        // Every alias lookup charges the shared work budget and rejects an
-        // explicitly supplied `nothing` without treating it as absent.
-        set npa_fa_budget to {remaining: NPA_MAX_FIELD_WORK, exceeded: no}
-        set npa_fa_names to view.names
-        set npa_fa_values to view.values
-        set npa_fa_field_count to length(npa_fa_names)
-        set npa_fa_value to nothing
-        set npa_fa_seen to no
-        set npa_fa_index to 0
-        while npa_fa_index < length(names)
-            set npa_fa_lookup_cost to 2 + npa_fa_field_count
-            set npa_fa_budget.remaining to npa_fa_budget.remaining - npa_fa_lookup_cost
-            if npa_fa_budget.remaining < 0 then
+    to _npa_field_any_view_budget_c(view, names, fallback, label, budget)
+        // Shared alias resolution over one verified live key/value view and a
+        // shared work budget threaded explicitly through the return record.
+        // Every alias lookup charges the budget and rejects an explicitly
+        // supplied `nothing` without treating it as absent.
+        if budget.exceeded then
+            give back _npa_fail("aliased field lookup exceeded the work budget")
+        end
+        set npa_fab_budget to budget
+        set npa_fab_names to view.names
+        set npa_fab_values to view.values
+        set npa_fab_field_count to length(npa_fab_names)
+        set npa_fab_value to nothing
+        set npa_fab_seen to no
+        set npa_fab_index to 0
+        while npa_fab_index < length(names)
+            set npa_fab_lookup_cost to 2 + npa_fab_field_count
+            if npa_fab_lookup_cost > npa_fab_budget.remaining then
+                set npa_fab_budget.exceeded to yes
                 give back _npa_fail("aliased field lookup exceeded the work budget")
             end
-            set npa_fa_name to names[npa_fa_index]
-            set npa_fa_found to no
-            set npa_fa_candidate to nothing
-            set npa_fa_pos to 0
-            while npa_fa_pos < npa_fa_field_count
-                if npa_fa_names[npa_fa_pos] is npa_fa_name then
-                    set npa_fa_found to yes
-                    set npa_fa_candidate to npa_fa_values[npa_fa_pos]
+            set npa_fab_budget.remaining to npa_fab_budget.remaining - npa_fab_lookup_cost
+            set npa_fab_name to names[npa_fab_index]
+            set npa_fab_found to no
+            set npa_fab_candidate to nothing
+            set npa_fab_pos to 0
+            while npa_fab_pos < npa_fab_field_count
+                if npa_fab_names[npa_fab_pos] is npa_fab_name then
+                    set npa_fab_found to yes
+                    set npa_fab_candidate to npa_fab_values[npa_fab_pos]
                     break
                 end
-                set npa_fa_pos to npa_fa_pos + 1
+                set npa_fab_pos to npa_fab_pos + 1
             end
-            if npa_fa_found then
-                if npa_fa_candidate is nothing then
+            if npa_fab_found then
+                if npa_fab_candidate is nothing then
                     if label is nothing then
-                        give back _npa_fail("supplied field " + _npa_error_text(npa_fa_name) + " must not be nothing")
+                        give back _npa_fail("supplied field " + _npa_error_text(npa_fab_name) + " must not be nothing")
                     end
                     give back _npa_fail(_npa_error_text(label) + " must not be nothing")
                 end
-                if not npa_fa_seen then
-                    set npa_fa_value to npa_fa_candidate
-                    set npa_fa_seen to yes
+                if not npa_fab_seen then
+                    set npa_fab_value to npa_fab_candidate
+                    set npa_fab_seen to yes
                 else
-                    set npa_fa_state to _npa_same_value_depth(npa_fa_value, npa_fa_candidate, 0, npa_fa_budget)
-                    set npa_fa_budget to npa_fa_state.budget
-                    if npa_fa_budget.exceeded then
+                    set npa_fab_state to _npa_same_value_depth(npa_fab_value, npa_fab_candidate, 0, npa_fab_budget)
+                    set npa_fab_budget to npa_fab_state.budget
+                    if npa_fab_budget.exceeded then
                         give back _npa_fail("aliased field comparison exceeded the work budget")
                     end
-                    if not npa_fa_state.same then
-                        give back _npa_fail("conflicting values for aliased field " + _npa_error_text(npa_fa_name))
+                    if not npa_fab_state.same then
+                        give back _npa_fail("conflicting values for aliased field " + _npa_error_text(npa_fab_name))
                     end
                 end
             end
-            set npa_fa_index to npa_fa_index + 1
+            set npa_fab_index to npa_fab_index + 1
         end
-        if npa_fa_seen then
-            give back npa_fa_value
+        if npa_fab_seen then
+            give back {value: npa_fab_value, budget: npa_fab_budget}
         end
-        give back fallback
+        give back {value: fallback, budget: npa_fab_budget}
+    end
+
+    to _npa_field_any_view_c(view, names, fallback, label)
+        set npa_fa_budget to {remaining: NPA_MAX_FIELD_WORK, exceeded: no}
+        set npa_fa_state to _npa_field_any_view_budget_c(view, names, fallback, label, npa_fa_budget)
+        give back npa_fa_state.value
     end
 
     to _npa_field_any_c(record, cached_names, names, fallback)
@@ -1759,6 +1932,33 @@ module net_arp_packet
             set npa_rn_index to npa_rn_index + 1
         end
         give back yes
+    end
+
+    to _npa_reject_nothing_view_budget(view, names, budget)
+        if budget.exceeded then
+            give back _npa_fail("field lookup exceeded the work budget")
+        end
+        if not is_list(names) then
+            give back _npa_fail("supplied field alias list is malformed")
+        end
+        if length(names) > NPA_MAX_FIELD_ALIASES then
+            give back _npa_fail("supplied field alias list exceeds the alias count limit")
+        end
+        set npa_rnvb_index to 0
+        while npa_rnvb_index < length(names)
+            set npa_rnvb_lookup to _npa_view_lookup_budget(view, names[npa_rnvb_index], nothing, budget)
+            set budget to npa_rnvb_lookup.budget
+            if budget.exceeded then
+                give back _npa_fail("field lookup exceeded the work budget")
+            end
+            if npa_rnvb_lookup.found then
+                if npa_rnvb_lookup.value is nothing then
+                    give back _npa_fail("supplied field " + _npa_error_text(names[npa_rnvb_index]) + " must not be nothing")
+                end
+            end
+            set npa_rnvb_index to npa_rnvb_index + 1
+        end
+        give back {ok: yes, budget: budget}
     end
 
     to _npa_strict_field_any_c(record, cached_names, names, fallback)
@@ -1949,6 +2149,16 @@ module net_arp_packet
             give back yes
         end
         if _npa_has_any_c(record, cached_names, _npa_target_ip_names()) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _npa_view_looks_arp_record(view)
+        if _npa_view_has_any(view, _npa_sender_ip_names()) then
+            give back yes
+        end
+        if _npa_view_has_any(view, _npa_target_ip_names()) then
             give back yes
         end
         give back no
@@ -2634,97 +2844,129 @@ module net_arp_packet
         give back yes
     end
 
-    to _npa_arp_meta_valid_c(record, cached_names)
-        if not is_record(record) or cached_names is nothing then
-            give back no
-        end
-        set npa_amv_caught to no
+    to _npa_arp_meta_field_budget_c(view, names, label, fallback, budget)
+        // Shared-budget alias lookup over one verified view. Returns
+        // {value, budget}; explicit nothing is rejected by the underlying
+        // field-any helper.
+        set npa_amfb_state to _npa_field_any_view_budget_c(view, names, fallback, label, budget)
+        give back {value: npa_amfb_state.value, budget: npa_amfb_state.budget}
+    end
+
+    to _npa_arp_meta_valid_view_budget(view, budget)
         try
-            set npa_amv_ht to _npa_req_field_any_c(record, cached_names, ["hardware_type", "htype", "hwtype", "hardware"], "hardware_type")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, ["hardware_type", "htype", "hwtype", "hardware"], "hardware_type", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_ht to npa_amvv_field.value
             set npa_amv_ht_num to NPA_HTYPE_ETHERNET
             if not (npa_amv_ht is nothing) then
                 set npa_amv_ht_num to _npa_int_value(npa_amv_ht, "hardware_type", NPA_HTYPE_ETHERNET)
             end
-            set npa_amv_pt to _npa_req_field_any_c(record, cached_names, ["protocol_type", "ptype", "protocol"], "protocol_type")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, ["protocol_type", "ptype", "protocol"], "protocol_type", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_pt to npa_amvv_field.value
             set npa_amv_pt_num to NPA_ETHERTYPE_IPV4
             if not (npa_amv_pt is nothing) then
                 set npa_amv_pt_num to _npa_int_value(npa_amv_pt, "protocol_type", NPA_ETHERTYPE_IPV4)
             end
-            set npa_amv_hlen to _npa_req_field_any_c(record, cached_names, ["hardware_length", "hlen", "hwlen", "hardware_len"], "hardware_length")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, ["hardware_length", "hlen", "hwlen", "hardware_len"], "hardware_length", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_hlen to npa_amvv_field.value
             set npa_amv_hlen_num to 6
             if not (npa_amv_hlen is nothing) then
                 set npa_amv_hlen_num to _npa_int_value(npa_amv_hlen, "hardware_length", 6)
             end
             if npa_amv_hlen_num < 1 or npa_amv_hlen_num > NPA_MAX_ADDRESS_LENGTH then
-                give back _npa_fail("unsupported hardware address length " + to_text(npa_amv_hlen_num))
+                give back {ok: no, budget: budget}
             end
-            set npa_amv_plen to _npa_req_field_any_c(record, cached_names, ["protocol_length", "plen", "protocol_len"], "protocol_length")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, ["protocol_length", "plen", "protocol_len"], "protocol_length", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_plen to npa_amvv_field.value
             set npa_amv_plen_num to 4
             if not (npa_amv_plen is nothing) then
                 set npa_amv_plen_num to _npa_int_value(npa_amv_plen, "protocol_length", 4)
             end
             if npa_amv_plen_num < 1 or npa_amv_plen_num > NPA_MAX_ADDRESS_LENGTH then
-                give back _npa_fail("unsupported protocol address length " + to_text(npa_amv_plen_num))
+                give back {ok: no, budget: budget}
             end
-            // Known hardware/protocol types imply their RFC address widths.
-            // Enforce this unconditionally: raw-byte aliases must never relax
-            // declared width validation (unknown types still pass through).
             if not _npa_arp_known_widths_ok(npa_amv_ht_num, npa_amv_hlen_num, npa_amv_pt_num, npa_amv_plen_num) then
-                give back _npa_fail("ARP hardware/protocol type does not match declared address lengths")
+                give back {ok: no, budget: budget}
             end
             set npa_amv_required to NPA_ARP_HEADER_SIZE + npa_amv_hlen_num * 2 + npa_amv_plen_num * 2
-            // Declared address lengths must match every supplied address field's
-            // actual width. This closes the former "parsed" marker trust path:
-            // arbitrary raw/packet_length keys can no longer relax validation.
-            set npa_amv_sha to _npa_req_field_any_c(record, cached_names, _npa_sender_mac_names(), "sender MAC")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, _npa_sender_mac_names(), "sender MAC", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_sha to npa_amvv_field.value
             if not (npa_amv_sha is nothing) then
                 if not _npa_address_ok(npa_amv_sha, npa_amv_hlen_num, "sender MAC", yes) then
-                    give back no
+                    give back {ok: no, budget: budget}
                 end
             end
-            set npa_amv_spa to _npa_req_field_any_c(record, cached_names, _npa_sender_ip_names(), "sender IP")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, _npa_sender_ip_names(), "sender IP", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_spa to npa_amvv_field.value
             if not (npa_amv_spa is nothing) then
                 if not _npa_address_ok(npa_amv_spa, npa_amv_plen_num, "sender IP", no) then
-                    give back no
+                    give back {ok: no, budget: budget}
                 end
             end
-            set npa_amv_tha to _npa_req_field_any_c(record, cached_names, _npa_target_mac_names(), "target MAC")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, _npa_target_mac_names(), "target MAC", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_tha to npa_amvv_field.value
             if not (npa_amv_tha is nothing) then
                 if not _npa_address_ok(npa_amv_tha, npa_amv_hlen_num, "target MAC", yes) then
-                    give back no
+                    give back {ok: no, budget: budget}
                 end
             end
-            set npa_amv_tpa to _npa_req_field_any_c(record, cached_names, _npa_target_ip_names(), "target IP")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, _npa_target_ip_names(), "target IP", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_tpa to npa_amvv_field.value
             if not (npa_amv_tpa is nothing) then
                 if not _npa_address_ok(npa_amv_tpa, npa_amv_plen_num, "target IP", no) then
-                    give back no
+                    give back {ok: no, budget: budget}
                 end
             end
-            set npa_amv_req_field to _npa_req_field_any_c(record, cached_names, ["required_length"], "required_length")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, ["required_length"], "required_length", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_req_field to npa_amvv_field.value
             if not (npa_amv_req_field is nothing) then
                 set npa_amv_req_num to _npa_int_value(npa_amv_req_field, "required_length", npa_amv_required)
                 if npa_amv_req_num is not npa_amv_required then
-                    give back _npa_fail("required_length does not match declared ARP address lengths")
+                    give back {ok: no, budget: budget}
                 end
             end
-            set npa_amv_pkt_field to _npa_req_field_any_c(record, cached_names, ["packet_length"], "packet_length")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, ["packet_length"], "packet_length", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_pkt_field to npa_amvv_field.value
             if not (npa_amv_pkt_field is nothing) then
                 set npa_amv_pkt_num to _npa_int_value(npa_amv_pkt_field, "packet_length", npa_amv_required)
                 if npa_amv_pkt_num < npa_amv_required then
-                    give back _npa_fail("packet_length is shorter than the declared ARP record")
+                    give back {ok: no, budget: budget}
                 end
             end
-            set npa_amv_op to _npa_req_field_any_c(record, cached_names, ["opcode", "oper", "operation", "op"], "opcode")
+            set npa_amvv_field to _npa_arp_meta_field_budget_c(view, ["opcode", "oper", "operation", "op"], "opcode", nothing, budget)
+            set budget to npa_amvv_field.budget
+            set npa_amv_op to npa_amvv_field.value
             if not (npa_amv_op is nothing) then
                 set npa_amv_op_num to _npa_int_value(npa_amv_op, "opcode", 1)
             end
-        catch npa_amv_error
-            set npa_amv_caught to yes
+        catch npa_amvv_error
+            give back {ok: no, budget: budget}
         end
-        if npa_amv_caught then
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        give back {ok: yes, budget: budget}
+    end
+
+    to _npa_arp_meta_valid_c(record, cached_names)
+        if not is_record(record) or cached_names is nothing then
             give back no
         end
-        give back yes
+        set npa_amv_state to _npa_live_view_budget_c(record, cached_names, _npa_field_budget_new())
+        if npa_amv_state.view is nothing then
+            give back no
+        end
+        set npa_amv_out to _npa_arp_meta_valid_view_budget(npa_amv_state.view, npa_amv_state.budget)
+        give back npa_amv_out.ok
     end
 
     to _npa_arp_meta_valid(record)
@@ -2734,143 +2976,189 @@ module net_arp_packet
         give back _npa_arp_meta_valid_c(record, _npa_capped_keys(record))
     end
 
+    to _npa_drc_check_view_budget(view, canonical, require_zero_padding, budget)
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        set npa_drcv_raw to nothing
+        set npa_drcv_names to _npa_bc_names()
+        set npa_drcv_index to 0
+        while npa_drcv_index < length(npa_drcv_names)
+            set npa_drcv_lookup to _npa_view_lookup_budget(view, npa_drcv_names[npa_drcv_index], nothing, budget)
+            set budget to npa_drcv_lookup.budget
+            if budget.exceeded then
+                give back {ok: no, budget: budget}
+            end
+            if npa_drcv_lookup.found then
+                set npa_drcv_candidate to npa_drcv_lookup.value
+                set npa_drcv_decoded to nothing
+                if require_zero_padding and is_list(npa_drcv_candidate) then
+                    if not _npa_byte_list_ok(npa_drcv_candidate) then
+                        give back {ok: no, budget: budget}
+                    end
+                    set npa_drcv_decoded to npa_drcv_candidate
+                else
+                    set npa_drcv_decoded to _npa_try_bytes(npa_drcv_candidate, "declared raw bytes")
+                end
+                if npa_drcv_decoded is nothing then
+                    give back {ok: no, budget: budget}
+                end
+                if npa_drcv_raw is nothing then
+                    set npa_drcv_raw to npa_drcv_decoded
+                else
+                    if not _npa_list_equal(npa_drcv_raw, npa_drcv_decoded) then
+                        give back {ok: no, budget: budget}
+                    end
+                end
+            end
+            set npa_drcv_index to npa_drcv_index + 1
+        end
+        if npa_drcv_raw is nothing then
+            give back {ok: yes, budget: budget}
+        end
+        set npa_drcv_required to length(canonical)
+        if length(npa_drcv_raw) < npa_drcv_required then
+            give back {ok: no, budget: budget}
+        end
+        if not _npa_list_equal(_npa_slice(npa_drcv_raw, 0, npa_drcv_required), canonical) then
+            give back {ok: no, budget: budget}
+        end
+        set npa_drcv_lookup to _npa_view_lookup_budget(view, "required_length", nothing, budget)
+        set budget to npa_drcv_lookup.budget
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        set npa_drcv_req to npa_drcv_lookup.value
+        if not (npa_drcv_req is nothing) then
+            if not _npa_whole(npa_drcv_req) then
+                give back {ok: no, budget: budget}
+            end
+            if npa_drcv_req < 0 or npa_drcv_req > 65535 then
+                give back {ok: no, budget: budget}
+            end
+            if math.floor(npa_drcv_req) is not npa_drcv_required then
+                give back {ok: no, budget: budget}
+            end
+        end
+        set npa_drcv_lookup to _npa_view_lookup_budget(view, "length", nothing, budget)
+        set budget to npa_drcv_lookup.budget
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        set npa_drcv_len to npa_drcv_lookup.value
+        if not (npa_drcv_len is nothing) then
+            if not _npa_whole(npa_drcv_len) then
+                give back {ok: no, budget: budget}
+            end
+            if npa_drcv_len < 0 or npa_drcv_len > 65535 then
+                give back {ok: no, budget: budget}
+            end
+            if math.floor(npa_drcv_len) is not length(npa_drcv_raw) then
+                give back {ok: no, budget: budget}
+            end
+        end
+        set npa_drcv_lookup to _npa_view_lookup_budget(view, "packet_length", nothing, budget)
+        set budget to npa_drcv_lookup.budget
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        set npa_drcv_pkt to npa_drcv_lookup.value
+        if not (npa_drcv_pkt is nothing) then
+            if not _npa_whole(npa_drcv_pkt) then
+                give back {ok: no, budget: budget}
+            end
+            if npa_drcv_pkt < 0 or npa_drcv_pkt > 65535 then
+                give back {ok: no, budget: budget}
+            end
+            if math.floor(npa_drcv_pkt) is not length(npa_drcv_raw) then
+                give back {ok: no, budget: budget}
+            end
+        else
+            if length(npa_drcv_raw) is not npa_drcv_required then
+                give back {ok: no, budget: budget}
+            end
+        end
+        set npa_drcv_pad to nothing
+        set npa_drcv_pad_names to ["padding", "trailing"]
+        set npa_drcv_pad_index to 0
+        while npa_drcv_pad_index < length(npa_drcv_pad_names)
+            set npa_drcv_lookup to _npa_view_lookup_budget(view, npa_drcv_pad_names[npa_drcv_pad_index], nothing, budget)
+            set budget to npa_drcv_lookup.budget
+            if budget.exceeded then
+                give back {ok: no, budget: budget}
+            end
+            if npa_drcv_lookup.found then
+                set npa_drcv_pad_candidate to npa_drcv_lookup.value
+                if npa_drcv_pad_candidate is nothing then
+                    give back {ok: no, budget: budget}
+                end
+                set npa_drcv_pad_decoded to nothing
+                if require_zero_padding and is_list(npa_drcv_pad_candidate) then
+                    if not _npa_byte_list_ok(npa_drcv_pad_candidate) then
+                        give back {ok: no, budget: budget}
+                    end
+                    set npa_drcv_pad_decoded to npa_drcv_pad_candidate
+                else
+                    set npa_drcv_pad_decoded to _npa_try_bytes(npa_drcv_pad_candidate, "ARP padding")
+                end
+                if npa_drcv_pad_decoded is nothing then
+                    give back {ok: no, budget: budget}
+                end
+                if npa_drcv_pad is nothing then
+                    set npa_drcv_pad to npa_drcv_pad_decoded
+                else
+                    if not _npa_list_equal(npa_drcv_pad, npa_drcv_pad_decoded) then
+                        give back {ok: no, budget: budget}
+                    end
+                end
+            end
+            set npa_drcv_pad_index to npa_drcv_pad_index + 1
+        end
+        set npa_drcv_lookup to _npa_view_lookup_budget(view, "padding_length", nothing, budget)
+        set budget to npa_drcv_lookup.budget
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        set npa_drcv_padlen to npa_drcv_lookup.value
+        if not (npa_drcv_padlen is nothing) then
+            if not _npa_whole(npa_drcv_padlen) then
+                give back {ok: no, budget: budget}
+            end
+            if npa_drcv_padlen < 0 or npa_drcv_padlen > 65535 then
+                give back {ok: no, budget: budget}
+            end
+            if math.floor(npa_drcv_padlen) is not length(npa_drcv_raw) - npa_drcv_required then
+                give back {ok: no, budget: budget}
+            end
+        end
+        if not (npa_drcv_pad is nothing) then
+            if length(npa_drcv_pad) is not length(npa_drcv_raw) - npa_drcv_required then
+                give back {ok: no, budget: budget}
+            end
+            if not _npa_list_equal(npa_drcv_pad, _npa_slice(npa_drcv_raw, npa_drcv_required, length(npa_drcv_pad))) then
+                give back {ok: no, budget: budget}
+            end
+        else if length(npa_drcv_raw) > npa_drcv_required then
+            give back {ok: no, budget: budget}
+        end
+        if require_zero_padding then
+            if not _npa_all_zero_range(npa_drcv_raw, npa_drcv_required) then
+                give back {ok: no, budget: budget}
+            end
+        end
+        give back {ok: yes, budget: budget}
+    end
+
     to _npa_drc_check_c(record, cached_names, canonical, require_zero_padding)
         if not is_record(record) or cached_names is nothing or not is_list(canonical) then
             give back no
         end
-        set npa_drc_raw to nothing
-        set npa_drc_names to _npa_bc_names()
-        set npa_drc_index to 0
-        while npa_drc_index < length(npa_drc_names)
-            if _npa_has_field_c(record, cached_names, npa_drc_names[npa_drc_index]) then
-                set npa_drc_candidate to _npa_field_c(record, cached_names, npa_drc_names[npa_drc_index], nothing)
-                set npa_drc_decoded to nothing
-                if require_zero_padding and is_list(npa_drc_candidate) then
-                    // The final prefix/zero-tail checks below prove every raw
-                    // entry is a valid octet without cloning 65535-byte frames.
-                    set npa_drc_decoded to npa_drc_candidate
-                else
-                    set npa_drc_decoded to _npa_try_bytes(npa_drc_candidate, "declared raw bytes")
-                end
-                if npa_drc_decoded is nothing then
-                    give back no
-                end
-                if npa_drc_raw is nothing then
-                    set npa_drc_raw to npa_drc_decoded
-                else
-                    if not _npa_list_equal(npa_drc_raw, npa_drc_decoded) then
-                        give back no
-                    end
-                end
-            end
-            set npa_drc_index to npa_drc_index + 1
-        end
-        if npa_drc_raw is nothing then
-            give back yes
-        end
-        set npa_drc_required to length(canonical)
-        if length(npa_drc_raw) < npa_drc_required then
+        set npa_drc_state to _npa_live_view_budget_c(record, cached_names, _npa_field_budget_new())
+        if npa_drc_state.view is nothing then
             give back no
         end
-        if not _npa_list_equal(_npa_slice(npa_drc_raw, 0, npa_drc_required), canonical) then
-            give back no
-        end
-        set npa_drc_req to _npa_field_c(record, cached_names, "required_length", nothing)
-        if not (npa_drc_req is nothing) then
-            if not _npa_whole(npa_drc_req) then
-                give back no
-            end
-            if npa_drc_req < 0 or npa_drc_req > 65535 then
-                give back no
-            end
-            if math.floor(npa_drc_req) is not npa_drc_required then
-                give back no
-            end
-        end
-        set npa_drc_len to _npa_field_c(record, cached_names, "length", nothing)
-        if not (npa_drc_len is nothing) then
-            if not _npa_whole(npa_drc_len) then
-                give back no
-            end
-            if npa_drc_len < 0 or npa_drc_len > 65535 then
-                give back no
-            end
-            if math.floor(npa_drc_len) is not length(npa_drc_raw) then
-                give back no
-            end
-        end
-        set npa_drc_pkt to _npa_field_c(record, cached_names, "packet_length", nothing)
-        if not (npa_drc_pkt is nothing) then
-            if not _npa_whole(npa_drc_pkt) then
-                give back no
-            end
-            if npa_drc_pkt < 0 or npa_drc_pkt > 65535 then
-                give back no
-            end
-            if math.floor(npa_drc_pkt) is not length(npa_drc_raw) then
-                give back no
-            end
-        else
-            if length(npa_drc_raw) is not npa_drc_required then
-                give back no
-            end
-        end
-        set npa_drc_pad to nothing
-        set npa_drc_pad_names to ["padding", "trailing"]
-        set npa_drc_pad_index to 0
-        while npa_drc_pad_index < length(npa_drc_pad_names)
-            if _npa_has_field_c(record, cached_names, npa_drc_pad_names[npa_drc_pad_index]) then
-                set npa_drc_pad_candidate to _npa_field_c(record, cached_names, npa_drc_pad_names[npa_drc_pad_index], nothing)
-                if npa_drc_pad_candidate is nothing then
-                    give back no
-                end
-                set npa_drc_pad_decoded to nothing
-                if require_zero_padding and is_list(npa_drc_pad_candidate) then
-                    set npa_drc_pad_decoded to npa_drc_pad_candidate
-                else
-                    set npa_drc_pad_decoded to _npa_try_bytes(npa_drc_pad_candidate, "ARP padding")
-                end
-                if npa_drc_pad_decoded is nothing then
-                    give back no
-                end
-                if npa_drc_pad is nothing then
-                    set npa_drc_pad to npa_drc_pad_decoded
-                else
-                    if not _npa_list_equal(npa_drc_pad, npa_drc_pad_decoded) then
-                        give back no
-                    end
-                end
-            end
-            set npa_drc_pad_index to npa_drc_pad_index + 1
-        end
-        set npa_drc_padlen to _npa_field_c(record, cached_names, "padding_length", nothing)
-        if not (npa_drc_padlen is nothing) then
-            if not _npa_whole(npa_drc_padlen) then
-                give back no
-            end
-            if npa_drc_padlen < 0 or npa_drc_padlen > 65535 then
-                give back no
-            end
-            if math.floor(npa_drc_padlen) is not length(npa_drc_raw) - npa_drc_required then
-                give back no
-            end
-        end
-        if not (npa_drc_pad is nothing) then
-            if length(npa_drc_pad) is not length(npa_drc_raw) - npa_drc_required then
-                give back no
-            end
-            if not _npa_list_equal(npa_drc_pad, _npa_slice(npa_drc_raw, npa_drc_required, length(npa_drc_pad))) then
-                give back no
-            end
-        else if length(npa_drc_raw) > npa_drc_required then
-            give back no
-        end
-        if require_zero_padding then
-            if not _npa_all_zero_range(npa_drc_raw, npa_drc_required) then
-                give back no
-            end
-        end
-        give back yes
+        set npa_drc_out to _npa_drc_check_view_budget(npa_drc_state.view, canonical, require_zero_padding, npa_drc_state.budget)
+        give back npa_drc_out.ok
     end
 
     to _npa_drc_check(record, canonical, require_zero_padding)
@@ -2880,117 +3168,170 @@ module net_arp_packet
         give back _npa_drc_check_c(record, _npa_capped_keys(record), canonical, require_zero_padding)
     end
 
+    to _npa_ra_controls_ok_view_budget(view, budget)
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        set npa_racv_min_names to ["min_length", "minimum_length", "pad_to", "frame_length"]
+        set npa_racv_min to nothing
+        set npa_racv_min_present to no
+        set npa_racv_index to 0
+        while npa_racv_index < length(npa_racv_min_names)
+            set npa_racv_name to npa_racv_min_names[npa_racv_index]
+            set npa_racv_lookup to _npa_view_lookup_budget(view, npa_racv_name, nothing, budget)
+            set budget to npa_racv_lookup.budget
+            if budget.exceeded then
+                give back {ok: no, budget: budget}
+            end
+            if npa_racv_lookup.found then
+                set npa_racv_value to npa_racv_lookup.value
+                if not is_number(npa_racv_value) or not _npa_whole(npa_racv_value) then
+                    give back {ok: no, budget: budget}
+                end
+                if npa_racv_value < 0 or npa_racv_value > NPA_MAX_FRAME_LENGTH then
+                    give back {ok: no, budget: budget}
+                end
+                if npa_racv_min_present then
+                    if math.floor(npa_racv_min) is not math.floor(npa_racv_value) then
+                        give back {ok: no, budget: budget}
+                    end
+                else
+                    set npa_racv_min to math.floor(npa_racv_value)
+                    set npa_racv_min_present to yes
+                end
+            end
+            set npa_racv_index to npa_racv_index + 1
+        end
+        set npa_racv_pad_ctrl to _npa_pad_control_view_budget(view, budget)
+        set budget to npa_racv_pad_ctrl.budget
+        if not npa_racv_pad_ctrl.valid then
+            give back {ok: no, budget: budget}
+        end
+        if npa_racv_pad_ctrl.present and npa_racv_min_present then
+            if npa_racv_pad_ctrl.min is not npa_racv_min then
+                give back {ok: no, budget: budget}
+            end
+        end
+        set npa_racv_lookup to _npa_view_lookup_budget(view, "allow_malformed", nothing, budget)
+        set budget to npa_racv_lookup.budget
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        if npa_racv_lookup.found then
+            if npa_racv_lookup.value is not yes and npa_racv_lookup.value is not no then
+                give back {ok: no, budget: budget}
+            end
+        end
+        give back {ok: yes, budget: budget}
+    end
+
     to _npa_ra_controls_ok_c(record, cached_names)
         if not is_record(record) or cached_names is nothing then
             give back no
         end
-        set npa_rac_min_names to ["min_length", "minimum_length", "pad_to", "frame_length"]
-        set npa_rac_min to nothing
-        set npa_rac_min_present to no
-        set npa_rac_index to 0
-        while npa_rac_index < length(npa_rac_min_names)
-            set npa_rac_name to npa_rac_min_names[npa_rac_index]
-            if _npa_has_field_c(record, cached_names, npa_rac_name) then
-                set npa_rac_value to _npa_field_c(record, cached_names, npa_rac_name, nothing)
-                if not is_number(npa_rac_value) or not _npa_whole(npa_rac_value) then
-                    give back no
-                end
-                if npa_rac_value < 0 or npa_rac_value > NPA_MAX_FRAME_LENGTH then
-                    give back no
-                end
-                if npa_rac_min_present then
-                    if math.floor(npa_rac_min) is not math.floor(npa_rac_value) then
-                        give back no
-                    end
-                else
-                    set npa_rac_min to math.floor(npa_rac_value)
-                    set npa_rac_min_present to yes
-                end
-            end
-            set npa_rac_index to npa_rac_index + 1
-        end
-        set npa_rac_pad_ctrl to _npa_pad_control_c(record, cached_names)
-        if not npa_rac_pad_ctrl.valid then
+        set npa_rac_state to _npa_live_view_budget_c(record, cached_names, _npa_field_budget_new())
+        if npa_rac_state.view is nothing then
             give back no
         end
-        // A pad control and an explicit min_length/pad_to must name the same
-        // minimum frame length after canonicalization; any disagreement (for
-        // example pad: no with min_length: 60, or pad: yes with min_length:
-        // 40) is a contradiction rather than a silent override.
-        if npa_rac_pad_ctrl.present and npa_rac_min_present then
-            if npa_rac_pad_ctrl.min is not npa_rac_min then
-                give back no
+        set npa_rac_out to _npa_ra_controls_ok_view_budget(npa_rac_state.view, npa_rac_state.budget)
+        give back npa_rac_out.ok
+    end
+
+    to _npa_wrapper_alias_values_ok_view_budget(view, budget)
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        set npa_wavv_dst_state to _npa_field_any_view_budget_c(view, ["dst", "dest", "dest_mac", "to"], nothing, nothing, budget)
+        set budget to npa_wavv_dst_state.budget
+        set npa_wavv_dst to npa_wavv_dst_state.value
+        if not (npa_wavv_dst is nothing) then
+            set npa_wavv_dst_bytes to _npa_try_mac(npa_wavv_dst)
+            if npa_wavv_dst_bytes is nothing then
+                give back {ok: no, budget: budget}
+            end
+            if length(npa_wavv_dst_bytes) is not 6 then
+                give back {ok: no, budget: budget}
             end
         end
-        if _npa_has_field_c(record, cached_names, "allow_malformed") then
-            set npa_rac_allow to _npa_field_c(record, cached_names, "allow_malformed", nothing)
-            if npa_rac_allow is not yes and npa_rac_allow is not no then
-                give back no
+        set npa_wavv_src_state to _npa_field_any_view_budget_c(view, ["src", "from"], nothing, nothing, budget)
+        set budget to npa_wavv_src_state.budget
+        set npa_wavv_src to npa_wavv_src_state.value
+        if not (npa_wavv_src is nothing) then
+            set npa_wavv_src_bytes to _npa_try_mac(npa_wavv_src)
+            if npa_wavv_src_bytes is nothing then
+                give back {ok: no, budget: budget}
+            end
+            if length(npa_wavv_src_bytes) is not 6 then
+                give back {ok: no, budget: budget}
             end
         end
-        give back yes
+        give back {ok: yes, budget: budget}
     end
 
     to _npa_wrapper_alias_values_ok_c(record, cached_names)
-        // Validate Ethernet wrapper-only MAC aliases even when the record is
-        // classified as a flat ARP record. ARP-overlapping aliases are
-        // validated by ARP metadata against the declared hardware length, but
-        // pure wrapper aliases (`dst`/`src`/...) would otherwise be ignored.
         if not is_record(record) or cached_names is nothing then
             give back no
         end
-        set npa_wav_dst to _npa_strict_field_any_c(record, cached_names, ["dst", "dest", "dest_mac", "to"], nothing)
-        if not (npa_wav_dst is nothing) then
-            set npa_wav_dst_bytes to _npa_try_mac(npa_wav_dst)
-            // Redblue "or" evaluates both operands, so length() must never be
-            // reached on the nothing failure sentinel.
-            if npa_wav_dst_bytes is nothing then
-                give back no
-            end
-            if length(npa_wav_dst_bytes) is not 6 then
-                give back no
-            end
+        set npa_wav_state to _npa_live_view_budget_c(record, cached_names, _npa_field_budget_new())
+        if npa_wav_state.view is nothing then
+            give back no
         end
-        set npa_wav_src to _npa_strict_field_any_c(record, cached_names, ["src", "from"], nothing)
-        if not (npa_wav_src is nothing) then
-            set npa_wav_src_bytes to _npa_try_mac(npa_wav_src)
-            if npa_wav_src_bytes is nothing then
-                give back no
-            end
-            if length(npa_wav_src_bytes) is not 6 then
-                give back no
-            end
+        set npa_wav_out to _npa_wrapper_alias_values_ok_view_budget(npa_wav_state.view, npa_wav_state.budget)
+        give back npa_wav_out.ok
+    end
+
+    to _npa_alias_ok_view_budget(record, view, budget)
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
         end
-        give back yes
+        set npa_agv_wrapper to _npa_wrapper_alias_values_ok_view_budget(view, budget)
+        set budget to npa_agv_wrapper.budget
+        if not npa_agv_wrapper.ok then
+            give back {ok: no, budget: budget}
+        end
+        set npa_agv_groups to [
+            _npa_sender_mac_names(),
+            _npa_sender_ip_names(),
+            _npa_target_mac_names(),
+            _npa_target_ip_names(),
+            ["hardware_type", "htype", "hwtype", "hardware"],
+            ["protocol_type", "ptype", "protocol"],
+            ["hardware_length", "hlen", "hwlen", "hardware_len"],
+            ["protocol_length", "plen", "protocol_len"],
+            ["opcode", "oper", "operation", "op"],
+            ["ethertype", "ether_type", "eth_type", "type"],
+            _npa_eth_dst_mac_names(),
+            _npa_eth_src_mac_names(),
+            _npa_eth_type_names(),
+            _npa_eth_payload_names(),
+            ["padding", "pad_bytes", "trailing"]
+        ]
+        set npa_agv_index to 0
+        while npa_agv_index < length(npa_agv_groups)
+            set npa_agv_state to _npa_field_any_view_budget_c(view, npa_agv_groups[npa_agv_index], nothing, nothing, budget)
+            set budget to npa_agv_state.budget
+            set npa_agv_index to npa_agv_index + 1
+        end
+        set npa_agv_nothing to _npa_reject_nothing_view_budget(view, ["bytes", "raw", "wire", "data", "payload"], budget)
+        set budget to npa_agv_nothing.budget
+        set npa_agv_controls to _npa_ra_controls_ok_view_budget(view, budget)
+        set budget to npa_agv_controls.budget
+        if not npa_agv_controls.ok then
+            give back {ok: no, budget: budget}
+        end
+        give back {ok: yes, budget: budget}
     end
 
     to _npa_alias_ok_c(record, cached_names)
         if not is_record(record) or cached_names is nothing then
             give back no
         end
-        if not _npa_wrapper_alias_values_ok_c(record, cached_names) then
+        set npa_agc_state to _npa_live_view_budget_c(record, cached_names, _npa_field_budget_new())
+        if npa_agc_state.view is nothing then
             give back no
         end
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_sender_mac_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_sender_ip_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_target_mac_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_target_ip_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["hardware_type", "htype", "hwtype", "hardware"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["protocol_type", "ptype", "protocol"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["protocol_length", "plen", "protocol_len"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["opcode", "oper", "operation", "op"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["ethertype", "ether_type", "eth_type", "type"], nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_dst_mac_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_src_mac_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_type_names(), nothing)
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, _npa_eth_payload_names(), nothing)
-        set npa_agc_checked to _npa_reject_nothing_c(record, cached_names, ["bytes", "raw", "wire", "data", "payload"])
-        set npa_agc_checked to _npa_strict_field_any_c(record, cached_names, ["padding", "pad_bytes", "trailing"], nothing)
-        if not _npa_ra_controls_ok_c(record, cached_names) then
-            give back no
-        end
-        give back yes
+        set npa_agc_out to _npa_alias_ok_view_budget(record, npa_agc_state.view, npa_agc_state.budget)
+        give back npa_agc_out.ok
     end
 
     to _npa_alias_ok(record)
@@ -3000,26 +3341,31 @@ module net_arp_packet
         give back _npa_alias_ok_c(record, _npa_capped_keys(record))
     end
 
+    to _npa_view_is_eth_rec(view)
+        if not _npa_view_has_any(view, _npa_eth_dst_mac_names()) then
+            give back no
+        end
+        if not _npa_view_has_any(view, _npa_eth_src_mac_names()) then
+            give back no
+        end
+        if _npa_view_has_any(view, ["ethertype", "ether_type", "eth_type", "type"]) then
+            give back yes
+        end
+        if _npa_view_has_any(view, ["protocol"]) and not _npa_view_looks_arp_record(view) then
+            give back yes
+        end
+        give back no
+    end
+
     to _npa_is_eth_rec_c(record, cached_names)
         if not is_record(record) or cached_names is nothing then
             give back no
         end
-        if not _npa_has_any_c(record, cached_names, _npa_eth_dst_mac_names()) then
+        set npa_ier_view to _npa_live_view_c(record, cached_names)
+        if npa_ier_view is nothing then
             give back no
         end
-        if not _npa_has_any_c(record, cached_names, _npa_eth_src_mac_names()) then
-            give back no
-        end
-        if _npa_has_any_c(record, cached_names, ["ethertype", "ether_type", "eth_type", "type"]) then
-            give back yes
-        end
-        // `protocol` is a valid Ethernet EtherType alias, but ARP records also
-        // expose `protocol` as their protocol_type. Only treat it as framing
-        // when the record is not an ARP record with IP address fields.
-        if _npa_has_any_c(record, cached_names, ["protocol"]) and not _npa_looks_arp_record_c(record, cached_names) then
-            give back yes
-        end
-        give back no
+        give back _npa_view_is_eth_rec(npa_ier_view)
     end
 
     to _npa_is_eth_rec(record)
@@ -3029,91 +3375,115 @@ module net_arp_packet
         give back _npa_is_eth_rec_c(record, _npa_capped_keys(record))
     end
 
+    to _npa_arp_record_valid_view_budget(record, view, budget)
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        if not _npa_view_looks_arp_record(view) then
+            give back {ok: no, budget: budget}
+        end
+        if _npa_view_is_eth_rec(view) then
+            give back {ok: no, budget: budget}
+        end
+        set npa_arvv_etype_state to _npa_field_any_view_budget_c(view, ["ethertype", "ether_type", "eth_type", "type"], nothing, nothing, budget)
+        set budget to npa_arvv_etype_state.budget
+        set npa_arvv_etype to npa_arvv_etype_state.value
+        if not (npa_arvv_etype is nothing) then
+            if not _npa_whole(npa_arvv_etype) then
+                give back {ok: no, budget: budget}
+            end
+            if math.floor(npa_arvv_etype) is not NPA_ETHERTYPE_ARP and math.floor(npa_arvv_etype) is not NPA_ETHERTYPE_RARP then
+                give back {ok: no, budget: budget}
+            end
+            set npa_arvv_op_state to _npa_field_any_view_budget_c(view, ["opcode", "oper", "operation", "op"], nothing, nothing, budget)
+            set budget to npa_arvv_op_state.budget
+            set npa_arvv_opcode_hint to npa_arvv_op_state.value
+            set npa_arvv_opcode_hint_num to 1
+            if not (npa_arvv_opcode_hint is nothing) then
+                if not is_number(npa_arvv_opcode_hint) then
+                    give back {ok: no, budget: budget}
+                end
+                if not _npa_whole(npa_arvv_opcode_hint) then
+                    give back {ok: no, budget: budget}
+                end
+                if npa_arvv_opcode_hint < 0 or npa_arvv_opcode_hint > 65535 then
+                    give back {ok: no, budget: budget}
+                end
+                set npa_arvv_opcode_hint_num to math.floor(npa_arvv_opcode_hint)
+            end
+            if not _npa_arp_opcode_consistent(npa_arvv_etype, npa_arvv_opcode_hint_num) then
+                give back {ok: no, budget: budget}
+            end
+        end
+        set npa_arvv_meta to _npa_arp_meta_valid_view_budget(view, budget)
+        set budget to npa_arvv_meta.budget
+        if not npa_arvv_meta.ok then
+            give back {ok: no, budget: budget}
+        end
+        try
+            set npa_arvv_alias to _npa_alias_ok_view_budget(record, view, budget)
+            set budget to npa_arvv_alias.budget
+            if not npa_arvv_alias.ok then
+                give back {ok: no, budget: budget}
+            end
+            set npa_arvv_sm to _npa_field_any_view_budget_c(view, _npa_sender_mac_names(), nothing, "sender MAC", budget)
+            set budget to npa_arvv_sm.budget
+            set npa_arvv_sender_mac to npa_arvv_sm.value
+            set npa_arvv_si to _npa_field_any_view_budget_c(view, _npa_sender_ip_names(), nothing, "sender IP", budget)
+            set budget to npa_arvv_si.budget
+            set npa_arvv_sender_ip to npa_arvv_si.value
+            set npa_arvv_tm to _npa_field_any_view_budget_c(view, _npa_target_mac_names(), nothing, "target MAC", budget)
+            set budget to npa_arvv_tm.budget
+            set npa_arvv_target_mac to npa_arvv_tm.value
+            set npa_arvv_ti to _npa_field_any_view_budget_c(view, _npa_target_ip_names(), nothing, "target IP", budget)
+            set budget to npa_arvv_ti.budget
+            set npa_arvv_target_ip to npa_arvv_ti.value
+            if npa_arvv_sender_mac is nothing or npa_arvv_sender_ip is nothing then
+                give back {ok: no, budget: budget}
+            end
+            if npa_arvv_target_mac is nothing or npa_arvv_target_ip is nothing then
+                give back {ok: no, budget: budget}
+            end
+            set npa_arvv_hl_state to _npa_field_any_view_budget_c(view, ["hardware_length", "hlen", "hwlen", "hardware_len"], nothing, "hardware_length", budget)
+            set budget to npa_arvv_hl_state.budget
+            set npa_arvv_hlen to _npa_int_value(npa_arvv_hl_state.value, "hardware_length", 6)
+            set npa_arvv_pl_state to _npa_field_any_view_budget_c(view, ["protocol_length", "plen", "protocol_len"], nothing, "protocol_length", budget)
+            set budget to npa_arvv_pl_state.budget
+            set npa_arvv_plen to _npa_int_value(npa_arvv_pl_state.value, "protocol_length", 4)
+            set npa_arvv_sender_mac_bytes to _npa_parse_address(npa_arvv_sender_mac, npa_arvv_hlen, "sender MAC", yes)
+            set npa_arvv_sender_ip_bytes to _npa_parse_address(npa_arvv_sender_ip, npa_arvv_plen, "sender IPv4", no)
+            set npa_arvv_target_mac_bytes to _npa_parse_address(npa_arvv_target_mac, npa_arvv_hlen, "target MAC", yes)
+            set npa_arvv_target_ip_bytes to _npa_parse_address(npa_arvv_target_ip, npa_arvv_plen, "target IPv4", no)
+            set npa_arvv_canonical to build_arp(record)
+            set npa_arvv_required to NPA_ARP_HEADER_SIZE + npa_arvv_hlen * 2 + npa_arvv_plen * 2
+            if length(npa_arvv_canonical) < npa_arvv_required then
+                give back {ok: no, budget: budget}
+            end
+            set npa_arvv_canonical_core to _npa_slice(npa_arvv_canonical, 0, npa_arvv_required)
+            set npa_arvv_drc to _npa_drc_check_view_budget(view, npa_arvv_canonical_core, yes, budget)
+            set budget to npa_arvv_drc.budget
+            if not npa_arvv_drc.ok then
+                give back {ok: no, budget: budget}
+            end
+        catch npa_arvv_error
+            give back {ok: no, budget: budget}
+        end
+        if budget.exceeded then
+            give back {ok: no, budget: budget}
+        end
+        give back {ok: yes, budget: budget}
+    end
+
     to _npa_arp_record_valid_c(record, cached_names)
         if not is_record(record) or cached_names is nothing then
             give back no
         end
-        if not _npa_looks_arp_record_c(record, cached_names) then
+        set npa_arv_state to _npa_live_view_budget_c(record, cached_names, _npa_field_budget_new())
+        if npa_arv_state.view is nothing then
             give back no
         end
-        if _npa_is_eth_rec_c(record, cached_names) then
-            give back no
-        end
-        // An Ethernet EtherType alias on an ARP-like record must agree with
-        // ARP/RARP framing; an IPv4 EtherType contradiction is not ARP.
-        set npa_arv_etype to _npa_strict_field_any_c(record, cached_names, ["ethertype", "ether_type", "eth_type", "type"], nothing)
-        if not (npa_arv_etype is nothing) then
-            if not _npa_whole(npa_arv_etype) then
-                give back no
-            end
-            if math.floor(npa_arv_etype) is not NPA_ETHERTYPE_ARP and math.floor(npa_arv_etype) is not NPA_ETHERTYPE_RARP then
-                give back no
-            end
-            set npa_arv_opcode_hint to _npa_strict_field_any_c(record, cached_names, ["opcode", "oper", "operation", "op"], nothing)
-            set npa_arv_opcode_hint_num to 1
-            if not (npa_arv_opcode_hint is nothing) then
-                if not is_number(npa_arv_opcode_hint) then
-                    give back no
-                end
-                if not _npa_whole(npa_arv_opcode_hint) then
-                    give back no
-                end
-                if npa_arv_opcode_hint < 0 or npa_arv_opcode_hint > 65535 then
-                    give back no
-                end
-                set npa_arv_opcode_hint_num to math.floor(npa_arv_opcode_hint)
-            end
-            if not _npa_arp_opcode_consistent(npa_arv_etype, npa_arv_opcode_hint_num) then
-                give back no
-            end
-        end
-        if not _npa_arp_meta_valid_c(record, cached_names) then
-            give back no
-        end
-        set npa_arv_caught to no
-        try
-            if not _npa_alias_ok_c(record, cached_names) then
-                give back no
-            end
-            set npa_arv_sender_mac to _npa_req_field_any_c(record, cached_names, _npa_sender_mac_names(), "sender MAC")
-            set npa_arv_sender_ip to _npa_req_field_any_c(record, cached_names, _npa_sender_ip_names(), "sender IP")
-            set npa_arv_target_mac to _npa_req_field_any_c(record, cached_names, _npa_target_mac_names(), "target MAC")
-            set npa_arv_target_ip to _npa_req_field_any_c(record, cached_names, _npa_target_ip_names(), "target IP")
-            if npa_arv_sender_mac is nothing or npa_arv_sender_ip is nothing then
-                give back _npa_fail("ARP record is missing sender address fields")
-            end
-            if npa_arv_target_mac is nothing or npa_arv_target_ip is nothing then
-                give back _npa_fail("ARP record is missing target address fields")
-            end
-            // Address widths come from the declared ARP metadata (validated as
-            // 6/4 by _npa_arp_meta_valid) rather than hard-coded parsers that
-            // could silently ignore a mismatched declaration.
-            set npa_arv_hlen to _npa_int_value(_npa_req_field_any_c(record, cached_names, ["hardware_length", "hlen", "hwlen", "hardware_len"], "hardware_length"), "hardware_length", 6)
-            set npa_arv_plen to _npa_int_value(_npa_req_field_any_c(record, cached_names, ["protocol_length", "plen", "protocol_len"], "protocol_length"), "protocol_length", 4)
-            set npa_arv_sender_mac_bytes to _npa_parse_address(npa_arv_sender_mac, npa_arv_hlen, "sender MAC", yes)
-            set npa_arv_sender_ip_bytes to _npa_parse_address(npa_arv_sender_ip, npa_arv_plen, "sender IPv4", no)
-            set npa_arv_target_mac_bytes to _npa_parse_address(npa_arv_target_mac, npa_arv_hlen, "target MAC", yes)
-            set npa_arv_target_ip_bytes to _npa_parse_address(npa_arv_target_ip, npa_arv_plen, "target IPv4", no)
-            // Always recompute canonical bytes so raw-less records still have
-            // every declared trust marker validated by _npa_arp_meta_ok.
-            // build_arp preserves validated padding, so validate raw bytes
-            // against the unpadded fixed-size ARP header/address canonical.
-            set npa_arv_canonical to build_arp(record)
-            set npa_arv_required to NPA_ARP_HEADER_SIZE + npa_arv_hlen * 2 + npa_arv_plen * 2
-            if length(npa_arv_canonical) < npa_arv_required then
-                give back _npa_fail("built ARP record is shorter than its declared fields")
-            end
-            set npa_arv_canonical_core to _npa_slice(npa_arv_canonical, 0, npa_arv_required)
-            if not _npa_drc_check_c(record, cached_names, npa_arv_canonical_core, yes) then
-                give back _npa_fail("declared raw bytes do not match the ARP fields")
-            end
-        catch npa_arv_error
-            set npa_arv_caught to yes
-        end
-        if npa_arv_caught then
-            give back no
-        end
-        give back yes
+        set npa_arv_out to _npa_arp_record_valid_view_budget(record, npa_arv_state.view, npa_arv_state.budget)
+        give back npa_arv_out.ok
     end
 
     to _npa_arp_record_valid(record)
@@ -4395,50 +4765,131 @@ module net_arp_packet
         give back no
     end
 
-    to _npa_payload_record_arp_bearing_c(value, depth)
-        if depth > NPA_MAX_UNWRAP_DEPTH then
-            give back no
+    to _npa_payload_visited_seen_c(visited, value, budget)
+        // Bounded value-membership check for the visited-node set. All work
+        // (including structural comparisons of cloned DAG nodes) is charged
+        // to the shared payload graph budget so repeated aliases fail closed
+        // instead of exploding exponentially.
+        if budget.exceeded then
+            give back {seen: yes, budget: budget}
         end
+        set npa_pvs_index to 0
+        while npa_pvs_index < length(visited)
+            if budget.remaining <= 0 then
+                set budget.exceeded to yes
+                give back {seen: yes, budget: budget}
+            end
+            set budget.remaining to budget.remaining - 1
+            set npa_pvs_state to _npa_same_value_depth(visited[npa_pvs_index], value, 0, budget)
+            set budget to npa_pvs_state.budget
+            if budget.exceeded then
+                give back {seen: yes, budget: budget}
+            end
+            if npa_pvs_state.same then
+                give back {seen: yes, budget: budget}
+            end
+            set npa_pvs_index to npa_pvs_index + 1
+        end
+        give back {seen: no, budget: budget}
+    end
+
+    to _npa_payload_record_arp_bearing_state(value, depth, budget, visited)
+        // Shared work budget and explicit visited-node set across the entire
+        // payload graph. Depth alone is insufficient for aliased/DAG record
+        // graphs (the same nested record exposed under many alias names), so
+        // charge every node, visited comparison, and alias probe against one
+        // budget and fail closed (treat as ARP-bearing) when it is exhausted
+        // or a node repeats.
+        if budget.exceeded then
+            give back {found: yes, budget: budget, visited: visited}
+        end
+        if depth > NPA_MAX_UNWRAP_DEPTH then
+            give back {found: no, budget: budget, visited: visited}
+        end
+        if budget.remaining <= 0 then
+            set budget.exceeded to yes
+            give back {found: yes, budget: budget, visited: visited}
+        end
+        set budget.remaining to budget.remaining - 1
         if is_record(value) then
             set npa_prab_cache to _npa_capped_keys(value)
             if npa_prab_cache is nothing then
-                give back no
+                give back {found: yes, budget: budget, visited: visited}
             end
-            if _npa_looks_arp_record_c(value, npa_prab_cache) then
-                give back yes
+            set npa_prab_view to _npa_live_view_c(value, npa_prab_cache)
+            if npa_prab_view is nothing then
+                give back {found: yes, budget: budget, visited: visited}
+            end
+            if length(visited) >= 512 then
+                set budget.exceeded to yes
+                give back {found: yes, budget: budget, visited: visited}
+            end
+            set npa_prab_seen to _npa_payload_visited_seen_c(visited, value, budget)
+            set budget to npa_prab_seen.budget
+            if npa_prab_seen.seen then
+                set budget.exceeded to yes
+                give back {found: yes, budget: budget, visited: visited}
+            end
+            set visited to push(visited, value)
+            if _npa_view_looks_arp_record(npa_prab_view) then
+                give back {found: yes, budget: budget, visited: visited}
             end
             set npa_prab_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "raw", "wire", "bytes", "data", "payload", "body", "packet"]
             set npa_prab_index to 0
             while npa_prab_index < length(npa_prab_names)
+                if budget.remaining <= 0 then
+                    set budget.exceeded to yes
+                    give back {found: yes, budget: budget, visited: visited}
+                end
+                set budget.remaining to budget.remaining - (2 + length(npa_prab_view.names))
+                if budget.remaining < 0 then
+                    set budget.exceeded to yes
+                    give back {found: yes, budget: budget, visited: visited}
+                end
                 set npa_prab_name to npa_prab_names[npa_prab_index]
                 set npa_prab_index to npa_prab_index + 1
-                if _npa_has_field_c(value, npa_prab_cache, npa_prab_name) then
-                    set npa_prab_candidate to _npa_field_c(value, npa_prab_cache, npa_prab_name, nothing)
+                if _npa_view_has_field(npa_prab_view, npa_prab_name) then
+                    set npa_prab_candidate to _npa_view_field(npa_prab_view, npa_prab_name, nothing)
                     if not (npa_prab_candidate is nothing) then
                         if is_record(npa_prab_candidate) then
-                            if _npa_payload_record_arp_bearing_c(npa_prab_candidate, depth + 1) then
-                                give back yes
+                            set npa_prab_state to _npa_payload_record_arp_bearing_state(npa_prab_candidate, depth + 1, budget, visited)
+                            set budget to npa_prab_state.budget
+                            set visited to npa_prab_state.visited
+                            if npa_prab_state.found then
+                                give back {found: yes, budget: budget, visited: visited}
+                            end
+                            if budget.exceeded then
+                                give back {found: yes, budget: budget, visited: visited}
                             end
                         else if is_list(npa_prab_candidate) or is_text(npa_prab_candidate) then
                             set npa_prab_bytes to _npa_try_bytes(npa_prab_candidate, "nested payload")
                             if not (npa_prab_bytes is nothing) then
                                 if _npa_bytes_arp_bearing_c(npa_prab_bytes) then
-                                    give back yes
+                                    give back {found: yes, budget: budget, visited: visited}
                                 end
                             end
                         end
                     end
                 end
             end
-            give back no
+            give back {found: no, budget: budget, visited: visited}
         end
         if is_list(value) or is_text(value) then
             set npa_prab_bytes to _npa_try_bytes(value, "nested payload")
             if not (npa_prab_bytes is nothing) then
-                give back _npa_bytes_arp_bearing_c(npa_prab_bytes)
+                give back {found: _npa_bytes_arp_bearing_c(npa_prab_bytes), budget: budget, visited: visited}
             end
         end
-        give back no
+        give back {found: no, budget: budget, visited: visited}
+    end
+
+    to _npa_payload_record_arp_bearing_c(value, depth)
+        set npa_prab_budget to {remaining: NPA_MAX_PAYLOAD_WORK, exceeded: no}
+        set npa_prab_state to _npa_payload_record_arp_bearing_state(value, depth, npa_prab_budget, [])
+        if npa_prab_state.budget.exceeded then
+            give back yes
+        end
+        give back npa_prab_state.found
     end
 
     to _npa_bytes_arp_opcode_c(data)
@@ -4464,52 +4915,102 @@ module net_arp_packet
         give back nothing
     end
 
-    to _npa_payload_value_opcode_c(value, depth)
-        if depth > NPA_MAX_UNWRAP_DEPTH then
-            give back nothing
+    to _npa_payload_value_opcode_state(value, depth, budget, visited)
+        // Same shared node/alias work budget and visited-node guard as the
+        // ARP-bearing probe so an aliased nested-record graph cannot cause
+        // exponential opcode walks. Fail closed (explicit exceeded marker /
+        // no opcode) when the budget or visited guard trips.
+        if budget.exceeded then
+            give back {opcode: nothing, budget: budget, visited: visited}
         end
+        if depth > NPA_MAX_UNWRAP_DEPTH then
+            give back {opcode: nothing, budget: budget, visited: visited}
+        end
+        if budget.remaining <= 0 then
+            set budget.exceeded to yes
+            give back {opcode: nothing, budget: budget, visited: visited}
+        end
+        set budget.remaining to budget.remaining - 1
         if is_record(value) then
             set npa_pvoc_cache to _npa_capped_keys(value)
             if npa_pvoc_cache is nothing then
-                give back nothing
+                give back {opcode: nothing, budget: budget, visited: visited}
             end
-            if _npa_looks_arp_record_c(value, npa_pvoc_cache) then
-                give back _npa_arp_alias_opcode(value)
+            set npa_pvoc_view to _npa_live_view_c(value, npa_pvoc_cache)
+            if npa_pvoc_view is nothing then
+                give back {opcode: nothing, budget: budget, visited: visited}
+            end
+            if length(visited) >= 512 then
+                set budget.exceeded to yes
+                give back {opcode: nothing, budget: budget, visited: visited}
+            end
+            set npa_pvoc_seen to _npa_payload_visited_seen_c(visited, value, budget)
+            set budget to npa_pvoc_seen.budget
+            if npa_pvoc_seen.seen then
+                set budget.exceeded to yes
+                give back {opcode: nothing, budget: budget, visited: visited}
+            end
+            set visited to push(visited, value)
+            if _npa_view_looks_arp_record(npa_pvoc_view) then
+                give back {opcode: _npa_arp_alias_opcode(value), budget: budget, visited: visited}
             end
             set npa_pvoc_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "raw", "wire", "bytes", "data", "payload", "body", "packet"]
             set npa_pvoc_index to 0
             while npa_pvoc_index < length(npa_pvoc_names)
+                if budget.remaining <= 0 then
+                    set budget.exceeded to yes
+                    give back {opcode: nothing, budget: budget, visited: visited}
+                end
+                set budget.remaining to budget.remaining - (2 + length(npa_pvoc_view.names))
+                if budget.remaining < 0 then
+                    set budget.exceeded to yes
+                    give back {opcode: nothing, budget: budget, visited: visited}
+                end
                 set npa_pvoc_name to npa_pvoc_names[npa_pvoc_index]
                 set npa_pvoc_index to npa_pvoc_index + 1
-                if _npa_has_field_c(value, npa_pvoc_cache, npa_pvoc_name) then
-                    set npa_pvoc_candidate to _npa_field_c(value, npa_pvoc_cache, npa_pvoc_name, nothing)
+                if _npa_view_has_field(npa_pvoc_view, npa_pvoc_name) then
+                    set npa_pvoc_candidate to _npa_view_field(npa_pvoc_view, npa_pvoc_name, nothing)
                     if not (npa_pvoc_candidate is nothing) then
                         if is_record(npa_pvoc_candidate) then
-                            set npa_pvoc_op to _npa_payload_value_opcode_c(npa_pvoc_candidate, depth + 1)
-                            if not (npa_pvoc_op is nothing) then
-                                give back npa_pvoc_op
+                            set npa_pvoc_state to _npa_payload_value_opcode_state(npa_pvoc_candidate, depth + 1, budget, visited)
+                            set budget to npa_pvoc_state.budget
+                            set visited to npa_pvoc_state.visited
+                            if not (npa_pvoc_state.opcode is nothing) then
+                                give back {opcode: npa_pvoc_state.opcode, budget: budget, visited: visited}
+                            end
+                            if budget.exceeded then
+                                give back {opcode: nothing, budget: budget, visited: visited}
                             end
                         else if is_list(npa_pvoc_candidate) or is_text(npa_pvoc_candidate) then
                             set npa_pvoc_bytes to _npa_try_bytes(npa_pvoc_candidate, "nested payload")
                             if not (npa_pvoc_bytes is nothing) then
                                 set npa_pvoc_op to _npa_bytes_arp_opcode_c(npa_pvoc_bytes)
                                 if not (npa_pvoc_op is nothing) then
-                                    give back npa_pvoc_op
+                                    give back {opcode: npa_pvoc_op, budget: budget, visited: visited}
                                 end
                             end
                         end
                     end
                 end
             end
-            give back nothing
+            give back {opcode: nothing, budget: budget, visited: visited}
         end
         if is_list(value) or is_text(value) then
             set npa_pvoc_bytes to _npa_try_bytes(value, "nested payload")
             if not (npa_pvoc_bytes is nothing) then
-                give back _npa_bytes_arp_opcode_c(npa_pvoc_bytes)
+                give back {opcode: _npa_bytes_arp_opcode_c(npa_pvoc_bytes), budget: budget, visited: visited}
             end
         end
-        give back nothing
+        give back {opcode: nothing, budget: budget, visited: visited}
+    end
+
+    to _npa_payload_value_opcode_c(value, depth)
+        set npa_pvoc_budget to {remaining: NPA_MAX_PAYLOAD_WORK, exceeded: no}
+        set npa_pvoc_state to _npa_payload_value_opcode_state(value, depth, npa_pvoc_budget, [])
+        if npa_pvoc_state.budget.exceeded then
+            give back nothing
+        end
+        give back npa_pvoc_state.opcode
     end
 
     to _npa_eth_alias_values_ok_c(record, cached_names)
