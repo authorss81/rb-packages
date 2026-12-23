@@ -44,7 +44,7 @@ test "oversized record keys fail closed at every record entrypoint"
         expect length(failure_message) < 700 to be yes
     end
     // Nested dictionary records are also capped without predraining entry shape.
-    set nested_ok to {min_code_size: 2, next_code: 7, reverse: {entries: [["4,0", 6]], extra: nothing}, transitions: {entries: [["4,0", 6]], other: nothing}}
+    set nested_ok to {min_code_size: 2, next_code: 7, reverse: {entries: [["4,0", 6]], factory: nothing}, transitions: {entries: [["4,0", 6]], factory: nothing}}
     expect L.code_width(nested_ok) to be 3
     set bad_names to ["entries"]
     set bad_values to [[]]
@@ -109,13 +109,15 @@ test "_mg_copy_pair_table rejects unhashable and oversized keys fail closed"
 end
 test "deep and wide alias collections fail closed within package budget"
     import media_gif_lzw to L
-    set deep to 0
+    set deep_left to 0
+    set deep_right to 0
     set depth to 0
     while depth < 40
-        set deep to [deep]
+        set deep_left to [deep_left]
+        set deep_right to [deep_right]
         set depth to depth + 1
     end
-    set deep_record to {min_code_size: 2, next_code: 7, table: [deep], dictionary: [deep]}
+    set deep_record to {min_code_size: 2, next_code: 7, table: [deep_left], dictionary: [deep_right]}
     set caught to no
     set failure_message to ""
     try
@@ -129,10 +131,11 @@ test "deep and wide alias collections fail closed within package budget"
     expect caught to be yes
     expect length(failure_message) < 700 to be yes
     // Deep alias mismatch in reverse/transitions entries also fails bounded.
-    set deep_pair to {entries: [[deep]]}
+    set deep_pair_left to {entries: [[deep_left]]}
+    set deep_pair_right to {entries: [[deep_right]]}
     set caught to no
     try
-        L.code_width({min_code_size: 2, next_code: 7, reverse: deep_pair, transitions: {entries: [[deep]]}})
+        L.code_width({min_code_size: 2, next_code: 7, reverse: deep_pair_left, transitions: deep_pair_right})
     catch error of Runtime failure
         expect contains(failure.message, "media_gif_lzw: ") to be yes
         expect contains(failure.message, "depth limit") to be yes

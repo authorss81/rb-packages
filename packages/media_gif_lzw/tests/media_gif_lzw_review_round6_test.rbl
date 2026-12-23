@@ -12,7 +12,7 @@ test "decimal keys and high-precision decimal inputs stay bounded"
     set max_frac to decimal.from_text("0.123456789012345678")
     for each key in [max_whole, max_frac]
         set safe to L._mg_safe_key(key)
-        expect length(safe) <= 67 to be yes
+        expect length(safe) <= 64 to be yes
         expect contains(safe, "\n") to be no
         expect contains(safe, "\r") to be no
         expect contains(safe, "\u001b") to be no

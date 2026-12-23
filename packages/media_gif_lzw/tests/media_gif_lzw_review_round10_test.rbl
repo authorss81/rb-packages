@@ -19,7 +19,28 @@ test "state dictionary alias key cap allows more than 64 keys while options keep
         set index to index + 1
     end
     set wide to collections.namedtuple(names, values)
-    expect L._mg_alias_equal(wide, wide, "wide alias") to be yes
+    // State dictionary aliases have a recognized bounded shape and may carry
+    // large entry lists; arbitrary 70-key records are rejected by probing.
+    set state_entries to []
+    set index to 0
+    while index < 70
+        append("state_entries", ["4," + to_text(index), index])
+        set index to index + 1
+    end
+    set state_a to {entries: state_entries, factory: nothing}
+    set state_b to {entries: state_entries, factory: nothing}
+    expect L._mg_alias_equal(state_a, state_b, "wide alias") to be yes
+    set caught to no
+    set failure_message to ""
+    try
+        L._mg_alias_equal(wide, wide, "wide alias")
+    catch error of Runtime failure
+        expect contains(failure.message, "too many keys") to be yes
+        set caught to yes
+        set failure_message to failure.message
+    end
+    expect caught to be yes
+    expect length(failure_message) < 700 to be yes
     set caught to no
     set failure_message to ""
     try

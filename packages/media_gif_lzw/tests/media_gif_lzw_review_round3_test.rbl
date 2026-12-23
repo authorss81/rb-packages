@@ -197,7 +197,7 @@ test "_mg_safe_key bounds text conversion and handles non-text safely"
         set index to index + 1
     end
     set safe to L._mg_safe_key(huge_key)
-    expect length(safe) to be 67
+    expect length(safe) to be 64
     expect contains(safe, "...") to be yes
 end
 test "_mg_write_code leaves caller output untouched on max_output failure"

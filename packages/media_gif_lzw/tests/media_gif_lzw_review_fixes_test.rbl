@@ -343,7 +343,8 @@ test "unknown keys fail closed without crashing across every entry point"
         expect caught to be yes
         expect contains(failure_message, "media_gif_lzw: ") to be yes
         expect contains(failure_message, "unknown") to be yes
-        expect contains(failure_message, "evil??????31m?key") to be yes
+        expect contains(failure_message, "too many keys") to be yes
+        expect contains(failure_message, "evil") to be no
         expect contains(failure_message, evil_key) to be no
         expect contains(failure_message, "\u001b[31m") to be no
         expect contains(failure_message, "\n") to be no
@@ -370,7 +371,7 @@ test "unknown keys fail closed without crashing across every entry point"
     expect caught to be yes
     expect contains(failure_message, "media_gif_lzw: ") to be yes
     expect contains(failure_message, "unknown encode option key") to be yes
-    expect contains(failure_message, "...") to be yes
+    expect contains(failure_message, "too many keys") to be yes
     expect contains(failure_message, "\n") to be no
     expect contains(failure_message, "TAIL") to be no
 end

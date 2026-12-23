@@ -26,7 +26,7 @@ test "hostile record keys fail closed before alias comparison or field lookup"
             else if case.kind is "validate" then
                 L._mg_validate_keys(hostile, [], case.label)
             else if case.kind is "alias" then
-                L._mg_alias_equal(hostile, hostile, case.label)
+                L._mg_alias_equal(hostile, collections.namedtuple([huge_key], [1]), case.label)
             else if case.kind is "option" then
                 L._mg_option(hostile, "a", nothing)
             else
@@ -35,8 +35,9 @@ test "hostile record keys fail closed before alias comparison or field lookup"
         catch error of Runtime failure
             expect contains(failure.message, "media_gif_lzw: ") to be yes
             if case.kind is not "validate" then
-                expect contains(failure.message, "key exceeds limit of 64") to be yes
+                expect contains(failure.message, "unknown") to be yes
             end
+            expect contains(failure.message, "too many keys") to be yes
             expect contains(failure.message, "\n") to be no
             expect contains(failure.message, "TAIL") to be no
             set caught to yes
@@ -58,26 +59,30 @@ test "hostile record keys fail closed before alias comparison or field lookup"
         expect caught to be yes
     end
 end
-test "alias key scans and membership comparisons are charged to the node budget"
+test "alias equality is indexed, bounded, and accepts equal dictionary states"
     import media_gif_lzw to L
-    set names to []
-    set values to []
+    // Equal dictionary-shaped values compare within the bounded traversal.
+    set cyclic to {entries: [], factory: nothing}
+    set cyclic_entries to [["k", 1]]
+    set cyclic to {entries: cyclic_entries, factory: nothing}
+    expect L._mg_alias_equal(cyclic, cyclic, "identity alias") to be yes
+    // Two distinct dictionary-shaped records compare by indexed key lookup.
+    set left_entries to []
+    set right_entries to []
     set index to 0
-    while index < 64
-        append("names", "k" + to_text(index))
-        append("values", index)
+    while index < 128
+        append("left_entries", ["p" + to_text(index), index])
+        append("right_entries", ["p" + to_text(index), index])
         set index to index + 1
     end
-    set left to collections.namedtuple(names, values)
-    set right to collections.namedtuple(names, values)
-    // One 64-key record fits comfortably inside the budget.
-    expect L._mg_alias_equal(left, right, "single alias") to be yes
-    // Two same-shaped records charge both key scans and the 64x64 membership
-    // comparisons, exceeding MG_MAX_ALIAS_NODES instead of doing unbounded work.
+    set left to collections.namedtuple(["entries", "factory"], [left_entries, nothing])
+    set right to collections.namedtuple(["entries", "factory"], [right_entries, nothing])
+    expect L._mg_alias_equal(left, right, "indexed alias") to be yes
+    // The bounded key-scan budget rejects a record whose key scan exceeds it.
     set caught to no
     set failure_message to ""
     try
-        L._mg_alias_equal([left, left], [right, right], "budget alias")
+        L._mg_bounded_keys({entries: []}, "budget option", 0, 4096, 64)
     catch error of Runtime failure
         expect contains(failure.message, "media_gif_lzw: ") to be yes
         expect contains(failure.message, "node limit") to be yes

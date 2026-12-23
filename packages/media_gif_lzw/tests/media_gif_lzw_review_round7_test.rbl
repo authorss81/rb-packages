@@ -341,7 +341,10 @@ test "_mg_sanitize_token validates direct-helper arguments and bounds work"
     end
     expect L._mg_sanitize_token("a b", 8, yes) to be "a b"
     expect L._mg_sanitize_token("a b", 8, no) to be "a?b"
-    expect L._mg_sanitize_token("abc", 0, no) to be "..."
+    expect L._mg_sanitize_token("abc", 0, no) to be ""
+    expect L._mg_sanitize_token("abc", 1, no) to be "a"
+    expect L._mg_sanitize_token("abc", 2, no) to be "ab"
+    expect L._mg_sanitize_token("abc", 3, no) to be "abc"
     // A very large text argument must only scan max_chars characters.
     set big to "a"
     set index to 0
@@ -351,7 +354,7 @@ test "_mg_sanitize_token validates direct-helper arguments and bounds work"
     end
     expect length(big) to be 262144
     set token to L._mg_sanitize_token(big, 64, no)
-    expect length(token) to be 67
+    expect length(token) to be 64
     expect contains(token, "...") to be yes
     expect L._mg_sanitize_token("0123456789", 64, no) to be "0123456789"
 end

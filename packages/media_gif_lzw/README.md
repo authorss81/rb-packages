@@ -131,8 +131,13 @@ catchable package-prefixed error instead of a raw VM runtime failure.
 
 With `strict: yes` (the default), leftover padding bits in the final
 end-of-information byte are ignored per GIF89a Appendix F, as is standard for
-real-world encoders. Extra bytes after that byte (and any trailing codes in
-unpacked mode) are rejected, and the first code must be a clear code. Once the
+real-world encoders. This is a deliberate residual trust boundary: strict mode
+cannot distinguish zero padding from nonzero bits hidden in that final byte,
+including a complete code encoded entirely in the leftover padding, because
+GIF89a defines those bits as padding. Extra bytes after that byte (and any
+trailing codes in unpacked mode) are rejected, and the first code must be a
+clear code. Callers that require canonical zero padding must validate or
+re-encode the packed stream at their container boundary. Once the
 4096-entry dictionary is full, strict decoding also rejects any data code that
 is not preceded by a clear code, matching the encoder's reset behavior and
 compliant GIF decoders. Non-strict decoding intentionally tolerates a missing
