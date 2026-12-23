@@ -6,18 +6,12 @@
 // controls, reject Unicode compatibility look-alikes, and check the exact
 // address boundary when legal padding is present.
 
-test "structural splitter leaves non-whitespace C0 controls untrimmed"
+test "split_email rejects non-whitespace C0 controls"
     import net_email_validate as E
     set file_separator to bytes_text([28])
     set unit_separator to bytes_text([31])
-    set leading_parts to E.split_email(file_separator + "user@example.com")
-    expect leading_parts is not nothing to be yes
-    expect leading_parts.local to be file_separator + "user"
-    expect leading_parts.domain to be "example.com"
-    set trailing_parts to E.split_email("user@example.com" + unit_separator)
-    expect trailing_parts is not nothing to be yes
-    expect trailing_parts.local to be "user"
-    expect trailing_parts.domain to be "example.com" + unit_separator
+    expect E.split_email(file_separator + "user@example.com") to be nothing
+    expect E.split_email("user@example.com" + unit_separator) to be nothing
     expect E.is_email(file_separator + "user@example.com") to be no
     expect E.is_email("user@example.com" + unit_separator) to be no
     expect E.normalize_email(file_separator + "user@example.com") to be nothing
@@ -39,7 +33,7 @@ test "Unicode compatibility look-alikes never pass ASCII field checks"
     expect E.is_email("user@" + fullwidth_a + "xample.com") to be no
     expect E.is_email(ideographic_space + "user@example.com") to be no
     expect E.is_email("user@example.com" + ideographic_space) to be no
-    expect E.split_email(ideographic_space + "user@example.com") to be {local: "user", domain: "example.com"}
+    expect E.split_email(ideographic_space + "user@example.com") to be nothing
 end
 
 test "exact address boundary still ignores legal ASCII padding"
@@ -62,7 +56,8 @@ test "exact address boundary still ignores legal ASCII padding"
     set address254 to local64 + "@" + domain189
     expect length(address254) to be 254
     expect E.is_email(address254) to be yes
-    expect E.is_email("  " + address254 + "  ") to be yes
+    expect E.is_email("  " + address254 + "  ") to be no
+    expect E.normalize_email("  " + address254 + "  ") to be address254
     set mixed_case_address to "A" + text.slice(local64, 1, 63) + "@" + domain189
     expect E.normalize_email("  " + mixed_case_address + "  ") to be mixed_case_address
     set domain190 to label63 + "." + label63 + "." + label62

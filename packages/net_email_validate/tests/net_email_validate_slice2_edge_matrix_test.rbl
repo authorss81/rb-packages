@@ -1,17 +1,17 @@
 // Slice 2 additional edge-matrix tests for net_email_validate.
 //
 // These tests extend the hardening, specification, stress, and residual suites
-// without changing any earlier assertion. They pin padded structural splits,
+// without changing any earlier assertion. They pin ASCII-space structural splits,
 // atext-only local parts, quoted-space locals, numeric and hyphenated domains,
 // non-text records, and quoted-content rejection at additional positions.
 
 test "additional padded and structural split cases"
     import net_email_validate as E
     expect E.split_email("  user@example.com  ") to be {local: "user", domain: "example.com"}
-    expect E.split_email("\tuser@example.com\t") to be {local: "user", domain: "example.com"}
-    expect E.split_email("\u00A0user@example.com\u3000") to be {local: "user", domain: "example.com"}
-    expect E.split_email("\u2028user@example.com\u2029") to be {local: "user", domain: "example.com"}
-    expect E.split_email("user@example.com\n") to be {local: "user", domain: "example.com"}
+    expect E.split_email("\tuser@example.com\t") to be nothing
+    expect E.split_email("\u00A0user@example.com\u3000") to be nothing
+    expect E.split_email("\u2028user@example.com\u2029") to be nothing
+    expect E.split_email("user@example.com\n") to be nothing
     expect E.is_email("\tuser@example.com") to be no
     expect E.is_email("user@example.com\t") to be no
     expect E.is_email("\u00A0user@example.com\u00A0") to be no
@@ -26,7 +26,7 @@ test "additional atext-only and quoted-space local parts"
     expect E.local_part_valid("!#..$") to be no
     expect E.local_part_valid("\" user \"") to be yes
     expect E.is_email("\" user \"@example.com") to be yes
-    expect E.is_email("  \" user \"@example.com  ") to be yes
+    expect E.is_email("  \" user \"@example.com  ") to be no
     expect E.normalize_email("  \" user \"@Example.COM  ") to be "\" user \"@example.com"
 end
 

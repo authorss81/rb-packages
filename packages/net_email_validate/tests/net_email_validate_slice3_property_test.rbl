@@ -82,8 +82,7 @@ test "slice3 property: normalization and splitting round-trip every valid shape"
         "a.b-c+d_e=f@EXAMPLE.COM",
         "3com@Example.COM",
         "a@localhost",
-        "a@0.0.0.0",
-        "  User@Example.COM  "
+        "a@0.0.0.0"
     ]
     for each nev_s3p_address in nev_s3p_addresses
         expect E.is_email(nev_s3p_address) to be yes
@@ -98,6 +97,9 @@ test "slice3 property: normalization and splitting round-trip every valid shape"
         expect nev_s3p_after.local to be nev_s3p_before.local
         expect nev_s3p_after.domain to be text.lowercase(nev_s3p_before.domain)
     end
+    expect E.is_email("  User@Example.COM  ") to be no
+    expect E.normalize_email("  User@Example.COM  ") to be "User@example.com"
+    expect E.split_email("  User@Example.COM  ") to be {local: "User", domain: "Example.COM"}
 end
 
 test "slice3 property: split_email always keeps the last separator outside quotes"

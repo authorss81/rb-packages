@@ -75,7 +75,7 @@ test "normalize_email returns nothing for malformed quoted strings"
     import net_email_validate as E
     expect E.normalize_email("\"unterminated@example.com") to be nothing
     expect E.normalize_email("\"bad\\\"@example.com") to be nothing
-    expect E.normalize_email("\"\"@example.com") to be nothing
+    expect E.normalize_email("\"\"@example.com") to be "\"\"@example.com"
     expect E.normalize_email("a@b@c.com") to be nothing
     expect E.normalize_email("user@-bad.com") to be nothing
 end

@@ -69,8 +69,9 @@ test "slice3 final: helpers are exact and never trim padding"
     expect E.domain_part_valid(" example.com ") to be no
     expect E.domain_part_valid("exam ple.com") to be no
     expect E.domain_part_valid("exam" + bytes_text([9]) + "ple.com") to be no
-    // is_email alone trims ASCII space padding, and split_email stays structural
-    expect E.is_email(" user@example.com ") to be yes
+    // normalize_email is the sole ASCII-space padding API; is_email is strict
+    expect E.is_email(" user@example.com ") to be no
+    expect E.is_email("user@example.com") to be yes
     expect E.normalize_email(" user@example.com ") to be "user@example.com"
     expect E.split_email(" user@example.com ") to be {local: "user", domain: "example.com"}
     // padding inside a quoted local is content, not trimming
@@ -154,7 +155,11 @@ test "slice3 final: padding counts and round-trips stay stable"
         set nev_s3f_left to nev_s3f_repeat(" ", nev_s3f_pad)
         set nev_s3f_right to nev_s3f_repeat(" ", nev_s3f_pad)
         set nev_s3f_padded to nev_s3f_left + nev_s3f_base + nev_s3f_right
-        expect E.is_email(nev_s3f_padded) to be yes
+        if nev_s3f_pad is 0 then
+            expect E.is_email(nev_s3f_padded) to be yes
+        else
+            expect E.is_email(nev_s3f_padded) to be no
+        end
         expect E.normalize_email(nev_s3f_padded) to be nev_s3f_norm
         expect E.normalize_email(nev_s3f_norm) to be nev_s3f_norm
         expect E.split_email(nev_s3f_padded) to be {local: "User.Name+Tag", domain: "Sub.Example.COM"}

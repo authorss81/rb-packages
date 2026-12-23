@@ -55,9 +55,9 @@ test "quoted local part length boundaries are exact for every length"
         end
         set quoted to "\"" + inner + "\""
         set expected to no
-        // A quoted-string local part must be non-empty and at most 64 octets,
-        // including both surrounding quotes.
-        if inner_length >= 1 and inner_length <= 62 then
+        // A quoted-string local may be empty (""), and must be at most 64
+        // octets including both surrounding quotes.
+        if inner_length >= 0 and inner_length <= 62 then
             set expected to yes
         end
         expect length(quoted) to be inner_length + 2
@@ -136,8 +136,10 @@ end
 
 test "spaces around separators never leak into an accepted address"
     import net_email_validate as E
-    expect E.is_email(" user@example.com") to be yes
-    expect E.is_email("user@example.com ") to be yes
+    expect E.is_email(" user@example.com") to be no
+    expect E.is_email("user@example.com ") to be no
+    expect E.normalize_email(" user@example.com") to be "user@example.com"
+    expect E.normalize_email("user@example.com ") to be "user@example.com"
     expect E.is_email("user @example.com") to be no
     expect E.is_email("user@ example.com") to be no
     expect E.is_email("user @ example.com") to be no
@@ -190,7 +192,7 @@ end
 
 test "invalid helper components are rejected regardless of the other side"
     import net_email_validate as E
-    set invalid_locals to ["a..b", ".a", "a.", "a b", "a@b", "a\tb", "\"unclosed", "\"a\"b\"", "\"\"", "a(b)", "a,b", "a:b", "a\\b"]
+    set invalid_locals to ["a..b", ".a", "a.", "a b", "a@b", "a\tb", "\"unclosed", "\"a\"b\"", "a(b)", "a,b", "a:b", "a\\b"]
     for each local in invalid_locals
         expect E.is_email(local + "@example.com") to be no
     end

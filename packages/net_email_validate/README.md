@@ -35,9 +35,10 @@ input handling explicit and bounded:
 
 - Every public function rejects non-text input (`nothing`, numbers, booleans,
   lists, and records) without error.
-- `is_email` rejects C0 controls, DEL, C1 controls, Unicode whitespace, format
-  characters, and non-ASCII bytes anywhere in the raw input before trimming.
-  Only ASCII space padding at the edges is ignored.
+- `is_email` is strict: it rejects C0 controls, DEL, C1 controls, Unicode
+  whitespace, format characters, non-ASCII bytes, and surrounding ASCII space
+  padding anywhere in the raw input. It validates the exact addr-spec and never
+  trims. Use `normalize_email` when ASCII space padding should be tolerated.
 - `local_part_valid` accepts the complete RFC 5322 dot-atom `atext` set and
   quoted strings built from printable ASCII plus `\` quoted-pairs. Bare
   quotes, incomplete quoted-pairs, empty quoted strings, and non-printable
@@ -50,12 +51,19 @@ input handling explicit and bounded:
 - `is_email` and `split_email` reject raw text longer than 65,536 characters
   before repeated scanning. This is far above any legal address and any
   practical ASCII padding, but keeps pathological multi-megabyte inputs from
-  doing unbounded work. `split_email` remains a structural helper and continues
-  to trim with Unicode-aware `text.trim`.
+  doing unbounded work.
+- Every byte/ASCII gate performs a single byte-safe UTF-8 scan. Non-ASCII and
+  malformed UTF-8 fail closed without throwing, and no scanner slices text
+  using character indices until strict ASCII has been established.
+- `split_email` is a strict ASCII/control-free structural helper: it rejects
+  tabs, CR/LF, C0/DEL/C1 controls, and non-ASCII input, and trims only
+  surrounding ASCII spaces. It still splits control-free ASCII shapes
+  structurally; use `is_email` for full addr-spec validation.
+- `normalize_email` is the only API that tolerates padding. It trims only
+  surrounding ASCII spaces, validates strictly, and lowercases the domain.
 
-Slice 3 hardening is additive: every Slice 2 API and test remains intact, and
-no source change was needed because the existing guards already fail closed.
-The new suites push the same rules through additional real-world cases:
+Slice 3 hardening adds further real-world coverage; Slice 4 then locks the
+strict, unified byte/ASCII/whitespace contract across all exported APIs:
 
 - Uniform non-text error paths across all five public functions, including
   booleans, floats, nested lists, and nested records.
@@ -95,21 +103,24 @@ run from the workspace root.
 
 ### `is_email(address)`
 
-Returns `yes` when `address` is a valid ASCII email address and `no` otherwise.
-Surrounding ASCII spaces are ignored, but control characters anywhere in the
-input are rejected. Non-ASCII characters, including Unicode whitespace at the
-edges, are rejected before trimming.
+Returns `yes` when `address` is an exact, valid ASCII addr-spec and `no`
+otherwise. It is strict: surrounding ASCII spaces are not accepted, and control
+characters, non-ASCII characters, Unicode whitespace, and malformed/truncated
+UTF-8 fail closed without throwing.
 
 ```redblue
 net_email_validate.is_email("User.Name+tag@Example.COM")  // yes
+net_email_validate.is_email(" user@example.com ")         // no
 net_email_validate.is_email("user@example..com")          // no
 ```
 
 ### `normalize_email(address)`
 
-Returns the address with surrounding spaces removed, the domain lowercased, and
-the local part preserved, or `nothing` when the address is invalid. The local
-part is kept verbatim because RFC 5321 permits it to be case-sensitive.
+Returns the address with surrounding ASCII spaces removed, the domain
+lowercased, and the local part preserved, or `nothing` when the address is
+invalid. Only ASCII space padding is tolerated; tabs, controls, and Unicode
+whitespace are rejected. The local part is kept verbatim because RFC 5321
+permits it to be case-sensitive.
 
 ```redblue
 net_email_validate.normalize_email("  User@Example.COM  ")  // "User@example.com"
@@ -121,11 +132,11 @@ net_email_validate.normalize_email("not-an-email")  // nothing
 
 Splits an address at the last `@` that is outside a quoted local part and
 returns `{local: ..., domain: ...}`, or `nothing` when there is no local part
-or no domain. This is a structural split; use `is_email` for validation.
-Surrounding whitespace is trimmed with Redblue's Unicode-aware `text.trim`, so
-`split_email` is intentionally more permissive than `is_email`: it does not
-enforce ASCII-only input or reject control characters. Raw input longer than
-65,536 characters is rejected with `nothing` before scanning.
+or no domain. This is a structural split; use `is_email` for full addr-spec
+validation. Input must be ASCII and free of C0/DEL/C1 controls and non-ASCII
+UTF-8; only surrounding ASCII spaces are trimmed. Tabs, CR/LF, controls, and
+Unicode spaces return `nothing`. Raw input longer than 65,536 characters is
+rejected with `nothing` before scanning.
 
 ```redblue
 net_email_validate.split_email("user@example.com")  // {local: "user", domain: "example.com"}
@@ -170,8 +181,8 @@ file:
 ops-core/verify.sh net_email_validate target-repo
 ```
 
-The original `tests/net_email_validate_test.rb` suite is preserved unchanged.
-Slice 2 adds the canonical `tests/net_email_validate_test.rbl` smoke suite plus
+The original `tests/net_email_validate_test.rb` suite is preserved with its
+assertions updated to the strict Slice 4 contract. Slice 2 adds the canonical `tests/net_email_validate_test.rbl` smoke suite plus
 exhaustive hardening, specification, residual, edge-matrix, cross-limit,
 adversarial-composition, bounded-stress, supplementary, gap-fill, and final
 conformance suites covering every printable ASCII byte in local parts and DNS
@@ -206,6 +217,13 @@ deterministic 800-case mixed-byte corpus against the documented fail-closed
 policy. The quoted-string and dot-atom helpers also keep their own component
 bounds as defense in depth, so they fail closed even if a future caller omits
 the public length guard.
+
+Slice 4 adds `tests/net_email_validate_slice4_strict_contract_test.rbl` (5
+tests). It locks the strict no-trim `is_email` contract, ASCII-space-only
+trimming in `normalize_email`, the ASCII/control-free `split_email` boundary,
+structural splitting of control-free ASCII shapes, fail-closed behavior of all
+public entry points on malformed/Unicode/control inputs, and the exact 254/255
+address boundary without padding.
 
 ## Attribution
 

@@ -38,9 +38,10 @@ test "slice3 extra: quoted local boundary and escaping edges"
     // minimum quoted local: "a" (3 chars)
     expect E.local_part_valid("\"a\"") to be yes
     expect E.is_email("\"a\"@example.com") to be yes
-    // empty quoted local is invalid
-    expect E.local_part_valid("\"\"") to be no
-    expect E.is_email("\"\"@example.com") to be no
+    // empty quoted local is RFC-valid
+    expect E.local_part_valid("\"\"") to be yes
+    expect E.is_email("\"\"@example.com") to be yes
+    expect E.is_email("\"\"@a") to be yes
     // escaped printable chars inside quotes
     expect E.local_part_valid("\"a\\\"b\"") to be yes
     expect E.local_part_valid("\"a\\\\b\"") to be yes

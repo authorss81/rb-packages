@@ -138,12 +138,16 @@ test "slice3 addendum: deterministic ASCII fuzz agrees with the composed verdict
         set nev_s3a_trimmed to text.trim(nev_s3a_text)
         set nev_s3a_parts to E.split_email(nev_s3a_text)
         set nev_s3a_want to no
+        set nev_s3a_is_want to no
         if length(nev_s3a_trimmed) <= 254 and nev_s3a_parts is not nothing then
             if E.local_part_valid(nev_s3a_parts.local) is yes and E.domain_part_valid(nev_s3a_parts.domain) is yes then
                 set nev_s3a_want to yes
+                if nev_s3a_trimmed is nev_s3a_text then
+                    set nev_s3a_is_want to yes
+                end
             end
         end
-        expect E.is_email(nev_s3a_text) to be nev_s3a_want
+        expect E.is_email(nev_s3a_text) to be nev_s3a_is_want
         set nev_s3a_norm to E.normalize_email(nev_s3a_text)
         if nev_s3a_want is yes then
             expect nev_s3a_norm is not nothing to be yes

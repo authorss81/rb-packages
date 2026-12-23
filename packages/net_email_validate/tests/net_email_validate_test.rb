@@ -35,12 +35,14 @@ test "net_email_validate: is_email accepts quoted local parts"
     expect E.is_email("\" leading and trailing \"@example.com") to be yes
 end
 
-test "net_email_validate: is_email trims surrounding spaces"
+test "net_email_validate: is_email is strict about surrounding spaces"
     import net_email_validate as E
-    expect E.is_email("  user@example.com  ") to be yes
-    expect E.is_email(" user@example.com") to be yes
-    expect E.is_email("user@example.com ") to be yes
+    expect E.is_email("  user@example.com  ") to be no
+    expect E.is_email(" user@example.com") to be no
+    expect E.is_email("user@example.com ") to be no
+    expect E.is_email("user@example.com") to be yes
     expect E.is_email("   ") to be no
+    expect E.normalize_email("  user@example.com  ") to be "user@example.com"
 end
 
 test "net_email_validate: is_email rejects missing or extra separators"
@@ -72,7 +74,7 @@ end
 
 test "net_email_validate: is_email rejects malformed quoted local parts"
     import net_email_validate as E
-    expect E.is_email("\"\"@example.com") to be no
+    expect E.is_email("\"\"@example.com") to be yes
     expect E.is_email("\"john@example.com") to be no
     expect E.is_email("\"john\"doe@example.com") to be no
     expect E.is_email("\"john\"doe\"@example.com") to be no
@@ -234,12 +236,14 @@ test "net_email_validate: normalize_email rejects invalid addresses"
     expect E.normalize_email(nothing) to be nothing
 end
 
-test "net_email_validate: split_email trims Unicode whitespace structurally"
+test "net_email_validate: split_email accepts only ASCII space padding"
     import net_email_validate as E
     expect E.split_email("  user@example.com  ") to be {local: "user", domain: "example.com"}
-    expect E.split_email("\u00A0user@example.com") to be {local: "user", domain: "example.com"}
-    expect E.split_email("user@example.com\u3000") to be {local: "user", domain: "example.com"}
-    expect E.split_email("\u2028user@example.com\u2029") to be {local: "user", domain: "example.com"}
+    expect E.split_email("\u00A0user@example.com") to be nothing
+    expect E.split_email("user@example.com\u3000") to be nothing
+    expect E.split_email("\u2028user@example.com\u2029") to be nothing
+    expect E.split_email("\tuser@example.com") to be nothing
+    expect E.split_email("user@example.com\n") to be nothing
 end
 
 test "net_email_validate: local_part_valid covers dot-atoms and quoted strings"
@@ -258,7 +262,7 @@ test "net_email_validate: local_part_valid covers dot-atoms and quoted strings"
     expect E.local_part_valid("us er") to be no
     expect E.local_part_valid("us@er") to be no
     expect E.local_part_valid("\"") to be no
-    expect E.local_part_valid("\"\"") to be no
+    expect E.local_part_valid("\"\"") to be yes
     expect E.local_part_valid("\"unclosed") to be no
     expect E.local_part_valid("üser") to be no
     expect E.local_part_valid(42) to be no

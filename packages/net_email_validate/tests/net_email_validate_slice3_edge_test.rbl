@@ -70,7 +70,8 @@ test "slice3 edge: quoted local parts accept printable content and reject broken
         "\"a\\\"b\"",
         "\"a[b](c),d:e;f<g>\"",
         "\"!#$%&'*+-/=?^_`{|}~\"",
-        "\"  leading and trailing  \""
+        "\"  leading and trailing  \"",
+        "\"\""
     ]
     for each nev_s3e_local in nev_s3e_valid
         expect E.local_part_valid(nev_s3e_local) to be yes
@@ -78,7 +79,6 @@ test "slice3 edge: quoted local parts accept printable content and reject broken
         expect E.normalize_email(nev_s3e_local + "@Example.COM") to be nev_s3e_local + "@example.com"
     end
     set nev_s3e_invalid to [
-        "\"\"",
         "\"",
         "\"a",
         "\"a\"b\"",
@@ -264,9 +264,9 @@ end
 
 test "slice3 edge: only ASCII spaces pad, while controls and Unicode spaces fail closed"
     import net_email_validate as E
-    expect E.is_email(" user@example.com") to be yes
-    expect E.is_email("user@example.com ") to be yes
-    expect E.is_email("   user@example.com   ") to be yes
+    expect E.is_email(" user@example.com") to be no
+    expect E.is_email("user@example.com ") to be no
+    expect E.is_email("   user@example.com   ") to be no
     expect E.normalize_email("   User@Example.COM   ") to be "User@example.com"
     set nev_s3e_controls to [
         bytes_text([0]),
@@ -429,19 +429,15 @@ test "slice3 edge: normalization preserves locals and lowercases only domains"
     end
 end
 
-test "slice3 edge: structural splitting trims only whitespace and keeps separators outside quotes"
+test "slice3 edge: structural splitting trims only ASCII spaces and rejects controls/Unicode"
     import net_email_validate as E
     expect E.split_email("  user@example.com  ") to be {local: "user", domain: "example.com"}
-    expect E.split_email("\u00A0user@example.com") to be {local: "user", domain: "example.com"}
-    expect E.split_email("user@example.com\u3000") to be {local: "user", domain: "example.com"}
-    expect E.split_email("\u2028user@example.com\u2029") to be {local: "user", domain: "example.com"}
-    expect E.split_email("\tuser@example.com\t") to be {local: "user", domain: "example.com"}
-    set nev_s3e_local_ctrl to E.split_email(bytes_text([28]) + "user@example.com")
-    set nev_s3e_domain_ctrl to E.split_email("user@example.com" + bytes_text([31]))
-    expect nev_s3e_local_ctrl is not nothing to be yes
-    expect nev_s3e_local_ctrl.local to be bytes_text([28]) + "user"
-    expect nev_s3e_domain_ctrl is not nothing to be yes
-    expect nev_s3e_domain_ctrl.domain to be "example.com" + bytes_text([31])
+    expect E.split_email("\u00A0user@example.com") to be nothing
+    expect E.split_email("user@example.com\u3000") to be nothing
+    expect E.split_email("\u2028user@example.com\u2029") to be nothing
+    expect E.split_email("\tuser@example.com\t") to be nothing
+    expect E.split_email(bytes_text([28]) + "user@example.com") to be nothing
+    expect E.split_email("user@example.com" + bytes_text([31])) to be nothing
     expect E.is_email(bytes_text([28]) + "user@example.com") to be no
     expect E.is_email("user@example.com" + bytes_text([31])) to be no
     expect E.split_email("\"a\\@b\"@example.com") to be {local: "\"a\\@b\"", domain: "example.com"}

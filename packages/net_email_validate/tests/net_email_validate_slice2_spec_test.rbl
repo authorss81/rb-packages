@@ -120,7 +120,9 @@ test "quoted-string local parts follow the documented escaping rules"
     expect E.is_email("\"john doe\"@example.com") to be yes
     expect E.is_email("\"john@doe\"@example.com") to be yes
     expect E.is_email("\"john\\\"doe\"@example.com") to be yes
-    expect E.local_part_valid("\"\"") to be no
+    expect E.local_part_valid("\"\"") to be yes
+    expect E.is_email("\"\"@example.com") to be yes
+    expect E.is_email("\"\"@a") to be yes
     expect E.local_part_valid("\"") to be no
     expect E.local_part_valid("\"unclosed") to be no
     expect E.local_part_valid("\"john\"doe\"") to be no
@@ -171,11 +173,14 @@ test "display names, comments, address literals, and IDNs are out of scope"
     expect E.is_email("\tuser@example.com") to be no
 end
 
-test "only ASCII space padding is ignored by is_email"
+test "is_email is strict and normalize_email accepts only ASCII space padding"
     import net_email_validate as E
-    expect E.is_email(" user@example.com") to be yes
-    expect E.is_email("user@example.com ") to be yes
-    expect E.is_email("  user@example.com  ") to be yes
+    expect E.is_email(" user@example.com") to be no
+    expect E.is_email("user@example.com ") to be no
+    expect E.is_email("  user@example.com  ") to be no
+    expect E.normalize_email(" user@example.com") to be "user@example.com"
+    expect E.normalize_email("user@example.com ") to be "user@example.com"
+    expect E.normalize_email("  user@example.com  ") to be "user@example.com"
     expect E.is_email("\tuser@example.com") to be no
     expect E.is_email("\nuser@example.com") to be no
     expect E.is_email("\ruser@example.com") to be no

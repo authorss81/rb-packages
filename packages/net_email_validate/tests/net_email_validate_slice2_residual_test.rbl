@@ -125,7 +125,7 @@ test "raw input bound is inclusive for valid padded addresses"
     end
     expect length(padding) to be 65520
     expect length(padding + "user@example.com") to be 65536
-    expect E.is_email(padding + "user@example.com") to be yes
+    expect E.is_email(padding + "user@example.com") to be no
     expect E.normalize_email(padding + "User@Example.COM") to be "User@example.com"
     set parts to E.split_email(padding + "user@example.com")
     expect parts is not nothing to be yes

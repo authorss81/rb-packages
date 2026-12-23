@@ -11,7 +11,8 @@ test "net_email_validate: nominal addresses"
     expect E.is_email("first.last@sub.example.co.uk") to be yes
     expect E.is_email("a@localhost") to be yes
     expect E.is_email("\"john@doe\"@example.com") to be yes
-    expect E.is_email("  user@example.com  ") to be yes
+    expect E.is_email("  user@example.com  ") to be no
+    expect E.is_email("user@example.com") to be yes
     expect E.normalize_email("  User@Example.COM  ") to be "User@example.com"
     expect E.split_email("user@example.com") to be {local: "user", domain: "example.com"}
 end

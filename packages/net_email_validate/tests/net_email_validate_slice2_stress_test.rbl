@@ -31,7 +31,7 @@ test "large but in-limit ASCII padding is still ignored"
         set index to index + 1
     end
     expect length(padding) to be 1000
-    expect E.is_email(padding + "user@example.com" + padding) to be yes
+    expect E.is_email(padding + "user@example.com" + padding) to be no
     expect E.normalize_email(padding + "User@Example.COM" + padding) to be "User@example.com"
     set huge to ""
     set index to 0

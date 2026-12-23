@@ -143,7 +143,7 @@ test "slice3 gap: raw bound and control precheck compose"
     set nev_s3g_pad to nev_s3g_repeat(" ", 32760)
     set nev_s3g_exact to nev_s3g_pad + "User@Example.COM" + nev_s3g_pad
     expect length(nev_s3g_exact) to be 65536
-    expect E.is_email(nev_s3g_exact) to be yes
+    expect E.is_email(nev_s3g_exact) to be no
     expect E.normalize_email(nev_s3g_exact) to be "User@example.com"
     set nev_s3g_tabbed to bytes_text([9]) + text.slice(nev_s3g_exact, 1, 65535)
     expect length(nev_s3g_tabbed) to be 65536
@@ -223,16 +223,20 @@ test "slice3 gap: mixed-byte fuzz agrees with the fail-closed policy"
             set nev_s3g_scan to nev_s3g_scan + 1
         end
         set nev_s3g_want to no
+        set nev_s3g_is_want to no
         if nev_s3g_bad is no then
             set nev_s3g_trimmed to text.trim(nev_s3g_text)
             set nev_s3g_parts to E.split_email(nev_s3g_text)
             if length(nev_s3g_trimmed) <= 254 and nev_s3g_parts is not nothing then
                 if E.local_part_valid(nev_s3g_parts.local) is yes and E.domain_part_valid(nev_s3g_parts.domain) is yes then
                     set nev_s3g_want to yes
+                    if nev_s3g_trimmed is nev_s3g_text then
+                        set nev_s3g_is_want to yes
+                    end
                 end
             end
         end
-        expect E.is_email(nev_s3g_text) to be nev_s3g_want
+        expect E.is_email(nev_s3g_text) to be nev_s3g_is_want
         set nev_s3g_norm to E.normalize_email(nev_s3g_text)
         if nev_s3g_want is yes then
             expect nev_s3g_norm is not nothing to be yes
