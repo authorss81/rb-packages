@@ -43,16 +43,20 @@ test "extra hardening: malformed escape boundaries and non-scalar build values"
     to fails_decode(v)
         try
             F.url_decode_component(v)
-        catch e
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
     to fails_build(v)
         try
             F.form_urlencoded_build(v)
-        catch e
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -92,8 +96,10 @@ test "extra hardening: build accepts numbers/booleans/nothing and rejects bad ke
     to fails_build(v)
         try
             F.form_urlencoded_build(v)
-        catch e
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end

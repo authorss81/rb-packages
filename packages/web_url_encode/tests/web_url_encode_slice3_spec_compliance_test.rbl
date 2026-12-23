@@ -154,8 +154,10 @@ test "slice3 spec: overlong, surrogate, truncated, and out-of-range UTF-8 reject
     to wue3s_reject(escape)
         try
             F.url_decode_component(escape)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end

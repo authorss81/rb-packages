@@ -167,3 +167,56 @@ test "slice3 stress: mixed duplicate query is parse-build idempotent"
     expect length(keys(wue3t_form)) to be 50
     expect wue3t_form.k49 to be "v 299 &=+/%é😀"
 end
+
+test "slice3 stress: interleaved multi-key duplicates keep first position and last value"
+    import web_url_encode as F
+    set wue3t_form to F.form_urlencoded_parse("b=1&a=2&b=3&c=4")
+    expect keys(wue3t_form) to be ["b", "a", "c"]
+    expect wue3t_form.b to be "3"
+    expect wue3t_form.a to be "2"
+    expect wue3t_form.c to be "4"
+    set wue3t_parts to []
+    set wue3t_index to 0
+    while wue3t_index < 600
+        set wue3t_key to "k" + to_text(wue3t_index % 12)
+        set wue3t_parts to push(wue3t_parts, wue3t_key + "=" + to_text(wue3t_index))
+        set wue3t_index to wue3t_index + 1
+    end
+    set wue3t_multi to F.form_urlencoded_parse(text.join(wue3t_parts, "&"))
+    set wue3t_expected_keys to []
+    set wue3t_index to 0
+    while wue3t_index < 12
+        set wue3t_expected_keys to push(wue3t_expected_keys, "k" + to_text(wue3t_index))
+        set wue3t_index to wue3t_index + 1
+    end
+    expect keys(wue3t_multi) to be wue3t_expected_keys
+    set wue3t_index to 0
+    while wue3t_index < 12
+        expect collections.field(wue3t_multi, "k" + to_text(wue3t_index)) to be to_text(588 + wue3t_index)
+        set wue3t_index to wue3t_index + 1
+    end
+end
+
+test "slice3 stress: near-cap mixed escape-dense decode stays bounded"
+    import web_url_encode as F
+    set wue3t_mixed to "%41x"
+    while length(wue3t_mixed) < 1000000
+        set wue3t_mixed to wue3t_mixed + wue3t_mixed
+    end
+    set wue3t_mixed to text.slice(wue3t_mixed, 0, 1000000)
+    expect length(wue3t_mixed) to be 1000000
+    set wue3t_started to time.now()
+    set wue3t_decoded to F.url_decode_component(wue3t_mixed)
+    set wue3t_finished to time.now()
+    set wue3t_elapsed to (wue3t_finished.seconds - wue3t_started.seconds) + (wue3t_finished.nanoseconds - wue3t_started.nanoseconds) / 1000000000
+    expect length(wue3t_decoded) to be 500000
+    expect text.slice(wue3t_decoded, 0, 4) to be "AxAx"
+    expect text.slice(wue3t_decoded, 499996, 4) to be "AxAx"
+    expect wue3t_elapsed < 10 to be yes
+    set wue3t_form_started to time.now()
+    set wue3t_form_decoded to F.form_decode_component(wue3t_mixed)
+    set wue3t_form_finished to time.now()
+    set wue3t_form_elapsed to (wue3t_form_finished.seconds - wue3t_form_started.seconds) + (wue3t_form_finished.nanoseconds - wue3t_form_started.nanoseconds) / 1000000000
+    expect wue3t_form_decoded to be wue3t_decoded
+    expect wue3t_form_elapsed < 10 to be yes
+end

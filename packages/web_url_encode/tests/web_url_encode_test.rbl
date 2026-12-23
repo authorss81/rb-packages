@@ -41,32 +41,40 @@ test "web_url_encode: url_decode_component rejects invalid percent escapes"
     set caught to no
     try
         F.url_decode_component("bad%")
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         F.url_decode_component("bad%2")
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         F.url_decode_component("bad%zz")
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         F.url_decode_component("bad%G0")
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -137,24 +145,30 @@ test "web_url_encode: form_urlencoded_parse rejects non-text and invalid escapes
     set caught to no
     try
         set form to F.form_urlencoded_parse(42)
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         set form to F.form_urlencoded_parse("bad=%zz")
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         set form to F.form_urlencoded_parse("bad=%2")
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -202,24 +216,30 @@ test "web_url_encode: form_urlencoded_build rejects malformed input"
     set caught to no
     try
         F.form_urlencoded_build(42)
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         F.form_urlencoded_build([["only-key"]])
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         F.form_urlencoded_build([42])
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -243,15 +263,19 @@ test "web_url_encode: control bytes, lowercase escapes and invalid UTF-8"
     set caught to no
     try
         F.url_decode_component("%FF")
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     set caught to no
     try
         F.form_urlencoded_parse("a=%ED%A0%80")
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 end
@@ -270,24 +294,30 @@ test "web_url_encode: builder rejects extra pair fields and nested values"
     set caught to no
     try
         F.form_urlencoded_build([["a", "b", "c"]])
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         F.form_urlencoded_build({a: {b: 1}})
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 
     set caught to no
     try
         F.form_urlencoded_build({a: [["b", "c"]]})
-    catch error
-        set caught to yes
+    catch error of Runtime
+        if text.contains(to_text(error.message), "web_url_encode: ") then
+            set caught to yes
+        end
     end
     expect caught to be yes
 

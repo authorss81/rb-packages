@@ -17,8 +17,11 @@ import web_url_encode as F
 
 Percent-encodes a URL component using RFC 3986 rules. The unreserved bytes
 `A-Z a-z 0-9 - . _ ~` are kept, every other byte is written as an uppercase
-hexadecimal `%XX` escape, and a space becomes `%20`. Non-text values are
-converted with `to_text`. A literal `+` becomes `%2B`.
+hexadecimal `%XX` escape, and a space becomes `%20`. Text, finite numbers within the IEEE-754 safe integer range
+(`-9007199254740991` to `9007199254740991`), booleans, and `nothing` are
+accepted and scalar values are converted with `to_text`; lists, records, and
+non-finite or out-of-safe-range numbers are rejected with a catchable error. A
+literal `+` becomes `%2B`.
 
 ```redblue
 F.url_encode_component("a b/c?d=e&f")
@@ -43,8 +46,18 @@ F.url_decode_component("caf%C3%A9%20a+b")
 Parses an `application/x-www-form-urlencoded` string into a record whose fields
 are the decoded names. A leading `?` is optional, a missing `=` means an empty
 value, `+` becomes a space, empty `&` segments are ignored, and duplicate names
-keep the last value. Empty or `nothing` input returns an empty record. Invalid
-percent escapes raise a catchable error.
+keep the first key position and last value. Empty or `nothing` input returns an
+empty record. Decoded names are exact Unicode scalar sequences: no NFC/NFD
+normalization is applied, so canonically equivalent inputs such as `caf%C3%A9`
+and `cafe%CC%81` remain distinct fields. Field names are data keys: empty names,
+punctuation, reserved/prototype-looking names, leading underscores, NULs and
+Unicode are validated as text and preserved exactly without invoking host
+prototype or member semantics. Parsed records are capped at 10000 distinct
+fields, matching the pair limit. Invalid percent escapes raise a catchable
+error. The parser rejects raw queries over 1048576 characters (including an optional
+leading `?`) or 1048576 UTF-8 bytes, queries with 20000 or more `&` separators
+(more than 20000 segments) before splitting, and queries with over 10000
+non-empty pairs.
 
 ```redblue
 set form to F.form_urlencoded_parse("?q=hello+world&name=caf%C3%A9")
@@ -70,9 +83,19 @@ Encodes a record, a list of `[key, value]` pairs, or a list of
 `&`. Spaces become `+`, unreserved bytes are kept, every other byte is
 percent-encoded as uppercase hexadecimal, a list value expands into one pair
 per item, and a `nothing` value becomes an empty value. `nothing` input returns
-an empty string. Malformed builder input raises a catchable error: a pair must
-have exactly two elements, a record item must have a non-`nothing` key, and
-keys and values may not be nested lists or records.
+an empty string. Keys may be text, finite
+numbers within the IEEE-754 safe integer range, or `nothing`; key `nothing`
+is rendered as the literal text `nothing` consistently in pair and record
+forms. A list record item must contain a `key` field (`key: nothing` is an
+explicit key, while a missing `key` field is malformed); a missing `value`
+field is treated as `nothing` and renders an empty value. Duplicate keys in
+pair and record-item lists are preserved in order. Top-level records and list
+record items are limited to 64 fields. Malformed builder input raises a
+catchable error: a pair must have exactly two elements, keys and values may not
+be nested lists or records, and the builder emits at most 10000 pairs
+(including list-expanded values). Empty list expansions also consume the
+10000-item expansion budget and validate/account for the key, so repeated
+empty-list values cannot bypass work limits or hide oversized keys.
 
 ```redblue
 F.form_urlencoded_build({q: "hello world", tag: ["red", "blue"]})
@@ -94,12 +117,17 @@ F.form_decode_component("hello+world")
 
 ## Errors
 
-Invalid input raises a catchable Redblue runtime error: non-text form strings,
-invalid percent escapes, percent escapes that decode to invalid UTF-8,
-malformed builder input, pair items without exactly a key and a value, keys
-that are not text, a number, or `nothing`, and values that are not text, a
-number, a boolean, a scalar list, or `nothing`. Nested list or record keys and
-values are rejected. Use `try`/`catch` when the input is untrusted.
+Invalid input raises a catchable Redblue runtime error whose message is
+prefixed with `web_url_encode: `: non-text form strings, invalid percent
+escapes (reported with a byte offset), percent escapes that decode to invalid
+UTF-8, oversized inputs, containers passed to scalar component encoders,
+malformed builder input, list record items without a `key` field, pair items
+without exactly a key and a value, keys that are not text, a finite number
+within the IEEE-754 safe integer range, or `nothing`, and values that are not
+text, a finite number within the IEEE-754 safe integer range, a boolean, a
+scalar list, or `nothing`. Non-finite numbers, numbers outside the safe integer
+range, and nested list or record keys and values are rejected. Use `try`/`catch`
+when the input is untrusted.
 
 ## Attribution
 
@@ -130,4 +158,6 @@ rb test packages/web_url_encode/tests/web_url_encode_slice3_malformed_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_spec_compliance_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_slice3_stress_test.rbl
 rb test packages/web_url_encode/tests/web_url_encode_requeue_edge_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_requeue_loophole_test.rbl
+rb test packages/web_url_encode/tests/web_url_encode_slice3_requeue2_edge_test.rbl
 ```

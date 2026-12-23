@@ -50,10 +50,13 @@ end
 test "slice3 edge: standalone high bytes are rejected as invalid UTF-8"
     import web_url_encode as F
     to wue3e_reject(escape)
+        set wue3e_reject_result to "sentinel"
         try
-            F.url_decode_component(escape)
-        catch problem
-            give back yes
+            set wue3e_reject_result to F.url_decode_component(escape)
+        catch error of Runtime
+            if wue3e_reject_result is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end

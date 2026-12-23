@@ -6,8 +6,10 @@ test "extra2: rejects overlong and surrogate UTF-8 percent sequences"
     to bad(v)
         try
             F.url_decode_component(v)
-        catch e
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -61,8 +63,10 @@ test "extra2: decode rejects truncated multibyte and stray percent"
     to bad(v)
         try
             F.url_decode_component(v)
-        catch e
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -81,8 +85,10 @@ test "extra2: builder rejects bad containers but keeps scalar forms"
     to bad(v)
         try
             F.form_urlencoded_build(v)
-        catch e
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end

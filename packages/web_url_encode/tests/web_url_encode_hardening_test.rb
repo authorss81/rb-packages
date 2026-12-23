@@ -179,6 +179,7 @@ test "web_url_encode hardening: builder encodes scalar values and empty keys"
     expect F.form_urlencoded_build([["", "x"], ["a", ""]]) to be "=x&a="
     expect F.form_urlencoded_build([[42, 7]]) to be "42=7"
     expect F.form_urlencoded_build([{key: "a"}]) to be "a="
+    expect F.form_urlencoded_build([{key: nothing, value: "a"}]) to be "nothing=a"
     expect F.form_urlencoded_build([{key: "tag", value: ["a b", "c+d"]}]) to be "tag=a+b&tag=c%2Bd"
     expect F.form_urlencoded_build({a: []}) to be ""
     expect F.form_urlencoded_build({a: ["x", nothing, ""]}) to be "a=x&a=&a="
@@ -203,7 +204,7 @@ test "web_url_encode hardening: builder rejects malformed containers"
     expect wue_h_reject_build([[]]) to be yes
     expect wue_h_reject_build([42]) to be yes
     expect wue_h_reject_build([{value: "a"}]) to be yes
-    expect wue_h_reject_build([{key: nothing, value: "a"}]) to be yes
+    expect wue_h_reject_build([{value: "a"}]) to be yes
     expect wue_h_reject_build({a: {b: 1}}) to be yes
     expect wue_h_reject_build({a: [["b", "c"]]}) to be yes
     expect wue_h_reject_build([[[1], "x"]]) to be yes

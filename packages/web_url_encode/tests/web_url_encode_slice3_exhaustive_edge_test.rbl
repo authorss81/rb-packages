@@ -83,24 +83,33 @@ test "slice3 exhaustive: malformed escape atlas is catchable and never partial"
         try
             set wue3x_decoded to F.url_decode_component(value)
             give back "returned:" + wue3x_decoded
-        catch wue3x_problem
-            give back "caught"
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back "caught"
+            end
+            give back "bad-error"
         end
     end
     to wue3x_form_decode_outcome(value)
         try
             set wue3x_decoded to F.form_decode_component(value)
             give back "returned:" + wue3x_decoded
-        catch wue3x_problem
-            give back "caught"
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back "caught"
+            end
+            give back "bad-error"
         end
     end
     to wue3x_pairs_outcome(value)
         try
             set wue3x_pairs to F.form_urlencoded_parse_pairs("k=" + value)
             give back "returned:" + to_text(wue3x_pairs)
-        catch wue3x_problem
-            give back "caught"
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back "caught"
+            end
+            give back "bad-error"
         end
     end
     set wue3x_bad to [
@@ -152,8 +161,11 @@ test "slice3 exhaustive: nested containers are rejected in every builder slot"
         try
             set wue3x_built to F.form_urlencoded_build(value)
             give back "returned:" + wue3x_built
-        catch wue3x_problem
-            give back "caught"
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back "caught"
+            end
+            give back "bad-error"
         end
     end
     set wue3x_bad to [

@@ -8,16 +8,20 @@ test "slice3 final: invalid UTF-8 is rejected by both component and form decoder
     to wue3f_decode_fails(value)
         try
             F.url_decode_component(value)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
     to wue3f_form_decode_fails(value)
         try
             F.form_decode_component(value)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -55,16 +59,20 @@ test "slice3 final: parse rejects invalid UTF-8 in keys and values"
     to wue3f_parse_fails(value)
         try
             F.form_urlencoded_parse(value)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
     to wue3f_pairs_fails(value)
         try
             F.form_urlencoded_parse_pairs(value)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -163,8 +171,10 @@ test "slice3 final: builder handles scalar types and rejects malformed shapes"
     to wue3f_build_fails(value)
         try
             F.form_urlencoded_build(value)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end

@@ -16,8 +16,18 @@ end
 
 test "requeue edge: url_decode_component keeps plus while decoding mixed escapes"
     import web_url_encode as F
-    expect F.url_decode_component(42) to be "42"
-    expect F.url_decode_component(yes) to be "yes"
+    to wue_rq_decode_fails(value)
+        try
+            F.url_decode_component(value)
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
+        end
+        give back no
+    end
+    expect wue_rq_decode_fails(42) to be yes
+    expect wue_rq_decode_fails(yes) to be yes
     expect F.url_decode_component("++%2B") to be "+++"
     expect F.url_decode_component("%2F%3F%23%25") to be "/?#%"
 end
@@ -33,8 +43,18 @@ end
 
 test "requeue edge: form_decode_component coerces scalars and mixes plus with escapes"
     import web_url_encode as F
-    expect F.form_decode_component(42) to be "42"
-    expect F.form_decode_component(no) to be "no"
+    to wue_rq_form_decode_fails(value)
+        try
+            F.form_decode_component(value)
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
+        end
+        give back no
+    end
+    expect wue_rq_form_decode_fails(42) to be yes
+    expect wue_rq_form_decode_fails(no) to be yes
     expect F.form_decode_component("a+b%2Bc%20d") to be "a b+c d"
 end
 
@@ -62,8 +82,10 @@ test "requeue edge: form_urlencoded_build expands empty keys and rejects leftove
     to wue_rq_build_fails(value)
         try
             F.form_urlencoded_build(value)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end

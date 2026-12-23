@@ -11,8 +11,10 @@ test "slice3 additional: every invalid UTF-8 lead byte is rejected"
     to wue3a_reject_decode(value)
         try
             F.url_decode_component(value)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -33,8 +35,10 @@ test "slice3 additional: overlong two and three byte boundaries are rejected"
     to wue3a_reject_decode(value)
         try
             F.url_decode_component(value)
-        catch problem
-            give back yes
+        catch error of Runtime
+            if text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end

@@ -8,18 +8,24 @@
 test "slice3 malformed: invalid percent escapes are rejected everywhere"
     import web_url_encode as F
     to wue3m_decode_fails(value)
+        set wue3m_result to "sentinel"
         try
-            F.url_decode_component(value)
-        catch problem
-            give back yes
+            set wue3m_result to F.url_decode_component(value)
+        catch error of Runtime
+            if wue3m_result is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
     to wue3m_form_decode_fails(value)
+        set wue3m_result to "sentinel"
         try
-            F.form_decode_component(value)
-        catch problem
-            give back yes
+            set wue3m_result to F.form_decode_component(value)
+        catch error of Runtime
+            if wue3m_result is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -69,10 +75,13 @@ test "slice3 malformed: invalid UTF-8 sequences are rejected"
         give back text.join(parts, "")
     end
     to wue3m_byte_decode_fails(value)
+        set wue3m_result to "sentinel"
         try
-            F.url_decode_component(value)
-        catch problem
-            give back yes
+            set wue3m_result to F.url_decode_component(value)
+        catch error of Runtime
+            if wue3m_result is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -118,18 +127,24 @@ end
 test "slice3 malformed: parse rejects bad escapes and non-text input"
     import web_url_encode as F
     to wue3m_parse_fails(value)
+        set wue3m_result to "sentinel"
         try
-            F.form_urlencoded_parse(value)
-        catch problem
-            give back yes
+            set wue3m_result to F.form_urlencoded_parse(value)
+        catch error of Runtime
+            if wue3m_result is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
     to wue3m_pairs_fails(value)
+        set wue3m_result to "sentinel"
         try
-            F.form_urlencoded_parse_pairs(value)
-        catch problem
-            give back yes
+            set wue3m_result to F.form_urlencoded_parse_pairs(value)
+        catch error of Runtime
+            if wue3m_result is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -176,10 +191,13 @@ end
 test "slice3 malformed: builder rejects malformed containers"
     import web_url_encode as F
     to wue3m_build_fails(value)
+        set wue3m_result to "sentinel"
         try
-            F.form_urlencoded_build(value)
-        catch problem
-            give back yes
+            set wue3m_result to F.form_urlencoded_build(value)
+        catch error of Runtime
+            if wue3m_result is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                give back yes
+            end
         end
         give back no
     end
@@ -195,7 +213,6 @@ test "slice3 malformed: builder rejects malformed containers"
         [42],
         [yes],
         [{value: "a"}],
-        [{key: nothing, value: "a"}],
         [{key: yes, value: "a"}],
         {a: {b: 1}},
         {a: [["b", "c"]]},
@@ -226,6 +243,8 @@ test "slice3 malformed: builder still accepts documented scalar shapes"
     expect F.form_urlencoded_build([["a", no]]) to be "a=no"
     expect F.form_urlencoded_build([[42, 7]]) to be "42=7"
     expect F.form_urlencoded_build([[nothing, "x"]]) to be "nothing=x"
+    expect F.form_urlencoded_build([{key: nothing, value: "x"}]) to be "nothing=x"
+    expect F.form_urlencoded_build([{key: "a"}]) to be "a="
     expect F.form_urlencoded_build([{key: "a", value: [1, 2, 3]}]) to be "a=1&a=2&a=3"
     expect F.form_urlencoded_build({x: "y"}) to be "x=y"
 end
@@ -236,27 +255,60 @@ test "slice3 malformed: failures are catchable and never return a value"
     set failures to 0
     for each value in bad_inputs
         set caught to no
+        set returned to "sentinel"
         try
-            F.form_urlencoded_parse(value)
-        catch problem
-            set caught to yes
+            set returned to F.form_urlencoded_parse(value)
+        catch error of Runtime
+            if returned is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                set caught to yes
+            end
         end
         if caught is not yes then
             set failures to failures + 1
         end
     end
     expect failures to be 0
-    set build_bad to [42, "x", yes, [["a"]], [[yes, "x"]], {a: [["b"]]}]
+    set build_bad to [42, "x", yes, [["a"]], [[yes, "x"]], {a: [["b"]]}, [{value: "x"}]]
     for each value in build_bad
         set caught to no
+        set returned to "sentinel"
         try
-            F.form_urlencoded_build(value)
-        catch problem
-            set caught to yes
+            set returned to F.form_urlencoded_build(value)
+        catch error of Runtime
+            if returned is "sentinel" and text.contains(to_text(error.message), "web_url_encode: ") then
+                set caught to yes
+            end
         end
         if caught is not yes then
             set failures to failures + 1
         end
     end
     expect failures to be 0
+end
+
+test "slice3 malformed: reserved, empty, punctuation and Unicode field names stay exact data keys"
+    import web_url_encode as F
+    set nul_key to "a" + bytes.text([0]) + "b"
+    set pairs to [
+        ["", "empty"],
+        ["keys", "k"],
+        ["constructor", "c"],
+        ["prototype", "p"],
+        ["__proto__", "proto"],
+        ["a.b", "dot"],
+        ["_leading", "u"],
+        [" ", "space"],
+        ["=", "eq"],
+        ["?", "q"],
+        ["é", "accent"],
+        ["😀", "emoji"],
+        [nul_key, "nul"]
+    ]
+    set encoded to F.form_urlencoded_build(pairs)
+    expect F.form_urlencoded_parse_pairs(encoded) to be pairs
+    set form to F.form_urlencoded_parse(encoded)
+    for each pair in pairs
+        expect collections.field(form, pair[0]) to be pair[1]
+    end
+    expect length(keys(form)) to be length(pairs)
 end
