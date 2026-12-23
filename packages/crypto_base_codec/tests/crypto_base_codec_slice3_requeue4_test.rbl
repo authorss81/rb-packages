@@ -242,53 +242,53 @@ test "requeue4: limit policy, constant-time APIs, and generic decoders fail clos
         C.set_limits({max_encoded_b64: 200000001})
     end) to be yes
     expect C.get_limits().max_option_length to be 2
-    expect C.with_limits({max_option_length: 8}, to
+    expect C.with_limits({max_option_length: 1}, to
         give back 17
     end) to be 17
     expect C.get_limits().max_option_length to be 2
     expect cbc_r4_raises(to
-        C.with_limits({max_option_length: 4}, to
+        C.with_limits({max_option_length: 2}, to
             C.encode_hex("a", "upper")
             give back 1
         end)
     end) to be yes
     expect C.get_limits().max_option_length to be 2
-    expect C.scoped_limits({max_option_depth: 2}, to
+    expect C.scoped_limits({max_option_depth: 1}, to
         give back C.get_limits().max_option_depth
-    end) to be 2
+    end) to be 1
     expect C.get_limits().max_option_depth to be 1
     expect C.reset_limits() to be baseline
 
     // Constant-time equality and validators.
-    expect C.constant_time_eq("", []) to be yes
-    expect C.constant_time_eq("é", [195, 169]) to be yes
-    expect C.constant_time_eq([1, 2], [1, 2, 3]) to be no
-    expect C.constant_time_eq("\u0000", [0]) to be yes
+    expect C.best_effort_eq("", []) to be yes
+    expect C.best_effort_eq("é", [195, 169]) to be yes
+    expect C.best_effort_eq([1, 2], [1, 2, 3]) to be no
+    expect C.best_effort_eq("\u0000", [0]) to be yes
     expect cbc_r4_raises(to
-        C.constant_time_eq([256], [256])
+        C.best_effort_eq([256], [256])
     end) to be yes
     expect cbc_r4_raises(to
-        C.constant_time_eq("a", nothing)
+        C.best_effort_eq("a", nothing)
     end) to be yes
-    expect C.constant_time_is_valid_hex("", "strict") to be yes
-    expect C.constant_time_is_valid_hex("00FF", "strict") to be no
-    expect C.constant_time_is_valid_hex("0") to be no
-    expect C.constant_time_is_valid_hex(7) to be no
-    expect C.constant_time_is_valid_base16("00ff") to be yes
-    expect C.constant_time_is_valid_base16("00FF", "strict") to be no
-    expect C.constant_time_is_valid_b64url("Zg") to be yes
-    expect C.constant_time_is_valid_b64url("Zg==", "strict") to be no
-    expect C.constant_time_is_valid_base64url("+/8") to be no
-    expect C.constant_time_is_valid_b64("Zg==") to be yes
-    expect C.constant_time_is_valid_b64("Zg", "strict") to be no
-    expect C.constant_time_is_valid_base64("-_8=") to be no
-    expect C.constant_time_is_valid_b32("MY======") to be yes
-    expect C.constant_time_is_valid_b32("my======", "strict") to be no
-    expect C.constant_time_is_valid_base32("M1======") to be no
-    expect C.constant_time_is_valid_b32hex("CO======") to be yes
-    expect C.constant_time_is_valid_b32hex("co======", "strict") to be no
-    expect C.constant_time_is_valid_base32hex("CW======") to be no
-    expect C.constant_time_is_valid_b32hex([65]) to be no
+    expect C.best_effort_is_valid_hex("", "strict") to be yes
+    expect C.best_effort_is_valid_hex("00FF", "strict") to be no
+    expect C.best_effort_is_valid_hex("0") to be no
+    expect C.best_effort_is_valid_hex(7) to be no
+    expect C.best_effort_is_valid_base16("00ff") to be yes
+    expect C.best_effort_is_valid_base16("00FF", "strict") to be no
+    expect C.best_effort_is_valid_b64url("Zg") to be yes
+    expect C.best_effort_is_valid_b64url("Zg==", "strict") to be no
+    expect C.best_effort_is_valid_base64url("+/8") to be no
+    expect C.best_effort_is_valid_b64("Zg==") to be yes
+    expect C.best_effort_is_valid_b64("Zg", "strict") to be no
+    expect C.best_effort_is_valid_base64("-_8=") to be no
+    expect C.best_effort_is_valid_b32("MY======") to be yes
+    expect C.best_effort_is_valid_b32("my======", "strict") to be no
+    expect C.best_effort_is_valid_base32("M1======") to be no
+    expect C.best_effort_is_valid_b32hex("CO======") to be yes
+    expect C.best_effort_is_valid_b32hex("co======", "strict") to be no
+    expect C.best_effort_is_valid_base32hex("CW======") to be no
+    expect C.best_effort_is_valid_b32hex([65]) to be no
 
     // Generic decoders: valid edge inputs and mapped failure paths.
     expect C.decode_hex_generic("", "text") to be ""

@@ -193,8 +193,8 @@ helpers also accept the optional strict flag.
   Base64url, is refused instead of silently discarded.
 - Invalid lengths, invalid characters, malformed padding, unknown output modes,
   and non-text decoder input raise a catchable Redblue runtime error.
-- Encoders reject byte lists containing negative, fractional, out-of-range, or
-  non-number values.
+- Encoders reject byte lists containing negative, fractional (including
+  sub-epsilon values), non-finite, out-of-range, or non-number values.
 - Binary output is preserved: decoders return a byte list by default, `bytes`
   mode always does, and `auto` returns text only for valid UTF-8.
 - Invalid input raises a catchable runtime error independent of assertion
@@ -203,6 +203,75 @@ helpers also accept the optional strict flag.
   covered by slice 4 boundary and corruption tests.
 - All arithmetic and bit packing are pure Redblue. No bitwise operators are
   required; division, modulo, and powers of two are used instead.
+
+## Limit scoping and constant-time API caveats
+
+`get_limits`, `set_limits`, and `reset_limits` manage a legacy module-wide
+immutable limit record. Updates may only tighten the active policy: any option
+larger than the current value is rejected with a package-prefixed runtime
+failure, so a previously tightened policy can never be widened back toward
+defaults. Use `reset_limits()` at top level to return to shipped defaults, then
+apply a new tightened policy if needed.
+
+`with_limits` (and its `scoped_limits` alias) installs a tightening-only
+snapshot for the duration of a callback and restores the previous snapshot even
+when the callback raises. Nested scopes are strictly LIFO and may only tighten
+the captured outer policy. Inside any callback scope, `set_limits` can only
+tighten the active scope, `reset_limits` restores the captured scope base
+(never process defaults), and all mutations are discarded when the scope exits.
+
+Explicit contexts are preferred for isolation:
+`limit_context(options)` builds an isolated immutable policy from the shipped
+defaults (never from the mutable module-wide policy),
+`with_limit_context(options, action)` installs that tightened policy as the
+active module policy for the duration of `action` and passes a private copy to
+it, and `with_limit_policy(policy, action)` validates an explicit complete
+policy and similarly installs it for the callback. Default codec and validator
+calls made inside either callback are therefore bounded by the installed
+context even when the callback does not thread `ctx` explicitly, while
+`set_limits` inside the callback may only tighten that active policy and
+`reset_limits` restores the callback context's own base. Codecs and validators
+can also receive a policy record as their optional trailing argument without
+touching module-wide limits. Inside an explicit callback scope, every explicit
+or nested policy argument (including `with_limit_policy` and nested
+`with_limit_context`) must fit within the installed scope policy field by field;
+wider explicit records are rejected with a package-prefixed error, while legacy
+`set_limits`/`with_limits` explicit-context isolation is unchanged. Passing
+`nothing` to `with_limit_policy` is rejected rather than inheriting mutable
+global state. Both explicit callback wrappers restore the pre-callback module
+policy in `finally` even when the callback raises, so reentrant
+`set_limits`/`reset_limits` calls inside the callback cannot escape. Redblue
+executes synchronously in one process, so
+concurrent host threads/tasks must use explicit per-call policy records rather
+than the legacy mutable API.
+
+For secret byte buffers, use `constant_time_bytes_eq(first, second)` (alias
+`constant_time_eq_bytes`): it accepts equal-length lists of byte values only,
+performs no UTF-8 conversion or option parsing, rejects fractional,
+sub-epsilon, non-finite, and out-of-range elements before comparison, and
+compares over the fixed input length with arithmetic masks and no squared
+floating differences. `constant_time_eq` is the same fixed-length byte-only
+primitive retained for compatibility; unequal lengths, over-cap inputs, and
+non-byte/text shapes are rejected as shape errors before comparison and are
+outside the timing contract (documented and tested), never routed through
+mixed-input conversion. Callers must therefore keep lengths public and pass
+equal-length, within-cap byte lists when timing uniformity matters.
+The `constant_time_is_valid_*` validators (and matching
+`constant_time_is_valid_base*` aliases) are fixed-length byte-only primitives
+too: they accept lists of byte values holding the already-encoded ASCII bytes,
+check length caps and byte shape before scanning, parse strict options before
+scanning, and classify symbol classes over the fixed input length with
+arithmetic masks and no secret-indexed table/mask lookups, text/UTF-8
+conversion, or content-dependent branches for valid byte inputs. Length,
+shape, and type failures are outside the timing contract and fail closed with
+package-prefixed errors.
+Legacy mixed text/byte behavior remains available only under the explicitly
+named **best-effort, not constant-time** helpers `best_effort_eq` and
+`best_effort_is_valid_*`: they accept mixed text/byte inputs, convert UTF-8,
+and parse strict options after scanning, so length, composition, and invalid
+input cost remain observable. Use them only with fixed-length ASCII or byte
+buffers where length is not secret, and do not treat legacy best-effort
+validator success as secret material.
 
 ## Attribution
 
@@ -294,4 +363,7 @@ mutation safety. The README examples were updated for the bytes-default
 contract while `auto` keeps the previous behavior available. The final
 hardening file adds fresh edge/failure assertions for every exported public
 function, including the constant-time Base32/Base32hex validator aliases,
-limit-policy rollback, and generic decoder failure paths.
+limit-policy rollback, and generic decoder failure paths. The slice3 review
+final file adds exhaustive Base32/Base32hex encoder-tail round trips, Base64
+and Base64url boundary and alias parity checks, malformed-input failures across
+every codec family, and limit-scope restoration checks.

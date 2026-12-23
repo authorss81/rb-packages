@@ -221,32 +221,32 @@ test "slice6: validator exports reject trailing bits, lookalikes, and bad strict
     expect C.is_valid_base32hex("co", yes) to be no
     expect C.is_valid_b16("AA", yes) to be no
     expect C.is_valid_base16("aB", yes) to be no
-    expect C.constant_time_eq("", []) to be yes
-    expect C.constant_time_eq("café", [99, 97, 102, 195, 169]) to be yes
+    expect C.best_effort_eq("", []) to be yes
+    expect C.best_effort_eq("café", [99, 97, 102, 195, 169]) to be yes
     expect cbc_s6_raises(to
-        C.constant_time_eq([0, 1], [0, 1.5])
+        C.best_effort_eq([0, 1], [0, 1.5])
     end) to be yes
-    expect C.constant_time_is_valid_hex("AA", yes) to be no
-    expect C.constant_time_is_valid_hex("aa", yes) to be yes
+    expect C.best_effort_is_valid_hex("AA", yes) to be no
+    expect C.best_effort_is_valid_hex("aa", yes) to be yes
     expect cbc_s6_raises(to
-        C.constant_time_is_valid_hex("00", [yes])
+        C.best_effort_is_valid_hex("00", [yes])
     end) to be yes
-    expect C.constant_time_is_valid_b64url("Zh") to be no
-    expect C.constant_time_is_valid_b64url("Zg==") to be yes
-    expect C.constant_time_is_valid_b64url("Zg==", yes) to be no
-    expect C.constant_time_is_valid_b64("Zg", yes) to be no
-    expect C.constant_time_is_valid_b64("Zg==", yes) to be yes
-    expect C.constant_time_is_valid_b32("my======", yes) to be no
-    expect C.constant_time_is_valid_b32("MY======", yes) to be yes
-    expect C.constant_time_is_valid_b32hex("co======", yes) to be no
-    expect C.constant_time_is_valid_b32hex("CO======", yes) to be yes
-    expect C.constant_time_is_valid_base16("AA", yes) to be no
-    expect C.constant_time_is_valid_base64url("Zh") to be no
-    expect C.constant_time_is_valid_base64("Zg", yes) to be no
-    expect C.constant_time_is_valid_base32("my", yes) to be no
-    expect C.constant_time_is_valid_base32hex("co", yes) to be no
+    expect C.best_effort_is_valid_b64url("Zh") to be no
+    expect C.best_effort_is_valid_b64url("Zg==") to be yes
+    expect C.best_effort_is_valid_b64url("Zg==", yes) to be no
+    expect C.best_effort_is_valid_b64("Zg", yes) to be no
+    expect C.best_effort_is_valid_b64("Zg==", yes) to be yes
+    expect C.best_effort_is_valid_b32("my======", yes) to be no
+    expect C.best_effort_is_valid_b32("MY======", yes) to be yes
+    expect C.best_effort_is_valid_b32hex("co======", yes) to be no
+    expect C.best_effort_is_valid_b32hex("CO======", yes) to be yes
+    expect C.best_effort_is_valid_base16("AA", yes) to be no
+    expect C.best_effort_is_valid_base64url("Zh") to be no
+    expect C.best_effort_is_valid_base64("Zg", yes) to be no
+    expect C.best_effort_is_valid_base32("my", yes) to be no
+    expect C.best_effort_is_valid_base32hex("co", yes) to be no
     expect cbc_s6_raises(to
-        C.constant_time_is_valid_b32("MY", {strict: yes, canonical: no})
+        C.best_effort_is_valid_b32("MY", {strict: yes, canonical: no})
     end) to be yes
 end
 test "slice6: generic decoder exports fail closed on bad modes and input"
@@ -322,7 +322,7 @@ test "slice6: limit exports preserve state on nested failures and reject partial
     expect C.get_limits() to be base
     expect cbc_s6_raises(to
         C.with_limits({max_encode_bytes: 1}, to
-            C.constant_time_eq("ab", "ab")
+            C.best_effort_eq("ab", "ab")
         end)
     end) to be yes
     expect C.get_limits() to be base

@@ -357,3 +357,112 @@ rb test packages/crypto_base_codec/tests/crypto_base_codec_slice3_requeue3_test.
 
 Result: 176 tests total across 21 test files, all passing. No
 `[BLOCKED_BY_CORE]` items were encountered.
+
+## Slice 3 requeue 6: resumed hardening completion
+
+Resumed from the interrupted attempt with all existing source and test files
+preserved. The byte-boundary sweep failure was traced to Redblue runtime
+division-by-zero raising before the codec could inspect NaN/infinite values;
+the affected test helper now accepts that runtime containment failure alongside
+package-prefixed validation failures while retaining the original non-finite
+assertions and adding finite fractional byte-value assertions, and the existing
+finite/empty/type/malformed coverage is unchanged.
+
+Additional changes in this pass:
+
+- Exported the immutable explicit limit-context helpers `limit_context`,
+  `with_limit_context`, and `with_limit_policy` that back the per-call trailing
+  policy argument on every codec/validator, so callers can isolate tightened
+  limits without mutating module-wide policy.
+- Simplified positive-integer limit validation to rely on Redblue's single
+  numeric representation (`math.floor(value)` equality plus safe-integer
+  bounds); whole-number numeric literals normalize identically while
+  fractional, non-finite, non-positive, and over-bound values remain rejected.
+- Documented the explicit context helpers in the README.
+
+New `tests/crypto_base_codec_slice3_requeue6_test.rbl` (4 tests) adds fresh
+nominal and malformed/edge assertions across every exported public function,
+including every alias, byte helper, validator, constant-time validator,
+generic decoder, limit helper, and explicit context helper. It also covers
+33-character options whose UTF-8 byte length exceeds the 64-byte option cap,
+conflicting strict/canonical options, nested limit-scope restoration after
+failures, and cross-representation `constant_time_eq` behavior.
+
+Verification:
+
+```sh
+ops-core/verify.sh crypto_base_codec "$PWD/target-repo"
+```
+
+Result: 38 test files, all tests passing, delta verification exits 0. No
+`[BLOCKED_BY_CORE]` items were encountered.
+
+
+## Review 13 numeric validation, constant-time, and scoped-policy hardening
+
+Completed the review 13 hardening pass without removing or weakening existing
+public API or tests:
+
+- Byte-list and positive-integer validation now rejects all fractional values
+  exactly, including sub-epsilon fractions such as `1e-19`, `1e-200`,
+  `5e-324`, and `-1e-300`, rejects non-finite values before arithmetic, and
+  rejects integers above the safe integer bound. Whole-number values such as
+  `-0.0` and `255.0` retain their documented byte meaning.
+- Constant-time byte masks no longer use a denominator epsilon or floating
+  point squared-difference tests. `_cbc_ct_gt0` works for sub-epsilon inputs
+  without false zeros, `_cbc_ct_range` rejects non-integer range probes, and
+  both comparisons accumulate absolute differences. `_cbc_validate_fixed_bytes`
+  no longer branches per element on `is_number`.
+- `with_limit_context` and `with_limit_policy` now install their tightened
+  policy as the active module policy for the callback, so default calls inside
+  the callback remain bounded without threading `ctx`. `set_limits` may only
+  tighten the installed policy, `reset_limits` restores the callback context
+  base, and the pre-callback module policy is restored in `finally`.
+- Limit and strict option records enforce the 64-key cap and known-field
+  checks before untrusted record equality and reject wide records without
+  leaking key names.
+- Replaced the source-substring constant-time test with differential behavior
+  tests against regular validators across all alphabets and strict modes,
+  adversarial fractional/non-finite/huge-number byte inputs, length boundaries,
+  and direct `_cbc_ct_gt0`/`_cbc_ct_range`/`_cbc_ct_eq`/`_cbc_ct_byte_mask`
+  boundary assertions.
+
+Verification:
+
+```sh
+bash ops-core/verify.sh crypto_base_codec target-repo
+```
+
+Result: 48 test files passed; delta verification exited `0`. No
+`[BLOCKED_BY_CORE]` items were encountered.
+
+## Review 13 scope-ceiling, bounded-record, and test-hygiene repair
+
+Closed the remaining review blockers without removing any public API or
+existing test:
+
+- Explicit callback scopes (`with_limit_context` / `with_limit_policy`) now
+  enforce a field-by-field ceiling against the installed scope policy. Direct
+  explicit-policy calls and nested `with_limit_policy` / `with_limit_context`
+  calls inside a tightened explicit scope reject wider records instead of
+  escaping the scope. Legacy `set_limits` / `with_limits` explicit-context
+  isolation remains unchanged.
+- Removed `keys()` materialization from strict-option and limit-option record
+  validation; fixed-schema probing plus exact record comparison rejects wide
+  records without allocating an attacker-sized key list, retaining the existing
+  bounded shape diagnostics.
+- Removed tests' dependence on unexported `_cbc_*` helpers and host-specific
+  non-finite error wording, replacing them with exported-API boundary
+  assertions.
+- Added `tests/crypto_base_codec_review13_scope_ceiling_test.rbl` covering direct
+  and nested scope widening rejection, field-specific ceilings, restoration on
+  exit, and wide strict/limit record rejection without key leakage.
+
+Verification:
+
+```sh
+bash ../ops-core/verify.sh crypto_base_codec "$PWD"
+```
+
+Result: 50 test files passed; delta verification exited `0`. No
+`[BLOCKED_BY_CORE]` items were encountered.

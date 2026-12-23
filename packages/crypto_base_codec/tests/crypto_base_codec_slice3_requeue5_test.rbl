@@ -273,36 +273,36 @@ test "requeue5: limits, constant-time, and generic decode surfaces"
     expect C.get_limits().max_encode_bytes to be 1000000
 
     // constant_time_eq
-    expect C.constant_time_eq("abc", "abc") to be yes
-    expect C.constant_time_eq([1, 2], [1, 2]) to be yes
-    expect C.constant_time_eq("abc", "abd") to be no
-    expect C.constant_time_eq([1, 2], [1, 2, 3]) to be no
+    expect C.best_effort_eq("abc", "abc") to be yes
+    expect C.best_effort_eq([1, 2], [1, 2]) to be yes
+    expect C.best_effort_eq("abc", "abd") to be no
+    expect C.best_effort_eq([1, 2], [1, 2, 3]) to be no
     expect cbc_r5_raises(to
-        C.constant_time_eq("a", [256])
+        C.best_effort_eq("a", [256])
     end) to be yes
 
     // constant-time validators
-    expect C.constant_time_is_valid_hex("0a0b") to be yes
-    expect C.constant_time_is_valid_hex("0A0B", "strict") to be no
-    expect C.constant_time_is_valid_b64url("Zg") to be yes
-    expect C.constant_time_is_valid_b64url("Zg==", "strict") to be no
-    expect C.constant_time_is_valid_b64("Zg==") to be yes
-    expect C.constant_time_is_valid_b64("Zg", "strict") to be no
-    expect C.constant_time_is_valid_b32("MY======") to be yes
-    expect C.constant_time_is_valid_b32("my======", "strict") to be no
-    expect C.constant_time_is_valid_b32hex("CO======") to be yes
-    expect C.constant_time_is_valid_b32hex("co======", "strict") to be no
+    expect C.best_effort_is_valid_hex("0a0b") to be yes
+    expect C.best_effort_is_valid_hex("0A0B", "strict") to be no
+    expect C.best_effort_is_valid_b64url("Zg") to be yes
+    expect C.best_effort_is_valid_b64url("Zg==", "strict") to be no
+    expect C.best_effort_is_valid_b64("Zg==") to be yes
+    expect C.best_effort_is_valid_b64("Zg", "strict") to be no
+    expect C.best_effort_is_valid_b32("MY======") to be yes
+    expect C.best_effort_is_valid_b32("my======", "strict") to be no
+    expect C.best_effort_is_valid_b32hex("CO======") to be yes
+    expect C.best_effort_is_valid_b32hex("co======", "strict") to be no
 
-    expect C.constant_time_is_valid_base16("ff") to be yes
-    expect C.constant_time_is_valid_base16("FG") to be no
-    expect C.constant_time_is_valid_base64url("Zg") to be yes
-    expect C.constant_time_is_valid_base64url("+/8=") to be no
-    expect C.constant_time_is_valid_base64("Zg==") to be yes
-    expect C.constant_time_is_valid_base64("-_8") to be no
-    expect C.constant_time_is_valid_base32("MY======") to be yes
-    expect C.constant_time_is_valid_base32("MZXW6==!") to be no
-    expect C.constant_time_is_valid_base32hex("CO======") to be yes
-    expect C.constant_time_is_valid_base32hex("CPNMU===!") to be no
+    expect C.best_effort_is_valid_base16("ff") to be yes
+    expect C.best_effort_is_valid_base16("FG") to be no
+    expect C.best_effort_is_valid_base64url("Zg") to be yes
+    expect C.best_effort_is_valid_base64url("+/8=") to be no
+    expect C.best_effort_is_valid_base64("Zg==") to be yes
+    expect C.best_effort_is_valid_base64("-_8") to be no
+    expect C.best_effort_is_valid_base32("MY======") to be yes
+    expect C.best_effort_is_valid_base32("MZXW6==!") to be no
+    expect C.best_effort_is_valid_base32hex("CO======") to be yes
+    expect C.best_effort_is_valid_base32hex("CPNMU===!") to be no
 
     // generic decode surfaces
     expect C.decode_hex_generic("6162", "text") to be "ab"

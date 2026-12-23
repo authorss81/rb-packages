@@ -39,8 +39,8 @@ test "review7: non-whole and non-numeric limits are rejected (whole-number limit
     expect C.encode_hex("abcdefgh") to be "6162636465666768"
     expect C.decode_hex("6162636465666768", "bytes") to be [97, 98, 99, 100, 101, 102, 103, 104]
     expect C.decode_b64("Zm9v", "text") to be "foo"
-    expect C.constant_time_is_valid_hex("616263") to be yes
-    expect C.constant_time_is_valid_b64("Zm9v") to be yes
+    expect C.best_effort_is_valid_hex("616263") to be yes
+    expect C.best_effort_is_valid_b64("Zm9v") to be yes
     expect C.reset_limits() to be base
 end
 
@@ -130,23 +130,23 @@ test "review7: constant-time validators match public validators on invalid class
         "Zm9v ", " Zm9v", "Zm\u00e9v", "Zm😀v", "AA-A", "AA_A", "AA+A", "AA/A"
     ]
     for each item in b64_inputs
-        expect C.constant_time_is_valid_b64(item) to be C.is_valid_b64(item)
-        expect C.constant_time_is_valid_b64(item, yes) to be C.is_valid_b64(item, yes)
-        expect C.constant_time_is_valid_b64url(item) to be C.is_valid_b64url(item)
-        expect C.constant_time_is_valid_b64url(item, yes) to be C.is_valid_b64url(item, yes)
+        expect C.best_effort_is_valid_b64(item) to be C.is_valid_b64(item)
+        expect C.best_effort_is_valid_b64(item, yes) to be C.is_valid_b64(item, yes)
+        expect C.best_effort_is_valid_b64url(item) to be C.is_valid_b64url(item)
+        expect C.best_effort_is_valid_b64url(item, yes) to be C.is_valid_b64url(item, yes)
     end
     set b32_inputs to [
         "", "A", "AA", "AAA", "AAAA", "AAAAA", "AAAAAA", "AAAAAAA", "AAAAAAAA",
-        "MY======", "MY=====", "MY======", "MZXW6===", "MZXW6===",
+        "MY======", "MY=====", "MY=======", "MZXW6===", "MZXW6==",
         "$", "MY=====$", "$MY======", "MY=====\n", "M1======", "mY======",
         "MY==😀==", "M\u00e9======", "M", "MZXW6==!",
         "CO======", "CO======", "CW======", "co======"
     ]
     for each item in b32_inputs
-        expect C.constant_time_is_valid_b32(item) to be C.is_valid_b32(item)
-        expect C.constant_time_is_valid_b32(item, yes) to be C.is_valid_b32(item, yes)
-        expect C.constant_time_is_valid_b32hex(item) to be C.is_valid_b32hex(item)
-        expect C.constant_time_is_valid_b32hex(item, yes) to be C.is_valid_b32hex(item, yes)
+        expect C.best_effort_is_valid_b32(item) to be C.is_valid_b32(item)
+        expect C.best_effort_is_valid_b32(item, yes) to be C.is_valid_b32(item, yes)
+        expect C.best_effort_is_valid_b32hex(item) to be C.is_valid_b32hex(item)
+        expect C.best_effort_is_valid_b32hex(item, yes) to be C.is_valid_b32hex(item, yes)
     end
     set hex_inputs to [
         "", "0", "00", "000", "0000", "00000", "000000", "00000000", "000000000",
@@ -155,38 +155,38 @@ test "review7: constant-time validators match public validators on invalid class
         "deadbeef", "DEADBEEF", "00=", "=00"
     ]
     for each item in hex_inputs
-        expect C.constant_time_is_valid_hex(item) to be C.is_valid_hex(item)
-        expect C.constant_time_is_valid_hex(item, yes) to be C.is_valid_hex(item, yes)
-        expect C.constant_time_is_valid_base16(item) to be C.is_valid_base16(item)
+        expect C.best_effort_is_valid_hex(item) to be C.is_valid_hex(item)
+        expect C.best_effort_is_valid_hex(item, yes) to be C.is_valid_hex(item, yes)
+        expect C.best_effort_is_valid_base16(item) to be C.is_valid_base16(item)
     end
     // Byte-cap overflow inside a multi-byte scan must agree with the natively
     // padded path and never diverge by invalid byte position.
     C.reset_limits()
-    expect C.constant_time_is_valid_hex("0000") to be yes
+    expect C.best_effort_is_valid_hex("0000") to be yes
     set before to C.get_limits()
     set limited to C.set_limits({max_encoded_hex: 8, max_encoded: 8})
     expect limited.max_encoded_hex to be 8
     // Five two-byte characters: 5 chars <= 8, 10 UTF-8 bytes > 8.
-    expect C.constant_time_is_valid_hex("\u00e9\u00e9\u00e9\u00e9\u00e9") to be no
+    expect C.best_effort_is_valid_hex("\u00e9\u00e9\u00e9\u00e9\u00e9") to be no
     expect C.is_valid_hex("\u00e9\u00e9\u00e9\u00e9\u00e9") to be no
-    expect C.constant_time_is_valid_hex("00000000") to be yes
-    expect C.constant_time_is_valid_hex("000000000") to be no
+    expect C.best_effort_is_valid_hex("00000000") to be yes
+    expect C.best_effort_is_valid_hex("000000000") to be no
     expect C.is_valid_hex("000000000") to be no
     // Invalid characters at the start, middle, and end all fail the same way.
     set hex_bad_positions to ["g000", "0g00", "00g0", "000g"]
     for each candidate in hex_bad_positions
-        expect C.constant_time_is_valid_hex(candidate) to be no
-        expect C.constant_time_is_valid_hex(candidate) to be C.is_valid_hex(candidate)
+        expect C.best_effort_is_valid_hex(candidate) to be no
+        expect C.best_effort_is_valid_hex(candidate) to be C.is_valid_hex(candidate)
     end
     set b64_bad_positions to ["$AAA", "A$AA", "AA$A", "AAA$"]
     for each candidate in b64_bad_positions
-        expect C.constant_time_is_valid_b64(candidate) to be no
-        expect C.constant_time_is_valid_b64(candidate) to be C.is_valid_b64(candidate)
+        expect C.best_effort_is_valid_b64(candidate) to be no
+        expect C.best_effort_is_valid_b64(candidate) to be C.is_valid_b64(candidate)
     end
     // Non-text values fail closed without raising.
-    expect C.constant_time_is_valid_hex(nothing) to be no
-    expect C.constant_time_is_valid_b64([65]) to be no
-    expect C.constant_time_is_valid_b32(42) to be no
+    expect C.best_effort_is_valid_hex(nothing) to be no
+    expect C.best_effort_is_valid_b64([65]) to be no
+    expect C.best_effort_is_valid_b32(42) to be no
     expect C.reset_limits() to be before
 end
 
@@ -235,5 +235,91 @@ test "review7: per-codec default ceilings are accepted exactly and generic wrapp
         C.decode_b64_generic("!!!", "bytes")
     end)
     expect contains(bad_input, "invalid encoded input") to be yes
+    expect C.reset_limits() to be base
+end
+
+test "review7: UTF-8 conversion failures are distinct from byte-cap failures"
+    import crypto_base_codec to C
+    C.reset_limits()
+    set base to C.get_limits()
+    to cbc_r7_message(action)
+        try
+            action()
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    // Generic wrappers sanitize malformed-input diagnostics, while retaining
+    // genuine resource-limit diagnostics verbatim.
+    set invalid_generic to cbc_r7_message(to
+        give back C.decode_hex_generic("!!!", "bytes")
+    end)
+    expect contains(invalid_generic, "invalid encoded input") to be yes
+    expect contains(invalid_generic, "must be at most") to be no
+    set size_generic to cbc_r7_message(to
+        C.with_limits({max_encoded_hex: 2}, to
+            give back C.decode_hex_generic("éé", "bytes")
+        end)
+    end)
+    expect contains(size_generic, "invalid encoded input") to be yes
+    expect contains(size_generic, "must be at most") to be no
+    // Valid Unicode text still converts to its exact UTF-8 bytes and counts
+    // characters against text caps but bytes against UTF-8 byte caps.
+    expect C.encode_hex("é😀") to be "c3a9f09f9880"
+    expect C.decode_hex("c3a9f09f9880", "text") to be "é😀"
+    set bytes_cap_message to cbc_r7_message(to
+        C.with_limits({max_encode_bytes: 4}, to
+            give back C.encode_hex("ééé")
+        end)
+    end)
+    expect contains(bytes_cap_message, "must be at most 4 bytes") to be yes
+    // Non-ASCII malformed codec input is rejected by every validator,
+    // including constant-time validators, without raising.
+    set malformed_unicode to ["é", "😀", "AAé", "Zm9vé", "MYé===", "COé===", "00é0", "é00", "\u00A0", "\uFF21\uFF21"]
+    for each candidate in malformed_unicode
+        expect C.is_valid_hex(candidate) to be no
+        expect C.is_valid_b16(candidate) to be no
+        expect C.is_valid_base16(candidate) to be no
+        expect C.is_valid_b64(candidate) to be no
+        expect C.is_valid_b64url(candidate) to be no
+        expect C.is_valid_b32(candidate) to be no
+        expect C.is_valid_b32hex(candidate) to be no
+        expect C.is_valid_base64(candidate) to be no
+        expect C.is_valid_base64url(candidate) to be no
+        expect C.is_valid_base32(candidate) to be no
+        expect C.is_valid_base32hex(candidate) to be no
+        expect C.best_effort_is_valid_hex(candidate) to be no
+        expect C.best_effort_is_valid_base16(candidate) to be no
+        expect C.best_effort_is_valid_b64(candidate) to be no
+        expect C.best_effort_is_valid_b64url(candidate) to be no
+        expect C.best_effort_is_valid_base64(candidate) to be no
+        expect C.best_effort_is_valid_base64url(candidate) to be no
+        expect C.best_effort_is_valid_b32(candidate) to be no
+        expect C.best_effort_is_valid_b32hex(candidate) to be no
+        expect C.best_effort_is_valid_base32(candidate) to be no
+        expect C.best_effort_is_valid_base32hex(candidate) to be no
+    end
+    // Generic decoders sanitize malformed Unicode encoded text as invalid
+    // encoded input rather than emitting a byte-cap diagnostic.
+    set generic_messages to []
+    append("generic_messages", cbc_r7_message(to give back C.decode_hex_generic("0é", "bytes") end))
+    append("generic_messages", cbc_r7_message(to give back C.decode_b64_generic("é", "bytes") end))
+    append("generic_messages", cbc_r7_message(to give back C.decode_b64url_generic("é", "bytes") end))
+    append("generic_messages", cbc_r7_message(to give back C.decode_b32_generic("é", "bytes") end))
+    append("generic_messages", cbc_r7_message(to give back C.decode_b32hex_generic("é", "bytes") end))
+    for each message in generic_messages
+        expect contains(message, "invalid encoded input") to be yes
+        expect contains(message, "must be at most") to be no
+    end
+    // A multibyte text input within the encoded-character cap but over the
+    // UTF-8 byte count is malformed encoded input, not a resource-limit error.
+    set generic_cap to cbc_r7_message(to
+        C.with_limits({max_encoded_hex: 2}, to
+            give back C.decode_hex_generic("éé", "bytes")
+        end)
+    end)
+    expect contains(generic_cap, "invalid encoded input") to be yes
+    expect contains(generic_cap, "must be at most") to be no
     expect C.reset_limits() to be base
 end

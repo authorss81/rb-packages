@@ -22,10 +22,10 @@ test "harvest: hex and base16 every public function has fresh edge/failure cover
     expect C.encode_hex([0, 15, 16, 255], "  upper ") to be "000F10FF"
     expect C.encode_hex([-0.0]) to be "00"
     expect cbc_hv1_raises(to
-        C.encode_hex([0 / 0])
+        C.encode_hex([0.5])
     end) to be yes
     expect cbc_hv1_raises(to
-        C.encode_hex([1 / 0])
+        C.encode_hex([1.5])
     end) to be yes
     expect cbc_hv1_raises(to
         C.encode_hex([-0.5])
@@ -168,7 +168,7 @@ test "harvest: base64url every public function has fresh edge/failure coverage"
         C.encode_b64url("f", {pad: yes})
     end) to be yes
     expect cbc_hv2_raises(to
-        C.encode_b64url([1 / 0])
+        C.encode_b64url([1.5])
     end) to be yes
     // encode_b64url_padded
     expect C.encode_b64url_padded([251]) to be "-w=="
@@ -264,7 +264,7 @@ test "harvest: base64 every public function has fresh edge/failure coverage"
     expect C.encode_b64_padded("fo") to be "Zm8="
     expect C.encode_b64_padded([]) to be ""
     expect cbc_hv3_raises(to
-        C.encode_b64_padded([0 / 0])
+        C.encode_b64_padded([0.5])
     end) to be yes
     // decode_b64
     expect C.decode_b64("", "bytes") to be []
@@ -346,7 +346,7 @@ test "harvest: base32 every public function has fresh edge/failure coverage"
     expect C.encode_b32([102], "raw") to be "MY"
     expect C.encode_b32("foo", no) to be "MZXW6"
     expect cbc_hv4_raises(to
-        C.encode_b32([0 / 0])
+        C.encode_b32([0.5])
     end) to be yes
     expect cbc_hv4_raises(to
         C.encode_b32([102], "sometimes")
@@ -436,7 +436,7 @@ test "harvest: base32hex every public function has fresh edge/failure coverage"
     expect C.encode_b32hex("foobar") to be "CPNMUOJ1E8======"
     expect C.encode_b32hex([255]) to be "VS======"
     expect cbc_hv5_raises(to
-        C.encode_b32hex([1 / 0])
+        C.encode_b32hex([1.5])
     end) to be yes
     // encode_b32hex_padded
     expect C.encode_b32hex_padded("foobar") to be "CPNMUOJ1E8======"

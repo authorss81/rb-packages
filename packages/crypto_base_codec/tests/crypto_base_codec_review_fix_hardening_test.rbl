@@ -48,22 +48,22 @@ test "reviewfix: constant-time validators match normal validators on invalid byt
     import crypto_base_codec to C
     set cases_b64 to ["!!!!", "Zm9v*", "Zm9v\n", "Zm9v\t", "Zm9v ", "A=B=", "====", "Zm9-", "ábcd", "Zg== ", "Zg==\r"]
     for each v in cases_b64
-        expect C.constant_time_is_valid_b64(v) to be C.is_valid_b64(v)
-        expect C.constant_time_is_valid_b64url(v) to be C.is_valid_b64url(v)
-        expect C.constant_time_is_valid_base64(v) to be C.is_valid_base64(v)
-        expect C.constant_time_is_valid_base64url(v) to be C.is_valid_base64url(v)
+        expect C.best_effort_is_valid_b64(v) to be C.is_valid_b64(v)
+        expect C.best_effort_is_valid_b64url(v) to be C.is_valid_b64url(v)
+        expect C.best_effort_is_valid_base64(v) to be C.is_valid_base64(v)
+        expect C.best_effort_is_valid_base64url(v) to be C.is_valid_base64url(v)
     end
     set cases_b32 to ["!!!!", "MZXW6===", "MZXW6=\n", "mzxw6===", "ábcd", "MZXW6= ="]
     for each v in cases_b32
-        expect C.constant_time_is_valid_b32(v) to be C.is_valid_b32(v)
-        expect C.constant_time_is_valid_b32hex(v) to be C.is_valid_b32hex(v)
-        expect C.constant_time_is_valid_base32(v) to be C.is_valid_base32(v)
-        expect C.constant_time_is_valid_base32hex(v) to be C.is_valid_base32hex(v)
+        expect C.best_effort_is_valid_b32(v) to be C.is_valid_b32(v)
+        expect C.best_effort_is_valid_b32hex(v) to be C.is_valid_b32hex(v)
+        expect C.best_effort_is_valid_base32(v) to be C.is_valid_base32(v)
+        expect C.best_effort_is_valid_base32hex(v) to be C.is_valid_base32hex(v)
     end
     set cases_hex to ["0g", "zz", "00\n", "00 ", "áb", "0", "000", "AA", "aa", "0x00"]
     for each v in cases_hex
-        expect C.constant_time_is_valid_hex(v) to be C.is_valid_hex(v)
-        expect C.constant_time_is_valid_base16(v) to be C.is_valid_base16(v)
+        expect C.best_effort_is_valid_hex(v) to be C.is_valid_hex(v)
+        expect C.best_effort_is_valid_base16(v) to be C.is_valid_base16(v)
     end
 end
 
@@ -83,23 +83,23 @@ test "reviewfix: constant-time validators match normal validators on boundary le
     // at/over encoded cap
     set b64_16 to cbc_rf_repeat("A", 16)
     set b64_17 to cbc_rf_repeat("A", 17)
-    expect C.constant_time_is_valid_b64(b64_16) to be C.is_valid_b64(b64_16)
-    expect C.constant_time_is_valid_b64(b64_17) to be C.is_valid_b64(b64_17)
-    expect C.constant_time_is_valid_b64url(b64_16) to be C.is_valid_b64url(b64_16)
-    expect C.constant_time_is_valid_b64url(b64_17) to be C.is_valid_b64url(b64_17)
+    expect C.best_effort_is_valid_b64(b64_16) to be C.is_valid_b64(b64_16)
+    expect C.best_effort_is_valid_b64(b64_17) to be C.is_valid_b64(b64_17)
+    expect C.best_effort_is_valid_b64url(b64_16) to be C.is_valid_b64url(b64_16)
+    expect C.best_effort_is_valid_b64url(b64_17) to be C.is_valid_b64url(b64_17)
     set b32_16 to cbc_rf_repeat("A", 16)
     set b32_17 to cbc_rf_repeat("A", 17)
-    expect C.constant_time_is_valid_b32(b32_16) to be C.is_valid_b32(b32_16)
-    expect C.constant_time_is_valid_b32(b32_17) to be C.is_valid_b32(b32_17)
-    expect C.constant_time_is_valid_b32hex(b32_16) to be C.is_valid_b32hex(b32_16)
-    expect C.constant_time_is_valid_b32hex(b32_17) to be C.is_valid_b32hex(b32_17)
+    expect C.best_effort_is_valid_b32(b32_16) to be C.is_valid_b32(b32_16)
+    expect C.best_effort_is_valid_b32(b32_17) to be C.is_valid_b32(b32_17)
+    expect C.best_effort_is_valid_b32hex(b32_16) to be C.is_valid_b32hex(b32_16)
+    expect C.best_effort_is_valid_b32hex(b32_17) to be C.is_valid_b32hex(b32_17)
     set hex_16 to cbc_rf_repeat("a", 16)
     set hex_17 to cbc_rf_repeat("a", 17)
-    expect C.constant_time_is_valid_hex(hex_16) to be C.is_valid_hex(hex_16)
-    expect C.constant_time_is_valid_hex(hex_17) to be C.is_valid_hex(hex_17)
+    expect C.best_effort_is_valid_hex(hex_16) to be C.is_valid_hex(hex_16)
+    expect C.best_effort_is_valid_hex(hex_17) to be C.is_valid_hex(hex_17)
     // decoded-cap boundary: 8 bytes decoded = 16 hex chars ok, 18 hex chars would decode to 9 bytes
     set hex_18 to cbc_rf_repeat("a", 18)
-    expect C.constant_time_is_valid_hex(hex_18) to be C.is_valid_hex(hex_18)
+    expect C.best_effort_is_valid_hex(hex_18) to be C.is_valid_hex(hex_18)
     C.reset_limits()
 end
 

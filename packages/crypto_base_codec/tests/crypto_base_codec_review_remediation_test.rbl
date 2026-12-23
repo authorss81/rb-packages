@@ -22,14 +22,14 @@ test "remediation: scoped limits restore policy after success failure and nestin
     expect C.get_limits() to be base
     set nested to C.with_limits({max_encoded_b64: 24, max_encoded_b32: 32}, to
         set outer_before to C.get_limits()
-        set inner_limit to C.with_limits({max_encoded_b64: 32}, to
+        set inner_limit to C.with_limits({max_encoded_b64: 16}, to
             give back C.get_limits().max_encoded_b64
         end)
         set outer_after to C.get_limits()
         give back [outer_before.max_encoded_b64, inner_limit, outer_after.max_encoded_b64]
     end)
     expect nested[0] to be 24
-    expect nested[1] to be 32
+    expect nested[1] to be 16
     expect nested[2] to be 24
     expect C.get_limits() to be base
     set fail_message to cbc_rm_error(to
@@ -89,7 +89,7 @@ test "remediation: negative paths assert exact runtime failure class and message
         C.encode_b64("f", "bogus")
     end), "crypto_base_codec: unknown padding option") to be yes
     expect contains(cbc_rm_error(to
-        C.constant_time_eq(42, "42")
+        C.best_effort_eq(42, "42")
     end), "crypto_base_codec: comparison input must be text or a list of byte values") to be yes
     expect contains(cbc_rm_error(to
         C.set_limits({bogus_limit: 1})
@@ -116,31 +116,31 @@ test "remediation: constant-time validators match public validators on edge inpu
     import crypto_base_codec to C
     set b64_cases to ["", "Zg==", "Zg", "Zg=A", "Zm9v", "$m9v", "Zm9$", "====", "ZZZZ", "zzzz", "Zh=="]
     for each item in b64_cases
-        expect C.constant_time_is_valid_b64(item) to be C.is_valid_b64(item)
-        expect C.constant_time_is_valid_b64(item, yes) to be C.is_valid_b64(item, yes)
+        expect C.best_effort_is_valid_b64(item) to be C.is_valid_b64(item)
+        expect C.best_effort_is_valid_b64(item, yes) to be C.is_valid_b64(item, yes)
     end
     set b64url_cases to ["", "Zg", "Zg==", "Zg=A", "Zm-v", "Zm/v", "__4", "___4"]
     for each item in b64url_cases
-        expect C.constant_time_is_valid_b64url(item) to be C.is_valid_b64url(item)
-        expect C.constant_time_is_valid_b64url(item, yes) to be C.is_valid_b64url(item, yes)
+        expect C.best_effort_is_valid_b64url(item) to be C.is_valid_b64url(item)
+        expect C.best_effort_is_valid_b64url(item, yes) to be C.is_valid_b64url(item, yes)
     end
     set b32_cases to ["", "ZA======", "za======", "ZA=A====", "MZXW6===", "mzxw6===", "MZXW6", "MMMMMMMM"]
     for each item in b32_cases
-        expect C.constant_time_is_valid_b32(item) to be C.is_valid_b32(item)
-        expect C.constant_time_is_valid_b32(item, yes) to be C.is_valid_b32(item, yes)
+        expect C.best_effort_is_valid_b32(item) to be C.is_valid_b32(item)
+        expect C.best_effort_is_valid_b32(item, yes) to be C.is_valid_b32(item, yes)
     end
     set b32hex_cases to ["", "P0======", "p0======", "P0=A====", "CPNMU===", "cpnmu===", "CPNMU", "00000000"]
     for each item in b32hex_cases
-        expect C.constant_time_is_valid_b32hex(item) to be C.is_valid_b32hex(item)
-        expect C.constant_time_is_valid_b32hex(item, yes) to be C.is_valid_b32hex(item, yes)
+        expect C.best_effort_is_valid_b32hex(item) to be C.is_valid_b32hex(item)
+        expect C.best_effort_is_valid_b32hex(item, yes) to be C.is_valid_b32hex(item, yes)
     end
     set hex_cases to ["", "c8", "C8", "c", "c$", "00ff", "00FF"]
     for each item in hex_cases
-        expect C.constant_time_is_valid_hex(item) to be C.is_valid_hex(item)
-        expect C.constant_time_is_valid_hex(item, yes) to be C.is_valid_hex(item, yes)
+        expect C.best_effort_is_valid_hex(item) to be C.is_valid_hex(item)
+        expect C.best_effort_is_valid_hex(item, yes) to be C.is_valid_hex(item, yes)
     end
-    expect C.constant_time_is_valid_b64(42) to be no
-    expect C.constant_time_is_valid_hex(nothing) to be no
+    expect C.best_effort_is_valid_b64(42) to be no
+    expect C.best_effort_is_valid_hex(nothing) to be no
     C.reset_limits()
 end
 
@@ -160,7 +160,7 @@ test "remediation: constant-time validators chunk multibyte input within byte ca
     expect length(astral) to be 2000
     expect length(twobyte) to be 2100
     set capped to C.with_limits({max_encoded_b64: 4096, max_encoded_b32: 4096, max_encoded_hex: 4096, max_decoded: 2048, preflight_chunk_size: 1}, to
-        give back [C.constant_time_is_valid_b64(astral), C.is_valid_b64(astral), C.constant_time_is_valid_b32(twobyte), C.is_valid_b32(twobyte), C.constant_time_is_valid_hex(astral), C.is_valid_hex(astral), C.constant_time_is_valid_b64("Zg==")]
+        give back [C.best_effort_is_valid_b64(astral), C.is_valid_b64(astral), C.best_effort_is_valid_b32(twobyte), C.is_valid_b32(twobyte), C.best_effort_is_valid_hex(astral), C.is_valid_hex(astral), C.best_effort_is_valid_b64("Zg==")]
     end)
     expect capped[0] to be no
     expect capped[1] to be no
@@ -176,7 +176,7 @@ test "remediation: constant-time validators chunk multibyte input within byte ca
         set b32_text to C.encode_b32(data)
         set b32hex_text to C.encode_b32hex(data)
         set hex_text to C.encode_hex(data)
-        give back [C.constant_time_is_valid_b64(b64_text), C.constant_time_is_valid_b64url(b64url_text), C.constant_time_is_valid_b32(b32_text), C.constant_time_is_valid_b32hex(b32hex_text), C.constant_time_is_valid_hex(hex_text), C.constant_time_is_valid_b64(b64_text + "A")]
+        give back [C.best_effort_is_valid_b64(b64_text), C.best_effort_is_valid_b64url(b64url_text), C.best_effort_is_valid_b32(b32_text), C.best_effort_is_valid_b32hex(b32hex_text), C.best_effort_is_valid_hex(hex_text), C.best_effort_is_valid_b64(b64_text + "A")]
     end)
     expect seams[0] to be yes
     expect seams[1] to be yes

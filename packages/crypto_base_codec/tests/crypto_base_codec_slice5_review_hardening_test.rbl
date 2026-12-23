@@ -364,7 +364,7 @@ test "review5: lone-surrogate UTF-8 byte sequences fail text mode everywhere"
         try
             action()
         catch error of Runtime failure
-            if contains(failure.message, "crypto_base_codec:") then
+            if contains(failure.message, "utf-8") then
                 give back yes
             end
             give back no
@@ -420,4 +420,74 @@ test "review5: lone-surrogate UTF-8 byte sequences fail text mode everywhere"
         end) to be yes
         expect C.is_valid_b32hex(b32hex_text) to be yes
     end
+end
+
+test "review5: validators enforce UTF-8 byte caps before regex on astral text"
+    import crypto_base_codec to C
+    to cbc_r5f_astral(count)
+        set cbc_r5f_chunk to "😀"
+        set cbc_r5f_parts to []
+        set cbc_r5f_big to ""
+        set cbc_r5f_i to 0
+        while cbc_r5f_i < 1000
+            set cbc_r5f_big to cbc_r5f_big + "😀"
+            set cbc_r5f_i to cbc_r5f_i + 1
+        end
+        set cbc_r5f_i to 0
+        while cbc_r5f_i < math.floor(count / 1000)
+            append("cbc_r5f_parts", cbc_r5f_big)
+            set cbc_r5f_i to cbc_r5f_i + 1
+        end
+        set cbc_r5f_rem to count % 1000
+        set cbc_r5f_tail to ""
+        set cbc_r5f_j to 0
+        while cbc_r5f_j < cbc_r5f_rem
+            set cbc_r5f_tail to cbc_r5f_tail + "😀"
+            set cbc_r5f_j to cbc_r5f_j + 1
+        end
+        if cbc_r5f_rem > 0 then
+            append("cbc_r5f_parts", cbc_r5f_tail)
+        end
+        give back text.join(cbc_r5f_parts, "")
+    end
+    // Character counts below each codec cap but UTF-8 bytes above it.
+    set b64_astral to cbc_r5f_astral(400000)
+    expect length(b64_astral) to be 400000
+    expect C.is_valid_b64(b64_astral) to be no
+    expect C.is_valid_b64url(b64_astral) to be no
+    set b32_astral to cbc_r5f_astral(400001)
+    expect length(b32_astral) to be 400001
+    expect C.is_valid_b32(b32_astral) to be no
+    expect C.is_valid_b32hex(b32_astral) to be no
+    set hex_astral to cbc_r5f_astral(500002)
+    expect length(hex_astral) to be 500002
+    expect C.is_valid_hex(hex_astral) to be no
+    expect C.is_valid_b16(hex_astral) to be no
+end
+
+test "review5: unicode option text is deterministically rejected"
+    import crypto_base_codec to C
+    to cbc_r5o_raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            if contains(failure.message, "crypto_base_codec:") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    expect cbc_r5o_raises(to
+        C.decode_b64("Zg==", "😀")
+    end) to be yes
+    expect cbc_r5o_raises(to
+        C.encode_b64("f", "😀")
+    end) to be yes
+    expect cbc_r5o_raises(to
+        C.encode_hex([255], "😀")
+    end) to be yes
+    expect cbc_r5o_raises(to
+        C.decode_b64("Zg==", "bytes", "😀")
+    end) to be yes
 end

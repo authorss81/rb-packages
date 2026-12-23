@@ -19,6 +19,32 @@ test "aliases: long-form padded encoders match the short names"
     expect C.encode_b64_padded("f") to be "Zg=="
     expect C.encode_b32_padded("f") to be "MY======"
     expect C.encode_b32hex_padded("f") to be "CO======"
+    expect C.encode_base64url_padded("f") to be "Zg=="
+    expect C.encode_base64_padded("f") to be "Zg=="
+    expect C.encode_base32_padded("f") to be "MY======"
+    expect C.encode_base32hex_padded("f") to be "CO======"
+    expect C.encode_base64url_padded("foobar") to be "Zm9vYmFy"
+    expect C.encode_base32_padded("foobar") to be "MZXW6YTBOI======"
+    expect C.encode_base32hex_padded("foobar") to be "CPNMUOJ1E8======"
+    // Explicit RFC 4648 expected outputs, independent of the short-name
+    // implementations, so an alias wired to shared broken behavior cannot pass.
+    set expected_vectors to [
+        ["", "", "", "", ""],
+        ["f", "Zg==", "Zg==", "MY======", "CO======"],
+        ["fo", "Zm8=", "Zm8=", "MZXQ====", "CPNG===="],
+        ["foo", "Zm9v", "Zm9v", "MZXW6===", "CPNMU==="],
+        ["foobar", "Zm9vYmFy", "Zm9vYmFy", "MZXW6YTBOI======", "CPNMUOJ1E8======"],
+        [[0], "AA==", "AA==", "AA======", "00======"],
+        [[0, 255], "AP8=", "AP8=", "AD7Q====", "03VG===="],
+        [[251, 255], "-_8=", "+/8=", "7P7Q====", "VFVG===="],
+        ["mañana café 😀", "bWHDsWFuYSBjYWbDqSDwn5iA", "bWHDsWFuYSBjYWbDqSDwn5iA", "NVQ4HMLBNZQSAY3BM3B2SIHQT6MIA===", "DLGS7CB1DPGI0OR1CR1QI87GJUC80==="]
+    ]
+    for each expected_row in expected_vectors
+        expect C.encode_base64url_padded(expected_row[0]) to be expected_row[1]
+        expect C.encode_base64_padded(expected_row[0]) to be expected_row[2]
+        expect C.encode_base32_padded(expected_row[0]) to be expected_row[3]
+        expect C.encode_base32hex_padded(expected_row[0]) to be expected_row[4]
+    end
 end
 test "aliases: long-form byte decoders match the short names"
     import crypto_base_codec to C
@@ -35,6 +61,18 @@ test "aliases: long-form byte decoders match the short names"
     expect C.decode_base16_bytes("00ff") to be C.decode_hex_bytes("00ff")
     expect C.decode_base16_bytes("00") to be [0]
     expect C.decode_base16_bytes("") to be []
+    // Direct expected decoded byte values (not alias-vs-alias equality).
+    expect C.decode_base64url_bytes("Zg") to be [102]
+    expect C.decode_base64url_bytes("-_8") to be [251, 255]
+    expect C.decode_base64_bytes("Zg==") to be [102]
+    expect C.decode_base64_bytes("Zm9vYg==") to be [102, 111, 111, 98]
+    expect C.decode_base64_bytes("+/8=") to be [251, 255]
+    expect C.decode_base32_bytes("MY======") to be [102]
+    expect C.decode_base32_bytes("MZXW6YTBOI======") to be [102, 111, 111, 98, 97, 114]
+    expect C.decode_base32hex_bytes("CO======") to be [102]
+    expect C.decode_base32hex_bytes("CPNMUOJ1E8======") to be [102, 111, 111, 98, 97, 114]
+    expect C.decode_base16_bytes("00ff") to be [0, 255]
+    expect C.decode_base16_bytes("DEADBEEF") to be [222, 173, 190, 239]
 end
 test "aliases: long-form helpers reject malformed input"
     import crypto_base_codec to C

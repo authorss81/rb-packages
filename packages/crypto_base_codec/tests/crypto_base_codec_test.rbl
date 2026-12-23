@@ -152,4 +152,12 @@ test "canonical: output modes and aliases"
     expect C.decode_base32hex("CPNMU===", "auto") to be "foo"
     expect C.is_valid_base64url("Zg==") to be yes
     expect C.is_valid_base32hex("CO======") to be yes
+    // Direct expected-value assertions avoid tautological alias comparisons.
+    expect C.encode_base64url("foobar") to be "Zm9vYmFy"
+    expect C.encode_base64("foobar") to be "Zm9vYmFy"
+    expect C.decode_base64("Zm9v", "auto") to be "foo"
+    expect C.encode_base32("foo") to be "MZXW6==="
+    expect C.decode_base32("MZXW6===", "auto") to be "foo"
+    expect C.decode_base32hex("CPNMU===", "auto") to be "foo"
+    expect C.decode_base16("666f6f", "auto") to be "foo"
 end

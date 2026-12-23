@@ -107,16 +107,16 @@ test "review: constant-time comparison and validation helpers"
         end
         give back no
     end
-    expect C.constant_time_eq("abc", "abc") to be yes
-    expect C.constant_time_eq("abc", "abd") to be no
-    expect C.constant_time_eq("abc", "abcd") to be no
-    expect C.constant_time_eq("abc", [97, 98, 99]) to be yes
-    expect C.constant_time_eq([97, 98, 99], "abc") to be yes
-    expect C.constant_time_eq("", "") to be yes
-    expect C.constant_time_eq([], []) to be yes
-    expect C.constant_time_eq([0, 1, 255], [0, 1, 254]) to be no
+    expect C.best_effort_eq("abc", "abc") to be yes
+    expect C.best_effort_eq("abc", "abd") to be no
+    expect C.best_effort_eq("abc", "abcd") to be no
+    expect C.best_effort_eq("abc", [97, 98, 99]) to be yes
+    expect C.best_effort_eq([97, 98, 99], "abc") to be yes
+    expect C.best_effort_eq("", "") to be yes
+    expect C.best_effort_eq([], []) to be yes
+    expect C.best_effort_eq([0, 1, 255], [0, 1, 254]) to be no
     expect cbc_rv_raises(to
-        C.constant_time_eq(42, "42")
+        C.best_effort_eq(42, "42")
     end) to be yes
     // Constant-time validators mirror the public validators across strict and
     // lenient cases, including errors at different byte positions.
@@ -129,9 +129,9 @@ test "review: constant-time comparison and validation helpers"
         ["Zm9$", no, no]
     ]
     for each entry in b64_cases
-        expect C.constant_time_is_valid_b64(entry[0]) to be entry[1]
-        expect C.constant_time_is_valid_b64(entry[0], yes) to be entry[2]
-        expect C.constant_time_is_valid_base64(entry[0], yes) to be entry[2]
+        expect C.best_effort_is_valid_b64(entry[0]) to be entry[1]
+        expect C.best_effort_is_valid_b64(entry[0], yes) to be entry[2]
+        expect C.best_effort_is_valid_base64(entry[0], yes) to be entry[2]
     end
     set b64url_cases to [
         ["Zg", yes, yes],
@@ -141,27 +141,27 @@ test "review: constant-time comparison and validation helpers"
         ["Zm/v", no, no]
     ]
     for each entry in b64url_cases
-        expect C.constant_time_is_valid_b64url(entry[0]) to be entry[1]
-        expect C.constant_time_is_valid_b64url(entry[0], yes) to be entry[2]
-        expect C.constant_time_is_valid_base64url(entry[0], yes) to be entry[2]
+        expect C.best_effort_is_valid_b64url(entry[0]) to be entry[1]
+        expect C.best_effort_is_valid_b64url(entry[0], yes) to be entry[2]
+        expect C.best_effort_is_valid_base64url(entry[0], yes) to be entry[2]
     end
-    expect C.constant_time_is_valid_b32("ZA======") to be yes
-    expect C.constant_time_is_valid_b32("ZA======", yes) to be yes
-    expect C.constant_time_is_valid_b32("za======") to be yes
-    expect C.constant_time_is_valid_b32("za======", yes) to be no
-    expect C.constant_time_is_valid_b32("ZA=A====") to be no
-    expect C.constant_time_is_valid_b32hex("P0======") to be yes
-    expect C.constant_time_is_valid_b32hex("p0======") to be yes
-    expect C.constant_time_is_valid_b32hex("p0======", yes) to be no
-    expect C.constant_time_is_valid_b32hex("P0=A====") to be no
-    expect C.constant_time_is_valid_hex("c8") to be yes
-    expect C.constant_time_is_valid_hex("C8") to be yes
-    expect C.constant_time_is_valid_hex("C8", yes) to be no
-    expect C.constant_time_is_valid_hex("c8", yes) to be yes
-    expect C.constant_time_is_valid_hex("c$") to be no
-    expect C.constant_time_is_valid_base16("c8") to be yes
-    expect C.constant_time_is_valid_b64(42) to be no
-    expect C.constant_time_is_valid_hex(nothing) to be no
+    expect C.best_effort_is_valid_b32("ZA======") to be yes
+    expect C.best_effort_is_valid_b32("ZA======", yes) to be yes
+    expect C.best_effort_is_valid_b32("za======") to be yes
+    expect C.best_effort_is_valid_b32("za======", yes) to be no
+    expect C.best_effort_is_valid_b32("ZA=A====") to be no
+    expect C.best_effort_is_valid_b32hex("P0======") to be yes
+    expect C.best_effort_is_valid_b32hex("p0======") to be yes
+    expect C.best_effort_is_valid_b32hex("p0======", yes) to be no
+    expect C.best_effort_is_valid_b32hex("P0=A====") to be no
+    expect C.best_effort_is_valid_hex("c8") to be yes
+    expect C.best_effort_is_valid_hex("C8") to be yes
+    expect C.best_effort_is_valid_hex("C8", yes) to be no
+    expect C.best_effort_is_valid_hex("c8", yes) to be yes
+    expect C.best_effort_is_valid_hex("c$") to be no
+    expect C.best_effort_is_valid_base16("c8") to be yes
+    expect C.best_effort_is_valid_b64(42) to be no
+    expect C.best_effort_is_valid_hex(nothing) to be no
 end
 
 test "review: generic decoders hide position and raw input in errors"
@@ -335,10 +335,16 @@ test "review: configured encoded caps reject outputs larger than the cap for all
         C.encode_hex(data)
     end) to be yes
     expect C.is_valid_b64("MDEyMzQ1Njc4OWFiY2RlZg==") to be no
-    expect C.constant_time_is_valid_b64("MDEyMzQ1Njc4OWFiY2RlZg==") to be no
+    expect C.best_effort_is_valid_b64("MDEyMzQ1Njc4OWFiY2RlZg==") to be no
     expect C.is_valid_b64url("MDEyMzQ1Njc4OWFiY2RlZg") to be yes
     expect C.is_valid_hex("30313233343536373839616263646566") to be no
-    // Raising the encoded caps to exact boundaries accepts the same input.
+    // Widening a previously tightened policy is rejected; resetting first
+    // and then applying the exact boundaries accepts the same input.
+    expect cbc_rv_raises(to
+        C.set_limits({max_encode_bytes: 16, max_encoded_b64: 24, max_encoded_b32: 32, max_encoded_hex: 32, max_encoded: 1000})
+    end) to be yes
+    expect C.get_limits().max_encoded_b64 to be 23
+    C.reset_limits()
     set exact to C.set_limits({max_encode_bytes: 16, max_encoded_b64: 24, max_encoded_b32: 32, max_encoded_hex: 32, max_encoded: 1000})
     expect exact.max_encoded_b64 to be 24
     expect length(C.encode_b64(data)) to be 24
@@ -388,7 +394,7 @@ test "review: max_encoded is a deterministic global encoded ceiling"
     expect C.encode_b64("123456") to be "MTIzNDU2"
     expect C.is_valid_hex("12345678") to be yes
     expect C.is_valid_hex("1234567890") to be no
-    expect C.constant_time_is_valid_hex("1234567890") to be no
+    expect C.best_effort_is_valid_hex("1234567890") to be no
     C.reset_limits()
 end
 

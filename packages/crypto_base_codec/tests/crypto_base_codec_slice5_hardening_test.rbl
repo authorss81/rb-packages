@@ -101,22 +101,33 @@ test "slice5: public API is explicit and internal helpers are not exported"
     expect C.encode_base32hex("f") to be "CO======"
     expect C.decode_base16_bytes("00ff") to be [0, 255]
     expect C.is_valid_base64url("Zg") to be yes
-    expect cbc_s5_raises(to
+    to cbc_s5_hidden_raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            if contains(failure.message, "Cannot access property") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    expect cbc_s5_hidden_raises(to
         C._cbc_max_encoded
     end) to be yes
-    expect cbc_s5_raises(to
+    expect cbc_s5_hidden_raises(to
         C._cbc_max_decoded
     end) to be yes
-    expect cbc_s5_raises(to
+    expect cbc_s5_hidden_raises(to
         C._cbc_max_encode_bytes
     end) to be yes
-    expect cbc_s5_raises(to
+    expect cbc_s5_hidden_raises(to
         C._cbc_chunk_size
     end) to be yes
-    expect cbc_s5_raises(to
+    expect cbc_s5_hidden_raises(to
         C._cbc_b64_table[0]
     end) to be yes
-    expect cbc_s5_raises(to
+    expect cbc_s5_hidden_raises(to
         C._cbc_hex_table[0]
     end) to be yes
 end
@@ -214,8 +225,19 @@ test "slice5: surrogate and out-of-range UTF-8 byte sequences fail text mode"
         [192, 128],
         [237, 160]
     ]
+    to cbc_s5_native_raises(action)
+        try
+            action()
+        catch error of Runtime failure
+            if contains(failure.message, "utf-8") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
     for each sequence in bad_sequences
-        expect cbc_s5_raises(to
+        expect cbc_s5_native_raises(to
             bytes.text(sequence)
         end) to be yes
         set hex_text to C.encode_hex(sequence)

@@ -152,8 +152,8 @@ test "final-hardening: decoders reject malformed input through every entry point
         expect C.is_valid_hex(bad) to be no
         expect C.is_valid_b16(bad) to be no
         expect C.is_valid_base16(bad) to be no
-        expect C.constant_time_is_valid_hex(bad) to be no
-        expect C.constant_time_is_valid_base16(bad) to be no
+        expect C.best_effort_is_valid_hex(bad) to be no
+        expect C.best_effort_is_valid_base16(bad) to be no
     end
     // Strict hexadecimal requires canonical lowercase and rejects upper pairs.
     expect cbc_fh_raises(to
@@ -164,7 +164,7 @@ test "final-hardening: decoders reject malformed input through every entry point
     end) to be yes
     expect C.is_valid_hex("0a", "strict") to be yes
     expect C.is_valid_hex("0A", "strict") to be no
-    expect C.constant_time_is_valid_hex("0A", "strict") to be no
+    expect C.best_effort_is_valid_hex("0A", "strict") to be no
     set bad_b64 to ["A", "Zg=", "Zg===", "Zg==A", "Zm9v!", "Z g==", "Zh==", "\u00A0Zg=="]
     for each bad in bad_b64
         expect cbc_fh_raises(to
@@ -181,8 +181,8 @@ test "final-hardening: decoders reject malformed input through every entry point
         end) to be yes
         expect C.is_valid_b64(bad) to be no
         expect C.is_valid_base64(bad) to be no
-        expect C.constant_time_is_valid_b64(bad) to be no
-        expect C.constant_time_is_valid_base64(bad) to be no
+        expect C.best_effort_is_valid_b64(bad) to be no
+        expect C.best_effort_is_valid_base64(bad) to be no
     end
     set bad_b64url to ["A", "Zg=", "Zg===", "Zg==A", "Zm9v+", "Zm9v/", "Z g", "Zh", "\u00A0Zg"]
     for each bad in bad_b64url
@@ -200,8 +200,8 @@ test "final-hardening: decoders reject malformed input through every entry point
         end) to be yes
         expect C.is_valid_b64url(bad) to be no
         expect C.is_valid_base64url(bad) to be no
-        expect C.constant_time_is_valid_b64url(bad) to be no
-        expect C.constant_time_is_valid_base64url(bad) to be no
+        expect C.best_effort_is_valid_b64url(bad) to be no
+        expect C.best_effort_is_valid_base64url(bad) to be no
     end
     set bad_b32 to ["A", "AAA", "AAAAAA", "MY=", "MY=======", "MY======" + "A", "my=", "M1======", "MZXW6YTBOJ======"]
     for each bad in bad_b32
@@ -219,11 +219,11 @@ test "final-hardening: decoders reject malformed input through every entry point
         end) to be yes
         expect C.is_valid_b32(bad) to be no
         expect C.is_valid_base32(bad) to be no
-        expect C.constant_time_is_valid_b32(bad) to be no
-        expect C.constant_time_is_valid_base32(bad) to be no
+        expect C.best_effort_is_valid_b32(bad) to be no
+        expect C.best_effort_is_valid_base32(bad) to be no
     end
     expect C.is_valid_b32("my======", "strict") to be no
-    expect C.constant_time_is_valid_b32("my======", "strict") to be no
+    expect C.best_effort_is_valid_b32("my======", "strict") to be no
     expect C.is_valid_b32("MY======", "strict") to be yes
     set bad_b32hex to ["A", "AAA", "CO=", "CO=======", "co=", "CW======", "CPNMU===" + "0", "MZXW6==="]
     for each bad in bad_b32hex
@@ -241,23 +241,23 @@ test "final-hardening: decoders reject malformed input through every entry point
         end) to be yes
         expect C.is_valid_b32hex(bad) to be no
         expect C.is_valid_base32hex(bad) to be no
-        expect C.constant_time_is_valid_b32hex(bad) to be no
-        expect C.constant_time_is_valid_base32hex(bad) to be no
+        expect C.best_effort_is_valid_b32hex(bad) to be no
+        expect C.best_effort_is_valid_base32hex(bad) to be no
     end
     expect C.is_valid_b32hex("co======", "strict") to be no
-    expect C.constant_time_is_valid_b32hex("co======", "strict") to be no
+    expect C.best_effort_is_valid_b32hex("co======", "strict") to be no
     expect C.is_valid_b32hex("CO======", "strict") to be yes
     // Strict Base64url requires unpadded input; padded form is rejected.
     expect cbc_fh_raises(to
         C.decode_b64url("Zg==", "bytes", "strict")
     end) to be yes
     expect C.is_valid_b64url("Zg==", "strict") to be no
-    expect C.constant_time_is_valid_b64url("Zg==", "strict") to be no
+    expect C.best_effort_is_valid_b64url("Zg==", "strict") to be no
     expect cbc_fh_raises(to
         C.decode_b64("Zg", "bytes", "strict")
     end) to be yes
     expect C.is_valid_b64("Zg", "strict") to be no
-    expect C.constant_time_is_valid_b64("Zg", "strict") to be no
+    expect C.best_effort_is_valid_b64("Zg", "strict") to be no
     // Non-text and invalid UTF-8 text-mode failures.
     expect cbc_fh_raises(to
         C.decode_hex([48, 48], "bytes")
@@ -304,7 +304,7 @@ test "final-hardening: validators are total on malformed values and options"
         end
         give back no
     end
-    set bad_values to [nothing, 42, 1.5, yes, no, [], {}, [1, 2]]
+    set bad_values to [nothing, 42, 1.5, yes, no, {}, [1, 2]]
     for each bad in bad_values
         expect C.is_valid_hex(bad) to be no
         expect C.is_valid_b16(bad) to be no
@@ -317,17 +317,32 @@ test "final-hardening: validators are total on malformed values and options"
         expect C.is_valid_base32(bad) to be no
         expect C.is_valid_b32hex(bad) to be no
         expect C.is_valid_base32hex(bad) to be no
-        expect C.constant_time_is_valid_hex(bad) to be no
-        expect C.constant_time_is_valid_base16(bad) to be no
-        expect C.constant_time_is_valid_b64url(bad) to be no
-        expect C.constant_time_is_valid_base64url(bad) to be no
-        expect C.constant_time_is_valid_b64(bad) to be no
-        expect C.constant_time_is_valid_base64(bad) to be no
-        expect C.constant_time_is_valid_b32(bad) to be no
-        expect C.constant_time_is_valid_base32(bad) to be no
-        expect C.constant_time_is_valid_b32hex(bad) to be no
-        expect C.constant_time_is_valid_base32hex(bad) to be no
+        expect C.best_effort_is_valid_hex(bad) to be no
+        expect C.best_effort_is_valid_base16(bad) to be no
+        expect C.best_effort_is_valid_b64url(bad) to be no
+        expect C.best_effort_is_valid_base64url(bad) to be no
+        expect C.best_effort_is_valid_b64(bad) to be no
+        expect C.best_effort_is_valid_base64(bad) to be no
+        expect C.best_effort_is_valid_b32(bad) to be no
+        expect C.best_effort_is_valid_base32(bad) to be no
+        expect C.best_effort_is_valid_b32hex(bad) to be no
+        expect C.best_effort_is_valid_base32hex(bad) to be no
     end
+    // Strict validators remain byte-list-only while the legacy best-effort
+    // contract accepts mixed text/byte inputs; an empty byte buffer is the
+    // empty encoded string and is valid for every best-effort validator.
+    expect C.is_valid_hex([]) to be no
+    expect C.is_valid_b64([]) to be no
+    expect C.best_effort_is_valid_hex([]) to be yes
+    expect C.best_effort_is_valid_base16([]) to be yes
+    expect C.best_effort_is_valid_b64([]) to be yes
+    expect C.best_effort_is_valid_b64url([]) to be yes
+    expect C.best_effort_is_valid_base64([]) to be yes
+    expect C.best_effort_is_valid_base64url([]) to be yes
+    expect C.best_effort_is_valid_b32([]) to be yes
+    expect C.best_effort_is_valid_base32([]) to be yes
+    expect C.best_effort_is_valid_b32hex([]) to be yes
+    expect C.best_effort_is_valid_base32hex([]) to be yes
     for each bad_flag in ["maybe", "strictly", 1, {strict: "maybe"}, {unknown: yes}]
         expect cbc_fh_raises(to
             C.is_valid_hex("00", bad_flag)
@@ -345,19 +360,19 @@ test "final-hardening: validators are total on malformed values and options"
             C.is_valid_b32hex("CO======", bad_flag)
         end) to be yes
         expect cbc_fh_raises(to
-            C.constant_time_is_valid_hex("00", bad_flag)
+            C.best_effort_is_valid_hex("00", bad_flag)
         end) to be yes
         expect cbc_fh_raises(to
-            C.constant_time_is_valid_b64url("Zg", bad_flag)
+            C.best_effort_is_valid_b64url("Zg", bad_flag)
         end) to be yes
         expect cbc_fh_raises(to
-            C.constant_time_is_valid_b64("Zg==", bad_flag)
+            C.best_effort_is_valid_b64("Zg==", bad_flag)
         end) to be yes
         expect cbc_fh_raises(to
-            C.constant_time_is_valid_b32("MY======", bad_flag)
+            C.best_effort_is_valid_b32("MY======", bad_flag)
         end) to be yes
         expect cbc_fh_raises(to
-            C.constant_time_is_valid_b32hex("CO======", bad_flag)
+            C.best_effort_is_valid_b32hex("CO======", bad_flag)
         end) to be yes
     end
     // Uppercase padded forms remain valid for lenient aliases.
@@ -365,10 +380,10 @@ test "final-hardening: validators are total on malformed values and options"
     expect C.is_valid_b64url("Zg==") to be yes
     expect C.is_valid_b32("MY======") to be yes
     expect C.is_valid_b32hex("CO======") to be yes
-    expect C.constant_time_is_valid_b32("MY======") to be yes
-    expect C.constant_time_is_valid_b32hex("CO======") to be yes
-    expect C.constant_time_is_valid_base32("MY======") to be yes
-    expect C.constant_time_is_valid_base32hex("CO======") to be yes
+    expect C.best_effort_is_valid_b32("MY======") to be yes
+    expect C.best_effort_is_valid_b32hex("CO======") to be yes
+    expect C.best_effort_is_valid_base32("MY======") to be yes
+    expect C.best_effort_is_valid_base32hex("CO======") to be yes
 end
 
 test "final-hardening: constant-time helpers and generic decoders fail closed"
@@ -395,20 +410,20 @@ test "final-hardening: constant-time helpers and generic decoders fail closed"
         end
         give back no
     end
-    expect C.constant_time_eq("", "") to be yes
-    expect C.constant_time_eq("f", [102]) to be yes
-    expect C.constant_time_eq([102], [102]) to be yes
-    expect C.constant_time_eq("f", "F") to be no
-    expect C.constant_time_eq("f", "ff") to be no
-    expect C.constant_time_eq([0, 255], [0, 254]) to be no
+    expect C.best_effort_eq("", "") to be yes
+    expect C.best_effort_eq("f", [102]) to be yes
+    expect C.best_effort_eq([102], [102]) to be yes
+    expect C.best_effort_eq("f", "F") to be no
+    expect C.best_effort_eq("f", "ff") to be no
+    expect C.best_effort_eq([0, 255], [0, 254]) to be no
     expect cbc_fh_raises(to
-        C.constant_time_eq("f", [-1])
+        C.best_effort_eq("f", [-1])
     end) to be yes
     expect cbc_fh_raises(to
-        C.constant_time_eq(nothing, "")
+        C.best_effort_eq(nothing, "")
     end) to be yes
     expect cbc_fh_raises(to
-        C.constant_time_eq("a", 42)
+        C.best_effort_eq("a", 42)
     end) to be yes
     expect C.decode_hex_generic("00", "bytes") to be [0]
     expect C.decode_b64_generic("Zg==", "bytes") to be [102]
@@ -468,7 +483,7 @@ test "final-hardening: limit policy edge cases and rollback"
     end) to be yes
     expect C.is_valid_hex("0000") to be yes
     expect C.is_valid_hex("000000") to be no
-    expect C.constant_time_is_valid_hex("000000") to be no
+    expect C.best_effort_is_valid_hex("000000") to be no
     // Invalid updates must leave the entire policy unchanged.
     set before_bad to C.get_limits()
     set bad_updates to [
@@ -509,7 +524,7 @@ test "final-hardening: limit policy edge cases and rollback"
     end) to be yes
     expect C.get_limits() to be before_bad
     // Nested scopes unwind inner to outer and then restore defaults.
-    set nested to C.with_limits({max_encoded_hex: 6}, to
+    set nested to C.with_limits({max_encoded_hex: 4}, to
         set inner to C.scoped_limits({max_encoded_hex: 2}, to
             give back C.is_valid_hex("0000")
         end)

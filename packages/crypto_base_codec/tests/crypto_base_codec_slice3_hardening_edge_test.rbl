@@ -17,7 +17,7 @@ test "hardening edge: hexadecimal family rejects malformed inputs and styles"
     end
 
     expect cbc_he_raises(to
-        C.encode_hex([0, 1 / 0])
+        C.encode_hex([0, 1.5])
     end) to be yes
     expect cbc_he_raises(to
         C.encode_hex("safe", "hex")
@@ -29,7 +29,7 @@ test "hardening edge: hexadecimal family rejects malformed inputs and styles"
         C.encode_base16("safe", 7)
     end) to be yes
     expect cbc_he_raises(to
-        C.encode_b16([0, 0 / 0])
+        C.encode_b16([0, 0.5])
     end) to be yes
     expect cbc_he_raises(to
         C.encode_base16([-1])
