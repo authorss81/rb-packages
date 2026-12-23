@@ -149,25 +149,25 @@ test "internal AEAD primitives reject malformed key and nonce shapes"
     // Exact shapes pass and preserve the existing AEAD tag.
     expect length(C._cp_internal_key(key)) to be 32
     expect length(C._cp_internal_nonce(nonce)) to be 12
-    expect length(C._cp_one_time_key(key, nonce)) to be 32
-    set baseline_tag to C._cp_tag(key, nonce, [], [])
+    expect length(C._cp_one_time_key(key, nonce, C.chacha20_poly1305_non_production_acknowledgment())) to be 32
+    set baseline_tag to C._cp_tag(key, nonce, [], [], C.chacha20_poly1305_non_production_acknowledgment())
     expect length(baseline_tag) to be 16
     set sealed to C.chacha20_poly1305_encrypt_result(key, nonce, "hello", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect sealed.ok to be yes
-    expect C._cp_tag(key, nonce, [], sealed.ciphertext) to be sealed.tag
+    expect C._cp_tag(key, nonce, [], sealed.ciphertext, C.chacha20_poly1305_non_production_acknowledgment()) to be sealed.tag
     // Malformed key shapes fail typed instead of silently truncating.
     expect C._cp_internal_key(long_key).error_code to be "invalid_key"
     expect C._cp_internal_key(short_key).error_code to be "invalid_key"
     expect C._cp_internal_key(chain(key, key)).error_code to be "invalid_key"
     expect C._cp_internal_key("not a key").error_code to be "invalid_key"
-    expect C._cp_one_time_key(long_key, nonce).error_code to be "invalid_key"
-    expect C._cp_tag(long_key, nonce, [], []).error_code to be "invalid_key"
-    expect C._cp_tag(key, long_nonce, [], []).error_code to be "invalid_nonce"
+    expect C._cp_one_time_key(long_key, nonce, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_key"
+    expect C._cp_tag(long_key, nonce, [], [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_key"
+    expect C._cp_tag(key, long_nonce, [], [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_nonce"
     // Malformed nonce shapes fail typed.
     expect C._cp_internal_nonce(long_nonce).error_code to be "invalid_nonce"
     expect C._cp_internal_nonce(short_nonce).error_code to be "invalid_nonce"
     expect C._cp_internal_nonce(chain(nonce, nonce)).error_code to be "invalid_nonce"
-    expect C._cp_one_time_key(key, long_nonce).error_code to be "invalid_nonce"
+    expect C._cp_one_time_key(key, long_nonce, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_nonce"
     // Byte-value validation still applies to direct primitive callers.
     set bad_key to chain([256], r3_take(key, 31))
     expect C._cp_internal_key(bad_key).error_code to be "invalid_key"
@@ -187,14 +187,14 @@ test "raw ChaCha20 counter and nonce shape guards fail closed"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
     set data to [1, 2, 3]
-    expect length(C._cp_counter_xor(key, 1, nonce, data)) to be 3
-    expect C._cp_counter_xor(chain(key, [0]), 1, nonce, data).error_code to be "invalid_key"
-    expect C._cp_counter_xor(r3_take(key, 31), 1, nonce, data).error_code to be "invalid_key"
-    expect C._cp_counter_xor(key, 1, chain(nonce, [0]), data).error_code to be "invalid_nonce"
-    expect C._cp_counter_xor(key, 1, r3_take(nonce, 11), data).error_code to be "invalid_nonce"
-    expect C._cp_counter_xor(key, 4294967296, nonce, data).error_code to be "counter_overflow"
-    expect C._cp_counter_xor(key, -1, nonce, data).error_code to be "invalid_counter"
-    expect C._cp_counter_xor(key, 1, nonce, "text").error_code to be "invalid_data"
+    expect length(C._cp_counter_xor(key, 1, nonce, data, C.chacha20_poly1305_non_production_acknowledgment())) to be 3
+    expect C._cp_counter_xor(chain(key, [0]), 1, nonce, data, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_key"
+    expect C._cp_counter_xor(r3_take(key, 31), 1, nonce, data, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_key"
+    expect C._cp_counter_xor(key, 1, chain(nonce, [0]), data, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_nonce"
+    expect C._cp_counter_xor(key, 1, r3_take(nonce, 11), data, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_nonce"
+    expect C._cp_counter_xor(key, 4294967296, nonce, data, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "counter_overflow"
+    expect C._cp_counter_xor(key, -1, nonce, data, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_counter"
+    expect C._cp_counter_xor(key, 1, nonce, "text", C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_data"
     // Counter exhaustion is still detected at the top of the range.
     // Two 64-byte ChaCha20 blocks are needed, so use 65 data bytes.
     set data65 to []
@@ -203,8 +203,8 @@ test "raw ChaCha20 counter and nonce shape guards fail closed"
         set data65 to push(data65, index % 256)
         set index to index + 1
     end
-    expect C._cp_counter_xor(key, 4294967295, nonce, data65).error_code to be "counter_overflow"
-    expect length(C._cp_counter_xor(key, 4294967294, nonce, data65)) to be 65
+    expect C._cp_counter_xor(key, 4294967295, nonce, data65, C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "counter_overflow"
+    expect length(C._cp_counter_xor(key, 4294967294, nonce, data65, C.chacha20_poly1305_non_production_acknowledgment())) to be 65
     // Documented hazard: raw ChaCha20 is a stream cipher. Reusing the same
     // key/nonce/counter yields the same keystream, so ciphertexts are stable
     // and XOR-comparable. AEAD callers must never reuse a nonce.

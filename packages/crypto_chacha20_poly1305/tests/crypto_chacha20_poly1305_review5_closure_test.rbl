@@ -209,13 +209,13 @@ test "exported internal key and nonce helpers normalize and copy inputs"
     expect C._cp_internal_key(key) to be key
     expect C._cp_internal_nonce(nonce) to be nonce
     // Every exported internal consumer agrees with the normalized baseline.
-    set baseline_otk to C._cp_one_time_key(key, nonce)
-    set baseline_xor to C._cp_counter_xor(key, 1, nonce, [0, 1, 2, 255])
-    set baseline_tag to C._cp_tag(key, nonce, [-0, 1], baseline_xor)
-    expect C._cp_one_time_key(nz_key, nz_nonce) to be baseline_otk
-    expect C._cp_counter_xor(nz_key, -0, nz_nonce, [-0, 1, 2, 255]) to be C._cp_counter_xor(key, 0, nonce, [0, 1, 2, 255])
-    expect C._cp_counter_xor(nz_key, 1, nz_nonce, [-0, 1, 2, 255]) to be baseline_xor
-    expect C._cp_tag(nz_key, nz_nonce, [-0, 1], baseline_xor) to be baseline_tag
+    set baseline_otk to C._cp_one_time_key(key, nonce, C.chacha20_poly1305_non_production_acknowledgment())
+    set baseline_xor to C._cp_counter_xor(key, 1, nonce, [0, 1, 2, 255], C.chacha20_poly1305_non_production_acknowledgment())
+    set baseline_tag to C._cp_tag(key, nonce, [-0, 1], baseline_xor, C.chacha20_poly1305_non_production_acknowledgment())
+    expect C._cp_one_time_key(nz_key, nz_nonce, C.chacha20_poly1305_non_production_acknowledgment()) to be baseline_otk
+    expect C._cp_counter_xor(nz_key, -0, nz_nonce, [-0, 1, 2, 255], C.chacha20_poly1305_non_production_acknowledgment()) to be C._cp_counter_xor(key, 0, nonce, [0, 1, 2, 255], C.chacha20_poly1305_non_production_acknowledgment())
+    expect C._cp_counter_xor(nz_key, 1, nz_nonce, [-0, 1, 2, 255], C.chacha20_poly1305_non_production_acknowledgment()) to be baseline_xor
+    expect C._cp_tag(nz_key, nz_nonce, [-0, 1], baseline_xor, C.chacha20_poly1305_non_production_acknowledgment()) to be baseline_tag
 end
 
 test "package guards reject malformed numeric-like values without host non-finite claims"
@@ -239,27 +239,19 @@ test "package guards reject malformed numeric-like values without host non-finit
         set work to C._cp_check_aead_work(bad, 0)
         expect work.ok to be no
         expect work.error_code to be "invalid_data"
-        set counter_xor to C._cp_counter_xor(key, bad, nonce, [])
+        set counter_xor to C._cp_counter_xor(key, bad, nonce, [], C.chacha20_poly1305_non_production_acknowledgment())
         expect counter_xor.ok to be no
         expect counter_xor.error_code to be "invalid_counter"
-        set caught to no
-        try
-            C._cp_bn_normalize([bad], 1)
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            expect contains(problem.message, "is not a finite number") to be no
-            set caught to yes
-        end
-        expect caught to be yes
-        set caught to no
-        try
-            C._cp_ct_negative(bad)
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            expect contains(problem.message, "is not a finite number") to be no
-            set caught to yes
-        end
-        expect caught to be yes
+        set norm_bad to C._cp_bn_normalize([bad], 1)
+        expect is_record(norm_bad) to be yes
+        expect norm_bad.ok to be no
+        expect norm_bad.error_code to be "invalid_input"
+        expect contains(norm_bad.error, "is not a finite number") to be no
+        set cn_bad to C._cp_ct_negative(bad)
+        expect is_record(cn_bad) to be yes
+        expect cn_bad.ok to be no
+        expect cn_bad.error_code to be "invalid_input"
+        expect contains(cn_bad.error, "is not a finite number") to be no
         set index to index + 1
     end
     // Valid finite boundaries remain accepted after hostile inputs.

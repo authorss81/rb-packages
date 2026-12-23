@@ -14,9 +14,9 @@ test "tracker authenticators use RFC 2104 HMAC-SHA256"
         set key1 to push(key1, 11)
         set index to index + 1
     end
-    expect C._cp_hmac_sha256_hex(key1, bytes.from_text("Hi There")) to be "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+    expect C._cp_hmac_sha256_hex(key1, bytes.from_text("Hi There"), C.chacha20_poly1305_non_production_acknowledgment()) to be "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
     // RFC 4231 test case 2: key = "Jefe", data = "what do ya want for nothing?".
-    expect C._cp_hmac_sha256_hex(bytes.from_text("Jefe"), bytes.from_text("what do ya want for nothing?")) to be "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    expect C._cp_hmac_sha256_hex(bytes.from_text("Jefe"), bytes.from_text("what do ya want for nothing?"), C.chacha20_poly1305_non_production_acknowledgment()) to be "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
     // RFC 4231 test case 6: key longer than the 64-byte SHA-256 block.
     set key6 to []
     set index to 0
@@ -24,10 +24,10 @@ test "tracker authenticators use RFC 2104 HMAC-SHA256"
         set key6 to push(key6, 170)
         set index to index + 1
     end
-    expect C._cp_hmac_sha256_hex(key6, bytes.from_text("Test Using Larger Than Block-Size Key - Hash Key First")) to be "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+    expect C._cp_hmac_sha256_hex(key6, bytes.from_text("Test Using Larger Than Block-Size Key - Hash Key First"), C.chacha20_poly1305_non_production_acknowledgment()) to be "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
     // Malformed helper inputs fail closed as empty text.
-    expect C._cp_hmac_sha256_hex("not-bytes", bytes.from_text("x")) to be ""
-    expect C._cp_hmac_sha256_hex([1], "not-bytes") to be ""
+    expect C._cp_hmac_sha256_hex("not-bytes", bytes.from_text("x"), C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_hmac_sha256_hex([1], "not-bytes", C.chacha20_poly1305_non_production_acknowledgment()) to be ""
     // Tracker entry MAC is HMAC-SHA256, policy can never deregister it, and it
     // is distinct from the legacy raw prefix-hash construction.
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
@@ -36,15 +36,15 @@ test "tracker authenticators use RFC 2104 HMAC-SHA256"
     expect seeded_entry.ok to be yes
     set entry to seeded_entry.tracker.entries[0]
     set nonce_id to hex.encode(nonce)
-    set entry_subkey_hex to C._cp_tracker_subkey_hex(key, "entry_mac")
-    set key_id_subkey_hex to C._cp_tracker_subkey_hex(key, "key_id")
+    set entry_subkey_hex to C._cp_tracker_subkey_hex(key, "entry_mac", C.chacha20_poly1305_non_production_acknowledgment())
+    set key_id_subkey_hex to C._cp_tracker_subkey_hex(key, "key_id", C.chacha20_poly1305_non_production_acknowledgment())
     expect key_id_subkey_hex is not entry_subkey_hex to be yes
     expect entry_subkey_hex is not hex.encode(key) to be yes
     expect entry.key_id to be key_id_subkey_hex
     expect entry.key_id is not hash_sha256("crypto_chacha20_poly1305:nonce_tracker:key_id:v2:" + hex.encode(key)) to be yes
-    set expected_mac to C._cp_hmac_sha256_hex(hex.decode(entry_subkey_hex), bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id))
+    set expected_mac to C._cp_hmac_sha256_hex(hex.decode(entry_subkey_hex), bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id), C.chacha20_poly1305_non_production_acknowledgment())
     expect entry.mac to be expected_mac
-    set direct_key_hmac to C._cp_hmac_sha256_hex(key, bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id))
+    set direct_key_hmac to C._cp_hmac_sha256_hex(key, bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id), C.chacha20_poly1305_non_production_acknowledgment())
     expect entry.mac is not direct_key_hmac to be yes
     set legacy_mac to hash_sha256("crypto_chacha20_poly1305:nonce_tracker:entry_mac:v2:" + hex.encode(key) + ":" + nonce_id)
     expect entry.mac is not legacy_mac to be yes
@@ -69,6 +69,7 @@ test "oversized hostile trackers fail closed before scanning"
     set template to C.chacha20_poly1305_nonce_tracker()
     set base to C.chacha20_poly1305_tracked_seal(template, key, nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect base.ok to be yes
+    set template to base.tracker
     set valid_entry to base.tracker.entries[0]
     // 1025 copies of an otherwise valid entry: the pre-check must reject on
     // length before duplicate detection, key-id work, or replay detection.
@@ -133,12 +134,12 @@ test "oversized hostile trackers fail closed before scanning"
     // semantics (replay nonce_reuse; fresh nonce tracker_limit).
     set distinct_nonces to []
     set index to 0
-    while index < 1024
+    while index < 1023
         set distinct_nonce to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, math.floor(index / 256), index % 256]
         set distinct_nonces to push(distinct_nonces, distinct_nonce)
         set index to index + 1
     end
-    set exact_registered to C._cp_tracker_register_nonces(template, key, distinct_nonces)
+    set exact_registered to C._cp_tracker_register_nonces(template, key, distinct_nonces, C.chacha20_poly1305_non_production_acknowledgment())
     expect exact_registered.ok to be yes
     set exact_tracker to exact_registered.tracker
     expect length(exact_tracker.entries) to be 1024

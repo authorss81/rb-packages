@@ -7,6 +7,18 @@ with exact integer arithmetic, and the RFC 8439 section 2.8 AEAD construction.
 It uses only Redblue integer, text, and list primitives: no native extensions,
 FFI bindings, or external processes are involved.
 
+## Production status
+
+This package is **non-production-only**. Pure interpreted Redblue cannot
+provide a formal constant-time execution guarantee or in-place memory
+zeroization, and no hardened backend is bundled. All `chacha20_poly1305_production_*`
+entry points fail closed and are marked non-production-only in
+`chacha20_poly1305_security_profile()` (`production_ready: no`,
+`non_production_only: yes`, `production_secret_use_allowed: no`,
+`hardened_backend_available: no`). Production secret use requires a separate
+platform-hardened constant-time backend with documented memory wiping; see
+`chacha20_poly1305_hardened_backend_requirement()`.
+
 ## Install and import
 
 The canonical module is `src/crypto_chacha20_poly1305.rbl`;
@@ -139,7 +151,10 @@ inputs.
 `nonce_reuse_safe`, `backend`, `threat_model`,
 `requires_hardened_backend_for_production`, `hardened_backend_available`,
 `production_entry_points_fail_closed`) for deployment policy and audit
-tooling. `chacha20_poly1305_hardened_backend_available()` returns `no`, and
+tooling. The profile also reports `production_ready_blockers` (missing
+platform-hardened constant-time binding, missing memory-zeroization primitive,
+and interpreter execution not being a formal constant-time guarantee), making
+the demotion machine-readable. `chacha20_poly1305_hardened_backend_available()` returns `no`, and
 `chacha20_poly1305_hardened_backend_requirement()` returns the machine-readable
 external backend contract (constant-time execution, documented memory wiping,
 and the production entry-point list). The `chacha20_poly1305_production_*`
@@ -199,29 +214,36 @@ accepts the full 32-bit range.
 
 ## Side-channel and timing model
 
-This package does not make a formal constant-time guarantee, because Redblue is
-an interpreter over immutable runtime values. The cryptographic paths have
-nevertheless been hardened to remove secret-indexed lookup tables and
-secret-dependent loop counts/branches from byte XOR and Poly1305 limb
-arithmetic:
+This package does not make a formal constant-time or branch-free guarantee,
+because Redblue is an interpreter over immutable runtime values and its host
+timing/cache behaviour is not controlled. Directly reachable helper seams also
+validate operand types/ranges/carries with data-dependent branches, including
+on Poly1305 limb values, so secret-independent control flow is NOT claimed.
+Within that explicit non-production limit, the implementation avoids
+secret-indexed lookup tables and uses fixed-iteration loops in byte XOR and
+Poly1305 limb arithmetic:
 
 - Tag comparison (`_cp_constant_equal`) iterates all bytes without early exit
-  for equal-length list inputs. Type checks and unequal-length inputs return
-  early, so the helper is not independently constant-time; decrypt callers
-  prevalidate the fixed 16-byte tag length before comparison.
+  for equal-length prevalidated byte lists. Type/range checks and
+  unequal-length inputs return early, so the helper is not independently
+  constant-time; decrypt callers prevalidate the fixed 16-byte tag length and
+  byte values before comparison.
 - Byte XOR in the cipher core no longer uses a lookup table. `_cp_xor8` /
-  `_cp_xor32` decompose operands bitwise with fixed-iteration arithmetic loops
-  and combine bits with branch-free arithmetic. Exception: HMAC block-pad
-  derivation uses a fixed 16x16 nibble XOR table indexed by key nibbles for
-  bounded performance, so this package does not claim constant-time execution
-  for HMAC-derived tracker authenticators either.
+  `_cp_xor32` decompose operands bitwise with fixed-iteration arithmetic loops.
+  Directly reachable helper seams validate operands fail-closed before the
+  arithmetic, so these functions are not branch-free. HMAC block-pad
+  derivation uses fixed unrolled arithmetic XOR (no secret-indexed lookup
+  table), though the validation dispatch and interpreter still prevent any
+  formal constant-time claim for HMAC-derived tracker authenticators.
 - Poly1305 normalization and reduction use fixed-width (`CP_WIDE_LIMBS = 30`)
-  limb arrays, fixed iteration counts, fixed fold/normalize rounds, and a
-  branch-free final subtraction modulo `2^130 - 5`. Secret limb values do not
-  control loop iteration counts or comparison/subtraction branches.
-- Message/block loop counts depend on public input lengths, and validation
-  paths use public shape checks. Host interpreter and arithmetic implementation
-  details may still vary by platform.
+  limb arrays, fixed iteration counts, fixed fold/normalize rounds, and an
+  arithmetic-mask final subtraction modulo `2^130 - 5`. However, the reachable
+  normalization/low-byte/padding seams validate limb values with
+  data-dependent branches, so this path is explicitly not claimed branch-free
+  or constant-time. Secret limb values can therefore influence those
+  validation branches; production secret use remains prohibited.
+- Message/block loop counts depend on public input lengths. Host interpreter
+  and arithmetic implementation details may still vary by platform.
 
 **Non-production security boundary:** this implementation is suitable for
 interoperability, RFC test vectors, and deployments where local
@@ -272,7 +294,7 @@ mutating finalize seam:
   encrypt, and return `{nonce, ciphertext, tag}` or `{nonce, sealed}`. Callers
   must persist the returned nonce with the ciphertext/tag.
 - `chacha20_poly1305_nonce_tracker()` creates caller-threaded immutable
-  nonce-reuse state (tracker format version 3). The tracker header is
+  nonce-reuse state (tracker format version 3, with all tracker secret/KDF/header/entry-MAC domains derived from one canonical `v3` version constant). The tracker header is
   `{kind, version, secret, entries, mac}`: `secret` is a per-tracker 32-byte
   hex secret and `mac` is an HMAC-SHA256 over a canonical digest of the complete
   structurally-valid entry list. Header authentication runs after structural
@@ -284,8 +306,10 @@ mutating finalize seam:
   authenticator (`mac`), never raw key material. Independent 32-byte subkeys
   for `key_id` and `entry_mac` are derived from the AEAD key through a
   domain-separated HMAC-SHA256 KDF; the AEAD key is never used directly as an
-  HMAC key. The per-tracker secret is combined with the module-private process
-  secret when authenticating or re-authenticating tracker headers, so copying
+  HMAC key. The per-tracker secret is combined with the process secret held in a
+  module-scoped binding that is not readable through the imported namespace
+  (the namespace exposes module functions, not bindings/constants) when
+  authenticating or re-authenticating tracker headers, so copying
   `tracker.secret` alone is not sufficient to forge a valid header; no external
   header-signing, runtime-secret, provenance-minting, or generator-state-MAC
   signing oracle helper is exposed. Key fingerprints are deterministic, so AEAD keys MUST have at least
@@ -303,30 +327,66 @@ mutating finalize seam:
   key+nonce pair with `error_code: "nonce_reuse"` before any crypto work;
   `_tracked_seal_unique` mints, records, and returns a fresh nonce. Tracked
   result companions always return complete typed result records with safe
-  empty output fields on failure (including `nonce: [], sealed: []` for
-  `_tracked_seal_unique` failures), preserve/echo the caller-threaded tracker on
-  every pre-registration and post-registration error and exception path so a
-  transient failure cannot wipe consumed nonces, and catch unexpected internal
-  errors as `internal_error`. Each call returns the updated tracker, and the
-  input tracker value is never mutated. Trackers are capped at 1024 entries
-  (`tracker_limit`), after which callers should rotate keys and start a new
-  tracker.
+  empty output fields on failure (including `nonce: [], sealed: [],
+  ciphertext: [], tag: []` for `_tracked_seal_unique` failures), preserve/echo
+  the caller-threaded tracker on every pre-registration and post-registration
+  error and exception path so a transient failure cannot wipe consumed nonces,
+  and catch unexpected internal errors as `internal_error`. Each call returns
+  the updated tracker, and the input tracker value is never mutated. Trackers
+  are capped at 1024 entries (`tracker_limit`), after which callers should
+  rotate keys and start a new tracker. The earliest entry's key is the primary
+  owner; additional keys are bounded secondary tenants (at most 8 distinct
+  secondary keys and 64 total secondary entries), so flooding under arbitrary
+  fresh keys cannot exhaust the primary owner's capacity.
 - **Tracker threat model:** the tracker record, including its header secret, is
   trusted caller-threaded state. The header MAC protects entries against
   modification or flooding by parties who do not know the tracker secret, but
   an attacker who can supply an arbitrary tracker (or replace its secret) can
   cause fail-closed `invalid_tracker`/denial of service, and rollback to an
-  older tracker snapshot cannot be detected. Those cases are outside this
-  package's integrity model; production use requires a trusted atomic external
-  nonce store and protection of the tracker value/secret.
+  older tracker snapshot cannot be detected by the base tracked APIs. Those
+  cases are outside this package's integrity model; production use requires a
+  trusted atomic external nonce store and protection of the tracker
+  value/secret. `chacha20_poly1305_trusted_store_contract()` mints a
+  process-bound capability token describing the required external store
+  properties (atomic compare-and-swap, durable monotonic versioning, and a
+  trusted process-bound store). `chacha20_poly1305_enforced_tracked_seal()` and
+  `chacha20_poly1305_enforced_tracked_encrypt()` require a valid contract token
+  and maintain a bounded process-local high-water ledger of consumed
+  tracker/key/nonce identities (independent of the mintable contract MAC, so a
+  fresh contract cannot bypass rollback detection), with per-contract capacity
+  accounting so one full contract does not disable unrelated callers. Same-
+  process rollback replay is rejected with `nonce_reuse` even when the
+  rolled-back tracker snapshot is validly authenticated.
+  Cross-process rollback durability still depends on actually using the
+  supplied trusted atomic store; the contract token is a fail-closed policy
+  gate, not a substitute for that store.
 - `chacha20_poly1305_require_production_safe()` always fails closed with
   `non_production`, reinforcing that this package must deploy behind a
   platform-hardened constant-time backend with documented memory wiping for
   production secrets.
 - `chacha20_poly1305_security_profile()` now also reports
-  `nonce_reuse_guard_available: yes`, the nonce generator/tracker exports, and
-  a `nonce_policy` record. `nonce_reuse_safe` remains `no` for the raw API,
-  which still accepts arbitrary caller nonces.
+  `nonce_reuse_guard_available: yes`, the nonce generator/tracker exports, the
+  enforced trusted-store contract exports/fields (including
+  `trusted_store_contract_required_for_enforced_apis: yes`,
+  `enforced_apis_process_local_rollback_ledger: yes`,
+  `enforced_apis_cross_process_rollback_requires_store: yes`, and
+  `production_nonce_reuse_safe: no`), and a `nonce_policy` record.
+  `nonce_reuse_safe` remains `no` for the raw API, which still accepts
+  arbitrary caller nonces.
+- The module-scope process secret is initialized lazily on first authenticated
+  state use through guarded UUID/digest bootstrap helpers, so import performs no
+  host CSPRNG/hash/regex work and any host anomaly or malformed bootstrap sample
+  leaves a fail-closed unavailable secret; no exposed helper returns the
+  process-secret hex. Directly reachable `_cp_copy_list`,
+  `_cp_slice`, and `_cp_wipe` list helpers hard-bound input length to 4112
+  entries (maximum accepted payload plus tag) and reject malformed, negative,
+  non-whole, or oversized inputs before any copy loop.
+- `chacha20_poly1305_hardened_backend_binding()` explicitly reports the
+  production backend boundary: `available: no`, `fail_closed: yes`,
+  `constant_time_guarantee: no`, and `zeroization_guarantee: no`.
+  `chacha20_poly1305_hardened_backend_requirement()` describes the external
+  hardened contract, and all `chacha20_poly1305_production_*` entry points fail
+  closed with `non_production`.
 
 ## Error-state handling and reentrancy
 

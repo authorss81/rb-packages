@@ -130,14 +130,14 @@ test "HMAC helper rejects non-byte elements in key and message"
     import crypto_chacha20_poly1305 to C
     set valid_key to [1, 2, 3]
     set valid_msg to [4, 5, 6]
-    expect C._cp_hmac_sha256_hex(valid_key, valid_msg) is not "" to be yes
+    expect C._cp_hmac_sha256_hex(valid_key, valid_msg, C.chacha20_poly1305_non_production_acknowledgment()) is not "" to be yes
     set bad_values to [[999], [-1], [1.5], ["1"], [nothing], [[1]], [1, 300, 2]]
     set index to 0
     while index < length(bad_values)
         set bad to bad_values[index]
-        expect C._cp_hmac_sha256_hex(bad, valid_msg) to be ""
-        expect C._cp_hmac_sha256_hex(valid_key, bad) to be ""
-        expect C._cp_hmac_sha256_hex(chain(valid_key, bad), valid_msg) to be ""
+        expect C._cp_hmac_sha256_hex(bad, valid_msg, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+        expect C._cp_hmac_sha256_hex(valid_key, bad, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+        expect C._cp_hmac_sha256_hex(chain(valid_key, bad), valid_msg, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
         set index to index + 1
     end
     // Long key path also rejects malformed byte content before hashing.
@@ -148,7 +148,7 @@ test "HMAC helper rejects non-byte elements in key and message"
         set index to index + 1
     end
     set long_bad to push(long_bad, 300)
-    expect C._cp_hmac_sha256_hex(long_bad, valid_msg) to be ""
+    expect C._cp_hmac_sha256_hex(long_bad, valid_msg, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
     // Explicit key/message byte caps fail closed before probe/copy work.
     set over_key to []
     set index to 0
@@ -156,14 +156,14 @@ test "HMAC helper rejects non-byte elements in key and message"
         set over_key to push(over_key, 1)
         set index to index + 1
     end
-    expect C._cp_hmac_sha256_hex(over_key, valid_msg) to be ""
+    expect C._cp_hmac_sha256_hex(over_key, valid_msg, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
     set over_message to []
     set index to 0
     while index < 65537
         set over_message to push(over_message, 1)
         set index to index + 1
     end
-    expect C._cp_hmac_sha256_hex(valid_key, over_message) to be ""
+    expect C._cp_hmac_sha256_hex(valid_key, over_message, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
 end
 
 test "post-registration encryption failures preserve consumed-nonce tracker state"

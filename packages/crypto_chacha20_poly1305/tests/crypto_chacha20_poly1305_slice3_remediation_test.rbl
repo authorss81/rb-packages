@@ -110,14 +110,10 @@ test "internal indicator and arithmetic helpers fail closed on invalid inputs"
     set index to 0
     while index < length(block_cases)
         set current to block_cases[index]
-        set caught to no
-        try
-            C._cp_bn_from_block(current.data, current.offset, current.count, current.one_at)
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: " + current.kind + ":") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set block_result to C._cp_bn_from_block(current.data, current.offset, current.count, current.one_at)
+        expect is_record(block_result) to be yes
+        expect block_result.ok to be no
+        expect block_result.error_code to be current.kind
         set index to index + 1
     end
     // one_at marks the byte immediately after the 1-byte data slice at index 1:
@@ -135,14 +131,10 @@ test "internal indicator and arithmetic helpers fail closed on invalid inputs"
     set index to 0
     while index < length(normalize_cases)
         set current to normalize_cases[index]
-        set caught to no
-        try
-            C._cp_bn_normalize(current.values, current.width)
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: " + current.kind + ":") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set norm_result to C._cp_bn_normalize(current.values, current.width)
+        expect is_record(norm_result) to be yes
+        expect norm_result.ok to be no
+        expect norm_result.error_code to be current.kind
         set index to index + 1
     end
     expect C._cp_bn_normalize([8192, 1], 3) to be [0, 2, 0]
@@ -156,14 +148,10 @@ test "internal indicator and arithmetic helpers fail closed on invalid inputs"
     set index to 0
     while index < length(low_cases)
         set current to low_cases[index]
-        set caught to no
-        try
-            C._cp_bn_low_bytes(current.values, current.count)
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: " + current.kind + ":") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set low_result to C._cp_bn_low_bytes(current.values, current.count)
+        expect is_record(low_result) to be yes
+        expect low_result.ok to be no
+        expect low_result.error_code to be current.kind
         set index to index + 1
     end
     expect C._cp_bn_low_bytes([1], 2) to be [1, 0]

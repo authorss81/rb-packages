@@ -9,18 +9,15 @@
 
 test "exported limb helpers cap width, count, and limb magnitude"
     import crypto_chacha20_poly1305 to C
-    // Width is capped at the fixed 30-limb reduction workspace.
+    // Width is capped at the fixed 30-limb reduction workspace and malformed
+    // direct calls now return typed error records instead of raising.
     set width_cases to [31, 64, 1000000]
     set index to 0
     while index < length(width_cases)
-        set caught to no
-        try
-            C._cp_bn_normalize([1], width_cases[index])
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set r to C._cp_bn_normalize([1], width_cases[index])
+        expect is_record(r) to be yes
+        expect r.ok to be no
+        expect r.error_code to be "invalid_input"
         set index to index + 1
     end
     // Inputs longer than the workspace are rejected before iteration.
@@ -30,26 +27,16 @@ test "exported limb helpers cap width, count, and limb magnitude"
         set too_many to push(too_many, 0)
         set index to index + 1
     end
-    set caught to no
-    try
-        C._cp_bn_normalize(too_many, 30)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input:") to be yes
-        set caught to yes
-    end
-    expect caught to be yes
+    set r_too_many to C._cp_bn_normalize(too_many, 30)
+    expect r_too_many.ok to be no
+    expect r_too_many.error_code to be "invalid_input"
     // Individual limbs must be bounded non-negative whole numbers.
     set bad_limbs to [-1, 1.5, "1", yes, nothing, [1], 1099511627777]
     set index to 0
     while index < length(bad_limbs)
-        set caught to no
-        try
-            C._cp_bn_normalize([bad_limbs[index]], 1)
-        catch error of Runtime problem
-            expect contains(problem.message, "invalid_input:") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set r to C._cp_bn_normalize([bad_limbs[index]], 1)
+        expect r.ok to be no
+        expect r.error_code to be "invalid_input"
         set index to index + 1
     end
     // Negative zero normalizes to zero, and the documented maximum limb is
@@ -64,61 +51,31 @@ test "exported limb helpers cap width, count, and limb magnitude"
     set narrow_widths to [1, 2, 3]
     set index to 0
     while index < length(narrow_widths)
-        set caught to no
-        try
-            C._cp_bn_normalize([max_limb], narrow_widths[index])
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            expect contains(problem.message, "carry") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set r to C._cp_bn_normalize([max_limb], narrow_widths[index])
+        expect r.ok to be no
+        expect r.error_code to be "invalid_input"
+        expect contains(r.error, "carry") to be yes
         set index to index + 1
     end
     // Carry-out cases from smaller chained limbs are also rejected.
-    set caught to no
-    try
-        C._cp_bn_normalize([8192], 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input:") to be yes
-        set caught to yes
-    end
-    expect caught to be yes
+    set r_carry to C._cp_bn_normalize([8192], 1)
+    expect r_carry.ok to be no
+    expect r_carry.error_code to be "invalid_input"
     expect C._cp_bn_normalize([8192], 2) to be [0, 1]
-    set caught to no
-    try
-        C._cp_bn_normalize([8192, 8191], 2)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input:") to be yes
-        set caught to yes
-    end
-    expect caught to be yes
+    set r_carry2 to C._cp_bn_normalize([8192, 8191], 2)
+    expect r_carry2.ok to be no
+    expect r_carry2.error_code to be "invalid_input"
     expect C._cp_bn_normalize([8192, 8191], 3) to be [0, 0, 1]
     // low_bytes applies the same limb and list-shape validation.
-    set caught to no
-    try
-        C._cp_bn_low_bytes([-1], 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input:") to be yes
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        C._cp_bn_low_bytes([1.5], 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input:") to be yes
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        C._cp_bn_low_bytes(too_many, 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input:") to be yes
-        set caught to yes
-    end
-    expect caught to be yes
+    set r_low1 to C._cp_bn_low_bytes([-1], 1)
+    expect r_low1.ok to be no
+    expect r_low1.error_code to be "invalid_input"
+    set r_low2 to C._cp_bn_low_bytes([1.5], 1)
+    expect r_low2.ok to be no
+    expect r_low2.error_code to be "invalid_input"
+    set r_low3 to C._cp_bn_low_bytes(too_many, 1)
+    expect r_low3.ok to be no
+    expect r_low3.error_code to be "invalid_input"
     expect C._cp_bn_low_bytes([1, 0], 2) to be [1, 0]
 end
 

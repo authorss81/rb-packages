@@ -6,14 +6,14 @@ test "_cp_counter_xor validates byte lists and enforces work/framing caps"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
-    set valid to C._cp_counter_xor(key, 1, nonce, [1, 2, 3])
+    set valid to C._cp_counter_xor(key, 1, nonce, [1, 2, 3], C.chacha20_poly1305_non_production_acknowledgment())
     expect length(valid) to be 3
     expect valid to be C.chacha20_xor(key, 1, nonce, [1, 2, 3], C.chacha20_poly1305_non_production_acknowledgment())
     // Malformed byte values fail typed before _cp_xor8 arithmetic.
     set bad_lists to [[-1], [256], [1.5], ["1"], [nothing], [1, 2, 300], [[1]]]
     set index to 0
     while index < length(bad_lists)
-        set result to C._cp_counter_xor(key, 1, nonce, bad_lists[index])
+        set result to C._cp_counter_xor(key, 1, nonce, bad_lists[index], C.chacha20_poly1305_non_production_acknowledgment())
         expect result.ok to be no
         expect result.error_code to be "invalid_data"
         set index to index + 1
@@ -25,9 +25,9 @@ test "_cp_counter_xor validates byte lists and enforces work/framing caps"
         set at_cap to push(at_cap, index % 256)
         set index to index + 1
     end
-    expect length(C._cp_counter_xor(key, 1, nonce, at_cap)) to be 4096
+    expect length(C._cp_counter_xor(key, 1, nonce, at_cap, C.chacha20_poly1305_non_production_acknowledgment())) to be 4096
     set over_work to chain(at_cap, [0])
-    set over_work_result to C._cp_counter_xor(key, 1, nonce, over_work)
+    set over_work_result to C._cp_counter_xor(key, 1, nonce, over_work, C.chacha20_poly1305_non_production_acknowledgment())
     expect over_work_result.ok to be no
     expect over_work_result.error_code to be "work_limit"
     // Over-framing remains length_limit even with malformed byte values.
@@ -37,7 +37,7 @@ test "_cp_counter_xor validates byte lists and enforces work/framing caps"
         set over_framing to push(over_framing, 300)
         set index to index + 1
     end
-    set framing_result to C._cp_counter_xor(key, 1, nonce, over_framing)
+    set framing_result to C._cp_counter_xor(key, 1, nonce, over_framing, C.chacha20_poly1305_non_production_acknowledgment())
     expect framing_result.ok to be no
     expect framing_result.error_code to be "length_limit"
 end
@@ -46,18 +46,18 @@ test "_cp_tag validates AAD and ciphertext byte values before MAC"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
-    set baseline to C._cp_tag(key, nonce, [], [])
+    set baseline to C._cp_tag(key, nonce, [], [], C.chacha20_poly1305_non_production_acknowledgment())
     expect length(baseline) to be 16
     set sealed to C.chacha20_poly1305_encrypt_result(key, nonce, "hello", [], C.chacha20_poly1305_non_production_acknowledgment())
-    expect C._cp_tag(key, nonce, [], sealed.ciphertext) to be sealed.tag
+    expect C._cp_tag(key, nonce, [], sealed.ciphertext, C.chacha20_poly1305_non_production_acknowledgment()) to be sealed.tag
     set bad_values to [[-1], [256], [1.5], ["1"], [nothing], [[1]]]
     set index to 0
     while index < length(bad_values)
         set bad to bad_values[index]
-        set bad_aad to C._cp_tag(key, nonce, bad, [])
+        set bad_aad to C._cp_tag(key, nonce, bad, [], C.chacha20_poly1305_non_production_acknowledgment())
         expect bad_aad.ok to be no
         expect bad_aad.error_code to be "invalid_data"
-        set bad_ct to C._cp_tag(key, nonce, [], bad)
+        set bad_ct to C._cp_tag(key, nonce, [], bad, C.chacha20_poly1305_non_production_acknowledgment())
         expect bad_ct.ok to be no
         expect bad_ct.error_code to be "invalid_data"
         set index to index + 1
@@ -69,7 +69,7 @@ test "_cp_tag validates AAD and ciphertext byte values before MAC"
         set over_work to push(over_work, 300)
         set index to index + 1
     end
-    set over_work_result to C._cp_tag(key, nonce, over_work, [])
+    set over_work_result to C._cp_tag(key, nonce, over_work, [], C.chacha20_poly1305_non_production_acknowledgment())
     expect over_work_result.ok to be no
     expect over_work_result.error_code to be "work_limit"
     set over_framing to []
@@ -78,7 +78,7 @@ test "_cp_tag validates AAD and ciphertext byte values before MAC"
         set over_framing to push(over_framing, 0)
         set index to index + 1
     end
-    set framing_result to C._cp_tag(key, nonce, [], over_framing)
+    set framing_result to C._cp_tag(key, nonce, [], over_framing, C.chacha20_poly1305_non_production_acknowledgment())
     expect framing_result.ok to be no
     expect framing_result.error_code to be "length_limit"
 end

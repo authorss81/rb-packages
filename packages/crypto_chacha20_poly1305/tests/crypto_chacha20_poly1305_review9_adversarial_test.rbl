@@ -171,14 +171,28 @@ test "tracker header MAC rejects forged foreign entries and entry-set flooding"
     expect deleted_result.error_code to be "invalid_tracker"
     expect contains(deleted_result.error, "header authentication failed") to be yes
     expect deleted_result.ciphertext to be []
-    // Forged re-authenticated header using a publicly computable HMAC over the
-    // victim secret handle is also rejected.
-    set fake_header_mac to C._cp_hmac_sha256_hex(hex.decode(victim_tracker.secret), bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:header_mac:hmac_sha256:v4:reauthenticated"))
+    // Forged re-authenticated header using the CURRENT v3 domain and the
+    // public per-tracker secret handle as a guessed HMAC key. Production
+    // derives the header key from the unreadable process-local module secret,
+    // so this current-domain forgery over the canonical empty-entries digest
+    // must fail header authentication exactly like any other tamper.
+    set empty_digest to hash_sha256("crypto_chacha20_poly1305:nonce_tracker:entries_digest:v3:0:")
+    set fake_header_key to C._cp_hmac_sha256_hex(hex.decode(victim_tracker.secret), bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:header_key:v3:" + victim_tracker.secret), C.chacha20_poly1305_non_production_acknowledgment())
+    set fake_header_mac to C._cp_hmac_sha256_hex(hex.decode(fake_header_key), bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:header_mac:hmac_sha256:v3:" + empty_digest), C.chacha20_poly1305_non_production_acknowledgment())
     set forged_reauth_tracker to {kind: victim_tracker.kind, version: victim_tracker.version, secret: victim_tracker.secret, entries: [], mac: fake_header_mac}
     set reauth_result to C.chacha20_poly1305_tracked_encrypt_result(forged_reauth_tracker, victim_key, victim_nonce, "replay", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect reauth_result.ok to be no
     expect reauth_result.error_code to be "invalid_tracker"
     expect contains(reauth_result.error, "header authentication failed") to be yes
+    // Same current-domain forgery over a non-empty victim entry set is also
+    // rejected, preventing entry-set re-authentication/replay.
+    set victim_digest to hash_sha256("crypto_chacha20_poly1305:nonce_tracker:entries_digest:v3:1:" + victim_entry.key_id + victim_entry.nonce + victim_entry.mac)
+    set fake_header_mac_nonempty to C._cp_hmac_sha256_hex(hex.decode(fake_header_key), bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:header_mac:hmac_sha256:v3:" + victim_digest), C.chacha20_poly1305_non_production_acknowledgment())
+    set forged_reauth_nonempty to {kind: victim_tracker.kind, version: victim_tracker.version, secret: victim_tracker.secret, entries: [victim_entry], mac: fake_header_mac_nonempty}
+    set reauth_nonempty_result to C.chacha20_poly1305_tracked_encrypt_result(forged_reauth_nonempty, victim_key, victim_nonce, "replay", [], C.chacha20_poly1305_non_production_acknowledgment())
+    expect reauth_nonempty_result.ok to be no
+    expect reauth_nonempty_result.error_code to be "invalid_tracker"
+    expect contains(reauth_nonempty_result.error, "header authentication failed") to be yes
     // The untouched victim tracker remains fully functional.
     set victim_ok to C.chacha20_poly1305_tracked_seal(victim_tracker, victim_key, fresh_nonce, "ok", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect victim_ok.ok to be yes
@@ -209,15 +223,15 @@ test "tracker keys are domain-separated and tracked results preserve state on al
     set seeded_entry to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key, nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect seeded_entry.ok to be yes
     set entry to seeded_entry.tracker.entries[0]
-    set key_id_subkey to C._cp_tracker_subkey_hex(key, "key_id")
-    set entry_subkey to C._cp_tracker_subkey_hex(key, "entry_mac")
+    set key_id_subkey to C._cp_tracker_subkey_hex(key, "key_id", C.chacha20_poly1305_non_production_acknowledgment())
+    set entry_subkey to C._cp_tracker_subkey_hex(key, "entry_mac", C.chacha20_poly1305_non_production_acknowledgment())
     expect key_id_subkey is not entry_subkey to be yes
     expect key_id_subkey is not hex.encode(key) to be yes
     expect entry_subkey is not hex.encode(key) to be yes
     expect entry.key_id to be key_id_subkey
     expect entry.key_id is not hash_sha256("crypto_chacha20_poly1305:nonce_tracker:key_id:v2:" + hex.encode(key)) to be yes
-    set raw_key_mac to C._cp_hmac_sha256_hex(key, bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id))
-    set derived_mac to C._cp_hmac_sha256_hex(hex.decode(entry_subkey), bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id))
+    set raw_key_mac to C._cp_hmac_sha256_hex(key, bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id), C.chacha20_poly1305_non_production_acknowledgment())
+    set derived_mac to C._cp_hmac_sha256_hex(hex.decode(entry_subkey), bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id), C.chacha20_poly1305_non_production_acknowledgment())
     expect entry.mac to be derived_mac
     expect entry.mac is not raw_key_mac to be yes
     // Post-registration core failures preserve the consumed nonce in every

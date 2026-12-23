@@ -35,10 +35,10 @@ test "prepared counter xor seam validates trusted inputs fail-closed"
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce to hex.decode("0102030405060708090a0b0c")
     // Existing public XOR output remains authoritative and identical.
-    set valid to C._cp_counter_xor_prepared(key, 1, nonce, [1, 2, 3])
+    set valid to C._cp_counter_xor_prepared(key, 1, nonce, [1, 2, 3], C.chacha20_poly1305_non_production_acknowledgment())
     expect length(valid) to be 3
     expect valid to be C.chacha20_xor(key, 1, nonce, [1, 2, 3], C.chacha20_poly1305_non_production_acknowledgment())
-    set bad_key to C._cp_counter_xor_prepared([1, 2], 1, nonce, [1])
+    set bad_key to C._cp_counter_xor_prepared([1, 2], 1, nonce, [1], C.chacha20_poly1305_non_production_acknowledgment())
     expect bad_key.ok to be no
     expect bad_key.error_code to be "invalid_key"
     set prefix_key to []
@@ -47,22 +47,22 @@ test "prepared counter xor seam validates trusted inputs fail-closed"
         set prefix_key to push(prefix_key, key[key_index])
         set key_index to key_index + 1
     end
-    set bad_key_bytes to C._cp_counter_xor_prepared(push(prefix_key, 300), 1, nonce, [1])
+    set bad_key_bytes to C._cp_counter_xor_prepared(push(prefix_key, 300), 1, nonce, [1], C.chacha20_poly1305_non_production_acknowledgment())
     expect bad_key_bytes.ok to be no
     expect bad_key_bytes.error_code to be "invalid_key"
-    set bad_counter to C._cp_counter_xor_prepared(key, -1, nonce, [1])
+    set bad_counter to C._cp_counter_xor_prepared(key, -1, nonce, [1], C.chacha20_poly1305_non_production_acknowledgment())
     expect bad_counter.ok to be no
     expect bad_counter.error_code to be "invalid_counter"
-    set bad_counter_type to C._cp_counter_xor_prepared(key, "1", nonce, [1])
+    set bad_counter_type to C._cp_counter_xor_prepared(key, "1", nonce, [1], C.chacha20_poly1305_non_production_acknowledgment())
     expect bad_counter_type.ok to be no
     expect bad_counter_type.error_code to be "invalid_counter"
-    set bad_nonce to C._cp_counter_xor_prepared(key, 1, [1], [1])
+    set bad_nonce to C._cp_counter_xor_prepared(key, 1, [1], [1], C.chacha20_poly1305_non_production_acknowledgment())
     expect bad_nonce.ok to be no
     expect bad_nonce.error_code to be "invalid_nonce"
-    set bad_data to C._cp_counter_xor_prepared(key, 1, nonce, [300])
+    set bad_data to C._cp_counter_xor_prepared(key, 1, nonce, [300], C.chacha20_poly1305_non_production_acknowledgment())
     expect bad_data.ok to be no
     expect bad_data.error_code to be "invalid_data"
-    set bad_data_type to C._cp_counter_xor_prepared(key, 1, nonce, "abc")
+    set bad_data_type to C._cp_counter_xor_prepared(key, 1, nonce, "abc", C.chacha20_poly1305_non_production_acknowledgment())
     expect bad_data_type.ok to be no
     expect bad_data_type.error_code to be "invalid_data"
 end
@@ -73,14 +73,10 @@ test "constant-time limb conversion seams reject hostile direct inputs"
     set bad_inputs to ["abc", nothing, 5, {a: 1}, [300], [-1], [1.5], [nothing]]
     set index to 0
     while index < length(bad_inputs)
-        set caught to no
-        try
-            C._cp_bn_from_bytes_le_ct(bad_inputs[index])
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305:") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set conv_result to C._cp_bn_from_bytes_le_ct(bad_inputs[index])
+        expect is_record(conv_result) to be yes
+        expect conv_result.ok to be no
+        expect conv_result.error_code to be "invalid_data"
         set index to index + 1
     end
     set too_long to []
@@ -89,14 +85,10 @@ test "constant-time limb conversion seams reject hostile direct inputs"
         set too_long to push(too_long, 0)
         set index to index + 1
     end
-    set caught_long to no
-    try
-        C._cp_bn_from_bytes_le_ct(too_long)
-    catch error of Runtime problem
-        expect contains(problem.message, "crypto_chacha20_poly1305:") to be yes
-        set caught_long to yes
-    end
-    expect caught_long to be yes
+    set conv_long to C._cp_bn_from_bytes_le_ct(too_long)
+    expect is_record(conv_long) to be yes
+    expect conv_long.ok to be no
+    expect conv_long.error_code to be "invalid_data"
     // Block seam rejects malformed types, bounds, and byte values.
     set bad_block_calls to [
         ["not-list", 0, 16, 16],
@@ -108,14 +100,10 @@ test "constant-time limb conversion seams reject hostile direct inputs"
     set index to 0
     while index < length(bad_block_calls)
         set call to bad_block_calls[index]
-        set caught_block to no
-        try
-            C._cp_bn_from_block_ct(call[0], call[1], call[2], call[3])
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305:") to be yes
-            set caught_block to yes
-        end
-        expect caught_block to be yes
+        set block_result to C._cp_bn_from_block_ct(call[0], call[1], call[2], call[3])
+        expect is_record(block_result) to be yes
+        expect block_result.ok to be no
+        expect block_result.error_code to be "invalid_data"
         set index to index + 1
     end
     // Low-byte seam rejects malformed limbs and counts fail-closed.
@@ -129,14 +117,10 @@ test "constant-time limb conversion seams reject hostile direct inputs"
     set index to 0
     while index < length(bad_low_calls)
         set call to bad_low_calls[index]
-        set caught_low to no
-        try
-            C._cp_bn_low_bytes_ct(call[0], call[1])
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305:") to be yes
-            set caught_low to yes
-        end
-        expect caught_low to be yes
+        set low_result to C._cp_bn_low_bytes_ct(call[0], call[1])
+        expect is_record(low_result) to be yes
+        expect low_result.ok to be no
+        expect low_result.error_code to be "invalid_input"
         set index to index + 1
     end
 end

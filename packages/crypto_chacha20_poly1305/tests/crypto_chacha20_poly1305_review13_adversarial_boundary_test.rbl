@@ -165,7 +165,7 @@ test "forged trackers via exported helpers remain rejected"
     expect seeded.ok to be yes
     set tracker to seeded.tracker
     set victim_entry to tracker.entries[0]
-    set forged_mac to C._cp_tracker_entry_mac(key, hex.encode(fresh_nonce))
+    set forged_mac to C._cp_tracker_entry_mac(key, hex.encode(fresh_nonce), C.chacha20_poly1305_non_production_acknowledgment())
     expect length(forged_mac) to be 64
     set forged_entry to {key_id: victim_entry.key_id, nonce: hex.encode(fresh_nonce), mac: forged_mac}
     set forged_entries to [victim_entry, forged_entry]
@@ -208,7 +208,7 @@ test "provenance and generator-state forgery fail closed"
     set forged_provenance to {nonce: derived.nonce, mac: zero_mac}
     expect C._cp_nonce_generator_step(gen, forged_provenance, "ctx").error_code to be "random_source_failed"
     // A MAC computed under an attacker-guessed key is not accepted.
-    set guessed_mac to C._cp_hmac_sha256_hex(bytes.from_text("attacker-key"), bytes.from_text("crypto_chacha20_poly1305:nonce_generator:entropy_provenance:v1:" + hex.encode(derived.nonce)))
+    set guessed_mac to C._cp_hmac_sha256_hex(bytes.from_text("attacker-key"), bytes.from_text("crypto_chacha20_poly1305:nonce_generator:entropy_provenance:v1:" + hex.encode(derived.nonce)), C.chacha20_poly1305_non_production_acknowledgment())
     set guessed_provenance to {nonce: derived.nonce, mac: guessed_mac}
     expect C._cp_nonce_generator_step(gen, guessed_provenance, "ctx").error_code to be "random_source_failed"
     // Malformed provenance shapes fail closed without raw runtime errors.
@@ -251,108 +251,53 @@ test "malformed arithmetic, limb, and hex helpers fail closed"
     expect length(big_hex) to be 4096
     expect C._cp_hex_equal_ct(big_hex, big_hex) to be no
     expect C._cp_is_canonical_hex(big_hex, 4096) to be no
-    // Rotation rejects non-whole and out-of-range operands with typed errors.
+    // Rotation rejects non-whole and out-of-range operands with typed error records.
+    set rotl_cases to [[[1], 1], [1.5, 1], [-1, 1], [4294967296, 1], [1, 1.5], [1, 32]]
     set rotl_caught to 0
-    try
-        C._cp_rotl([1], 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
+    set index to 0
+    while index < length(rotl_cases)
+        set call to rotl_cases[index]
+        set rotl_result to C._cp_rotl(call[0], call[1])
+        expect is_record(rotl_result) to be yes
+        expect rotl_result.ok to be no
+        expect rotl_result.error_code to be "invalid_input"
         set rotl_caught to rotl_caught + 1
-    end
-    try
-        C._cp_rotl(1.5, 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set rotl_caught to rotl_caught + 1
-    end
-    try
-        C._cp_rotl(-1, 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set rotl_caught to rotl_caught + 1
-    end
-    try
-        C._cp_rotl(4294967296, 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set rotl_caught to rotl_caught + 1
-    end
-    try
-        C._cp_rotl(1, 1.5)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set rotl_caught to rotl_caught + 1
-    end
-    try
-        C._cp_rotl(1, 32)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set rotl_caught to rotl_caught + 1
+        set index to index + 1
     end
     expect rotl_caught to be 6
     // Limb helpers reject non-list, non-whole, negative, oversized, and
     // too-long operands fail-closed with typed invalid_input errors.
     set limb_caught to 0
-    try
-        C._cp_bn_pad_ct("not-a-list")
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
+    set pad_bad to ["not-a-list", [1.5], [-1], [8192]]
+    set index to 0
+    while index < length(pad_bad)
+        set pad_result to C._cp_bn_pad_ct(pad_bad[index])
+        expect is_record(pad_result) to be yes
+        expect pad_result.ok to be no
+        expect pad_result.error_code to be "invalid_input"
         set limb_caught to limb_caught + 1
+        set index to index + 1
     end
-    try
-        C._cp_bn_pad_ct([1.5])
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
-    try
-        C._cp_bn_pad_ct([-1])
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
-    try
-        C._cp_bn_pad_ct([8192])
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
-    try
-        C._cp_bn_add_ct([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], [0])
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
-    try
-        C._cp_bn_add_ct([1], [nothing])
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
-    try
-        C._cp_bn_mul_ct(nothing, [1])
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
-    try
-        C._cp_bn_mul_ct([1], [8193])
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
-    try
-        C._cp_bn_normalize_ct([1], 1.5)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
-    try
-        C._cp_bn_normalize_ct([1, 2], 1)
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input") to be yes
-        set limb_caught to limb_caught + 1
-    end
+    set add_ct_long to C._cp_bn_add_ct([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], [0])
+    expect add_ct_long.error_code to be "invalid_input"
+    set limb_caught to limb_caught + 1
+    set add_ct_bad to C._cp_bn_add_ct([1], [nothing])
+    expect add_ct_bad.error_code to be "invalid_input"
+    set limb_caught to limb_caught + 1
+    set mul_ct_bad_type to C._cp_bn_mul_ct(nothing, [1])
+    expect mul_ct_bad_type.error_code to be "invalid_input"
+    set limb_caught to limb_caught + 1
+    set mul_ct_bad_digit to C._cp_bn_mul_ct([1], [8193])
+    expect mul_ct_bad_digit.error_code to be "invalid_input"
+    set limb_caught to limb_caught + 1
+    set bad_width_frac to C._cp_bn_normalize_ct([1], 1.5)
+    expect bad_width_frac.ok to be no
+    expect bad_width_frac.error_code to be "invalid_input"
+    set limb_caught to limb_caught + 1
+    set bad_width_short to C._cp_bn_normalize_ct([1, 2], 1)
+    expect bad_width_short.ok to be no
+    expect bad_width_short.error_code to be "invalid_input"
+    set limb_caught to limb_caught + 1
     expect limb_caught to be 10
 end
 
@@ -365,18 +310,18 @@ test "tracker entry MAC helper validates subkey and nonce inputs"
         set index to index + 1
     end
     set good_nonce_id to "0102030405060708090a0b0c"
-    set good_mac to C._cp_tracker_entry_mac_with_subkey(good_subkey, good_nonce_id)
+    set good_mac to C._cp_tracker_entry_mac_with_subkey(good_subkey, good_nonce_id, C.chacha20_poly1305_non_production_acknowledgment())
     expect length(good_mac) to be 64
-    expect C._cp_tracker_entry_mac_with_subkey(nothing, good_nonce_id) to be ""
-    expect C._cp_tracker_entry_mac_with_subkey("not-a-list", good_nonce_id) to be ""
-    expect C._cp_tracker_entry_mac_with_subkey([1, 2], good_nonce_id) to be ""
-    expect C._cp_tracker_entry_mac_with_subkey([256, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], good_nonce_id) to be ""
-    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, nothing) to be ""
-    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, 123) to be ""
-    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, []) to be ""
-    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, "zzzzzzzzzzzzzzzzzzzzzzzz") to be ""
-    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, "0102030405060708090a0b") to be ""
-    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, "0102030405060708090A0B0C") to be ""
-    expect C._cp_tracker_entry_mac(nothing, good_nonce_id) to be ""
-    expect C._cp_tracker_entry_mac(good_subkey, "not-canonical") to be ""
+    expect C._cp_tracker_entry_mac_with_subkey(nothing, good_nonce_id, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey("not-a-list", good_nonce_id, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey([1, 2], good_nonce_id, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey([256, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], good_nonce_id, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, nothing, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, 123, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, [], C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, "zzzzzzzzzzzzzzzzzzzzzzzz", C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, "0102030405060708090a0b", C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac_with_subkey(good_subkey, "0102030405060708090A0B0C", C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac(nothing, good_nonce_id, C.chacha20_poly1305_non_production_acknowledgment()) to be ""
+    expect C._cp_tracker_entry_mac(good_subkey, "not-canonical", C.chacha20_poly1305_non_production_acknowledgment()) to be ""
 end

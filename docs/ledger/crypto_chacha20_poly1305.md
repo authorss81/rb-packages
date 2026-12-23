@@ -37,8 +37,9 @@ preserved. Remediation changes are backwards compatible:
   exercising the previously unreachable counter-space overflow branch, and
   `chacha20_poly1305_seal_result`/`_open_result` expose combined result
   companions with distinct framing and MAC error codes.
-- Text inputs now pass through a chunked UTF-8 byte-accounting check
-  (`_cp_check_text_bytes`, 4096-code-point chunks) before full byte-list
+- Text inputs now pass through exact native-regex UTF-8 byte accounting
+  (`_cp_utf8_byte_length`, invoked by `_cp_check_text_bytes`,
+  `_cp_safe_from_text`, and `_cp_convert_measured`) before full byte-list
   conversion. This stops multibyte DoS expansion early with `length_limit`,
   preserves `length_limit` before `work_limit`, and surfaces conversion
   failures as typed errors via `_cp_safe_from_text` rather than raw exceptions.
@@ -127,3 +128,49 @@ MAC helper validation.
   test files passed (including the review13 adversarial boundary suite).
 - No `[BLOCKED_BY_CORE]` items: all required primitives are available in
   Redblue v0.16.1.
+
+## Review slice 16 closure
+
+- Verified in the runtime that Redblue exposes module functions through the
+  imported namespace but module bindings/constants (including
+  `_cp_runtime_secret_hex` and `_cp_runtime_secret_ok`) are not readable; added
+  an explicit non-readability regression test and profile fields documenting the
+  namespace boundary.
+- Enforced the non-production acknowledgment on every raw crypto core seam.
+- Hardened `_cp_xor8`, `_cp_xor32`, `_cp_le64`, `_cp_qr4`,
+  `_cp_double_round`, `_cp_constant_equal`, and `_cp_decrypt_prepared` against
+  malformed operands/tags fail-closed with typed errors, with adversarial tests.
+- Added exact UTF-8 byte pre-measurement to `_cp_safe_from_text` and
+  `_cp_convert_measured` before `bytes.from_text`, including max-length
+  multibyte expansion tests.
+- Retracted branch-free/constant-time claims in source comments, README,
+  `rb.toml`, and the security profile because directly reachable validation
+  branches operate on secret-derived limbs; fixed the review15 absorb test to
+  assert the valid `[1,2,3]` input succeeds.
+
+## Resumed closure (review slices 17-22)
+
+- Fixed module-scope secret bootstrap: Redblue binds module functions only after
+  executing module top-level statements, so calling module helpers from module
+  top level fails at import with `Unknown function`. Replaced raw top-level host
+  CSPRNG/hash/regex initialization with a fail-closed module state record that
+  is bootstrapped lazily by the guarded UUID/digest helpers on first
+  authenticated-state use; import performs no host crypto work and any host
+  anomaly or malformed/duplicate/non-canonical sample leaves the secret
+  unavailable. Added deterministic fault-injection tests around the shared
+  bootstrap state transition.
+- Bounded directly reachable `_cp_copy_list`, `_cp_slice`, and `_cp_wipe`
+  helpers to 4112 entries with malformed/negative/non-whole/oversized
+  rejection before copy loops.
+- Added `chacha20_poly1305_trusted_store_contract()` and enforced tracked APIs
+  (`chacha20_poly1305_enforced_tracked_seal/encrypt`) with a process-bound
+  contract token plus bounded process-local rollback replay ledger, and added
+  `chacha20_poly1305_hardened_backend_binding()` truthfully reporting the
+  fail-closed non-production backend boundary.
+- Retained the exported guarded bootstrap helpers and the review17-22 hardening
+  fixes (canonical UUID/hex validation, non-byte helper rejection, tracker
+  secondary-key limits, normalized `-0` tracker bytes, token-gated raw seams,
+  and typed-error result companions), covered by the added resumed and review17
+  through review23 test files.
+- `ops-core/verify.sh crypto_chacha20_poly1305 target-repo` passes all package
+  test files.

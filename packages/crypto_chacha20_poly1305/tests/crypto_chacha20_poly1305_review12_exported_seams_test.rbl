@@ -67,14 +67,11 @@ test "_cp_bn_add rejects carry-out instead of truncating limbs"
         set max_limbs to push(max_limbs, 8191)
         set index to index + 1
     end
-    set caught to no
-    try
-        C._cp_bn_add(max_limbs, [1])
-    catch error of Runtime problem
-        expect contains(problem.message, "limb addition carry exceeds width") to be yes
-        set caught to yes
-    end
-    expect caught to be yes
+    set carry_add to C._cp_bn_add(max_limbs, [1])
+    expect is_record(carry_add) to be yes
+    expect carry_add.ok to be no
+    expect carry_add.error_code to be "invalid_input"
+    expect contains(carry_add.error, "limb addition carry exceeds width") to be yes
 end
 
 test "nonce generator enforces authenticated OS entropy provenance"
@@ -133,16 +130,21 @@ test "security profile exposes process-bound tracker state and rejects foreign-k
     set fresh_nonce to hex.decode("1112131415161718191a1b1c")
     set seeded to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), victim_key, nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect seeded.ok to be yes
-    set flood to C._cp_tracker_register_nonces(seeded.tracker, attacker_key, [fresh_nonce])
+    set flood to C._cp_tracker_register_nonces(seeded.tracker, attacker_key, [fresh_nonce], C.chacha20_poly1305_non_production_acknowledgment())
     expect flood.ok to be no
     expect flood.error_code to be "invalid_tracker"
     expect contains(flood.error, "restricted to keys already present") to be yes
-    // Empty trackers still bootstrap under the first key, and existing owning
-    // keys retain batch registration behavior.
+    // Empty trackers have no bound owning key, so copied fresh handles cannot
+    // be bootstrapped or populated under an unrelated attacker key. Existing
+    // owning keys retain batch registration behavior.
     set empty_tracker to C.chacha20_poly1305_nonce_tracker()
-    set bootstrapped to C._cp_tracker_register_nonces(empty_tracker, attacker_key, [fresh_nonce])
-    expect bootstrapped.ok to be yes
-    set owned to C._cp_tracker_register_nonces(seeded.tracker, victim_key, [fresh_nonce])
+    set bootstrapped to C._cp_tracker_register_nonces(empty_tracker, attacker_key, [fresh_nonce], C.chacha20_poly1305_non_production_acknowledgment())
+    expect bootstrapped.ok to be no
+    expect bootstrapped.error_code to be "invalid_tracker"
+    expect contains(bootstrapped.error, "restricted to keys already present") to be yes
+    expect contains(keys(bootstrapped), "tracker") to be no
+    expect length(empty_tracker.entries) to be 0
+    set owned to C._cp_tracker_register_nonces(seeded.tracker, victim_key, [fresh_nonce], C.chacha20_poly1305_non_production_acknowledgment())
     expect owned.ok to be yes
     expect length(owned.tracker.entries) to be 2
 end

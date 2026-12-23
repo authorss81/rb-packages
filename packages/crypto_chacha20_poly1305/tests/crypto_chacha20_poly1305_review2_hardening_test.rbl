@@ -10,14 +10,10 @@ test "branch-free negative indicator rejects non-whole and out-of-range inputs"
     set bad_values to ["x", yes, nothing, [1], {a: 1}, 1.5, -1.5, 1e308, -1e308]
     set index to 0
     while index < length(bad_values)
-        set caught to no
-        try
-            C._cp_ct_negative(bad_values[index])
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set cn_result to C._cp_ct_negative(bad_values[index])
+        expect is_record(cn_result) to be yes
+        expect cn_result.ok to be no
+        expect cn_result.error_code to be "invalid_input"
         set index to index + 1
     end
     // Ordinary whole values, including the documented bound, still classify.
@@ -38,14 +34,10 @@ test "limb normalization rejects widths that would truncate input limbs"
     set index to 0
     while index < length(truncating_cases)
         set current to truncating_cases[index]
-        set caught to no
-        try
-            C._cp_bn_normalize(current.values, current.width)
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set norm_result to C._cp_bn_normalize(current.values, current.width)
+        expect is_record(norm_result) to be yes
+        expect norm_result.ok to be no
+        expect norm_result.error_code to be "invalid_input"
         set index to index + 1
     end
     // Exact and wider widths still normalize normally; empty input at width 0
@@ -65,14 +57,10 @@ test "block builder rejects zero-length slices and zero markers"
     set index to 0
     while index < length(bad_blocks)
         set current to bad_blocks[index]
-        set caught to no
-        try
-            C._cp_bn_from_block(current.data, current.offset, current.count, current.one_at)
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set block_result to C._cp_bn_from_block(current.data, current.offset, current.count, current.one_at)
+        expect is_record(block_result) to be yes
+        expect block_result.ok to be no
+        expect block_result.error_code to be "invalid_input"
         set index to index + 1
     end
     // The smallest valid one-byte block still emits the marker bit at byte 0.
@@ -115,14 +103,10 @@ test "limb normalization rejects carry-out-of-width instead of truncating"
     set index to 0
     while index < length(carry_cases)
         set current to carry_cases[index]
-        set caught to no
-        try
-            C._cp_bn_normalize(current.values, current.width)
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set carry_result to C._cp_bn_normalize(current.values, current.width)
+        expect is_record(carry_result) to be yes
+        expect carry_result.ok to be no
+        expect carry_result.error_code to be "invalid_input"
         set index to index + 1
     end
     // Widths that cover the carry produce the exact non-truncating digits.

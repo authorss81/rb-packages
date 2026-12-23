@@ -64,17 +64,20 @@ test "deletion and forged entry re-authentication cannot restore a consumed nonc
     expect mint_removed to be yes
     // The batch registration seam authenticates appended entries only from
     // the supplied owning key and refuses to re-sign a tampered tracker.
-    set fresh to C.chacha20_poly1305_nonce_tracker()
+    set fresh0 to C.chacha20_poly1305_nonce_tracker()
+    set fresh_seeded to C.chacha20_poly1305_tracked_seal(fresh0, key, nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
+    expect fresh_seeded.ok to be yes
+    set fresh to fresh_seeded.tracker
     set other_nonce to hex.decode("1112131415161718191a1b1c")
-    set registered to C._cp_tracker_register_nonces(fresh, key, [other_nonce])
+    set registered to C._cp_tracker_register_nonces(fresh, key, [other_nonce], C.chacha20_poly1305_non_production_acknowledgment())
     expect registered.ok to be yes
-    expect length(registered.tracker.entries) to be 1
-    expect registered.tracker.entries[0].nonce to be hex.encode(other_nonce)
-    expect registered.tracker.entries[0].key_id to be e.key_id
-    expect C._cp_tracker_register_nonces(fresh, key, [other_nonce, other_nonce]).error_code to be "nonce_reuse"
-    expect C._cp_tracker_register_nonces(registered.tracker, key, [other_nonce]).error_code to be "nonce_reuse"
-    set tampered_registered to {kind: fresh.kind, version: fresh.version, secret: fresh.secret, entries: [e], mac: fresh.mac}
-    set tamper_result to C._cp_tracker_register_nonces(tampered_registered, key, [other_nonce])
+    expect length(registered.tracker.entries) to be 2
+    expect registered.tracker.entries[1].nonce to be hex.encode(other_nonce)
+    expect registered.tracker.entries[1].key_id to be e.key_id
+    expect C._cp_tracker_register_nonces(fresh, key, [other_nonce, other_nonce], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
+    expect C._cp_tracker_register_nonces(registered.tracker, key, [other_nonce], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "nonce_reuse"
+    set tampered_registered to {kind: fresh.kind, version: fresh.version, secret: fresh.secret, entries: [], mac: fresh.mac}
+    set tamper_result to C._cp_tracker_register_nonces(tampered_registered, key, [other_nonce], C.chacha20_poly1305_non_production_acknowledgment())
     expect tamper_result.error_code to be "invalid_tracker"
     expect contains(tamper_result.error, "header authentication failed") to be yes
     expect contains(keys(tamper_result), "tracker") to be no
@@ -82,14 +85,14 @@ test "deletion and forged entry re-authentication cannot restore a consumed nonc
     // fails closed instead of silently dropping entries or re-signing forged ones.
     set nonces to []
     set index to 0
-    while index < 1024
+    while index < 1022
         set nonces to push(nonces, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, math.floor(index / 256), index % 256])
         set index to index + 1
     end
-    set full to C._cp_tracker_register_nonces(fresh, key, nonces)
+    set full to C._cp_tracker_register_nonces(registered.tracker, key, nonces, C.chacha20_poly1305_non_production_acknowledgment())
     expect full.ok to be yes
     expect length(full.tracker.entries) to be 1024
-    expect C._cp_tracker_register_nonces(full.tracker, key, [hex.decode("222222222222222222222222")]).error_code to be "tracker_limit"
+    expect C._cp_tracker_register_nonces(full.tracker, key, [hex.decode("222222222222222222222222")], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "tracker_limit"
 end
 
 test "AEAD key is never used directly as an HMAC key and generator state is MACed"
@@ -100,8 +103,8 @@ test "AEAD key is never used directly as an HMAC key and generator state is MACe
     set seeded_entry to C.chacha20_poly1305_tracked_seal(C.chacha20_poly1305_nonce_tracker(), key, nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect seeded_entry.ok to be yes
     set entry to seeded_entry.tracker.entries[0]
-    set subkey to C._cp_tracker_subkey_hex(key, "entry_mac")
-    set direct_mac to C._cp_hmac_sha256_hex(key, bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id))
+    set subkey to C._cp_tracker_subkey_hex(key, "entry_mac", C.chacha20_poly1305_non_production_acknowledgment())
+    set direct_mac to C._cp_hmac_sha256_hex(key, bytes.from_text("crypto_chacha20_poly1305:nonce_tracker:entry_mac:hmac_sha256:v3:" + nonce_id), C.chacha20_poly1305_non_production_acknowledgment())
     expect entry.mac is not direct_mac to be yes
     expect subkey is not hex.encode(key) to be yes
     set gen0 to C.chacha20_poly1305_nonce_generator()

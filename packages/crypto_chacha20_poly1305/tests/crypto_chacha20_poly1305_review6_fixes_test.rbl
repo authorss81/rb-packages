@@ -168,15 +168,22 @@ end
 test "nonce tracker reports nonce_reuse at the 1024-entry capacity boundary"
     import crypto_chacha20_poly1305 to C
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+    // Batch registration requires an existing owning-key entry, so seed the
+    // tracker through the public tracked API first with the last boundary nonce.
+    set first_nonce to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    set last_nonce to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 255]
+    set fresh_template to C.chacha20_poly1305_nonce_tracker()
+    set seeded_template to C.chacha20_poly1305_tracked_seal(fresh_template, key, last_nonce, "seed", [], C.chacha20_poly1305_non_production_acknowledgment())
+    expect seeded_template.ok to be yes
+    set template to seeded_template.tracker
     set nonces to []
     set index to 0
-    while index < 1024
+    while index < 1023
         set nonce to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, math.floor(index / 256), index % 256]
         set nonces to push(nonces, nonce)
         set index to index + 1
     end
-    set template to C.chacha20_poly1305_nonce_tracker()
-    set registered to C._cp_tracker_register_nonces(template, key, nonces)
+    set registered to C._cp_tracker_register_nonces(template, key, nonces, C.chacha20_poly1305_non_production_acknowledgment())
     expect registered.ok to be yes
     set full_tracker to registered.tracker
     set entries to full_tracker.entries
@@ -185,8 +192,6 @@ test "nonce tracker reports nonce_reuse at the 1024-entry capacity boundary"
     expect contains(keys(entries[0]), "mac") to be yes
     // Replaying any existing nonce at capacity must report nonce_reuse, not
     // tracker_limit (first entry and the last-scanned entry both covered).
-    set first_nonce to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    set last_nonce to [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 255]
     set replay_first to C.chacha20_poly1305_tracked_encrypt_result(full_tracker, key, first_nonce, "replay", [], C.chacha20_poly1305_non_production_acknowledgment())
     expect replay_first.ok to be no
     expect replay_first.error_code to be "nonce_reuse"
@@ -218,8 +223,8 @@ test "nonce tracker reports nonce_reuse at the 1024-entry capacity boundary"
     set tampered_tracker to {kind: template.kind, version: template.version, secret: template.secret, entries: tampered_entries, mac: full_tracker.mac}
     expect C.chacha20_poly1305_tracked_encrypt(tampered_tracker, key, fresh_nonce, "x", [], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_tracker"
     // Batch registration helper itself validates malformed key/nonce inputs.
-    expect C._cp_tracker_register_nonces(template, [1, 2], [first_nonce]).error_code to be "invalid_key"
-    expect C._cp_tracker_register_nonces(template, key, [[1, 2]]).error_code to be "invalid_nonce"
-    expect C._cp_tracker_register_nonces(template, [300], [first_nonce]).error_code to be "invalid_key"
-    expect C._cp_tracker_register_nonces(template, key, [[300]]).error_code to be "invalid_nonce"
+    expect C._cp_tracker_register_nonces(template, [1, 2], [first_nonce], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_key"
+    expect C._cp_tracker_register_nonces(template, key, [[1, 2]], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_nonce"
+    expect C._cp_tracker_register_nonces(template, [300], [first_nonce], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_key"
+    expect C._cp_tracker_register_nonces(template, key, [[300]], C.chacha20_poly1305_non_production_acknowledgment()).error_code to be "invalid_nonce"
 end

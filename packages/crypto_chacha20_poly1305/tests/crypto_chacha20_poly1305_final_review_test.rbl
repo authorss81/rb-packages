@@ -23,24 +23,16 @@ test "limb multiplication rejects unnormalized operands and preserves exact prod
     set bad_operands to [8192, 1048576, 1099511627776]
     set index to 0
     while index < length(bad_operands)
-        set caught to no
-        try
-            C._cp_bn_mul([bad_operands[index]], [1])
-        catch error of Runtime problem
-            expect contains(problem.message, "crypto_chacha20_poly1305: invalid_input:") to be yes
-            set caught to yes
-        end
-        expect caught to be yes
+        set mul_result to C._cp_bn_mul([bad_operands[index]], [1])
+        expect is_record(mul_result) to be yes
+        expect mul_result.ok to be no
+        expect mul_result.error_code to be "invalid_input"
         set index to index + 1
     end
-    set caught to no
-    try
-        C._cp_bn_mul([-1], [1])
-    catch error of Runtime problem
-        expect contains(problem.message, "invalid_input:") to be yes
-        set caught to yes
-    end
-    expect caught to be yes
+    set neg_mul to C._cp_bn_mul([-1], [1])
+    expect is_record(neg_mul) to be yes
+    expect neg_mul.ok to be no
+    expect neg_mul.error_code to be "invalid_input"
 end
 
 test "limb reduction folds high limbs and fails closed on invariant violations"
