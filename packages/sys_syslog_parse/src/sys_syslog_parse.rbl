@@ -1,6 +1,7 @@
 module sys_syslog_parse
     constant SSP_MAX_INPUT to 262144
     constant SSP_CHUNK_SIZE to 256
+    constant SSP_MAX_FALLBACK_CHARS to 1024
     constant SSP_MAX_SD to 65536
     constant SSP_CONTROL_PATTERN to "[\\x00-\\x1F\\x7F-\\x9F\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u180B-\\u180F\\u200B-\\u200F\\u2028-\\u202E\\u2060-\\u2064\\u2066-\\u206F\\uFE00-\\uFE0F\\uFEFF\\uFFF9-\\uFFFB]"
     constant SSP_MAX_PRIORITY_TEXT to 64
@@ -11,11 +12,12 @@ module sys_syslog_parse
     constant SSP_MAX_MSGID to 32
     constant SSP_MAX_TAG to 48
     constant SSP_MAX_SD_NAME to 32
+    constant SSP_MAX_TIMESTAMP to 128
     constant SSP_MONTHS to ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
     constant SSP_SEVERITY_NAMES to ["emergency", "alert", "critical", "error", "warning", "notice", "informational", "debug"]
     constant SSP_FACILITY_NAMES to ["kern", "user", "mail", "daemon", "auth", "syslog", "lpr", "news", "uucp", "cron", "authpriv", "ftp", "ntp", "audit", "alert", "clock", "local0", "local1", "local2", "local3", "local4", "local5", "local6", "local7"]
     to _ssp_new_result(kind)
-        give back {ok: no, valid: no, kind: kind, format: kind, version: nothing, priority: nothing, pri: nothing, value: nothing, facility: nothing, severity: nothing, facility_name: nothing, severity_name: nothing, timestamp: nothing, timestamp_format: nothing, hostname: nothing, app_name: nothing, appname: nothing, tag: nothing, procid: nothing, pid: nothing, msgid: nothing, structured_data: nothing, structured_data_verbatim: nothing, structured_data_raw: nothing, sd: nothing, message: nothing, msg: nothing, raw_message: nothing, safe_timestamp: nothing, safe_hostname: nothing, safe_app_name: nothing, safe_tag: nothing, safe_procid: nothing, safe_msgid: nothing, safe_message: nothing, safe_raw_message: nothing, structured_data_safe: nothing, confidence: 0, confidence_label: "low", error: nothing, errors: [], warnings: [], has_control: no, control_fields: [], dirty_fields: [], oversized_structured_data: no, sd_truncated: no, oversized_input: no, input_length: 0}
+        give back {ok: no, valid: no, kind: kind, format: kind, version: nothing, priority: nothing, pri: nothing, value: nothing, facility: nothing, severity: nothing, facility_name: nothing, severity_name: nothing, timestamp: nothing, timestamp_format: nothing, hostname: nothing, app_name: nothing, appname: nothing, tag: nothing, procid: nothing, pid: nothing, msgid: nothing, structured_data: nothing, structured_data_verbatim: nothing, structured_data_raw: nothing, sd: nothing, message: nothing, msg: nothing, raw_message: nothing, safe_timestamp: nothing, safe_hostname: nothing, safe_app_name: nothing, safe_tag: nothing, safe_procid: nothing, safe_msgid: nothing, safe_message: nothing, safe_raw_message: nothing, structured_data_safe: nothing, structured_data_raw_safe: nothing, safe_structured_data_raw: nothing, confidence: 0, confidence_label: "low", error: nothing, errors: [], warnings: [], has_control: no, control_fields: [], dirty_fields: [], oversized_structured_data: no, sd_truncated: no, oversized_input: no, invalid_utf8: no, input_length: 0}
     end
     to _ssp_add_error(result, message)
         set result.ok to no
@@ -29,6 +31,61 @@ module sys_syslog_parse
     to _ssp_add_warning(result, message)
         set result.warnings to push(result.warnings, message)
         give back result
+    end
+    to _ssp_add_unique_field(fields, name)
+        if name is in fields then
+            give back fields
+        end
+        give back push(fields, name)
+    end
+    to _ssp_utf8_byte_length(value)
+        if not is_text(value) then
+            give back 0
+        end
+        set ssp_ubl_data to nothing
+        try
+            set ssp_ubl_data to bytes.from_text(value)
+        catch ssp_ubl_error
+            give back 0
+        end
+        give back length(ssp_ubl_data)
+    end
+    to _ssp_slice_utf8_prefix(value, max_bytes)
+        if not is_text(value) then
+            give back ""
+        end
+        if max_bytes <= 0 then
+            give back ""
+        end
+        set ssp_sup_data to nothing
+        try
+            set ssp_sup_data to bytes.from_text(value)
+        catch ssp_sup_error
+            give back ""
+        end
+        if length(ssp_sup_data) <= max_bytes then
+            give back value
+        end
+        set ssp_sup_index to 0
+        set ssp_sup_chars to 0
+        set ssp_sup_len to length(ssp_sup_data)
+        while ssp_sup_index < ssp_sup_len and ssp_sup_index < max_bytes
+            set ssp_sup_b0 to ssp_sup_data[ssp_sup_index]
+            set ssp_sup_need to 1
+            if ssp_sup_b0 >= 194 and ssp_sup_b0 <= 223 then
+                set ssp_sup_need to 2
+            else if ssp_sup_b0 >= 224 and ssp_sup_b0 <= 239 then
+                set ssp_sup_need to 3
+            else if ssp_sup_b0 >= 240 and ssp_sup_b0 <= 244 then
+                set ssp_sup_need to 4
+            end
+            if ssp_sup_index + ssp_sup_need > max_bytes then
+                break
+            end
+            set ssp_sup_index to ssp_sup_index + ssp_sup_need
+            set ssp_sup_chars to ssp_sup_chars + 1
+        end
+        give back text.slice(value, 0, ssp_sup_chars)
     end
     to _ssp_is_digit(character)
         if not is_text(character) then
@@ -46,9 +103,16 @@ module sys_syslog_parse
         if length(value) is 0 then
             give back no
         end
+        set ssp_ad_bytes to nothing
+        try
+            set ssp_ad_bytes to bytes.from_text(value)
+        catch ssp_ad_convert_error
+            give back no
+        end
         set ssp_ad_index to 0
-        while ssp_ad_index < length(value)
-            if not _ssp_is_digit(text.slice(value, ssp_ad_index, 1)) then
+        while ssp_ad_index < length(ssp_ad_bytes)
+            set ssp_ad_byte to ssp_ad_bytes[ssp_ad_index]
+            if ssp_ad_byte < 48 or ssp_ad_byte > 57 then
                 give back no
             end
             set ssp_ad_index to ssp_ad_index + 1
@@ -62,10 +126,16 @@ module sys_syslog_parse
         if length(value) is 0 then
             give back no
         end
+        set ssp_pua_bytes to nothing
+        try
+            set ssp_pua_bytes to bytes.from_text(value)
+        catch ssp_pua_convert_error
+            give back no
+        end
         set ssp_pua_index to 0
-        while ssp_pua_index < length(value)
-            set ssp_pua_code to _ssp_char_code(text.slice(value, ssp_pua_index, 1))
-            if ssp_pua_code < 33 or ssp_pua_code > 126 then
+        while ssp_pua_index < length(ssp_pua_bytes)
+            set ssp_pua_byte to ssp_pua_bytes[ssp_pua_index]
+            if ssp_pua_byte < 33 or ssp_pua_byte > 126 then
                 give back no
             end
             set ssp_pua_index to ssp_pua_index + 1
@@ -114,16 +184,45 @@ module sys_syslog_parse
             give back -1
         end
         if length(ssp_cc_bytes) is 1 then
-            give back ssp_cc_bytes[0]
+            if ssp_cc_bytes[0] < 128 then
+                give back ssp_cc_bytes[0]
+            end
+            give back -1
         end
         if length(ssp_cc_bytes) is 2 then
+            if ssp_cc_bytes[0] < 194 or ssp_cc_bytes[0] > 223 then
+                give back -1
+            end
+            if ssp_cc_bytes[1] < 128 or ssp_cc_bytes[1] > 191 then
+                give back -1
+            end
             give back (ssp_cc_bytes[0] - 192) * 64 + (ssp_cc_bytes[1] - 128)
         end
         if length(ssp_cc_bytes) is 3 then
-            give back (ssp_cc_bytes[0] - 224) * 4096 + (ssp_cc_bytes[1] - 128) * 64 + (ssp_cc_bytes[2] - 128)
+            if ssp_cc_bytes[0] < 224 or ssp_cc_bytes[0] > 239 then
+                give back -1
+            end
+            if ssp_cc_bytes[1] < 128 or ssp_cc_bytes[1] > 191 or ssp_cc_bytes[2] < 128 or ssp_cc_bytes[2] > 191 then
+                give back -1
+            end
+            set ssp_cc_code to (ssp_cc_bytes[0] - 224) * 4096 + (ssp_cc_bytes[1] - 128) * 64 + (ssp_cc_bytes[2] - 128)
+            if ssp_cc_code < 2048 or (ssp_cc_code >= 55296 and ssp_cc_code <= 57343) then
+                give back -1
+            end
+            give back ssp_cc_code
         end
         if length(ssp_cc_bytes) is 4 then
-            give back (ssp_cc_bytes[0] - 240) * 262144 + (ssp_cc_bytes[1] - 128) * 4096 + (ssp_cc_bytes[2] - 128) * 64 + (ssp_cc_bytes[3] - 128)
+            if ssp_cc_bytes[0] < 240 or ssp_cc_bytes[0] > 244 then
+                give back -1
+            end
+            if ssp_cc_bytes[1] < 128 or ssp_cc_bytes[1] > 191 or ssp_cc_bytes[2] < 128 or ssp_cc_bytes[2] > 191 or ssp_cc_bytes[3] < 128 or ssp_cc_bytes[3] > 191 then
+                give back -1
+            end
+            set ssp_cc_code to (ssp_cc_bytes[0] - 240) * 262144 + (ssp_cc_bytes[1] - 128) * 4096 + (ssp_cc_bytes[2] - 128) * 64 + (ssp_cc_bytes[3] - 128)
+            if ssp_cc_code < 65536 or ssp_cc_code > 1114111 then
+                give back -1
+            end
+            give back ssp_cc_code
         end
         give back -1
     end
@@ -228,24 +327,6 @@ module sys_syslog_parse
         if not is_text(value) then
             give back no
         end
-        set ssp_hc_bmp to no
-        try
-            set ssp_hc_bmp to regex.is_match(value, SSP_CONTROL_PATTERN)
-        catch ssp_hc_regex_error
-            give back yes
-        end
-        if ssp_hc_bmp then
-            give back yes
-        end
-        set ssp_hc_has_non_bmp to no
-        try
-            set ssp_hc_has_non_bmp to regex.is_match(value, "[^\\x00-\\uFFFF]")
-        catch ssp_hc_scan_error
-            give back yes
-        end
-        if not ssp_hc_has_non_bmp then
-            give back no
-        end
         set ssp_hc_data to nothing
         try
             set ssp_hc_data to bytes.from_text(value)
@@ -257,7 +338,9 @@ module sys_syslog_parse
         while ssp_hc_index < ssp_hc_len
             set ssp_hc_b0 to ssp_hc_data[ssp_hc_index]
             if ssp_hc_b0 < 128 then
-                // ASCII controls are fully covered by SSP_CONTROL_PATTERN.
+                if _ssp_is_control_code(ssp_hc_b0) then
+                    give back yes
+                end
                 set ssp_hc_index to ssp_hc_index + 1
             else
                 set ssp_hc_need to 0
@@ -277,6 +360,9 @@ module sys_syslog_parse
                 end
                 if ssp_hc_need is 2 then
                     set ssp_hc_code to (ssp_hc_b0 - 192) * 64 + (ssp_hc_b1 - 128)
+                    if ssp_hc_code < 128 then
+                        give back yes
+                    end
                     set ssp_hc_index to ssp_hc_index + 2
                 else if ssp_hc_need is 3 then
                     set ssp_hc_b2 to ssp_hc_data[ssp_hc_index + 2]
@@ -284,6 +370,9 @@ module sys_syslog_parse
                         give back yes
                     end
                     set ssp_hc_code to (ssp_hc_b0 - 224) * 4096 + (ssp_hc_b1 - 128) * 64 + (ssp_hc_b2 - 128)
+                    if ssp_hc_code < 2048 or (ssp_hc_code >= 55296 and ssp_hc_code <= 57343) then
+                        give back yes
+                    end
                     set ssp_hc_index to ssp_hc_index + 3
                 else
                     set ssp_hc_b2 to ssp_hc_data[ssp_hc_index + 2]
@@ -292,14 +381,13 @@ module sys_syslog_parse
                         give back yes
                     end
                     set ssp_hc_code to (ssp_hc_b0 - 240) * 262144 + (ssp_hc_b1 - 128) * 4096 + (ssp_hc_b2 - 128) * 64 + (ssp_hc_b3 - 128)
-                    set ssp_hc_index to ssp_hc_index + 4
-                end
-                // The regex covers all 1-3 byte BMP controls; only non-BMP
-                // 4-byte sequences need the explicit code-range check.
-                if ssp_hc_need is 4 then
-                    if _ssp_is_control_code(ssp_hc_code) then
+                    if ssp_hc_code < 65536 or ssp_hc_code > 1114111 then
                         give back yes
                     end
+                    set ssp_hc_index to ssp_hc_index + 4
+                end
+                if _ssp_is_control_code(ssp_hc_code) then
+                    give back yes
                 end
             end
         end
@@ -346,23 +434,43 @@ module sys_syslog_parse
         give back "\\U" + _ssp_hex(code, 8)
     end
     to _ssp_escape_controls_fallback(value)
-        set ssp_ecf_out to ""
+        if not is_text(value) then
+            give back ""
+        end
+        set ssp_ecf_truncated to no
+        if length(value) > SSP_MAX_FALLBACK_CHARS then
+            set value to text.slice(value, 0, SSP_MAX_FALLBACK_CHARS)
+            set ssp_ecf_truncated to yes
+        end
+        set ssp_ecf_parts to []
+        set ssp_ecf_segment to ""
         set ssp_ecf_index to 0
-        while ssp_ecf_index < length(value)
+        set ssp_ecf_len to length(value)
+        while ssp_ecf_index < ssp_ecf_len
             set ssp_ecf_char to text.slice(value, ssp_ecf_index, 1)
             set ssp_ecf_code to _ssp_char_code(ssp_ecf_char)
             if ssp_ecf_code < 0 then
-                set ssp_ecf_out to ssp_ecf_out + "\\uFFFD"
+                set ssp_ecf_segment to ssp_ecf_segment + "\\uFFFD"
             else if ssp_ecf_code is 92 then
-                set ssp_ecf_out to ssp_ecf_out + "\\\\"
+                set ssp_ecf_segment to ssp_ecf_segment + "\\\\"
             else if _ssp_is_control_code(ssp_ecf_code) then
-                set ssp_ecf_out to ssp_ecf_out + _ssp_escape_code_text(ssp_ecf_code)
+                set ssp_ecf_segment to ssp_ecf_segment + _ssp_escape_code_text(ssp_ecf_code)
             else
-                set ssp_ecf_out to ssp_ecf_out + ssp_ecf_char
+                set ssp_ecf_segment to ssp_ecf_segment + ssp_ecf_char
+            end
+            if length(ssp_ecf_segment) >= SSP_CHUNK_SIZE then
+                set ssp_ecf_parts to push(ssp_ecf_parts, ssp_ecf_segment)
+                set ssp_ecf_segment to ""
             end
             set ssp_ecf_index to ssp_ecf_index + 1
         end
-        give back ssp_ecf_out
+        if ssp_ecf_truncated then
+            set ssp_ecf_segment to ssp_ecf_segment + "\\u2026"
+        end
+        if length(ssp_ecf_segment) > 0 then
+            set ssp_ecf_parts to push(ssp_ecf_parts, ssp_ecf_segment)
+        end
+        give back text.join(ssp_ecf_parts, "")
     end
     to _ssp_escape_controls(value)
         if not is_text(value) then
@@ -385,19 +493,19 @@ module sys_syslog_parse
             set ssp_ec_b0 to ssp_ec_data[ssp_ec_index]
             if ssp_ec_b0 < 128 then
                 if ssp_ec_b0 is 92 then
-                    if length(ssp_ec_segment) > 0 then
+                    set ssp_ec_segment to ssp_ec_segment + "\\\\"
+                    set ssp_ec_index to ssp_ec_index + 1
+                    if length(ssp_ec_segment) >= SSP_CHUNK_SIZE then
                         set ssp_ec_parts to push(ssp_ec_parts, ssp_ec_segment)
                         set ssp_ec_segment to ""
                     end
-                    set ssp_ec_parts to push(ssp_ec_parts, "\\\\")
-                    set ssp_ec_index to ssp_ec_index + 1
                 else if ssp_ec_b0 < 32 or ssp_ec_b0 is 127 then
-                    if length(ssp_ec_segment) > 0 then
+                    set ssp_ec_segment to ssp_ec_segment + _ssp_escape_code_text(ssp_ec_b0)
+                    set ssp_ec_index to ssp_ec_index + 1
+                    if length(ssp_ec_segment) >= SSP_CHUNK_SIZE then
                         set ssp_ec_parts to push(ssp_ec_parts, ssp_ec_segment)
                         set ssp_ec_segment to ""
                     end
-                    set ssp_ec_parts to push(ssp_ec_parts, _ssp_escape_code_text(ssp_ec_b0))
-                    set ssp_ec_index to ssp_ec_index + 1
                 else
                     set ssp_ec_segment to ssp_ec_segment + bytes.text([ssp_ec_b0])
                     set ssp_ec_index to ssp_ec_index + 1
@@ -427,14 +535,32 @@ module sys_syslog_parse
                         end
                         set ssp_ec_offset to ssp_ec_offset + 1
                     end
+                    if ssp_ec_valid then
+                        if ssp_ec_need is 2 then
+                            set ssp_ec_pre_code to (ssp_ec_b0 - 192) * 64 + (ssp_ec_data[ssp_ec_index + 1] - 128)
+                            if ssp_ec_pre_code < 128 then
+                                set ssp_ec_valid to no
+                            end
+                        else if ssp_ec_need is 3 then
+                            set ssp_ec_pre_code to (ssp_ec_b0 - 224) * 4096 + (ssp_ec_data[ssp_ec_index + 1] - 128) * 64 + (ssp_ec_data[ssp_ec_index + 2] - 128)
+                            if ssp_ec_pre_code < 2048 or (ssp_ec_pre_code >= 55296 and ssp_ec_pre_code <= 57343) then
+                                set ssp_ec_valid to no
+                            end
+                        else
+                            set ssp_ec_pre_code to (ssp_ec_b0 - 240) * 262144 + (ssp_ec_data[ssp_ec_index + 1] - 128) * 4096 + (ssp_ec_data[ssp_ec_index + 2] - 128) * 64 + (ssp_ec_data[ssp_ec_index + 3] - 128)
+                            if ssp_ec_pre_code < 65536 or ssp_ec_pre_code > 1114111 then
+                                set ssp_ec_valid to no
+                            end
+                        end
+                    end
                 end
                 if not ssp_ec_valid then
-                    if length(ssp_ec_segment) > 0 then
+                    set ssp_ec_segment to ssp_ec_segment + "\\x" + _ssp_hex(ssp_ec_b0, 2)
+                    set ssp_ec_index to ssp_ec_index + 1
+                    if length(ssp_ec_segment) >= SSP_CHUNK_SIZE then
                         set ssp_ec_parts to push(ssp_ec_parts, ssp_ec_segment)
                         set ssp_ec_segment to ""
                     end
-                    set ssp_ec_parts to push(ssp_ec_parts, "\\x" + _ssp_hex(ssp_ec_b0, 2))
-                    set ssp_ec_index to ssp_ec_index + 1
                 else
                     set ssp_ec_chunk to []
                     set ssp_ec_offset to 0
@@ -449,12 +575,12 @@ module sys_syslog_parse
                         set ssp_ec_decoded to nothing
                     end
                     if ssp_ec_decoded is nothing then
-                        if length(ssp_ec_segment) > 0 then
+                        set ssp_ec_segment to ssp_ec_segment + "\\x" + _ssp_hex(ssp_ec_b0, 2)
+                        set ssp_ec_index to ssp_ec_index + 1
+                        if length(ssp_ec_segment) >= SSP_CHUNK_SIZE then
                             set ssp_ec_parts to push(ssp_ec_parts, ssp_ec_segment)
                             set ssp_ec_segment to ""
                         end
-                        set ssp_ec_parts to push(ssp_ec_parts, "\\x" + _ssp_hex(ssp_ec_b0, 2))
-                        set ssp_ec_index to ssp_ec_index + 1
                     else
                         if ssp_ec_need is 2 then
                             set ssp_ec_code to (ssp_ec_b0 - 192) * 64 + (ssp_ec_data[ssp_ec_index + 1] - 128)
@@ -464,17 +590,13 @@ module sys_syslog_parse
                             set ssp_ec_code to (ssp_ec_b0 - 240) * 262144 + (ssp_ec_data[ssp_ec_index + 1] - 128) * 4096 + (ssp_ec_data[ssp_ec_index + 2] - 128) * 64 + (ssp_ec_data[ssp_ec_index + 3] - 128)
                         end
                         if _ssp_is_control_code(ssp_ec_code) then
-                            if length(ssp_ec_segment) > 0 then
-                                set ssp_ec_parts to push(ssp_ec_parts, ssp_ec_segment)
-                                set ssp_ec_segment to ""
-                            end
-                            set ssp_ec_parts to push(ssp_ec_parts, _ssp_escape_code_text(ssp_ec_code))
+                            set ssp_ec_segment to ssp_ec_segment + _ssp_escape_code_text(ssp_ec_code)
                         else
                             set ssp_ec_segment to ssp_ec_segment + ssp_ec_decoded
-                            if length(ssp_ec_segment) >= SSP_CHUNK_SIZE then
-                                set ssp_ec_parts to push(ssp_ec_parts, ssp_ec_segment)
-                                set ssp_ec_segment to ""
-                            end
+                        end
+                        if length(ssp_ec_segment) >= SSP_CHUNK_SIZE then
+                            set ssp_ec_parts to push(ssp_ec_parts, ssp_ec_segment)
+                            set ssp_ec_segment to ""
                         end
                         set ssp_ec_index to ssp_ec_index + ssp_ec_need
                     end
@@ -491,10 +613,17 @@ module sys_syslog_parse
         set ssp_bst_segment to ""
         set ssp_bst_index to 0
         set ssp_bst_len to length(values)
+        set ssp_bst_out_bytes to 0
+        set ssp_bst_truncated to no
         while ssp_bst_index < ssp_bst_len
             set ssp_bst_byte to values[ssp_bst_index]
             if ssp_bst_byte < 128 then
+                if ssp_bst_out_bytes + 1 > SSP_MAX_INPUT then
+                    set ssp_bst_truncated to yes
+                    break
+                end
                 set ssp_bst_segment to ssp_bst_segment + bytes.text([ssp_bst_byte])
+                set ssp_bst_out_bytes to ssp_bst_out_bytes + 1
                 set ssp_bst_index to ssp_bst_index + 1
             else
                 set ssp_bst_need to 0
@@ -517,6 +646,24 @@ module sys_syslog_parse
                         end
                         set ssp_bst_offset to ssp_bst_offset + 1
                     end
+                    if ssp_bst_valid then
+                        if ssp_bst_need is 2 then
+                            set ssp_bst_pre_code to (ssp_bst_byte - 192) * 64 + (values[ssp_bst_index + 1] - 128)
+                            if ssp_bst_pre_code < 128 then
+                                set ssp_bst_valid to no
+                            end
+                        else if ssp_bst_need is 3 then
+                            set ssp_bst_pre_code to (ssp_bst_byte - 224) * 4096 + (values[ssp_bst_index + 1] - 128) * 64 + (values[ssp_bst_index + 2] - 128)
+                            if ssp_bst_pre_code < 2048 or (ssp_bst_pre_code >= 55296 and ssp_bst_pre_code <= 57343) then
+                                set ssp_bst_valid to no
+                            end
+                        else
+                            set ssp_bst_pre_code to (ssp_bst_byte - 240) * 262144 + (values[ssp_bst_index + 1] - 128) * 4096 + (values[ssp_bst_index + 2] - 128) * 64 + (values[ssp_bst_index + 3] - 128)
+                            if ssp_bst_pre_code < 65536 or ssp_bst_pre_code > 1114111 then
+                                set ssp_bst_valid to no
+                            end
+                        end
+                    end
                 end
                 if ssp_bst_valid then
                     set ssp_bst_chunk to []
@@ -532,14 +679,29 @@ module sys_syslog_parse
                         set ssp_bst_decoded to nothing
                     end
                     if ssp_bst_decoded is nothing then
+                        if ssp_bst_out_bytes + 3 > SSP_MAX_INPUT then
+                            set ssp_bst_truncated to yes
+                            break
+                        end
                         set ssp_bst_segment to ssp_bst_segment + "�"
+                        set ssp_bst_out_bytes to ssp_bst_out_bytes + 3
                         set ssp_bst_index to ssp_bst_index + 1
                     else
+                        if ssp_bst_out_bytes + ssp_bst_need > SSP_MAX_INPUT then
+                            set ssp_bst_truncated to yes
+                            break
+                        end
                         set ssp_bst_segment to ssp_bst_segment + ssp_bst_decoded
+                        set ssp_bst_out_bytes to ssp_bst_out_bytes + ssp_bst_need
                         set ssp_bst_index to ssp_bst_index + ssp_bst_need
                     end
                 else
+                    if ssp_bst_out_bytes + 3 > SSP_MAX_INPUT then
+                        set ssp_bst_truncated to yes
+                        break
+                    end
                     set ssp_bst_segment to ssp_bst_segment + "�"
+                    set ssp_bst_out_bytes to ssp_bst_out_bytes + 3
                     set ssp_bst_index to ssp_bst_index + 1
                 end
             end
@@ -551,10 +713,10 @@ module sys_syslog_parse
         if length(ssp_bst_segment) > 0 then
             set ssp_bst_parts to push(ssp_bst_parts, ssp_bst_segment)
         end
-        give back text.join(ssp_bst_parts, "")
+        give back {text: text.join(ssp_bst_parts, ""), truncated: ssp_bst_truncated}
     end
     to _ssp_to_text_value(value)
-        set ssp_tt_out to {text: nothing, errors: []}
+        set ssp_tt_out to {text: nothing, errors: [], invalid_utf8: no, oversized: no}
         if is_text(value) then
             set ssp_tt_out.text to value
             give back ssp_tt_out
@@ -584,13 +746,19 @@ module sys_syslog_parse
         try
             set ssp_tt_text to bytes.text(value)
         catch error
-            set ssp_tt_text to _ssp_bytes_to_safe_text(value)
+            set ssp_tt_fallback to _ssp_bytes_to_safe_text(value)
+            set ssp_tt_text to ssp_tt_fallback.text
+            if ssp_tt_fallback.truncated then
+                set ssp_tt_out.oversized to yes
+            end
+            set ssp_tt_out.invalid_utf8 to yes
+            set ssp_tt_out.errors to push(ssp_tt_out.errors, "input contains invalid UTF-8 byte sequences")
         end
         set ssp_tt_out.text to ssp_tt_text
         give back ssp_tt_out
     end
     to _ssp_prepare(value)
-        set ssp_pr_out to {text: nothing, errors: [], oversized_input: no, input_length: 0}
+        set ssp_pr_out to {text: nothing, errors: [], oversized_input: no, invalid_utf8: no, input_length: 0}
         set ssp_pr_original_length to 0
         if is_text(value) then
             set ssp_pr_original_length to length(value)
@@ -601,11 +769,16 @@ module sys_syslog_parse
         end
         set ssp_pr_text_value to _ssp_to_text_value(value)
         set ssp_pr_out.errors to ssp_pr_text_value.errors
+        set ssp_pr_out.invalid_utf8 to ssp_pr_text_value.invalid_utf8
         set ssp_pr_out.input_length to ssp_pr_original_length
         set ssp_pr_text to ssp_pr_text_value.text
         if is_list(value) then
             if length(value) > SSP_MAX_INPUT then
                 set ssp_pr_out.oversized_input to yes
+            end
+            if ssp_pr_text_value.oversized then
+                set ssp_pr_out.oversized_input to yes
+                set ssp_pr_out.errors to push(ssp_pr_out.errors, "input exceeds the maximum supported length")
             end
         end
         if ssp_pr_text is nothing then
@@ -614,10 +787,23 @@ module sys_syslog_parse
         if text.starts_with(ssp_pr_text, "﻿") then
             set ssp_pr_text to text.slice(ssp_pr_text, 1, length(ssp_pr_text) - 1)
         end
-        if length(ssp_pr_text) > SSP_MAX_INPUT then
+        set ssp_pr_char_over to length(ssp_pr_text) > SSP_MAX_INPUT
+        if ssp_pr_char_over then
             set ssp_pr_out.oversized_input to yes
             set ssp_pr_out.errors to push(ssp_pr_out.errors, "input exceeds the maximum supported length")
-            set ssp_pr_text to text.slice(ssp_pr_text, 0, SSP_MAX_INPUT)
+            set ssp_pr_text to _ssp_slice_utf8_prefix(text.slice(ssp_pr_text, 0, SSP_MAX_INPUT), SSP_MAX_INPUT)
+        else
+            set ssp_pr_bytes to nothing
+            try
+                set ssp_pr_bytes to bytes.from_text(ssp_pr_text)
+            catch ssp_pr_bytes_error
+                set ssp_pr_bytes to nothing
+            end
+            if ssp_pr_bytes is nothing or length(ssp_pr_bytes) > SSP_MAX_INPUT then
+                set ssp_pr_out.oversized_input to yes
+                set ssp_pr_out.errors to push(ssp_pr_out.errors, "input exceeds the maximum supported length")
+                set ssp_pr_text to _ssp_slice_utf8_prefix(ssp_pr_text, SSP_MAX_INPUT)
+            end
         end
         set ssp_pr_out.text to ssp_pr_text
         give back ssp_pr_out
@@ -654,6 +840,70 @@ module sys_syslog_parse
         end
         give back 31
     end
+    to _ssp_rfc3339_leap_ok(year, month, day, hour, minute, second, offset_min)
+        if second is not 60 then
+            give back yes
+        end
+        set ssp_rl_total to hour * 60 + minute - offset_min
+        set ssp_rl_shift to 0
+        while ssp_rl_total < 0
+            set ssp_rl_total to ssp_rl_total + 1440
+            set ssp_rl_shift to ssp_rl_shift - 1
+        end
+        while ssp_rl_total >= 1440
+            set ssp_rl_total to ssp_rl_total - 1440
+            set ssp_rl_shift to ssp_rl_shift + 1
+        end
+        set ssp_rl_utc_hour to math.floor(ssp_rl_total / 60)
+        set ssp_rl_utc_min to ssp_rl_total % 60
+        if ssp_rl_utc_hour is not 23 or ssp_rl_utc_min is not 59 then
+            give back no
+        end
+        set ssp_rl_year to year
+        set ssp_rl_month to month
+        set ssp_rl_day to day
+        if ssp_rl_shift < 0 then
+            set ssp_rl_steps to 0 - ssp_rl_shift
+            while ssp_rl_steps > 0
+                if ssp_rl_day > 1 then
+                    set ssp_rl_day to ssp_rl_day - 1
+                else
+                    if ssp_rl_month > 1 then
+                        set ssp_rl_month to ssp_rl_month - 1
+                    else
+                        set ssp_rl_month to 12
+                        set ssp_rl_year to ssp_rl_year - 1
+                    end
+                    set ssp_rl_day to _ssp_days_in_month(ssp_rl_year, ssp_rl_month)
+                end
+                set ssp_rl_steps to ssp_rl_steps - 1
+            end
+        else
+            set ssp_rl_steps to ssp_rl_shift
+            while ssp_rl_steps > 0
+                set ssp_rl_maxday to _ssp_days_in_month(ssp_rl_year, ssp_rl_month)
+                if ssp_rl_day < ssp_rl_maxday then
+                    set ssp_rl_day to ssp_rl_day + 1
+                else
+                    set ssp_rl_day to 1
+                    if ssp_rl_month < 12 then
+                        set ssp_rl_month to ssp_rl_month + 1
+                    else
+                        set ssp_rl_month to 1
+                        set ssp_rl_year to ssp_rl_year + 1
+                    end
+                end
+                set ssp_rl_steps to ssp_rl_steps - 1
+            end
+        end
+        if ssp_rl_month is 6 and ssp_rl_day is 30 then
+            give back yes
+        end
+        if ssp_rl_month is 12 and ssp_rl_day is 31 then
+            give back yes
+        end
+        give back no
+    end
     to _ssp_rfc3339_ok(value, require_zone)
         if not is_text(value) then
             give back no
@@ -662,11 +912,14 @@ module sys_syslog_parse
         if ssp_rv_len < 19 then
             give back no
         end
+        if ssp_rv_len > SSP_MAX_TIMESTAMP then
+            give back no
+        end
         if text.slice(value, 4, 1) is not "-" or text.slice(value, 7, 1) is not "-" then
             give back no
         end
         set ssp_rv_marker to text.slice(value, 10, 1)
-        if ssp_rv_marker is not "T" and ssp_rv_marker is not "t" and ssp_rv_marker is not " " then
+        if ssp_rv_marker is not "T" and ssp_rv_marker is not "t" then
             give back no
         end
         if text.slice(value, 13, 1) is not ":" or text.slice(value, 16, 1) is not ":" then
@@ -741,11 +994,17 @@ module sys_syslog_parse
             if require_zone then
                 give back no
             end
+            if not _ssp_rfc3339_leap_ok(ssp_rv_year, ssp_rv_month, ssp_rv_day, ssp_rv_hour, ssp_rv_min, ssp_rv_sec, 0) then
+                give back no
+            end
             give back yes
         end
         set ssp_rv_zone to text.slice(value, ssp_rv_pos, 1)
         if ssp_rv_zone is "Z" or ssp_rv_zone is "z" then
             if ssp_rv_pos + 1 is not ssp_rv_len then
+                give back no
+            end
+            if not _ssp_rfc3339_leap_ok(ssp_rv_year, ssp_rv_month, ssp_rv_day, ssp_rv_hour, ssp_rv_min, ssp_rv_sec, 0) then
                 give back no
             end
             give back yes
@@ -771,6 +1030,13 @@ module sys_syslog_parse
                 give back no
             end
             if ssp_rv_zm is nothing or ssp_rv_zm > 59 then
+                give back no
+            end
+            set ssp_rv_offset to ssp_rv_zh * 60 + ssp_rv_zm
+            if ssp_rv_zone is "-" then
+                set ssp_rv_offset to 0 - ssp_rv_offset
+            end
+            if not _ssp_rfc3339_leap_ok(ssp_rv_year, ssp_rv_month, ssp_rv_day, ssp_rv_hour, ssp_rv_min, ssp_rv_sec, ssp_rv_offset) then
                 give back no
             end
             give back yes
@@ -806,7 +1072,7 @@ module sys_syslog_parse
             end
             if ssp_pa_index - pos > SSP_MAX_PRIORITY_DIGITS then
                 set ssp_pa_out.error to "priority field is too long"
-                set ssp_pa_out.next to ssp_pa_index
+                set ssp_pa_out.next to pos
                 give back ssp_pa_out
             end
             set ssp_pa_digits to ssp_pa_digits + text.slice(text, ssp_pa_index, 1)
@@ -814,7 +1080,7 @@ module sys_syslog_parse
         end
         if ssp_pa_index >= length(text) then
             set ssp_pa_out.error to "unterminated priority"
-            set ssp_pa_out.next to ssp_pa_index
+            set ssp_pa_out.next to pos
             give back ssp_pa_out
         end
         if not _ssp_all_digits(ssp_pa_digits) then
@@ -842,18 +1108,16 @@ module sys_syslog_parse
         give back {priority: priority, pri: priority, facility: math.floor(priority / 8), severity: priority % 8}
     end
     to _ssp_token_at(text, pos)
-        set ssp_ta_end to pos
-        while ssp_ta_end < length(text)
-            if text.slice(text, ssp_ta_end, 1) is " " then
-                break
-            end
-            set ssp_ta_end to ssp_ta_end + 1
+        set ssp_ta_len to length(text)
+        if pos >= ssp_ta_len then
+            give back {value: "", next: pos, spaced: no}
         end
-        set ssp_ta_spaced to no
-        if ssp_ta_end < length(text) then
-            set ssp_ta_spaced to yes
+        set ssp_ta_rest to text.slice(text, pos, ssp_ta_len - pos)
+        set ssp_ta_rel to text.index_of(ssp_ta_rest, " ")
+        if ssp_ta_rel is nothing then
+            give back {value: ssp_ta_rest, next: ssp_ta_len, spaced: no}
         end
-        give back {value: text.slice(text, pos, ssp_ta_end - pos), next: ssp_ta_end, spaced: ssp_ta_spaced}
+        give back {value: text.slice(ssp_ta_rest, 0, ssp_ta_rel), next: pos + ssp_ta_rel, spaced: yes}
     end
     to _ssp_separator(text, pos)
         if pos >= length(text) then
@@ -928,6 +1192,9 @@ module sys_syslog_parse
         if ssp_bt_hour > 23 or ssp_bt_minute > 59 or ssp_bt_second > 60 then
             give back no
         end
+        if ssp_bt_second is 60 and (ssp_bt_hour is not 23 or ssp_bt_minute is not 59) then
+            give back no
+        end
         give back yes
     end
     to _ssp_is_bsd_timestamp_short(value)
@@ -976,6 +1243,9 @@ module sys_syslog_parse
         if ssp_bts_hour > 23 or ssp_bts_minute > 59 or ssp_bts_second > 60 then
             give back no
         end
+        if ssp_bts_second is 60 and (ssp_bts_hour is not 23 or ssp_bts_minute is not 59) then
+            give back no
+        end
         give back yes
     end
     to _ssp_bsd_timestamp_at(text, pos)
@@ -1000,36 +1270,48 @@ module sys_syslog_parse
         end
         give back {ok: no, value: nothing, next: pos, format: nothing}
     end
-    to _ssp_sd_name_char(character)
-        if not is_text(character) then
+    to _ssp_sd_name_byte(byte)
+        if byte < 33 or byte > 126 then
             give back no
         end
-        set ssp_sdn_code to _ssp_char_code(character)
-        if ssp_sdn_code < 33 or ssp_sdn_code > 126 then
-            give back no
-        end
-        if ssp_sdn_code is 34 or ssp_sdn_code is 61 or ssp_sdn_code is 93 then
+        if byte is 34 or byte is 61 or byte is 93 then
             give back no
         end
         give back yes
+    end
+    to _ssp_bytes_range_text(values, start, finish)
+        set ssp_brt_bytes to []
+        set ssp_brt_index to start
+        while ssp_brt_index < finish
+            set ssp_brt_bytes to push(ssp_brt_bytes, values[ssp_brt_index])
+            set ssp_brt_index to ssp_brt_index + 1
+        end
+        give back bytes.text(ssp_brt_bytes)
     end
     to _ssp_validate_sd(raw)
         if not is_text(raw) then
             give back "structured-data is not text"
         end
-        set ssp_vsd_len to length(raw)
-        if ssp_vsd_len is 0 then
+        if length(raw) is 0 then
             give back "structured-data is empty"
         end
+        set ssp_vsd_bytes to nothing
+        try
+            set ssp_vsd_bytes to bytes.from_text(raw)
+        catch ssp_vsd_convert_error
+            give back "structured-data is not valid text"
+        end
+        set ssp_vsd_len to length(ssp_vsd_bytes)
         set ssp_vsd_i to 0
+        set ssp_vsd_seen_ids to collections.defaultdict(no)
         while ssp_vsd_i < ssp_vsd_len
-            if text.slice(raw, ssp_vsd_i, 1) is not "[" then
+            if ssp_vsd_bytes[ssp_vsd_i] is not 91 then
                 give back "structured-data element must start with '['"
             end
             set ssp_vsd_i to ssp_vsd_i + 1
             set ssp_vsd_id_start to ssp_vsd_i
             while ssp_vsd_i < ssp_vsd_len
-                if not _ssp_sd_name_char(text.slice(raw, ssp_vsd_i, 1)) then
+                if not _ssp_sd_name_byte(ssp_vsd_bytes[ssp_vsd_i]) then
                     break
                 end
                 set ssp_vsd_i to ssp_vsd_i + 1
@@ -1040,20 +1322,23 @@ module sys_syslog_parse
             if ssp_vsd_i - ssp_vsd_id_start > SSP_MAX_SD_NAME then
                 give back "structured-data SD-ID exceeds 32 characters"
             end
-            set ssp_vsd_id_text to text.slice(raw, ssp_vsd_id_start, ssp_vsd_i - ssp_vsd_id_start)
-            set ssp_vsd_has_param to no
+            set ssp_vsd_id to _ssp_bytes_range_text(ssp_vsd_bytes, ssp_vsd_id_start, ssp_vsd_i)
+            if collections.get(ssp_vsd_seen_ids, ssp_vsd_id).value is yes then
+                give back "duplicate structured-data SD-ID"
+            end
+            set ssp_vsd_seen_ids to collections.put(ssp_vsd_seen_ids, ssp_vsd_id, yes)
+            set ssp_vsd_seen_params to collections.defaultdict(no)
             set ssp_vsd_done to no
             while ssp_vsd_i < ssp_vsd_len and not ssp_vsd_done
-                set ssp_vsd_ch to text.slice(raw, ssp_vsd_i, 1)
-                if ssp_vsd_ch is "]" then
+                set ssp_vsd_b to ssp_vsd_bytes[ssp_vsd_i]
+                if ssp_vsd_b is 93 then
                     set ssp_vsd_i to ssp_vsd_i + 1
                     set ssp_vsd_done to yes
-                else if ssp_vsd_ch is " " then
-                    set ssp_vsd_has_param to yes
+                else if ssp_vsd_b is 32 then
                     set ssp_vsd_i to ssp_vsd_i + 1
                     set ssp_vsd_p_start to ssp_vsd_i
                     while ssp_vsd_i < ssp_vsd_len
-                        if not _ssp_sd_name_char(text.slice(raw, ssp_vsd_i, 1)) then
+                        if not _ssp_sd_name_byte(ssp_vsd_bytes[ssp_vsd_i]) then
                             break
                         end
                         set ssp_vsd_i to ssp_vsd_i + 1
@@ -1064,37 +1349,42 @@ module sys_syslog_parse
                     if ssp_vsd_i - ssp_vsd_p_start > SSP_MAX_SD_NAME then
                         give back "structured-data parameter name exceeds 32 characters"
                     end
+                    set ssp_vsd_pname to _ssp_bytes_range_text(ssp_vsd_bytes, ssp_vsd_p_start, ssp_vsd_i)
+                    if collections.get(ssp_vsd_seen_params, ssp_vsd_pname).value is yes then
+                        give back "duplicate structured-data parameter name"
+                    end
+                    set ssp_vsd_seen_params to collections.put(ssp_vsd_seen_params, ssp_vsd_pname, yes)
                     if ssp_vsd_i >= ssp_vsd_len then
                         give back "structured-data parameter is missing '='"
                     end
-                    if text.slice(raw, ssp_vsd_i, 1) is not "=" then
+                    if ssp_vsd_bytes[ssp_vsd_i] is not 61 then
                         give back "structured-data parameter is missing '='"
                     end
                     set ssp_vsd_i to ssp_vsd_i + 1
                     if ssp_vsd_i >= ssp_vsd_len then
                         give back "structured-data parameter is missing a quoted value"
                     end
-                    if text.slice(raw, ssp_vsd_i, 1) is not "\"" then
+                    if ssp_vsd_bytes[ssp_vsd_i] is not 34 then
                         give back "structured-data parameter value must be quoted"
                     end
                     set ssp_vsd_i to ssp_vsd_i + 1
                     set ssp_vsd_closed to no
                     while ssp_vsd_i < ssp_vsd_len and not ssp_vsd_closed
-                        set ssp_vsd_vch to text.slice(raw, ssp_vsd_i, 1)
-                        if ssp_vsd_vch is "\\" then
+                        set ssp_vsd_vb to ssp_vsd_bytes[ssp_vsd_i]
+                        if ssp_vsd_vb is 92 then
                             set ssp_vsd_i to ssp_vsd_i + 1
                             if ssp_vsd_i >= ssp_vsd_len then
                                 give back "structured-data value has an unterminated escape"
                             end
-                            set ssp_vsd_esc to text.slice(raw, ssp_vsd_i, 1)
-                            if ssp_vsd_esc is not "\"" and ssp_vsd_esc is not "\\" and ssp_vsd_esc is not "]" then
+                            set ssp_vsd_esc to ssp_vsd_bytes[ssp_vsd_i]
+                            if ssp_vsd_esc is not 34 and ssp_vsd_esc is not 92 and ssp_vsd_esc is not 93 then
                                 give back "structured-data value has an invalid escape sequence"
                             end
                             set ssp_vsd_i to ssp_vsd_i + 1
-                        else if ssp_vsd_vch is "\"" then
+                        else if ssp_vsd_vb is 34 then
                             set ssp_vsd_i to ssp_vsd_i + 1
                             set ssp_vsd_closed to yes
-                        else if ssp_vsd_vch is "]" then
+                        else if ssp_vsd_vb is 93 then
                             give back "structured-data value contains an unescaped ']'"
                         else
                             set ssp_vsd_i to ssp_vsd_i + 1
@@ -1109,9 +1399,6 @@ module sys_syslog_parse
             end
             if not ssp_vsd_done then
                 give back "unterminated structured-data element"
-            end
-            if not ssp_vsd_has_param then
-                // RFC 5424 allows zero-param SD elements such as [exampleSDID@32473].
             end
         end
         give back nothing
@@ -1130,80 +1417,120 @@ module sys_syslog_parse
         end
         if text.slice(text, pos, 1) is not "[" then
             set ssp_ps_out.error to "structured-data must start with '[' or '-'"
+            set ssp_ps_out.next to length(text)
             give back ssp_ps_out
         end
         set ssp_ps_start to pos
-        set ssp_ps_index to pos
+        set ssp_ps_remaining to length(text) - ssp_ps_start
+        // Bound the initial slice by characters; every character is at least
+        // one UTF-8 byte, so this covers at least the first SSP_MAX_SD bytes.
+        if ssp_ps_remaining > SSP_MAX_SD then
+            set ssp_ps_remaining to SSP_MAX_SD
+        end
+        set ssp_ps_scan to text.slice(text, ssp_ps_start, ssp_ps_remaining)
+        set ssp_ps_bytes to nothing
+        try
+            set ssp_ps_bytes to bytes.from_text(ssp_ps_scan)
+        catch ssp_ps_convert_error
+            set ssp_ps_out.error to "structured-data contains invalid text"
+            set ssp_ps_out.next to length(text)
+            give back ssp_ps_out
+        end
+        set ssp_ps_bi to 0
+        set ssp_ps_scan_byte_len to length(ssp_ps_bytes)
+        set ssp_ps_chars to 0
         set ssp_ps_depth to 0
         set ssp_ps_quote to no
         set ssp_ps_escape to no
         set ssp_ps_closed to no
-        while ssp_ps_index < length(text)
-            if ssp_ps_index - ssp_ps_start >= SSP_MAX_SD then
-                set ssp_ps_out.oversized to yes
-                set ssp_ps_out.truncated to yes
-                set ssp_ps_out.error to "structured-data exceeds the maximum supported length"
-                break
+        set ssp_ps_byte_limit_hit to no
+        while ssp_ps_bi < ssp_ps_scan_byte_len and not ssp_ps_closed
+            set ssp_ps_b to ssp_ps_bytes[ssp_ps_bi]
+            if ssp_ps_b >= 128 then
+                set ssp_ps_need to 1
+                if ssp_ps_b >= 240 then
+                    set ssp_ps_need to 4
+                else if ssp_ps_b >= 224 then
+                    set ssp_ps_need to 3
+                else if ssp_ps_b >= 192 then
+                    set ssp_ps_need to 2
+                end
+                if ssp_ps_bi + ssp_ps_need > SSP_MAX_SD then
+                    set ssp_ps_byte_limit_hit to yes
+                    break
+                end
+                if ssp_ps_escape then
+                    set ssp_ps_escape to no
+                end
+                set ssp_ps_bi to ssp_ps_bi + ssp_ps_need
+                set ssp_ps_chars to ssp_ps_chars + 1
             else
-            end
-            set ssp_ps_char to text.slice(text, ssp_ps_index, 1)
-            if ssp_ps_escape then
-                set ssp_ps_escape to no
-            else
-                if ssp_ps_quote and ssp_ps_char is "\\" then
+                if ssp_ps_bi >= SSP_MAX_SD then
+                    set ssp_ps_byte_limit_hit to yes
+                    break
+                end
+                set ssp_ps_bi to ssp_ps_bi + 1
+                set ssp_ps_chars to ssp_ps_chars + 1
+                if ssp_ps_escape then
+                    set ssp_ps_escape to no
+                else if ssp_ps_quote and ssp_ps_b is 92 then
                     set ssp_ps_escape to yes
-                else
-                    if ssp_ps_char is "\"" then
-                        if ssp_ps_quote then
-                            set ssp_ps_quote to no
-                        else
-                            set ssp_ps_quote to yes
-                        end
+                else if ssp_ps_b is 34 then
+                    if ssp_ps_quote then
+                        set ssp_ps_quote to no
                     else
-                        if not ssp_ps_quote then
-                            if ssp_ps_char is "[" then
-                                set ssp_ps_depth to ssp_ps_depth + 1
-                            else
-                                if ssp_ps_char is "]" then
-                                    set ssp_ps_depth to ssp_ps_depth - 1
-                                    if ssp_ps_depth is 0 then
-                                        if ssp_ps_index + 1 < length(text) then
-                                            if text.slice(text, ssp_ps_index + 1, 1) is "[" then
-                                                set ssp_ps_index to ssp_ps_index + 1
-                                                skip
-                                            end
-                                        end
-                                        set ssp_ps_closed to yes
-                                        break
-                                    end
+                        set ssp_ps_quote to yes
+                    end
+                else if not ssp_ps_quote then
+                    if ssp_ps_b is 91 then
+                        if ssp_ps_depth is 0 then
+                            set ssp_ps_depth to 1
+                        end
+                    else if ssp_ps_b is 93 then
+                        set ssp_ps_depth to ssp_ps_depth - 1
+                        if ssp_ps_depth <= 0 then
+                            set ssp_ps_continue to no
+                            if ssp_ps_bi < ssp_ps_scan_byte_len then
+                                if ssp_ps_bytes[ssp_ps_bi] is 91 then
+                                    set ssp_ps_continue to yes
                                 end
                             end
-                        else
+                            if ssp_ps_continue then
+                                set ssp_ps_depth to 0
+                            else
+                                set ssp_ps_closed to yes
+                            end
                         end
                     end
                 end
             end
-            set ssp_ps_index to ssp_ps_index + 1
         end
-        if ssp_ps_closed then
-            set ssp_ps_out.raw to text.slice(text, ssp_ps_start, ssp_ps_index - ssp_ps_start + 1)
-            set ssp_ps_out.value to ssp_ps_out.raw
-            set ssp_ps_out.next to ssp_ps_index + 1
+        if ssp_ps_closed and ssp_ps_bi <= SSP_MAX_SD then
+            set ssp_ps_out.raw to text.slice(text, ssp_ps_start, ssp_ps_chars)
             set ssp_ps_sd_error to _ssp_validate_sd(ssp_ps_out.raw)
             if ssp_ps_sd_error is not nothing then
+                // Malformed SD must fail closed: keep only the bounded raw
+                // diagnostic fragment, never expose it as parsed SD or let
+                // the parser reinterpret its tail as a message.
+                set ssp_ps_out.value to nothing
                 set ssp_ps_out.error to ssp_ps_sd_error
+                set ssp_ps_out.next to length(text)
+            else
+                set ssp_ps_out.value to ssp_ps_out.raw
+                set ssp_ps_out.next to ssp_ps_start + ssp_ps_chars
             end
         else
-            if ssp_ps_out.error is nothing then
-                set ssp_ps_out.error to "unterminated structured-data field"
-                set ssp_ps_out.raw to text.slice(text, ssp_ps_start, ssp_ps_index - ssp_ps_start)
-                set ssp_ps_out.value to ssp_ps_out.raw
-                set ssp_ps_out.next to ssp_ps_index
+            if ssp_ps_closed or ssp_ps_byte_limit_hit or ssp_ps_scan_byte_len >= SSP_MAX_SD or ssp_ps_bi >= SSP_MAX_SD then
+                set ssp_ps_out.oversized to yes
+                set ssp_ps_out.truncated to yes
+                set ssp_ps_out.error to "structured-data exceeds the maximum supported length"
             else
-                set ssp_ps_out.raw to text.slice(text, ssp_ps_start, ssp_ps_index - ssp_ps_start)
-                set ssp_ps_out.value to ssp_ps_out.raw
-                set ssp_ps_out.next to ssp_ps_index
+                set ssp_ps_out.error to "unterminated structured-data field"
             end
+            set ssp_ps_out.raw to text.slice(text, ssp_ps_start, ssp_ps_chars)
+            set ssp_ps_out.value to nothing
+            // Never continue field extraction inside oversized/truncated SD.
+            set ssp_ps_out.next to length(text)
         end
         give back ssp_ps_out
     end
@@ -1227,6 +1554,7 @@ module sys_syslog_parse
                 end
             end
         end
+        set ssp_pt_tagpart to nothing
         if ssp_pt_has_tag then
             set ssp_pt_tagpart to text.slice(remainder, 0, ssp_pt_colon)
             set ssp_pt_message to text.slice(remainder, ssp_pt_colon + 1, length(remainder) - ssp_pt_colon - 1)
@@ -1236,19 +1564,39 @@ module sys_syslog_parse
             set ssp_pt_out.tag to ssp_pt_tagpart
             set ssp_pt_out.app_name to ssp_pt_tagpart
             set ssp_pt_out.message to ssp_pt_message
+        else
+            set ssp_pt_first to _ssp_token_at(remainder, 0)
+            set ssp_pt_tagpart to ssp_pt_first.value
+            set ssp_pt_out.tag to ssp_pt_first.value
+            set ssp_pt_out.app_name to ssp_pt_first.value
+            if ssp_pt_first.spaced then
+                set ssp_pt_out.message to text.slice(remainder, ssp_pt_first.next + 1, length(remainder) - ssp_pt_first.next - 1)
+            else
+                set ssp_pt_out.message to ""
+            end
+            set ssp_pt_out.warnings to push(ssp_pt_out.warnings, "legacy message has no tag delimiter; tag is inferred from the first token")
+        end
+        if is_text(ssp_pt_tagpart) then
             set ssp_pt_lb to text.index_of(ssp_pt_tagpart, "[")
-            if ssp_pt_lb is not nothing and text.ends_with(ssp_pt_tagpart, "]") then
-                set ssp_pt_app to text.slice(ssp_pt_tagpart, 0, ssp_pt_lb)
-                set ssp_pt_pid to text.slice(ssp_pt_tagpart, ssp_pt_lb + 1, length(ssp_pt_tagpart) - ssp_pt_lb - 2)
+            set ssp_pt_rb to text.index_of(ssp_pt_tagpart, "]")
+            if ssp_pt_lb is not nothing or ssp_pt_rb is not nothing then
                 set ssp_pt_bad_bracket to no
-                if length(ssp_pt_app) is 0 or length(ssp_pt_pid) is 0 then
+                if ssp_pt_lb is nothing or ssp_pt_rb is nothing then
                     set ssp_pt_bad_bracket to yes
-                end
-                if text.index_of(ssp_pt_app, "[") is not nothing or text.index_of(ssp_pt_app, "]") is not nothing then
+                else if not text.ends_with(ssp_pt_tagpart, "]") then
                     set ssp_pt_bad_bracket to yes
-                end
-                if text.index_of(ssp_pt_pid, "[") is not nothing or text.index_of(ssp_pt_pid, "]") is not nothing then
-                    set ssp_pt_bad_bracket to yes
+                else
+                    set ssp_pt_app to text.slice(ssp_pt_tagpart, 0, ssp_pt_lb)
+                    set ssp_pt_pid to text.slice(ssp_pt_tagpart, ssp_pt_lb + 1, length(ssp_pt_tagpart) - ssp_pt_lb - 2)
+                    if length(ssp_pt_app) is 0 or length(ssp_pt_pid) is 0 then
+                        set ssp_pt_bad_bracket to yes
+                    end
+                    if text.index_of(ssp_pt_app, "[") is not nothing or text.index_of(ssp_pt_app, "]") is not nothing then
+                        set ssp_pt_bad_bracket to yes
+                    end
+                    if text.index_of(ssp_pt_pid, "[") is not nothing or text.index_of(ssp_pt_pid, "]") is not nothing then
+                        set ssp_pt_bad_bracket to yes
+                    end
                 end
                 if ssp_pt_bad_bracket then
                     set ssp_pt_out.errors to push(ssp_pt_out.errors, "legacy tag has malformed PID bracket")
@@ -1261,20 +1609,12 @@ module sys_syslog_parse
                     set ssp_pt_out.procid to ssp_pt_pid
                 end
             end
-        else
-            set ssp_pt_first to _ssp_token_at(remainder, 0)
-            set ssp_pt_out.tag to ssp_pt_first.value
-            set ssp_pt_out.app_name to ssp_pt_first.value
-            if ssp_pt_first.spaced then
-                set ssp_pt_out.message to text.slice(remainder, ssp_pt_first.next + 1, length(remainder) - ssp_pt_first.next - 1)
-            end
-            set ssp_pt_out.warnings to push(ssp_pt_out.warnings, "legacy message has no tag delimiter; tag is inferred from the first token")
         end
         if is_text(ssp_pt_out.tag) then
             if length(ssp_pt_out.tag) is 0 or not _ssp_is_printusascii(ssp_pt_out.tag) then
                 if _ssp_has_control(ssp_pt_out.tag) then
-                    set ssp_pt_out.control_fields to push(ssp_pt_out.control_fields, "tag")
-                    set ssp_pt_out.control_fields to push(ssp_pt_out.control_fields, "app_name")
+                    set ssp_pt_out.control_fields to _ssp_add_unique_field(ssp_pt_out.control_fields, "tag")
+                    set ssp_pt_out.control_fields to _ssp_add_unique_field(ssp_pt_out.control_fields, "app_name")
                 end
                 set ssp_pt_out.errors to push(ssp_pt_out.errors, "legacy tag must be non-empty printable ASCII")
                 set ssp_pt_out.tag to nothing
@@ -1288,7 +1628,7 @@ module sys_syslog_parse
         if is_text(ssp_pt_out.app_name) then
             if length(ssp_pt_out.app_name) is 0 or not _ssp_is_printusascii(ssp_pt_out.app_name) then
                 if _ssp_has_control(ssp_pt_out.app_name) then
-                    set ssp_pt_out.control_fields to push(ssp_pt_out.control_fields, "app_name")
+                    set ssp_pt_out.control_fields to _ssp_add_unique_field(ssp_pt_out.control_fields, "app_name")
                 end
                 set ssp_pt_out.errors to push(ssp_pt_out.errors, "legacy app name must be non-empty printable ASCII")
                 set ssp_pt_out.app_name to nothing
@@ -1300,7 +1640,7 @@ module sys_syslog_parse
         if is_text(ssp_pt_out.procid) then
             if length(ssp_pt_out.procid) is 0 or not _ssp_is_printusascii(ssp_pt_out.procid) then
                 if _ssp_has_control(ssp_pt_out.procid) then
-                    set ssp_pt_out.control_fields to push(ssp_pt_out.control_fields, "procid")
+                    set ssp_pt_out.control_fields to _ssp_add_unique_field(ssp_pt_out.control_fields, "procid")
                 end
                 set ssp_pt_out.errors to push(ssp_pt_out.errors, "legacy procid must be non-empty printable ASCII")
                 set ssp_pt_out.procid to nothing
@@ -1312,20 +1652,36 @@ module sys_syslog_parse
         give back ssp_pt_out
     end
     to _ssp_finalize(result)
-        set ssp_f_names to ["timestamp", "hostname", "app_name", "tag", "procid", "msgid", "structured_data", "message", "raw_message"]
-        set ssp_f_values to [result.timestamp, result.hostname, result.app_name, result.tag, result.procid, result.msgid, result.structured_data, result.message, result.raw_message]
+        set ssp_f_names to ["timestamp", "hostname", "app_name", "tag", "procid", "msgid", "structured_data", "structured_data_raw", "message", "raw_message"]
+        set ssp_f_values to [result.timestamp, result.hostname, result.app_name, result.tag, result.procid, result.msgid, result.structured_data, result.structured_data_raw, result.message, result.raw_message]
         set ssp_f_index to 0
         while ssp_f_index < length(ssp_f_names)
             if _ssp_has_control(ssp_f_values[ssp_f_index]) then
-                set result.control_fields to push(result.control_fields, ssp_f_names[ssp_f_index])
+                set result.control_fields to _ssp_add_unique_field(result.control_fields, ssp_f_names[ssp_f_index])
             else
             end
             set ssp_f_index to ssp_f_index + 1
         end
         if length(result.control_fields) > 0 then
+            set result.ok to no
             set result.has_control to yes
             set result.dirty_fields to push(result.dirty_fields, "control_characters")
             set result.warnings to push(result.warnings, "control or invisible characters found in: " + text.join(result.control_fields, ","))
+            if result.error is nothing then
+                set result.error to "control or invisible characters found in: " + text.join(result.control_fields, ",")
+                set result.errors to push(result.errors, result.error)
+            end
+            if result.confidence > 10 then
+                set result.confidence to result.confidence - 10
+            end
+        end
+        if result.invalid_utf8 then
+            set result.ok to no
+            set result.dirty_fields to push(result.dirty_fields, "invalid_utf8")
+            if result.error is nothing then
+                set result.error to "input contains invalid UTF-8 byte sequences"
+                set result.errors to push(result.errors, result.error)
+            end
             if result.confidence > 10 then
                 set result.confidence to result.confidence - 10
             end
@@ -1354,13 +1710,6 @@ module sys_syslog_parse
                 set result.confidence_label to "low"
             end
         end
-        if length(result.control_fields) > 0 then
-            set result.ok to no
-            if result.error is nothing then
-                set result.error to "control or invisible characters found in: " + text.join(result.control_fields, ",")
-                set result.errors to push(result.errors, result.error)
-            end
-        end
         set result.valid to result.ok
         set result.format to result.kind
         set result.pri to result.priority
@@ -1368,25 +1717,33 @@ module sys_syslog_parse
         set result.appname to result.app_name
         set result.pid to result.procid
         set result.sd to result.structured_data
-        set result.structured_data_verbatim to result.structured_data
-        set result.structured_data_raw to result.structured_data
+        if is_text(result.structured_data) then
+            set result.structured_data_verbatim to result.structured_data
+            set result.structured_data_raw to result.structured_data
+        else
+            set result.structured_data_verbatim to nothing
+        end
         set result.msg to result.message
         if is_number(result.priority) then
             if result.facility is nothing then
                 set result.facility to math.floor(result.priority / 8)
             end
             if result.severity is nothing then
-                set result.severity to result.priority % 8
+                set result.severity to math.floor(result.priority) % 8
             end
         end
         if is_number(result.facility) then
-            if result.facility >= 0 and result.facility < length(SSP_FACILITY_NAMES) then
-                set result.facility_name to SSP_FACILITY_NAMES[result.facility]
+            set ssp_f_facility_index to math.floor(result.facility)
+            set result.facility to ssp_f_facility_index
+            if ssp_f_facility_index >= 0 and ssp_f_facility_index < length(SSP_FACILITY_NAMES) then
+                set result.facility_name to SSP_FACILITY_NAMES[ssp_f_facility_index]
             end
         end
         if is_number(result.severity) then
-            if result.severity >= 0 and result.severity < length(SSP_SEVERITY_NAMES) then
-                set result.severity_name to SSP_SEVERITY_NAMES[result.severity]
+            set ssp_f_severity_index to math.floor(result.severity)
+            set result.severity to ssp_f_severity_index
+            if ssp_f_severity_index >= 0 and ssp_f_severity_index < length(SSP_SEVERITY_NAMES) then
+                set result.severity_name to SSP_SEVERITY_NAMES[ssp_f_severity_index]
             end
         else
         end
@@ -1416,6 +1773,12 @@ module sys_syslog_parse
         end
         if is_text(result.structured_data) then
             set result.structured_data_safe to _ssp_escape_controls(result.structured_data)
+        else if is_text(result.structured_data_raw) then
+            set result.structured_data_safe to _ssp_escape_controls(result.structured_data_raw)
+        end
+        if is_text(result.structured_data_raw) then
+            set result.structured_data_raw_safe to _ssp_escape_controls(result.structured_data_raw)
+            set result.safe_structured_data_raw to result.structured_data_raw_safe
         end
         give back result
     end
@@ -1423,12 +1786,13 @@ module sys_syslog_parse
         set ssp_pp_result to _ssp_new_result("priority")
         if is_number(value) then
             if _ssp_is_whole_number(value) and value >= 0 and value <= 191 then
+                set ssp_pp_normalized to math.floor(value)
                 set ssp_pp_result.ok to yes
                 set ssp_pp_result.confidence to 100
-                set ssp_pp_result.priority to value
-                set ssp_pp_result.pri to value
-                set ssp_pp_result.facility to math.floor(value / 8)
-                set ssp_pp_result.severity to value % 8
+                set ssp_pp_result.priority to ssp_pp_normalized
+                set ssp_pp_result.pri to ssp_pp_normalized
+                set ssp_pp_result.facility to math.floor(ssp_pp_normalized / 8)
+                set ssp_pp_result.severity to ssp_pp_normalized % 8
             else
                 set ssp_pp_result to _ssp_add_error(ssp_pp_result, "priority must be a whole number between 0 and 191")
             end
@@ -1439,11 +1803,29 @@ module sys_syslog_parse
             give back _ssp_finalize(ssp_pp_result)
         end
         if length(value) > SSP_MAX_PRIORITY_TEXT then
+            set ssp_pp_dirty to no
+            set ssp_pp_probe_index to 0
+            set ssp_pp_probe_len to length(value)
+            while ssp_pp_probe_index < ssp_pp_probe_len
+                set ssp_pp_probe_end to ssp_pp_probe_index + SSP_CHUNK_SIZE
+                if ssp_pp_probe_end > ssp_pp_probe_len then
+                    set ssp_pp_probe_end to ssp_pp_probe_len
+                end
+                set ssp_pp_probe to text.slice(value, ssp_pp_probe_index, ssp_pp_probe_end - ssp_pp_probe_index)
+                if _ssp_has_control(ssp_pp_probe) then
+                    set ssp_pp_dirty to yes
+                    break
+                end
+                set ssp_pp_probe_index to ssp_pp_probe_end
+            end
+            if ssp_pp_dirty then
+                set ssp_pp_result.control_fields to _ssp_add_unique_field(ssp_pp_result.control_fields, "priority")
+            end
             set ssp_pp_result to _ssp_add_error(ssp_pp_result, "priority input is too long")
             give back _ssp_finalize(ssp_pp_result)
         end
         if _ssp_has_control(value) then
-            set ssp_pp_result.control_fields to push(ssp_pp_result.control_fields, "priority")
+            set ssp_pp_result.control_fields to _ssp_add_unique_field(ssp_pp_result.control_fields, "priority")
         end
         set ssp_pp_text to text.trim(value)
         if length(ssp_pp_text) is 0 then
@@ -1535,11 +1917,14 @@ module sys_syslog_parse
     to severity_of(value)
         if is_number(value) then
             if _ssp_is_whole_number(value) and value >= 0 and value <= 191 then
-                give back value % 8
+                give back math.floor(value) % 8
             end
             give back nothing
         end
         if is_text(value) then
+            if length(value) > SSP_MAX_PRIORITY_TEXT then
+                give back nothing
+            end
             set ssp_so_priority to parse_priority(value)
             if ssp_so_priority.ok then
                 give back ssp_so_priority.severity
@@ -1556,20 +1941,20 @@ module sys_syslog_parse
             if "severity" is in keys(value) then
                 set ssp_so_severity to collections.field(value, "severity")
                 if _ssp_valid_severity(ssp_so_severity) then
-                    give back ssp_so_severity
+                    give back math.floor(ssp_so_severity)
                 end
             end
             if "priority" is in keys(value) then
                 set ssp_so_priority_value to collections.field(value, "priority")
                 if _ssp_is_whole_number(ssp_so_priority_value) and ssp_so_priority_value >= 0 and ssp_so_priority_value <= 191 then
-                    give back ssp_so_priority_value % 8
+                    give back math.floor(ssp_so_priority_value) % 8
                 end
                 give back nothing
             end
             if "pri" is in keys(value) then
                 set ssp_so_pri to collections.field(value, "pri")
                 if _ssp_is_whole_number(ssp_so_pri) and ssp_so_pri >= 0 and ssp_so_pri <= 191 then
-                    give back ssp_so_pri % 8
+                    give back math.floor(ssp_so_pri) % 8
                 end
                 give back nothing
             end
@@ -1579,12 +1964,15 @@ module sys_syslog_parse
     to facility_of(value)
         if is_number(value) then
             if _ssp_is_whole_number(value) and value >= 0 and value <= 191 then
-                give back math.floor(value / 8)
+                give back math.floor(math.floor(value) / 8)
             end
             give back nothing
         else
         end
         if is_text(value) then
+            if length(value) > SSP_MAX_PRIORITY_TEXT then
+                give back nothing
+            end
             set ssp_fo_priority to parse_priority(value)
             if ssp_fo_priority.ok then
                 give back ssp_fo_priority.facility
@@ -1601,7 +1989,7 @@ module sys_syslog_parse
             if "facility" is in keys(value) then
                 set ssp_fo_facility to collections.field(value, "facility")
                 if _ssp_valid_facility(ssp_fo_facility) then
-                    give back ssp_fo_facility
+                    give back math.floor(ssp_fo_facility)
                 end
             end
             if "priority" is in keys(value) then
@@ -1625,6 +2013,7 @@ module sys_syslog_parse
         set ssp_5424_result to _ssp_new_result("rfc5424")
         set ssp_5424_result.errors to ssp_5424_prep.errors
         set ssp_5424_result.oversized_input to ssp_5424_prep.oversized_input
+        set ssp_5424_result.invalid_utf8 to ssp_5424_prep.invalid_utf8
         set ssp_5424_result.input_length to ssp_5424_prep.input_length
         if length(ssp_5424_prep.errors) > 0 then
             set ssp_5424_result.ok to no
@@ -1636,7 +2025,7 @@ module sys_syslog_parse
             give back _ssp_finalize(ssp_5424_result)
         end
         if _ssp_control_in_priority(ssp_5424_text) then
-            set ssp_5424_result.control_fields to push(ssp_5424_result.control_fields, "priority")
+            set ssp_5424_result.control_fields to _ssp_add_unique_field(ssp_5424_result.control_fields, "priority")
         end
         set ssp_5424_pos to 0
         set ssp_5424_pri to _ssp_priority_at(ssp_5424_text, ssp_5424_pos)
@@ -1652,6 +2041,11 @@ module sys_syslog_parse
         end
         set ssp_5424_version_token to _ssp_token_at(ssp_5424_text, ssp_5424_pos)
         set ssp_5424_version_text to ssp_5424_version_token.value
+        if length(ssp_5424_version_text) is 0 or length(ssp_5424_version_text) > SSP_MAX_PRIORITY_DIGITS then
+            set ssp_5424_result to _ssp_add_error(ssp_5424_result, "RFC 5424 message has a missing or non-numeric version")
+            set ssp_5424_result.raw_message to text.slice(ssp_5424_text, ssp_5424_pos, length(ssp_5424_text) - ssp_5424_pos)
+            give back _ssp_finalize(ssp_5424_result)
+        end
         if not _ssp_all_digits(ssp_5424_version_text) then
             set ssp_5424_result to _ssp_add_error(ssp_5424_result, "RFC 5424 message has a missing or non-numeric version")
             set ssp_5424_result.raw_message to text.slice(ssp_5424_text, ssp_5424_pos, length(ssp_5424_text) - ssp_5424_pos)
@@ -1700,7 +2094,7 @@ module sys_syslog_parse
         if ssp_5424_host_token.value is not "-" then
             if not _ssp_is_printusascii(ssp_5424_host_token.value) then
                 if _ssp_has_control(ssp_5424_host_token.value) then
-                    set ssp_5424_result.control_fields to push(ssp_5424_result.control_fields, "hostname")
+                    set ssp_5424_result.control_fields to _ssp_add_unique_field(ssp_5424_result.control_fields, "hostname")
                 end
                 set ssp_5424_result to _ssp_add_error(ssp_5424_result, "hostname must contain printable ASCII characters")
             else if length(ssp_5424_host_token.value) > SSP_MAX_HOSTNAME then
@@ -1724,7 +2118,7 @@ module sys_syslog_parse
         if ssp_5424_app_token.value is not "-" then
             if not _ssp_is_printusascii(ssp_5424_app_token.value) then
                 if _ssp_has_control(ssp_5424_app_token.value) then
-                    set ssp_5424_result.control_fields to push(ssp_5424_result.control_fields, "app_name")
+                    set ssp_5424_result.control_fields to _ssp_add_unique_field(ssp_5424_result.control_fields, "app_name")
                 end
                 set ssp_5424_result to _ssp_add_error(ssp_5424_result, "app name must contain printable ASCII characters")
             else if length(ssp_5424_app_token.value) > SSP_MAX_APP_NAME then
@@ -1750,7 +2144,7 @@ module sys_syslog_parse
         if ssp_5424_proc_token.value is not "-" then
             if not _ssp_is_printusascii(ssp_5424_proc_token.value) then
                 if _ssp_has_control(ssp_5424_proc_token.value) then
-                    set ssp_5424_result.control_fields to push(ssp_5424_result.control_fields, "procid")
+                    set ssp_5424_result.control_fields to _ssp_add_unique_field(ssp_5424_result.control_fields, "procid")
                 end
                 set ssp_5424_result to _ssp_add_error(ssp_5424_result, "procid must contain printable ASCII characters")
             else if length(ssp_5424_proc_token.value) > SSP_MAX_PROCID then
@@ -1775,7 +2169,7 @@ module sys_syslog_parse
         if ssp_5424_msgid_token.value is not "-" then
             if not _ssp_is_printusascii(ssp_5424_msgid_token.value) then
                 if _ssp_has_control(ssp_5424_msgid_token.value) then
-                    set ssp_5424_result.control_fields to push(ssp_5424_result.control_fields, "msgid")
+                    set ssp_5424_result.control_fields to _ssp_add_unique_field(ssp_5424_result.control_fields, "msgid")
                 end
                 set ssp_5424_result to _ssp_add_error(ssp_5424_result, "msgid must contain printable ASCII characters")
             else if length(ssp_5424_msgid_token.value) > SSP_MAX_MSGID then
@@ -1795,7 +2189,9 @@ module sys_syslog_parse
         set ssp_5424_sd to _ssp_parse_sd(ssp_5424_text, ssp_5424_pos)
         if ssp_5424_sd.value is not nothing then
             set ssp_5424_result.structured_data to ssp_5424_sd.value
-        else
+        else if is_text(ssp_5424_sd.raw) then
+            // Diagnostic-only bounded fragment; parsed SD stays nothing.
+            set ssp_5424_result.structured_data_raw to ssp_5424_sd.raw
         end
         if ssp_5424_sd.oversized then
             set ssp_5424_result.oversized_structured_data to yes
@@ -1806,15 +2202,17 @@ module sys_syslog_parse
         end
         if ssp_5424_sd.error is not nothing then
             set ssp_5424_result to _ssp_add_error(ssp_5424_result, ssp_5424_sd.error)
+            set ssp_5424_pos to length(ssp_5424_text)
         else
+            set ssp_5424_pos to ssp_5424_sd.next
         end
-        set ssp_5424_pos to ssp_5424_sd.next
         if ssp_5424_pos < length(ssp_5424_text) then
             if text.slice(ssp_5424_text, ssp_5424_pos, 1) is " " then
                 set ssp_5424_result.message to text.slice(ssp_5424_text, ssp_5424_pos + 1, length(ssp_5424_text) - ssp_5424_pos - 1)
             else
+                // Fail closed: never expose a malformed framing tail as a message.
                 set ssp_5424_result to _ssp_add_error(ssp_5424_result, "expected a space before the message")
-                set ssp_5424_result.message to text.slice(ssp_5424_text, ssp_5424_pos, length(ssp_5424_text) - ssp_5424_pos)
+                set ssp_5424_pos to length(ssp_5424_text)
             end
         else
         end
@@ -1838,6 +2236,7 @@ module sys_syslog_parse
         set ssp_3164_result to _ssp_new_result("rfc3164")
         set ssp_3164_result.errors to ssp_3164_prep.errors
         set ssp_3164_result.oversized_input to ssp_3164_prep.oversized_input
+        set ssp_3164_result.invalid_utf8 to ssp_3164_prep.invalid_utf8
         set ssp_3164_result.input_length to ssp_3164_prep.input_length
         if length(ssp_3164_prep.errors) > 0 then
             set ssp_3164_result.ok to no
@@ -1849,7 +2248,7 @@ module sys_syslog_parse
             give back _ssp_finalize(ssp_3164_result)
         end
         if _ssp_control_in_priority(ssp_3164_text) then
-            set ssp_3164_result.control_fields to push(ssp_3164_result.control_fields, "priority")
+            set ssp_3164_result.control_fields to _ssp_add_unique_field(ssp_3164_result.control_fields, "priority")
         end
         set ssp_3164_pos to 0
         set ssp_3164_pri to _ssp_priority_at(ssp_3164_text, ssp_3164_pos)
@@ -1902,6 +2301,9 @@ module sys_syslog_parse
                 set ssp_3164_pos to ssp_3164_pos + 1
             else
                 set ssp_3164_result to _ssp_add_error(ssp_3164_result, "expected a space after the timestamp")
+                set ssp_3164_result.raw_message to text.slice(ssp_3164_text, ssp_3164_pos, length(ssp_3164_text) - ssp_3164_pos)
+                set ssp_3164_result.confidence to 35
+                give back _ssp_finalize(ssp_3164_result)
             end
         end
         set ssp_3164_host_token to _ssp_token_at(ssp_3164_text, ssp_3164_pos)
@@ -1915,7 +2317,7 @@ module sys_syslog_parse
         if ssp_3164_host_token.value is not "-" then
             if not _ssp_is_printusascii(ssp_3164_host_token.value) then
                 if _ssp_has_control(ssp_3164_host_token.value) then
-                    set ssp_3164_result.control_fields to push(ssp_3164_result.control_fields, "hostname")
+                    set ssp_3164_result.control_fields to _ssp_add_unique_field(ssp_3164_result.control_fields, "hostname")
                 end
                 set ssp_3164_result to _ssp_add_error(ssp_3164_result, "hostname must contain printable ASCII characters")
             else if length(ssp_3164_host_token.value) > SSP_MAX_HOSTNAME then
@@ -1933,6 +2335,12 @@ module sys_syslog_parse
                 set ssp_3164_result to _ssp_add_error(ssp_3164_result, "expected a space before the tag")
             end
         end
+        if length(ssp_3164_remainder) is 0 or length(text.trim(ssp_3164_remainder)) is 0 then
+            set ssp_3164_result to _ssp_add_error(ssp_3164_result, "RFC 3164 message is missing a tag or message")
+            set ssp_3164_result.raw_message to ssp_3164_remainder
+            set ssp_3164_result.confidence to 35
+            give back _ssp_finalize(ssp_3164_result)
+        end
         set ssp_3164_tagged to _ssp_tag_message(ssp_3164_remainder)
         set ssp_3164_result.tag to ssp_3164_tagged.tag
         set ssp_3164_result.app_name to ssp_3164_tagged.app_name
@@ -1947,7 +2355,7 @@ module sys_syslog_parse
             set ssp_3164_result to _ssp_add_error(ssp_3164_result, ssp_3164_tag_error)
         end
         for each ssp_3164_tag_control in ssp_3164_tagged.control_fields
-            set ssp_3164_result.control_fields to push(ssp_3164_result.control_fields, ssp_3164_tag_control)
+            set ssp_3164_result.control_fields to _ssp_add_unique_field(ssp_3164_result.control_fields, ssp_3164_tag_control)
         end
         if length(ssp_3164_result.errors) is 0 then
             set ssp_3164_result.ok to yes
@@ -1968,8 +2376,8 @@ module sys_syslog_parse
             give back no
         end
         set ssp_s5_first to _ssp_token_at(text, 0)
-        if _ssp_all_digits(ssp_s5_first.value) then
-            if length(ssp_s5_first.value) >= 1 and length(ssp_s5_first.value) <= 3 then
+        if length(ssp_s5_first.value) >= 1 and length(ssp_s5_first.value) <= 3 then
+            if _ssp_all_digits(ssp_s5_first.value) then
                 give back yes
             end
         end
@@ -1981,6 +2389,7 @@ module sys_syslog_parse
             set ssp_ps_probe to _ssp_new_result("unknown")
             set ssp_ps_probe.errors to ssp_ps_prep.errors
             set ssp_ps_probe.oversized_input to ssp_ps_prep.oversized_input
+            set ssp_ps_probe.invalid_utf8 to ssp_ps_prep.invalid_utf8
             set ssp_ps_probe.input_length to ssp_ps_prep.input_length
             if length(ssp_ps_prep.errors) > 0 then
                 set ssp_ps_probe.ok to no

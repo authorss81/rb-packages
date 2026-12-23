@@ -26,8 +26,10 @@ RFC 5424 NILVALUE (`-`) is exposed as `nothing`.
 Control and invisible characters (NUL, C0/C1 controls, DEL, bidi marks, NBSP, and
 similar formatting code points) are detected in parsed fields. Affected field
 names are listed in `control_fields`, `has_control` is set, and `safe_message` and
-`structured_data_safe` provide escaped display forms. Structured data is bounded
-at 65536 characters; oversized blobs are truncated and marked with
+`structured_data_safe` provide escaped display forms. Invalid UTF-8 byte lists are
+marked with `invalid_utf8` and `dirty_fields` and fail closed with low confidence
+while preserving safe surrounding text. Structured data is bounded
+at 65536 UTF-8 bytes; oversized blobs are truncated and marked with
 `oversized_structured_data` and `sd_truncated`, and affected inputs receive low
 confidence instead of an exception.
 

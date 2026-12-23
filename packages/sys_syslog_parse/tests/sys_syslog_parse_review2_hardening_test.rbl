@@ -99,11 +99,16 @@ test "review2: non-BMP control escapes and sanitized header outputs"
     expect header.safe_app_name to be nothing
 end
 
-test "review2: invalid UTF-8 bytes preserve valid surrounding text"
+test "review2: invalid UTF-8 bytes are flagged, rejected, and preserve valid surrounding text"
     import sys_syslog_parse to S
     set prefix to [60, 51, 52, 62, 32, 79, 99, 116, 32, 49, 49, 32, 50, 50, 58, 49, 52, 58, 49, 53, 32, 104, 111, 115, 116, 32, 97, 112, 112, 58, 32, 195, 169, 255, 120]
     set parsed to S.parse_syslog(prefix)
-    expect parsed.ok to be yes
+    expect parsed.ok to be no
+    expect parsed.valid to be no
+    expect parsed.error is nothing to be no
+    expect parsed.invalid_utf8 to be yes
+    expect "invalid_utf8" is in parsed.dirty_fields to be yes
+    expect parsed.confidence_label to be "low"
     expect parsed.message is nothing to be no
     expect contains(parsed.message, "é") to be yes
     expect parsed.input_length to be 35
@@ -141,4 +146,25 @@ test "review2: RFC 3164 header caps and tag lengths are enforced"
     expect parsed_tag.ok to be no
     expect parsed_tag.tag to be nothing
     expect parsed_tag.message to be "hi"
+end
+
+test "review2: unterminated priority preserves rejected tail controls"
+    import sys_syslog_parse to S
+    set nul to bytes.text([0])
+    set raw to "<abc Oct 11 22:14:15 ho" + nul + "st app: hi"
+    set parsed to S.parse_rfc3164(raw)
+    expect parsed.ok to be no
+    expect parsed.error is nothing to be no
+    expect parsed.has_control to be yes
+    expect length(parsed.control_fields) > 0 to be yes
+    expect parsed.raw_message to be raw
+    expect parsed.safe_raw_message is nothing to be no
+    expect contains(parsed.safe_raw_message, "\\0") to be yes
+    expect contains(parsed.safe_raw_message, nul) to be no
+    expect parsed.confidence_label to be "low"
+    set parsed_5424 to S.parse_rfc5424(raw)
+    expect parsed_5424.ok to be no
+    expect parsed_5424.has_control to be yes
+    expect parsed_5424.safe_raw_message is nothing to be no
+    expect contains(parsed_5424.safe_raw_message, nul) to be no
 end

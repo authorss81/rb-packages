@@ -94,9 +94,19 @@ test "review: parse_priority bounds input length and digit runs"
 end
 test "review: leap seconds and invalid seconds are validated in RFC 3339 and BSD forms"
     import sys_syslog_parse to S
-    set leap to S.parse_rfc5424("<34>1 2024-02-29T23:59:60Z host app - - - leap")
+    set leap to S.parse_rfc5424("<34>1 2016-12-31T23:59:60Z host app - - - leap")
     expect leap.ok to be yes
-    expect leap.timestamp to be "2024-02-29T23:59:60Z"
+    expect leap.timestamp to be "2016-12-31T23:59:60Z"
+    set offset_leap to S.parse_rfc5424("<34>1 2016-12-31T18:59:60-05:00 host app - - - leap")
+    expect offset_leap.ok to be yes
+    set rolled_leap to S.parse_rfc5424("<34>1 2017-01-01T00:59:60+01:00 host app - - - leap")
+    expect rolled_leap.ok to be yes
+    set bad_feb_leap to S.parse_rfc5424("<34>1 2024-02-29T23:59:60Z host app - - - no")
+    expect bad_feb_leap.ok to be no
+    expect bad_feb_leap.error is nothing to be no
+    set bad_time_leap to S.parse_rfc5424("<34>1 2024-01-02T03:04:60Z host app - - - no")
+    expect bad_time_leap.ok to be no
+    expect bad_time_leap.error is nothing to be no
     set bad_sec to S.parse_rfc5424("<34>1 2024-01-02T03:04:61Z host app - - - no")
     expect bad_sec.ok to be no
     expect bad_sec.error is nothing to be no
@@ -138,7 +148,10 @@ test "review: trailing PRI garbage and invalid UTF-8 stay structured"
     expect lone_bad.error is nothing to be no
     set prefix_bytes to [60, 51, 52, 62, 32, 79, 99, 116, 32, 49, 49, 32, 50, 50, 58, 49, 52, 58, 49, 53, 32, 104, 111, 115, 116, 32, 97, 112, 112, 58, 32, 255, 120]
     set salvage to S.parse_syslog(prefix_bytes)
-    expect salvage.ok to be yes
+    expect salvage.ok to be no
+    expect salvage.error is nothing to be no
+    expect salvage.invalid_utf8 to be yes
+    expect "invalid_utf8" is in salvage.dirty_fields to be yes
     expect salvage.message is nothing to be no
     expect salvage.input_length to be 33
 end
@@ -156,4 +169,41 @@ test "review: safe_raw_message escapes controls and is absent when raw_message i
     expect rfc5424.raw_message to be "clean"
     expect rfc5424.safe_raw_message to be "clean"
     expect rfc5424.has_control to be no
+end
+test "review: supplementary Cf controls are detected and escaped in safe fields"
+    import sys_syslog_parse to S
+    set chars to [bytes.text([240, 145, 130, 189]), bytes.text([240, 145, 131, 141]), bytes.text([240, 147, 144, 176]), bytes.text([240, 147, 144, 191])]
+    set expected to ["\\U000110bd", "\\U000110cd", "\\U00013430", "\\U0001343f"]
+    set idx to 0
+    while idx < length(chars)
+        set ch to chars[idx]
+        set parsed to S.parse_syslog("<34> Oct 11 22:14:15 host app: bad" + ch + "msg")
+        expect parsed.ok to be no
+        expect parsed.has_control to be yes
+        expect "message" is in parsed.control_fields to be yes
+        expect parsed.safe_message is nothing to be no
+        expect contains(parsed.safe_message, expected[idx]) to be yes
+        expect contains(parsed.safe_message, ch) to be no
+        set idx to idx + 1
+    end
+end
+test "review: priority and severity/facility helpers reject oversized text before scanning"
+    import sys_syslog_parse to S
+    set huge to "9"
+    while length(huge) < 100000
+        set huge to huge + huge
+    end
+    set huge to text.slice(huge, 0, 100000)
+    set parsed to S.parse_priority(huge)
+    expect parsed.ok to be no
+    expect parsed.error is nothing to be no
+    expect length(parsed.errors) > 0 to be yes
+    expect S.severity_of(huge) to be nothing
+    expect S.facility_of(huge) to be nothing
+    set nul to bytes.text([0])
+    set huge_ctrl to nul + huge
+    set ctrl to S.parse_priority(huge_ctrl)
+    expect ctrl.ok to be no
+    expect ctrl.error is nothing to be no
+    expect length(ctrl.errors) > 0 to be yes
 end

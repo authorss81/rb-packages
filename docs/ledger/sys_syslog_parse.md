@@ -27,6 +27,14 @@ The parser:
   and provides escaped safe views without altering the parsed message fields.
 - Bounds structured data at 65536 characters and input at 1048576 characters,
   returning low-confidence partial results instead of raising.
+- Uses byte-indexed scans with explicit token caps so oversized header and
+  structured-data fields remain bounded work.
+- Marks invalid UTF-8 byte-list input with `invalid_utf8`, `dirty_fields`, and a
+  structured error instead of silently substituting replacement characters.
+- Validates RFC 3339 leap seconds only at valid UTC month-end boundaries and
+  their offset equivalents; rejects other second-60 values.
+- Fails closed when RFC 3164 timestamps lack a following space separator so
+  shifted text is never parsed as hostname, tag, or message fields.
 - Treats missing, non-numeric, unterminated, or out-of-range priorities as
   structured errors rather than panics.
 

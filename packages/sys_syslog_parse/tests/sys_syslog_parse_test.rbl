@@ -136,7 +136,7 @@ test "sys_syslog_parse: NUL and control bytes are safe and flagged"
     expect contains(parsed.safe_message, "\\x01") to be yes
     expect contains(parsed.safe_message, "\\x7f") to be yes
     expect contains(parsed.safe_message, nul) to be no
-    expect parsed.confidence_label to be "high"
+    expect parsed.confidence_label to be "low"
     set hv to S.parse_syslog("<34> Oct 11 22:14:15 ho" + nul + "st app: test")
     expect hv.has_control to be yes
     expect "hostname" is in hv.control_fields to be yes

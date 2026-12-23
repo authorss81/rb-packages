@@ -62,7 +62,11 @@ test "sys_syslog_parse: unterminated structured data is bounded and low confiden
     set parsed to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - [x a=\"still open\"")
     expect parsed.ok to be no
     expect parsed.error is nothing to be no
-    expect parsed.structured_data is nothing to be no
+    expect parsed.structured_data to be nothing
+    expect parsed.structured_data_raw is nothing to be no
+    expect parsed.message to be nothing
+    expect parsed.raw_message to be nothing
+    expect parsed.safe_message to be nothing
     expect parsed.confidence_label to be "low"
     expect parsed.facility to be 4
     expect parsed.severity to be 2
