@@ -152,6 +152,7 @@ test "pkg-135 closure: explicit host-backed constant-time verification contract"
         end
         give back mismatch is no
     end
+    set host_contract to S.scrypt_host_comparator_contract(host_ct_equal)
     to broken_comparator(left, right)
         give back "not-a-bool"
     end
@@ -182,61 +183,91 @@ test "pkg-135 closure: explicit host-backed constant-time verification contract"
     expect missing.ok to be no
     expect missing.kind to be "constant_time_unavailable"
     expect S.scrypt_verify_ct("password", "NaCl", 16, 1, 1, key, nothing, 1) to be no
-    set broken to S.scrypt_verify_result_ct("password", "NaCl", 16, 1, 1, key, broken_comparator, 1)
+    set broken to S.scrypt_verify_result_ct("password", "NaCl", 16, 1, 1, key, S.scrypt_host_comparator_contract(broken_comparator), 1)
     expect broken.ok to be no
     expect broken.kind to be "constant_time_unavailable"
-    set good to S.scrypt_verify_result_ct("password", "NaCl", 16, 1, 1, key, host_ct_equal, 1)
-    expect good.ok to be yes
-    expect good.verified to be yes
-    expect good.weak to be yes
-    expect good.comparison to be "host_backed_constant_time"
-    expect good.constant_time to be yes
-    expect S.scrypt_verify_ct("password", "NaCl", 16, 1, 1, key, host_ct_equal, 1) to be yes
-    set wrong to S.scrypt_verify_result_ct("wrong", "NaCl", 16, 1, 1, key, host_ct_equal, 1)
+    expect S.scrypt_verify_result_ct("password", "NaCl", 16, 1, 1, key, broken_comparator, 1).kind to be "constant_time_unavailable"
+    set good to S.scrypt_verify_result_ct("password", "NaCl", 16, 1, 1, key, host_contract, 1)
+    expect good.ok to be no
+    expect good.verified to be no
+    expect good.kind to be "constant_time_unavailable"
+    expect good.constant_time to be no
+    expect S.scrypt_verify_ct("password", "NaCl", 16, 1, 1, key, host_contract, 1) to be no
+    set wrong to S.scrypt_verify_result_ct("wrong", "NaCl", 16, 1, 1, key, host_contract, 1)
     expect wrong.ok to be no
-    expect wrong.kind to be "mismatch"
-    expect wrong.constant_time to be yes
-    expect S.scrypt_verify_ct("wrong", "NaCl", 16, 1, 1, key, host_ct_equal, 1) to be no
+    expect wrong.kind to be "constant_time_unavailable"
+    expect wrong.constant_time to be no
+    expect S.scrypt_verify_ct("wrong", "NaCl", 16, 1, 1, key, host_contract, 1) to be no
     // PHC CT path mirrors direct verification and fails closed without host compare.
     set phc to S.scrypt_encode_phc("password", "0123456789abcdef", 16, 1, 1, 16, 1)
     set phc_missing to S.scrypt_verify_phc_result_ct("password", phc, nothing, 1)
     expect phc_missing.kind to be "constant_time_unavailable"
     expect S.scrypt_verify_phc_ct("password", phc, nothing, 1) to be no
-    set phc_good to S.scrypt_verify_phc_result_ct("password", phc, host_ct_equal, 1)
-    expect phc_good.ok to be yes
-    expect phc_good.verified to be yes
-    expect phc_good.constant_time to be yes
-    expect S.scrypt_verify_phc_ct("password", phc, host_ct_equal, 1) to be yes
-    set phc_wrong to S.scrypt_verify_phc_result_ct("wrong", phc, host_ct_equal, 1)
+    set phc_good to S.scrypt_verify_phc_result_ct("password", phc, host_contract, 1)
+    expect phc_good.ok to be no
+    expect phc_good.verified to be no
+    expect phc_good.kind to be "constant_time_unavailable"
+    expect phc_good.constant_time to be no
+    expect S.scrypt_verify_phc_ct("password", phc, host_contract, 1) to be no
+    set phc_wrong to S.scrypt_verify_phc_result_ct("wrong", phc, host_contract, 1)
     expect phc_wrong.ok to be no
-    expect phc_wrong.kind to be "mismatch"
-    // Flawed comparators must fail the probe and fail closed.
+    expect phc_wrong.kind to be "constant_time_unavailable"
+    // Comparator contract failures on PHC verification preserve parsed
+    // provenance instead of zeroing work_factor or weak.
+    set phc_bad_contract to S.scrypt_verify_phc_result_ct("password", phc, host_ct_equal, 1)
+    expect phc_bad_contract.ok to be no
+    expect phc_bad_contract.kind to be "constant_time_unavailable"
+    expect phc_bad_contract.n to be 16
+    expect phc_bad_contract.N to be 16
+    expect phc_bad_contract.r to be 1
+    expect phc_bad_contract.p to be 1
+    expect phc_bad_contract.ln to be 4
+    expect phc_bad_contract.dk_len to be 16
+    expect phc_bad_contract.work_factor to be 16
+    expect phc_bad_contract.weak to be yes
+    set phc_failed_compare to S.scrypt_verify_phc_result_ct("password", phc, S.scrypt_host_comparator_contract(broken_comparator), 1)
+    expect phc_failed_compare.ok to be no
+    expect phc_failed_compare.kind to be "constant_time_unavailable"
+    expect phc_failed_compare.n to be 16
+    expect phc_failed_compare.N to be 16
+    expect phc_failed_compare.r to be 1
+    expect phc_failed_compare.p to be 1
+    expect phc_failed_compare.ln to be 4
+    expect phc_failed_compare.dk_len to be 16
+    expect phc_failed_compare.work_factor to be 16
+    expect phc_failed_compare.weak to be yes
+    // Raw callbacks and malformed contract records fail closed.
     expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], first_byte_only_comparator) to be no
-    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 3], first_byte_only_comparator) to be no
     expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], cancelling_comparator) to be no
-    expect S.scrypt_equal_bytes_with_comparator([1, 2], [2, 1], cancelling_comparator) to be no
+    expect S._s2_host_comparator_probe(host_ct_equal) to be no
+    expect S._s2_host_comparator_probe({kind: "wrong", compare: host_ct_equal, constant_time: yes, coverage: "full_length", max_bytes: 32768}) to be no
+    expect S._s2_host_comparator_probe({kind: "host_constant_time_v1", compare: host_ct_equal, constant_time: no, coverage: "full_length", max_bytes: 32768}) to be no
+    expect S._s2_host_comparator_probe({kind: "host_constant_time_v1", compare: host_ct_equal, constant_time: yes, coverage: "partial", max_bytes: 32768}) to be no
+    expect S._s2_host_comparator_probe({kind: "host_constant_time_v1", compare: host_ct_equal, constant_time: yes, coverage: "full_length", max_bytes: 1024}) to be no
+    expect S._s2_host_comparator_probe({kind: "host_constant_time_v1", compare: nothing, constant_time: yes, coverage: "full_length", max_bytes: 32768}) to be no
     // Public equal helper host-backed path and fail-closed fallbacks.
-    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], host_ct_equal) to be yes
-    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 3], host_ct_equal) to be no
-    expect S.scrypt_equal_bytes_with_comparator([1, 2], [2, 1], host_ct_equal) to be no
-    expect S.scrypt_equal_bytes_with_comparator([1, 2, 3], [2, 3, 1], host_ct_equal) to be no
-    expect S.scrypt_equal_bytes_with_comparator([1, 2, 3, 4], [1, 2, 9, 4], host_ct_equal) to be no
-    expect S.scrypt_equal_bytes_with_comparator([1, 2, 3, 4], [1, 2, 3, 5], host_ct_equal) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 3], host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2], [2, 1], host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2, 3], [2, 3, 1], host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2, 3, 4], [1, 2, 9, 4], host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2, 3, 4], [1, 2, 3, 5], host_contract) to be no
     expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], nothing) to be no
     expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], broken_comparator) to be no
-    expect S.scrypt_equal_bytes_with_comparator([], [], host_ct_equal) to be no
-    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2, 3], host_ct_equal) to be no
-    expect S.scrypt_equal_bytes_with_comparator([1, 300], [1, 300], host_ct_equal) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], S.scrypt_host_comparator_contract(broken_comparator)) to be no
+    expect S.scrypt_equal_bytes_with_comparator([], [], host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2, 3], host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 300], [1, 300], host_contract) to be no
     // CT boolean APIs still enforce the absolute boolean-verifier floor even
     // with an explicit min_work_factor=1 override.
-    expect S.scrypt_verify_ct("password", "NaCl", 16, 1, 1, key, host_ct_equal, 1) to be yes
+    expect S.scrypt_verify_ct("password", "NaCl", 16, 1, 1, key, host_contract, 1) to be no
     set tiny_key to S.scrypt_kdf("password", "NaCl", 2, 1, 1, 16, 1)
     // Work factor 2 is below _s2_min_verify_work (16).
-    expect S.scrypt_verify_result_ct("password", "NaCl", 2, 1, 1, tiny_key, host_ct_equal, 1).verified to be yes
-    expect S.scrypt_verify_ct("password", "NaCl", 2, 1, 1, tiny_key, host_ct_equal, 1) to be no
+    expect S.scrypt_verify_result_ct("password", "NaCl", 2, 1, 1, tiny_key, host_contract, 1).verified to be no
+    expect S.scrypt_verify_ct("password", "NaCl", 2, 1, 1, tiny_key, host_contract, 1) to be no
     set tiny_phc to S.scrypt_encode_phc("password", "0123456789abcdef", 2, 1, 1, 16, 1)
-    expect S.scrypt_verify_phc_result_ct("password", tiny_phc, host_ct_equal, 1).verified to be yes
-    expect S.scrypt_verify_phc_ct("password", tiny_phc, host_ct_equal, 1) to be no
+    expect S.scrypt_verify_phc_result_ct("password", tiny_phc, host_contract, 1).verified to be no
+    expect S.scrypt_verify_phc_ct("password", tiny_phc, host_contract, 1) to be no
 end
 
 test "pkg-135 closure: branchless validated comparator handles every byte position"
@@ -286,24 +317,22 @@ test "pkg-135 closure: branchless validated comparator handles every byte positi
     expect S._s2_verify_equal_validated([], []) to be no
 end
 
-test "pkg-135 closure: comparator probe rejects long-digest prefix, truncated-tail, and length-confused flaws"
+test "pkg-135 closure: comparator contract requires explicit attestation fields"
     import crypto_scrypt to S
     to host_ct_equal(left, right)
         if length(left) is not length(right) then
             give back no
         end
-        set mismatch to no
+        set diff to 0
         set index to 0
         while index < length(left)
-            if left[index] is not right[index] then
-                set mismatch to yes
-            end
+            set delta to left[index] - right[index]
+            set diff to diff + delta * delta
             set index to index + 1
         end
-        give back mismatch is no
+        give back diff is 0
     end
     to prefix_four_comparator(left, right)
-        // Passes every short 1-4 byte probe but ignores bytes after index 3.
         if length(left) is not length(right) then
             give back no
         end
@@ -311,69 +340,28 @@ test "pkg-135 closure: comparator probe rejects long-digest prefix, truncated-ta
         if limit > 4 then
             set limit to 4
         end
-        set mismatch to no
+        set diff to 0
         set index to 0
         while index < limit
-            if left[index] is not right[index] then
-                set mismatch to yes
-            end
+            set delta to left[index] - right[index]
+            set diff to diff + delta * delta
             set index to index + 1
         end
-        give back mismatch is no
-    end
-    to truncated_tail_comparator(left, right)
-        // Passes short probes but drops the last two bytes of long digests.
-        if length(left) is not length(right) then
-            give back no
-        end
-        set limit to length(left)
-        if limit > 8 then
-            set limit to limit - 2
-        end
-        set mismatch to no
-        set index to 0
-        while index < limit
-            if left[index] is not right[index] then
-                set mismatch to yes
-            end
-            set index to index + 1
-        end
-        give back mismatch is no
-    end
-    to length_confused_comparator(left, right)
-        // Compares only the overlapping prefix and ignores unequal lengths.
-        set limit to length(left)
-        if length(right) < limit then
-            set limit to length(right)
-        end
-        set mismatch to no
-        set index to 0
-        while index < limit
-            if left[index] is not right[index] then
-                set mismatch to yes
-            end
-            set index to index + 1
-        end
-        give back mismatch is no
+        give back diff is 0
     end
     set left_16 to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     set byte5_wrong to [0, 1, 2, 3, 99, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     set tail_wrong to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 14]
-    expect S._s2_host_comparator_probe(host_ct_equal) to be yes
+    // Raw callbacks are unattested and fail closed. The package does not
+    // black-box probe comparator behavior to infer constant-time coverage.
+    expect S._s2_host_comparator_probe(host_ct_equal) to be no
     expect S._s2_host_comparator_probe(prefix_four_comparator) to be no
-    expect S._s2_host_comparator_probe(truncated_tail_comparator) to be no
-    expect S._s2_host_comparator_probe(length_confused_comparator) to be no
-    // Failing comparators must be rejected even for genuinely equal input.
-    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, prefix_four_comparator) to be no
-    expect S.scrypt_equal_bytes_with_comparator(left_16, byte5_wrong, prefix_four_comparator) to be no
-    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, truncated_tail_comparator) to be no
-    expect S.scrypt_equal_bytes_with_comparator(left_16, tail_wrong, truncated_tail_comparator) to be no
-    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, length_confused_comparator) to be no
-    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, host_ct_equal) to be yes
-    expect S.scrypt_equal_bytes_with_comparator(left_16, byte5_wrong, host_ct_equal) to be no
-    expect S.scrypt_equal_bytes_with_comparator(left_16, tail_wrong, host_ct_equal) to be no
-    // A wrong password whose key shares the first four bytes with the
-    // expected digest must return constant_time_unavailable, never verified.
+    set host_contract to S.scrypt_host_comparator_contract(host_ct_equal)
+    expect S._s2_host_comparator_probe(host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, left_16, host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, byte5_wrong, host_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator(left_16, tail_wrong, host_contract) to be no
+    // A raw callback cannot be smuggled into a CT verification path.
     set shared_prefix_key to [0, 1, 2, 3, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211]
     set rejected to S.scrypt_verify_result_ct("password", "NaCl", 16, 1, 1, shared_prefix_key, prefix_four_comparator, 1)
     expect rejected.ok to be no

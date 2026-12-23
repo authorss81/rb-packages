@@ -5,9 +5,10 @@ test "resume edge: verification expected validation order and PHC cap precedence
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, [], 1).kind to be "bad_length"
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, [0, 300], 1).kind to be "bad_type"
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, [0, 1, 2], 1).kind to be "bad_length"
-    // Heavy PHC profiles report the verification cap before the decoder's
-    // public mixing-op budget, while direct decode still rejects them.
-    set expensive_phc to "$scrypt$ln=14,r=8,p=2$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
+    // Heavy PHC profiles over both the verification ceiling and the public
+    // mixing-op budget report the verification cap before the decoder's
+    // mixing budget, while direct decode still rejects them.
+    set expensive_phc to "$scrypt$ln=14,r=8,p=3$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
     set expensive to S.scrypt_verify_phc_result("password", expensive_phc, 1)
     expect expensive.ok to be no
     expect expensive.verified to be no
@@ -20,6 +21,20 @@ test "resume edge: verification expected validation order and PHC cap precedence
     set decoded to S.scrypt_decode_phc(expensive_phc, 1)
     expect decoded.ok to be no
     expect decoded.error_code to be "work_limit"
+    // One step above the default cap but inside the 262,144 hard ceiling is
+    // accepted with explicit opt-in; bad password input reaches bad_input
+    // instead of work_limit without deriving the heavy key here.
+    set headroom_phc to "$scrypt$ln=14,r=8,p=2$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
+    set headroom_decoded to S.scrypt_decode_phc(headroom_phc, 512)
+    expect headroom_decoded.ok to be yes
+    expect headroom_decoded.work_factor to be 262144
+    expect headroom_decoded.weak to be no
+    set headroom_preflight to S.scrypt_verify_phc_result(42, headroom_phc, 512, 262144)
+    expect headroom_preflight.ok to be no
+    expect headroom_preflight.kind to be "bad_input"
+    expect headroom_preflight.work_factor to be 262144
+    set default_preflight to S.scrypt_verify_phc_result(42, headroom_phc, 512)
+    expect default_preflight.kind to be "work_limit"
 end
 
 test "resume edge: empty password with nonempty salt is deterministic and N is validated"
@@ -84,5 +99,5 @@ test "resume edge: primitive and encoding helpers reject hostile boundary inputs
     expect caught to be yes
     set limits to S.scrypt_default_limits()
     expect limits.max_verify_work to be 131072
-    expect S.scrypt_recommended_params().n to be 16384
+    expect S.scrypt_recommended_params().n to be 64
 end

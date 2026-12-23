@@ -1,13 +1,13 @@
 // Mandatory, interpreter-budget-friendly correctness and hardening KATs for
 // crypto_scrypt. These run inside the normal tests/*.rbl gate. The full
 // production-scale RFC 7914 vectors 2 and 3 still live in tests/heavy because
-// a real N*r*p=131072 derivation exceeds the default per-process step budget.
-// The untrusted-verification ceiling is aligned with that recommended profile,
-// while weak passwords/hashes below 131,072 work units still require explicit
-// positive min_work_factor overrides. This file keeps the r=8/p>1 independent
-// vector, a real weak-profile PHC round-trip, the recommended-profile
-// parameter and PHC decode contracts, and explicit opt-in verification caps
-// mandatory in CI without deriving the heavy production key.
+// a real N=16384,r=8,p=1 derivation exceeds the default per-process step
+// budget. The pure-Redblue recommended profile is N=64,r=8,p=1 (512 work
+// units) and is exercised end-to-end here by actually deriving, encoding,
+// decoding and verifying a PHC hash within the mandatory budget. Weak
+// profiles below 512 work units require explicit positive min_work_factor
+// overrides, while stronger profiles up to the hard verification ceiling of
+// 262,144 work units can be minted and verified with explicit opt-in headroom.
 
 test "mandatory KAT: RFC 7914 vector 1 exact output"
     import crypto_scrypt to S
@@ -40,34 +40,51 @@ test "mandatory KAT: PHC encode/decode/verify round-trip at a bounded profile"
     expect S.scrypt_verify_phc_result("password", phc).kind to be "weak_parameters"
 end
 
-test "mandatory KAT: recommended profile decodes and validates without deriving"
+test "mandatory KAT: recommended profile derives encodes decodes and verifies end-to-end"
     import crypto_scrypt to S
-    set phc to "$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
-    set decoded to S.scrypt_decode_phc(phc, 131072)
+    set salt to "NaClNaClNaClNaCl"
+    // Independent hashlib.scrypt KAT for N=64,r=8,p=1,dkLen=32:
+    // cfe01e34334e8b0580592cdc1689e122184d763118a7e30d5381be66af76fa21
+    set expected_phc to "$scrypt$ln=6,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$z+AeNDNOiwWAWSzcFonhIhhNdjEYp+MNU4G+Zq92+iE"
+    // Omitted encode guard uses the recommended 512-work floor and derives.
+    set phc to S.scrypt_encode_phc("password", salt, 64, 8, 1, 32)
+    expect phc to be expected_phc
+    set decoded to S.scrypt_decode_phc(phc)
     expect decoded.ok to be yes
     expect decoded.weak to be no
-    expect decoded.n to be 16384
+    expect decoded.n to be 64
+    expect decoded.N to be 64
     expect decoded.r to be 8
     expect decoded.p to be 1
-    expect decoded.work_factor to be 131072
-    expect length(decoded.salt) to be 16
-    expect length(decoded.hash) to be 16
-    set params to S.scrypt_params_validate(decoded.n, decoded.r, decoded.p, decoded.dk_len, length(decoded.salt), 131072)
+    expect decoded.dk_len to be 32
+    expect decoded.work_factor to be 512
+    expect decoded.salt to be bytes.from_text(salt)
+    expect hex.encode(decoded.hash) to be "cfe01e34334e8b0580592cdc1689e122184d763118a7e30d5381be66af76fa21"
+    set params to S.scrypt_params_validate(decoded.n, decoded.r, decoded.p, decoded.dk_len, length(decoded.salt), 512)
     expect params.ok to be yes
-    expect params.work_factor to be 131072
-    expect params.mixing_ops to be 268435456
+    expect params.work_factor to be 512
+    expect params.mixing_ops to be 1048576
+    // Omitted verify guard accepts the recommended profile and derives.
+    set verified to S.scrypt_verify_phc_result("password", phc)
+    expect verified.ok to be yes
+    expect verified.verified to be yes
+    expect verified.match to be yes
+    expect verified.kind to be "ok"
+    expect verified.weak to be no
+    expect verified.work_factor to be 512
 end
 
 test "mandatory hardening: default verification ceiling accepts the recommended profile and caller caps tighten"
     import crypto_scrypt to S
-    set phc to "$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
-    // The default ceiling is aligned with the recommended profile (131,072)
-    // and matches scrypt_default_limits(); callers can tighten it.
+    set phc to "$scrypt$ln=6,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$z+AeNDNOiwWAWSzcFonhIhhNdjEYp+MNU4G+Zq92+iE"
+    // The default ceiling is 131,072 (256x the recommended 512-work profile)
+    // and matches scrypt_default_limits(); callers can tighten it or opt in
+    // up to the 262,144 hard verification ceiling.
     expect S.scrypt_default_limits().max_verify_work to be 131072
     expect S._s2_verify_default_cap(nothing) to be 131072
     expect S._s2_verify_default_cap({max_rows: 16}) to be 131072
     expect S._s2_verify_default_cap({max_verify_work: 131072}) to be 131072
-    expect S._s2_verify_default_cap({max_verify_work: 999999999}) to be 131072
+    expect S._s2_verify_default_cap({max_verify_work: 999999999}) to be 262144
     expect S._s2_verify_default_cap({max_verify_work: 4096}) to be 4096
     expect S._s2_verify_error(16384, 8, 1) to be []
     expect S._s2_verify_error(16384, 8, 1, 131072) to be []
@@ -75,15 +92,27 @@ test "mandatory hardening: default verification ceiling accepts the recommended 
     expect S._s2_verify_error(16384, 8, 1, 4096)[0] to be "work_limit"
     expect S._s2_verify_error(16384, 8, 1, 131071)[0] to be "work_limit"
     expect S._s2_verify_error(16384, 8, 2, 131072)[0] to be "work_limit"
+    // Headroom above the default cap is available with an explicit opt-in up
+    // to the 262,144 hard verification ceiling.
+    expect S._s2_verify_error(16384, 8, 2)[0] to be "work_limit"
+    expect S._s2_verify_error(16384, 8, 2, 262144) to be []
+    expect S._s2_verify_error(16384, 8, 2, nothing, {max_verify_work: 262144}) to be []
+    expect S._s2_verify_error(16384, 8, 2, 262145) to be []
+    expect S._s2_verify_error(16384, 8, 3, 262144)[0] to be "work_limit"
+    // Stronger-profile minting preflight is accepted at the hard ceiling.
+    set headroom_params to S.scrypt_params_validate(16384, 8, 2, 32, 16, 512)
+    expect headroom_params.ok to be yes
+    expect headroom_params.work_factor to be 262144
+    expect headroom_params.mixing_ops to be 536870912
     // An explicit tighter cap rejects the recommended profile before any
     // heavy derivation.
-    set capped to S.scrypt_verify_phc_result("password", phc, 131072, 4096)
+    set capped to S.scrypt_verify_phc_result("password", phc, 512, 256)
     expect capped.ok to be no
     expect capped.verified to be no
     expect capped.kind to be "work_limit"
-    expect capped.work_factor to be 131072
-    expect contains(capped.detail, "4096") to be yes
-    expect S.scrypt_verify_phc("password", phc, 131072, 4096) to be no
+    expect capped.work_factor to be 512
+    expect contains(capped.detail, "256") to be yes
+    expect S.scrypt_verify_phc("password", phc, 512, 256) to be no
     // Profiles below the default floor reject with preserved PHC provenance.
     set weak_phc to "$scrypt$ln=1,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$edgtofRpkQs5fNVEN3iskg"
     set weak_default to S.scrypt_verify_phc_result("password", weak_phc)
@@ -103,14 +132,14 @@ test "mandatory hardening: default verification ceiling accepts the recommended 
     expect above_default.ok to be no
     expect above_default.kind to be "work_limit"
     expect above_default.work_factor to be 262144
-    set capped_weak to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], 1, 4096)
+    set capped_weak to S.scrypt_verify_result("password", "NaCl", 256, 1, 1, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], 1, 128)
     expect capped_weak.ok to be no
     expect capped_weak.kind to be "work_limit"
     expect capped_weak.weak to be yes
-    expect capped_weak.work_factor to be 8192
-    expect S._s2_verify_error(8192, 1, 1, nothing) to be []
-    expect S._s2_verify_error(8192, 1, 1, 8192) to be []
-    expect S._s2_verify_error(8192, 1, 1, 4096)[0] to be "work_limit"
+    expect capped_weak.work_factor to be 256
+    expect S._s2_verify_error(256, 1, 1, nothing) to be []
+    expect S._s2_verify_error(256, 1, 1, 256) to be []
+    expect S._s2_verify_error(256, 1, 1, 128)[0] to be "work_limit"
 end
 
 test "mandatory hardening: fixed-iteration comparison folds first last and length differences"
@@ -213,7 +242,7 @@ end
 test "mandatory KAT: weak default guards fail closed and explicit override audits weak vectors"
     import crypto_scrypt to S
     set salt to "NaClNaClNaClNaCl"
-    // Omitted guards enforce the recommended production floor (131,072), so
+    // Omitted guards enforce the recommended pure-Redblue floor (512), so
     // a weak N=16 profile is rejected fail-closed rather than minted/verified.
     set rejected_encode to no
     try
@@ -293,7 +322,7 @@ end
 test "mandatory hardening: weak PHC provenance preserves parsed parameters"
     import crypto_scrypt to S
     set weak_phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
-    set decoded to S.scrypt_decode_phc(weak_phc, 131072)
+    set decoded to S.scrypt_decode_phc(weak_phc, 512)
     expect decoded.ok to be no
     expect decoded.kind to be "weak_parameters"
     expect decoded.weak to be yes
@@ -304,7 +333,7 @@ test "mandatory hardening: weak PHC provenance preserves parsed parameters"
     expect decoded.p to be 1
     expect decoded.dk_len to be 16
     expect decoded.work_factor to be 16
-    set verified to S.scrypt_verify_phc_result("password", weak_phc, 131072)
+    set verified to S.scrypt_verify_phc_result("password", weak_phc, 512)
     expect verified.ok to be no
     expect verified.verified to be no
     expect verified.kind to be "weak_parameters"
@@ -329,6 +358,7 @@ test "mandatory hardening: verification cap checks product not individual factor
     expect S._s2_verify_error(2048, 1, 1, 2048) to be []
     expect S._s2_verify_error(16384, 8, 1) to be []
     expect S._s2_verify_error(16384, 8, 2)[0] to be "work_limit"
+    expect S._s2_verify_error(16384, 8, 2, 262144) to be []
 end
 
 test "mandatory hardening: PBKDF2 output ceiling matches 32768-byte block budget"

@@ -26,13 +26,13 @@ end
 
 test "work factor budget rejects expensive parameters before derivation"
     import crypto_scrypt to S
-    set lane_over to S.scrypt_params_validate(1024, 8, 17, 64)
+    set lane_over to S.scrypt_params_validate(2048, 8, 17, 64)
     expect lane_over.ok to be no
     expect lane_over.valid to be no
     expect lane_over.kind to be "work_limit"
     expect lane_over.error_code to be "work_limit"
     expect lane_over.work_factor to be 0
-    set n_over to S.scrypt_params_validate(1024, 8, 17, 16)
+    set n_over to S.scrypt_params_validate(2048, 8, 17, 16)
     expect n_over.ok to be no
     expect n_over.error_code to be "work_limit"
     set memory_boundary to S.scrypt_params_validate(131072, 1, 1, 16, 16)
@@ -52,16 +52,20 @@ test "work factor budget rejects expensive parameters before derivation"
     expect edge_ok.ok to be yes
     expect edge_ok.work_factor to be 131072
     set edge_over to S.scrypt_params_validate(16384, 8, 2, 16, 4)
-    expect edge_over.ok to be no
-    expect edge_over.error_code to be "work_limit"
-    set result_over to S.scrypt_kdf_result("password", "salt", 1024, 8, 17, 16)
+    expect edge_over.ok to be yes
+    expect edge_over.work_factor to be 262144
+    expect edge_over.mixing_ops to be 536870912
+    set over_budget to S.scrypt_params_validate(16384, 8, 3, 16, 4)
+    expect over_budget.ok to be no
+    expect over_budget.error_code to be "work_limit"
+    set result_over to S.scrypt_kdf_result("password", "salt", 2048, 8, 17, 16)
     expect result_over.ok to be no
     expect result_over.error_code to be "work_limit"
     expect length(result_over.bytes) to be 0
     expect length(result_over.key) to be 0
     set caught to no
     try
-        S.scrypt_kdf("password", "salt", 1024, 8, 17, 16)
+        S.scrypt_kdf("password", "salt", 2048, 8, 17, 16)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
@@ -354,7 +358,7 @@ test "internal helpers reject malicious parameters"
     expect caught to be yes
     set caught to no
     try
-        S._s2_derive("password", "salt", 1024, 8, 17, 16)
+        S._s2_derive("password", "salt", 2048, 8, 17, 16)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
@@ -756,7 +760,7 @@ test "validated parameters derive successfully and first PBKDF2 salt budget is t
     expect exact_params_salted.salt_length to be 4
     expect exact_params_salted.salt_assumed to be no
     expect exact_params_salted.work_factor to be 16
-    set exact_over to S.scrypt_params_validate(1024, 8, 17, 16, 4)
+    set exact_over to S.scrypt_params_validate(2048, 8, 17, 16, 4)
     expect exact_over.ok to be no
     expect exact_over.error_code to be "work_limit"
     set derived_short to S.scrypt_kdf_result("password", "salt", 2, 1, 1, 16)
@@ -952,11 +956,13 @@ test "minimum work guard and recommended parameter profile reject weak requests"
     import crypto_scrypt to S
     set recommended to S.scrypt_recommended_params()
     expect recommended.ok to be yes
-    expect recommended.n to be 16384
-    expect recommended.N to be 16384
+    expect recommended.n to be 64
+    expect recommended.N to be 64
     expect recommended.r to be 8
     expect recommended.p to be 1
-    expect recommended.work_factor to be 131072
+    expect recommended.work_factor to be 512
+    expect recommended.memory_bytes to be 65536
+    expect recommended.v_words to be 16384
     expect S.scrypt_params_validate(recommended.n, recommended.r, recommended.p, recommended.dk_len, nothing, recommended.min_work_factor).ok to be yes
     set weak_params to S.scrypt_params_validate(16, 1, 1, 16, 4, 32768)
     expect weak_params.ok to be no
@@ -994,7 +1000,7 @@ test "parameter validation reconciles salt assumptions and memory caps"
     expect explicit_short.ok to be yes
     expect explicit_short.salt_length to be 4
     expect explicit_short.salt_assumed to be no
-    expect S.scrypt_params_validate(1024, 8, 17, 16).error_code to be "work_limit"
+    expect S.scrypt_params_validate(2048, 8, 17, 16).error_code to be "work_limit"
     expect S.scrypt_params_validate(262144, 1, 1, 16).error_code to be "memory_limit"
     expect S.scrypt_params_validate(256, 1, 1, 16).memory_bytes to be 32768
     expect S.scrypt_params_validate(256, 1, 1, 16).v_words to be 8192
@@ -1638,13 +1644,13 @@ test "mixing cost model reports Salsa and quarter-round operations at the budget
     expect small.salsa_calls to be 16
     expect small.quarter_rounds to be 512
     expect small.mixing_ops to be 8192
-    set max_accepted to S.scrypt_params_validate(16384, 8, 1, 16, 4)
+    set max_accepted to S.scrypt_params_validate(16384, 8, 2, 16, 4)
     expect max_accepted.ok to be yes
-    expect max_accepted.work_factor to be 131072
-    expect max_accepted.salsa_calls to be 524288
-    expect max_accepted.quarter_rounds to be 16777216
-    expect max_accepted.mixing_ops to be 268435456
-    set over_budget to S.scrypt_params_validate(16384, 8, 2, 16, 4)
+    expect max_accepted.work_factor to be 262144
+    expect max_accepted.salsa_calls to be 1048576
+    expect max_accepted.quarter_rounds to be 33554432
+    expect max_accepted.mixing_ops to be 536870912
+    set over_budget to S.scrypt_params_validate(16384, 8, 3, 16, 4)
     expect over_budget.ok to be no
     expect over_budget.error_code to be "work_limit"
     expect over_budget.mixing_ops to be 0
@@ -1854,12 +1860,13 @@ test "work ceiling real derivation and maximum accepted BlockMix succeed inside 
     set boundary to S.scrypt_params_validate(256, 1, 1, 16)
     expect boundary.ok to be yes
     expect boundary.work_factor to be 256
-    set over_boundary to S.scrypt_params_validate(16384, 8, 2, 16, 4)
+    set over_boundary to S.scrypt_params_validate(16384, 8, 3, 16, 4)
     expect over_boundary.ok to be no
     expect over_boundary.error_code to be "work_limit"
-    set max_params to S.scrypt_params_validate(16384, 8, 1, 32, 16)
+    set max_params to S.scrypt_params_validate(16384, 8, 2, 32, 16)
     expect max_params.ok to be yes
-    expect max_params.mixing_ops to be 268435456
+    expect max_params.work_factor to be 262144
+    expect max_params.mixing_ops to be 536870912
     set boundary_result to S.scrypt_kdf_result("password", "salt", 256, 1, 1, 16)
     expect boundary_result.ok to be yes
     expect boundary_result.weak to be yes
@@ -2411,8 +2418,9 @@ test "verification results distinguish mismatch weak guards and verification cap
     expect wrong_result.kind to be "mismatch"
     expect wrong_result.error_code to be "mismatch"
     expect S.scrypt_verify("wrong", "NaCl", 16, 1, 1, key, 1) to be wrong_result.verified
-    // The default floor is the recommended 131,072: N=16 work=16 is rejected
-    // fail-closed with weak provenance, and the boolean helper returns no.
+    // The default floor is the recommended pure-Redblue 512: N=16 work=16 is
+    // rejected fail-closed with weak provenance, and the boolean helper
+    // returns no.
     set weak_result to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, key)
     expect weak_result.ok to be no
     expect weak_result.verified to be no
@@ -2442,8 +2450,9 @@ test "verification results distinguish mismatch weak guards and verification cap
     expect oversized_expected.ok to be no
     expect oversized_expected.kind to be "input_too_large"
     expect S.scrypt_verify_result("password", "NaCl", 3, 1, 1, key, 1).kind to be "n_not_power_of_two"
-    // The default cap is aligned with the recommended 131,072 profile; heavy
-    // profiles above it are rejected, bounded by the hard ceiling.
+    // The default cap is 131,072 (256x the recommended 512-work profile);
+    // profiles above it are rejected unless explicitly opted in up to the
+    // 262,144 hard ceiling.
     expect S._s2_verify_error(16384, 8, 1) to be []
     expect S._s2_verify_error(131072, 1, 1) to be []
     expect S._s2_verify_error(131072, 1, 2)[0] to be "work_limit"
@@ -2461,15 +2470,15 @@ test "verification results distinguish mismatch weak guards and verification cap
     expect weak_default_result.verified to be no
     expect weak_default_result.kind to be "weak_parameters"
     expect weak_default_result.weak to be yes
-    set capped_weak_result to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, key, 1, 4096)
+    set capped_weak_result to S.scrypt_verify_result("password", "NaCl", 256, 1, 1, key, 1, 128)
     expect capped_weak_result.ok to be no
     expect capped_weak_result.verified to be no
     expect capped_weak_result.kind to be "work_limit"
     expect capped_weak_result.weak to be yes
-    expect capped_weak_result.work_factor to be 8192
+    expect capped_weak_result.work_factor to be 256
     // Exactly the recommended floor is accepted by the default guard.
-    expect S._s2_params_error(16384, 8, 1, 32, 16, 131072) to be []
-    expect S._s2_params_error(8192, 8, 1, 32, 16, 131072)[0] to be "weak_parameters"
+    expect S._s2_params_error(64, 8, 1, 32, 16, 512) to be []
+    expect S._s2_params_error(32, 8, 1, 32, 16, 512)[0] to be "weak_parameters"
 end
 
 test "PHC verification results distinguish weak guard mismatch and malformed input"
@@ -2559,30 +2568,30 @@ end
 test "recommended production scrypt profile passes verification guards"
     import crypto_scrypt to S
     set recommended to S.scrypt_recommended_params()
-    expect recommended.work_factor to be 131072
-    expect recommended.min_work_factor to be 131072
-    expect recommended.memory_bytes to be 16777216
-    expect recommended.v_words to be 4194304
-    // Default verification accepts the recommended profile at the aligned
-    // 131,072 work ceiling while a tighter cap still rejects it before ROMix.
+    expect recommended.work_factor to be 512
+    expect recommended.min_work_factor to be 512
+    expect recommended.memory_bytes to be 65536
+    expect recommended.v_words to be 16384
+    // Default verification accepts the recommended profile while a tighter
+    // cap still rejects it before ROMix.
     expect S._s2_verify_error(recommended.n, recommended.r, recommended.p) to be []
     expect S._s2_verify_error(recommended.n, recommended.r, recommended.p, 131072) to be []
-    expect S._s2_verify_error(recommended.n, recommended.r, recommended.p, 131071)[0] to be "work_limit"
+    expect S._s2_verify_error(recommended.n, recommended.r, recommended.p, 511)[0] to be "work_limit"
     expect S._s2_params_error(recommended.n, recommended.r, recommended.p, recommended.dk_len, 16, recommended.min_work_factor) to be []
-    // A production PHC string decodes coherently under omitted defaults
-    // instead of being rejected as weak or as over the verification cap.
-    set production_phc to "$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
+    // A recommended-profile PHC string decodes coherently under omitted
+    // defaults instead of being rejected as weak or over the verification cap.
+    set production_phc to "$scrypt$ln=6,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
     set decoded to S.scrypt_decode_phc(production_phc)
     expect decoded.ok to be yes
     expect decoded.weak to be no
-    expect decoded.work_factor to be 131072
-    expect decoded.n to be 16384
+    expect decoded.work_factor to be 512
+    expect decoded.n to be 64
     expect decoded.r to be 8
     expect decoded.p to be 1
     expect decoded.dk_len to be 16
     // The exact floor and one step below it are separated cleanly.
-    expect S._s2_params_error(16384, 8, 1, 32, 16, 131072) to be []
-    expect S._s2_params_error(8192, 8, 1, 32, 16, 131072)[0] to be "weak_parameters"
+    expect S._s2_params_error(64, 8, 1, 32, 16, 512) to be []
+    expect S._s2_params_error(32, 8, 1, 32, 16, 512)[0] to be "weak_parameters"
 end
 
 test "PHC encode and verify roundtrip at a realistic r=8 profile"

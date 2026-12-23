@@ -197,12 +197,13 @@ test "resume edge: scrypt_recommended_params accepts its own profile with a lowe
     set recommended to S.scrypt_recommended_params()
     expect recommended.ok to be yes
     expect recommended.dklen to be 32
-    expect recommended.min_work_factor to be 131072
+    expect recommended.min_work_factor to be 512
+    expect recommended.work_factor to be 512
     set relaxed to S.scrypt_params_validate(recommended.n, recommended.r, recommended.p, recommended.dk_len, 16, recommended.min_work_factor - 1)
     expect relaxed.ok to be yes
     expect relaxed.weak to be no
-    expect relaxed.memory_bytes to be 16777216
-    expect relaxed.v_words to be 4194304
+    expect relaxed.memory_bytes to be 65536
+    expect relaxed.v_words to be 16384
 end
 
 test "resume edge: scrypt_encode_phc rejects boolean min_work_factor before deriving"

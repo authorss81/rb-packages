@@ -87,7 +87,7 @@ test "review fix: caller limits may only tighten hard ceilings and fail closed a
     set defaults to S.scrypt_default_limits()
     expect defaults.max_rows to be 131072
     expect defaults.max_alloc_nodes to be 4194304
-    expect defaults.max_mixing_ops to be 268435456
+    expect defaults.max_mixing_ops to be 536870912
     expect defaults.max_verify_work to be 131072
     expect defaults.max_verify_elements to be 4194304
     set raised to {max_rows: 65536, max_alloc_nodes: 8388608, max_mixing_ops: 536870912, max_verify_work: 262144, max_verify_elements: 8388608, max_verify_b_elements: 8388608}
@@ -113,8 +113,8 @@ test "review fix: caller limits may only tighten hard ceilings and fail closed a
     // Every ceilings field rejects values above its compile-time maximum.
     expect S._s2_limits_error({max_rows: 131073})[0] to be "bad_parameter"
     expect S._s2_limits_error({max_alloc_nodes: 4194305})[0] to be "bad_parameter"
-    expect S._s2_limits_error({max_mixing_ops: 268435457})[0] to be "bad_parameter"
-    expect S._s2_limits_error({max_verify_work: 131073})[0] to be "bad_parameter"
+    expect S._s2_limits_error({max_mixing_ops: 536870913})[0] to be "bad_parameter"
+    expect S._s2_limits_error({max_verify_work: 262145})[0] to be "bad_parameter"
     expect S._s2_limits_error({max_verify_elements: 4194305})[0] to be "bad_parameter"
     expect S._s2_limits_error({max_verify_b_elements: 4194305})[0] to be "bad_parameter"
     expect S._s2_limit_value({max_rows: 9007199254740991}, "max_rows", 131072) to be 131072

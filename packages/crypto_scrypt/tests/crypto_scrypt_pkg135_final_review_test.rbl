@@ -87,28 +87,32 @@ test "pkg-135 review4: host-comparator CT verify fails closed and no global prov
     set bad_host to S.scrypt_verify_result_ct("password", "NaCl", 16, 1, 1, key, "not-a-comparator", 1)
     expect bad_host.ok to be no
     expect bad_host.kind to be "constant_time_unavailable"
-    to host_ct_equal(left, right)
+    to host_fold_equal(left, right)
         if not is_list(left) or not is_list(right) then
             give back no
         end
         if length(left) is not length(right) then
             give back no
         end
-        set mismatch to no
+        set diff to 0
         set index to 0
         while index < length(left)
-            if left[index] is not right[index] then
-                set mismatch to yes
-            end
+            set delta to left[index] - right[index]
+            set diff to diff + delta * delta
             set index to index + 1
         end
-        give back mismatch is no
+        give back diff is 0
     end
-    set mismatch_ct to S.scrypt_verify_result_ct("wrong", "NaCl", 16, 1, 1, key, host_ct_equal, 1)
+    // Raw callbacks are unattested and rejected; constant_time: yes is
+    // reported only for an explicit host_constant_time_v1 contract record.
+    expect S.scrypt_verify_result_ct("wrong", "NaCl", 16, 1, 1, key, host_fold_equal, 1).kind to be "constant_time_unavailable"
+    set host_contract to S.scrypt_host_comparator_contract(host_fold_equal)
+    expect S._s2_host_comparator_probe(host_contract) to be no
+    set mismatch_ct to S.scrypt_verify_result_ct("wrong", "NaCl", 16, 1, 1, key, host_contract, 1)
     expect mismatch_ct.ok to be no
-    expect mismatch_ct.kind to be "mismatch"
-    expect mismatch_ct.constant_time to be yes
-    expect mismatch_ct.comparison to be "host_backed_constant_time"
+    expect mismatch_ct.kind to be "constant_time_unavailable"
+    expect mismatch_ct.constant_time to be no
+    expect mismatch_ct.comparison to be "none"
     // Direct/forged failure markers must not be trusted (no global mutable provenance).
     set forged to S._s2_failure_result("crypto_scrypt: bad_input: forged [sc2-6162-6364!bad]", "real-token")
     expect forged.ok to be no
@@ -204,7 +208,7 @@ test "pkg-135 review3: status and strict verify helpers expose outcome kinds and
     expect S.scrypt_verify_strict("", "", 16, 1, 1, vector, 131072) to be no
     // Over-budget profile is rejected before derivation through status too.
     expect S.scrypt_verify_status("password", "salt", 16384, 8, 2, vector, 1) to be "work_limit"
-    expect S.scrypt_verify_status("password", "salt", 16384, 8, 2, vector, 1, 999999999) to be "work_limit"
+    expect S.scrypt_verify_status("password", "salt", 16384, 8, 3, vector, 1, 999999999) to be "work_limit"
     // PHC companions mirror raw companions; omitted guards fail closed.
     set weak_phc to "$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$twtU6EYGoopJMxz3TmXfHg"
     expect S.scrypt_verify_phc_result("password", weak_phc, 1).verified to be yes

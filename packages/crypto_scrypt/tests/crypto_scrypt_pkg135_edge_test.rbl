@@ -50,7 +50,7 @@ test "pkg-135: unknown limits fields never reflect attacker-controlled text"
     expect direct[0] to be "bad_parameter"
     expect contains(direct[1], "unknown field") to be yes
     expect length(direct[1]) < 128 to be yes
-    set port_result to S._s2_limits_error({max_verify_work: 131073})
+    set port_result to S._s2_limits_error({max_verify_work: 262145})
     expect port_result[0] to be "bad_parameter"
     expect contains(port_result[1], "hard ceiling") to be yes
 end

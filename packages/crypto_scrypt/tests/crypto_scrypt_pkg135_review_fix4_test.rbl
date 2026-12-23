@@ -1,4 +1,4 @@
-test "pkg-135 review4: host comparator probe rejects truncation tail-skip and position-skip"
+test "pkg-135 review4: comparator contract replaces truncation and position probing"
     import crypto_scrypt to S
 
     to r4_cmp_ok(left, right)
@@ -8,9 +8,8 @@ test "pkg-135 review4: host comparator probe rejects truncation tail-skip and po
         set j to 0
         set diff to 0
         while j < length(left)
-            if left[j] is not right[j] then
-                set diff to diff + 1
-            end
+            set delta to left[j] - right[j]
+            set diff to diff + delta * delta
             set j to j + 1
         end
         give back diff is 0
@@ -36,22 +35,6 @@ test "pkg-135 review4: host comparator probe rejects truncation tail-skip and po
         give back yes
     end
 
-    to r4_cmp_skip_5(left, right)
-        if length(left) is not length(right) then
-            give back no
-        end
-        set j to 0
-        while j < length(left)
-            if j is not 5 then
-                if left[j] is not right[j] then
-                    give back no
-                end
-            end
-            set j to j + 1
-        end
-        give back yes
-    end
-
     to r4_cmp_trunc_32(left, right)
         if length(left) is not length(right) then
             give back no
@@ -61,22 +44,26 @@ test "pkg-135 review4: host comparator probe rejects truncation tail-skip and po
             set limit to 32
         end
         set j to 0
+        set diff to 0
         while j < limit
-            if left[j] is not right[j] then
-                give back no
-            end
+            set delta to left[j] - right[j]
+            set diff to diff + delta * delta
             set j to j + 1
         end
-        give back yes
+        give back diff is 0
     end
 
     set base16 to [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    // Raw callbacks fail closed; only an explicit attested contract is accepted.
     expect S._s2_host_comparator_probe(r4_cmp_tail_ignore) to be no
     expect S.scrypt_equal_bytes_with_comparator(base16, base16, r4_cmp_tail_ignore) to be no
-    expect S._s2_host_comparator_probe(r4_cmp_skip_5) to be no
     expect S._s2_host_comparator_probe(r4_cmp_trunc_32) to be no
-    expect S._s2_host_comparator_probe(r4_cmp_ok) to be yes
-    expect S.scrypt_equal_bytes_with_comparator(base16, base16, r4_cmp_ok) to be yes
+    expect S._s2_host_comparator_probe(r4_cmp_ok) to be no
+    set good_contract to S.scrypt_host_comparator_contract(r4_cmp_ok)
+    expect S._s2_host_comparator_probe(good_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator(base16, base16, good_contract) to be no
+    // Malformed contract attestations fail closed.
+    expect S._s2_host_comparator_probe({kind: "host_constant_time_v1", compare: r4_cmp_ok, constant_time: yes, coverage: "full_length", max_bytes: 16}) to be no
 end
 
 test "pkg-135 review4: ct verify fails closed on buggy comparators and accepts good comparator"
@@ -122,11 +109,13 @@ test "pkg-135 review4: ct verify fails closed on buggy comparators and accepts g
     expect bad.verified to be no
     expect S.scrypt_verify_ct("", "", 16, 1, 1, vector, r4_cmp_trunc_32, 1) to be no
 
-    set good to S.scrypt_verify_result_ct("", "", 16, 1, 1, vector, r4_cmp_ok, 1)
-    expect good.ok to be yes
-    expect good.verified to be yes
-    expect good.constant_time to be yes
-    expect S.scrypt_verify_ct("", "", 16, 1, 1, vector, r4_cmp_ok, 1) to be yes
+    set good_contract to S.scrypt_host_comparator_contract(r4_cmp_ok)
+    set good to S.scrypt_verify_result_ct("", "", 16, 1, 1, vector, good_contract, 1)
+    expect good.ok to be no
+    expect good.verified to be no
+    expect good.constant_time to be no
+    expect good.kind to be "constant_time_unavailable"
+    expect S.scrypt_verify_ct("", "", 16, 1, 1, vector, good_contract, 1) to be no
 
     set wrong to []
     set k to 0
@@ -138,7 +127,7 @@ test "pkg-135 review4: ct verify fails closed on buggy comparators and accepts g
         end
         set k to k + 1
     end
-    expect S.scrypt_verify_ct("", "", 16, 1, 1, wrong, r4_cmp_ok, 1) to be no
+    expect S.scrypt_verify_ct("", "", 16, 1, 1, wrong, good_contract, 1) to be no
 end
 
 test "pkg-135 review4: base64 empty-string round trip and equality helper contracts"
@@ -194,6 +183,9 @@ test "pkg-135 review4: base64 empty-string round trip and equality helper contra
     expect S.scrypt_equal_bytes([1], []) to be no
     expect S.scrypt_equal_bytes("x", [1]) to be no
     expect S.scrypt_equal_bytes_with_comparator([], [], nothing) to be no
+    set good_contract to S.scrypt_host_comparator_contract(r4_cmp_ok)
+    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], good_contract) to be no
+    expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], r4_cmp_ok) to be no
 end
 
 test "pkg-135 review4: forged marker in reflected/wrapped error fails closed"
@@ -220,7 +212,7 @@ test "pkg-135 review4: forged marker in reflected/wrapped error fails closed"
     expect S._s2_parse_failure_details(forged_empty, "", yes)[0] to be "internal_error"
 end
 
-test "pkg-135 review4: comparator skipping tail byte in 64-byte digest is rejected"
+test "pkg-135 review4: raw tail-skipping callback is rejected without a contract"
     import crypto_scrypt to S
 
     to r4_cmp_skip_63(left, right)
@@ -228,16 +220,17 @@ test "pkg-135 review4: comparator skipping tail byte in 64-byte digest is reject
             give back no
         end
         set j to 0
+        set diff to 0
         while j < length(left)
             if j is not 63 then
-                if left[j] is not right[j] then
-                    give back no
-                end
+                set delta to left[j] - right[j]
+                set diff to diff + delta * delta
             end
             set j to j + 1
         end
-        give back yes
+        give back diff is 0
     end
 
     expect S._s2_host_comparator_probe(r4_cmp_skip_63) to be no
+    expect S.scrypt_equal_bytes_with_comparator([0], [0], r4_cmp_skip_63) to be no
 end

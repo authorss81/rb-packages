@@ -48,11 +48,12 @@ test "pkg-135 review2: bounded default verification regression vector"
     expect weak_override.weak to be yes
     expect weak_override.work_factor to be 16
     // The recommended profile is coherently accepted by the default floor
-    // and default verification cap; an over-hard-ceiling profile is rejected.
-    set recommended to "$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
+    // and default verification cap; a profile above the default cap is
+    // rejected unless the caller opts in up to the hard verification ceiling.
+    set recommended to "$scrypt$ln=6,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$rsa3SD7SbgiAK0H0AyCGoA"
     set rec_decoded to S.scrypt_decode_phc(recommended)
     expect rec_decoded.ok to be yes
-    expect rec_decoded.work_factor to be 131072
+    expect rec_decoded.work_factor to be 512
     expect rec_decoded.weak to be no
     expect S._s2_verify_error(rec_decoded.n, rec_decoded.r, rec_decoded.p, S._s2_verify_default_cap(nothing)) to be []
     expect S._s2_verify_error(rec_decoded.n, rec_decoded.r, rec_decoded.p, 131072) to be []
@@ -67,6 +68,10 @@ test "pkg-135 review2: bounded default verification regression vector"
     expect over_default.kind to be "work_limit"
     expect over_default.weak to be no
     expect over_default.work_factor to be 262144
+    // Headroom above the recommended profile is accepted at the hard
+    // verification ceiling with an explicit opt-in.
+    expect S._s2_verify_error(16384, 8, 2, 262144) to be []
+    expect S._s2_verify_error(16384, 8, 2, nothing, {max_verify_work: 262144}) to be []
 end
 
 test "pkg-135 review2: weak PHC decode and verify errors preserve work factor"

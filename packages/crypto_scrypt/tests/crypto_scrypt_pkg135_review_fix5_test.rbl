@@ -56,7 +56,7 @@ test "pkg-135 review5: public scrypt_kdf and scrypt_derive preserve typed errors
 
     set caught to no
     try
-        S._s2_derive("password", "salt", 1024, 8, 17, 16)
+        S._s2_derive("password", "salt", 2048, 8, 17, 16)
     catch error of Runtime failure
         set caught to yes
         expect contains(failure.message, "crypto_scrypt: work_limit:") to be yes
