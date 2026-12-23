@@ -141,7 +141,11 @@ test "final hardening: bidi and invisible spoof code points are rejected"
         give back contains(cbt_ms_text, "cli_box_table: " + fragment)
     end
 
-    set spoofs to ["\u061c", "\u200e", "\u200f", "\ufeff", "\u202e", "\u2060", "\u2061", "\u2062", "\u2063", "\u2064", "\u2065", "\u2066", "\u2069", "\u206a", "\u206b", "\u206c", "\u206d", "\u206e", "\u206f"]
+    set tag_a to bytes.text([243, 160, 128, 128])
+    set tag_b to bytes.text([243, 160, 128, 129])
+    set tag_c to bytes.text([243, 160, 128, 160])
+    set tag_d to bytes.text([243, 160, 129, 191])
+    set spoofs to ["\u00ad", "\u061c", "\u180e", "\u200b", "\u200c", "\u200e", "\u200f", "\ufeff", "\u202e", "\u2060", "\u2061", "\u2062", "\u2063", "\u2064", "\u2065", "\u2066", "\u2069", "\u206a", "\u206b", "\u206c", "\u206d", "\u206e", "\u206f", "\uFFF9", "\uFFFA", "\uFFFB", tag_a, tag_b, tag_c, tag_d]
     for each spoof in spoofs
         expect fh_rejected(to() give back B.pad_cell("a" + spoof + "b", 3) end, "cell must not contain line breaks or control characters") to be yes
         expect fh_rejected(to() give back B.align_right("a" + spoof + "b", 3) end, "cell must not contain line breaks or control characters") to be yes
@@ -428,7 +432,7 @@ test "final hardening: accepted maximal OSC-8 and SGR sequences stay bounded"
         give back fh_rep_text
     end
 
-    set max_sgr_params to fh_repeat("1;", 128)
+    set max_sgr_params to fh_repeat("1;", 127) + "00"
     set sgr_unit to "\u001b[" + max_sgr_params + "m"
     set sgr_text to fh_repeat(sgr_unit, 3000)
     set started to time.now()

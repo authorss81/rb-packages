@@ -64,9 +64,21 @@ end
 test "guard: purely nonprinting content keeps a zero-width frame"
     import cli_box_table as B
 
-    expect B.render_box("\u200b\u200b") to be "┌┐\n│\u200b\u200b│\n└┘"
+    expect B.render_box("\u0301\u0301") to be "┌┐\n│\u0301\u0301│\n└┘"
     expect B.render_box("\u001b[31m\u001b[0m", {allow_ansi: yes}) to be "┌┐\n│\u001b[31m\u001b[0m│\n└┘"
-    expect B.render_table([["\u200b"], ["\u200b"]], {has_header: no, padding: 0}) to be "┌┐\n│\u200b│\n│\u200b│\n└┘"
+    expect B.render_table([["\u0301"], ["\u0301"]], {has_header: no, padding: 0}) to be "┌┐\n│\u0301│\n│\u0301│\n└┘"
+
+    to guard_rejected(action)
+        try
+            action()
+        catch error of Runtime failure
+            give back contains(failure.message, "cli_box_table:")
+        end
+        give back no
+    end
+
+    expect guard_rejected(to() give back B.render_box("\u200b\u200b") end) to be yes
+    expect guard_rejected(to() give back B.render_table([["\u200b"], ["\u200b"]], {has_header: no, padding: 0}) end) to be yes
 end
 
 test "guard: box content rejects tab, vertical tab and DEL controls"

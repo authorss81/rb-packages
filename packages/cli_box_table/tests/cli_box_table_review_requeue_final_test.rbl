@@ -65,10 +65,14 @@ test "review requeue: maximal repeated minimal SGR payload scans linearly"
 
     // Parameter length boundary: 256 params accepted, 257 rejected without
     // slicing fixed windows for each sequence.
-    set max_params to cbt_rqrf_repeat("1;", 128)
+    set max_params to cbt_rqrf_repeat("1;", 127) + "00"
     expect length(max_params) to be 256
     set max_sgr to "\u001b[" + max_params + "mX"
     expect B.pad_cell(max_sgr, 2, {allow_ansi: yes}) to be max_sgr + " "
     set over_params to max_params + "1"
     expect cbt_rqrf_rejected(to() give back B.pad_cell("\u001b[" + over_params + "mX", 2, {allow_ansi: yes}) end, "cell contains a malformed or deceptive SGR sequence") to be yes
+    // Trailing/empty SGR parameters are ambiguous and rejected fail-closed.
+    for each bad_sgr in ["\u001b[31;mX", "\u001b[;mX", "\u001b[31;;mX"]
+        expect cbt_rqrf_rejected(to() give back B.pad_cell(bad_sgr, 2, {allow_ansi: yes}) end, "cell contains a malformed or deceptive SGR sequence") to be yes
+    end
 end

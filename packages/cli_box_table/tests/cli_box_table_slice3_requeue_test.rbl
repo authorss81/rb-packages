@@ -25,7 +25,9 @@ test "requeue: pad_cell rejects grapheme, fullwidth and non-text arguments"
     expect cbt_rq_rejected(to() give back B.pad_cell("x", 3, 7) end) to be yes
 
     // Zero-width cells still pad by their visible column count.
-    expect B.pad_cell("\u200b", 2) to be "\u200b  "
+    expect B.pad_cell("\u0301", 2) to be "\u0301  "
+    // U+200B is an invisible format spoof and is rejected, not preserved.
+    expect cbt_rq_rejected(to() give back B.pad_cell("\u200b", 2) end) to be yes
 end
 
 test "requeue: align_right rejects grapheme and fullwidth fills"
@@ -42,7 +44,8 @@ test "requeue: align_right rejects grapheme and fullwidth fills"
 
     expect cbt_rq_rejected(to() give back B.align_right("x", 3, "e\u0301") end) to be yes
     expect cbt_rq_rejected(to() give back B.align_right("x", 3, "Ａ") end) to be yes
-    expect B.align_right("\u200b", 2, ".") to be "..\u200b"
+    expect B.align_right("\u0301", 2, ".") to be "..\u0301"
+    expect cbt_rq_rejected(to() give back B.align_right("\u200b", 2, ".") end) to be yes
 end
 
 test "requeue: divider rejects non-numeric column widths and unused bad style glyphs"

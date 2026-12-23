@@ -69,13 +69,20 @@ test "round2: invisible format characters are rejected or sanitized"
         give back r2_text
     end
 
-    for each bad in ["\u00ad", "\u180e", "\u200c"]
+    set r2_tag to bytes.text([243, 160, 128, 129])
+    for each bad in ["\u00ad", "\u180e", "\u200b", "\u200c", "\uFFF9", "\uFFFB", r2_tag]
         expect r2_rejected(to() give back B.pad_cell("a" + bad + "b", 4) end) to be yes
         expect r2_rejected(to() give back B.render_box("a" + bad, {title: "t" + bad}) end) to be yes
+        expect r2_rejected(to() give back B.render_table([["a" + bad]], {has_header: no}) end) to be yes
     end
     set msg to r2_message(to() give back B.pad_cell("x", 3, "left", "a\u200bb") end)
     expect contains(msg, "cli_box_table:") to be yes
     expect contains(msg, "\u200b") to be no
+    expect contains(msg, r2_tag) to be no
+    set tag_key to "tag" + r2_tag
+    set tag_msg to r2_message(to() give back B.pad_cell("x", 3, {tag_key: yes}) end)
+    expect contains(tag_msg, "cli_box_table:") to be yes
+    expect contains(tag_msg, r2_tag) to be no
 end
 
 test "round2: OSC-8 host validation requires canonical IP literals"

@@ -33,23 +33,23 @@ module cli_box_table
     constant CBT_ASCII_PRINTABLE_PATTERN to "\\A[ -~]*\\z"
     constant CBT_ASCII_ONLY_PATTERN to "\\A[\\x00-\\x7f]*\\z"
     constant CBT_SGR_LONG_DIGITS_PATTERN to "[0-9]{10}"
-    constant CBT_RAW_CONTROL_PATTERN to "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u061c\\u180e\\u200b\\u200c\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\ufeff]"
+    constant CBT_RAW_CONTROL_PATTERN to "[\\x00-\\x1f\\x7f-\\x9f\\u2028-\\u2029\\u2060-\\u206f" + "\\p" + "{" + "Cf" + "}" + "\\x" + "{" + "E0000" + "}" + "-\\x" + "{" + "E007F" + "}]"
     constant CBT_CJK_PATTERN to "\\A[\\u4e00-\\u9fff\\uac00-\\ud7a3]*\\z"
-    // Conservative non-deceptive, bounded SGR subset for bulk regex scanning:
-    // no 7/8 codes, no colon form, parameter tokens <= 9 digits. Any sequence
-    // with more than 256 parameter characters is rejected by the guard pattern.
-    constant CBT_SAFE_SGR_PARAM_PATTERN to "(?:[0-69]{0,9};){0,256}[0-69]{0,9}"
-    constant CBT_SAFE_SGR_SEQUENCE_PATTERN to "\\x1b\\[" + CBT_SAFE_SGR_PARAM_PATTERN + "m"
-    constant CBT_SAFE_SGR_TEXT_PATTERN to "\\A(?:[ -~]|" + CBT_SAFE_SGR_SEQUENCE_PATTERN + ")*\\z"
+    // Bounded, unambiguous SGR/OSC-8 fast paths. Each pattern parses a single
+    // escape unit with disjoint delimiters/digit runs; no outer stream-star is
+    // combined with an inner wildcard/repetition. Streams are validated by
+    // stripping complete units and requiring the remainder to be printable.
+    constant CBT_SAFE_SGR_SEQUENCE_PATTERN to "\\x1b\\[(?:[0-69]{1,9}(?:;[0-69]{1,9}){0,127})?m"
     constant CBT_LONG_SGR_PATTERN to "\\x1b\\[[0-69;]{257,}"
-    // Conservative complete OSC-8 hyperlink stream subset for bulk regex
-    // scanning: BEL-terminated safe HTTP(S) links with printable-only text.
+    // Safe URI fast path (max 2177 chars structurally). Any open sequence
+    // carrying a URI longer than CBT_MAX_URI is filtered by the overlong guard
+    // below before this pattern is used, keeping the fast path consistent with
+    // _valid_uri's 2048-char limit.
     constant CBT_SAFE_OSC8_URI_PATTERN to "https?://[A-Za-z][A-Za-z0-9]{0,15}(?:\\.[A-Za-z][A-Za-z0-9]{0,15}){0,7}(?:/[A-Za-z0-9._~/-]{0,2033})?"
-    constant CBT_LONG_SAFE_OSC8_URI_PATTERN to "(?:https://[A-Za-z0-9._~/-]{2041,}|http://[A-Za-z0-9._~/-]{2042,})"
     constant CBT_SAFE_OSC8_OPEN_PATTERN to "\\x1b\\]8;[A-Za-z0-9._-]{0,256};" + CBT_SAFE_OSC8_URI_PATTERN + "\\x07"
+    constant CBT_SAFE_OVERLONG_OSC8_PATTERN to "\\x1b\\]8;[A-Za-z0-9._-]{0,256};(?:https://[A-Za-z0-9._~/-]{2041,2169}|http://[A-Za-z0-9._~/-]{2042,2169})\\x07"
     constant CBT_SAFE_OSC8_CLOSE_PATTERN to "\\x1b\\]8;;\\x07"
     constant CBT_SAFE_OSC8_UNIT_PATTERN to CBT_SAFE_OSC8_OPEN_PATTERN + "[ -~]*" + CBT_SAFE_OSC8_CLOSE_PATTERN
-    constant CBT_SAFE_OSC8_TEXT_PATTERN to "\\A(?:[ -~]|" + CBT_SAFE_OSC8_UNIT_PATTERN + ")*\\z"
     constant CBT_ASCII_CONTROLS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f"
     constant CBT_MAX_WIDTH to 1000000
     constant CBT_MAX_PADDING to 10000
@@ -76,7 +76,16 @@ module cli_box_table
     constant CBT_EMOJI_MODIFIER_BASE to [[9757, 9757], [9977, 9977], [9994, 9997], [127877, 127877], [127938, 127940], [127943, 127943], [127946, 127948], [128066, 128067], [128070, 128080], [128102, 128120], [128124, 128124], [128129, 128131], [128133, 128135], [128143, 128143], [128145, 128145], [128170, 128170], [128372, 128373], [128378, 128378], [128400, 128400], [128405, 128406], [128581, 128583], [128587, 128591], [128675, 128675], [128692, 128694], [128704, 128704], [128716, 128716], [129292, 129292], [129295, 129295], [129304, 129311], [129318, 129318], [129328, 129337], [129340, 129342], [129399, 129399], [129461, 129462], [129464, 129465], [129467, 129467], [129485, 129487], [129489, 129501], [129731, 129733], [129776, 129784]]
     constant CBT_EMOJI_CHARS to [[35, 35], [42, 42], [48, 57], [169, 169], [174, 174], [8252, 8252], [8265, 8265], [8482, 8482], [8505, 8505], [8596, 8601], [8617, 8618], [8986, 8987], [9000, 9000], [9167, 9167], [9193, 9203], [9208, 9210], [9410, 9410], [9642, 9643], [9654, 9654], [9664, 9664], [9723, 9726], [9728, 9732], [9742, 9742], [9745, 9745], [9748, 9749], [9752, 9752], [9757, 9757], [9760, 9760], [9762, 9763], [9766, 9766], [9770, 9770], [9774, 9775], [9784, 9786], [9792, 9792], [9794, 9794], [9800, 9811], [9823, 9824], [9827, 9827], [9829, 9830], [9832, 9832], [9851, 9851], [9854, 9855], [9874, 9879], [9881, 9881], [9883, 9884], [9888, 9889], [9895, 9895], [9898, 9899], [9904, 9905], [9917, 9918], [9924, 9925], [9928, 9928], [9934, 9935], [9937, 9937], [9939, 9940], [9961, 9962], [9968, 9973], [9975, 9978], [9981, 9981], [9986, 9986], [9989, 9989], [9992, 9997], [9999, 9999], [10002, 10002], [10004, 10004], [10006, 10006], [10013, 10013], [10017, 10017], [10024, 10024], [10035, 10036], [10052, 10052], [10055, 10055], [10060, 10060], [10062, 10062], [10067, 10069], [10071, 10071], [10083, 10084], [10133, 10135], [10145, 10145], [10160, 10160], [10175, 10175], [10548, 10549], [11013, 11015], [11035, 11036], [11088, 11088], [11093, 11093], [12336, 12336], [12349, 12349], [12951, 12951], [12953, 12953], [126980, 126980], [127183, 127183], [127344, 127345], [127358, 127359], [127374, 127374], [127377, 127386], [127462, 127487], [127489, 127490], [127514, 127514], [127535, 127535], [127538, 127546], [127568, 127569], [127744, 127777], [127780, 127891], [127894, 127895], [127897, 127899], [127902, 127984], [127987, 127989], [127991, 128253], [128255, 128317], [128329, 128334], [128336, 128359], [128367, 128368], [128371, 128378], [128391, 128391], [128394, 128397], [128400, 128400], [128405, 128406], [128420, 128421], [128424, 128424], [128433, 128434], [128444, 128444], [128450, 128452], [128465, 128467], [128476, 128478], [128481, 128481], [128483, 128483], [128488, 128488], [128495, 128495], [128499, 128499], [128506, 128591], [128640, 128709], [128715, 128722], [128725, 128727], [128732, 128741], [128745, 128745], [128747, 128748], [128752, 128752], [128755, 128764], [128992, 129003], [129008, 129008], [129292, 129338], [129340, 129349], [129351, 129535], [129648, 129660], [129664, 129673], [129679, 129734], [129742, 129756], [129759, 129769], [129776, 129784]]
     constant CBT_EMOJI_ZWJ_BASES to [[8596, 8597], [9760, 9760], [9792, 9792], [9794, 9794], [9877, 9878], [9895, 9895], [9939, 9939], [9977, 9977], [9992, 9992], [10052, 10052], [10084, 10084], [10145, 10145], [11035, 11035], [127752, 127752], [127787, 127787], [127806, 127806], [127812, 127812], [127819, 127819], [127859, 127859], [127868, 127868], [127876, 127876], [127891, 127891], [127908, 127908], [127912, 127912], [127939, 127940], [127946, 127948], [127979, 127979], [127981, 127981], [127987, 127988], [127995, 127999], [128008, 128008], [128021, 128021], [128038, 128038], [128059, 128059], [128065, 128065], [128102, 128105], [128110, 128113], [128115, 128115], [128119, 128119], [128129, 128130], [128134, 128135], [128139, 128139], [128165, 128165], [128168, 128168], [128171, 128171], [128187, 128188], [128293, 128293], [128295, 128295], [128300, 128300], [128373, 128373], [128488, 128488], [128558, 128558], [128565, 128566], [128578, 128578], [128581, 128583], [128587, 128587], [128589, 128590], [128640, 128640], [128658, 128658], [128675, 128675], [128692, 128694], [129001, 129001], [129003, 129003], [129309, 129309], [129318, 129318], [129333, 129333], [129335, 129337], [129340, 129342], [129455, 129459], [129464, 129466], [129468, 129469], [129485, 129487], [129489, 129490], [129492, 129492], [129494, 129503], [129657, 129657], [129777, 129778]]
-    constant CBT_ZERO_RANGES to [[173, 173], [768, 879], [1155, 1161], [1425, 1469], [1471, 1471], [1473, 1474], [1476, 1477], [1479, 1479], [1536, 1541], [1552, 1562], [1564, 1564], [1611, 1631], [1648, 1648], [1750, 1757], [1759, 1764], [1767, 1768], [1770, 1773], [1807, 1807], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035], [2045, 2045], [2070, 2073], [2075, 2083], [2085, 2087], [2089, 2093], [2137, 2139], [2192, 2193], [2199, 2207], [2250, 2306], [2362, 2362], [2364, 2364], [2369, 2376], [2381, 2381], [2385, 2391], [2402, 2403], [2433, 2433], [2492, 2492], [2497, 2500], [2509, 2509], [2530, 2531], [2558, 2558], [2561, 2562], [2620, 2620], [2625, 2626], [2631, 2632], [2635, 2637], [2641, 2641], [2672, 2673], [2677, 2677], [2689, 2690], [2748, 2748], [2753, 2757], [2759, 2760], [2765, 2765], [2786, 2787], [2810, 2815], [2817, 2817], [2876, 2876], [2879, 2879], [2881, 2884], [2893, 2893], [2901, 2902], [2914, 2915], [2946, 2946], [3008, 3008], [3021, 3021], [3072, 3072], [3076, 3076], [3132, 3132], [3134, 3136], [3142, 3144], [3146, 3149], [3157, 3158], [3170, 3171], [3201, 3201], [3260, 3260], [3263, 3263], [3270, 3270], [3276, 3277], [3298, 3299], [3328, 3329], [3387, 3388], [3393, 3396], [3405, 3405], [3426, 3427], [3457, 3457], [3530, 3530], [3538, 3540], [3542, 3542], [3633, 3633], [3636, 3642], [3655, 3662], [3761, 3761], [3764, 3772], [3784, 3790], [3864, 3865], [3893, 3893], [3895, 3895], [3897, 3897], [3953, 3966], [3968, 3972], [3974, 3975], [3981, 3991], [3993, 4028], [4038, 4038], [4141, 4144], [4146, 4151], [4153, 4154], [4157, 4158], [4184, 4185], [4190, 4192], [4209, 4212], [4226, 4226], [4229, 4230], [4237, 4237], [4253, 4253], [4448, 4607], [4957, 4959], [5906, 5908], [5938, 5939], [5970, 5971], [6002, 6003], [6068, 6069], [6071, 6077], [6086, 6086], [6089, 6099], [6109, 6109], [6155, 6159], [6277, 6278], [6313, 6313], [6432, 6434], [6439, 6440], [6450, 6450], [6457, 6459], [6679, 6680], [6683, 6683], [6742, 6742], [6744, 6750], [6752, 6752], [6754, 6754], [6757, 6764], [6771, 6780], [6783, 6783], [6832, 6915], [6964, 6964], [6966, 6970], [6972, 6972], [6978, 6978], [7019, 7027], [7040, 7041], [7074, 7077], [7080, 7081], [7083, 7085], [7142, 7142], [7144, 7145], [7149, 7149], [7151, 7153], [7212, 7219], [7222, 7223], [7376, 7378], [7380, 7392], [7394, 7400], [7405, 7405], [7412, 7412], [7416, 7417], [7616, 7679], [8203, 8207], [8234, 8238], [8288, 8303], [8400, 8447], [11503, 11505], [11647, 11647], [11744, 11775], [12330, 12333], [12441, 12442], [42607, 42610], [42612, 42621], [42654, 42655], [42736, 42737], [43010, 43010], [43014, 43014], [43019, 43019], [43045, 43046], [43052, 43052], [43204, 43205], [43232, 43249], [43263, 43263], [43302, 43309], [43335, 43345], [43392, 43394], [43443, 43443], [43446, 43449], [43452, 43453], [43493, 43493], [43561, 43566], [43569, 43570], [43573, 43574], [43587, 43587], [43596, 43596], [43644, 43644], [43696, 43696], [43698, 43700], [43703, 43704], [43710, 43711], [43713, 43713], [43756, 43757], [43766, 43766], [44005, 44005], [44008, 44008], [44013, 44013], [64286, 64286], [65024, 65039], [65056, 65071], [65279, 65279], [65529, 65531], [66045, 66045], [66272, 66272], [66422, 66426], [68097, 68099], [68101, 68102], [68108, 68111], [68152, 68154], [68159, 68159], [68325, 68326], [68900, 68903], [68969, 68973], [69291, 69292], [69372, 69375], [69446, 69456], [69506, 69509], [69633, 69633], [69688, 69702], [69744, 69744], [69747, 69748], [69759, 69761], [69811, 69814], [69817, 69818], [69821, 69821], [69826, 69826], [69837, 69837], [69888, 69890], [69927, 69931], [69933, 69940], [70003, 70003], [70016, 70017], [70070, 70078], [70089, 70092], [70095, 70095], [70191, 70193], [70196, 70196], [70198, 70199], [70206, 70206], [70209, 70209], [70367, 70367], [70371, 70378], [70400, 70401], [70459, 70460], [70464, 70464], [70502, 70508], [70512, 70516], [70587, 70592], [70606, 70606], [70608, 70608], [70610, 70610], [70625, 70626], [70712, 70719], [70722, 70724], [70726, 70726], [70750, 70750], [70835, 70840], [70842, 70842], [70847, 70848], [70850, 70851], [71090, 71093], [71100, 71101], [71103, 71104], [71132, 71133], [71219, 71226], [71229, 71229], [71231, 71232], [71339, 71339], [71341, 71341], [71344, 71349], [71351, 71351], [71453, 71453], [71455, 71455], [71458, 71461], [71463, 71467], [71727, 71735], [71737, 71738], [71995, 71996], [71998, 71998], [72003, 72003], [72148, 72151], [72154, 72155], [72160, 72160], [72193, 72202], [72243, 72248], [72251, 72254], [72263, 72263], [72273, 72278], [72281, 72283], [72330, 72342], [72344, 72345], [72752, 72758], [72760, 72765], [72767, 72767], [72850, 72871], [72874, 72880], [72882, 72883], [72885, 72886], [73009, 73014], [73018, 73018], [73020, 73021], [73023, 73029], [73031, 73031], [73104, 73105], [73109, 73109], [73111, 73111], [73459, 73460], [73472, 73473], [73526, 73530], [73536, 73536], [73538, 73538], [73562, 73562], [78896, 78912], [78919, 78933], [90398, 90409], [90413, 90415], [92912, 92916], [92976, 92982], [94031, 94031], [94095, 94098], [94180, 94180], [113821, 113822], [113824, 113827], [118528, 118573], [118576, 118598], [119143, 119145], [119155, 119170], [119173, 119179], [119210, 119213], [119362, 119364], [121344, 121398], [121403, 121452], [121461, 121461], [121476, 121476], [121499, 121503], [121505, 121519], [122880, 122886], [122888, 122904], [122907, 122913], [122915, 122916], [122918, 122922], [123023, 123023], [123184, 123190], [123566, 123566], [123628, 123631], [124140, 124143], [124398, 124399], [125136, 125142], [125252, 125258], [127995, 127999], [917505, 917505], [917536, 917631], [917760, 917999]]
+    // Central fail-closed set of invisible/format controls: all Unicode Cf
+    // code points plus default-ignorable non-Cf gaps (CGJ U+034F, Hangul
+    // fillers U+115F/U+1160, Mongolian free variation selectors U+180B-U+180F,
+    // Khmer inherent vowels, Hangul filler U+3164, halfwidth filler U+FFA0,
+    // unassigned FFF0-FFF8, and unassigned default-ignorable planes).
+    // U+200D ZERO WIDTH JOINER is intentionally not a control/invisible
+    // format code here: it remains available for emoji ZWJ sequences (and
+    // has zero display width when measuring text).
+    constant CBT_INVISIBLE_FORMAT_RANGES to [[173, 173], [847, 847], [1536, 1541], [1564, 1564], [1757, 1757], [1807, 1807], [2192, 2193], [2274, 2274], [4447, 4448], [6068, 6069], [6158, 6158], [8203, 8204], [8206, 8207], [8234, 8238], [8288, 8303], [12644, 12644], [65279, 65279], [65440, 65440], [65520, 65528], [65529, 65531], [69821, 69821], [69837, 69837], [78896, 78911], [113824, 113827], [119155, 119162], [917504, 917631], [917632, 917759], [918000, 921599]]
+    constant CBT_ZERO_RANGES to [[173, 173], [768, 879], [1155, 1161], [1425, 1469], [1471, 1471], [1473, 1474], [1476, 1477], [1479, 1479], [1536, 1541], [1552, 1562], [1564, 1564], [1611, 1631], [1648, 1648], [1750, 1757], [1759, 1764], [1767, 1768], [1770, 1773], [1807, 1807], [1809, 1809], [1840, 1866], [1958, 1968], [2027, 2035], [2045, 2045], [2070, 2073], [2075, 2083], [2085, 2087], [2089, 2093], [2137, 2139], [2192, 2193], [2199, 2207], [2250, 2306], [2362, 2362], [2364, 2364], [2369, 2376], [2381, 2381], [2385, 2391], [2402, 2403], [2433, 2433], [2492, 2492], [2497, 2500], [2509, 2509], [2530, 2531], [2558, 2558], [2561, 2562], [2620, 2620], [2625, 2626], [2631, 2632], [2635, 2637], [2641, 2641], [2672, 2673], [2677, 2677], [2689, 2690], [2748, 2748], [2753, 2757], [2759, 2760], [2765, 2765], [2786, 2787], [2810, 2815], [2817, 2817], [2876, 2876], [2879, 2879], [2881, 2884], [2893, 2893], [2901, 2902], [2914, 2915], [2946, 2946], [3008, 3008], [3021, 3021], [3072, 3072], [3076, 3076], [3132, 3132], [3134, 3136], [3142, 3144], [3146, 3149], [3157, 3158], [3170, 3171], [3201, 3201], [3260, 3260], [3263, 3263], [3270, 3270], [3276, 3277], [3298, 3299], [3328, 3329], [3387, 3388], [3393, 3396], [3405, 3405], [3426, 3427], [3457, 3457], [3530, 3530], [3538, 3540], [3542, 3542], [3633, 3633], [3636, 3642], [3655, 3662], [3761, 3761], [3764, 3772], [3784, 3790], [3864, 3865], [3893, 3893], [3895, 3895], [3897, 3897], [3953, 3966], [3968, 3972], [3974, 3975], [3981, 3991], [3993, 4028], [4038, 4038], [4141, 4144], [4146, 4151], [4153, 4154], [4157, 4158], [4184, 4185], [4190, 4192], [4209, 4212], [4226, 4226], [4229, 4230], [4237, 4237], [4253, 4253], [4448, 4607], [4957, 4959], [5906, 5908], [5938, 5939], [5970, 5971], [6002, 6003], [6068, 6069], [6071, 6077], [6086, 6086], [6089, 6099], [6109, 6109], [6155, 6159], [6277, 6278], [6313, 6313], [6432, 6434], [6439, 6440], [6450, 6450], [6457, 6459], [6679, 6680], [6683, 6683], [6742, 6742], [6744, 6750], [6752, 6752], [6754, 6754], [6757, 6764], [6771, 6780], [6783, 6783], [6832, 6915], [6964, 6964], [6966, 6970], [6972, 6972], [6978, 6978], [7019, 7027], [7040, 7041], [7074, 7077], [7080, 7081], [7083, 7085], [7142, 7142], [7144, 7145], [7149, 7149], [7151, 7153], [7212, 7219], [7222, 7223], [7376, 7378], [7380, 7392], [7394, 7400], [7405, 7405], [7412, 7412], [7416, 7417], [7616, 7679], [8203, 8207], [8234, 8238], [8288, 8303], [8400, 8447], [11503, 11505], [11647, 11647], [11744, 11775], [12330, 12333], [12441, 12442], [42607, 42610], [42612, 42621], [42654, 42655], [42736, 42737], [43010, 43010], [43014, 43014], [43019, 43019], [43045, 43046], [43052, 43052], [43204, 43205], [43232, 43249], [43263, 43263], [43302, 43309], [43335, 43345], [43392, 43394], [43443, 43443], [43446, 43449], [43452, 43453], [43493, 43493], [43561, 43566], [43569, 43570], [43573, 43574], [43587, 43587], [43596, 43596], [43644, 43644], [43696, 43696], [43698, 43700], [43703, 43704], [43710, 43711], [43713, 43713], [43756, 43757], [43766, 43766], [44005, 44005], [44008, 44008], [44013, 44013], [64286, 64286], [65024, 65039], [65056, 65071], [65279, 65279], [65529, 65531], [66045, 66045], [66272, 66272], [66422, 66426], [68097, 68099], [68101, 68102], [68108, 68111], [68152, 68154], [68159, 68159], [68325, 68326], [68900, 68903], [68969, 68973], [69291, 69292], [69372, 69375], [69446, 69456], [69506, 69509], [69633, 69633], [69688, 69702], [69744, 69744], [69747, 69748], [69759, 69761], [69811, 69814], [69817, 69818], [69821, 69821], [69826, 69826], [69837, 69837], [69888, 69890], [69927, 69931], [69933, 69940], [70003, 70003], [70016, 70017], [70070, 70078], [70089, 70092], [70095, 70095], [70191, 70193], [70196, 70196], [70198, 70199], [70206, 70206], [70209, 70209], [70367, 70367], [70371, 70378], [70400, 70401], [70459, 70460], [70464, 70464], [70502, 70508], [70512, 70516], [70587, 70592], [70606, 70606], [70608, 70608], [70610, 70610], [70625, 70626], [70712, 70719], [70722, 70724], [70726, 70726], [70750, 70750], [70835, 70840], [70842, 70842], [70847, 70848], [70850, 70851], [71090, 71093], [71100, 71101], [71103, 71104], [71132, 71133], [71219, 71226], [71229, 71229], [71231, 71232], [71339, 71339], [71341, 71341], [71344, 71349], [71351, 71351], [71453, 71453], [71455, 71455], [71458, 71461], [71463, 71467], [71727, 71735], [71737, 71738], [71995, 71996], [71998, 71998], [72003, 72003], [72148, 72151], [72154, 72155], [72160, 72160], [72193, 72202], [72243, 72248], [72251, 72254], [72263, 72263], [72273, 72278], [72281, 72283], [72330, 72342], [72344, 72345], [72752, 72758], [72760, 72765], [72767, 72767], [72850, 72871], [72874, 72880], [72882, 72883], [72885, 72886], [73009, 73014], [73018, 73018], [73020, 73021], [73023, 73029], [73031, 73031], [73104, 73105], [73109, 73109], [73111, 73111], [73459, 73460], [73472, 73473], [73526, 73530], [73536, 73536], [73538, 73538], [73562, 73562], [78896, 78912], [78919, 78933], [90398, 90409], [90413, 90415], [92912, 92916], [92976, 92982], [94031, 94031], [94095, 94098], [94180, 94180], [113821, 113822], [113824, 113827], [118528, 118573], [118576, 118598], [119143, 119145], [119155, 119170], [119173, 119179], [119210, 119213], [119362, 119364], [121344, 121398], [121403, 121452], [121461, 121461], [121476, 121476], [121499, 121503], [121505, 121519], [122880, 122886], [122888, 122904], [122907, 122913], [122915, 122916], [122918, 122922], [123023, 123023], [123184, 123190], [123566, 123566], [123628, 123631], [124140, 124143], [124398, 124399], [125136, 125142], [125252, 125258], [127995, 127999], [917504, 917631], [917760, 917999]]
 constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [9193, 9196], [9200, 9200], [9203, 9203], [9725, 9726], [9748, 9749], [9776, 9783], [9800, 9811], [9855, 9855], [9866, 9871], [9875, 9875], [9889, 9889], [9898, 9899], [9917, 9918], [9924, 9925], [9934, 9934], [9940, 9940], [9962, 9962], [9970, 9971], [9973, 9973], [9978, 9978], [9981, 9981], [9989, 9989], [9994, 9995], [10024, 10024], [10060, 10060], [10062, 10062], [10067, 10069], [10071, 10071], [10133, 10135], [10160, 10160], [10175, 10175], [11035, 11036], [11088, 11088], [11093, 11093], [11904, 11929], [11931, 12019], [12032, 12245], [12272, 12350], [12353, 12438], [12441, 12543], [12549, 12591], [12593, 12686], [12688, 12773], [12783, 12830], [12832, 12871], [12880, 42124], [42128, 42182], [43360, 43388], [44032, 55203], [63744, 64255], [65040, 65049], [65072, 65106], [65108, 65126], [65128, 65131], [65281, 65376], [65504, 65510], [94176, 94180], [94192, 94193], [94208, 100343], [100352, 101589], [101631, 101640], [110576, 110579], [110581, 110587], [110589, 110590], [110592, 110882], [110898, 110898], [110928, 110930], [110933, 110933], [110948, 110951], [110960, 111355], [119552, 119638], [119648, 119670], [126980, 126980], [127183, 127183], [127344, 127359], [127374, 127374], [127377, 127386], [127488, 127490], [127504, 127547], [127552, 127560], [127568, 127569], [127584, 127589], [127744, 127776], [127789, 127797], [127799, 127868], [127870, 127891], [127904, 127946], [127951, 127955], [127968, 127984], [127988, 127988], [127992, 128062], [128064, 128064], [128066, 128252], [128255, 128317], [128331, 128334], [128336, 128359], [128378, 128378], [128405, 128406], [128420, 128420], [128507, 128591], [128640, 128709], [128716, 128716], [128720, 128722], [128725, 128727], [128732, 128735], [128747, 128748], [128756, 128764], [128992, 129003], [129008, 129008], [129292, 129338], [129340, 129349], [129351, 129535], [129648, 129660], [129664, 129673], [129679, 129734], [129742, 129756], [129759, 129769], [129776, 129784], [131072, 196605], [196608, 262141]]
     to _is_bidi_control(code)
         if code is 1564 or code is 8206 or code is 8207 or code is 65279 then
@@ -90,6 +99,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         end
         give back no
     end
+    to _is_invisible_format_code(code)
+        give back _in_code_ranges(code, CBT_INVISIBLE_FORMAT_RANGES)
+    end
     to _is_control_code(code)
         if code < 0 then
             give back yes
@@ -100,16 +112,10 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         if code >= 127 and code < 160 then
             give back yes
         end
-        if code >= 8288 and code <= 8303 then
-            give back yes
-        end
-        if code is 173 or code is 6158 or code is 8204 then
-            give back yes
-        end
-        if code is 8206 or code is 8207 then
-            give back yes
-        end
         if code is 8232 or code is 8233 then
+            give back yes
+        end
+        if _is_invisible_format_code(code) then
             give back yes
         end
         if _is_bidi_control(code) then
@@ -123,7 +129,7 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         while cbt_sm_index < length(reason) and cbt_sm_index < 256
             set cbt_sm_char to text.slice(reason, cbt_sm_index, 1)
             set cbt_sm_code to _char_code(cbt_sm_char)
-            if _is_control_code(cbt_sm_code) or cbt_sm_code is 8203 or cbt_sm_code is 8205 or cbt_sm_code is 173 or cbt_sm_code is 6158 then
+            if _is_control_code(cbt_sm_code) or cbt_sm_code is 8205 then
                 set cbt_sm_parts to push(cbt_sm_parts, "?")
             else
                 set cbt_sm_parts to push(cbt_sm_parts, cbt_sm_char)
@@ -309,6 +315,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         give back -1
     end
     to _in_zero_ranges(code)
+        if _in_code_ranges(code, CBT_INVISIBLE_FORMAT_RANGES) then
+            give back yes
+        end
         give back _in_code_ranges(code, CBT_ZERO_RANGES)
     end
     to _char_width(code)
@@ -568,6 +577,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         if length(params_text) is 0 then
             give back no
         end
+        if _sgr_has_empty_param(params_text) then
+            give back yes
+        end
         if not contains(params_text, ":") then
             if not contains(params_text, "7") and not contains(params_text, "8") then
                 if regex.is_match(params_text, CBT_SGR_LONG_DIGITS_PATTERN) then
@@ -685,6 +697,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         while cbt_vs_index < cbt_vs_limit
             set cbt_vs_char to text.slice(value, cbt_vs_index, 1)
             if cbt_vs_char is "m" then
+                if _sgr_has_empty_param(text.slice(value, start, cbt_vs_index - start)) then
+                    give back -1
+                end
                 if cbt_vs_has_colon or cbt_vs_has_7 or cbt_vs_has_8 then
                     set cbt_vs_params to text.slice(value, start, cbt_vs_index - start)
                     if _sgr_is_deceptive(cbt_vs_params) then
@@ -1179,12 +1194,52 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
     to _ascii_printable(value)
         give back regex.is_match(value, CBT_ASCII_PRINTABLE_PATTERN)
     end
+    to _safe_osc8_strip(value)
+        // Fast, bounded structural check for streams made only of printable
+        // ASCII text and safe OSC-8 open/close sequences. Returns the text with
+        // escape tokens removed, or nothing when detailed scanning is needed.
+        // Markers ensure links are strictly paired and non-nested.
+        if regex.is_match(value, CBT_SAFE_OVERLONG_OSC8_PATTERN) then
+            give back nothing
+        end
+        set cbt_sos_stripped to regex.replace(value, CBT_SAFE_OSC8_OPEN_PATTERN, "")
+        set cbt_sos_stripped to regex.replace(cbt_sos_stripped, CBT_SAFE_OSC8_CLOSE_PATTERN, "")
+        if _ascii_printable(cbt_sos_stripped) is no then
+            give back nothing
+        end
+        set cbt_sos_marked to regex.replace(value, CBT_SAFE_OSC8_OPEN_PATTERN, "\u0001")
+        set cbt_sos_marked to regex.replace(cbt_sos_marked, CBT_SAFE_OSC8_CLOSE_PATTERN, "\u0002")
+        set cbt_sos_markers to regex.replace(cbt_sos_marked, "[ -~]+", "")
+        if regex.is_match(cbt_sos_markers, "\\A(?:\\u0001\\u0002)*\\z") is no then
+            give back nothing
+        end
+        give back cbt_sos_stripped
+    end
+    to _sgr_has_empty_param(params_text)
+        if length(params_text) is 0 then
+            give back no
+        end
+        set cbt_hep_parts to text.split(params_text, ";")
+        set cbt_hep_index to 0
+        while cbt_hep_index < length(cbt_hep_parts)
+            if length(cbt_hep_parts[cbt_hep_index]) is 0 then
+                give back yes
+            end
+            set cbt_hep_index to cbt_hep_index + 1
+        end
+        give back no
+    end
     to _sgr_state_after(params_text, was_open)
         // Parse SGR parameters sequentially so extended color arguments
         // (38/48/58;5;n and 38/48/58;2;r;g;b) are consumed as arguments and
         // cannot masquerade as a trailing reset code.
         if length(params_text) is 0 then
             give back no
+        end
+        // Empty top-level parameters are ambiguous across terminals; fail
+        // closed by treating the style as still open.
+        if _sgr_has_empty_param(params_text) then
+            give back yes
         end
         // Fast path for ordinary SGR parameter lists with no extended color or
         // colon-form tokens: only the final semicolon token can decide reset.
@@ -1195,7 +1250,7 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                 set cbt_ss_tail to text.slice(params_text, cbt_ss_last + 1, length(params_text) - cbt_ss_last - 1)
             end
             if length(cbt_ss_tail) is 0 then
-                give back no
+                give back yes
             end
             set cbt_ss_tail_code to _sgr_number(cbt_ss_tail)
             if cbt_ss_tail_code is 0 then
@@ -1225,10 +1280,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
                 set cbt_ss_index to cbt_ss_index + 1
             else
                 if length(cbt_ss_token) is 0 then
-                    set cbt_ss_code to 0
-                else
-                    set cbt_ss_code to _sgr_number(cbt_ss_token)
+                    give back yes
                 end
+                set cbt_ss_code to _sgr_number(cbt_ss_token)
                 if cbt_ss_code < 0 then
                     give back yes
                 end
@@ -1304,6 +1358,9 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         while cbt_asb_index < cbt_asb_limit
             set cbt_asb_byte to source[cbt_asb_index]
             if cbt_asb_byte is 109 then
+                if _sgr_has_empty_param(_bytes_text_range(source, start, cbt_asb_index)) then
+                    give back -1
+                end
                 if cbt_asb_has_colon or cbt_asb_has_7 or cbt_asb_has_8 then
                     if _sgr_is_deceptive(_bytes_text_range(source, start, cbt_asb_index)) then
                         give back -1
@@ -1580,19 +1637,10 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
     to _has_invalid_format(value)
         set cbt_hf_len to length(value)
         set cbt_hf_index to 0
-        set cbt_hf_prev_base to 0
         while cbt_hf_index < cbt_hf_len
             set cbt_hf_code to _char_code(text.slice(value, cbt_hf_index, 1))
-            if cbt_hf_code is 8205 then
-                // Zero-width joiner is permitted (including standalone) as a
-                // zero-width mark; it is not a bidi/control spoof character.
-                set cbt_hf_prev_base to 0
-            else if cbt_hf_code is 173 or cbt_hf_code is 6158 or cbt_hf_code is 8204 or cbt_hf_code is 8206 or cbt_hf_code is 8207 then
+            if _is_invisible_format_code(cbt_hf_code) then
                 give back yes
-            else if _is_emoji_zwj_base(cbt_hf_code) then
-                set cbt_hf_prev_base to cbt_hf_code
-            else if cbt_hf_code is not 65039 and cbt_hf_code is not 65038 and cbt_hf_code is not 8419 and not (cbt_hf_code >= 127995 and cbt_hf_code <= 127999) then
-                set cbt_hf_prev_base to 0
             end
             set cbt_hf_index to cbt_hf_index + 1
         end
@@ -1634,37 +1682,39 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
             give back value
         end
         if cbt_vt_ascii_only then
-            if regex.is_match(value, CBT_SAFE_SGR_TEXT_PATTERN) and not regex.is_match(value, CBT_LONG_SGR_PATTERN) then
-                if policy.strip then
-                    give back regex.replace(value, CBT_SAFE_SGR_SEQUENCE_PATTERN, "")
+            if regex.is_match(value, CBT_LONG_SGR_PATTERN) is no then
+                set cbt_vt_stripped_sgr to regex.replace(value, CBT_SAFE_SGR_SEQUENCE_PATTERN, "")
+                if _ascii_printable(cbt_vt_stripped_sgr) then
+                    if policy.strip then
+                        give back cbt_vt_stripped_sgr
+                    end
+                    if policy.sgr is no then
+                        _fail(label + " contains escape sequences; enable allow_ansi to preserve SGR")
+                    end
+                    // Determine whether the final safe SGR sequence leaves styling open.
+                    set cbt_vt_last_esc to text.last_index_of(value, CBT_ESC)
+                    set cbt_vt_tail to text.slice(value, cbt_vt_last_esc, length(value) - cbt_vt_last_esc)
+                    set cbt_vt_tail_m to text.index_of(cbt_vt_tail, "m")
+                    set cbt_vt_sgr_params to text.slice(cbt_vt_tail, 2, cbt_vt_tail_m - 2)
+                    if _sgr_state_after(cbt_vt_sgr_params, no) then
+                        give back value + CBT_ESC + "[0m"
+                    end
+                    give back value
                 end
-                if policy.sgr is no then
-                    _fail(label + " contains escape sequences; enable allow_ansi to preserve SGR")
-                end
-                // Determine whether the final safe SGR sequence leaves styling open.
-                set cbt_vt_last_esc to text.last_index_of(value, CBT_ESC)
-                set cbt_vt_tail to text.slice(value, cbt_vt_last_esc, length(value) - cbt_vt_last_esc)
-                set cbt_vt_tail_m to text.index_of(cbt_vt_tail, "m")
-                set cbt_vt_sgr_params to text.slice(cbt_vt_tail, 2, cbt_vt_tail_m - 2)
-                if _sgr_state_after(cbt_vt_sgr_params, no) then
-                    give back value + CBT_ESC + "[0m"
-                end
-                give back value
             end
-            if regex.is_match(value, CBT_SAFE_OSC8_TEXT_PATTERN) and not regex.is_match(value, CBT_LONG_SAFE_OSC8_URI_PATTERN) then
+            set cbt_vt_stripped_osc to _safe_osc8_strip(value)
+            if cbt_vt_stripped_osc is not nothing then
                 if policy.strip then
-                    set cbt_vt_stripped to regex.replace(value, CBT_SAFE_OSC8_OPEN_PATTERN, "")
-                    give back regex.replace(cbt_vt_stripped, CBT_SAFE_OSC8_CLOSE_PATTERN, "")
+                    give back cbt_vt_stripped_osc
                 end
                 if policy.links is no then
                     _fail("hyperlinks are disabled; enable allow_links to preserve OSC-8")
                 end
-                // All links in this safe subset are closed in open/text/close order.
-                // Mismatch checks still need the detailed text-vs-URI comparison.
                 if policy.mismatch then
                     give back value
                 end
             end
+            // Bounded linear scanner handles all remaining payloads.
             give back _validate_ascii_control_text(value, label, policy)
         end
         set cbt_vt_parts to []
@@ -1786,28 +1836,29 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
             end
             give back cbt_dw_cjk
         end
-        if regex.is_match(value, CBT_SAFE_SGR_TEXT_PATTERN) and not regex.is_match(value, CBT_LONG_SGR_PATTERN) then
-            set cbt_dw_plain to regex.replace(value, CBT_SAFE_SGR_SEQUENCE_PATTERN, "")
-            set cbt_dw_plain_width to length(cbt_dw_plain)
-            if limit is not nothing then
-                if cbt_dw_plain_width > limit then
-                    give back limit + 1
-                end
-            end
-            give back cbt_dw_plain_width
-        end
-        if regex.is_match(value, CBT_SAFE_OSC8_TEXT_PATTERN) and not regex.is_match(value, CBT_LONG_SAFE_OSC8_URI_PATTERN) then
-            set cbt_dw_link_plain to regex.replace(value, CBT_SAFE_OSC8_OPEN_PATTERN, "")
-            set cbt_dw_link_plain to regex.replace(cbt_dw_link_plain, CBT_SAFE_OSC8_CLOSE_PATTERN, "")
-            set cbt_dw_link_width to length(cbt_dw_link_plain)
-            if limit is not nothing then
-                if cbt_dw_link_width > limit then
-                    give back limit + 1
-                end
-            end
-            give back cbt_dw_link_width
-        end
         if regex.is_match(value, CBT_ASCII_ONLY_PATTERN) then
+            if regex.is_match(value, CBT_LONG_SGR_PATTERN) is no then
+                set cbt_dw_plain to regex.replace(value, CBT_SAFE_SGR_SEQUENCE_PATTERN, "")
+                if _ascii_printable(cbt_dw_plain) then
+                    set cbt_dw_plain_width to length(cbt_dw_plain)
+                    if limit is not nothing then
+                        if cbt_dw_plain_width > limit then
+                            give back limit + 1
+                        end
+                    end
+                    give back cbt_dw_plain_width
+                end
+            end
+            set cbt_dw_link_plain to _safe_osc8_strip(value)
+            if cbt_dw_link_plain is not nothing then
+                set cbt_dw_link_width to length(cbt_dw_link_plain)
+                if limit is not nothing then
+                    if cbt_dw_link_width > limit then
+                        give back limit + 1
+                    end
+                end
+                give back cbt_dw_link_width
+            end
             give back _ascii_display_width_limit(value, limit)
         end
         // Measure in place, skipping validated ANSI sequences without building
@@ -2120,6 +2171,11 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
         end
         give back {left: cbt_pad_left, right: cbt_pad_right, top: cbt_pad_top, bottom: cbt_pad_bottom}
     end
+    // Contract: width is a minimum column width. Values that already measure
+    // at least `width` columns are returned unchanged (never truncated), while
+    // narrower values are padded. Table explicit column_widths reject too-small
+    // widths before reaching this helper; pad_cell/align_right expose this
+    // documented minimum-width behavior directly.
     to _pad_measured(value, measured, width, alignment, fill)
         if measured >= width then
             give back value
@@ -2576,8 +2632,12 @@ constant CBT_CHAR_WIDE_RANGES to [[4352, 4447], [8986, 8987], [9001, 9002], [919
             end
         end
         set cbt_box_inner to cbt_box_natural
+        set cbt_box_width to nothing
         if _has(cbt_box_options, "width") then
-            set cbt_box_inner to _index(_field(cbt_box_options, "width", cbt_box_natural), "box width")
+            set cbt_box_width to _field(cbt_box_options, "width", nothing)
+        end
+        if cbt_box_width is not nothing then
+            set cbt_box_inner to _index(cbt_box_width, "box width")
             if cbt_box_inner < cbt_box_natural then
                 _fail("box width " + to_text(cbt_box_inner) + " is smaller than the content width " + to_text(cbt_box_natural))
             end
