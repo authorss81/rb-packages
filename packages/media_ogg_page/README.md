@@ -174,9 +174,16 @@ bad type raises a catchable `media_ogg_page:` error.
 `validate_crc` inherits the same split contract for a single page buffer:
 oversized text or list input returns `no` (no exception), while a non-text,
 non-list argument or a buffer whose entries are not whole bytes raises a
-catchable `media_ogg_page:` error. Callers that must handle arbitrary values
-should catch the error, and callers that only need a boolean for size or
-checksum failures can branch on the return value.
+catchable `media_ogg_page:` error. Size caps are checked before element
+inspection throughout the implementation (page conversion, CRC conversion,
+stream conversion, and chunk pre-validation), so an over-cap list is rejected
+from its known length in constant time even when it contains malformed entries;
+malformed bytes raise only for inputs within the applicable cap. Mixed
+list/text chunks are validated through the same UTF-8/byte checks before any
+byte-budget overflow short-circuits a `validate_crc_chunks` or
+`validate_stream_chunks` call. Callers that must handle arbitrary values should
+catch the error, and callers that only need a boolean for size or checksum
+failures can branch on the return value.
 
 ### `validate_stream(data, options)` and `validate_stream_chunks(chunks, options)`
 
@@ -201,10 +208,48 @@ streams. Option records accept only `require_eos` (alias
 catchable `media_ogg_page:` error rather than silently falling back to the
 default. `validate_stream_invariants` and `validate_page_stream` are aliases.
 Both stream validators accept at most `1,048,576` UTF-8 bytes (1 MiB) in total;
-text input is accounted by encoded byte length. `validate_stream_chunks` may
+text input is accounted by encoded byte length. A stream may track at most 64
+distinct serials; the 65th distinct BOS page is rejected so per-page state
+updates remain strictly bounded even for a maximal 38,836-page input. Internal
+stream state carries a process-local keyed integrity tag derived with a
+lazily generated, module-private random key and SHA-256 over the exact ordered
+contents. The key, HMAC, comparison, and state helper functions remain private
+closure state and are unreachable through module imports; the public
+incremental state API exposes only opaque authenticated state records, so there
+is no caller-callable key or tag oracle. Pending body cursors deep-copy
+`body_prefix` on entry and return so caller-owned records, lists, or aliases
+are never mutated. Process identity prefers PID plus process start time from
+`/proc/self/stat`, parsing `comm` safely via the first space and the last `)`
+so legal spaces and parentheses in the command name cannot shift fields; a
+secondary `Pid:` probe from `/proc/self/status` covers sandboxes that expose
+only status. When procfs is unavailable or unreadable, the portable fallback
+derives a fresh ephemeral fork-generation identity from the wall clock and a
+new CSPRNG UUID sample on every call, so a forked child inheriting module state
+can never reuse a parent's cached seal key and the cache fails closed. This tag
+is process-bound integrity checking, not a portable signature: state and seals
+are not portable across processes, restarts, or replicas. It does not
+authenticate page bytes themselves; callers that need provenance must validate
+their own signed transport or source. `validate_stream_chunks` may
 split pages across arbitrary chunk boundaries (including inside a header,
 lacing table, or body), ignores empty chunks, and returns `no` when trailing
 bytes do not complete a page.
+
+### `stream_state_init()`, `stream_state_step(state, chunk, pending, options)`, and `stream_state_finish(state, pending, options)`
+
+Incremental streaming validation for callers that receive Ogg bytes in chunks
+without retaining the whole 1 MiB stream. `stream_state_init()` returns the
+empty canonical state. `stream_state_step` consumes one text or byte-list chunk
+(within the 1 MiB per-step cap), validates complete pages, and returns
+`{ok, state, pending}`. Pass the returned `state` and `pending` to the next
+step; `pending` carries either a partial page prefix or an authenticated body
+cursor. Malformed argument shapes, fabricated or tampered non-empty state, and
+tampered pending cursors raise a catchable `media_ogg_page:` error; malformed
+page bytes, CRC failures, and stream invariant violations return `ok: no`.
+Options follow `validate_stream` (`strict_granule` applies per step;
+`require_eos` applies at finish). `stream_state_finish` returns `yes` only when
+no pending bytes remain, at least one page was accepted, and, unless
+`require_eos: no`, every serial ended with `eos`. State seals are process-local
+and not portable across processes or restarts.
 
 ### `lacing_segments(segment_table, from_page)`
 
@@ -305,15 +350,11 @@ body length, reserved header-type bits, unsafe bare-number granule positions,
 and out-of-range field values raise a catchable `media_ogg_page:` `Runtime`
 error.
 
-### Documented white-box helper exports
+### Internal helpers
 
-For compatibility and white-box hardening tests, the module intentionally
-exports the validated `_mop_*` helper functions used by the test suite
-(`_mop_crc_*`, `_mop_decimal*`, `_mop_text_utf8_len_capped`,
-`_mop_text_within_byte_cap`, `_mop_lacing_analyze`, `_mop_parse_at`, and the
-other `_mop_*` helpers listed in the module `export` section). They are not
-needed for normal use of the public API but are stable, catchable-error
-surfaces: malformed arguments raise a `media_ogg_page:` `Runtime` error. The
-private canonical cache `_mop_crc_cache` is deliberately *not* exported;
-callers must use the public API or the independent copy results returned by the
-table helpers rather than mutating module state.
+All `_mop_*` helpers are module-private closures or private state and are not
+exported. They cannot be imported or called through the module namespace; use
+the documented public API above. Failure messages are bounded to 240 characters
+of reason text, internal diagnostic labels are bounded, and malformed-input
+failures abort through a deterministic `assert`-backed runtime failure with
+non-decimal fallbacks rather than relying on decimal parsing.

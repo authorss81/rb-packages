@@ -450,3 +450,4 @@ test "byte cap handles ZWJ grapheme clusters and rejects malformed surrogate tex
     end
     expect caught to be yes
 end
+

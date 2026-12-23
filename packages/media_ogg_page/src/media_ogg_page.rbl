@@ -26,8 +26,25 @@ module media_ogg_page
     constant OGG_MAX_CRC_CHUNKS to 65536
     constant OGG_MAX_CRC_STREAM_BYTES to 1048576
     constant OGG_MAX_PENDING_BYTES to 65307
+    // Minimum-size pages are 27 bytes, so a 1 MiB stream can carry at most
+    // floor(1048576 / 27) = 38836 pages. Tightly cap distinct serials so
+    // per-page state copies stay strictly constant-bounded: at most 64
+    // serials * 38836 pages = 2,485,504 element updates in the absolute
+    // worst case, and the 65th distinct BOS page is rejected immediately.
+    constant OGG_MAX_STREAM_SERIALS to 64
+    // Per-process HMAC-SHA256 key context for stream-state integrity tags.
+    // Lazily seeded from validated host CSPRNG samples bound to a fork-safe
+    // process identity and never exported; states sealed by one process are
+    // deliberately not portable to another process.
+    set _mop_stream_seal_secret to nothing
+    // Stable one-time portable process incarnation used only when procfs
+    // identity probes are unavailable; seeded once from a fresh CSPRNG UUID
+    // and reused so sealed stream state/pending cursors stay valid.
+    set _mop_stream_portable_identity to nothing
+    set _mop_stream_identity_source to "unknown"
     constant OGG_SAFE_NUMBER_LIMIT to 9007199254740991
     constant OGG_MAX_DECIMAL_TEXT to 64
+    constant OGG_MAX_UTF8_SLICE_UNITS to 1024
 
     set _mop_zero to decimal.from_text("0")
     set _mop_one to decimal.from_text("1")
@@ -50,21 +67,57 @@ module media_ogg_page
     // paths read it directly so per-update table construction/validation is
     // paid at most once per process instead of once per byte.
     set _mop_crc_cache to nothing
+    // UTF-8 byte-width scalar classes for byte-authoritative text accounting.
+    // These let the bounded helpers measure encoded bytes with native regex
+    // scans before any text.slice/bytes.from_text materialization, so a host
+    // whose length(text) undercounts grapheme clusters or surrogate pairs
+    // cannot bypass the configured byte budget.
+    set _mop_utf8_2byte_pattern to "[" + bytes.text([194, 128]) + "-" + bytes.text([223, 191]) + "]"
+    set _mop_utf8_3byte_pattern to "[" + bytes.text([224, 160, 128]) + "-" + bytes.text([239, 191, 191]) + "]"
+    set _mop_utf8_4byte_pattern to "[" + bytes.text([240, 144, 128, 128]) + "-" + bytes.text([244, 143, 191, 191]) + "]"
 
-    to _mop_fail(reason)
-        // Unconditional fail-closed abort: parsing a non-numeric prefixed
-        // message as a decimal raises a catchable runtime failure even when a
-        // host disables or strips assertions, and the error keeps the
-        // "media_ogg_page: " diagnostic prefix and reason.
-        set mop_fail_marker to decimal.from_text("media_ogg_page: " + reason)
+    set _mop_fail to to (reason)
+        // Bounded, unconditional fail-closed abort. Caller-controlled reason
+        // text is truncated before concatenation, assert(no, ...) raises the
+        // documented catchable Runtime error, and independent non-decimal
+        // runtime failures cover hosts that disable assertions or return a
+        // sentinel from a non-throwing decimal parser.
+        set mop_fail_reason to ""
+        if is_text(reason) then
+            if length(reason) > 240 then
+                set mop_fail_reason to text.slice(reason, 0, 240)
+            else
+                set mop_fail_reason to reason
+            end
+        else
+            set mop_fail_reason to "invalid operation"
+        end
+        set mop_fail_message to "media_ogg_page: " + mop_fail_reason
+        assert(no, mop_fail_message)
+        set mop_fail_number to to_number(mop_fail_message)
+        set mop_fail_field to collections.field({}, mop_fail_message)
+        set mop_fail_empty to []
+        set mop_fail_marker to mop_fail_empty[length(mop_fail_empty) + 1]
         give back mop_fail_marker
     end
 
-    to _mop_error(code, message)
+    set _mop_safe_label to to (label, fallback)
+        // Bound caller-supplied diagnostic labels before concatenation so a
+        // huge label can never force unbounded message allocation.
+        if not is_text(label) then
+            give back fallback
+        end
+        if length(label) <= 64 then
+            give back label
+        end
+        give back text.slice(label, 0, 64)
+    end
+
+    set _mop_error to to (code, message)
         give back {ok: no, valid: no, error_code: code, code: code, error: message, reason: message, message: message}
     end
 
-    to _mop_is_whole(value)
+    set _mop_is_whole to to (value)
         if not is_number(value) then
             give back no
         end
@@ -80,7 +133,7 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_is_byte(value)
+    set _mop_is_byte to to (value)
         if not _mop_is_whole(value) then
             give back no
         end
@@ -90,50 +143,212 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_text_cap_check(cap)
+    set _mop_text_cap_check to to (cap)
         if not _mop_is_whole(cap) or cap < 0 or cap > OGG_MAX_CRC_STREAM_BYTES then
             _mop_fail("UTF-8 byte cap must be a whole number between 0 and " + to_text(OGG_MAX_CRC_STREAM_BYTES))
         end
         give back math.floor(cap)
     end
 
-    to _mop_text_utf8_len_capped(value, cap)
+    set _mop_text_scalar_cap_pattern to to (cap)
+        // A native anchored scalar cap rejects oversized text before any
+        // replacement allocation for small byte caps. Larger caps use the
+        // bounded chunk-compression preflight below because a compiled regex
+        // quantifier above the host size limit would itself be rejected.
+        if cap <= 4096 then
+            give back "^[\\s\\S]{0," + to_text(cap) + "}$"
+        end
+        give back nothing
+    end
+
+    set _mop_text_scalar_count_bounded to to (value, cap)
+        // Exact scalar count when it is <= cap, otherwise -1. This preflight
+        // runs for every cap and bounds replacement allocation even when host
+        // length() undercounts grapheme clusters or surrogate pairs: large
+        // caps first compress runs of up to 4096 scalars into one marker, so
+        // the output length is ceil(scalars / 4096) and an oversized value is
+        // rejected before the full one-byte-per-scalar x-map is materialized.
+        if not is_text(value) then
+            give back -1
+        end
+        if length(value) > cap then
+            give back -1
+        end
+        set mop_tscb_pattern to _mop_text_scalar_cap_pattern(cap)
+        if mop_tscb_pattern is not nothing then
+            if not is_text(mop_tscb_pattern) then
+                give back -1
+            end
+            if not regex_is_match(value, mop_tscb_pattern) then
+                give back -1
+            end
+            set mop_tscb_map to regex_replace(value, "[\\s\\S]", "x")
+            if not is_text(mop_tscb_map) then
+                give back -1
+            end
+            set mop_tscb_scalars to length(mop_tscb_map)
+            if mop_tscb_scalars < 0 or mop_tscb_scalars > cap then
+                give back -1
+            end
+            give back mop_tscb_scalars
+        end
+        set mop_tscb_chunks to regex_replace(value, "[\\s\\S]{1,4096}", "x")
+        if not is_text(mop_tscb_chunks) then
+            give back -1
+        end
+        set mop_tscb_max_chunks to math.floor((cap + 4095) / 4096)
+        if length(mop_tscb_chunks) < 0 or length(mop_tscb_chunks) > mop_tscb_max_chunks then
+            give back -1
+        end
+        // Once the chunk count proves scalars <= max_chunks * 4096 <=
+        // cap + 4095, this full x-map allocation is bounded by the caller's
+        // configured cap rather than by the untrusted input size.
+        set mop_tscb_map to regex_replace(value, "[\\s\\S]", "x")
+        if not is_text(mop_tscb_map) then
+            give back -1
+        end
+        set mop_tscb_scalars to length(mop_tscb_map)
+        if mop_tscb_scalars < 0 or mop_tscb_scalars > cap then
+            give back -1
+        end
+        give back mop_tscb_scalars
+    end
+
+    set _mop_text_utf8_byte_len_capped to to (value, cap)
+        // Byte-authoritative UTF-8 length below `cap`, or -1 when malformed
+        // or over budget. ASCII fast paths stay allocation-bounded; non-ASCII
+        // counts use native scalar regex classes and an ASCII x-map scalar
+        // count independent of host length(text) counting units.
+        if not is_text(value) then
+            give back -1
+        end
+        if not _mop_is_whole(cap) or cap < 0 or cap > OGG_MAX_CRC_STREAM_BYTES then
+            give back -1
+        end
+        set mop_tbl_cap to math.floor(cap)
+        if length(value) > mop_tbl_cap then
+            give back -1
+        end
+        try
+            if mop_tbl_cap <= 4096 then
+                if regex_is_match(value, "^[\\x00-\\x7F]{0," + to_text(mop_tbl_cap) + "}$") then
+                    set mop_tbl_ascii_bytes to bytes.from_text(value)
+                    if not is_list(mop_tbl_ascii_bytes) then
+                        give back -1
+                    end
+                    set mop_tbl_ascii_len to length(mop_tbl_ascii_bytes)
+                    if mop_tbl_ascii_len < 0 or mop_tbl_ascii_len > mop_tbl_cap then
+                        give back -1
+                    end
+                    give back mop_tbl_ascii_len
+                end
+            else
+                if regex_is_match(value, "^[\\x00-\\x7F]*$") then
+                    set mop_tbl_ascii_bytes to bytes.from_text(value)
+                    if not is_list(mop_tbl_ascii_bytes) then
+                        give back -1
+                    end
+                    set mop_tbl_ascii_len to length(mop_tbl_ascii_bytes)
+                    if mop_tbl_ascii_len < 0 or mop_tbl_ascii_len > mop_tbl_cap then
+                        give back -1
+                    end
+                    give back mop_tbl_ascii_len
+                end
+            end
+            set mop_tbl_scalars to _mop_text_scalar_count_bounded(value, mop_tbl_cap)
+            if mop_tbl_scalars < 0 then
+                give back -1
+            end
+            set mop_tbl_no2 to regex_replace(value, _mop_utf8_2byte_pattern, "")
+            set mop_tbl_no3 to regex_replace(value, _mop_utf8_3byte_pattern, "")
+            set mop_tbl_no4 to regex_replace(value, _mop_utf8_4byte_pattern, "")
+            if not is_text(mop_tbl_no2) or not is_text(mop_tbl_no3) or not is_text(mop_tbl_no4) then
+                give back -1
+            end
+            set mop_tbl_no2_map to regex_replace(mop_tbl_no2, "[\\s\\S]", "x")
+            set mop_tbl_no3_map to regex_replace(mop_tbl_no3, "[\\s\\S]", "x")
+            set mop_tbl_no4_map to regex_replace(mop_tbl_no4, "[\\s\\S]", "x")
+            if not is_text(mop_tbl_no2_map) or not is_text(mop_tbl_no3_map) or not is_text(mop_tbl_no4_map) then
+                give back -1
+            end
+            set mop_tbl_n2 to mop_tbl_scalars - length(mop_tbl_no2_map)
+            set mop_tbl_n3 to mop_tbl_scalars - length(mop_tbl_no3_map)
+            set mop_tbl_n4 to mop_tbl_scalars - length(mop_tbl_no4_map)
+            if mop_tbl_n2 < 0 or mop_tbl_n3 < 0 or mop_tbl_n4 < 0 then
+                give back -1
+            end
+            set mop_tbl_bytes to mop_tbl_scalars + mop_tbl_n2 + 2 * mop_tbl_n3 + 3 * mop_tbl_n4
+            if mop_tbl_bytes < 0 or mop_tbl_bytes > mop_tbl_cap then
+                give back -1
+            end
+            give back mop_tbl_bytes
+        catch mop_tbl_problem
+            give back -1
+        end
+    end
+
+    set _mop_text_utf8_piece_len to to (value, start, count)
+        // Total helper for one bounded slice. The slice width is capped at
+        // OGG_MAX_UTF8_SLICE_UNITS (1024), so encoded length is computed only
+        // from the bounded piece rather than rescanning the entire input on
+        // every call. That keeps repeated slices of a large buffer linear in
+        // the number of slices instead of quadratic in the buffer size.
+        if not is_text(value) then
+            give back -1
+        end
+        if not _mop_is_whole(start) or not _mop_is_whole(count) then
+            give back -1
+        end
+        if start < 0 or count < 0 then
+            give back -1
+        end
+        if start > OGG_SAFE_NUMBER_LIMIT or count > OGG_SAFE_NUMBER_LIMIT then
+            give back -1
+        end
+        if start > OGG_MAX_CRC_STREAM_BYTES or count > OGG_MAX_UTF8_SLICE_UNITS then
+            give back -1
+        end
+        set mop_tup_start to math.floor(start)
+        set mop_tup_count to math.floor(count)
+        // Do not call length(value) here: some hosts measure text length in
+        // a full scan, which would make repeated bounded slices quadratic.
+        // text.slice validates the requested range in one bounded operation,
+        // and the resulting piece is width-capped at OGG_MAX_UTF8_SLICE_UNITS
+        // before UTF-8 byte accounting.
+        try
+            set mop_tup_piece to text.slice(value, mop_tup_start, mop_tup_count)
+            if not is_text(mop_tup_piece) then
+                give back -1
+            end
+            set mop_tup_piece_bytes to bytes.from_text(mop_tup_piece)
+            if not is_list(mop_tup_piece_bytes) then
+                give back -1
+            end
+            set mop_tup_piece_len to length(mop_tup_piece_bytes)
+            if mop_tup_piece_len < 0 or mop_tup_piece_len > OGG_MAX_CRC_STREAM_BYTES then
+                give back -1
+            end
+            give back mop_tup_piece_len
+        catch mop_tup_problem
+            give back -1
+        end
+    end
+
+    set _mop_text_utf8_len_capped to to (value, cap)
         if not is_text(value) then
             _mop_fail("text input must be text")
         end
         set mop_tuc_cap to _mop_text_cap_check(cap)
-        set mop_tuc_len to length(value)
-        // Always verify the actual encoded UTF-8 length in bounded slices.
-        // Do not shortcut from length(): its counting unit is not guaranteed
-        // to match Unicode scalars, and multi-codepoint grapheme clusters can
-        // exceed four UTF-8 bytes per counted unit. Abort as soon as the cap
-        // is exceeded so rejected text never forces a single full-size encode.
-        set mop_tuc_total to 0
-        set mop_tuc_pos to 0
-        while mop_tuc_pos < mop_tuc_len
-            set mop_tuc_stop to mop_tuc_pos + 32768
-            if mop_tuc_stop > mop_tuc_len then
-                set mop_tuc_stop to mop_tuc_len
-            end
-            // Encoding can fail on malformed text (for example unpaired
-            // surrogates on hosts that allow them). Convert failures into the
-            // same over-cap sentinel so every predicate remains total.
-            try
-                set mop_tuc_piece to text.slice(value, mop_tuc_pos, mop_tuc_stop - mop_tuc_pos)
-                set mop_tuc_piece_bytes to bytes.from_text(mop_tuc_piece)
-            catch mop_tuc_problem
-                give back -1
-            end
-            set mop_tuc_total to mop_tuc_total + length(mop_tuc_piece_bytes)
-            if mop_tuc_total > mop_tuc_cap then
-                give back -1
-            end
-            set mop_tuc_pos to mop_tuc_stop
+        // length(text) is only a fast lower-bound reject: every UTF-8 scalar
+        // encodes to at least one byte. Exact accounting always comes from
+        // the byte-authoritative regex primitive, never from length() alone.
+        if length(value) > mop_tuc_cap then
+            give back -1
         end
-        give back mop_tuc_total
+        give back _mop_text_utf8_byte_len_capped(value, mop_tuc_cap)
     end
 
-    to _mop_text_within_byte_cap(twc_value, twc_cap)
+    set _mop_text_within_byte_cap to to (twc_value, twc_cap)
         set mop_twc_cap to _mop_text_cap_check(twc_cap)
         if not is_text(twc_value) then
             give back no
@@ -141,16 +356,17 @@ module media_ogg_page
         // Never accept from length() alone: its counting unit is not a
         // guaranteed one-to-one match for a Unicode scalar, and multi-codepoint
         // grapheme clusters (ZWJ emoji, combining marks) can exceed four UTF-8
-        // bytes per counted unit. _mop_text_utf8_len_capped encodes in bounded
-        // slices and aborts as soon as the cap is exceeded, so a rejected
-        // over-budget input never forces a single 4x transient allocation.
+        // bytes per counted unit. _mop_text_utf8_len_capped measures encoded
+        // bytes with native scalar regex classes before any conversion, so a
+        // rejected over-budget input never forces an unbounded allocation.
         if _mop_text_utf8_len_capped(twc_value, mop_twc_cap) >= 0 then
             give back yes
         end
         give back no
     end
 
-    to _mop_bytes(value, label)
+    set _mop_bytes to to (value, label)
+        set label to _mop_safe_label(label, "value")
         if is_text(value) then
             if not _mop_text_within_byte_cap(value, OGG_MAX_INPUT_BYTES) then
                 _mop_fail(label + " must be at most " + to_text(OGG_MAX_INPUT_BYTES) + " bytes")
@@ -191,7 +407,7 @@ module media_ogg_page
         give back mop_b_copy
     end
 
-    to _mop_try_bytes(value)
+    set _mop_try_bytes to to (value)
         if is_text(value) then
             if not _mop_text_within_byte_cap(value, OGG_MAX_INPUT_BYTES) then
                 give back {ok: no, data: [], error_code: "too_large", error: "media_ogg_page: Ogg page must be at most " + to_text(OGG_MAX_INPUT_BYTES) + " bytes"}
@@ -232,7 +448,7 @@ module media_ogg_page
         give back {ok: yes, data: mop_tb_copy, error_code: "", error: ""}
     end
 
-    to _mop_try_stream_bytes(value)
+    set _mop_try_stream_bytes to to (value)
         if is_text(value) then
             if not _mop_text_within_byte_cap(value, OGG_MAX_CRC_STREAM_BYTES) then
                 give back {ok: no, data: [], error_code: "too_large", error: "media_ogg_page: Ogg stream must be at most " + to_text(OGG_MAX_CRC_STREAM_BYTES) + " bytes"}
@@ -251,21 +467,31 @@ module media_ogg_page
             give back {ok: no, data: [], error_code: "bad_type", error: "Ogg stream must be text or a list of byte values"}
         end
         if length(value) > OGG_MAX_CRC_STREAM_BYTES then
+            // Length caps take precedence over element inspection across every
+            // byte helper. Rejecting on the known length is O(1), so an
+            // adversarial multi-million-element list is never scanned.
             give back {ok: no, data: [], error_code: "too_large", error: "media_ogg_page: Ogg stream must be at most " + to_text(OGG_MAX_CRC_STREAM_BYTES) + " bytes"}
         end
         set mop_tsb_index to 0
+        set mop_tsb_len to length(value)
         set mop_tsb_copy to []
         try
-            while mop_tsb_index < length(value)
-                set mop_tsb_item to value[mop_tsb_index]
-                if not is_number(mop_tsb_item) then
-                    give back {ok: no, data: [], error_code: "bad_type", error: "Ogg stream byte at index " + to_text(mop_tsb_index) + " must be a whole number from 0 to 255"}
+            while mop_tsb_index < mop_tsb_len
+                set mop_tsb_stop to mop_tsb_index + 65536
+                if mop_tsb_stop > mop_tsb_len then
+                    set mop_tsb_stop to mop_tsb_len
                 end
-                if mop_tsb_item < 0 or mop_tsb_item > 255 or mop_tsb_item % 1 is not 0 then
-                    give back {ok: no, data: [], error_code: "bad_type", error: "Ogg stream byte at index " + to_text(mop_tsb_index) + " must be a whole number from 0 to 255"}
+                while mop_tsb_index < mop_tsb_stop
+                    set mop_tsb_item to value[mop_tsb_index]
+                    if not is_number(mop_tsb_item) then
+                        give back {ok: no, data: [], error_code: "bad_type", error: "Ogg stream byte at index " + to_text(mop_tsb_index) + " must be a whole number from 0 to 255"}
+                    end
+                    if mop_tsb_item < 0 or mop_tsb_item > 255 or mop_tsb_item % 1 is not 0 then
+                        give back {ok: no, data: [], error_code: "bad_type", error: "Ogg stream byte at index " + to_text(mop_tsb_index) + " must be a whole number from 0 to 255"}
+                    end
+                    append("mop_tsb_copy", math.floor(mop_tsb_item))
+                    set mop_tsb_index to mop_tsb_index + 1
                 end
-                append("mop_tsb_copy", math.floor(mop_tsb_item))
-                set mop_tsb_index to mop_tsb_index + 1
             end
         catch mop_tsb_problem
             give back {ok: no, data: [], error_code: "bad_type", error: "Ogg stream byte at index " + to_text(mop_tsb_index) + " must be a whole number from 0 to 255"}
@@ -273,7 +499,7 @@ module media_ogg_page
         give back {ok: yes, data: mop_tsb_copy, error_code: "", error: ""}
     end
 
-    to _mop_try_crc_bytes(value)
+    set _mop_try_crc_bytes to to (value)
         if is_list(value) then
             if length(value) > OGG_MAX_CRC_BYTES then
                 give back {ok: no, data: [], error_code: "too_large", error: "CRC input must be at most " + to_text(OGG_MAX_CRC_BYTES) + " bytes (one maximum Ogg page)"}
@@ -293,9 +519,25 @@ module media_ogg_page
         give back mop_tcb_conv
     end
 
-    to _mop_slice(data, start, stop)
+    set _mop_slice_internal to to (data, start, stop)
+        // Internal trusted fast path: callers have already validated or are
+        // about to validate byte values, so avoid re-scanning every body byte.
+        set mop_si_out to []
+        set mop_si_index to math.floor(start)
+        set mop_si_stop to math.floor(stop)
+        while mop_si_index < mop_si_stop and mop_si_index < length(data)
+            append("mop_si_out", data[mop_si_index])
+            set mop_si_index to mop_si_index + 1
+        end
+        give back mop_si_out
+    end
+
+    set _mop_slice to to (data, start, stop)
         if not is_list(data) then
             _mop_fail("slice input must be a list")
+        end
+        if length(data) > OGG_MAX_CRC_STREAM_BYTES then
+            _mop_fail("slice input must be at most " + to_text(OGG_MAX_CRC_STREAM_BYTES) + " bytes")
         end
         if not _mop_is_whole(start) or not _mop_is_whole(stop) then
             _mop_fail("slice bounds must be whole numbers")
@@ -303,30 +545,35 @@ module media_ogg_page
         if start < 0 or stop < start then
             _mop_fail("slice bounds are invalid")
         end
+        if start > length(data) or stop > length(data) then
+            _mop_fail("slice bounds must not exceed the input length")
+        end
         set mop_s_out to []
         set mop_s_index to math.floor(start)
         set mop_s_stop to math.floor(stop)
-        while mop_s_index < mop_s_stop and mop_s_index < length(data)
-            append("mop_s_out", data[mop_s_index])
+        while mop_s_index < mop_s_stop
+            set mop_s_item to data[mop_s_index]
+            if not _mop_is_byte(mop_s_item) then
+                _mop_fail("slice elements must be whole numbers from 0 to 255")
+            end
+            append("mop_s_out", mop_s_item)
             set mop_s_index to mop_s_index + 1
         end
         give back mop_s_out
     end
 
-    to _mop_copy_list(values)
+    set _mop_copy_list to to (values)
         if not is_list(values) then
             _mop_fail("copy input must be a list")
         end
-        set mop_cl_out to []
-        set mop_cl_index to 0
-        while mop_cl_index < length(values)
-            append("mop_cl_out", values[mop_cl_index])
-            set mop_cl_index to mop_cl_index + 1
-        end
+        // Redblue list assignment performs an independent deep copy natively,
+        // so this explicit boundary copy stays linear and cheap even for a
+        // maximum-size pending body prefix.
+        set mop_cl_out to values
         give back mop_cl_out
     end
 
-    to _mop_capture_matches_at_core(data, offset)
+    set _mop_capture_matches_at_core to to (data, offset)
         if length(data) - offset < 4 then
             give back no
         end
@@ -345,7 +592,7 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_capture_matches_at(data, offset, trusted)
+    set _mop_capture_matches_at to to (data, offset, trusted)
         // Ignore any caller-supplied trust flag and always validate offset and
         // byte values before indexing.
         if not is_list(data) then
@@ -382,16 +629,16 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_capture_matches(data)
+    set _mop_capture_matches to to (data)
         give back _mop_capture_matches_at(data, 0)
     end
 
-    to _mop_u32le_core(data, offset)
+    set _mop_u32le_core to to (data, offset)
         give back data[offset] + data[offset + 1] * 256 + data[offset + 2] * 65536 + data[offset + 3] * 16777216
     end
 
-    to _mop_u32le(data, offset, trusted)
-        // Exported helper: ignore caller trust and always validate mutation
+    set _mop_u32le to to (data, offset, trusted)
+        // Private helper: ignore caller trust and always validate mutation
         // surfaces so forged offsets or malformed byte lists cannot bypass
         // bounds checks or read out of range.
         if not is_list(data) then
@@ -411,7 +658,7 @@ module media_ogg_page
         give back math.floor(data[mop_u32_pos]) + math.floor(data[mop_u32_pos + 1]) * 256 + math.floor(data[mop_u32_pos + 2]) * 65536 + math.floor(data[mop_u32_pos + 3]) * 16777216
     end
 
-    to _mop_u64le(data, offset, trusted)
+    set _mop_u64le to to (data, offset, trusted)
         // Ignore caller trust and always validate the byte list and bounds.
         if not is_list(data) then
             _mop_fail("u64 input must be a list of byte values")
@@ -441,7 +688,7 @@ module media_ogg_page
         give back mop_u64_value
     end
 
-    to _mop_decimal_is_bounded(value)
+    set _mop_decimal_is_bounded to to (value)
         if type_of(value) is not "decimal" then
             give back no
         end
@@ -484,21 +731,16 @@ module media_ogg_page
         catch mop_db_problem
             give back no
         end
-        try
-            set mop_db_text to to_text(value)
-        catch mop_db_problem
-            give back no
-        end
-        if length(mop_db_text) > OGG_MAX_DECIMAL_TEXT then
-            give back no
-        end
-        if text.contains(mop_db_text, "e") or text.contains(mop_db_text, "E") then
-            give back no
-        end
+        // Boundedness is established arithmetically above without ever
+        // formatting the decimal. Canonical decimals with only trailing
+        // fractional zeros reduce to an integer value at or within the
+        // digit/scale budget above; hosts that reject oversized scales or
+        // coefficients during arithmetic already fall into the catch above
+        // and fail closed, while no to_text() expansion is reachable here.
         give back yes
     end
 
-    to _mop_decimal_is_finite(value)
+    set _mop_decimal_is_finite to to (value)
         if type_of(value) is not "decimal" then
             give back no
         end
@@ -523,7 +765,8 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_decimal(value, label)
+    set _mop_decimal to to (value, label)
+        set label to _mop_safe_label(label, "value")
         if type_of(value) is "decimal" then
             if not _mop_decimal_is_bounded(value) then
                 _mop_fail(label + " numeric value must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters as a plain non-exponential decimal")
@@ -546,8 +789,72 @@ module media_ogg_page
             give back decimal.from_number(value)
         end
         if is_text(value) then
+            // Enforce the raw UTF-8 byte cap and plain ASCII decimal syntax
+            // with one bounded scalar regex before trim, substring probes, or
+            // decimal parsing, then scan the bounded ASCII bytes directly.
             if length(value) > OGG_MAX_DECIMAL_TEXT then
                 _mop_fail(label + " numeric text must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters")
+            end
+            if not regex_is_match(value, "^[\\x00-\\x7F]{0," + to_text(OGG_MAX_DECIMAL_TEXT) + "}$") then
+                if _mop_text_utf8_byte_len_capped(value, OGG_MAX_DECIMAL_TEXT) < 0 then
+                    _mop_fail(label + " numeric text must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters")
+                end
+                if text.contains(value, "e") or text.contains(value, "E") then
+                    _mop_fail(label + " must be a plain whole number without an exponent")
+                end
+                _mop_fail(label + " must be a whole number")
+            end
+            set mop_d_bytes to bytes.from_text(value)
+            if not is_list(mop_d_bytes) then
+                _mop_fail(label + " must be a whole number")
+            end
+            set mop_d_blen to length(mop_d_bytes)
+            if mop_d_blen > OGG_MAX_DECIMAL_TEXT then
+                _mop_fail(label + " numeric text must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters")
+            end
+            if mop_d_blen is 0 then
+                _mop_fail(label + " must not be empty")
+            end
+            // Validate ASCII whitespace, optional sign, and one or more
+            // decimal digits directly on the bounded byte list.
+            set mop_d_i to 0
+            while mop_d_i < mop_d_blen
+                set mop_d_b to mop_d_bytes[mop_d_i]
+                if mop_d_b is 32 or (mop_d_b >= 9 and mop_d_b <= 13) then
+                    set mop_d_i to mop_d_i + 1
+                else
+                    break
+                end
+            end
+            if mop_d_i is mop_d_blen then
+                _mop_fail(label + " must not be empty")
+            end
+            if mop_d_bytes[mop_d_i] is 43 or mop_d_bytes[mop_d_i] is 45 then
+                set mop_d_i to mop_d_i + 1
+            end
+            set mop_d_digits to 0
+            while mop_d_i < mop_d_blen
+                set mop_d_b to mop_d_bytes[mop_d_i]
+                if mop_d_b >= 48 and mop_d_b <= 57 then
+                    set mop_d_digits to mop_d_digits + 1
+                    set mop_d_i to mop_d_i + 1
+                else
+                    break
+                end
+            end
+            while mop_d_i < mop_d_blen
+                set mop_d_b to mop_d_bytes[mop_d_i]
+                if mop_d_b is 32 or (mop_d_b >= 9 and mop_d_b <= 13) then
+                    set mop_d_i to mop_d_i + 1
+                else
+                    break
+                end
+            end
+            if mop_d_digits < 1 or mop_d_i is not mop_d_blen then
+                if text.contains(value, "e") or text.contains(value, "E") then
+                    _mop_fail(label + " must be a plain whole number without an exponent")
+                end
+                _mop_fail(label + " must be a whole number")
             end
             set mop_d_text to text.trim(value)
             if length(mop_d_text) is 0 then
@@ -555,9 +862,6 @@ module media_ogg_page
             end
             if length(mop_d_text) > OGG_MAX_DECIMAL_TEXT then
                 _mop_fail(label + " numeric text must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters")
-            end
-            if text.contains(mop_d_text, "e") or text.contains(mop_d_text, "E") then
-                _mop_fail(label + " must be a plain whole number without an exponent")
             end
             set mop_d_parsed to _mop_zero
             try
@@ -580,7 +884,8 @@ module media_ogg_page
         give back _mop_zero
     end
 
-    to _mop_uint_bytes(value, count, label)
+    set _mop_uint_bytes to to (value, count, label)
+        set label to _mop_safe_label(label, "value")
         set mop_ub_value to _mop_decimal(value, label)
         if not _mop_decimal_is_finite(mop_ub_value) then
             _mop_fail(label + " must be a finite whole number")
@@ -608,7 +913,7 @@ module media_ogg_page
         give back mop_ub_out
     end
 
-    to _mop_granule_bytes(value, unsigned_mode)
+    set _mop_granule_bytes to to (value, unsigned_mode)
         set mop_gb_unsigned to _mop_yes_no(unsigned_mode, "unsigned_granule")
         set mop_gb_value to _mop_decimal(value, "granule_position")
         if not _mop_decimal_is_finite(mop_gb_value) then
@@ -639,9 +944,9 @@ module media_ogg_page
         give back mop_gb_out
     end
 
-    to _mop_u64_signed(value)
+    set _mop_u64_signed to to (value)
         // Interpret an unsigned 64-bit bit pattern as two's-complement signed.
-        // Exported helper: require a confirmed finite whole-number input in
+        // Private helper: require a confirmed finite whole-number input in
         // [0, 2^64-1] so arbitrary caller values cannot wrap silently.
         set mop_gs_value to _mop_decimal(value, "granule_position")
         if not _mop_decimal_is_finite(mop_gs_value) then
@@ -662,7 +967,7 @@ module media_ogg_page
         give back mop_gs_value
     end
 
-    to _mop_zero_checksum(data)
+    set _mop_zero_checksum to to (data)
         if not is_list(data) then
             _mop_fail("zero_checksum input must be a list of byte values")
         end
@@ -685,7 +990,7 @@ module media_ogg_page
         give back mop_zc_out
     end
 
-    to _mop_build_nibble_table()
+    set _mop_build_nibble_table to to ()
         // Build a fresh 16x16 nibble-XOR table (internal one-time builder).
         set mop_nt_table to []
         set mop_nt_left to 0
@@ -714,13 +1019,13 @@ module media_ogg_page
         give back mop_nt_table
     end
 
-    to _mop_xor8_nib(nibble, left, right)
+    set _mop_xor8_nib to to (nibble, left, right)
         set mop_xn_low to nibble[(left % 16) * 16 + (right % 16)]
         set mop_xn_high to nibble[math.floor(left / 16) * 16 + math.floor(right / 16)]
         give back mop_xn_low + mop_xn_high * 16
     end
 
-    to _mop_xor8_calc(left, right)
+    set _mop_xor8_calc to to (left, right)
         // Direct bitwise XOR avoids any lookup-table dependency.
         if not _mop_is_byte(left) or not _mop_is_byte(right) then
             _mop_fail("xor operands must be whole numbers from 0 to 255")
@@ -742,7 +1047,7 @@ module media_ogg_page
         give back mop_x8_result
     end
 
-    to _mop_xor32(left, right)
+    set _mop_xor32 to to (left, right)
         if not _mop_is_whole(left) or not _mop_is_whole(right) then
             _mop_fail("xor32 operands must be whole numbers")
         end
@@ -764,7 +1069,7 @@ module media_ogg_page
         give back mop_x32_result
     end
 
-    to _mop_crc_table_from_nibble(nibble)
+    set _mop_crc_table_from_nibble to to (nibble)
         if not is_list(nibble) or length(nibble) is not 256 then
             _mop_fail("nibble table must contain exactly 256 entries")
         end
@@ -799,7 +1104,7 @@ module media_ogg_page
         give back mop_ct_table
     end
 
-    to _mop_crc_build_tables()
+    set _mop_crc_build_tables to to ()
         // Build the nibble table and byte-split CRC tables from scratch.
         set mop_ctb_nibble to _mop_build_nibble_table()
         set mop_ctb_full to _mop_crc_table_from_nibble(mop_ctb_nibble)
@@ -922,32 +1227,7 @@ module media_ogg_page
     end
 
 
-    to _mop_crc_canonical()
-        // Lazily build the private canonical table record exactly once. The
-        // record and its lists are never handed to callers directly; public
-        // helpers clone them and internal hot paths only read them.
-        if _mop_crc_cache is nothing then
-            set _mop_crc_cache to _mop_crc_build_tables()
-        end
-        give back _mop_crc_cache
-    end
-
-    to _mop_nibble_table()
-        // Return an independent copy so callers cannot poison the cache.
-        give back _mop_copy_list(_mop_crc_canonical().nibble)
-    end
-
-    to _mop_crc_table_ref()
-        // Return an independent copy of the canonical table.
-        give back _mop_copy_list(_mop_crc_canonical().table)
-    end
-
-    to _mop_crc_table()
-        // Return an independent freshly copied table.
-        give back _mop_copy_list(_mop_crc_table_ref())
-    end
-
-    to _mop_crc_clone_tables(tables)
+    set _mop_crc_clone_tables to to (tables)
         give back {
             nibble: _mop_copy_list(tables.nibble),
             table: _mop_copy_list(tables.table),
@@ -978,12 +1258,43 @@ module media_ogg_page
         }
     end
 
-    to _mop_crc_tables()
-        // Export an independent deep copy of the canonical table record.
-        give back _mop_crc_clone_tables(_mop_crc_canonical())
+    set _mopi_crc_canonical to to ()
+        // Private closure over the module cache. Variables and function-valued
+        // variables are not importable properties, so callers cannot obtain
+        // the live mutable cache record or any of its lists.
+        if _mop_crc_cache is nothing then
+            set _mop_crc_cache to _mop_crc_build_tables()
+        end
+        give back _mop_crc_cache
     end
 
-    to _mop_crc_require_list(tables, name)
+    set _mop_crc_canonical to to ()
+        // Never hand out the live cache: every call returns a deep clone.
+        give back _mop_crc_clone_tables(_mopi_crc_canonical())
+    end
+
+    set _mop_nibble_table to to ()
+        // Return an independent copy so callers cannot poison the cache.
+        give back _mop_copy_list(_mopi_crc_canonical().nibble)
+    end
+
+    set _mop_crc_table_ref to to ()
+        // Return an independent copy of the canonical table.
+        give back _mop_copy_list(_mopi_crc_canonical().table)
+    end
+
+    set _mop_crc_table to to ()
+        // Return an independent freshly copied table.
+        give back _mop_copy_list(_mop_crc_table_ref())
+    end
+
+    set _mop_crc_tables to to ()
+        // Export an independent deep copy of the canonical table record.
+        give back _mop_crc_clone_tables(_mopi_crc_canonical())
+    end
+
+    set _mop_crc_require_list to to (tables, name)
+        _mop_crc_tables_check(tables)
         if not is_record(tables) then
             _mop_fail("CRC tables must be a record produced by the codec")
         end
@@ -997,18 +1308,14 @@ module media_ogg_page
         give back mop_crl_value
     end
 
-    to _mop_crc_tables_check(tables)
-        // Fast path for the private canonical record used by all internal hot
-        // paths. Callers can only ever obtain independent copies, so identity
-        // here guarantees the tables are the codec's own immutable record.
-        if tables is _mop_crc_canonical() then
-            give back yes
-        end
+    set _mop_crc_tables_check to to (tables)
+        // Explicit content validation against the private canonical tables.
+        // No caller-supplied record is trusted by identity or shallow equality.
         if not is_record(tables) then
             _mop_fail("CRC tables must be a record produced by the codec")
         end
         set mop_ctc_keys to keys(tables)
-        set mop_ctc_expected to _mop_crc_canonical()
+        set mop_ctc_expected to _mopi_crc_canonical()
         for each mop_ctc_name in ["nibble", "table", "t0", "t1", "t2", "t3", "m00", "m01", "m02", "m03", "m10", "m11", "m12", "m13", "m20", "m21", "m22", "m23", "m30", "m31", "m32", "m33", "lo", "lo16", "hi", "hi16"]
             if not (mop_ctc_name is in mop_ctc_keys) then
                 _mop_fail("CRC tables are missing required field " + mop_ctc_name)
@@ -1017,14 +1324,20 @@ module media_ogg_page
             if not is_list(mop_ctc_value) or length(mop_ctc_value) is not 256 then
                 _mop_fail("CRC table field " + mop_ctc_name + " must contain exactly 256 entries")
             end
-            if mop_ctc_value is not collections.field(mop_ctc_expected, mop_ctc_name) then
-                _mop_fail("CRC table field " + mop_ctc_name + " entries are malformed or inconsistent")
+            set mop_ctc_expected_list to collections.field(mop_ctc_expected, mop_ctc_name)
+            set mop_ctc_index to 0
+            while mop_ctc_index < 256
+                set mop_ctc_item to mop_ctc_value[mop_ctc_index]
+                if not is_number(mop_ctc_item) or mop_ctc_item is not mop_ctc_expected_list[mop_ctc_index] then
+                    _mop_fail("CRC table field " + mop_ctc_name + " entries are malformed or inconsistent")
+                end
+                set mop_ctc_index to mop_ctc_index + 1
             end
         end
         give back yes
     end
 
-    to _mop_crc_scan(crc, data, start, stop, tables, zero_from, zero_to)
+    set _mopi_crc_scan to to (crc, data, start, stop, tables, zero_from, zero_to)
         set mop_cr_nibble to tables.nibble
         set mop_cr_lo to tables.lo
         set mop_cr_lo16 to tables.lo16
@@ -1146,7 +1459,12 @@ module media_ogg_page
         give back mop_cr_b0 + mop_cr_b1 * 256 + mop_cr_b2 * 65536 + mop_cr_b3 * OGG_U32_TOP
     end
 
-    to _mop_crc_range(crc, data, start, stop, tables, zero_from, zero_to)
+    set _mop_crc_scan to to (crc, data, start, stop, tables, zero_from, zero_to)
+        _mop_crc_tables_check(tables)
+        give back _mopi_crc_scan(crc, data, start, stop, tables, zero_from, zero_to)
+    end
+
+    set _mop_crc_range to to (crc, data, start, stop, tables, zero_from, zero_to)
         if not _mop_is_whole(crc) or crc < 0 or crc > 4294967295 then
             _mop_fail("crc must be a 32-bit unsigned whole number")
         end
@@ -1178,10 +1496,10 @@ module media_ogg_page
             end
         end
         _mop_crc_tables_check(tables)
-        give back _mop_crc_scan(math.floor(crc), data, math.floor(start), math.floor(stop), tables, math.floor(zero_from), math.floor(zero_to))
+        give back _mopi_crc_scan(math.floor(crc), data, math.floor(start), math.floor(stop), tables, math.floor(zero_from), math.floor(zero_to))
     end
 
-    to _mop_crc_update(crc, data, tables)
+    set _mop_crc_update to to (crc, data, tables)
         if not _mop_is_whole(crc) or crc < 0 or crc > 4294967295 then
             _mop_fail("crc must be a 32-bit unsigned whole number")
         end
@@ -1192,14 +1510,14 @@ module media_ogg_page
         set mop_cu_conv to mop_cu_conv_raw.data
         set mop_cu_tables to tables
         if mop_cu_tables is nothing then
-            set mop_cu_tables to _mop_crc_canonical()
+            set mop_cu_tables to _mopi_crc_canonical()
         else
             _mop_crc_tables_check(mop_cu_tables)
         end
-        give back _mop_crc_scan(math.floor(crc), mop_cu_conv, 0, length(mop_cu_conv), mop_cu_tables, -1, -1)
+        give back _mopi_crc_scan(math.floor(crc), mop_cu_conv, 0, length(mop_cu_conv), mop_cu_tables, -1, -1)
     end
 
-    to _mop_is_complete_page_structure(data, trusted)
+    set _mop_is_complete_page_structure to to (data, trusted)
         // Ignore caller trust and validate the bounded byte list.
         if not is_list(data) then
             _mop_fail("page structure input must be a list of byte values")
@@ -1265,14 +1583,14 @@ module media_ogg_page
         else
             _mop_fail("zero_checksum must be yes or no")
         end
-        set mop_cc_tables to _mop_crc_canonical()
+        set mop_cc_tables to _mopi_crc_canonical()
         if mop_cc_zero is yes then
-            give back _mop_crc_scan(0, mop_cc_data, 0, length(mop_cc_data), mop_cc_tables, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
+            give back _mopi_crc_scan(0, mop_cc_data, 0, length(mop_cc_data), mop_cc_tables, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
         end
-        give back _mop_crc_scan(0, mop_cc_data, 0, length(mop_cc_data), mop_cc_tables, -1, -1)
+        give back _mopi_crc_scan(0, mop_cc_data, 0, length(mop_cc_data), mop_cc_tables, -1, -1)
     end
 
-    to _mop_validate_crc_data_core(mop_vc_data, mop_vc_tables)
+    set _mopi_validate_crc_data_core to to (mop_vc_data, mop_vc_tables)
         set mop_vc_bytes_data to mop_vc_data
         set mop_vc_tbl to mop_vc_tables
         if mop_vc_bytes_data is not mop_vc_bytes_data then
@@ -1317,9 +1635,9 @@ module media_ogg_page
             // Build the CRC tables only once a structurally valid page has been
             // reached; malformed or truncated inputs never pay table cost.
             if mop_vc_tbl is nothing then
-                set mop_vc_tbl to _mop_crc_canonical()
+                set mop_vc_tbl to _mopi_crc_canonical()
             end
-            set mop_vc_computed to _mop_crc_scan(0, mop_vc_bytes_data, mop_vc_offset, mop_vc_total, mop_vc_tbl, mop_vc_offset + OGG_CHECKSUM_OFFSET, mop_vc_offset + OGG_CHECKSUM_OFFSET + 4)
+            set mop_vc_computed to _mopi_crc_scan(0, mop_vc_bytes_data, mop_vc_offset, mop_vc_total, mop_vc_tbl, mop_vc_offset + OGG_CHECKSUM_OFFSET, mop_vc_offset + OGG_CHECKSUM_OFFSET + 4)
             if mop_vc_stored is not mop_vc_computed then
                 give back no
             end
@@ -1328,13 +1646,20 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_validate_crc_data(mop_vc_data, mop_vc_tables, mop_vc_trusted)
+    set _mop_validate_crc_data_core to to (mop_vc_data, mop_vc_tables)
+        if mop_vc_tables is not nothing then
+            _mop_crc_tables_check(mop_vc_tables)
+        end
+        give back _mopi_validate_crc_data_core(mop_vc_data, mop_vc_tables)
+    end
+
+    set _mop_validate_crc_data to to (mop_vc_data, mop_vc_tables, mop_vc_trusted)
         // Ignore caller trust: always validate the byte buffer and any table.
         if not is_list(mop_vc_data) then
             _mop_fail("CRC input must be a list of byte values")
         end
         if length(mop_vc_data) > OGG_MAX_CRC_STREAM_BYTES then
-            _mop_fail("CRC input must be at most " + to_text(OGG_MAX_CRC_BYTES) + " bytes (one maximum Ogg page)")
+            _mop_fail("CRC input must be at most " + to_text(OGG_MAX_CRC_STREAM_BYTES) + " bytes")
         end
         set mop_vc_checked to _mop_copy_list(mop_vc_data)
         set mop_vc_check to 0
@@ -1347,10 +1672,10 @@ module media_ogg_page
         if mop_vc_tables is not nothing then
             _mop_crc_tables_check(mop_vc_tables)
         end
-        give back _mop_validate_crc_data_core(mop_vc_checked, mop_vc_tables)
+        give back _mopi_validate_crc_data_core(mop_vc_checked, mop_vc_tables)
     end
 
-    to _mop_validate_single_page_data(data, tables)
+    set _mopi_validate_single_page_data to to (data, tables)
         if length(data) < OGG_MIN_HEADER_SIZE then
             give back no
         end
@@ -1380,16 +1705,23 @@ module media_ogg_page
         set mop_vs_stored to _mop_u32le_core(data, OGG_CHECKSUM_OFFSET)
         set mop_vs_tbl to tables
         if mop_vs_tbl is nothing then
-            set mop_vs_tbl to _mop_crc_canonical()
+            set mop_vs_tbl to _mopi_crc_canonical()
         end
-        set mop_vs_computed to _mop_crc_scan(0, data, 0, length(data), mop_vs_tbl, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
+        set mop_vs_computed to _mopi_crc_scan(0, data, 0, length(data), mop_vs_tbl, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
         if mop_vs_stored is mop_vs_computed then
             give back yes
         end
         give back no
     end
 
-    to _mop_stream_layout_at(data, start)
+    set _mop_validate_single_page_data to to (data, tables)
+        if tables is not nothing then
+            _mop_crc_tables_check(tables)
+        end
+        give back _mopi_validate_single_page_data(data, tables)
+    end
+
+    set _mop_stream_layout_at to to (data, start)
         set mop_sl_rem to length(data) - start
         if mop_sl_rem >= 4 then
             if not _mop_capture_matches_at(data, start, yes) then
@@ -1426,12 +1758,15 @@ module media_ogg_page
 
     to validate_crc(value, single_page)
         // Error contract: this predicate returns no for well-typed inputs that
-        // are oversized or structurally invalid. A malformed byte element
-        // (non-number, fractional, negative, or >255) is a caller bug and
-        // raises Runtime, matching compute_crc32. In contrast, is_ogg_page is
-        // a total predicate and returns no for the same malformed list. The
-        // split is intentional: validators surface programming errors while
-        // detectors stay total for untrusted input.
+        // are oversized or structurally invalid. Input length caps are checked
+        // before element inspection at every helper boundary, so an oversized
+        // list (even one carrying a malformed element) returns no in O(1)
+        // without scanning elements. For inputs within the cap, a malformed
+        // byte element (non-number, fractional, negative, or >255) is a caller
+        // bug and raises Runtime, matching compute_crc32. In contrast,
+        // is_ogg_page is a total predicate and returns no for the same malformed
+        // list. The split is intentional: validators surface programming errors
+        // while detectors stay total for untrusted input.
         set mop_vc_single to no
         if single_page is yes then
             set mop_vc_single to yes
@@ -1449,13 +1784,93 @@ module media_ogg_page
         end
         set mop_vc_tables to nothing
         if mop_vc_single is yes then
-            give back _mop_validate_single_page_data(mop_vc_conv.data, mop_vc_tables)
+            give back _mopi_validate_single_page_data(mop_vc_conv.data, mop_vc_tables)
         end
-        give back _mop_validate_crc_data_core(mop_vc_conv.data, mop_vc_tables)
+        give back _mopi_validate_crc_data_core(mop_vc_conv.data, mop_vc_tables)
     end
 
     to validate_single_page(value)
         give back validate_crc(value, yes)
+    end
+
+    set _mop_validate_crc_chunks_bytes to to (chunks, stop)
+        // Byte-budget overflow within the chunk-cardinality cap is handled in
+        // validate_crc_chunks's cheap length pass. Before returning no,
+        // validate byte elements of bounded list chunks up to and including
+        // the overflowing chunk so malformed input still surfaces as the
+        // documented Runtime error. Lists above OGG_MAX_CRC_CHUNKS return no
+        // from the cardinality length rule before this helper is called, even
+        // if entries are malformed. A chunk larger than
+        // the entire streaming cap is rejected by the length rule before any
+        // element inspection, exactly like _mop_try_stream_bytes/_mop_try_bytes;
+        // skipping it keeps total pre-validation work bounded (earlier chunks
+        // fit in the stream budget and the failing chunk is at most one cap).
+        set mop_vcb_index to 0
+        set mop_vcb_limit to stop
+        if mop_vcb_limit > length(chunks) then
+            set mop_vcb_limit to length(chunks)
+        end
+        set mop_vcb_last to nothing
+        while mop_vcb_index < mop_vcb_limit
+            set mop_vcb_chunk to chunks[mop_vcb_index]
+            if is_list(mop_vcb_chunk) then
+                set mop_vcb_chunk_len to length(mop_vcb_chunk)
+                if mop_vcb_chunk_len > OGG_MAX_CRC_STREAM_BYTES then
+                    set mop_vcb_last to nothing
+                else if mop_vcb_last is nothing or mop_vcb_chunk is not mop_vcb_last then
+                    // Repeated identical page buffers are common in budget
+                    // tests; validate each distinct value once.
+                    set mop_vcb_byte_index to 0
+                    while mop_vcb_byte_index < mop_vcb_chunk_len
+                        set mop_vcb_block_end to mop_vcb_byte_index + 65536
+                        if mop_vcb_block_end > mop_vcb_chunk_len then
+                            set mop_vcb_block_end to mop_vcb_chunk_len
+                        end
+                        while mop_vcb_byte_index < mop_vcb_block_end
+                            if not _mop_is_byte(mop_vcb_chunk[mop_vcb_byte_index]) then
+                                _mop_fail("Ogg stream byte at index " + to_text(mop_vcb_byte_index) + " must be a whole number from 0 to 255")
+                            end
+                            set mop_vcb_byte_index to mop_vcb_byte_index + 1
+                        end
+                    end
+                    set mop_vcb_last to mop_vcb_chunk
+                end
+            else if is_text(mop_vcb_chunk) then
+                // Text chunks need the same up-to-overflow validation as list
+                // chunks. Chunks larger than the whole stream budget are
+                // skipped before inspection for O(1) oversized rejection;
+                // bounded chunks are byte/UTF-8 validated and malformed text
+                // surfaces the same Runtime diagnostic as list bytes.
+                set mop_vcb_chunk_len to length(mop_vcb_chunk)
+                if mop_vcb_chunk_len > OGG_MAX_CRC_STREAM_BYTES then
+                    set mop_vcb_last to nothing
+                else if mop_vcb_last is nothing or mop_vcb_chunk is not mop_vcb_last then
+                    set mop_vcb_text_len to _mop_text_utf8_len_capped(mop_vcb_chunk, OGG_MAX_CRC_STREAM_BYTES)
+                    if mop_vcb_text_len < 0 then
+                        // A negative UTF-8 measurement can mean malformed
+                        // text or merely an over-budget valid chunk. The
+                        // chunk's counted units are already at most the full
+                        // stream cap here, so conversion is bounded; a
+                        // conversion failure surfaces the documented
+                        // malformed-text Runtime diagnostic, while a valid
+                        // over-budget chunk simply lets the outer length pass
+                        // return no.
+                        try
+                            set mop_vcb_text_bytes to bytes.from_text(mop_vcb_chunk)
+                        catch mop_vcb_text_problem
+                            _mop_fail("Ogg stream text must be valid UTF-8")
+                        end
+                        if not is_list(mop_vcb_text_bytes) then
+                            _mop_fail("Ogg stream text must be valid UTF-8")
+                        end
+                    end
+                    set mop_vcb_last to mop_vcb_chunk
+                end
+            else
+                set mop_vcb_last to nothing
+            end
+            set mop_vcb_index to mop_vcb_index + 1
+        end
     end
 
     to validate_crc_chunks(chunks, single_page)
@@ -1474,21 +1889,30 @@ module media_ogg_page
             give back no
         end
         if length(chunks) > OGG_MAX_CRC_CHUNKS then
+            // The chunk-cardinality cap is a length rule: reject over-cap
+            // lists in O(1) before element inspection, even when entries are
+            // malformed. Byte-budget overflow within the cap still validates
+            // elements up to and including the overflowing chunk above.
             give back no
         end
         set mop_vcc_total to 0
+        set mop_vcc_scanned to 0
         for each mop_vcc_chunk in chunks
+            set mop_vcc_scanned to mop_vcc_scanned + 1
             if is_list(mop_vcc_chunk) then
                 if length(mop_vcc_chunk) > OGG_MAX_CRC_STREAM_BYTES - mop_vcc_total then
+                    _mop_validate_crc_chunks_bytes(chunks, mop_vcc_scanned)
                     give back no
                 end
                 set mop_vcc_total to mop_vcc_total + length(mop_vcc_chunk)
             else if is_text(mop_vcc_chunk) then
                 if length(mop_vcc_chunk) > OGG_MAX_CRC_STREAM_BYTES - mop_vcc_total then
+                    _mop_validate_crc_chunks_bytes(chunks, mop_vcc_scanned)
                     give back no
                 end
                 set mop_vcc_text_len to _mop_text_utf8_len_capped(mop_vcc_chunk, OGG_MAX_CRC_STREAM_BYTES - mop_vcc_total)
                 if mop_vcc_text_len < 0 then
+                    _mop_validate_crc_chunks_bytes(chunks, mop_vcc_scanned)
                     give back no
                 end
                 set mop_vcc_total to mop_vcc_total + mop_vcc_text_len
@@ -1536,15 +1960,15 @@ module media_ogg_page
                 // incremental assembler below.
                 if length(mop_vcc_buf) is 0 and length(mop_vcc_data) > 0 then
                     if mop_vcc_tables is nothing then
-                        set mop_vcc_tables to _mop_crc_canonical()
+                        set mop_vcc_tables to _mopi_crc_canonical()
                     end
                     set mop_vcc_fast to no
                     if mop_vcc_single is yes then
-                        if _mop_validate_single_page_data(mop_vcc_data, mop_vcc_tables) is yes then
+                        if _mopi_validate_single_page_data(mop_vcc_data, mop_vcc_tables) is yes then
                             set mop_vcc_fast to yes
                         end
                     else
-                        if _mop_validate_crc_data_core(mop_vcc_data, mop_vcc_tables) is yes then
+                        if _mopi_validate_crc_data_core(mop_vcc_data, mop_vcc_tables) is yes then
                             set mop_vcc_fast to yes
                         end
                     end
@@ -1581,9 +2005,9 @@ module media_ogg_page
                                 set mop_vcc_need to mop_vcc_layout.target
                             else
                                 if mop_vcc_tables is nothing then
-                                    set mop_vcc_tables to _mop_crc_canonical()
+                                    set mop_vcc_tables to _mopi_crc_canonical()
                                 end
-                                if _mop_validate_crc_data_core(mop_vcc_buf, mop_vcc_tables) is not yes then
+                                if _mopi_validate_crc_data_core(mop_vcc_buf, mop_vcc_tables) is not yes then
                                     give back no
                                 end
                                 set mop_vcc_pages to mop_vcc_pages + 1
@@ -1591,7 +2015,7 @@ module media_ogg_page
                                     give back no
                                 end
                                 if length(mop_vcc_buf) > mop_vcc_layout.target then
-                                    set mop_vcc_buf to _mop_slice(mop_vcc_buf, mop_vcc_layout.target, length(mop_vcc_buf))
+                                    set mop_vcc_buf to _mop_slice_internal(mop_vcc_buf, mop_vcc_layout.target, length(mop_vcc_buf))
                                 else
                                     set mop_vcc_buf to []
                                 end
@@ -1616,15 +2040,15 @@ module media_ogg_page
                             end
                         else
                             if mop_vcc_tables is nothing then
-                                set mop_vcc_tables to _mop_crc_canonical()
+                                set mop_vcc_tables to _mopi_crc_canonical()
                             end
                             if mop_vcc_pos is 0 and mop_vcc_layout.target is length(mop_vcc_data) then
-                                if _mop_validate_crc_data_core(mop_vcc_data, mop_vcc_tables) is not yes then
+                                if _mopi_validate_crc_data_core(mop_vcc_data, mop_vcc_tables) is not yes then
                                     give back no
                                 end
                             else
-                                set mop_vcc_page to _mop_slice(mop_vcc_data, mop_vcc_pos, mop_vcc_pos + mop_vcc_layout.target)
-                                if _mop_validate_crc_data_core(mop_vcc_page, mop_vcc_tables) is not yes then
+                                set mop_vcc_page to _mop_slice_internal(mop_vcc_data, mop_vcc_pos, mop_vcc_pos + mop_vcc_layout.target)
+                                if _mopi_validate_crc_data_core(mop_vcc_page, mop_vcc_tables) is not yes then
                                     give back no
                                 end
                             end
@@ -1650,7 +2074,7 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_lacing_analyze(segments)
+    set _mop_lacing_analyze to to (segments)
         if not is_list(segments) then
             _mop_fail("segment table must be a list of lacing byte values")
         end
@@ -1727,7 +2151,7 @@ module media_ogg_page
         }
     end
 
-    to _mop_flag(header_type, place)
+    set _mop_flag to to (header_type, place)
         if not _mop_is_whole(header_type) or header_type < 0 or header_type > 255 then
             _mop_fail("header_type must be a whole number from 0 to 255")
         end
@@ -1744,7 +2168,7 @@ module media_ogg_page
         give back no
     end
 
-    to _mop_lacing_from_page(data, trusted)
+    set _mop_lacing_from_page to to (data, trusted)
         // Ignore caller trust: accept only bounded text or validated byte lists.
         set mop_lfp_data to data
         if is_text(mop_lfp_data) then
@@ -1766,7 +2190,7 @@ module media_ogg_page
         give back _mop_lacing_from_page_validated(mop_lfp_data)
     end
 
-    to _mop_lacing_from_page_validated(mop_lfp_data)
+    set _mop_lacing_from_page_validated to to (mop_lfp_data)
         if length(mop_lfp_data) < OGG_MIN_HEADER_SIZE then
             give back nothing
         end
@@ -1784,15 +2208,15 @@ module media_ogg_page
         if length(mop_lfp_data) < mop_lfp_table_end then
             give back nothing
         end
-        set mop_lfp_segments to _mop_slice(mop_lfp_data, OGG_MIN_HEADER_SIZE, mop_lfp_table_end)
+        set mop_lfp_segments to _mop_slice_internal(mop_lfp_data, OGG_MIN_HEADER_SIZE, mop_lfp_table_end)
         set mop_lfp_info to _mop_lacing_analyze(mop_lfp_segments)
         set mop_lfp_page_size to mop_lfp_table_end + mop_lfp_info.body_length
         if length(mop_lfp_data) is not mop_lfp_page_size then
             give back nothing
         end
-        set mop_lfp_tables to _mop_crc_canonical()
+        set mop_lfp_tables to _mopi_crc_canonical()
         set mop_lfp_stored to _mop_u32le(mop_lfp_data, OGG_CHECKSUM_OFFSET, yes)
-        set mop_lfp_computed to _mop_crc_scan(0, mop_lfp_data, 0, mop_lfp_page_size, mop_lfp_tables, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
+        set mop_lfp_computed to _mopi_crc_scan(0, mop_lfp_data, 0, mop_lfp_page_size, mop_lfp_tables, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
         if mop_lfp_stored is not mop_lfp_computed then
             give back nothing
         end
@@ -1940,7 +2364,7 @@ module media_ogg_page
         give back lacing_segments(value, yes)
     end
 
-    to _mop_parse_error(code, message, version, header_type, segment_count, segments, body_length, expected_size, actual_size)
+    set _mop_parse_error to to (code, message, version, header_type, segment_count, segments, body_length, expected_size, actual_size)
         set mop_pe_result to _mop_error(code, message)
         set mop_pe_result.version to version
         set mop_pe_result.header_type to header_type
@@ -1956,7 +2380,7 @@ module media_ogg_page
         give back mop_pe_result
     end
 
-    to _mop_verify_wanted(value)
+    set _mop_verify_wanted to to (value)
         if value is no then
             give back no
         end
@@ -1966,7 +2390,7 @@ module media_ogg_page
         give back nothing
     end
 
-    to _mop_validate_parse_bytes(data, cap)
+    set _mop_validate_parse_bytes to to (data, cap)
         if not is_list(data) then
             _mop_fail("parse input must be a list of byte values")
         end
@@ -1987,7 +2411,7 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_parse_at_trusted(data, start, wants, tables)
+    set _mopi_parse_at_trusted to to (data, start, wants, tables)
         if wants is not yes and wants is not no then
             _mop_fail("verify_crc must be yes or no")
         end
@@ -2021,7 +2445,7 @@ module media_ogg_page
         if mop_ph_available < mop_ph_header_size then
             give back _mop_parse_error("truncated_segment_table", "Ogg segment table declares " + to_text(mop_ph_segment_count) + " values but the input ends early", mop_ph_version, mop_ph_header_type, mop_ph_segment_count, nothing, nothing, mop_ph_header_size, mop_ph_available)
         end
-        set mop_ph_segments to _mop_slice(data, mop_ph_start + OGG_MIN_HEADER_SIZE, mop_ph_start + mop_ph_header_size)
+        set mop_ph_segments to _mop_slice_internal(data, mop_ph_start + OGG_MIN_HEADER_SIZE, mop_ph_start + mop_ph_header_size)
         set mop_ph_lacing to _mop_lacing_analyze(mop_ph_segments)
         set mop_ph_body_length to mop_ph_lacing.body_length
         set mop_ph_page_size to mop_ph_header_size + mop_ph_body_length
@@ -2039,14 +2463,14 @@ module media_ogg_page
         if wants is yes then
             set mop_ph_tables to tables
             if mop_ph_tables is nothing then
-                set mop_ph_tables to _mop_crc_canonical()
+                set mop_ph_tables to _mopi_crc_canonical()
             end
-            set mop_ph_computed to _mop_crc_scan(0, data, mop_ph_start, mop_ph_page_end, mop_ph_tables, mop_ph_start + OGG_CHECKSUM_OFFSET, mop_ph_start + OGG_CHECKSUM_OFFSET + 4)
+            set mop_ph_computed to _mopi_crc_scan(0, data, mop_ph_start, mop_ph_page_end, mop_ph_tables, mop_ph_start + OGG_CHECKSUM_OFFSET, mop_ph_start + OGG_CHECKSUM_OFFSET + 4)
             if mop_ph_stored is mop_ph_computed then
                 set mop_ph_crc_ok to yes
             end
         end
-        set mop_ph_body to _mop_slice(data, mop_ph_start + mop_ph_header_size, mop_ph_page_end)
+        set mop_ph_body to _mop_slice_internal(data, mop_ph_start + mop_ph_header_size, mop_ph_page_end)
         set mop_ph_continued to _mop_flag(mop_ph_header_type, 1)
         set mop_ph_bos to _mop_flag(mop_ph_header_type, 2)
         set mop_ph_eos to _mop_flag(mop_ph_header_type, 4)
@@ -2139,15 +2563,22 @@ module media_ogg_page
         give back mop_ph_result
     end
 
-    to _mop_parse_at(data, start, wants, tables, trusted)
-        // Exported helper: never honor a caller-supplied trust flag. Always
+    set _mop_parse_at_trusted to to (data, start, wants, tables)
+        if tables is not nothing then
+            _mop_crc_tables_check(tables)
+        end
+        give back _mopi_parse_at_trusted(data, start, wants, tables)
+    end
+
+    set _mop_parse_at to to (data, start, wants, tables, trusted)
+        // Private helper: never honor a caller-supplied trust flag. Always
         // validate the byte list with a bounded cap and validate any caller
         // supplied CRC table record before use.
         _mop_validate_parse_bytes(data, OGG_MAX_CRC_BYTES)
         if tables is not nothing then
             _mop_crc_tables_check(tables)
         end
-        give back _mop_parse_at_trusted(data, start, wants, tables)
+        give back _mopi_parse_at_trusted(data, start, wants, tables)
     end
 
 
@@ -2160,7 +2591,7 @@ module media_ogg_page
         if mop_ph_conv.ok is no then
             give back _mop_error(mop_ph_conv.error_code, mop_ph_conv.error)
         end
-        set mop_ph_header to _mop_parse_at_trusted(mop_ph_conv.data, 0, mop_ph_wants, nothing)
+        set mop_ph_header to _mopi_parse_at_trusted(mop_ph_conv.data, 0, mop_ph_wants, nothing)
         if mop_ph_header.ok is yes and mop_ph_header.next is not length(mop_ph_conv.data) then
             set mop_ph_trailing to _mop_parse_error("trailing_data", "Ogg page has trailing bytes; use parse_page with an offset to walk concatenated pages", mop_ph_header.version, mop_ph_header.header_type, mop_ph_header.segment_count, mop_ph_header.segments, mop_ph_header.body_length, mop_ph_header.page_size, length(mop_ph_conv.data))
             give back mop_ph_trailing
@@ -2214,10 +2645,10 @@ module media_ogg_page
                 set mop_pp_start to decimal.to_number(mop_pp_offset_value)
             end
         end
-        give back _mop_parse_at_trusted(mop_pp_data, mop_pp_start, mop_pp_wants, nothing)
+        give back _mopi_parse_at_trusted(mop_pp_data, mop_pp_start, mop_pp_wants, nothing)
     end
 
-    to _mop_option(options, names, fallback)
+    set _mop_option to to (options, names, fallback)
         for each mop_o_name in names
             if mop_o_name is in keys(options) then
                 set mop_o_value to collections.field(options, mop_o_name)
@@ -2229,7 +2660,7 @@ module media_ogg_page
         give back fallback
     end
 
-    to _mop_alias_normalize(value, label)
+    set _mop_alias_normalize to to (value, label)
         if label is "version" or label is "header_type" or label is "granule_position" or label is "serial" or label is "sequence" then
             give back _mop_decimal(value, label)
         end
@@ -2239,7 +2670,8 @@ module media_ogg_page
         give back value
     end
 
-    to _mop_alias(options, names, label, fallback)
+    set _mop_alias to to (options, names, label, fallback)
+        set label to _mop_safe_label(label, "option")
         set mop_oa_found to no
         set mop_oa_value to fallback
         for each mop_oa_name in names
@@ -2261,7 +2693,8 @@ module media_ogg_page
         give back mop_oa_value
     end
 
-    to _mop_yes_no(value, label)
+    set _mop_yes_no to to (value, label)
+        set label to _mop_safe_label(label, "option")
         if value is yes then
             give back yes
         end
@@ -2272,7 +2705,7 @@ module media_ogg_page
         give back no
     end
 
-    to _mop_derive_segments_trusted(body, end_packet)
+    set _mop_derive_segments_trusted to to (body, end_packet)
         if not is_list(body) then
             _mop_fail("body must be a list of byte values")
         end
@@ -2321,14 +2754,14 @@ module media_ogg_page
         give back mop_ds_segments
     end
 
-    to _mop_derive_segments(body, end_packet, trusted)
-        // Exported helper: always validate the body; caller-supplied trust is
+    set _mop_derive_segments to to (body, end_packet, trusted)
+        // Private helper: always validate the body; caller-supplied trust is
         // ignored so malformed or oversized bodies cannot bypass the cap.
         set mop_ds_checked to _mop_bytes(body, "body")
         give back _mop_derive_segments_trusted(mop_ds_checked, end_packet)
     end
 
-    to _mop_splice_checksum(page, checksum)
+    set _mop_splice_checksum to to (page, checksum)
         if not is_list(page) or length(page) < OGG_MIN_HEADER_SIZE then
             _mop_fail("checksum splice page must be a byte list with a complete header")
         end
@@ -2360,7 +2793,7 @@ module media_ogg_page
         give back mop_sc_out
     end
 
-    to _mop_is_build_page_key(key)
+    set _mop_is_build_page_key to to (key)
         // Immutable whitelist: no module-scope list exists that callers could
         // mutate to widen the accepted build_page option set.
         if key is "version" then
@@ -2653,12 +3086,12 @@ module media_ogg_page
         for each mop_bp_body_byte in mop_bp_body
             append("mop_bp_page", mop_bp_body_byte)
         end
-        set mop_bp_tables to _mop_crc_canonical()
-        set mop_bp_checksum to _mop_crc_scan(0, mop_bp_page, 0, length(mop_bp_page), mop_bp_tables, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
+        set mop_bp_tables to _mopi_crc_canonical()
+        set mop_bp_checksum to _mopi_crc_scan(0, mop_bp_page, 0, length(mop_bp_page), mop_bp_tables, OGG_CHECKSUM_OFFSET, OGG_CHECKSUM_OFFSET + 4)
         give back _mop_splice_checksum(mop_bp_page, mop_bp_checksum)
     end
 
-    to _mop_is_stream_option_key(key)
+    set _mop_is_stream_option_key to to (key)
         // Immutable whitelist so misspelled stream options cannot silently
         // fall back to the default EOS requirement.
         if key is "require_eos" then
@@ -2676,7 +3109,7 @@ module media_ogg_page
         give back no
     end
 
-    to _mop_stream_option_require_eos(options)
+    set _mop_stream_option_require_eos to to (options)
         if options is nothing then
             give back yes
         end
@@ -2696,7 +3129,7 @@ module media_ogg_page
         give back yes
     end
 
-    to _mop_stream_option_strict_granule(options)
+    set _mop_stream_option_strict_granule to to (options)
         // Opt-in: RFC 3533-compliant third-party streams may carry looser
         // granule positions, so strict sentinel/EOS rules default to off.
         if options is nothing or options is yes or options is no then
@@ -2709,7 +3142,427 @@ module media_ogg_page
         give back no
     end
 
-    to _mop_stream_granule_unsigned(page)
+    set _mop_is_strong_uuid to to (candidate)
+        // Format validation only: confirming version-4 syntax and distinct
+        // samples is a host-CSPRNG sanity check, never entropy proof by itself.
+        if not is_text(candidate) then
+            give back no
+        end
+        if length(candidate) is not 36 then
+            give back no
+        end
+        if text.slice(candidate, 8, 1) is not "-" or text.slice(candidate, 13, 1) is not "-" or text.slice(candidate, 18, 1) is not "-" or text.slice(candidate, 23, 1) is not "-" then
+            give back no
+        end
+        set mop_su_hex to "0123456789abcdefABCDEF"
+        set mop_su_index to 0
+        while mop_su_index < 36
+            if mop_su_index is not 8 and mop_su_index is not 13 and mop_su_index is not 18 and mop_su_index is not 23 then
+                if text.index_of(mop_su_hex, text.slice(candidate, mop_su_index, 1)) is nothing then
+                    give back no
+                end
+            end
+            set mop_su_index to mop_su_index + 1
+        end
+        if text.slice(candidate, 14, 1) is not "4" then
+            give back no
+        end
+        set mop_su_variant to text.slice(candidate, 19, 1)
+        if text.index_of("89abAB", mop_su_variant) is nothing then
+            give back no
+        end
+        give back yes
+    end
+
+    set _mop_stream_parse_stat_identity to to (stat)
+        // Pure parser for Linux /proc/<pid>/stat identity lines. The process
+        // command (field 2) is parenthesized and may legally contain spaces and
+        // ')' characters, so split at the FIRST space for the pid and the LAST
+        // ')' for the end of comm, never the first ')'.
+        if not is_text(stat) then
+            give back nothing
+        end
+        set mop_spi_space to text.index_of(stat, " ")
+        set mop_spi_close to text.last_index_of(stat, ")")
+        if mop_spi_space is nothing or mop_spi_close is nothing then
+            give back nothing
+        end
+        if mop_spi_space <= 0 or mop_spi_close <= mop_spi_space then
+            give back nothing
+        end
+        set mop_spi_pid to text.slice(stat, 0, mop_spi_space)
+        if regex_is_match(mop_spi_pid, "^[0-9]{1,20}$") is not yes then
+            give back nothing
+        end
+        if mop_spi_close + 1 >= length(stat) then
+            give back nothing
+        end
+        if text.slice(stat, mop_spi_close + 1, 1) is not " " then
+            give back nothing
+        end
+        set mop_spi_rest_start to mop_spi_close + 2
+        if mop_spi_rest_start >= length(stat) then
+            give back nothing
+        end
+        set mop_spi_rest to text.slice(stat, mop_spi_rest_start, length(stat) - mop_spi_rest_start)
+        set mop_spi_fields to text.split(mop_spi_rest, " ")
+        if length(mop_spi_fields) < 20 then
+            give back nothing
+        end
+        set mop_spi_start to mop_spi_fields[19]
+        if regex_is_match(mop_spi_start, "^[0-9]{1,20}$") is not yes then
+            give back nothing
+        end
+        give back mop_spi_pid + ":" + mop_spi_start
+    end
+
+    set _mop_stream_process_identity to to ()
+        // Prefer PID + process start time from procfs so a forked child cannot
+        // reuse its parent's cached seal key. Comm parsing is robust to legal
+        // spaces and ')' characters. When procfs is unavailable or unreadable,
+        // fall back to a stable one-time process-local random incarnation
+        // rather than failing closed and making valid streams unusable.
+        set mop_spi_stat to nothing
+        try
+            set mop_spi_stat to files_read("/proc/self/stat")
+        catch mop_spi_problem
+            set mop_spi_stat to nothing
+        end
+        if is_text(mop_spi_stat) then
+            set mop_spi_parsed to _mop_stream_parse_stat_identity(mop_spi_stat)
+            if mop_spi_parsed is not nothing then
+                set _mop_stream_identity_source to "procfs"
+                give back mop_spi_parsed
+            end
+        end
+        // Secondary procfs probe: some sandboxes expose only /proc/self/status
+        // while denying /proc/self/stat. The Pid field still changes on fork,
+        // so the cached seal key is invalidated and reseeded in the child.
+        set mop_spi_status to nothing
+        try
+            set mop_spi_status to files_read("/proc/self/status")
+        catch mop_spi_status_problem
+            set mop_spi_status to nothing
+        end
+        if is_text(mop_spi_status) then
+            set mop_spi_status_pid to nothing
+            for each mop_spi_line in text.split(mop_spi_status, "\n")
+                if text.slice(mop_spi_line, 0, 4) is "Pid:" and mop_spi_status_pid is nothing then
+                    set mop_spi_status_pid to text.trim(text.slice(mop_spi_line, 4, length(mop_spi_line) - 4))
+                end
+            end
+            if is_text(mop_spi_status_pid) and regex_is_match(mop_spi_status_pid, "^[0-9]{1,20}$") then
+                set _mop_stream_identity_source to "procfs"
+                give back mop_spi_status_pid + ":status"
+            end
+        end
+        // Portable fallback (procfs unavailable/unreadable): seed one stable
+        // process-local identity per module incarnation from the wall clock
+        // and a fresh CSPRNG UUID. Reusing this cached identity keeps sealed
+        // stream state usable across calls on hosts without procfs, while the
+        // procfs probes above still re-check fork identity on normal hosts.
+        set mop_spi_cached to _mop_stream_portable_identity
+        if is_text(mop_spi_cached) then
+            set _mop_stream_identity_source to "portable"
+            give back mop_spi_cached
+        end
+        set mop_spi_clock_text to ""
+        try
+            set mop_spi_clock to time.now()
+            if is_record(mop_spi_clock) then
+                set mop_spi_clock_text to to_text(mop_spi_clock.seconds) + ":" + to_text(mop_spi_clock.nanoseconds)
+            end
+        catch mop_spi_clock_problem
+            set mop_spi_clock_text to ""
+        end
+        set mop_spi_uuid_text to ""
+        try
+            set mop_spi_uuid_text to to_text(uuid_generate())
+        catch mop_spi_uuid_problem
+            set mop_spi_uuid_text to ""
+        end
+        if not _mop_is_strong_uuid(mop_spi_uuid_text) then
+            _mop_fail("host CSPRNG uuid_generate() is required for fork-safe stream process identity")
+        end
+        set _mop_stream_portable_identity to "portable:" + hash_sha256("media_ogg_page|portable-process-forkprobe|v3|" + mop_spi_clock_text + "|" + mop_spi_uuid_text)
+        set _mop_stream_identity_source to "portable"
+        give back _mop_stream_portable_identity
+    end
+
+    set _mop_stream_process_identity_source to to ()
+        // Resolve and return the identity source selected for this process:
+        // "procfs" when /proc/self/stat is readable and well formed, otherwise
+        // the documented portable process-local fallback ("portable").
+        set mop_spis_identity to _mop_stream_process_identity()
+        if not is_text(mop_spis_identity) or length(mop_spis_identity) is 0 then
+            _mop_fail("stream process identity is unavailable")
+        end
+        give back _mop_stream_identity_source
+    end
+
+    set _mopi_stream_seal_format_ok to to (value)
+        if not is_text(value) then
+            give back no
+        end
+        if length(value) is not 64 then
+            give back no
+        end
+        set mop_sfo_hex to "0123456789abcdef"
+        set mop_sfo_index to 0
+        while mop_sfo_index < 64
+            if text.index_of(mop_sfo_hex, text.slice(value, mop_sfo_index, 1)) is nothing then
+                give back no
+            end
+            set mop_sfo_index to mop_sfo_index + 1
+        end
+        give back yes
+    end
+
+    set _mopi_stream_seal_cache_valid to to (cache, process_id)
+        if not is_record(cache) then
+            give back no
+        end
+        if not is_text(cache.secret) then
+            give back no
+        end
+        if _mopi_stream_seal_format_ok(cache.secret) is not yes then
+            give back no
+        end
+        if not is_text(cache.process) then
+            give back no
+        end
+        if cache.process is not process_id then
+            give back no
+        end
+        if not is_list(cache.ipad) then
+            give back no
+        end
+        if length(cache.ipad) is not 64 then
+            give back no
+        end
+        if not is_list(cache.opad) then
+            give back no
+        end
+        if length(cache.opad) is not 64 then
+            give back no
+        end
+        set mop_scv_index to 0
+        while mop_scv_index < 64
+            if not _mop_is_byte(cache.ipad[mop_scv_index]) or not _mop_is_byte(cache.opad[mop_scv_index]) then
+                give back no
+            end
+            set mop_scv_index to mop_scv_index + 1
+        end
+        give back yes
+    end
+
+    set _mopi_stream_seal_secret_context to to ()
+        // Lazily seed a module-private, 256-bit per-process HMAC key from
+        // validated host CSPRNG samples (distinct version-4 UUIDs) bound to a
+        // fork-safe process identity. A changed PID/start-time invalidates the
+        // cached key and forces a fresh CSPRNG reseed; unavailable entropy or
+        // process identity fails closed.
+        set mop_sssc_process to _mop_stream_process_identity()
+        if _mopi_stream_seal_cache_valid(_mop_stream_seal_secret, mop_sssc_process) is yes then
+            give back _mop_stream_seal_secret
+        end
+        set mop_sssc_accum to hash_sha256("media_ogg_page|stream-seal|v3|" + mop_sssc_process)
+        set mop_sssc_seen to []
+        set mop_sssc_index to 0
+        while mop_sssc_index < 4
+            set mop_sssc_sample to ""
+            try
+                set mop_sssc_sample to to_text(uuid_generate())
+            catch mop_sssc_problem
+                set mop_sssc_sample to ""
+            end
+            if _mop_is_strong_uuid(mop_sssc_sample) is not yes then
+                _mop_fail("host CSPRNG uuid_generate() is required for stream state seals and must return version-4 UUID samples")
+            end
+            if mop_sssc_sample is in mop_sssc_seen then
+                _mop_fail("host CSPRNG uuid_generate() repeated a sample; stream state seal requires fresh entropy")
+            end
+            append("mop_sssc_seen", mop_sssc_sample)
+            set mop_sssc_accum to hash_sha256(mop_sssc_accum + "|u|" + to_text(mop_sssc_index) + "|" + mop_sssc_sample)
+            set mop_sssc_index to mop_sssc_index + 1
+        end
+        set mop_sssc_secret to mop_sssc_accum
+        if _mopi_stream_seal_format_ok(mop_sssc_secret) is not yes then
+            _mop_fail("stream state seal key derivation failed")
+        end
+        set mop_sssc_key_bytes to nothing
+        try
+            set mop_sssc_key_bytes to hex.decode(mop_sssc_secret)
+        catch mop_sssc_hex_problem
+            set mop_sssc_key_bytes to nothing
+        end
+        if not is_list(mop_sssc_key_bytes) or length(mop_sssc_key_bytes) is not 32 then
+            _mop_fail("stream state seal key derivation failed")
+        end
+        set mop_sssc_ipad to []
+        set mop_sssc_opad to []
+        set mop_sssc_index to 0
+        while mop_sssc_index < 64
+            set mop_sssc_key_byte to 0
+            if mop_sssc_index < 32 then
+                if not _mop_is_byte(mop_sssc_key_bytes[mop_sssc_index]) then
+                    _mop_fail("stream state seal key derivation failed")
+                end
+                set mop_sssc_key_byte to math.floor(mop_sssc_key_bytes[mop_sssc_index])
+            end
+            append("mop_sssc_ipad", _mop_xor8_calc(mop_sssc_key_byte, 54))
+            append("mop_sssc_opad", _mop_xor8_calc(mop_sssc_key_byte, 92))
+            set mop_sssc_index to mop_sssc_index + 1
+        end
+        set mop_sssc_cache to {secret: mop_sssc_secret, process: mop_sssc_process, ipad: mop_sssc_ipad, opad: mop_sssc_opad}
+        set _mop_stream_seal_secret to mop_sssc_cache
+        give back mop_sssc_cache
+    end
+
+    set _mopi_stream_hmac_sha256 to to (context, message)
+        // RFC 2104 HMAC-SHA256 over the exact state material with the
+        // process-local key. Returns the full 64-character lowercase hex tag.
+        if not is_record(context) then
+            _mop_fail("stream state seal HMAC context is invalid")
+        end
+        if not is_list(context.ipad) or not is_list(context.opad) then
+            _mop_fail("stream state seal HMAC context is invalid")
+        end
+        if length(context.ipad) is not 64 or length(context.opad) is not 64 then
+            _mop_fail("stream state seal HMAC context is invalid")
+        end
+        if not is_text(message) then
+            _mop_fail("stream state seal HMAC message must be text")
+        end
+        set mop_hs_message_bytes to bytes.from_text(message)
+        set mop_hs_inner_input to []
+        set mop_hs_index to 0
+        while mop_hs_index < 64
+            if not _mop_is_byte(context.ipad[mop_hs_index]) then
+                _mop_fail("stream state seal HMAC context is invalid")
+            end
+            append("mop_hs_inner_input", context.ipad[mop_hs_index])
+            set mop_hs_index to mop_hs_index + 1
+        end
+        set mop_hs_index to 0
+        while mop_hs_index < length(mop_hs_message_bytes)
+            if not _mop_is_byte(mop_hs_message_bytes[mop_hs_index]) then
+                _mop_fail("stream state seal HMAC message is invalid")
+            end
+            append("mop_hs_inner_input", mop_hs_message_bytes[mop_hs_index])
+            set mop_hs_index to mop_hs_index + 1
+        end
+        set mop_hs_inner_hex to hash_sha256(mop_hs_inner_input)
+        if not is_text(mop_hs_inner_hex) or length(mop_hs_inner_hex) is not 64 then
+            _mop_fail("stream state seal HMAC inner digest failed")
+        end
+        set mop_hs_inner_bytes to nothing
+        try
+            set mop_hs_inner_bytes to hex.decode(mop_hs_inner_hex)
+        catch mop_hs_inner_problem
+            set mop_hs_inner_bytes to nothing
+        end
+        if not is_list(mop_hs_inner_bytes) or length(mop_hs_inner_bytes) is not 32 then
+            _mop_fail("stream state seal HMAC inner digest failed")
+        end
+        set mop_hs_outer_input to []
+        set mop_hs_index to 0
+        while mop_hs_index < 64
+            if not _mop_is_byte(context.opad[mop_hs_index]) then
+                _mop_fail("stream state seal HMAC context is invalid")
+            end
+            append("mop_hs_outer_input", context.opad[mop_hs_index])
+            set mop_hs_index to mop_hs_index + 1
+        end
+        set mop_hs_index to 0
+        while mop_hs_index < 32
+            if not _mop_is_byte(mop_hs_inner_bytes[mop_hs_index]) then
+                _mop_fail("stream state seal HMAC inner digest failed")
+            end
+            append("mop_hs_outer_input", mop_hs_inner_bytes[mop_hs_index])
+            set mop_hs_index to mop_hs_index + 1
+        end
+        set mop_hs_result to hash_sha256(mop_hs_outer_input)
+        if _mopi_stream_seal_format_ok(mop_hs_result) is not yes then
+            _mop_fail("stream state seal HMAC digest failed")
+        end
+        give back mop_hs_result
+    end
+
+    set _mopi_stream_seal_equal to to (left, right)
+        // Constant-time comparison of full 64-character hex tags: validate
+        // both widths first, then scan every byte accumulating differences.
+        if not _mopi_stream_seal_format_ok(left) or not _mopi_stream_seal_format_ok(right) then
+            give back no
+        end
+        set mop_seq_left to bytes.from_text(left)
+        set mop_seq_right to bytes.from_text(right)
+        if length(mop_seq_left) is not 64 or length(mop_seq_right) is not 64 then
+            give back no
+        end
+        set mop_seq_diff to 0
+        set mop_seq_index to 0
+        while mop_seq_index < 64
+            set mop_seq_delta to mop_seq_left[mop_seq_index] - mop_seq_right[mop_seq_index]
+            set mop_seq_diff to mop_seq_diff + mop_seq_delta * mop_seq_delta
+            set mop_seq_index to mop_seq_index + 1
+        end
+        give back mop_seq_diff is 0
+    end
+
+    set _mopi_stream_seal_value to to (state)
+        // Process-local keyed HMAC-SHA256 over the exact ordered serials and
+        // entry state. State returned by the stream helpers carries this
+        // full-width tag so a caller cannot splice fabricated entries or
+        // recompute a seal from public source constants.
+        set mop_ssv_serials to state.serials
+        set mop_ssv_entries to state.last.entries
+        set mop_ssv_material to "ogg-stream-state-v3|" + to_text(length(mop_ssv_serials))
+        set mop_ssv_i to 0
+        while mop_ssv_i < length(mop_ssv_serials)
+            set mop_ssv_serial to mop_ssv_serials[mop_ssv_i]
+            set mop_ssv_entry to mop_ssv_entries[mop_ssv_i][1]
+            set mop_ssv_material to mop_ssv_material + "|s:" + to_text(mop_ssv_serial) + ":n:" + to_text(mop_ssv_entry.next_seq)
+            if mop_ssv_entry.open_packet is yes then
+                set mop_ssv_material to mop_ssv_material + ":o1"
+            else
+                set mop_ssv_material to mop_ssv_material + ":o0"
+            end
+            if mop_ssv_entry.ended is yes then
+                set mop_ssv_material to mop_ssv_material + ":e1"
+            else
+                set mop_ssv_material to mop_ssv_material + ":e0"
+            end
+            if mop_ssv_entry.last_granule is nothing then
+                set mop_ssv_material to mop_ssv_material + ":g:none"
+            else
+                // Serialize the validated unsigned 64-bit granule through
+                // fixed-width 8-byte hex. Never call to_text() on a caller
+                // decimal here: a host decimal with a pathological internal
+                // trailing-zero scale could expand without bound before the
+                // unauthenticated provenance seal is checked.
+                set mop_ssv_gbytes to _mop_granule_bytes(mop_ssv_entry.last_granule, yes)
+                set mop_ssv_ghex to "0123456789abcdef"
+                set mop_ssv_gtext to ""
+                set mop_ssv_gindex to 0
+                while mop_ssv_gindex < length(mop_ssv_gbytes)
+                    set mop_ssv_gbyte to mop_ssv_gbytes[mop_ssv_gindex]
+                    set mop_ssv_gtext to mop_ssv_gtext + text.slice(mop_ssv_ghex, math.floor(mop_ssv_gbyte / 16), 1) + text.slice(mop_ssv_ghex, mop_ssv_gbyte % 16, 1)
+                    set mop_ssv_gindex to mop_ssv_gindex + 1
+                end
+                set mop_ssv_material to mop_ssv_material + ":gx:" + mop_ssv_gtext
+            end
+            set mop_ssv_i to mop_ssv_i + 1
+        end
+        set mop_ssv_context to _mopi_stream_seal_secret_context()
+        set mop_ssv_tag to _mopi_stream_hmac_sha256(mop_ssv_context, mop_ssv_material)
+        if _mopi_stream_seal_format_ok(mop_ssv_tag) is not yes then
+            _mop_fail("stream state seal digest failed")
+        end
+        give back mop_ssv_tag
+    end
+
+    set _mop_stream_granule_unsigned to to (page)
         set mop_sgu_value to _mop_decimal(page.granule_position, "granule_position")
         if mop_sgu_value < _mop_zero then
             set mop_sgu_value to mop_sgu_value + _mop_two_64
@@ -2717,7 +3570,75 @@ module media_ogg_page
         give back mop_sgu_value
     end
 
-    to _mop_stream_apply(page, state, strict_granule)
+    set _mopi_stream_byte_list_digest to to (values)
+        if length(values) is 0 then
+            give back "empty"
+        end
+        give back to_text(length(values)) + ":" + hash_sha256(values)
+    end
+
+    set _mopi_stream_bool_tag to to (value)
+        if value is yes then
+            give back "1"
+        end
+        if value is no then
+            give back "0"
+        end
+        give back "x"
+    end
+
+    set _mopi_stream_pending_material to to (state, pending)
+        // Canonical, unambiguous serialization of every authenticated pending
+        // field, bound to the seal of the state that produced the cursor.
+        set mop_spm_binding to "init"
+        if "seal" is in keys(state) then
+            set mop_spm_binding to "state:" + collections.field(state, "seal")
+        end
+        set mop_spm_material to "ogg-stream-pending-v1|" + mop_spm_binding
+        set mop_spm_material to mop_spm_material + "|buf:" + _mopi_stream_byte_list_digest(collections.field(pending, "buf"))
+        set mop_spm_material to mop_spm_material + "|need:" + to_text(collections.field(pending, "need"))
+        set mop_spm_owned to "absent"
+        if "owned" is in keys(pending) then
+            set mop_spm_owned to _mopi_stream_bool_tag(collections.field(pending, "owned"))
+        end
+        set mop_spm_material to mop_spm_material + "|owned:" + mop_spm_owned
+        if "mode" is in keys(pending) then
+            set mop_spm_material to mop_spm_material + "|mode:" + collections.field(pending, "mode")
+            set mop_spm_material to mop_spm_material + "|header:" + _mopi_stream_byte_list_digest(collections.field(pending, "header"))
+            for each mop_spm_field in ["header_crc", "crc", "stored", "remaining", "total", "serial", "sequence", "packet_count"]
+                set mop_spm_material to mop_spm_material + "|" + mop_spm_field + ":" + to_text(collections.field(pending, mop_spm_field))
+            end
+            set mop_spm_material to mop_spm_material + "|granule:" + collections.field(pending, "granule")
+            set mop_spm_material to mop_spm_material + "|bos:" + _mopi_stream_bool_tag(collections.field(pending, "bos"))
+            set mop_spm_material to mop_spm_material + "|eos:" + _mopi_stream_bool_tag(collections.field(pending, "eos"))
+            set mop_spm_material to mop_spm_material + "|continued:" + _mopi_stream_bool_tag(collections.field(pending, "continued"))
+            set mop_spm_material to mop_spm_material + "|has_segments:" + _mopi_stream_bool_tag(collections.field(pending, "has_segments"))
+            set mop_spm_last to collections.field(pending, "last_segment")
+            if mop_spm_last is nothing then
+                set mop_spm_material to mop_spm_material + "|last:none"
+            else
+                set mop_spm_material to mop_spm_material + "|last:" + to_text(mop_spm_last)
+            end
+            set mop_spm_material to mop_spm_material + "|prefix:" + _mopi_stream_byte_list_digest(collections.field(pending, "body_prefix"))
+        end
+        give back mop_spm_material
+    end
+
+    set _mopi_stream_pending_seal_value to to (state, pending)
+        set mop_sps_context to _mopi_stream_seal_secret_context()
+        set mop_sps_tag to _mopi_stream_hmac_sha256(mop_sps_context, _mopi_stream_pending_material(state, pending))
+        if _mopi_stream_seal_format_ok(mop_sps_tag) is not yes then
+            _mop_fail("stream pending seal digest failed")
+        end
+        give back mop_sps_tag
+    end
+
+    set _mopi_stream_seal_pending to to (state, pending)
+        set pending.seal to _mopi_stream_pending_seal_value(state, pending)
+        give back pending
+    end
+
+    set _mopi_stream_apply to to (page, state, strict_granule, seal_state)
         set mop_sa_strict to no
         if strict_granule is yes then
             set mop_sa_strict to yes
@@ -2796,6 +3717,9 @@ module media_ogg_page
             if page.sequence is not 0 then
                 give back {ok: no, state: state}
             end
+            if length(mop_sa_serials) >= OGG_MAX_STREAM_SERIALS then
+                give back {ok: no, state: state}
+            end
             set mop_sa_serials to push(mop_sa_serials, mop_sa_serial)
         else
             if mop_sa_prev.ended is yes then
@@ -2816,48 +3740,13 @@ module media_ogg_page
             serials: mop_sa_serials,
             last: collections.put(state.last, mop_sa_serial, mop_sa_entry)
         }
+        if seal_state is yes then
+            set mop_sa_new_state.seal to _mopi_stream_seal_value(mop_sa_new_state)
+        end
         give back {ok: yes, state: mop_sa_new_state}
     end
 
-    to _mop_stream_check_bytes(data, tables, state, require_eos, strict_granule)
-        if length(data) is 0 then
-            give back {ok: no, state: state}
-        end
-        set mop_scb_pos to 0
-        while mop_scb_pos < length(data)
-            if length(data) - mop_scb_pos < OGG_MIN_HEADER_SIZE then
-                give back {ok: no, state: state}
-            end
-            // Cheap structural screen before the CRC tables are built.
-            if not _mop_capture_matches_at(data, mop_scb_pos, yes) then
-                give back {ok: no, state: state}
-            end
-            if tables is nothing then
-                set tables to _mop_crc_canonical()
-            end
-            set mop_scb_page to _mop_parse_at_trusted(data, mop_scb_pos, yes, tables)
-            if mop_scb_page.ok is not yes then
-                give back {ok: no, state: state}
-            end
-            set mop_scb_applied to _mop_stream_apply(mop_scb_page, state, strict_granule)
-            if mop_scb_applied.ok is not yes then
-                give back {ok: no, state: state}
-            end
-            set state to mop_scb_applied.state
-            set mop_scb_pos to mop_scb_page.next
-        end
-        if require_eos is yes then
-            for each mop_scb_serial in state.serials
-                set mop_scb_entry to collections.get(state.last, mop_scb_serial).value
-                if mop_scb_entry.ended is not yes then
-                    give back {ok: no, state: state}
-                end
-            end
-        end
-        give back {ok: yes, state: state}
-    end
-
-    to _mop_stream_state_check(state)
+    set _mopi_stream_state_check to to (state)
         if not is_record(state) then
             _mop_fail("stream state must be a record")
         end
@@ -2869,15 +3758,13 @@ module media_ogg_page
         if not is_list(mop_ssc_serials) then
             _mop_fail("stream state serials must be a list")
         end
-        set mop_ssc_seen_serials to []
+        if length(mop_ssc_serials) > OGG_MAX_STREAM_SERIALS then
+            _mop_fail("stream state serials exceed the stream budget")
+        end
         for each mop_ssc_serial in mop_ssc_serials
             if not _mop_is_whole(mop_ssc_serial) or mop_ssc_serial < 0 or mop_ssc_serial > 4294967295 then
                 _mop_fail("stream state serials must be 32-bit unsigned whole numbers")
             end
-            if mop_ssc_serial is in mop_ssc_seen_serials then
-                _mop_fail("stream state serials must not contain duplicates")
-            end
-            append("mop_ssc_seen_serials", mop_ssc_serial)
         end
         set mop_ssc_last to collections.field(state, "last")
         if not is_record(mop_ssc_last) then
@@ -2894,6 +3781,9 @@ module media_ogg_page
         if not is_list(mop_ssc_entries) then
             _mop_fail("stream state last entries must be a list")
         end
+        if length(mop_ssc_entries) > OGG_MAX_STREAM_SERIALS then
+            _mop_fail("stream state last entries exceed the stream budget")
+        end
         set mop_ssc_entry_keys to []
         for each mop_ssc_entry in mop_ssc_entries
             if not is_list(mop_ssc_entry) or length(mop_ssc_entry) is not 2 then
@@ -2902,9 +3792,6 @@ module media_ogg_page
             set mop_ssc_key to mop_ssc_entry[0]
             if not _mop_is_whole(mop_ssc_key) or mop_ssc_key < 0 or mop_ssc_key > 4294967295 then
                 _mop_fail("stream state last entry serial must be a 32-bit unsigned whole number")
-            end
-            if mop_ssc_key is in mop_ssc_entry_keys then
-                _mop_fail("stream state last entries must not contain duplicate serials")
             end
             append("mop_ssc_entry_keys", mop_ssc_key)
             set mop_ssc_val to mop_ssc_entry[1]
@@ -2941,41 +3828,110 @@ module media_ogg_page
                 end
             end
         end
-        // serials and last.entries must describe exactly the same streams:
-        // every serial needs one entry and no orphan entries may exist.
-        for each mop_ssc_serial in mop_ssc_serials
-            set mop_ssc_found to no
-            for each mop_ssc_key in mop_ssc_entry_keys
-                if mop_ssc_key is mop_ssc_serial then
-                    set mop_ssc_found to yes
-                end
-            end
-            if mop_ssc_found is not yes then
+        // serials and last.entries must be the exact same ordered bijection:
+        // every serial needs one entry and no orphan entries may exist. The
+        // canonical state produced by the helpers keeps both lists in
+        // insertion order, so a single O(n) linear pass replaces the former
+        // per-call O(n log n) sorting. Non-empty caller-supplied state must
+        // also carry the private provenance seal bound to its contents.
+        if length(mop_ssc_serials) is not length(mop_ssc_entries) then
+            _mop_fail("stream state serials must match last entries")
+        end
+        set mop_ssc_index to 0
+        while mop_ssc_index < length(mop_ssc_serials)
+            if mop_ssc_serials[mop_ssc_index] is not mop_ssc_entry_keys[mop_ssc_index] then
                 _mop_fail("stream state serials must match last entries")
             end
+            set mop_ssc_index to mop_ssc_index + 1
         end
-        for each mop_ssc_key in mop_ssc_entry_keys
-            set mop_ssc_found to no
-            for each mop_ssc_serial in mop_ssc_serials
-                if mop_ssc_key is mop_ssc_serial then
-                    set mop_ssc_found to yes
+        set mop_ssc_has_seal to no
+        if "seal" is in mop_ssc_keys then
+            set mop_ssc_has_seal to yes
+        end
+        if length(mop_ssc_serials) is 0 then
+            if mop_ssc_has_seal is yes then
+                set mop_ssc_seal to collections.field(state, "seal")
+                if _mopi_stream_seal_format_ok(mop_ssc_seal) is not yes then
+                    _mop_fail("stream state provenance seal does not match its contents")
+                end
+                if _mopi_stream_seal_equal(_mopi_stream_seal_value(state), mop_ssc_seal) is not yes then
+                    _mop_fail("stream state provenance seal does not match its contents")
                 end
             end
-            if mop_ssc_found is not yes then
-                _mop_fail("stream state last entries must match serials")
-            end
+            give back yes
+        end
+        if mop_ssc_has_seal is not yes then
+            _mop_fail("non-empty stream state must carry a valid provenance seal")
+        end
+        set mop_ssc_seal to collections.field(state, "seal")
+        if _mopi_stream_seal_format_ok(mop_ssc_seal) is not yes then
+            _mop_fail("stream state provenance seal does not match its contents")
+        end
+        if _mopi_stream_seal_equal(_mopi_stream_seal_value(state), mop_ssc_seal) is not yes then
+            _mop_fail("stream state provenance seal does not match its contents")
         end
         give back yes
     end
 
-    to _mop_stream_header_at(data, start, tables)
+    set _mop_stream_check_bytes to to (data, tables, state, require_eos, strict_granule)
+        if tables is not nothing then
+            _mop_crc_tables_check(tables)
+        end
+        _mopi_stream_state_check(state)
+        if length(data) is 0 then
+            give back {ok: no, state: state}
+        end
+        set mop_scb_pos to 0
+        while mop_scb_pos < length(data)
+            if length(data) - mop_scb_pos < OGG_MIN_HEADER_SIZE then
+                give back {ok: no, state: state}
+            end
+            // Cheap structural screen before the CRC tables are built.
+            if not _mop_capture_matches_at(data, mop_scb_pos, yes) then
+                give back {ok: no, state: state}
+            end
+            if tables is nothing then
+                set tables to _mopi_crc_canonical()
+            end
+            set mop_scb_page to _mopi_parse_at_trusted(data, mop_scb_pos, yes, tables)
+            if mop_scb_page.ok is not yes then
+                give back {ok: no, state: state}
+            end
+            set mop_scb_applied to _mopi_stream_apply(mop_scb_page, state, strict_granule, no)
+            if mop_scb_applied.ok is not yes then
+                give back {ok: no, state: state}
+            end
+            set state to mop_scb_applied.state
+            set mop_scb_pos to mop_scb_page.next
+        end
+        if require_eos is yes then
+            for each mop_scb_serial in state.serials
+                set mop_scb_entry to collections.get(state.last, mop_scb_serial).value
+                if mop_scb_entry.ended is not yes then
+                    give back {ok: no, state: state}
+                end
+            end
+        end
+        give back {ok: yes, state: state}
+    end
+
+    set _mopi_stream_header_at to to (data, start, tables)
         // Parse and validate a complete Ogg header+lacing table at `start`.
         // Body bytes are streamed separately into the running CRC so a
         // fragmented maximum page never needs a growing body buffer.
         if not _mop_capture_matches_at(data, start, yes) then
             give back {ok: no}
         end
+        if length(data) - start < OGG_MIN_HEADER_SIZE then
+            give back {ok: no}
+        end
+        if not _mop_is_byte(data[start + 4]) then
+            give back {ok: no}
+        end
         if data[start + 4] is not 0 then
+            give back {ok: no}
+        end
+        if not _mop_is_byte(data[start + 5]) then
             give back {ok: no}
         end
         if data[start + 5] >= 8 then
@@ -2986,6 +3942,9 @@ module media_ogg_page
             give back {ok: no}
         end
         set mop_sha_header_size to OGG_MIN_HEADER_SIZE + mop_sha_count
+        if length(data) - start < mop_sha_header_size then
+            give back {ok: no}
+        end
         set mop_sha_body_length to 0
         set mop_sha_index to 0
         while mop_sha_index < mop_sha_count
@@ -3002,11 +3961,11 @@ module media_ogg_page
         end
         set mop_sha_tbl to tables
         if mop_sha_tbl is nothing then
-            set mop_sha_tbl to _mop_crc_canonical()
+            set mop_sha_tbl to _mopi_crc_canonical()
         end
         set mop_sha_stored to _mop_u32le(data, start + OGG_CHECKSUM_OFFSET, yes)
-        set mop_sha_crc to _mop_crc_scan(0, data, start, start + mop_sha_header_size, mop_sha_tbl, start + OGG_CHECKSUM_OFFSET, start + OGG_CHECKSUM_OFFSET + 4)
-        set mop_sha_segments to _mop_slice(data, start + OGG_MIN_HEADER_SIZE, start + mop_sha_header_size)
+        set mop_sha_crc to _mopi_crc_scan(0, data, start, start + mop_sha_header_size, mop_sha_tbl, start + OGG_CHECKSUM_OFFSET, start + OGG_CHECKSUM_OFFSET + 4)
+        set mop_sha_segments to _mop_slice_internal(data, start + OGG_MIN_HEADER_SIZE, start + mop_sha_header_size)
         set mop_sha_lacing to _mop_lacing_analyze(mop_sha_segments)
         set mop_sha_ht to data[start + 5]
         set mop_sha_granule_unsigned to _mop_u64le(data, start + 6, yes)
@@ -3036,7 +3995,14 @@ module media_ogg_page
         }
     end
 
-    to _mop_stream_check_chunk(data, tables, state, pending, strict_granule)
+    set _mop_stream_header_at to to (data, start, tables)
+        if tables is not nothing then
+            _mop_crc_tables_check(tables)
+        end
+        give back _mopi_stream_header_at(data, start, tables)
+    end
+
+    set _mop_stream_check_chunk to to (data, tables, state, pending, strict_granule)
         // Validate every caller-supplied surface (chunk bytes, tables, state,
         // pending cursor, and strict flag) before doing any parsing or CRC.
         _mop_validate_parse_bytes(data, OGG_MAX_CRC_STREAM_BYTES)
@@ -3052,9 +4018,9 @@ module media_ogg_page
         end
         set mop_scc_tbl to mop_scc_tables
         if mop_scc_tbl is nothing then
-            set mop_scc_tbl to _mop_crc_canonical()
+            set mop_scc_tbl to _mopi_crc_canonical()
         end
-        _mop_stream_state_check(state)
+        _mopi_stream_state_check(state)
         set mop_scc_buf to []
         set mop_scc_active to no
         set mop_scc_hbuf to []
@@ -3071,12 +4037,22 @@ module media_ogg_page
         set mop_scc_packet_count to 0
         set mop_scc_last_segment to nothing
         set mop_scc_has_segments to no
+        set mop_scc_header to []
+        set mop_scc_header_crc to 0
+        set mop_scc_prefix to []
         if pending is nothing then
             set mop_scc_buf to []
         else if is_record(pending) then
             set mop_scc_pkeys to keys(pending)
             if not ("buf" is in mop_scc_pkeys) or not ("need" is in mop_scc_pkeys) then
                 _mop_fail("stream pending record must contain buf and need fields")
+            end
+            if not ("seal" is in mop_scc_pkeys) then
+                _mop_fail("stream pending record must carry a valid provenance seal")
+            end
+            set mop_scc_pseal to collections.field(pending, "seal")
+            if _mopi_stream_seal_format_ok(mop_scc_pseal) is not yes then
+                _mop_fail("stream pending provenance seal is invalid")
             end
             set mop_scc_pbuf to collections.field(pending, "buf")
             if not is_list(mop_scc_pbuf) then
@@ -3094,7 +4070,7 @@ module media_ogg_page
                 if length(mop_scc_pbuf) > 0 then
                     _mop_fail("stream pending body cursor must not retain page bytes")
                 end
-                for each mop_scc_need_key in ["crc", "stored", "remaining", "total", "serial", "sequence", "granule", "bos", "eos", "continued", "packet_count", "last_segment", "has_segments"]
+                for each mop_scc_need_key in ["header", "header_crc", "crc", "stored", "remaining", "total", "serial", "sequence", "granule", "bos", "eos", "continued", "packet_count", "last_segment", "has_segments", "body_prefix"]
                     if not (mop_scc_need_key is in mop_scc_pkeys) then
                         _mop_fail("stream pending body cursor is missing field " + mop_scc_need_key)
                     end
@@ -3127,7 +4103,10 @@ module media_ogg_page
                     _mop_fail("stream pending sequence must be a 32-bit unsigned whole number")
                 end
                 set mop_scc_pgranule to collections.field(pending, "granule")
-                if not is_text(mop_scc_pgranule) or length(mop_scc_pgranule) > OGG_MAX_DECIMAL_TEXT then
+                if not is_text(mop_scc_pgranule) then
+                    _mop_fail("stream pending granule must be bounded decimal text")
+                end
+                if _mop_text_utf8_len_capped(mop_scc_pgranule, OGG_MAX_DECIMAL_TEXT) < 0 then
                     _mop_fail("stream pending granule must be bounded decimal text")
                 end
                 _mop_decimal(mop_scc_pgranule, "stream pending granule")
@@ -3155,33 +4134,131 @@ module media_ogg_page
                         _mop_fail("stream pending last_segment must be nothing for an empty segment table")
                     end
                 end
+                // Re-authenticate the body cursor against its validated header
+                // bytes. Every derived field must match a fresh parse of those
+                // bytes (OggS capture, version, segment table, and header CRC),
+                // and the remaining body CRC still runs to completion before
+                // any page state is applied.
+                set mop_scc_pheader to collections.field(pending, "header")
+                if not is_list(mop_scc_pheader) then
+                    _mop_fail("stream pending header must be a list of byte values")
+                end
+                _mop_validate_parse_bytes(mop_scc_pheader, OGG_MIN_HEADER_SIZE + OGG_MAX_SEGMENTS)
+                if length(mop_scc_pheader) < OGG_MIN_HEADER_SIZE then
+                    _mop_fail("stream pending header must contain a complete page header")
+                end
+                set mop_scc_phdr to _mopi_stream_header_at(mop_scc_pheader, 0, mop_scc_tbl)
+                if mop_scc_phdr.ok is not yes then
+                    _mop_fail("stream pending header is invalid")
+                end
+                if length(mop_scc_pheader) is not mop_scc_phdr.header_size then
+                    _mop_fail("stream pending header must contain exactly one complete page header")
+                end
+                set mop_scc_pheader_crc to collections.field(pending, "header_crc")
+                if not _mop_is_whole(mop_scc_pheader_crc) or mop_scc_pheader_crc < 0 or mop_scc_pheader_crc > 4294967295 then
+                    _mop_fail("stream pending header_crc must be a 32-bit unsigned whole number")
+                end
+                if mop_scc_pheader_crc is not mop_scc_phdr.crc then
+                    _mop_fail("stream pending body cursor header crc must match the validated header")
+                end
+                if mop_scc_pstored is not mop_scc_phdr.stored then
+                    _mop_fail("stream pending body cursor stored checksum must match the validated header")
+                end
+                if mop_scc_prem > mop_scc_phdr.remaining then
+                    _mop_fail("stream pending body cursor remaining count must match the validated header")
+                end
+                if mop_scc_ptotal is not mop_scc_phdr.total then
+                    _mop_fail("stream pending body cursor total size must match the validated header")
+                end
+                if mop_scc_pserial is not mop_scc_phdr.serial then
+                    _mop_fail("stream pending body cursor serial must match the validated header")
+                end
+                if mop_scc_psequence is not mop_scc_phdr.sequence then
+                    _mop_fail("stream pending body cursor sequence must match the validated header")
+                end
+                if mop_scc_pgranule is not mop_scc_phdr.granule then
+                    _mop_fail("stream pending body cursor granule must match the validated header")
+                end
+                if mop_scc_pbos is not mop_scc_phdr.bos or mop_scc_peos is not mop_scc_phdr.eos or mop_scc_pcontinued is not mop_scc_phdr.continued then
+                    _mop_fail("stream pending body cursor flags must match the validated header")
+                end
+                if mop_scc_ppackets is not mop_scc_phdr.packet_count then
+                    _mop_fail("stream pending body cursor packet count must match the validated header")
+                end
+                if mop_scc_phas_segments is not mop_scc_phdr.has_segments then
+                    _mop_fail("stream pending body cursor segment count must match the validated header")
+                end
+                if mop_scc_phas_segments is yes then
+                    if mop_scc_plast_segment is not mop_scc_phdr.last_segment then
+                        _mop_fail("stream pending body cursor fields must match the validated header")
+                    end
+                end
+                if mop_scc_pneed is not 0 and mop_scc_pneed is not mop_scc_phdr.total then
+                    _mop_fail("stream pending need must match the total page size")
+                end
+                set mop_scc_pprefix to collections.field(pending, "body_prefix")
+                if not is_list(mop_scc_pprefix) then
+                    _mop_fail("stream pending body_prefix must be a list of byte values")
+                end
+                if length(mop_scc_pprefix) > OGG_MAX_PENDING_BYTES then
+                    _mop_fail("stream pending body_prefix must be at most " + to_text(OGG_MAX_PENDING_BYTES) + " bytes")
+                end
+                set mop_scc_prefix_index to 0
+                while mop_scc_prefix_index < length(mop_scc_pprefix)
+                    if not _mop_is_byte(mop_scc_pprefix[mop_scc_prefix_index]) then
+                        _mop_fail("stream pending body_prefix byte at index " + to_text(mop_scc_prefix_index) + " must be a whole number from 0 to 255")
+                    end
+                    set mop_scc_prefix_index to mop_scc_prefix_index + 1
+                end
+                set mop_scc_expected_prefix_len to mop_scc_phdr.remaining - math.floor(mop_scc_prem)
+                if length(mop_scc_pprefix) is not mop_scc_expected_prefix_len then
+                    _mop_fail("stream pending body_prefix length must match the consumed body count")
+                end
+                // Keep the consumed body prefix. Its bytes are revalidated and
+                // the full-page CRC is always recomputed from the authenticated
+                // header CRC over this prefix plus the remaining body when the
+                // page completes, so caller-supplied crc state can never forge
+                // acceptance. Validation is deferred to completion to keep
+                // fragmented cursor resumption linear in the chunk count.
+                if math.floor(mop_scc_pcrc) is not mop_scc_phdr.crc then
+                    _mop_fail("stream pending body cursor crc must match the validated header crc")
+                end
+                set mop_scc_expected_pseal to _mopi_stream_pending_seal_value(state, pending)
+                if _mopi_stream_seal_equal(mop_scc_expected_pseal, mop_scc_pseal) is not yes then
+                    _mop_fail("stream pending provenance seal does not match its contents")
+                end
+                set mop_scc_prefix to _mop_copy_list(mop_scc_pprefix)
                 set mop_scc_active to yes
-                set mop_scc_crc to math.floor(mop_scc_pcrc)
-                set mop_scc_stored to math.floor(mop_scc_pstored)
+                set mop_scc_crc to mop_scc_phdr.crc
+                set mop_scc_stored to mop_scc_phdr.stored
                 set mop_scc_remaining to math.floor(mop_scc_prem)
-                set mop_scc_total to math.floor(mop_scc_ptotal)
-                set mop_scc_serial to math.floor(mop_scc_pserial)
-                set mop_scc_sequence to math.floor(mop_scc_psequence)
-                set mop_scc_granule to mop_scc_pgranule
-                set mop_scc_bos to mop_scc_pbos
-                set mop_scc_eos to mop_scc_peos
-                set mop_scc_continued to mop_scc_pcontinued
-                set mop_scc_packet_count to math.floor(mop_scc_ppackets)
-                set mop_scc_last_segment to mop_scc_plast_segment
-                set mop_scc_has_segments to mop_scc_phas_segments
+                set mop_scc_total to mop_scc_phdr.total
+                set mop_scc_serial to mop_scc_phdr.serial
+                set mop_scc_sequence to mop_scc_phdr.sequence
+                set mop_scc_granule to mop_scc_phdr.granule
+                set mop_scc_bos to mop_scc_phdr.bos
+                set mop_scc_eos to mop_scc_phdr.eos
+                set mop_scc_continued to mop_scc_phdr.continued
+                set mop_scc_packet_count to mop_scc_phdr.packet_count
+                set mop_scc_last_segment to mop_scc_phdr.last_segment
+                set mop_scc_has_segments to mop_scc_phdr.has_segments
+                set mop_scc_header to _mop_copy_list(mop_scc_pheader)
+                set mop_scc_header_crc to math.floor(mop_scc_pheader_crc)
                 set mop_scc_buf to []
             else
-                // Legacy pending form: bounded bytes of the page prefix.
-                // Always copy the caller's buffer instead of aliasing it.
+                // Sealed compact pending form: bounded bytes of a partial
+                // page header. The seal authenticates the exact buffered
+                // bytes and required length, so legacy unsealed forms fail.
+                set mop_scc_expected_pseal to _mopi_stream_pending_seal_value(state, pending)
+                if _mopi_stream_seal_equal(mop_scc_expected_pseal, mop_scc_pseal) is not yes then
+                    _mop_fail("stream pending provenance seal does not match its contents")
+                end
                 set mop_scc_buf to _mop_copy_list(mop_scc_pbuf)
             end
         else if is_list(pending) then
-            // Accept the legacy bare-list pending form for private callers,
-            // also without mutating the caller-owned list.
-            _mop_validate_parse_bytes(pending, OGG_MAX_PENDING_BYTES)
-            set mop_scc_buf to _mop_copy_list(pending)
+            _mop_fail("unsealed legacy pending list is not accepted by the authenticated stream API")
         else
-            _mop_fail("stream pending must be a record, list of byte values, or nothing")
+            _mop_fail("stream pending must be a sealed record or nothing")
         end
         set mop_scc_pos to 0
         set mop_scc_state to state
@@ -3198,28 +4275,32 @@ module media_ogg_page
             if mop_scc_phase is 1 and mop_scc_pos >= mop_scc_srclen then
                 if mop_scc_active is not yes or mop_scc_remaining > 0 then
                     if mop_scc_active is yes then
+                        set mop_scc_pending to {
+                            buf: [],
+                            need: mop_scc_total,
+                            owned: yes,
+                            mode: "body",
+                            header: _mop_copy_list(mop_scc_header),
+                            header_crc: mop_scc_header_crc,
+                            crc: mop_scc_header_crc,
+                            body_prefix: _mop_copy_list(mop_scc_prefix),
+                            stored: mop_scc_stored,
+                            remaining: mop_scc_remaining,
+                            total: mop_scc_total,
+                            serial: mop_scc_serial,
+                            sequence: mop_scc_sequence,
+                            granule: mop_scc_granule,
+                            bos: mop_scc_bos,
+                            eos: mop_scc_eos,
+                            continued: mop_scc_continued,
+                            packet_count: mop_scc_packet_count,
+                            last_segment: mop_scc_last_segment,
+                            has_segments: mop_scc_has_segments
+                        }
                         give back {
                             ok: yes,
                             state: mop_scc_state,
-                            pending: {
-                                buf: [],
-                                need: mop_scc_total,
-                                owned: yes,
-                                mode: "body",
-                                crc: mop_scc_crc,
-                                stored: mop_scc_stored,
-                                remaining: mop_scc_remaining,
-                                total: mop_scc_total,
-                                serial: mop_scc_serial,
-                                sequence: mop_scc_sequence,
-                                granule: mop_scc_granule,
-                                bos: mop_scc_bos,
-                                eos: mop_scc_eos,
-                                continued: mop_scc_continued,
-                                packet_count: mop_scc_packet_count,
-                                last_segment: mop_scc_last_segment,
-                                has_segments: mop_scc_has_segments
-                            }
+                            pending: _mopi_stream_seal_pending(mop_scc_state, mop_scc_pending)
                         }
                     end
                     if length(mop_scc_hbuf) > 0 then
@@ -3227,9 +4308,11 @@ module media_ogg_page
                         if length(mop_scc_hbuf) >= OGG_MIN_HEADER_SIZE then
                             set mop_scc_hneed to OGG_MIN_HEADER_SIZE + mop_scc_hbuf[26]
                         end
-                        give back {ok: yes, state: mop_scc_state, pending: {buf: mop_scc_hbuf, need: mop_scc_hneed, owned: yes}}
+                        set mop_scc_pending to {buf: mop_scc_hbuf, need: mop_scc_hneed, owned: yes}
+                        give back {ok: yes, state: mop_scc_state, pending: _mopi_stream_seal_pending(mop_scc_state, mop_scc_pending)}
                     end
-                    give back {ok: yes, state: mop_scc_state, pending: {buf: [], need: 0}}
+                    set mop_scc_pending to {buf: [], need: 0}
+                    give back {ok: yes, state: mop_scc_state, pending: _mopi_stream_seal_pending(mop_scc_state, mop_scc_pending)}
                 end
             end
             if mop_scc_active is yes then
@@ -3239,12 +4322,34 @@ module media_ogg_page
                     set mop_scc_take to mop_scc_avail
                 end
                 if mop_scc_take > 0 then
-                    set mop_scc_crc to _mop_crc_scan(mop_scc_crc, mop_scc_src, mop_scc_pos, mop_scc_pos + mop_scc_take, mop_scc_tbl, -1, -1)
+                    // A direct-helper body cursor returns its full consumed
+                    // prefix on every call, so accepting an unbounded stream
+                    // of tiny continuation chunks would make a maximum page
+                    // quadratic. Small cursors remain byte-granular and
+                    // coarse chunks can complete a full page, but once the
+                    // retained prefix grows require coarse continuation chunks
+                    // (or a final chunk that finishes the page).
+                    if length(mop_scc_prefix) >= 512 and mop_scc_take < 512 and mop_scc_take < mop_scc_remaining then
+                        _mop_fail("stream pending body cursor requires continuation chunks of at least 512 body bytes after the first 512 consumed bytes; use validate_stream_chunks for finer fragmentation")
+                    end
+                    set mop_scc_fill to 0
+                    while mop_scc_fill < mop_scc_take
+                        append("mop_scc_prefix", mop_scc_src[mop_scc_pos + mop_scc_fill])
+                        set mop_scc_fill to mop_scc_fill + 1
+                    end
                     set mop_scc_pos to mop_scc_pos + mop_scc_take
                     set mop_scc_remaining to mop_scc_remaining - mop_scc_take
                 end
                 if mop_scc_remaining is 0 then
-                    if mop_scc_stored is not mop_scc_crc then
+                    set mop_scc_prefix_index to 0
+                    while mop_scc_prefix_index < length(mop_scc_prefix)
+                        if not _mop_is_byte(mop_scc_prefix[mop_scc_prefix_index]) then
+                            give back {ok: no, state: mop_scc_state, pending: {buf: [], need: 0}}
+                        end
+                        set mop_scc_prefix_index to mop_scc_prefix_index + 1
+                    end
+                    set mop_scc_final_crc to _mopi_crc_scan(mop_scc_header_crc, mop_scc_prefix, 0, length(mop_scc_prefix), mop_scc_tbl, -1, -1)
+                    if mop_scc_stored is not mop_scc_final_crc then
                         give back {ok: no, state: mop_scc_state, pending: {buf: [], need: 0}}
                     end
                     set mop_scc_segs to []
@@ -3261,7 +4366,7 @@ module media_ogg_page
                         segments: mop_scc_segs,
                         packet_count: mop_scc_packet_count
                     }
-                    set mop_scc_applied to _mop_stream_apply(mop_scc_page, mop_scc_state, mop_scc_strict)
+                    set mop_scc_applied to _mopi_stream_apply(mop_scc_page, mop_scc_state, mop_scc_strict, yes)
                     if mop_scc_applied.ok is not yes then
                         give back {ok: no, state: mop_scc_state, pending: {buf: [], need: 0}}
                     end
@@ -3272,6 +4377,9 @@ module media_ogg_page
                     set mop_scc_stored to 0
                     set mop_scc_total to 0
                     set mop_scc_hbuf to []
+                    set mop_scc_header to []
+                    set mop_scc_header_crc to 0
+                    set mop_scc_prefix to []
                 end
             else
                 set mop_scc_avail to mop_scc_srclen - mop_scc_pos
@@ -3298,10 +4406,13 @@ module media_ogg_page
                                 set mop_scc_fill to mop_scc_fill + 1
                             end
                         else
-                            set mop_scc_hdr to _mop_stream_header_at(mop_scc_src, mop_scc_pos, mop_scc_tbl)
+                            set mop_scc_hdr to _mopi_stream_header_at(mop_scc_src, mop_scc_pos, mop_scc_tbl)
                             if mop_scc_hdr.ok is not yes then
                                 give back {ok: no, state: mop_scc_state, pending: {buf: [], need: 0}}
                             end
+                            set mop_scc_header to _mop_slice_internal(mop_scc_src, mop_scc_pos, mop_scc_pos + mop_scc_hdr.header_size)
+                            set mop_scc_header_crc to mop_scc_hdr.crc
+                            set mop_scc_prefix to []
                             set mop_scc_pos to mop_scc_pos + mop_scc_hdr.header_size
                             set mop_scc_active to yes
                             set mop_scc_crc to mop_scc_hdr.crc
@@ -3347,10 +4458,13 @@ module media_ogg_page
                         set mop_scc_hneed to OGG_MIN_HEADER_SIZE + mop_scc_hbuf[26]
                     end
                     if length(mop_scc_hbuf) >= mop_scc_hneed then
-                        set mop_scc_hdr to _mop_stream_header_at(mop_scc_hbuf, 0, mop_scc_tbl)
+                        set mop_scc_hdr to _mopi_stream_header_at(mop_scc_hbuf, 0, mop_scc_tbl)
                         if mop_scc_hdr.ok is not yes then
                             give back {ok: no, state: mop_scc_state, pending: {buf: [], need: 0}}
                         end
+                        set mop_scc_header to _mop_slice_internal(mop_scc_hbuf, 0, mop_scc_hdr.header_size)
+                        set mop_scc_header_crc to mop_scc_hdr.crc
+                        set mop_scc_prefix to []
                         set mop_scc_active to yes
                         set mop_scc_crc to mop_scc_hdr.crc
                         set mop_scc_stored to mop_scc_hdr.stored
@@ -3370,25 +4484,58 @@ module media_ogg_page
                 end
             end
         end
-        give back {ok: yes, state: mop_scc_state, pending: {buf: [], need: 0}}
+        set mop_scc_pending to {buf: [], need: 0}
+        give back {ok: yes, state: mop_scc_state, pending: _mopi_stream_seal_pending(mop_scc_state, mop_scc_pending)}
     end
 
     to validate_stream_chunks(chunks, options)
         if not is_list(chunks) then
             _mop_fail("stream chunks must be a list of page byte buffers")
         end
-        if length(chunks) is 0 or length(chunks) > OGG_MAX_CRC_CHUNKS then
-            give back no
-        end
         set mop_vsc_require_eos to _mop_stream_option_require_eos(options)
         set mop_vsc_strict to _mop_stream_option_strict_granule(options)
+        if length(chunks) is 0 or length(chunks) > OGG_MAX_CRC_CHUNKS then
+            // Empty and over-cardinality chunk lists return no before element
+            // inspection in O(1), even if entries are malformed. Within the
+            // cardinality cap, the cheap byte-budget pass below surfaces
+            // malformed elements before byte-budget short-circuits.
+            give back no
+        end
+        // Cheap budget pass mirroring validate_crc_chunks: surface malformed
+        // chunk types or byte elements up to and including the first byte
+        // overflow before any budget short-circuit can hide them.
+        set mop_vsc_scan_total to 0
+        set mop_vsc_scanned to 0
+        for each mop_vsc_chunk in chunks
+            set mop_vsc_scanned to mop_vsc_scanned + 1
+            if is_list(mop_vsc_chunk) then
+                if length(mop_vsc_chunk) > OGG_MAX_CRC_STREAM_BYTES - mop_vsc_scan_total then
+                    _mop_validate_crc_chunks_bytes(chunks, mop_vsc_scanned)
+                    give back no
+                end
+                set mop_vsc_scan_total to mop_vsc_scan_total + length(mop_vsc_chunk)
+            else if is_text(mop_vsc_chunk) then
+                if length(mop_vsc_chunk) > OGG_MAX_CRC_STREAM_BYTES - mop_vsc_scan_total then
+                    _mop_validate_crc_chunks_bytes(chunks, mop_vsc_scanned)
+                    give back no
+                end
+                set mop_vsc_scan_text to _mop_text_utf8_len_capped(mop_vsc_chunk, OGG_MAX_CRC_STREAM_BYTES - mop_vsc_scan_total)
+                if mop_vsc_scan_text < 0 then
+                    _mop_validate_crc_chunks_bytes(chunks, mop_vsc_scanned)
+                    give back no
+                end
+                set mop_vsc_scan_total to mop_vsc_scan_total + mop_vsc_scan_text
+            else
+                _mop_fail("Ogg stream must be text or a list of byte values")
+            end
+        end
         set mop_vsc_tables to nothing
         set mop_vsc_state to {serials: [], last: collections.defaultdict(nothing)}
         // Keep the in-progress page bytes in this function's own local
         // variables. Passing a growing buffer back through helper calls on
         // every chunk copies it (Redblue list assignment copies), which makes
-        // one-byte fragmentation of a maximum page quadratic. The private
-        // _mop_stream_check_chunk helper remains available for direct callers.
+        // one-byte fragmentation of a maximum page quadratic. All stream
+        // helpers remain module-private closures.
         set mop_vsc_buf to []
         set mop_vsc_need to 0
         set mop_vsc_total to 0
@@ -3432,19 +4579,19 @@ module media_ogg_page
                             set mop_vsc_need to mop_vsc_layout.target
                         else
                             if mop_vsc_tables is nothing then
-                                set mop_vsc_tables to _mop_crc_canonical()
+                                set mop_vsc_tables to _mopi_crc_canonical()
                             end
-                            set mop_vsc_page to _mop_parse_at_trusted(mop_vsc_buf, 0, yes, mop_vsc_tables)
+                            set mop_vsc_page to _mopi_parse_at_trusted(mop_vsc_buf, 0, yes, mop_vsc_tables)
                             if mop_vsc_page.ok is not yes then
                                 give back no
                             end
-                            set mop_vsc_applied to _mop_stream_apply(mop_vsc_page, mop_vsc_state, mop_vsc_strict)
+                            set mop_vsc_applied to _mopi_stream_apply(mop_vsc_page, mop_vsc_state, mop_vsc_strict, no)
                             if mop_vsc_applied.ok is not yes then
                                 give back no
                             end
                             set mop_vsc_state to mop_vsc_applied.state
                             if length(mop_vsc_buf) > mop_vsc_page.next then
-                                set mop_vsc_buf to _mop_slice(mop_vsc_buf, mop_vsc_page.next, length(mop_vsc_buf))
+                                set mop_vsc_buf to _mop_slice_internal(mop_vsc_buf, mop_vsc_page.next, length(mop_vsc_buf))
                             else
                                 set mop_vsc_buf to []
                             end
@@ -3469,13 +4616,13 @@ module media_ogg_page
                         end
                     else
                         if mop_vsc_tables is nothing then
-                            set mop_vsc_tables to _mop_crc_canonical()
+                            set mop_vsc_tables to _mopi_crc_canonical()
                         end
-                        set mop_vsc_page to _mop_parse_at_trusted(mop_vsc_data, mop_vsc_pos, yes, mop_vsc_tables)
+                        set mop_vsc_page to _mopi_parse_at_trusted(mop_vsc_data, mop_vsc_pos, yes, mop_vsc_tables)
                         if mop_vsc_page.ok is not yes then
                             give back no
                         end
-                        set mop_vsc_applied to _mop_stream_apply(mop_vsc_page, mop_vsc_state, mop_vsc_strict)
+                        set mop_vsc_applied to _mopi_stream_apply(mop_vsc_page, mop_vsc_state, mop_vsc_strict, no)
                         if mop_vsc_applied.ok is not yes then
                             give back no
                         end
@@ -3554,19 +4701,125 @@ module media_ogg_page
         give back validate_stream(value, options)
     end
 
+    to stream_state_init()
+        // Start a bounded incremental stream validation sequence. The state
+        // returned by each step is authenticated with a process-local keyed
+        // seal, so callers can only advance their own canonical state.
+        give back {serials: [], last: collections.defaultdict(nothing)}
+    end
+
+    to stream_state_step(state, chunk, pending, options)
+        // Public, bounded counterpart to the internal cursor engine. Accepts
+        // one text or byte-buffer chunk and returns {ok, state, pending}.
+        // Malformed argument shapes raise Runtime; malformed stream bytes or
+        // CRC/stream invariant failures return ok: no while preserving state.
+        _mop_stream_option_require_eos(options)
+        set mop_sss_strict to _mop_stream_option_strict_granule(options)
+        if not is_record(state) then
+            _mop_fail("stream state must be a record")
+        end
+        _mopi_stream_state_check(state)
+        set mop_sss_conv to _mop_try_stream_bytes(chunk)
+        if mop_sss_conv.ok is no then
+            if mop_sss_conv.error_code is "bad_type" then
+                _mop_fail(mop_sss_conv.error)
+            end
+            give back {ok: no, state: state, pending: pending}
+        end
+        set mop_sss_checked to _mop_stream_check_chunk(mop_sss_conv.data, nothing, state, pending, mop_sss_strict)
+        if mop_sss_checked.ok is not yes then
+            // Failed chunks must be side-effect free: discard any pages that
+            // may have advanced internally before the bad page was reached.
+            give back {ok: no, state: state, pending: pending}
+        end
+        give back {ok: yes, state: mop_sss_checked.state, pending: mop_sss_checked.pending}
+    end
+
+    to stream_state_finish(state, pending, options)
+        // Finish a public incremental stream sequence: pending bytes must be
+        // empty, at least one page must have been accepted, and by default
+        // every tracked serial must have reached eos.
+        set mop_ssf_req_eos to _mop_stream_option_require_eos(options)
+        _mop_stream_option_strict_granule(options)
+        if not is_record(state) then
+            _mop_fail("stream state must be a record")
+        end
+        _mopi_stream_state_check(state)
+        if pending is not nothing then
+            if is_list(pending) then
+                _mop_fail("unsealed legacy pending list is not accepted by the authenticated stream API")
+            else if is_record(pending) then
+                set mop_ssf_pkeys to keys(pending)
+                if not ("buf" is in mop_ssf_pkeys) or not ("need" is in mop_ssf_pkeys) then
+                    _mop_fail("stream pending record must contain buf and need fields")
+                end
+                if not ("seal" is in mop_ssf_pkeys) then
+                    _mop_fail("stream pending record must carry a valid provenance seal")
+                end
+                set mop_ssf_pseal to collections.field(pending, "seal")
+                if _mopi_stream_seal_format_ok(mop_ssf_pseal) is not yes then
+                    _mop_fail("stream pending provenance seal is invalid")
+                end
+                set mop_ssf_pbuf to collections.field(pending, "buf")
+                if not is_list(mop_ssf_pbuf) then
+                    _mop_fail("stream pending buf must be a list of byte values")
+                end
+                _mop_validate_parse_bytes(mop_ssf_pbuf, OGG_MAX_PENDING_BYTES)
+                set mop_ssf_pneed to collections.field(pending, "need")
+                if not _mop_is_whole(mop_ssf_pneed) or mop_ssf_pneed < 0 or mop_ssf_pneed > OGG_MAX_CRC_BYTES then
+                    _mop_fail("stream pending need must be a whole number within the maximum page size")
+                end
+                if "mode" is in mop_ssf_pkeys then
+                    if collections.field(pending, "mode") is not "body" then
+                        _mop_fail("stream pending mode is invalid")
+                    end
+                    // Body cursors carry additional sealed fields; verify the
+                    // seal before reporting an unfinished cursor.
+                    set mop_ssf_has_mode to yes
+                else
+                    set mop_ssf_has_mode to no
+                end
+                if mop_ssf_has_mode is no then
+                    set mop_ssf_expected_pseal to _mopi_stream_pending_seal_value(state, pending)
+                    if _mopi_stream_seal_equal(mop_ssf_expected_pseal, mop_ssf_pseal) is not yes then
+                        _mop_fail("stream pending provenance seal does not match its contents")
+                    end
+                else
+                    // Validate body cursor shape through the same sealed
+                    // parser before deciding it is unfinished.
+                    set mop_ssf_checked to _mop_stream_check_chunk([], nothing, state, pending, no)
+                    if mop_ssf_checked.ok is not yes then
+                        give back no
+                    end
+                    give back no
+                end
+                if length(mop_ssf_pbuf) > 0 or mop_ssf_pneed > 0 then
+                    give back no
+                end
+            else
+                _mop_fail("stream pending must be a sealed record or nothing")
+            end
+        end
+        if length(state.serials) is 0 then
+            give back no
+        end
+        if mop_ssf_req_eos is yes then
+            for each mop_ssf_serial in state.serials
+                set mop_ssf_entry to collections.get(state.last, mop_ssf_serial).value
+                if mop_ssf_entry.ended is not yes then
+                    give back no
+                end
+            end
+        end
+        give back yes
+    end
+
     export is_ogg_page, compute_crc32, validate_crc, validate_crc_chunks, validate_single_page
     export validate_stream, validate_stream_chunks, validate_stream_invariants, validate_page_stream
+    export stream_state_init, stream_state_step, stream_state_finish
     export lacing_segments, page_lacing
     export parse_page_header, parse_page, build_page
-    // Documented white-box helper exports. These functions validate their
-    // arguments and are covered directly by the package hardening suite. The
-    // private canonical cache field (_mop_crc_cache) is intentionally not
-    // exported; table helpers return independent deep copies.
-    export _mop_crc_range, _mop_crc_table, _mop_crc_table_ref, _mop_crc_tables, _mop_crc_update
-    export _mop_decimal, _mop_decimal_is_bounded, _mop_decimal_is_finite, _mop_derive_segments
-    export _mop_flag, _mop_is_byte, _mop_is_whole, _mop_lacing_analyze, _mop_nibble_table
-    export _mop_parse_at, _mop_slice, _mop_splice_checksum, _mop_stream_check_chunk
-    export _mop_text_utf8_len_capped, _mop_text_within_byte_cap
-    export _mop_try_bytes, _mop_try_stream_bytes, _mop_u32le, _mop_u64_signed
-    export _mop_zero_checksum
+    // Only the documented public API is exported. Every internal helper is a
+    // private closure/state variable and is intentionally unreachable through
+    // the module namespace.
 end

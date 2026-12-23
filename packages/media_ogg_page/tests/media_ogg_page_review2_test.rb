@@ -78,45 +78,6 @@ test "build_page rejects explicit end_packet values that conflict with segments"
     expect open_header.packet_count to be 0
 end
 
-test "CRC table accessors return copies and use the shared byte-split tables"
-    import media_ogg_page to P
-    set page to P.build_page({body: [1, 2, 3, 4, 5], segments: [5], serial: 42, sequence: 3})
-    set expected to P.compute_crc32(page)
-    expect expected to be P.compute_crc32(page, yes)
-
-    set crc_table to P._mop_crc_table()
-    expect length(crc_table) to be 256
-    expect crc_table[0] to be 0
-    expect crc_table[1] to be 79764919
-    expect crc_table[255] to be 2985771188
-    expect P.compute_crc32(page) to be expected
-
-    set xor_caught to no
-    try
-        set removed_xor to P._mop_xor_table()
-    catch error of Runtime
-        set xor_caught to yes
-    end
-    expect xor_caught to be yes
-    expect P.compute_crc32(page) to be expected
-
-    // Repeated accessors keep returning independent, self-consistent tables
-    // and cannot change CRC output.
-    set fresh_crc to P._mop_crc_table()
-    expect fresh_crc[0] to be 0
-    expect fresh_crc[1] to be 79764919
-    set xor_removed to no
-    try
-        set removed_xor8 to P._mop_xor8(170, 85)
-    catch error of Runtime
-        set xor_removed to yes
-    end
-    expect xor_removed to be yes
-
-    set built_again to P.build_page({body: [1, 2, 3, 4, 5], segments: [5], serial: 42, sequence: 3})
-    expect built_again to be page
-    expect P.validate_crc(page) to be yes
-end
 
 test "validate_crc returns no for oversized input but raises for bad types"
     import media_ogg_page to P

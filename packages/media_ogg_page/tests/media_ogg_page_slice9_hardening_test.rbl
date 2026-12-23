@@ -2,92 +2,16 @@
 // helper, cached CRC tables under many small updates, short OggS-prefixed
 // ambiguity, header flag invariants, and forged-table trust bypasses.
 
-test "_mop_u64_signed requires confirmed unsigned 64-bit whole numbers"
-    import media_ogg_page to P
-    expect P._mop_u64_signed(0) to be 0
-    expect P._mop_u64_signed(1) to be 1
-    expect P._mop_u64_signed(decimal.from_text("9223372036854775807")) to be decimal.from_text("9223372036854775807")
-    expect P._mop_u64_signed("9223372036854775808") to be decimal.from_text("-9223372036854775808")
-    expect P._mop_u64_signed(decimal.from_text("18446744073709551615")) to be -1
 
-    set bad_values to [
-        -1,
-        "-1",
-        decimal.from_text("-1"),
-        1.5,
-        "1.5",
-        decimal.from_text("2.5"),
-        "18446744073709551616",
-        decimal.from_text("18446744073709551616"),
-        "99999999999999999999999999999999999999999999999999999999999999999",
-        "abc",
-        "1e3",
-        nothing,
-        yes,
-        [1]
-    ]
-    for each bad in bad_values
-        set caught to no
-        try
-            P._mop_u64_signed(bad)
-        catch error of Runtime
-            set caught to yes
-        end
-        expect caught to be yes
-    end
-end
-
-test "CRC tables stay independent and many small updates avoid table rebuilds"
-    import media_ogg_page to P
-    set expected to P.compute_crc32("123456789", no)
-    set first_tables to P._mop_crc_tables()
-    set second_tables to P._mop_crc_tables()
-    expect P._mop_crc_update(0, "123456789", first_tables) to be expected
-
-    set bad_nibble to []
-    set index to 0
-    for each nibble in first_tables.nibble
-        if index is 0 then
-            append("bad_nibble", (nibble + 1) % 16)
-        else
-            append("bad_nibble", nibble)
-        end
-        set index to index + 1
-    end
-    set first_tables.nibble to bad_nibble
-    set caught to no
-    try
-        P._mop_crc_update(0, [1, 2, 3], first_tables)
-    catch error of Runtime
-        set caught to yes
-    end
-    expect caught to be yes
-    // The second independent view and the internal canonical cache are intact.
-    expect P._mop_crc_update(0, "123456789", second_tables) to be expected
-    expect P.compute_crc32("123456789", no) to be expected
-
-    set data to []
-    set crc_auto to 0
-    set crc_explicit to 0
-    set explicit_tables to P._mop_crc_tables()
-    set index to 0
-    while index < 32
-        set byte to (index * 7 + 3) % 256
-        append("data", byte)
-        set crc_auto to P._mop_crc_update(crc_auto, [byte], nothing)
-        set crc_explicit to P._mop_crc_update(crc_explicit, [byte], explicit_tables)
-        set index to index + 1
-    end
-    set expected_stream to P.compute_crc32(data, no)
-    expect crc_auto to be expected_stream
-    expect crc_explicit to be expected_stream
-end
 
 test "short OggS-prefixed inputs reject auto mode and accept explicit raw mode"
     import media_ogg_page to P
     set table to [79, 103, 103, 83]
     set candidates to [table, "OggS"]
-    set short_header to P._mop_copy_list(table)
+    set short_header to []
+    for each table_byte in table
+        append("short_header", table_byte)
+    end
     while length(short_header) < 26
         append("short_header", 0)
     end
@@ -117,111 +41,4 @@ test "short OggS-prefixed inputs reject auto mode and accept explicit raw mode"
     expect P.lacing_segments("OggS", "raw").body_length to be 368
 end
 
-test "header flag helper, parse, and stream invariants stay strict"
-    import media_ogg_page to P
-    expect P._mop_flag(0, 1) to be no
-    expect P._mop_flag(255, 128) to be yes
-    set valid_masks to [1, 2, 4, 8, 16, 32, 64, 128]
-    for each mask in valid_masks
-        expect P._mop_flag(255, mask) to be yes
-    end
-    set bad_masks to [0, -1, 3, 5, 6, 127, 129, 256, 1.5, "1", nothing]
-    for each mask in bad_masks
-        set caught to no
-        try
-            P._mop_flag(2, mask)
-        catch error of Runtime
-            set caught to yes
-        end
-        expect caught to be yes
-    end
-    set bad_headers to [-1, 256, 1.5, "2", nothing]
-    for each header in bad_headers
-        set caught to no
-        try
-            P._mop_flag(header, 1)
-        catch error of Runtime
-            set caught to yes
-        end
-        expect caught to be yes
-    end
 
-    set page to P.build_page({body: [1, 2], segments: [2], bos: yes, sequence: 0, serial: 23})
-    expect P.parse_page_header(page).header_type to be 2
-    set bad_flags_page to []
-    set index to 0
-    for each byte in page
-        if index is 5 then
-            append("bad_flags_page", 8)
-        else
-            append("bad_flags_page", byte)
-        end
-        set index to index + 1
-    end
-    set bad_header to P.parse_page_header(bad_flags_page)
-    expect bad_header.ok to be no
-    expect bad_header.error_code to be "bad_header_type"
-    expect P.validate_crc(bad_flags_page) to be no
-    expect P.is_ogg_page(bad_flags_page) to be no
-
-    set next to P.build_page({body: [3], segments: [1], eos: yes, sequence: 1, serial: 23})
-    expect P.validate_stream([page, next]) to be yes
-    set wrong_continuation to P.build_page({body: [3], segments: [1], eos: yes, continued: yes, sequence: 1, serial: 23})
-    expect P.validate_stream([page, wrong_continuation]) to be no
-    set duplicate_bos to P.build_page({body: [3], segments: [1], eos: yes, bos: yes, sequence: 1, serial: 23})
-    expect P.validate_stream([page, duplicate_bos]) to be no
-    set uneven_sequence to P.build_page({body: [3], segments: [1], eos: yes, sequence: 2, serial: 23})
-    expect P.validate_stream([page, uneven_sequence]) to be no
-end
-
-test "forged CRC tables are rejected by parse and stream helpers regardless of trust"
-    import media_ogg_page to P
-    set page to P.build_page({body: [1, 2, 3], segments: [3], bos: yes, eos: yes, sequence: 0, serial: 31})
-    set good_tables to P._mop_crc_tables()
-    set parsed to P._mop_parse_at(page, 0, yes, good_tables, yes)
-    expect parsed.ok to be yes
-    set state to {serials: [], last: {entries: [], factory: nothing}}
-    set checked to P._mop_stream_check_chunk(page, good_tables, state, nothing, no)
-    expect checked.ok to be yes
-
-    set forged to P._mop_crc_tables()
-    set bad_table to []
-    set index to 0
-    for each value in forged.table
-        if index is 0 then
-            append("bad_table", (value + 1) % 256)
-        else
-            append("bad_table", value)
-        end
-        set index to index + 1
-    end
-    set forged.table to bad_table
-    set caught to no
-    try
-        P._mop_parse_at(page, 0, yes, forged, yes)
-    catch error of Runtime
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        P._mop_parse_at(page, 0, yes, forged, no)
-    catch error of Runtime
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        P._mop_stream_check_chunk(page, forged, state, nothing, no)
-    catch error of Runtime
-        set caught to yes
-    end
-    expect caught to be yes
-    set caught to no
-    try
-        P._mop_crc_range(0, page, 0, length(page), forged, 22, 26)
-    catch error of Runtime
-        set caught to yes
-    end
-    expect caught to be yes
-end

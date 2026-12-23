@@ -68,50 +68,118 @@ test "multiple maximum pages survive fragmented chunks under the stream budget"
     expect P.validate_stream_chunks(chunks) to be yes
 end
 
-test "capture and build option whitelists are immutable literals"
+test "capture and build option whitelists reject near-miss and adversarial keys"
     import media_ogg_page to P
-    set capture_blocked to no
-    try
-        set capture to P.OGG_CAPTURE
-    catch error of Runtime
-        set capture_blocked to yes
+    set unknown_options to [
+        {bogus_option: 1},
+        {body_bytes: [1]},
+        {Body: [1]},
+        {serial_number_extra: 1},
+        {header_flag: 2},
+        {granule_pos: 0},
+        {page_sequence_no: 0},
+        {lacing_table: [1]},
+        {synthesize_bod: yes},
+        {body: [1], unknown_extra: 2}
+    ]
+    for each options in unknown_options
+        set caught to no
+        set message to ""
+        try
+            P.build_page(options)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_ogg_page") to be yes
+        expect text.contains(message, "unknown build_page option") to be yes
     end
-    expect capture_blocked to be yes
 
-    set keys_blocked to no
-    try
-        set build_keys to P.OGG_BUILD_PAGE_KEYS
-    catch error of Runtime
-        set keys_blocked to yes
+    // Unknown stream option records fail closed instead of silently falling
+    // back to defaults.
+    set page to P.build_page({body: [1], segments: [1], bos: yes, eos: yes, serial: 1, sequence: 0})
+    set unknown_stream_options to [
+        {bogus_option: yes},
+        {require_eos: yes, unknown_extra: yes},
+        {strict_granule: no, extra_flag: no},
+        {require_end_of_stream: yes, strict_granule_positions: no, unexpected: yes}
+    ]
+    for each options in unknown_stream_options
+        set caught to no
+        set message to ""
+        try
+            P.validate_stream(page, options)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_ogg_page") to be yes
+        expect text.contains(message, "unknown stream option") to be yes
     end
-    expect keys_blocked to be yes
 
-    // Capture validation still rejects a near-miss and accepts a real page.
-    set fake to [79, 103, 103, 84]
-    while length(fake) < 27
-        append("fake", 0)
+    // Conflicting aliases are still rejected rather than resolved by order.
+    set conflict_caught to no
+    set conflict_message to ""
+    try
+        P.build_page({body: [1], data: [2], segments: [1]})
+    catch error of Runtime
+        set conflict_caught to yes
+        set conflict_message to to_text(error)
     end
-    expect P.is_ogg_page(fake) to be no
-    set page to P.build_page({body: [1], segments: [1], serial: 1, sequence: 0})
+    expect conflict_caught to be yes
+    expect text.contains(conflict_message, "media_ogg_page") to be yes
+
+    // Capture validation accepts real OggS pages and rejects near-miss magic.
     expect P.is_ogg_page(page) to be yes
+    set bad_capture to []
+    set index to 0
+    for each byte in page
+        if index is 0 then
+            append("bad_capture", 78)
+        else
+            append("bad_capture", byte)
+        end
+        set index to index + 1
+    end
+    expect P.is_ogg_page(bad_capture) to be no
+    set short_capture to [79, 103, 103, 84]
+    expect P.is_ogg_page(short_capture) to be no
+    set capture_const_blocked to no
+    try
+        set leaked to P.OGG_CAPTURE_TEXT
+    catch error of Runtime
+        set capture_const_blocked to yes
+    end
+    expect capture_const_blocked to be yes
 
-    // Every documented alias still passes the immutable whitelist.
+    // Every documented alias group still produces the same page bytes.
+    set base_page to P.build_page({body: [9], segments: [1], granule_position: 0, serial: 1, sequence: 0})
     set alias_page to P.build_page({
         stream_structure_version: 0,
-        header_flags: 2,
         data: [9],
         lacing: [1],
         granule: 0,
         serial_number: 1,
         page_sequence: 0
     })
+    expect alias_page to be base_page
     expect P.is_ogg_page(alias_page) to be yes
 
-    set caught to no
-    try
-        P.build_page({bogus_option: 1})
-    catch error of Runtime
-        set caught to yes
-    end
-    expect caught to be yes
+    set flagged_page to P.build_page({body: [9], segments: [1], header_flags: 2, serial: 1, sequence: 0})
+    set flag_alias_page to P.build_page({payload: [9], segment_table: [1], beginning_of_stream: yes, stream_serial: 1, sequence_number: 0})
+    expect flag_alias_page to be flagged_page
+    set payload_alias_page to P.build_page({payload: [9], lacing: [1], bos: yes, stream_serial_number: 1, seq: 0})
+    expect payload_alias_page to be flagged_page
+
+    // Mutating caller-owned option lists after build_page cannot change the
+    // emitted page bytes.
+    set input_body to [9]
+    set mutating_options to {body: input_body, segments: [1], serial: 1, sequence: 0}
+    set built to P.build_page(mutating_options)
+    append("input_body", 7)
+    set mutating_options.body to input_body
+    expect built to be base_page
+    expect length(built) to be 29
 end

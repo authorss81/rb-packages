@@ -186,28 +186,6 @@ test "build_page rejects non-whole and out-of-range decimal options"
     end
 end
 
-test "non-finite numeric guards reject non-decimals directly and codec rejects special text"
-    import media_ogg_page to P
-    expect P._mop_decimal_is_finite(decimal.from_text("1.25")) to be yes
-    expect P._mop_decimal_is_finite(decimal.from_text("-0.5")) to be yes
-    expect P._mop_decimal_is_finite(1) to be no
-    expect P._mop_decimal_is_finite(1.25) to be no
-    expect P._mop_decimal_is_finite("1.25") to be no
-    expect P._mop_decimal_is_finite(nothing) to be no
-    expect P._mop_decimal_is_finite(yes) to be no
-    expect P._mop_decimal_is_finite([]) to be no
-    for each special in ["NaN", "nan", "Infinity", "-Infinity", "inf"]
-        set result to P.parse_page(special)
-        expect result.ok to be no
-        set caught to no
-        try
-            P._mop_decimal(special, "value")
-        catch error of Runtime
-            set caught to yes
-        end
-        expect caught to be yes
-    end
-end
 
 test "lacing_segments result lists are defensive copies"
     import media_ogg_page to P

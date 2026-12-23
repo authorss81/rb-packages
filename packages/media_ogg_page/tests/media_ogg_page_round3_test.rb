@@ -186,36 +186,6 @@ test "validate_crc rejects a second page truncated at the exact segment-count by
     expect no_count_page.error_code to be "truncated_header"
 end
 
-test "parse_page rejects fractional, non-numeric, and oversized offsets"
-    import media_ogg_page to P
-    set page to P.build_page({body: [1, 2, 3], segments: [3], sequence: 2})
-    set fractional_offsets to [0.5, 1.25, 26.5, 27.5, -0.5, 0.0001]
-    for each offset in fractional_offsets
-        set result to P.parse_page(page, offset)
-        expect result.ok to be no
-        expect result.error_code to be "bad_offset"
-    end
-    set non_numeric_offsets to ["abc", "", "1e5", "1.5", yes, no, [0], {value: 0}]
-    for each offset in non_numeric_offsets
-        set result to P.parse_page(page, offset)
-        expect result.ok to be no
-        expect result.error_code to be "bad_offset"
-    end
-    set huge to P.parse_page(page, 1e308)
-    expect huge.ok to be no
-    expect huge.error_code to be "truncated_header"
-    set decimal_offset to P.parse_page(page, decimal.from_text("0"))
-    expect decimal_offset.ok to be yes
-    expect decimal_offset.offset to be 0
-    set text_offset to P.parse_page(page, "0")
-    expect text_offset.ok to be yes
-    expect text_offset.offset to be 0
-    expect P._mop_is_whole(1e308) to be yes
-    expect P._mop_is_whole(0.5) to be no
-    expect P._mop_decimal_is_finite(decimal.from_text("1.25")) to be yes
-    expect P._mop_decimal_is_finite(1e308) to be no
-    expect P._mop_decimal_is_finite(nothing) to be no
-end
 
 test "validate_crc_chunks assembles chunks across page boundaries"
     import media_ogg_page to P

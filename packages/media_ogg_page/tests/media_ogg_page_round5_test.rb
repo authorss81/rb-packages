@@ -192,7 +192,7 @@ test "build_page rejects conflicting aliases and preserves header_type precedenc
     expect consistent_zero.eos to be no
 end
 
-test "validate_crc_chunks accounts for UTF-8 byte length before type errors"
+test "validate_crc_chunks raises malformed byte elements before budget overflow"
     import media_ogg_page to P
     set emoji_chunk to text.join(["😀", "😀", "😀", "😀", "😀", "😀", "😀", "😀"], "")
     set repeats to 2040
@@ -217,7 +217,6 @@ test "validate_crc_chunks accounts for UTF-8 byte length before type errors"
     catch error of Runtime
         set caught to yes
     end
-    expect caught to be no
-    expect result to be no
+    expect caught to be yes
     expect P.validate_crc_chunks(["😀"]) to be no
 end
