@@ -98,7 +98,13 @@ fallback because that API is not guaranteed CSPRNG-backed across hosts and may
 emit predictable time/MAC-based UUIDv1 values. Three distinct v4 samples are
 hashed as lowercase canonical hex with SHA-256; malformed, non-v4, missing,
 extra, or repeated samples fail closed and are retried a bounded number of
-times. The `_x_secure_random_from`, `_x_secure_random_bytes_from`, and
+times. The entropy-health check is a fail-closed statistical screening
+heuristic (distinct-byte floor, byte-sum/mean window, octant and residue
+diversity, repeated-half collision bound, and adjacent-step run bound), not a
+proof of entropy; production trust still rests on the host getrandom(2)/
+arc4random/BCryptGenRandom binding behind `uuid.generate()`, and the contract
+explicitly reports `entropy_health_check_is_proof: no` and
+`direct_os_csprng_binding: no`. The `_x_secure_random_from`, `_x_secure_random_bytes_from`, and
 `_x_secure_random_check` deterministic seams keep the same strict canonical-v4
 contract for fixed vectors and failure-injection tests, without bypassing
 validation, and require an explicit per-call test-only capability from
@@ -194,7 +200,15 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   bytes and canonical `u` coordinate before dispatching to the internal
   truly branchless `_x_bl_ladder_loop`, and every module-visible
   `_x_hot_*_core` validates its exact limb widths, finite/integer ranges, and
-  canonical inputs at entry. Because Redblue has no module privacy every
+  canonical inputs at entry. Public `x25519`/`x25519_base` decode 32-byte peer
+  coordinates per RFC 7748: the high bit of the last byte is masked and
+  non-canonical values are reduced modulo `p = 2^255 - 19` before entering the
+  ladder. Module-visible internal ladder seams (`_x_ladder_branchless`,
+  `_x_ladder_core`, `_x_bl_ladder_run`, and the guarded `_x_blc_*` cores)
+  enforce a stricter internal contract and require an already canonical 11-limb
+  field element strictly below `p`; non-canonical limb inputs fail closed there
+  by design. `x25519_coordinate_decoding_contract()` publishes both sides of
+  this contract. Because Redblue has no module privacy every
   reachable seam enforces its own public boundary directly: hot
   reduction/fold cores reject non-zero residual carries and extra-limb
   overflow fail-closed instead of discarding them, and every hot core
@@ -322,9 +336,18 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   other values such as `1` or `"yes"` with a distinct error instead of falling
   through to the live path. Malformed, non-v4, duplicate, or low-diversity
   host samples are retried a bounded four times and then fail closed.
-  Candidate UUID text passed to `_x_os_random_uuid_from` is length-bounded to
-  128 characters before `trim()` so an oversized caller-controlled whitespace
-  string cannot force an unbounded trim/copy. Keypair construction from raw
+  The entropy-health helper also rejects deterministic patterns with many
+  distinct bytes (for example sequential, mirrored, arithmetic-progression, or
+  bucket-clustered layouts) through sum/mean, bucket/residue diversity,
+  repeated-half, and adjacent-step screens; this reduces the gap of a pure
+  distinct-byte count but remains a heuristic rather than proof of entropy.
+  Caller-supplied `source`/`unit` diagnostic strings are rendered through the
+  bounded printable-ASCII sanitizer (`_x_diag_text`, 64-character cap) before
+  interpolation, preventing log injection (newlines, tabs, quotes,
+  backslashes) and oversized error reasons; non-text values fail closed with
+  fixed short reasons. Candidate UUID text passed to `_x_os_random_uuid_from`
+  is length-bounded to 128 characters before `trim()` so an oversized
+  caller-controlled whitespace string cannot force an unbounded trim/copy. Keypair construction from raw
   bytes is exposed as `_x_keypair_from_raw` for deterministic tests behind the
   same explicit test-only capability guard; it and `_x_keypair_record_parts`
   are documented internal seams because Redblue has no module privacy
@@ -377,10 +400,21 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   over validated bytes; keypair alias and public-key consistency checks use
   `_x_bl_bytes_equal`, `_x_bl_clamp_bytes`, and the branchless ladder core.
   This removes source-level value branches but still makes no interpreter-level
-  constant-time claim. `_x_validate_limbs` enforces the strict base-`2^24`
-  bound (`limb < 16777216`) and rejects huge finite values such as `1.0e308`
-  instead of admitting values that would overflow limb arithmetic. Byte
-  outputs normalize IEEE-754 negative zero to positive zero. The
+  constant-time claim. Secret byte and limb validation paths (`_x_is_byte`,
+  `_x_material_bytes`, `_x_validate_limbs`, `_x_validate_field_limbs`,
+  `_x_validate_bounded_limbs`, `_x_validate_coeffs`, `_x_guard_limbs`,
+  `_x_guard_canonical_field`, `_x_guard_below_2p_field`, and
+  `_x_is_canonical_ok`) aggregate validity through arithmetic masks and
+  fixed-schedule subtraction borrows, then branch once on the aggregate
+  failure result; diagnostic indices are computed arithmetically without
+  branch-per-byte/per-limb value tests. `_x_validate_limbs` enforces the strict
+  base-`2^24` bound (`limb < 16777216`) and rejects huge finite values such as
+  `1.0e308` instead of admitting values that would overflow limb arithmetic.
+  Byte outputs normalize IEEE-754 negative zero to positive zero. These
+  source-level mask properties are not a bytecode- or interpreter-level
+  constant-time guarantee (`constant_time_verified: no`); timing validation
+  requires an audited native backend and the pure-VM entry points remain
+  non-production. The
   `*_fast_core` hot-path functions are documented non-production seams: they
   validate inputs at every module-visible entry and intentionally skip repeated
   per-limb validation only inside internal ladder steps. `_x_ladder_hot_path_contract()`
@@ -420,9 +454,13 @@ expect X.x25519_is_all_zero_total([0, 0, 0]) to be no
   `x25519_production_secret_use_allowed`, `x25519_production_shared_secret`,
   `x25519_production_public_key`, and `x25519_production_keypair`), plus the
   non-erasure hygiene/policy helpers (`x25519_zero_replacement`, `x25519_wipe`,
-  `x25519_zeroization_supported`, `x25519_secret_hygiene_contract`, and
-  `x25519_legacy_api_contract`); implementation constants are module-level
-  immutable `constant` values.
+  `x25519_zeroization_supported`, `x25519_secret_hygiene_contract`,
+  `x25519_legacy_api_contract`, `x25519_coordinate_decoding_contract`, and
+  `x25519_random_source_contract`); implementation constants are module-level
+  immutable `constant` values. The legacy contract explicitly states that
+  pure-VM validation is not constant-time
+  (`secret_validation_constant_time_claim: no`), and the security boundary
+  continues to deny production use and native constant-time guarantees.
 
 ## Attribution
 
