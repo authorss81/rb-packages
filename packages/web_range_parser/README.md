@@ -55,7 +55,9 @@ Important result fields:
 | --- | --- |
 | `ok` | `yes` only when satisfiable ranges were produced |
 | `valid` | `yes` for both ranges and unsatisfiable requests, `no` for syntax errors |
-| `kind` / `type` | `"ranges"`, `"unsatisfiable"`, or `"malformed"` |
+| `kind` / `type` | `"ranges"`, `"unsatisfiable"`, `"unsupported"`, or `"malformed"` |
+| `ignored` / `ignore` | `yes` for an unsupported range unit, which RFC 7233 says to ignore with status `200` |
+| `untrusted_unit` | raw unsupported unit text for diagnostics only; never placed in `reason` or `message` |
 | `malformed` | `yes` for syntax failures, including injection and overflow |
 | `unsatisfiable` | `yes` when syntax is valid but no requested byte is available |
 | `satisfiable` | `yes` for ranges, `no` otherwise |
@@ -66,7 +68,7 @@ Important result fields:
 | `content_length` | number of bytes selected by the merged ranges |
 | `resource_length` / `total` | supplied resource length, or `nothing` |
 | `status` / `status_code` | `206` for ranges, `416` for unsatisfiable, `400` for syntax |
-| `error` | `"syntax"`, `"unsatisfiable"`, or `nothing` |
+| `error` | `"syntax"`, `"unsatisfiable"`, `"unsupported"`, or `nothing` |
 | `reason` / `message` | human-readable detail |
 
 Examples:
@@ -91,8 +93,11 @@ Reversed positions such as `bytes=10-5` and zero-length suffixes are treated
 as unsatisfiable, not as syntax errors. Syntax rejections include negative or
 signed positions, non-decimal values,
 integers above the Redblue safe integer range (`9007199254740991`), empty
-specifications, unsupported units, more than 100 ranges, control bytes, NUL,
-and CR/LF header injection. The largest safe integer is accepted.
+specifications, more than 100 ranges, control bytes, NUL,
+and CR/LF header injection. The largest safe integer is accepted. A non-empty
+unsupported range unit such as `items=0-1` is ignored per RFC 7233: it returns
+kind `"unsupported"` with `ignored: yes`, fixed `reason`/`message` text, status
+`200`, and the raw unit only in the untrusted diagnostic field `untrusted_unit`.
 
 `parse_range_header_strict` has the same return shape but raises a catchable
 error for malformed syntax; unsatisfiable requests still return 416 metadata.
@@ -132,12 +137,22 @@ expect R.is_satisfiable("bytes=1000-", 500) to be no
 expect R.is_satisfiable("bytes=abc", 500) to be no
 ```
 
-## `parse_if_range(value, current_validator)`
+## `parse_if_range(value, current_validator, reference_year)`
 
 Parses an `If-Range` validator and optionally compares it with a current
 validator. A valid `If-Range` value is either a quoted entity-tag or an
 HTTP-date. Strong ETags can match; weak ETags are recognized but never match
 for `If-Range`, as required by RFC 7233.
+
+HTTP-date times use `00:00:00`–`23:59:59` (second `60` is rejected).
+RFC 850 two-digit years follow RFC 7231's sliding 50-year rule relative to the
+optional `reference_year`. When `reference_year` is omitted it is derived from
+the current UTC year via `time.now()`, so the window does not drift with a
+hardcoded year. With reference year 2026, `69` is `2069`, `76` is `2076`, and
+`77` is `1977`. Pass an explicit whole-number `reference_year` between 1 and
+9999 to pin deterministic behaviour for other dates; any other explicit value
+(for example a float, string, or out-of-range year) raises a catchable package
+error.
 
 ```redblue
 set strong to R.parse_if_range("\"abc\"")
@@ -155,8 +170,11 @@ expect date.kind to be "date"
 
 Result fields include `kind` (`"etag"`, `"date"`, `"empty"`, or
 `"malformed"`), `valid`, `etag`, `date`, `weak`, `strong`, `matches`,
-`use_range`, and the suggested `status`. When `matches` is `no`, the caller
-should ignore `Range` and serve the full representation with status `200`.
+`use_range`, `error`, and the suggested `status`. `error` is `"syntax"` for
+`"malformed"` and `"empty"` values and `nothing` for valid validators, matching
+the string-or-`nothing` error schema of `parse_range_header`. When `matches`
+is `no`, the caller should ignore `Range` and serve the full representation
+with status `200`.
 
 ## `format_content_range(...)`
 
@@ -171,7 +189,10 @@ expect R.format_content_range({start: 10, last: 19}, 100) to be "bytes 10-19/100
 expect R.format_content_range(missing) to be "bytes */500"
 ```
 
-Invalid starts, ends, or totals raise a catchable package error.
+Invalid starts, ends, or totals, a non-list `merged`/`merged_ranges`/`ranges`
+field, non-record range entries, and multiple merged ranges raise a catchable
+package error. The numeric and record forms take at most three positional
+arguments in total (a trailing non-`nothing` fourth argument is rejected).
 
 ## Attribution
 

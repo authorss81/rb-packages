@@ -174,7 +174,7 @@ end
 
 test "empty and structurally invalid headers are rejected"
     import web_range_parser to R
-    set values to ["", " ", "bytes", "bytes=", "bytes=,", "bytes=0-1,", "items=0-1", "0-1", "bytes=0 - 1"]
+    set values to ["", " ", "bytes", "bytes=", "bytes=,", "bytes=0-1,", "=0-1", "0-1", "bytes=0 - 1"]
     for each value in values
         set result to R.parse_range_header(value, 500)
         expect result.kind to be "malformed"
@@ -188,6 +188,13 @@ test "header injection and control bytes are rejected"
     for each value in values
         set result to R.parse_range_header(value, 500)
         expect result.kind to be "malformed"
+        expect result.error to be "syntax"
+    end
+    set non_ascii_values to ["bytes=0-1é", "bytes=0-1😀", "bytes=é0-1", "bytes=0-1\u007f"]
+    for each value in non_ascii_values
+        set result to R.parse_range_header(value, 500)
+        expect result.kind to be "malformed"
+        expect result.status to be 400
         expect result.error to be "syntax"
     end
 end
@@ -245,6 +252,7 @@ test "parsing without a length keeps open and suffix specifications"
     expect result.ranges[1].last to be nothing
     expect collections.field(result.ranges[2], "suffix") to be 100
     expect result.resource_length to be nothing
+    expect result.content_length to be nothing
 end
 
 test "normalize_ranges sorts clamps and filters"
@@ -360,35 +368,41 @@ test "format_content_range rejects invalid numeric ranges"
     set caught to no
     try
         R.format_content_range(10, 9, 100)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
+        set caught_message to to_text(failure.message)
     end
     expect caught to be yes
+    expect contains(caught_message, "content range end must not be less than its start") to be yes
     set caught to no
     try
         R.format_content_range(0, 100, 100)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
+        set caught_message to to_text(failure.message)
     end
     expect caught to be yes
+    expect contains(caught_message, "content range end must be less than the resource length") to be yes
 end
 
 test "invalid resource lengths are rejected"
     import web_range_parser to R
-    set caught to no
-    try
-        R.parse_range_header("bytes=0-1", -1)
-    catch problem
-        set caught to yes
+    set invalid_lengths to [-1, 1.5, 9007199254740992, 0 - 9007199254740992, yes, "100"]
+    for each invalid_length in invalid_lengths
+        set caught to no
+        try
+            R.parse_range_header("bytes=0-1", invalid_length)
+        catch error of Runtime failure
+            set caught to yes
+            set caught_message to to_text(failure.message)
+        end
+        expect caught to be yes
+        expect contains(caught_message, "resource length must be a non-negative whole number in the safe integer range") to be yes
     end
-    expect caught to be yes
-    set caught to no
-    try
-        R.parse_range_header("bytes=0-1", 1.5)
-    catch problem
-        set caught to yes
-    end
-    expect caught to be yes
+    expect R.parse_range_header("bytes=0-1", nothing).kind to be "ranges"
+    set max_result to R.parse_range_header("bytes=0-1", 9007199254740991)
+    expect max_result.kind to be "ranges"
+    expect max_result.content_range to be "bytes 0-1/9007199254740991"
 end
 
 test "strict parsing raises only for malformed syntax"
@@ -398,10 +412,12 @@ test "strict parsing raises only for malformed syntax"
     set caught to no
     try
         R.parse_range_header_strict("bytes=abc", 100)
-    catch problem
+    catch error of Runtime failure
         set caught to yes
+        set caught_message to to_text(failure.message)
     end
     expect caught to be yes
+    expect contains(caught_message, "byte range must contain exactly one '-'") to be yes
     set unsat to R.parse_range_header_strict("bytes=1000-", 100)
     expect unsat.kind to be "unsatisfiable"
     expect unsat.status to be 416
@@ -442,13 +458,13 @@ end
 
 test "If-Range accepts IMF-fixdate RFC 850 and asctime forms"
     import web_range_parser to R
-    set imf to R.parse_if_range("Sun, 06 Nov 1994 08:49:37 GMT")
+    set imf to R.parse_if_range("Sun, 06 Nov 1994 08:49:37 GMT", nothing, 1994)
     expect imf.kind to be "date"
     expect imf.valid to be yes
-    set rfc850 to R.parse_if_range("Sunday, 06-Nov-94 08:49:37 GMT")
+    set rfc850 to R.parse_if_range("Sunday, 06-Nov-94 08:49:37 GMT", nothing, 1994)
     expect rfc850.kind to be "date"
     expect rfc850.valid to be yes
-    set asctime to R.parse_if_range("Sun Nov  6 08:49:37 1994")
+    set asctime to R.parse_if_range("Sun Nov  6 08:49:37 1994", nothing, 1994)
     expect asctime.kind to be "date"
     expect asctime.valid to be yes
     expect asctime.date to be "Sun Nov  6 08:49:37 1994"
@@ -482,9 +498,9 @@ test "If-Range date comparison normalizes equivalent HTTP-date forms"
     set imf to "Sun, 06 Nov 1994 08:49:37 GMT"
     set asctime to "Sun Nov  6 08:49:37 1994"
     set rfc850 to "Sunday, 06-Nov-94 08:49:37 GMT"
-    expect R.parse_if_range(imf, asctime).matches to be yes
-    expect R.parse_if_range(asctime, rfc850).matches to be yes
-    expect R.parse_if_range(imf, "Sun, 06 Nov 1994 08:49:38 GMT").matches to be no
-    expect R.parse_if_range(imf, "Mon, 07 Nov 1994 08:49:37 GMT").matches to be no
-    expect R.parse_if_range(imf, "not a date").matches to be no
+    expect R.parse_if_range(imf, asctime, 1994).matches to be yes
+    expect R.parse_if_range(asctime, rfc850, 1994).matches to be yes
+    expect R.parse_if_range(imf, "Sun, 06 Nov 1994 08:49:38 GMT", 1994).matches to be no
+    expect R.parse_if_range(imf, "Mon, 07 Nov 1994 08:49:37 GMT", 1994).matches to be no
+    expect R.parse_if_range(imf, "not a date", 1994).matches to be no
 end
