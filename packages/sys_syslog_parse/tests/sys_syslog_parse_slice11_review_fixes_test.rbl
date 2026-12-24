@@ -28,7 +28,9 @@ test "slice11: canonical RFC 3164 messages parse without a space after PRI"
     expect iso.message to be "ok"
     set missing_ts_sep to S.parse_rfc3164("<34>Oct 11 22:14:15host app: hi")
     expect missing_ts_sep.ok to be no
-    expect missing_ts_sep.timestamp to be "Oct 11 22:14:15"
+    expect missing_ts_sep.timestamp to be nothing
+    expect missing_ts_sep.timestamp_format to be nothing
+    expect missing_ts_sep.safe_timestamp to be nothing
     expect missing_ts_sep.hostname to be nothing
     set no_pri to S.parse_rfc3164("Oct 11 22:14:15 host app: hi")
     expect no_pri.ok to be no
@@ -38,7 +40,7 @@ test "slice11: Unicode Cf and default-ignorable characters are detected and esca
     import sys_syslog_parse to S
     // U+034F CGJ, U+115F/U+1160 Hangul fillers, U+17B4/U+17B5 Khmer vowels,
     // U+3164/U+FFA0 Hangul fillers, U+2065, U+FFF0-U+FFF8, U+180E, U+200B.
-    set codes to [847, 4448, 4449, 6068, 6069, 12644, 65440, 8293, 65520, 65528, 6158, 8203]
+    set codes to [847, 4447, 4448, 6068, 6069, 12644, 65440, 8293, 65520, 65528, 6158, 8203]
     for each code in codes
         // Build the character from its UTF-8 byte sequence.
         set b0 to 0
@@ -69,17 +71,31 @@ test "slice11: Unicode Cf and default-ignorable characters are detected and esca
         expect parsed.ok to be no
         expect parsed.has_control to be yes
         expect "message" is in parsed.control_fields to be yes
-        expect parsed.message is nothing to be no
+        expect parsed.message to be nothing
+        expect parsed.raw_message to be nothing
         expect parsed.safe_message is nothing to be no
         expect text.index_of(parsed.safe_message, ch) to be nothing
         set routed_5424 to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - - pre" + ch + "post")
         expect routed_5424.ok to be no
         expect routed_5424.has_control to be yes
         expect "message" is in routed_5424.control_fields to be yes
+        expect routed_5424.message to be nothing
         expect routed_5424.safe_message is nothing to be no
         expect text.index_of(routed_5424.safe_message, ch) to be nothing
         set pri to S.parse_priority("<34>" + ch)
         expect pri.ok to be no
         expect pri.has_control to be yes
     end
+    // U+1161 HANGUL JUNGSEONG A is legitimate text, not a control character.
+    set vowel to bytes.text([225, 133, 161])
+    set clean_vowel to S.parse_syslog("<34>Oct 11 22:14:15 host app: pre" + vowel + "post")
+    expect clean_vowel.ok to be yes
+    expect clean_vowel.has_control to be no
+    expect clean_vowel.input_has_control to be no
+    expect clean_vowel.message to be "pre" + vowel + "post"
+    expect clean_vowel.safe_message to be "pre" + vowel + "post"
+    set clean_vowel_5424 to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - - pre" + vowel + "post")
+    expect clean_vowel_5424.ok to be yes
+    expect clean_vowel_5424.has_control to be no
+    expect clean_vowel_5424.message to be "pre" + vowel + "post"
 end

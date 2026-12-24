@@ -103,12 +103,12 @@ test "slice6: invalid-byte-list expansion is capped after decoding"
     set parsed to S.parse_syslog(invalid_bytes)
     expect parsed.ok to be no
     expect parsed.error is nothing to be no
-    expect parsed.oversized_input to be yes
+    expect parsed.oversized_input to be no
     expect parsed.invalid_utf8 to be yes
     expect parsed.input_length to be 262144
-    expect "input exceeds the maximum supported length" is in parsed.errors to be yes
+    expect "input exceeds the maximum supported length" is in parsed.errors to be no
     set routed to S.parse_rfc5424(invalid_bytes)
-    expect routed.oversized_input to be yes
+    expect routed.oversized_input to be no
     expect routed.invalid_utf8 to be yes
     expect routed.input_length to be 262144
 end

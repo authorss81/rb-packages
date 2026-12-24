@@ -152,3 +152,29 @@ test "slice10: whole-input control detection scans the bounded oversized prefix"
     expect trailing_priority.error is nothing to be no
     expect trailing_priority.has_control to be no
 end
+
+test "slice10: control-bearing raw fields clear while safe aliases remain"
+    import sys_syslog_parse to S
+    set nul to bytes.text([0])
+    set bidi to bytes.text([226, 128, 174])
+    set msg to S.parse_syslog("<34>Oct 11 22:14:15 host app: pre" + nul + "post")
+    expect msg.ok to be no
+    expect msg.has_control to be yes
+    expect msg.message to be nothing
+    expect msg.msg to be nothing
+    expect msg.raw_message to be nothing
+    expect msg.safe_message is nothing to be no
+    expect contains(msg.safe_message, "\\0") to be yes
+    expect contains(msg.safe_message, nul) to be no
+    set sd to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - [a k=\"" + bidi + "\"] body")
+    expect sd.ok to be no
+    expect sd.has_control to be yes
+    expect sd.structured_data to be nothing
+    expect sd.sd to be nothing
+    expect sd.structured_data_verbatim to be nothing
+    expect sd.structured_data_raw to be nothing
+    expect sd.structured_data_safe is nothing to be no
+    expect sd.structured_data_raw_safe is nothing to be no
+    expect contains(sd.structured_data_safe, "\\u202e") to be yes
+    expect contains(sd.structured_data_safe, bidi) to be no
+end

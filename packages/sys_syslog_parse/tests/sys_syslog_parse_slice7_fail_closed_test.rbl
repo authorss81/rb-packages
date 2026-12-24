@@ -56,7 +56,7 @@ test "slice7: oversized structured data never synthesizes a message"
     expect dirty.oversized_structured_data to be yes
     expect dirty.structured_data to be nothing
     expect dirty.structured_data_safe to be nothing
-    expect dirty.structured_data_raw is nothing to be no
+    expect dirty.structured_data_raw to be nothing
     expect dirty.has_control to be yes
     expect "structured_data_raw" is in dirty.control_fields to be yes
     expect dirty.structured_data_raw_safe is nothing to be no
@@ -117,7 +117,9 @@ test "slice7: RFC 3164 rejects incomplete host-only records"
         expect parsed.ok to be no
         expect parsed.error is nothing to be no
         expect parsed.confidence_label to be "low"
-        expect parsed.hostname to be "host"
+        expect parsed.hostname to be nothing
+        expect parsed.safe_hostname to be nothing
+        expect parsed.timestamp to be nothing
         expect parsed.tag to be nothing
         expect parsed.message to be nothing
         set routed to S.parse_syslog(candidate)

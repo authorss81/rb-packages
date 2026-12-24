@@ -17,7 +17,9 @@ test "sys_syslog_parse: priority boundaries and odd but valid inputs"
     expect S.parse_priority("<191>").facility to be 23
     expect S.parse_priority("<191>").severity to be 7
     expect S.parse_priority("<034>").priority to be 34
-    expect S.parse_priority("  <34>  ").priority to be 34
+    expect S.parse_priority("  <34>").priority to be 34
+    expect S.parse_priority("  <34>  ").ok to be no
+    expect S.parse_priority("<34> ").ok to be no
     expect S.parse_priority("<192>").ok to be no
     expect S.parse_priority("-1").ok to be no
     expect S.parse_priority(1.5).ok to be no
@@ -48,7 +50,8 @@ test "sys_syslog_parse: control bytes inside structured data and byte lists"
     set text to "<34>1 2024-01-02T03:04:05Z host app - - [x a=\"bad" + nul + "val\"] body"
     set parsed to S.parse_syslog(text)
     expect parsed.ok to be no
-    expect parsed.structured_data to be "[x a=\"bad" + nul + "val\"]"
+    expect parsed.structured_data to be nothing
+    expect parsed.structured_data_raw to be nothing
     expect parsed.has_control to be yes
     expect "structured_data" is in parsed.control_fields to be yes
     expect contains(parsed.structured_data_safe, "\\0") to be yes

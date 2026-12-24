@@ -13,7 +13,7 @@ test "slice8: structured_data_raw is control-scanned and safely escaped"
     expect parsed.has_control to be yes
     expect "structured_data_raw" is in parsed.control_fields to be yes
     expect parsed.structured_data to be nothing
-    expect parsed.structured_data_raw is nothing to be no
+    expect parsed.structured_data_raw is nothing to be yes
     expect parsed.structured_data_raw_safe is nothing to be no
     expect parsed.safe_structured_data_raw is nothing to be no
     expect contains(parsed.structured_data_raw_safe, "\\0") to be yes
@@ -54,14 +54,16 @@ test "slice8: byte-list decoded expansion is capped after UTF-8 replacement"
     expect length(invalid_bytes) to be 262144
     set parsed_syslog to S.parse_syslog(invalid_bytes)
     expect parsed_syslog.ok to be no
-    expect parsed_syslog.oversized_input to be yes
+    expect parsed_syslog.oversized_input to be no
     expect parsed_syslog.invalid_utf8 to be yes
     expect parsed_syslog.input_length to be 262144
     expect parsed_syslog.error is nothing to be no
-    expect "input exceeds the maximum supported length" is in parsed_syslog.errors to be yes
+    expect parsed_syslog.error to be "input contains invalid UTF-8 byte sequences"
+    expect "input exceeds the maximum supported length" is in parsed_syslog.errors to be no
+    expect "invalid_utf8" is in parsed_syslog.dirty_fields to be yes
     set parsed_5424 to S.parse_rfc5424(invalid_bytes)
     expect parsed_5424.ok to be no
-    expect parsed_5424.oversized_input to be yes
+    expect parsed_5424.oversized_input to be no
     expect parsed_5424.invalid_utf8 to be yes
     expect parsed_5424.input_length to be 262144
 end

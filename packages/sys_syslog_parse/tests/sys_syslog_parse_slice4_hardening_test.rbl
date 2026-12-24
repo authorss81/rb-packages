@@ -114,10 +114,10 @@ test "slice4: max-size invalid and multibyte byte lists convert safely"
     set ssp4_parsed to S.parse_syslog(ssp4_bytes)
     expect ssp4_parsed.ok to be no
     expect ssp4_parsed.error is nothing to be no
-    expect ssp4_parsed.oversized_input to be yes
+    expect ssp4_parsed.oversized_input to be no
     expect ssp4_parsed.invalid_utf8 to be yes
     expect ssp4_parsed.input_length to be 262144
-    expect "input exceeds the maximum supported length" is in ssp4_parsed.errors to be yes
+    expect "input exceeds the maximum supported length" is in ssp4_parsed.errors to be no
 end
 test "slice4: oversized byte-list input sets oversized_input"
     import sys_syslog_parse to S

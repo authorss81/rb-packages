@@ -157,7 +157,8 @@ test "review2: RFC 3164 header caps and tag lengths are enforced"
     set parsed_tag to S.parse_rfc3164("<34> Oct 11 22:14:15 host " + long_tag + ": hi")
     expect parsed_tag.ok to be no
     expect parsed_tag.tag to be nothing
-    expect parsed_tag.message to be "hi"
+    expect parsed_tag.message to be nothing
+    expect parsed_tag.raw_message to be nothing
 end
 
 test "review2: unterminated priority preserves rejected tail controls"
@@ -169,10 +170,11 @@ test "review2: unterminated priority preserves rejected tail controls"
     expect parsed.error is nothing to be no
     expect parsed.has_control to be yes
     expect length(parsed.control_fields) > 0 to be yes
-    expect parsed.raw_message to be raw
-    expect parsed.safe_raw_message is nothing to be no
-    expect contains(parsed.safe_raw_message, "\\0") to be yes
-    expect contains(parsed.safe_raw_message, nul) to be no
+    expect parsed.message to be nothing
+    expect parsed.raw_message to be nothing
+    expect parsed.safe_message to be nothing
+    expect parsed.safe_raw_message to be nothing
+    expect "input" is in parsed.control_fields to be yes
     expect parsed.confidence_label to be "low"
     set parsed_5424 to S.parse_rfc5424(raw)
     expect parsed_5424.ok to be no

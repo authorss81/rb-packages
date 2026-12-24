@@ -18,7 +18,8 @@ test "sys_syslog_parse: BOM and CRLF framing are handled without panic"
     expect bom_list.has_control to be no
     set crlf to S.parse_syslog("<34> Oct 11 22:14:15 host app: line\r\n")
     expect crlf.ok to be no
-    expect crlf.message to be "line\r\n"
+    expect crlf.message to be nothing
+    expect crlf.raw_message to be nothing
     expect crlf.has_control to be yes
     expect "message" is in crlf.control_fields to be yes
     expect contains(crlf.safe_message, "\\r") to be yes
@@ -95,7 +96,8 @@ test "sys_syslog_parse: Egyptian Hieroglyph Format Controls U+13430-U+13455 fail
         expect "message" is in parsed.control_fields to be yes
         expect parsed.error is nothing to be no
         expect contains(parsed.safe_message, ch) to be no
-        expect parsed.message to be "hi" + ch + "there"
+        expect parsed.message to be nothing
+        expect parsed.raw_message to be nothing
         expect contains(parsed.safe_message, "\\U000134") to be yes
         set priority to S.parse_priority("<34>" + ch)
         expect priority.ok to be no
