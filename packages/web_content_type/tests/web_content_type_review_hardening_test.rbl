@@ -678,3 +678,95 @@ test "parsed-shape records with nil aliases normalize consistently"
     end
     expect contains(malformed_message, "web_content_type: invalid_parameter:") to be yes
 end
+
+test "list-form parameters honor parameter_order across pairs and records"
+    import web_content_type as C
+    expect C.format_content_type({type: "text/plain", parameters: [["a", "1"], ["b", "2"]], parameter_order: ["b", "a"]}) to be "text/plain; b=2; a=1"
+    expect C.format_content_type({type: "text/plain", parameters: [["a", "1"], ["b", "2"], ["c", "3"]], parameter_order: ["c", "a"]}) to be "text/plain; c=3; a=1; b=2"
+    expect C.format_content_type({type: "text/plain", parameters: [["A", "1"], ["b", "2"]], parameter_order: ["a"]}) to be "text/plain; a=1; b=2"
+    expect C.format_content_type({type: "text/plain", parameters: [["b", "2"], ["a", "1"]], parameter_order: []}) to be "text/plain; b=2; a=1"
+    expect C.format_content_type({type: "text/plain", parameters: [["b", "2"], ["a", "1"]], parameter_order: ["missing"]}) to be "text/plain; b=2; a=1"
+    expect C.format_content_type({type: "text/plain", parameters: [["a", "1"], ["b", "2"], ["A", "3"]], parameter_order: ["b", "a"]}) to be "text/plain; b=2; a=1"
+    expect C.format_content_type({type: "text/plain", parameters: [{name: "b", value: "2"}, {name: "a", value: "1"}], parameter_order: ["a", "b"]}) to be "text/plain; a=1; b=2"
+    expect C.format_content_type({type: "text/plain", parameters: [["b", "2"], ["a", "1"]], parameter_order: ["b", "a"]}, nothing, {sort: no}) to be "text/plain; b=2; a=1"
+    expect C.format_content_type({type: "text/plain", parameters: [["b", "2"], ["a", "1"]], parameter_order: ["b", "a"]}, nothing, {sort: yes}) to be "text/plain; a=1; b=2"
+
+    set malformed_order_message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: [["a", "1"], ["b", "2"]], parameter_order: "bogus"})
+    catch error of Runtime failure
+        set malformed_order_message to lowercase(failure.message)
+    end
+    expect contains(malformed_order_message, "web_content_type: invalid_parameter:") to be yes
+    set malformed_list_message to ""
+    try
+        C.format_content_type({type: "text/plain", parameters: [["a", "1"], ["b", "2"]], parameter_order: [42]})
+    catch error of Runtime failure
+        set malformed_list_message to lowercase(failure.message)
+    end
+    expect contains(malformed_list_message, "web_content_type: invalid_parameter:") to be yes
+end
+
+test "raw record key budgets reject huge malformed key maps before lookup work"
+    import web_content_type as C
+    set names to []
+    set values to []
+    set index to 0
+    while index < 1000
+        set names to push(names, "bad key " + to_text(index))
+        set values to push(values, "v" + to_text(index))
+        set index to index + 1
+    end
+    set huge to collections.namedtuple(names, values)
+    set messages to []
+    try
+        C.get_parameter(huge, "x")
+    catch error of Runtime failure
+        set messages to push(messages, lowercase(failure.message))
+    end
+    try
+        C.has_parameter(huge, "x")
+    catch error of Runtime failure
+        set messages to push(messages, lowercase(failure.message))
+    end
+    try
+        C.get_charset(huge)
+    catch error of Runtime failure
+        set messages to push(messages, lowercase(failure.message))
+    end
+    try
+        C.format_content_type({type: "text/plain", parameters: huge})
+    catch error of Runtime failure
+        set messages to push(messages, lowercase(failure.message))
+    end
+    try
+        C.format_content_type(huge)
+    catch error of Runtime failure
+        set messages to push(messages, lowercase(failure.message))
+    end
+    expect length(messages) to be 5
+    for each message in messages
+        expect contains(message, "web_content_type: invalid_parameter:") to be yes
+        expect contains(message, "too many") to be yes
+    end
+
+    // Structural and malformed keys share the same raw-key budget, while a
+    // small malformed sibling still does not break lookup of valid keys.
+    set mixed_names to ["x", "charset"]
+    set mixed_values to ["1", "utf-8"]
+    set index to 0
+    while index < 127
+        set mixed_names to push(mixed_names, "bad key " + to_text(index))
+        set mixed_values to push(mixed_values, "bad")
+        set index to index + 1
+    end
+    set huge_mixed to collections.namedtuple(mixed_names, mixed_values)
+    set mixed_message to ""
+    try
+        C.get_parameter(huge_mixed, "x")
+    catch error of Runtime failure
+        set mixed_message to lowercase(failure.message)
+    end
+    expect contains(mixed_message, "web_content_type: invalid_parameter:") to be yes
+    expect contains(mixed_message, "too many") to be yes
+end
