@@ -133,7 +133,7 @@ test "security: CRLF size check applies after a single CR strip"
     end
     to osr_line_error(line)
         try
-            O.parse_line(line)
+            O.parse_line(line, 1)
         catch error of Runtime failure
             give back failure.message
         end
@@ -141,7 +141,7 @@ test "security: CRLF size check applies after a single CR strip"
     end
     // MAX content bytes + trailing CR on the raw line is accepted after strip.
     set osr_max_line to "ID=" + osr_repeat("a", 1048576 - 3)
-    set osr_entry to O.parse_line(osr_max_line + "\r")
+    set osr_entry to O.parse_line(osr_max_line + "\r", 1)
     expect length(osr_entry.value) to be 1048573
     // MAX + 1 content bytes + trailing CR is still rejected.
     set osr_over_line to "ID=" + osr_repeat("a", 1048576 - 2)

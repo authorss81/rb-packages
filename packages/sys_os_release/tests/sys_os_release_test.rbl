@@ -47,11 +47,11 @@ test "os-release comments blanks CRLF and duplicate last-wins"
     expect keys(osr_parsed) to be ["ID", "NAME"]
     expect osr_parsed.ID to be "second"
     expect osr_parsed.NAME to be "A B"
-    expect O.parse_line("") to be nothing
-    expect O.parse_line("   ") to be nothing
-    expect O.parse_line("# comment") to be nothing
-    expect O.parse_line("  # indented") to be nothing
-    expect O.parse_line("ID=debian") to be {key: "ID", value: "debian"}
+    expect O.parse_line("", 1) to be nothing
+    expect O.parse_line("   ", 1) to be nothing
+    expect O.parse_line("# comment", 1) to be nothing
+    expect O.parse_line("  # indented", 1) to be nothing
+    expect O.parse_line("ID=debian", 1) to be {key: "ID", value: "debian"}
 end
 
 test "os-release leaves command substitution and shell operators literal"
@@ -67,10 +67,10 @@ end
 
 test "os-release unquote_value and parse_line line context"
     import sys_os_release as O
-    expect O.unquote_value("\"12 (bookworm)\"") to be "12 (bookworm)"
-    expect O.unquote_value("'a b'") to be "a b"
-    expect O.unquote_value("a\\ b") to be "a b"
-    expect O.unquote_value("\"a\\\"b\"") to be "a\"b"
+    expect O.unquote_value("\"12 (bookworm)\"", 1) to be "12 (bookworm)"
+    expect O.unquote_value("'a b'", 1) to be "a b"
+    expect O.unquote_value("a\\ b", 1) to be "a b"
+    expect O.unquote_value("\"a\\\"b\"", 1) to be "a\"b"
     expect O.parse_line("ID=debian", 7) to be {key: "ID", value: "debian"}
 end
 

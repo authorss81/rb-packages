@@ -40,8 +40,8 @@ test "review3: reserved and underscore-prefixed record names are rejected"
     expect contains(osr_build_msg, "line 7") to be yes
     expect contains(osr_build_msg, "invalid variable name") to be yes
     // Ordinary spec and shell-style identifiers remain accepted.
-    expect O.parse_line("ID=ok") to be {key: "ID", value: "ok"}
-    expect O.parse_line("VERSION_ID=1") to be {key: "VERSION_ID", value: "1"}
+    expect O.parse_line("ID=ok", 1) to be {key: "ID", value: "ok"}
+    expect O.parse_line("VERSION_ID=1", 1) to be {key: "VERSION_ID", value: "1"}
     set osr_lower to O.parse_os_release("value=ok\n")
     expect O.get_value(osr_lower, "value") to be "ok"
 end

@@ -43,7 +43,7 @@ test "round5: denied trusted subtrees are rejected for resolved and canonical ta
         set osr_r5_var_root_msg to osr_r5_trusted_error(osr_r5_tmp_file, "/var/tmp")
         expect contains(osr_r5_var_root_msg, "trusted_root must not be world-writable") to be yes
         set osr_r5_outside_msg to osr_r5_trusted_error("/var", "/var")
-        expect contains(osr_r5_outside_msg, "private directory under the caller working directory") to be yes
+        expect contains(osr_r5_outside_msg, "world-writable") to be yes
     finally
         if files_exists(osr_r5_tmp_file) then
             files_delete(osr_r5_tmp_file)

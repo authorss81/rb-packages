@@ -12,11 +12,11 @@ test "review7: trailing whitespace trim uses linear backslash parity and preserv
         give back text.slice(osr_rp_piece, 0, count)
     end
     set osr_bs to "\\"
-    expect O.parse_line("ID=hello" + osr_bs + " ") to be {key: "ID", value: "hello "}
-    expect O.parse_line("ID=hello" + osr_bs + "   ") to be {key: "ID", value: "hello "}
-    expect O.parse_line("ID=hello" + osr_bs + osr_bs + "   ") to be {key: "ID", value: "hello" + osr_bs}
-    expect O.parse_line("  ID = ok  ") to be {key: "ID", value: "ok"}
-    expect O.parse_line("ID=\t\t") to be {key: "ID", value: ""}
+    expect O.parse_line("ID=hello" + osr_bs + " ", 1) to be {key: "ID", value: "hello "}
+    expect O.parse_line("ID=hello" + osr_bs + "   ", 1) to be {key: "ID", value: "hello "}
+    expect O.parse_line("ID=hello" + osr_bs + osr_bs + "   ", 1) to be {key: "ID", value: "hello" + osr_bs}
+    expect O.parse_line("  ID = ok  ", 1) to be {key: "ID", value: "ok"}
+    expect O.parse_line("ID=\t\t", 1) to be {key: "ID", value: ""}
     // Adversarial backslash/whitespace runs near the line limit must complete
     // with linear work and exact parity semantics.
     set osr_run to osr_repeat(osr_bs, 50000)
@@ -27,7 +27,7 @@ test "review7: trailing whitespace trim uses linear backslash parity and preserv
     set osr_odd to O.parse_line("ID=" + osr_odd_run + osr_spaces, 4)
     expect length(osr_odd.value) to be 25001
     expect text.ends_with(osr_odd.value, " ") to be yes
-    set osr_mixed to O.parse_line("ID=" + osr_repeat(osr_bs + " ", 20000))
+    set osr_mixed to O.parse_line("ID=" + osr_repeat(osr_bs + " ", 20000), 1)
     expect is_text(osr_mixed.value) to be yes
 end
 

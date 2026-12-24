@@ -75,8 +75,12 @@ test "review2: MAX_ENTRIES line-count rejection happens before splitting"
         end
         give back ""
     end
-    // 200,000 newlines produce 200,001 lines, one over MAX_ENTRIES.
-    set osr_content to osr_repeat("\n", 200000)
+    // Exactly MAX_ENTRIES lines terminated by a newline is accepted; the
+    // trailing newline terminates the last line rather than adding an entry.
+    set osr_ok_content to osr_repeat("\n", 200000)
+    expect length(O.ordered_keys(O.parse_os_release(osr_ok_content))) to be 0
+    // 200,001 newlines produce 200,001 lines, one over MAX_ENTRIES.
+    set osr_content to osr_repeat("\n", 200001)
     set osr_msg to osr_parse_error(osr_content)
     expect contains(osr_msg, "sys_os_release:") to be yes
     expect contains(osr_msg, "too many lines or entries") to be yes

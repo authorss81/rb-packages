@@ -35,7 +35,7 @@ test "os-release handles BOM whitespace inline hashes and CRLF together"
     expect O.get_value(osr_parsed, "INLINE") to be "value # still part of the value"
     expect O.get_value(osr_parsed, "HASH") to be "#quoted"
     expect O.get_value(osr_parsed, "EMPTY") to be ""
-    expect O.parse_line("ID=crlf\r") to be {key: "ID", value: "crlf"}
+    expect O.parse_line("ID=crlf\r", 1) to be {key: "ID", value: "crlf"}
     expect O.ordered_keys(O.parse_os_release(osr_bom + "# comment")) to be []
 end
 

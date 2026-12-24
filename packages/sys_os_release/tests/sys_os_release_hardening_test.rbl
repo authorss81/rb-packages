@@ -38,7 +38,7 @@ test "os-release hardening strips BOM only at file start"
     end
     to osr_line_error(line)
         try
-            O.parse_line(line)
+            O.parse_line(line, 1)
         catch error of Runtime failure
             give back failure.message
         end
@@ -73,15 +73,15 @@ test "os-release hardening preserves escaped trailing whitespace and quoted trai
     expect O.get_value(osr_parsed, "UNESCAPED") to be "value"
     expect O.get_value(osr_parsed, "BOTH") to be "value "
     expect O.get_value(osr_parsed, "BS_TAIL") to be "value" + osr_bs
-    expect O.unquote_value("value" + osr_bs + " ") to be "value "
-    expect O.unquote_value("'value '") to be "value "
+    expect O.unquote_value("value" + osr_bs + " ", 1) to be "value "
+    expect O.unquote_value("'value '", 1) to be "value "
 end
 
 test "os-release hardening validates key characters by byte without reversed index_of"
     import sys_os_release as O
     to osr_line_error(line)
         try
-            O.parse_line(line)
+            O.parse_line(line, 1)
         catch error of Runtime failure
             give back failure.message
         end
@@ -110,7 +110,7 @@ test "os-release hardening validates key characters by byte without reversed ind
     while length(osr_huge_key) < 200000
         set osr_huge_key to osr_huge_key + "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     end
-    set osr_huge_entry to O.parse_line(osr_huge_key + "=value")
+    set osr_huge_entry to O.parse_line(osr_huge_key + "=value", 1)
     expect length(osr_huge_entry.key) to be length(osr_huge_key)
     expect osr_huge_entry.value to be "value"
 end

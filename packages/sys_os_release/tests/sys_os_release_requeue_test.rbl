@@ -121,7 +121,7 @@ test "requeue: unquote_value reports dangling backslashes and unterminated quote
     expect contains(osr_newline_msg, "line 8") to be yes
     expect contains(osr_newline_msg, "single line") to be yes
     // Single quotes stay literal, including a backslash.
-    expect O.unquote_value("'a" + osr_bs + "b'") to be "a" + osr_bs + "b"
+    expect O.unquote_value("'a" + osr_bs + "b'", 1) to be "a" + osr_bs + "b"
 end
 
 test "requeue: parse_file rejects newline and carriage return in paths"

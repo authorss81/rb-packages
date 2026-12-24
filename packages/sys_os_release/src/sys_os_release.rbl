@@ -102,6 +102,19 @@ module sys_os_release
     // bits through the Redblue filesystem surface.
     constant DENIED_TRUSTED_ROOTS to ["/tmp", "/var/tmp", "/dev", "/dev/shm", "/proc", "/sys", "/run", "/run/lock", "/run/user", "/run/shm", "/var/run", "/var/lock"]
 
+    // Bounded registry of record snapshots produced by this package. The
+    // runtime has no non-allocating record field-count primitive, so
+    // ordered_keys must not call keys() on arbitrary caller-supplied records
+    // (a huge external record would materialize an unbounded key list before
+    // any cap check). Only records equal to a registered snapshot from
+    // _osr_build_record are enumerated; external records are refused without
+    // allocating their key list. The cache is size-capped by both entries and
+    // total keys so parsing many records cannot leak memory without bound.
+    constant MAX_VALIDATED_CACHE_RECORDS to 256
+    constant MAX_VALIDATED_CACHE_KEYS to 200000
+    set _OSR_VALIDATED_RECORD_CACHE to []
+    set _OSR_VALIDATED_RECORD_KEYS to 0
+
     to _osr_fail(reason)
         assert(no, "sys_os_release: " + reason)
         // Assertions provide the descriptive message, but they are not the
@@ -124,29 +137,52 @@ module sys_os_release
         give back osr_fail_closed_empty[0]
     end
 
+    // Whole-number predicate shared by every numeric validator. Redblue has a
+    // single finite f64 number kind, so NaN/Infinity fail the self-equality
+    // and finite-subtraction checks while fractional values fail modulo.
+    // Integral floats such as 1.0 canonicalize to the same number value as 1
+    // in this runtime; no runtime predicate can distinguish them, so range
+    // plus finite-whole checking is the strongest enforceable contract.
+    to _osr_is_finite_whole_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        if value is not value then
+            give back no
+        end
+        if value - value is not 0 then
+            give back no
+        end
+        if value % 1 is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to _osr_validate_line_number(line_number)
-        if line_number is nothing then
-            give back 1
-        end
-        if not is_number(line_number) then
+        set osr_vln_number to line_number
+        if not _osr_is_finite_whole_number(osr_vln_number) then
             _osr_fail("line_number must be a positive integer")
             give back nothing
         end
-        // Reject non-finite values before range/modulo checks: NaN fails its
-        // own equality and infinities are outside the bounded range.
-        if line_number is not line_number then
+        if osr_vln_number < 1 or osr_vln_number > MAX_LINE_NUMBER then
             _osr_fail("line_number must be a positive integer")
             give back nothing
         end
-        if line_number < 1 or line_number > MAX_LINE_NUMBER then
-            _osr_fail("line_number must be a positive integer")
+        give back osr_vln_number
+    end
+
+    to _osr_validate_expected_size(expected_size)
+        set osr_ves_size to expected_size
+        if not _osr_is_finite_whole_number(osr_ves_size) then
+            _osr_fail("expected_size must be a nonnegative integer no larger than " + to_text(MAX_INPUT_BYTES) + " bytes")
             give back nothing
         end
-        if line_number % 1 is not 0 then
-            _osr_fail("line_number must be a positive integer")
+        if osr_ves_size < 0 or osr_ves_size > MAX_INPUT_BYTES then
+            _osr_fail("expected_size must be a nonnegative integer no larger than " + to_text(MAX_INPUT_BYTES) + " bytes")
             give back nothing
         end
-        give back line_number
+        give back osr_ves_size
     end
 
     to _osr_fail_line(reason, line_number)
@@ -232,6 +268,57 @@ module sys_os_release
         give back yes
     end
 
+    // Non-throwing byte-bound check used by fail-closed internal seams where
+    // an oversized or malformed raw hint must return nothing rather than raise.
+    // Converts at most max_bytes/4 characters at a time before rejecting, so a
+    // multibyte string cannot expand up to 4x max_bytes in one allocation.
+    to _osr_bytes_within_size(value, max_bytes)
+        if not is_text(value) or not is_number(max_bytes) then
+            give back no
+        end
+        if not _osr_is_finite_whole_number(max_bytes) or max_bytes < 0 or max_bytes > MAX_INPUT_BYTES then
+            give back no
+        end
+        set osr_bws_chars to length(value)
+        if osr_bws_chars > max_bytes then
+            give back no
+        end
+        set osr_bws_chunk to math.floor(max_bytes / 4)
+        if osr_bws_chars <= osr_bws_chunk then
+            try
+                if length(bytes.from_text(value)) > max_bytes then
+                    give back no
+                end
+            catch problem
+                give back no
+            end
+            give back yes
+        end
+        if osr_bws_chunk < 1 then
+            set osr_bws_chunk to 1
+        end
+        set osr_bws_offset to 0
+        set osr_bws_total to 0
+        while osr_bws_offset < osr_bws_chars
+            set osr_bws_len to osr_bws_chunk
+            if osr_bws_offset + osr_bws_len > osr_bws_chars then
+                set osr_bws_len to osr_bws_chars - osr_bws_offset
+            end
+            set osr_bws_piece to text.slice(value, osr_bws_offset, osr_bws_len)
+            try
+                set osr_bws_piece_bytes to bytes.from_text(osr_bws_piece)
+            catch problem
+                give back no
+            end
+            set osr_bws_total to osr_bws_total + length(osr_bws_piece_bytes)
+            if osr_bws_total > max_bytes then
+                give back no
+            end
+            set osr_bws_offset to osr_bws_offset + osr_bws_len
+        end
+        give back yes
+    end
+
     to _osr_is_horizontal_space(byte)
         if byte is 32 or byte is 9 then
             give back yes
@@ -309,6 +396,26 @@ module sys_os_release
             set osr_et_index to osr_et_index + 1
         end
         give back bytes.text(osr_et_out)
+    end
+
+    // Merge helpers accept text line labels as well as numeric one-based
+    // line numbers. Format both consistently instead of feeding a text label
+    // into the numeric line-number validator.
+    to _osr_fail_merge_line(reason, line_value)
+        if is_number(line_value) then
+            _osr_fail_line(reason, line_value)
+            give back nothing
+        end
+        if is_text(line_value) then
+            if line_value is "" then
+                _osr_fail(reason)
+                give back nothing
+            end
+            _osr_fail("line " + _osr_error_token(line_value) + ": " + reason)
+            give back nothing
+        end
+        _osr_fail("record construction failed")
+        give back nothing
     end
 
     to _osr_trim_horizontal_text(raw)
@@ -771,6 +878,61 @@ module sys_os_release
         give back _osr_parse_line_checked(line, line_number, no)
     end
 
+    to _osr_register_validated_record(snapshot, key_count)
+        if not is_record(snapshot) or not _osr_is_finite_whole_number(key_count) or key_count < 0 then
+            give back nothing
+        end
+        set osr_rvr_kept to [{record: snapshot, keys: key_count}]
+        set osr_rvr_total_keys to key_count
+        set osr_rvr_index to length(_OSR_VALIDATED_RECORD_CACHE) - 1
+        while osr_rvr_index >= 0
+            set osr_rvr_entry to _OSR_VALIDATED_RECORD_CACHE[osr_rvr_index]
+            set osr_rvr_entry_keys to 0
+            if is_record(osr_rvr_entry) then
+                try
+                    set osr_rvr_entry_keys to collections.field(osr_rvr_entry, "keys")
+                catch problem
+                    set osr_rvr_entry_keys to 0
+                end
+            end
+            if not _osr_is_finite_whole_number(osr_rvr_entry_keys) or osr_rvr_entry_keys < 0 then
+                set osr_rvr_entry_keys to 0
+            end
+            if length(osr_rvr_kept) >= MAX_VALIDATED_CACHE_RECORDS then
+                break
+            end
+            if osr_rvr_total_keys + osr_rvr_entry_keys > MAX_VALIDATED_CACHE_KEYS then
+                break
+            end
+            append("osr_rvr_kept", osr_rvr_entry)
+            set osr_rvr_total_keys to osr_rvr_total_keys + osr_rvr_entry_keys
+            set osr_rvr_index to osr_rvr_index - 1
+        end
+        set _OSR_VALIDATED_RECORD_CACHE to osr_rvr_kept
+        set _OSR_VALIDATED_RECORD_KEYS to osr_rvr_total_keys
+        give back nothing
+    end
+
+    to _osr_is_validated_record(release)
+        if not is_record(release) then
+            give back no
+        end
+        for each osr_ivr_entry in _OSR_VALIDATED_RECORD_CACHE
+            if is_record(osr_ivr_entry) then
+                set osr_ivr_snapshot to nothing
+                try
+                    set osr_ivr_snapshot to collections.field(osr_ivr_entry, "record")
+                catch problem
+                    set osr_ivr_snapshot to nothing
+                end
+                if is_record(osr_ivr_snapshot) and release is osr_ivr_snapshot then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
     to _osr_build_record(osr_br_keys, osr_br_values, osr_br_lines, skip_reserved)
         if not is_list(osr_br_keys) or not is_list(osr_br_values) or not is_list(osr_br_lines) then
             _osr_fail("record construction failed")
@@ -784,20 +946,22 @@ module sys_os_release
         // caller bypassed parse_line, preserving the one-based line number.
         // parse_os_release passes skip_reserved=yes only because every key was
         // already validated by parse_line/_osr_parse_clean_line.
-        if skip_reserved is not yes then
-            set osr_br_scan to 0
-            while osr_br_scan < length(osr_br_keys)
-                set osr_br_key_name to osr_br_keys[osr_br_scan]
-                if not is_text(osr_br_key_name) then
-                    _osr_fail("record construction failed")
-                    give back nothing
-                end
-                if _osr_is_reserved_key(osr_br_key_name) then
-                    _osr_fail_line("invalid variable name '" + _osr_error_token(osr_br_key_name) + "'", osr_br_lines[osr_br_scan])
-                    give back nothing
-                end
-                set osr_br_scan to osr_br_scan + 1
+        // Always validate key types and the reserved namespace, regardless of
+        // the legacy skip_reserved hint. The helper is private, but refusing
+        // to trust any caller-supplied bypass keeps the record surface safe
+        // even if the runtime later exposes a reserved name consistently.
+        set osr_br_scan to 0
+        while osr_br_scan < length(osr_br_keys)
+            set osr_br_key_name to osr_br_keys[osr_br_scan]
+            if not is_text(osr_br_key_name) then
+                _osr_fail("record construction failed")
+                give back nothing
             end
+            if _osr_is_reserved_key(osr_br_key_name) then
+                _osr_fail_line("invalid variable name '" + _osr_error_token(osr_br_key_name) + "'", osr_br_lines[osr_br_scan])
+                give back nothing
+            end
+            set osr_br_scan to osr_br_scan + 1
         end
         set osr_br_record to nothing
         try
@@ -842,6 +1006,14 @@ module sys_os_release
             end
             set osr_br_scan to osr_br_scan + 1
         end
+        set osr_br_snapshot to nothing
+        try
+            set osr_br_snapshot to collections.namedtuple(osr_br_keys, osr_br_values)
+        catch problem
+            _osr_fail("record construction failed")
+            give back nothing
+        end
+        _osr_register_validated_record(osr_br_snapshot, length(osr_br_keys))
         give back osr_br_record
     end
 
@@ -961,7 +1133,7 @@ module sys_os_release
         end
         set osr_rmo_ordered to sort(osr_rmo_first_indices)
         set osr_rmo_overflow_index to to_number(osr_rmo_ordered[MAX_KEYS])
-        _osr_fail_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", lines[osr_rmo_overflow_index])
+        _osr_fail_merge_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", lines[osr_rmo_overflow_index])
         give back yes
     end
 
@@ -1069,7 +1241,7 @@ module sys_os_release
             set osr_mdr_accumulated to osr_mdr_new_accumulated
             if length(osr_mdr_accumulated) > MAX_KEYS then
                 set osr_mdr_ordered to sort(osr_mdr_accumulated, "index")
-                _osr_fail_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", osr_mdr_ordered[MAX_KEYS].line)
+                _osr_fail_merge_line("too many keys (maximum " + to_text(MAX_KEYS) + ")", osr_mdr_ordered[MAX_KEYS].line)
                 give back nothing
             end
             set osr_mdr_start to osr_mdr_stop
@@ -1104,14 +1276,21 @@ module sys_os_release
             set osr_pr_clean to no
         end
         // Pre-count entries before splitting so pathological input cannot
-        // allocate an unbounded line list. Each newline adds at most one line.
+        // allocate an unbounded line list. A trailing newline terminates the
+        // final line rather than creating an extra entry, so a MAX_ENTRIES-line
+        // file ending in a newline must still be accepted.
         set osr_pr_line_count to text.count(osr_pr_content, "\n") + 1
+        set osr_pr_trailing_newline to no
+        if text.ends_with(osr_pr_content, "\n") then
+            set osr_pr_trailing_newline to yes
+            set osr_pr_line_count to osr_pr_line_count - 1
+        end
         if osr_pr_line_count > MAX_ENTRIES then
             _osr_fail("too many lines or entries (maximum " + to_text(MAX_ENTRIES) + ")")
             give back nothing
         end
         set osr_pr_lines to text.split(osr_pr_content, "\n")
-        if length(osr_pr_lines) > MAX_ENTRIES then
+        if length(osr_pr_lines) > MAX_ENTRIES and not (osr_pr_trailing_newline and length(osr_pr_lines) is osr_pr_line_count + 1) then
             _osr_fail("too many lines or entries (maximum " + to_text(MAX_ENTRIES) + ")")
             give back nothing
         end
@@ -1334,6 +1513,178 @@ module sys_os_release
         give back osr_lsf_stat
     end
 
+    // Optional stat metadata guard. The current runtime exposes only kind,
+    // size and is_symlink; when a host also exposes nlink or mode, reject
+    // hard links and group/other-writable targets fail-closed. This is the
+    // code-enforced ownership/mode layer for runtimes with richer stat data.
+    to _osr_mode_is_private(mode)
+        set osr_mip_value to nothing
+        if is_number(mode) then
+            if not _osr_is_finite_whole_number(mode) or mode < 0 then
+                give back no
+            end
+            set osr_mip_value to mode
+        else if is_text(mode) and mode is not "" then
+            set osr_mip_value to 0
+            set osr_mip_index to 0
+            if text.starts_with(mode, "0o") or text.starts_with(mode, "0O") then
+                set osr_mip_index to 2
+            end
+            if osr_mip_index >= length(mode) then
+                give back no
+            end
+            set osr_mip_digits to 0
+            while osr_mip_index < length(mode)
+                set osr_mip_char to text.slice(mode, osr_mip_index, 1)
+                set osr_mip_digit to text.index_of("01234567", osr_mip_char)
+                if osr_mip_digit is nothing then
+                    give back no
+                end
+                set osr_mip_value to osr_mip_value * 8 + osr_mip_digit
+                set osr_mip_digits to osr_mip_digits + 1
+                if osr_mip_digits > 6 then
+                    give back no
+                end
+                set osr_mip_index to osr_mip_index + 1
+            end
+        else
+            give back no
+        end
+        // Reject group-write (0o020) and other-write (0o002) permission bits.
+        if math.floor(osr_mip_value / 16) % 8 % 2 is 1 then
+            give back no
+        end
+        if math.floor(osr_mip_value / 2) % 2 is 1 then
+            give back no
+        end
+        give back yes
+    end
+
+    to _osr_stat_is_private_directory(stat)
+        if not is_record(stat) then
+            give back no
+        end
+        if collections.field(stat, "kind") is not "directory" then
+            give back no
+        end
+        set osr_sipd_keys to keys(stat)
+        if contains(osr_sipd_keys, "is_symlink") then
+            if collections.field(stat, "is_symlink") is not no then
+                give back no
+            end
+        end
+        if contains(osr_sipd_keys, "nlink") then
+            set osr_sipd_nlink to collections.field(stat, "nlink")
+            if not _osr_is_finite_whole_number(osr_sipd_nlink) then
+                give back no
+            end
+            if osr_sipd_nlink < 2 then
+                give back no
+            end
+        end
+        if contains(osr_sipd_keys, "mode") then
+            if not _osr_mode_is_private(collections.field(stat, "mode")) then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    // Validate a list of directory stat records (a trusted root plus every
+    // directory component down to the target parent). On hosts that expose
+    // mode/nlink metadata, every component must be non-writable by group or
+    // other users and must not be a hard-linked or symlinked directory.
+    to _osr_validate_directory_stat_records(stats)
+        if not is_list(stats) then
+            give back no
+        end
+        if length(stats) is 0 then
+            give back no
+        end
+        for each osr_vdsr_stat in stats
+            if not _osr_stat_is_private_directory(osr_vdsr_stat) then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _osr_validate_private_components_under(path_value, root_value)
+        if not is_text(path_value) or not is_text(root_value) then
+            give back no
+        end
+        if root_value is "" or root_value is "/" then
+            give back no
+        end
+        if path_value is not root_value then
+            if not text.starts_with(path_value, root_value + "/") then
+                give back no
+            end
+        end
+        set osr_vpcu_root_stat to _osr_lstat_file_path(root_value)
+        if osr_vpcu_root_stat is nothing then
+            give back no
+        end
+        set osr_vpcu_stats to [osr_vpcu_root_stat]
+        if path_value is root_value then
+            give back no
+        end
+        set osr_vpcu_suffix to text.slice(path_value, length(root_value) + 1, length(path_value) - length(root_value) - 1)
+        set osr_vpcu_parts to text.split(osr_vpcu_suffix, "/")
+        if length(osr_vpcu_parts) < 1 then
+            give back no
+        end
+        set osr_vpcu_prefix to root_value
+        set osr_vpcu_index to 0
+        // The final component is the target filename itself (validated by the
+        // regular-file stat checks); validate every intermediate directory.
+        while osr_vpcu_index < length(osr_vpcu_parts) - 1
+            set osr_vpcu_segment to osr_vpcu_parts[osr_vpcu_index]
+            if osr_vpcu_segment is "" or osr_vpcu_segment is "." or osr_vpcu_segment is ".." then
+                give back no
+            end
+            set osr_vpcu_prefix to osr_vpcu_prefix + "/" + osr_vpcu_segment
+            set osr_vpcu_stat to _osr_lstat_file_path(osr_vpcu_prefix)
+            if osr_vpcu_stat is nothing then
+                give back no
+            end
+            append("osr_vpcu_stats", osr_vpcu_stat)
+            set osr_vpcu_index to osr_vpcu_index + 1
+        end
+        give back _osr_validate_directory_stat_records(osr_vpcu_stats)
+    end
+
+    to _osr_stat_is_regular_file(stat)
+        if not is_record(stat) then
+            give back no
+        end
+        if collections.field(stat, "kind") is not "file" then
+            give back no
+        end
+        set osr_sirf_keys to keys(stat)
+        if contains(osr_sirf_keys, "is_symlink") then
+            if collections.field(stat, "is_symlink") is not no then
+                give back no
+            end
+        end
+        if contains(osr_sirf_keys, "nlink") then
+            set osr_sirf_nlink to collections.field(stat, "nlink")
+            if not _osr_is_finite_whole_number(osr_sirf_nlink) or osr_sirf_nlink is not 1 then
+                give back no
+            end
+        end
+        if contains(osr_sirf_keys, "mode") then
+            if not _osr_mode_is_private(collections.field(stat, "mode")) then
+                give back no
+            end
+        end
+        set osr_sirf_size to collections.field(stat, "size")
+        if not _osr_is_finite_whole_number(osr_sirf_size) or osr_sirf_size < 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to _osr_same_file_path(left_path, right_path)
         set osr_sfp_same to no
         try
@@ -1382,26 +1733,116 @@ module sys_os_release
     // are checked after path_resolve/realpath collapse duplicate slashes and
     // any traversal (validation also rejects '..' before this point).
     to _osr_reject_denied_trusted_target(path_value)
-        if _osr_is_denied_explicit_trusted_root(path_value) then
+        if _osr_is_denied_trusted_root(path_value) then
             _osr_fail("path is not an allowed regular file location: target must not be under a world-writable or pseudo-filesystem root")
             give back no
         end
         give back yes
     end
 
-    to _osr_private_working_root()
-        set osr_pwr_root to nothing
+    // A caller whose working tree itself lives under /tmp (for example a CI
+    // checkout or private worktree) may anchor parse_file_trusted to its own
+    // dedicated fixture subtree. Denied-root checks still reject /tmp itself,
+    // pseudo-filesystems and any path outside the caller working tree.
+    to _osr_is_private_tmp_subtree(root_value)
+        if not is_text(root_value) or root_value is "" then
+            give back no
+        end
+        if _osr_path_under(root_value, "/tmp") and root_value is not "/tmp" then
+            give back yes
+        end
+        if _osr_path_under(root_value, "/var/tmp") and root_value is not "/var/tmp" then
+            give back yes
+        end
+        give back no
+    end
+
+    to _osr_is_denied_root_exact(value)
+        if not is_text(value) then
+            give back no
+        end
+        for each osr_idre_root in DENIED_TRUSTED_ROOTS
+            if value is osr_idre_root then
+                give back yes
+            end
+        end
+        for each osr_idre_root2 in DENIED_IMPLICIT_ROOTS
+            if value is osr_idre_root2 then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    to _osr_is_allowed_private_tmp_root(root_value, cwd_value)
+        if not is_text(root_value) or not is_text(cwd_value) then
+            give back no
+        end
+        if root_value is "" or cwd_value is "" or cwd_value is "/" then
+            give back no
+        end
+        // The working directory itself must not be a world-writable or
+        // pseudo-filesystem root (for example /tmp or /var/tmp). A private
+        // worktree nested below one of those roots remains usable, but
+        // trusting the shared root directly would accept attacker-created
+        // fixture paths under /tmp/tests/fixtures.
+        if _osr_is_denied_root_exact(cwd_value) then
+            give back no
+        end
+        if not _osr_is_denied_trusted_root(root_value) then
+            give back yes
+        end
+        if not _osr_is_private_tmp_subtree(root_value) then
+            give back no
+        end
+        if _osr_path_under(root_value, cwd_value) then
+            give back yes
+        end
+        give back no
+    end
+
+    to _osr_working_root_is_allowed(root_value)
+        if not is_text(root_value) or root_value is "" or root_value is "/" then
+            give back no
+        end
+        // Normalize trailing slashes so /tmp/ is rejected exactly like /tmp.
+        set osr_wria_value to root_value
+        while length(osr_wria_value) > 1 and text.ends_with(osr_wria_value, "/")
+            set osr_wria_value to text.slice(osr_wria_value, 0, length(osr_wria_value) - 1)
+        end
+        if osr_wria_value is "" or osr_wria_value is "/" then
+            give back no
+        end
+        if _osr_is_denied_root_exact(osr_wria_value) then
+            give back no
+        end
+        give back yes
+    end
+
+    to _osr_private_working_root_from(raw_cwd)
+        set osr_pwrf_root to nothing
         try
-            set osr_pwr_root to to_text(path.realpath("."))
+            set osr_pwrf_root to to_text(path.realpath(raw_cwd))
         catch problem
             _osr_fail("trusted_root could not be anchored to the caller working directory")
             give back nothing
         end
-        if not is_text(osr_pwr_root) or osr_pwr_root is "" or osr_pwr_root is "/" then
+        if not is_text(osr_pwrf_root) or not _osr_working_root_is_allowed(osr_pwrf_root) then
             _osr_fail("trusted_root could not be anchored to the caller working directory")
             give back nothing
         end
-        give back osr_pwr_root
+        give back osr_pwrf_root
+    end
+
+    to _osr_private_working_root()
+        set osr_pwr_cwd to "."
+        try
+            set osr_pwr_cwd to to_text(path.realpath("."))
+        catch problem
+            _osr_fail("trusted_root could not be anchored to the caller working directory")
+            give back nothing
+        end
+        give back _osr_private_working_root_from(osr_pwr_cwd)
     end
 
     to _osr_resolve_file_path(path)
@@ -1445,11 +1886,21 @@ module sys_os_release
         if root_value is cwd_value then
             give back yes
         end
+        // For every non-cwd root (including subdirectories of tests/fixtures)
+        // the target must live under that exact caller-supplied root. Merely
+        // being somewhere in the broader fixture tree would let a sibling
+        // fixture outside trusted_root pass revalidation.
+        if path_value is root_value then
+            give back no
+        end
+        if not _osr_path_under(path_value, root_value) then
+            give back no
+        end
         for each osr_dfp_fixture_root in osr_dfp_roots
             if root_value is osr_dfp_fixture_root then
                 give back yes
             end
-            if text.starts_with(root_value, osr_dfp_fixture_root + "/") then
+            if _osr_path_under(root_value, osr_dfp_fixture_root) and root_value is not osr_dfp_fixture_root then
                 give back yes
             end
         end
@@ -1567,9 +2018,19 @@ module sys_os_release
     // Explicit limitation: the Redblue runtime exposes no fstat/openat-style
     // fd metadata or O_NONBLOCK open, so the tiny lstat->open gap cannot be
     // made formally race-free and a same-process concurrent mutator is not
-    // supported. The contract is fail-closed detection plus fd-pinned reads;
-    // parse_file_trusted roots must additionally be private fixture trees not
-    // writable by untrusted users.
+    // supported. The contract is fail-closed detection, optional
+    // nlink/mode metadata rejection when the host exposes it, fd-pinned reads
+    // with a baseline content digest, and private fixture roots not writable
+    // by untrusted users.
+    to _osr_close_handle_quietly(handle)
+        try
+            files_close(handle)
+        catch problem
+            set osr_chq_ignored to yes
+        end
+        give back nothing
+    end
+
     to _osr_normalize_stream_raw_lines(raw)
         if raw is "" then
             give back []
@@ -1592,15 +2053,741 @@ module sys_os_release
         give back osr_nsrl_out
     end
 
+    to _osr_trim_fdinfo_value(value)
+        if not is_text(value) then
+            give back nothing
+        end
+        set osr_tfv_start to 0
+        set osr_tfv_end to length(value)
+        while osr_tfv_start < osr_tfv_end
+            set osr_tfv_char to text.slice(value, osr_tfv_start, 1)
+            if osr_tfv_char is not " " and osr_tfv_char is not "\t" then
+                break
+            end
+            set osr_tfv_start to osr_tfv_start + 1
+        end
+        while osr_tfv_end > osr_tfv_start
+            set osr_tfv_char to text.slice(value, osr_tfv_end - 1, 1)
+            if osr_tfv_char is not " " and osr_tfv_char is not "\t" then
+                break
+            end
+            set osr_tfv_end to osr_tfv_end - 1
+        end
+        give back text.slice(value, osr_tfv_start, osr_tfv_end - osr_tfv_start)
+    end
+
+    to _osr_is_decimal_text(value)
+        if not is_text(value) or value is "" then
+            give back no
+        end
+        set osr_idt_digits to "0123456789"
+        set osr_idt_index to 0
+        while osr_idt_index < length(value)
+            if text.index_of(osr_idt_digits, text.slice(value, osr_idt_index, 1)) is nothing then
+                give back no
+            end
+            set osr_idt_index to osr_idt_index + 1
+        end
+        give back yes
+    end
+
+    // Read the kernel's bounded fdinfo metadata for an open descriptor. The
+    // inode + mount id pair is the stable file identity available without FFI.
+    to _osr_fdinfo_identity(fd_name)
+        if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
+            give back nothing
+        end
+        set osr_fdi_raw to nothing
+        try
+            set osr_fdi_raw to files_read("/proc/self/fdinfo/" + fd_name)
+        catch problem
+            give back nothing
+        end
+        if not is_text(osr_fdi_raw) then
+            give back nothing
+        end
+        set osr_fdi_ino to nothing
+        set osr_fdi_mnt to nothing
+        for each osr_fdi_line in text.split(osr_fdi_raw, "\n")
+            if text.starts_with(osr_fdi_line, "ino:") then
+                set osr_fdi_ino to _osr_trim_fdinfo_value(text.slice(osr_fdi_line, 4, length(osr_fdi_line) - 4))
+            else if text.starts_with(osr_fdi_line, "mnt_id:") then
+                set osr_fdi_mnt to _osr_trim_fdinfo_value(text.slice(osr_fdi_line, 7, length(osr_fdi_line) - 7))
+            end
+        end
+        if not _osr_is_decimal_text(osr_fdi_ino) or not _osr_is_decimal_text(osr_fdi_mnt) then
+            give back nothing
+        end
+        give back {ino: osr_fdi_ino, mnt_id: osr_fdi_mnt}
+    end
+
+    // Snapshot the process fd table (Linux /proc) so a freshly opened handle
+    // can be tied to the opened file's actual inode/path. This closes both the
+    // lstat/realpath -> files_open_lines pathname race and same-size same-path
+    // inode replacement: every opened handle is compared to the initially
+    // pinned handle by (device/mount, inode) identity as well as pathname.
+    to _osr_fd_snapshot()
+        set osr_fds_names to nothing
+        try
+            set osr_fds_names to path.list("/proc/self/fd")
+        catch problem
+            give back nothing
+        end
+        if not is_list(osr_fds_names) then
+            give back nothing
+        end
+        set osr_fds_out to []
+        for each osr_fds_entry in osr_fds_names
+            set osr_fds_name to to_text(osr_fds_entry)
+            set osr_fds_target to "<unreadable>"
+            set osr_fds_ino to nothing
+            set osr_fds_mnt_id to nothing
+            try
+                set osr_fds_target to to_text(path.readlink("/proc/self/fd/" + osr_fds_name))
+            catch problem
+                set osr_fds_target to "<unreadable>"
+            end
+            if osr_fds_target is not "<unreadable>" and osr_fds_target is not "" then
+                set osr_fds_identity to _osr_fdinfo_identity(osr_fds_name)
+                if osr_fds_identity is not nothing then
+                    set osr_fds_ino to osr_fds_identity.ino
+                    set osr_fds_mnt_id to osr_fds_identity.mnt_id
+                end
+            end
+            append("osr_fds_out", {name: osr_fds_name, target: osr_fds_target, ino: osr_fds_ino, mnt_id: osr_fds_mnt_id})
+        end
+        give back osr_fds_out
+    end
+
+    to _osr_fd_snapshot_entry(snapshot, name)
+        if not is_list(snapshot) or not is_text(name) then
+            give back nothing
+        end
+        for each osr_fse_entry in snapshot
+            if osr_fse_entry.name is name then
+                give back osr_fse_entry
+            end
+        end
+        give back nothing
+    end
+
+    to _osr_fd_snapshot_target(snapshot, name)
+        set osr_fst_entry to _osr_fd_snapshot_entry(snapshot, name)
+        if osr_fst_entry is nothing then
+            give back nothing
+        end
+        give back osr_fst_entry.target
+    end
+
     // files_open_lines intentionally strips both LF and CRLF terminators, so
     // the raw byte layout can be ambiguous from line text + total size alone
     // (for example a 2-line LF file ending in LF versus a 2-line CRLF file
     // without a final terminator have the same size and line text). When the
-    // handle's path still names an inode with the same normalized lines and
-    // expected byte size, return its exact raw text; otherwise fall back to
-    // bounded reconstruction from the pinned lines.
-    to _osr_stream_exact_raw_content(handle, expected_lines, expected_size)
+    // pinned descriptor's own /proc/self/fd entry still names the same
+    // inode/identity and its bounded raw content matches the expected normalized
+    // lines and byte size, return that exact raw text; otherwise fall back to
+    // bounded reconstruction from the pinned lines. Never reread the original
+    // pathname here: that would reintroduce an unbounded, swap-prone path read.
+    to _osr_stream_handle_path(handle)
+        if not is_record(handle) then
+            give back nothing
+        end
+        set osr_shp_path to nothing
+        try
+            set osr_shp_path to collections.field(handle, "path")
+        catch problem
+            give back nothing
+        end
+        if not is_text(osr_shp_path) then
+            give back nothing
+        end
+        give back osr_shp_path
+    end
+
+    // Post-open descriptor type validation: /proc/self/fd/<n> follows to the
+    // opened inode's current pathname. Require that pathname to still be the
+    // same regular file before any blocking line read is attempted, so a
+    // descriptor accidentally opened on a FIFO/device/socket is rejected even
+    // when the original pathname was swapped between lstat and open.
+    to _osr_fd_is_regular_file(fd_name)
+        if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
+            give back no
+        end
+        set osr_firf_target to nothing
+        try
+            set osr_firf_target to to_text(path.readlink("/proc/self/fd/" + fd_name))
+        catch problem
+            give back no
+        end
+        if not is_text(osr_firf_target) or not text.starts_with(osr_firf_target, "/") then
+            give back no
+        end
+        if text.ends_with(osr_firf_target, " (deleted)") then
+            give back no
+        end
+        set osr_firf_stat to _osr_lstat_file_path(osr_firf_target)
+        if osr_firf_stat is nothing then
+            give back no
+        end
+        if not _osr_stat_is_regular_file(osr_firf_stat) then
+            give back no
+        end
+        set osr_firf_same to no
+        try
+            if path.same_file("/proc/self/fd/" + fd_name, osr_firf_target) is yes then
+                set osr_firf_same to yes
+            end
+        catch problem
+            set osr_firf_same to no
+        end
+        give back osr_firf_same
+    end
+
+    // Check that an open descriptor still names the same regular file with
+    // the exact expected stat size. Used before each bounded streaming step.
+    to _osr_fd_matches_expected_size(fd_name, expected_size)
+        if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
+            give back no
+        end
+        if not is_number(expected_size) or expected_size is not expected_size or expected_size < 0 or expected_size > MAX_INPUT_BYTES then
+            give back no
+        end
+        if expected_size % 1 is not 0 then
+            give back no
+        end
+        set osr_fmes_target to nothing
+        try
+            set osr_fmes_target to to_text(path.readlink("/proc/self/fd/" + fd_name))
+        catch problem
+            give back no
+        end
+        if not is_text(osr_fmes_target) or not text.starts_with(osr_fmes_target, "/") then
+            give back no
+        end
+        // A pinned descriptor remains valid after its pathname is renamed or
+        // replaced. Only enforce the pathname stat size while that pathname
+        // still names the same inode as the descriptor; if it was unlinked or
+        // swapped, the streaming line/byte budget and fdinfo identity remain
+        // authoritative instead of rejecting the still-open original inode.
+        set osr_fmes_same to no
+        try
+            if path.same_file("/proc/self/fd/" + fd_name, osr_fmes_target) is yes then
+                set osr_fmes_same to yes
+            end
+        catch problem
+            set osr_fmes_same to no
+        end
+        if not osr_fmes_same then
+            give back yes
+        end
+        set osr_fmes_stat to _osr_lstat_file_path(osr_fmes_target)
+        if osr_fmes_stat is nothing then
+            give back no
+        end
+        if not _osr_stat_is_regular_file(osr_fmes_stat) then
+            give back no
+        end
+        set osr_fmes_size to collections.field(osr_fmes_stat, "size")
+        if not is_number(osr_fmes_size) or osr_fmes_size is not osr_fmes_size then
+            give back no
+        end
+        if osr_fmes_size < 0 or osr_fmes_size % 1 is not 0 or osr_fmes_size > MAX_INPUT_BYTES then
+            give back no
+        end
+        if osr_fmes_size is not expected_size then
+            give back no
+        end
+        give back yes
+    end
+
+    // Bounded line streaming over a pinned /proc/self/fd target. Before every
+    // read the pinned target's stat size must still equal expected_size, and
+    // every returned line plus the running total is checked against the hard
+    // MAX_LINE_BYTES/MAX_INPUT_BYTES/MAX_ENTRIES budget before it is retained.
+    // This avoids blindly materializing the whole descriptor in one call.
+    to _osr_stream_fd_lines_bounded(fd_name, expected_size)
+        if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
+            give back nothing
+        end
+        if not is_number(expected_size) or expected_size is not expected_size or expected_size < 0 or expected_size > MAX_INPUT_BYTES then
+            give back nothing
+        end
+        if expected_size % 1 is not 0 then
+            give back nothing
+        end
+        if not _osr_fd_is_regular_file(fd_name) then
+            give back nothing
+        end
+        if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+            give back nothing
+        end
+        set osr_sfl_handle to nothing
+        try
+            set osr_sfl_handle to files_open_lines("/proc/self/fd/" + fd_name)
+        catch problem
+            give back nothing
+        end
+        if osr_sfl_handle is nothing then
+            give back nothing
+        end
+        if not _osr_fd_is_regular_file(fd_name) then
+            files_close(osr_sfl_handle)
+            give back nothing
+        end
+        set osr_sfl_lines to []
+        set osr_sfl_total to 0
+        set osr_sfl_count to 0
+        try
+            set osr_sfl_scanning to yes
+            while osr_sfl_scanning
+                if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+                    files_close(osr_sfl_handle)
+                    give back nothing
+                end
+                set osr_sfl_line to files_next_line(osr_sfl_handle)
+                if osr_sfl_line is nothing then
+                    set osr_sfl_scanning to no
+                else
+                    if not is_text(osr_sfl_line) then
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
+                    set osr_sfl_count to osr_sfl_count + 1
+                    if osr_sfl_count > MAX_ENTRIES then
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
+                    set osr_sfl_check to osr_sfl_line
+                    if text.ends_with(osr_sfl_check, "\r") then
+                        set osr_sfl_check to text.slice(osr_sfl_check, 0, length(osr_sfl_check) - 1)
+                    end
+                    set osr_sfl_check_bytes to _osr_bytes(osr_sfl_check, "content", osr_sfl_count)
+                    if not is_list(osr_sfl_check_bytes) or length(osr_sfl_check_bytes) > MAX_LINE_BYTES then
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
+                    set osr_sfl_line_bytes to _osr_bytes(osr_sfl_line, "content", osr_sfl_count)
+                    if not is_list(osr_sfl_line_bytes) then
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
+                    set osr_sfl_total to osr_sfl_total + length(osr_sfl_line_bytes)
+                    if osr_sfl_count > 1 then
+                        set osr_sfl_total to osr_sfl_total + 1
+                    end
+                    if osr_sfl_total > expected_size or osr_sfl_total > MAX_INPUT_BYTES then
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
+                    append("osr_sfl_lines", osr_sfl_line)
+                end
+            end
+            files_close(osr_sfl_handle)
+        catch problem
+            _osr_close_handle_quietly(osr_sfl_handle)
+            give back nothing
+        end
+        if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+            give back nothing
+        end
+        give back {lines: osr_sfl_lines, line_count: osr_sfl_count}
+    end
+
+    // Reconstruct raw text from stripped lines and an exact byte count. Only
+    // layouts that are byte-unique from line text + total size are accepted:
+    // M=0 is all-LF with no trailing terminator and M=line_count+1 is all-CRLF
+    // with a trailing terminator. M=1 is unambiguous only for a single line
+    // (one trailing LF); for two or more lines it can equally mean pure-LF
+    // with a trailing LF or exactly one internal CRLF and no trailing
+    // terminator. That mixed CRLF/LF ambiguity is rejected fail-closed rather
+    // than guessing. Empty input is also special-cased so a zero-line call can
+    // never fabricate a multi-byte CRLF for a one-byte expected size.
+    to _osr_reconstruct_stream_parts(lines, line_count, expected_size)
+        if not is_list(lines) or not is_number(line_count) or not is_number(expected_size) then
+            give back {status: "error"}
+        end
+        if line_count is not line_count or expected_size is not expected_size then
+            give back {status: "error"}
+        end
+        if line_count < 0 or line_count is not length(lines) or expected_size < 0 or expected_size > MAX_INPUT_BYTES or expected_size % 1 is not 0 then
+            give back {status: "error"}
+        end
+        if line_count is 0 then
+            if expected_size is 0 then
+                give back {status: "ok", content: ""}
+            end
+            give back {status: "error"}
+        end
+        set osr_rs_content to join(lines, "\n")
+        set osr_rs_join_bytes to length(_osr_bytes(osr_rs_content, "content", nothing))
+        if osr_rs_join_bytes > MAX_INPUT_BYTES then
+            give back {status: "error"}
+        end
+        if osr_rs_join_bytes > expected_size then
+            give back {status: "error"}
+        end
+        set osr_rs_missing to expected_size - osr_rs_join_bytes
+        set osr_rs_max_terms to line_count + 1
+        if osr_rs_missing > osr_rs_max_terms then
+            give back {status: "error"}
+        end
+        if osr_rs_missing is 0 then
+            give back {status: "ok", content: osr_rs_content}
+        else if osr_rs_missing is line_count + 1 then
+            give back {status: "ok", content: join(lines, "\r\n") + "\r\n"}
+        else if osr_rs_missing is 1 then
+            if line_count is 1 then
+                give back {status: "ok", content: osr_rs_content + "\n"}
+            end
+            give back {status: "ambiguous"}
+        else
+            give back {status: "ambiguous"}
+        end
+    end
+
+    // Detect genuinely mixed LF and CRLF line endings in an exact raw snapshot.
+    // Lone CR bytes are data (and are rejected later by the parser), not line
+    // terminators, so only CR immediately followed by LF counts as CRLF.
+    to _osr_raw_has_mixed_line_endings(raw)
+        if not is_text(raw) then
+            give back yes
+        end
+        set osr_rmle_has_lf to no
+        set osr_rmle_has_crlf to no
+        set osr_rmle_i to 0
+        while osr_rmle_i < length(raw)
+            if text.slice(raw, osr_rmle_i, 1) is "\n" then
+                set osr_rmle_prev_cr to no
+                if osr_rmle_i > 0 then
+                    if text.slice(raw, osr_rmle_i - 1, 1) is "\r" then
+                        set osr_rmle_prev_cr to yes
+                    end
+                end
+                if osr_rmle_prev_cr then
+                    set osr_rmle_has_crlf to yes
+                else
+                    set osr_rmle_has_lf to yes
+                end
+            end
+            set osr_rmle_i to osr_rmle_i + 1
+        end
+        if osr_rmle_has_lf and osr_rmle_has_crlf then
+            give back yes
+        end
+        give back no
+    end
+
+    // Bounded raw reconstruction for a pinned descriptor. All bytes are first
+    // streamed line-by-line under a hard expected_size budget. If the streamed
+    // metadata is byte-ambiguous (the 2-line terminator ambiguity or a mixed
+    // ending layout), an exact descriptor reread disambiguates it for every
+    // supported input size up to MAX_INPUT_BYTES; any size/identity drift around
+    // that reread, or any disagreement between the reread and the streamed
+    // lines, fails closed. Mixed-ending layouts above the tiny compatibility
+    // window are still rejected outright.
+
+    to _osr_find_new_pinned_fd(before_snapshot, after_snapshot, canonical_path)
+        if not is_list(before_snapshot) or not is_list(after_snapshot) then
+            give back nothing
+        end
+        set osr_fnp_candidates to []
+        for each osr_fnp_entry in after_snapshot
+            set osr_fnp_readable to no
+            if osr_fnp_entry.target is not "<unreadable>" and is_text(osr_fnp_entry.ino) then
+                if osr_fnp_entry.target is not "" and is_text(osr_fnp_entry.mnt_id) then
+                    set osr_fnp_readable to yes
+                end
+            end
+            if osr_fnp_readable then
+                set osr_fnp_before to _osr_fd_snapshot_entry(before_snapshot, osr_fnp_entry.name)
+                set osr_fnp_changed to no
+                if osr_fnp_before is nothing then
+                    set osr_fnp_changed to yes
+                else if osr_fnp_before.target is not osr_fnp_entry.target or osr_fnp_before.ino is not osr_fnp_entry.ino or osr_fnp_before.mnt_id is not osr_fnp_entry.mnt_id then
+                    set osr_fnp_changed to yes
+                end
+                if osr_fnp_changed then
+                    set osr_fnp_same to no
+                    try
+                        if path.same_file("/proc/self/fd/" + osr_fnp_entry.name, canonical_path) is yes then
+                            set osr_fnp_same to yes
+                        end
+                    catch problem
+                        set osr_fnp_same to no
+                    end
+                    if osr_fnp_same then
+                        append("osr_fnp_candidates", osr_fnp_entry)
+                    end
+                end
+            end
+        end
+        if length(osr_fnp_candidates) is not 1 then
+            give back nothing
+        end
+        give back osr_fnp_candidates[0]
+    end
+
+    // Create a private, unlinked scratch snapshot of a pinned descriptor before
+    // materializing exact raw bytes. files.copy uses the runtime's fixed-buffer
+    // copy loop (bounded memory), the random exclusive name cannot be precreated
+    // or symlink-swapped, and the copied inode is size-verified and then unlinked
+    // via an open descriptor so its contents are immutable while read. Any
+    // source growth or identity drift around the copy fails closed. This avoids
+    // calling files.read on the live pinned /proc/self/fd entry, whose size could
+    // grow after the check and be materialized without any memory bound.
+    to _osr_bounded_raw_fd_snapshot(fd_name, expected_size, post_copy_hook)
+        if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
+            give back nothing
+        end
+        if not _osr_is_finite_whole_number(expected_size) or expected_size < 0 or expected_size > MAX_INPUT_BYTES then
+            give back nothing
+        end
+        if not _osr_fd_is_regular_file(fd_name) then
+            give back nothing
+        end
+        set osr_brfs_before to _osr_fdinfo_identity(fd_name)
+        if osr_brfs_before is nothing then
+            give back nothing
+        end
+        if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+            give back nothing
+        end
+        set osr_brfs_tmp to nothing
+        set osr_brfs_handle to nothing
+        set osr_brfs_result to nothing
+        try
+            set osr_brfs_tmp to "/tmp/.sys_os_release_raw_" + to_text(uuid_generate())
+            try
+                files.create_exclusive(osr_brfs_tmp, "")
+            catch problem
+                give back nothing
+            end
+            try
+                files.copy("/proc/self/fd/" + fd_name, osr_brfs_tmp)
+            catch problem
+                give back nothing
+            end
+            if post_copy_hook is not nothing and type_of(post_copy_hook) is "function" then
+                try
+                    post_copy_hook()
+                catch problem
+                    give back nothing
+                end
+            end
+            if not _osr_fd_is_regular_file(fd_name) then
+                give back nothing
+            end
+            if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+                give back nothing
+            end
+            set osr_brfs_after to _osr_fdinfo_identity(fd_name)
+            if osr_brfs_after is nothing or osr_brfs_after.ino is not osr_brfs_before.ino or osr_brfs_after.mnt_id is not osr_brfs_before.mnt_id then
+                give back nothing
+            end
+            set osr_brfs_tstat to _osr_lstat_file_path(osr_brfs_tmp)
+            if not _osr_stat_is_regular_file(osr_brfs_tstat) then
+                give back nothing
+            end
+            if collections.field(osr_brfs_tstat, "size") is not expected_size then
+                give back nothing
+            end
+            set osr_brfs_before_snap to _osr_fd_snapshot()
+            if not is_list(osr_brfs_before_snap) then
+                give back nothing
+            end
+            try
+                set osr_brfs_handle to files_open_lines(osr_brfs_tmp)
+            catch problem
+                give back nothing
+            end
+            if osr_brfs_handle is nothing then
+                give back nothing
+            end
+            set osr_brfs_after_snap to _osr_fd_snapshot()
+            set osr_brfs_entry to _osr_find_new_pinned_fd(osr_brfs_before_snap, osr_brfs_after_snap, osr_brfs_tmp)
+            if osr_brfs_entry is nothing then
+                give back nothing
+            end
+            set osr_brfs_fd to osr_brfs_entry.name
+            // Recheck the opened copy size before unlinking its pathname.
+            set osr_brfs_tstat2 to _osr_lstat_file_path(osr_brfs_tmp)
+            if not _osr_stat_is_regular_file(osr_brfs_tstat2) then
+                give back nothing
+            end
+            if collections.field(osr_brfs_tstat2, "size") is not expected_size then
+                give back nothing
+            end
+            set osr_brfs_snap_ident to _osr_fdinfo_identity(osr_brfs_fd)
+            if osr_brfs_snap_ident is nothing or osr_brfs_snap_ident.ino is not osr_brfs_entry.ino or osr_brfs_snap_ident.mnt_id is not osr_brfs_entry.mnt_id then
+                give back nothing
+            end
+            try
+                files.delete(osr_brfs_tmp)
+            catch problem
+                give back nothing
+            end
+            set osr_brfs_tmp to nothing
+            // The unlinked inode is private, immutable and <= MAX_INPUT_BYTES,
+            // so materializing it cannot grow beyond the verified budget.
+            // Reconfirm the descriptor still names that exact unlinked inode
+            // before the bounded read.
+            set osr_brfs_unlinked_ident to _osr_fdinfo_identity(osr_brfs_fd)
+            if osr_brfs_unlinked_ident is nothing or osr_brfs_unlinked_ident.ino is not osr_brfs_snap_ident.ino or osr_brfs_unlinked_ident.mnt_id is not osr_brfs_snap_ident.mnt_id then
+                give back nothing
+            end
+            set osr_brfs_raw to nothing
+            try
+                set osr_brfs_raw to files_read("/proc/self/fd/" + osr_brfs_fd)
+            catch problem
+                give back nothing
+            end
+            if not is_text(osr_brfs_raw) then
+                give back nothing
+            end
+            if length(_osr_bytes(osr_brfs_raw, "content", nothing)) is not expected_size then
+                give back nothing
+            end
+            set osr_brfs_result to osr_brfs_raw
+        finally
+            if osr_brfs_handle is not nothing then
+                _osr_close_handle_quietly(osr_brfs_handle)
+            end
+            if is_text(osr_brfs_tmp) then
+                try
+                    files.delete(osr_brfs_tmp)
+                catch problem
+                    set osr_brfs_cleanup_ignored to yes
+                end
+            end
+        end
+        give back osr_brfs_result
+    end
+
+    to _osr_bounded_raw_fd_read_impl_with_hook(fd_name, expected_size, pre_exact_hook, post_copy_hook)
+        if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
+            give back nothing
+        end
+        if not is_number(expected_size) or expected_size is not expected_size or expected_size < 0 or expected_size > MAX_INPUT_BYTES then
+            give back nothing
+        end
+        if expected_size % 1 is not 0 then
+            give back nothing
+        end
+        if not _osr_fd_is_regular_file(fd_name) then
+            give back nothing
+        end
+        set osr_brfr_before to _osr_fdinfo_identity(fd_name)
+        if osr_brfr_before is nothing then
+            give back nothing
+        end
+        if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+            give back nothing
+        end
+        set osr_brfr_streamed to _osr_stream_fd_lines_bounded(fd_name, expected_size)
+        if osr_brfr_streamed is nothing then
+            give back nothing
+        end
+        set osr_brfr_parts to _osr_reconstruct_stream_parts(osr_brfr_streamed.lines, osr_brfr_streamed.line_count, expected_size)
+        if osr_brfr_parts is nothing then
+            give back nothing
+        end
+        set osr_brfr_raw to nothing
+        if osr_brfr_parts.status is "ok" then
+            set osr_brfr_raw to osr_brfr_parts.content
+        else if osr_brfr_parts.status is "ambiguous" or osr_brfr_parts.status is "error" then
+            // Exact disambiguation of a byte-ambiguous layout (for example an
+            // all-LF trailing-newline file whose size delta equals an internal
+            // CRLF); recheck size immediately before and after rereading. The
+            // caller already bounded expected_size by MAX_INPUT_BYTES.
+            if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+                give back nothing
+            end
+            if pre_exact_hook is not nothing and type_of(pre_exact_hook) is "function" then
+                try
+                    pre_exact_hook()
+                catch problem
+                    give back nothing
+                end
+            end
+            if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+                give back nothing
+            end
+            set osr_brfr_raw to _osr_bounded_raw_fd_snapshot(fd_name, expected_size, post_copy_hook)
+            if not is_text(osr_brfr_raw) then
+                give back nothing
+            end
+            if length(_osr_bytes(osr_brfr_raw, "content", nothing)) is not expected_size then
+                give back nothing
+            end
+            // Above the tiny compatibility window, mixed LF/CRLF snapshots
+            // remain rejected so ambiguous layouts cannot be accepted merely
+            // because they were materialized exactly.
+            if expected_size > 1024 and _osr_raw_has_mixed_line_endings(osr_brfr_raw) then
+                give back nothing
+            end
+            // The exact snapshot must describe the same logical lines that
+            // the bounded stream produced; a same-size concurrent rewrite
+            // fails closed instead of silently substituting either version.
+            set osr_brfr_raw_lines to _osr_normalize_stream_raw_lines(osr_brfr_raw)
+            if length(osr_brfr_raw_lines) is not length(osr_brfr_streamed.lines) then
+                give back nothing
+            end
+            set osr_brfr_li to 0
+            while osr_brfr_li < length(osr_brfr_raw_lines)
+                if osr_brfr_raw_lines[osr_brfr_li] is not osr_brfr_streamed.lines[osr_brfr_li] then
+                    give back nothing
+                end
+                set osr_brfr_li to osr_brfr_li + 1
+            end
+        else
+            give back nothing
+        end
+        set osr_brfr_after to _osr_fdinfo_identity(fd_name)
+        if osr_brfr_after is nothing or osr_brfr_after.ino is not osr_brfr_before.ino or osr_brfr_after.mnt_id is not osr_brfr_before.mnt_id then
+            give back nothing
+        end
+        if not is_text(osr_brfr_raw) then
+            give back nothing
+        end
+        if length(_osr_bytes(osr_brfr_raw, "content", nothing)) is not expected_size then
+            give back nothing
+        end
+        give back osr_brfr_raw
+    end
+
+    to _osr_bounded_raw_fd_read_impl(fd_name, expected_size, pre_exact_hook)
+        give back _osr_bounded_raw_fd_read_impl_with_hook(fd_name, expected_size, pre_exact_hook, nothing)
+    end
+
+    to _osr_bounded_raw_fd_read(fd_name, expected_size)
+        give back _osr_bounded_raw_fd_read_impl(fd_name, expected_size, nothing)
+    end
+
+    // Baseline content digest for an open pinned regular file. The runtime
+    // exposes no mtime/ctime metadata, so a same-inode same-size rewrite can
+    // only be detected by comparing later reads against a content snapshot
+    // captured when the pin was created. Returns nothing when bounded exact
+    // reconstruction is unavailable (for example an over-limit line); such
+    // files still fail their own bounded streaming checks.
+    to _osr_pin_content_hash(fd_name, expected_size)
+        if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
+            give back nothing
+        end
+        if not _osr_is_finite_whole_number(expected_size) or expected_size < 0 or expected_size > MAX_INPUT_BYTES then
+            give back nothing
+        end
+        set osr_pch_raw to _osr_bounded_raw_fd_read(fd_name, expected_size)
+        if not is_text(osr_pch_raw) then
+            give back nothing
+        end
+        give back hash.sha256(osr_pch_raw)
+    end
+
+    to _osr_stream_exact_raw_content(handle, expected_lines, expected_size, fd_name, raw_hint)
         if not is_number(expected_size) then
+            give back nothing
+        end
+        if expected_size is not expected_size then
             give back nothing
         end
         if expected_size < 0 or expected_size > MAX_INPUT_BYTES then
@@ -1609,23 +2796,22 @@ module sys_os_release
         if expected_size % 1 is not 0 then
             give back nothing
         end
-        if not is_record(handle) then
-            give back nothing
-        end
-        set osr_serc_path to nothing
-        try
-            set osr_serc_path to collections.field(handle, "path")
-        catch problem
-            give back nothing
-        end
-        if not is_text(osr_serc_path) then
+        if not is_record(handle) or not is_list(expected_lines) then
             give back nothing
         end
         set osr_serc_raw to nothing
-        try
-            set osr_serc_raw to files_read(osr_serc_path)
-        catch problem
-            give back nothing
+        if is_text(raw_hint) then
+            // Validate the UTF-8 byte bound in bounded chunks before any full
+            // conversion; character length alone permits up to 4x expansion.
+            if not _osr_bytes_within_size(raw_hint, expected_size) then
+                give back nothing
+            end
+            set osr_serc_raw to raw_hint
+        else
+            if not is_text(fd_name) or fd_name is "" then
+                give back nothing
+            end
+            set osr_serc_raw to _osr_bounded_raw_fd_read(fd_name, expected_size)
         end
         if not is_text(osr_serc_raw) then
             give back nothing
@@ -1651,12 +2837,88 @@ module sys_os_release
         give back osr_serc_raw
     end
 
-    to _osr_stream_reader_lines(handle, expected_size)
+    to _osr_find_unique_fd_for_path(path_value)
+        if not is_text(path_value) or path_value is "" then
+            give back nothing
+        end
+        set osr_fuf_snapshot to _osr_fd_snapshot()
+        if not is_list(osr_fuf_snapshot) then
+            give back nothing
+        end
+        set osr_fuf_matches to []
+        for each osr_fuf_entry in osr_fuf_snapshot
+            set osr_fuf_readable to no
+            if is_text(osr_fuf_entry.name) and is_text(osr_fuf_entry.target) then
+                if osr_fuf_entry.target is not "<unreadable>" and osr_fuf_entry.target is not "" then
+                    set osr_fuf_readable to yes
+                end
+            end
+            if osr_fuf_readable then
+                set osr_fuf_same to no
+                try
+                    if path.same_file("/proc/self/fd/" + osr_fuf_entry.name, path_value) is yes then
+                        set osr_fuf_same to yes
+                    end
+                catch problem
+                    set osr_fuf_same to no
+                end
+                if osr_fuf_same then
+                    append("osr_fuf_matches", osr_fuf_entry.name)
+                end
+            end
+        end
+        if length(osr_fuf_matches) is not 1 then
+            give back nothing
+        end
+        give back osr_fuf_matches[0]
+    end
+
+    to _osr_stream_reader_lines_core(handle, expected_size, pinned_fd_name, use_supplied_hint, supplied_raw_hint)
+        set osr_sr_expected to _osr_validate_expected_size(expected_size)
+        if osr_sr_expected is nothing then
+            give back nothing
+        end
+        if not is_record(handle) then
+            _osr_fail("cannot read file: invalid reader handle")
+            give back nothing
+        end
+        set osr_sr_pinned_fd to pinned_fd_name
+        if not is_text(osr_sr_pinned_fd) or osr_sr_pinned_fd is "" then
+            set osr_sr_pinned_fd to nothing
+        end
+        set osr_sr_raw_hint to nothing
+        if use_supplied_hint is yes then
+            if is_text(supplied_raw_hint) then
+                set osr_sr_raw_hint to supplied_raw_hint
+            end
+        else
+            if osr_sr_pinned_fd is nothing then
+                set osr_sr_pinned_fd to _osr_find_unique_fd_for_path(_osr_stream_handle_path(handle))
+            end
+            if is_text(osr_sr_pinned_fd) then
+                // Capture the bounded exact raw snapshot before streaming; the
+                // reader's own OS descriptor may close at EOF, while the caller's
+                // anchor fd (when distinct) stays open for later verification.
+                set osr_sr_raw_hint to _osr_bounded_raw_fd_read(osr_sr_pinned_fd, osr_sr_expected)
+            end
+        end
         set osr_sr_lines to []
         set osr_sr_total to 0
         set osr_sr_line_count to 0
         set osr_sr_scanning to yes
         while osr_sr_scanning
+            // With a pinned descriptor, verify the live target is still the
+            // exact expected size before each line read so concurrent growth
+            // cannot quietly feed arbitrary extra bytes into the stream. A
+            // reader's own fd closes at EOF, so a missing descriptor is
+            // resolved by confirming files_next_line reports EOF rather than
+            // returning another line.
+            set osr_sr_fd_ready to yes
+            if is_text(osr_sr_pinned_fd) and osr_sr_pinned_fd is not "" then
+                if not _osr_fd_matches_expected_size(osr_sr_pinned_fd, osr_sr_expected) then
+                    set osr_sr_fd_ready to no
+                end
+            end
             set osr_sr_line to nothing
             try
                 set osr_sr_line to files_next_line(handle)
@@ -1667,6 +2929,10 @@ module sys_os_release
             if osr_sr_line is nothing then
                 set osr_sr_scanning to no
             else
+                if osr_sr_fd_ready is not yes then
+                    _osr_fail("cannot read file: path changed during read")
+                    give back nothing
+                end
                 if not is_text(osr_sr_line) then
                     _osr_fail("cannot read file: content must be text")
                     give back nothing
@@ -1702,68 +2968,86 @@ module sys_os_release
                 append("osr_sr_lines", osr_sr_line)
             end
         end
+        if osr_sr_total > osr_sr_expected then
+            _osr_fail("cannot read file: path changed during read")
+            give back nothing
+        end
         if length(osr_sr_lines) is 0 then
-            if is_number(expected_size) and expected_size is not 0 then
+            if osr_sr_expected is not 0 then
                 _osr_fail("cannot read file: path changed during read")
                 give back nothing
+            end
+            // Even an empty file must validate any supplied raw hint or pinned
+            // descriptor snapshot before returning; a nonempty hint or a
+            // changed/missing descriptor is a fail-closed mismatch.
+            if is_text(osr_sr_pinned_fd) or is_text(osr_sr_raw_hint) then
+                set osr_sr_empty_exact to _osr_stream_exact_raw_content(handle, [], osr_sr_expected, osr_sr_pinned_fd, osr_sr_raw_hint)
+                if not is_text(osr_sr_empty_exact) or osr_sr_empty_exact is not "" then
+                    _osr_fail("cannot read file: path changed during read")
+                    give back nothing
+                end
             end
             give back ""
         end
-        if is_number(expected_size) then
-            set osr_sr_exact_raw to _osr_stream_exact_raw_content(handle, osr_sr_lines, expected_size)
+        if is_text(osr_sr_pinned_fd) or is_text(osr_sr_raw_hint) then
+            set osr_sr_exact_raw to _osr_stream_exact_raw_content(handle, osr_sr_lines, osr_sr_expected, osr_sr_pinned_fd, osr_sr_raw_hint)
             if is_text(osr_sr_exact_raw) then
                 give back osr_sr_exact_raw
             end
+            // Any pinned descriptor or captured raw snapshot that disagrees
+            // with the streamed lines is a concurrent-mutation/read-
+            // inconsistency signal. Never discard that mismatch and fall
+            // through to heuristic reconstruction.
+            _osr_fail("cannot read file: path changed during read")
+            give back nothing
         end
-        set osr_sr_content to join(osr_sr_lines, "\n")
         // open_lines drops both LF and CRLF terminators (including the CR).
-        // Reconstruct the original terminator layout from the byte delta:
-        // pure LF files add at most a final LF, while pure CRLF files add one
-        // CR per line terminator (+ a final terminator when present). The
-        // joined LF reconstruction is exact for LF; CRLF cases are recognized
-        // by their exact expected_size delta so trailing blank lines are
-        // reproduced without adding or dropping lines.
-        set osr_sr_join_bytes to length(_osr_bytes(osr_sr_content, "content", nothing))
-        if osr_sr_join_bytes > MAX_INPUT_BYTES then
+        // Reconstruct only byte-unique layouts; mixed/ambiguous terminator
+        // metadata above the exact-disambiguation window fails closed.
+        set osr_sr_parts to _osr_reconstruct_stream_parts(osr_sr_lines, osr_sr_line_count, osr_sr_expected)
+        if osr_sr_parts is nothing or osr_sr_parts.status is not "ok" then
+            if osr_sr_parts is not nothing and osr_sr_parts.status is "ambiguous" and osr_sr_line_count is 2 and osr_sr_expected - length(_osr_bytes(join(osr_sr_lines, "\n"), "content", nothing)) is 1 then
+                // Preserve the legacy deterministic 2-line LF+trailing-newline
+                // layout when no raw snapshot is reachable (for example the
+                // opened inode was renamed away from its original pathname).
+                set osr_sr_content to join(osr_sr_lines, "\n") + "\n"
+            else
+                _osr_fail("cannot read file: path changed during read")
+                give back nothing
+            end
+        else
+            set osr_sr_content to osr_sr_parts.content
+        end
+        set osr_sr_final_bytes to length(_osr_bytes(osr_sr_content, "content", nothing))
+        if osr_sr_final_bytes > MAX_INPUT_BYTES then
             _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
             give back nothing
         end
-        if is_number(expected_size) then
-            if osr_sr_join_bytes > expected_size then
-                _osr_fail("cannot read file: path changed during read")
-                give back nothing
-            end
-            set osr_sr_missing_bytes to expected_size - osr_sr_join_bytes
-            // Compared with the joined reconstruction, a raw file can account
-            // for at most one extra CR byte per line plus one trailing
-            // newline. A larger difference means stat and streamed bytes
-            // describe different inodes or a torn read, so fail closed.
-            set osr_sr_max_terminator_bytes to osr_sr_line_count + 1
-            if osr_sr_missing_bytes > osr_sr_max_terminator_bytes then
-                _osr_fail("cannot read file: path changed during read")
-                give back nothing
-            end
-            if osr_sr_missing_bytes is 0 then
-                // Pure LF without a trailing newline.
-            else if osr_sr_missing_bytes is osr_sr_line_count + 1 then
-                // Pure CRLF with a trailing terminator (all lines CRLF).
-                set osr_sr_content to join(osr_sr_lines, "\r\n") + "\r\n"
-            else if osr_sr_line_count >= 3 and osr_sr_missing_bytes is osr_sr_line_count - 1 then
-                // Pure CRLF without a trailing terminator.
-                set osr_sr_content to join(osr_sr_lines, "\r\n")
-            else
-                // Pure LF with trailing newline, or mixed endings whose
-                // final-newline presence is ambiguous after line stripping;
-                // normalize to LF with one trailing newline.
-                set osr_sr_content to osr_sr_content + "\n"
-            end
-            set osr_sr_final_bytes to length(_osr_bytes(osr_sr_content, "content", nothing))
-            if osr_sr_final_bytes > MAX_INPUT_BYTES then
-                _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
-                give back nothing
-            end
+        if osr_sr_final_bytes is not osr_sr_expected then
+            _osr_fail("cannot read file: path changed during read")
+            give back nothing
         end
         give back osr_sr_content
+    end
+
+    to _osr_stream_reader_lines_impl(handle, expected_size, pinned_fd_name)
+        give back _osr_stream_reader_lines_core(handle, expected_size, pinned_fd_name, no, nothing)
+    end
+
+    // Internal test seam: run the pinned streaming path with an explicitly
+    // supplied exact raw snapshot so callers/tests can verify that a snapshot
+    // which disagrees with the streamed lines fails closed instead of falling
+    // back to heuristic terminator reconstruction.
+    to _osr_stream_reader_lines_with_hint(handle, expected_size, pinned_fd_name, supplied_raw_hint)
+        give back _osr_stream_reader_lines_core(handle, expected_size, pinned_fd_name, yes, supplied_raw_hint)
+    end
+
+    to _osr_stream_reader_lines(handle, expected_size)
+        give back _osr_stream_reader_lines_impl(handle, expected_size, nothing)
+    end
+
+    to _osr_stream_reader_lines_pinned(handle, expected_size, fd_name)
+        give back _osr_stream_reader_lines_impl(handle, expected_size, fd_name)
     end
 
     to _osr_verify_open_path(resolved_path, canonical_path, expected_size)
@@ -1786,7 +3070,7 @@ module sys_os_release
             _osr_fail("cannot read file: path changed during read")
             give back no
         end
-        if collections.field(osr_vop_stat, "kind") is not "file" then
+        if not _osr_stat_is_regular_file(osr_vop_stat) then
             _osr_fail("cannot read file: path changed during read")
             give back no
         end
@@ -1797,133 +3081,343 @@ module sys_os_release
         give back yes
     end
 
-    // Snapshot the process fd table (Linux /proc) so a freshly opened handle
-    // can be tied to the opened file's actual inode/path. This closes the
-    // lstat/realpath -> files_open_lines pathname race: if the fixture path is
-    // swapped to an escaping symlink just before open and restored before the
-    // pathname checks, the pinned descriptor still resolves to the external
-    // target in /proc/self/fd and fails path.same_file against the validated
-    // canonical path. No FFI is used; /proc/self/fd is ordinary filesystem
-    // metadata exposed by the Redblue path builtins. Failure to inspect the
-    // fd table fails closed.
-    to _osr_fd_snapshot()
-        set osr_fds_names to nothing
-        try
-            set osr_fds_names to path.list("/proc/self/fd")
-        catch problem
-            give back nothing
-        end
-        if not is_list(osr_fds_names) then
-            give back nothing
-        end
-        set osr_fds_out to []
-        for each osr_fds_entry in osr_fds_names
-            set osr_fds_name to to_text(osr_fds_entry)
-            set osr_fds_target to "<unreadable>"
-            try
-                set osr_fds_target to to_text(path.readlink("/proc/self/fd/" + osr_fds_name))
-            catch problem
-                set osr_fds_target to "<unreadable>"
-            end
-            append("osr_fds_out", {name: osr_fds_name, target: osr_fds_target})
-        end
-        give back osr_fds_out
-    end
-
-    to _osr_fd_snapshot_target(snapshot, name)
-        for each osr_fst_entry in snapshot
-            if osr_fst_entry.name is name then
-                give back osr_fst_entry.target
-            end
-        end
-        give back nothing
-    end
-
+    // Compatibility helper retained for callers/tests of the original private
+    // API. It now fails closed when any readable descriptor identity changed
+    // and only reports yes for an unchanged descriptor that still names the
+    // validated canonical path.
     to _osr_verify_handle_identity(before_snapshot, after_snapshot, canonical_path)
         if not is_list(before_snapshot) or not is_list(after_snapshot) then
             give back no
         end
+        set osr_vhi_existing_match to no
         for each osr_vhi_entry in after_snapshot
-            if osr_vhi_entry.target is not "<unreadable>" and osr_vhi_entry.target is not "" then
-                set osr_vhi_before to _osr_fd_snapshot_target(before_snapshot, osr_vhi_entry.name)
-                set osr_vhi_changed to no
-                if osr_vhi_before is nothing then
-                    set osr_vhi_changed to yes
-                else if osr_vhi_before is not osr_vhi_entry.target then
-                    set osr_vhi_changed to yes
+            if osr_vhi_entry.target is not "<unreadable>" and is_text(osr_vhi_entry.ino) then
+              if osr_vhi_entry.target is not "" and is_text(osr_vhi_entry.mnt_id) then
+                set osr_vhi_before to _osr_fd_snapshot_entry(before_snapshot, osr_vhi_entry.name)
+                if osr_vhi_before is nothing or osr_vhi_before.target is not osr_vhi_entry.target or osr_vhi_before.ino is not osr_vhi_entry.ino or osr_vhi_before.mnt_id is not osr_vhi_entry.mnt_id then
+                    give back no
                 end
-                if osr_vhi_changed then
+                set osr_vhi_same to no
+                try
+                    if path.same_file("/proc/self/fd/" + osr_vhi_entry.name, canonical_path) is yes then
+                        set osr_vhi_same to yes
+                    end
+                catch problem
                     set osr_vhi_same to no
-                    try
-                        if path.same_file("/proc/self/fd/" + osr_vhi_entry.name, canonical_path) is yes then
-                            set osr_vhi_same to yes
-                        end
-                    catch problem
-                        set osr_vhi_same to no
-                    end
-                    if osr_vhi_same then
-                        give back yes
-                    end
                 end
+                if osr_vhi_same then
+                    set osr_vhi_existing_match to yes
+                end
+              end
             end
+        end
+        if osr_vhi_existing_match then
+            give back yes
         end
         give back no
     end
 
-    to _osr_read_pinned_once(resolved_path, canonical_path, expected_size)
-        set osr_rp_before to _osr_fd_snapshot()
-        if osr_rp_before is nothing then
+    // Pin a freshly opened regular-file handle to its actual fd identity.
+    // All subsequent reads must match this initial pin before any bytes are
+    // trusted, and the pin stays open until both reads complete.
+    // Validate that a freshly opened handle is the unique newly-created fd
+    // naming canonical_path and that its actual target is a regular file.
+    // Runs immediately after open, before any caller can perform a blocking
+    // line read, so a swap that lands on a special file is rejected promptly.
+    to _osr_validate_opened_pin(before_snapshot, after_snapshot, handle, canonical_path)
+        if not is_list(before_snapshot) or not is_list(after_snapshot) or not is_record(handle) then
             _osr_fail("cannot read file: path identity could not be verified")
             give back nothing
         end
-        set osr_rp_handle to nothing
+        set osr_vopn_entry to _osr_find_new_pinned_fd(before_snapshot, after_snapshot, canonical_path)
+        if osr_vopn_entry is nothing then
+            _osr_fail("cannot read file: path identity could not be verified")
+            give back nothing
+        end
+        if not _osr_fd_is_regular_file(osr_vopn_entry.name) then
+            _osr_fail("cannot read file: path is not a regular file")
+            give back nothing
+        end
+        give back {handle: handle, fd_name: osr_vopn_entry.name, target: osr_vopn_entry.target, ino: osr_vopn_entry.ino, mnt_id: osr_vopn_entry.mnt_id}
+    end
+
+    // Internal test seam: invoke pre_open_hook after the lstat kind check and
+    // before files_open_lines enters the pathname open. This lets tests model
+    // a swap/removal in the lstat->open window without relying on timing.
+    // The runtime exposes no O_NONBLOCK/openat primitive, so trusted opens use
+    // equivalent fail-closed hardening: the trusted root and every directory
+    // component are revalidated (including optional nlink/mode metadata) both
+    // before and after the hook, the tight regular-file lstat is adjacent to
+    // files_open_lines, the freshly opened descriptor is validated for
+    // identity, kind and size before any line read, and callers must keep
+    // trusted fixture roots private from untrusted writers.
+    // Hardened open for trusted fixture paths. In addition to the target
+    // regular-file checks, the trusted root and every directory component down
+    // to the target are revalidated immediately before the final lstat/open
+    // sequence (after the test hook). On hosts that expose mode/nlink metadata
+    // any symlinked, hard-linked or group/other-writable component fails
+    // closed before files_open_lines is entered. The remaining single lstat->
+    // open window is bounded by that check, the tight lstat, and immediate
+    // post-open descriptor identity/type validation.
+    to _osr_open_pinned_file_with_hooks_under(canonical_path, trusted_root, pre_open_hook, post_open_hook)
+        if is_text(trusted_root) then
+            if not _osr_validate_private_components_under(canonical_path, trusted_root) then
+                _osr_fail("cannot read file: trusted_root and its path components must not be world-writable or hard-linked directories")
+                give back nothing
+            end
+        end
+        // Recheck kind before snapshot/hook so any already-present FIFO,
+        // socket or device is rejected without entering a blocking open.
+        set osr_opf_pre_stat to _osr_lstat_file_path(canonical_path)
+        if osr_opf_pre_stat is nothing then
+            _osr_fail("cannot read file: path does not exist")
+            give back nothing
+        end
+        if not _osr_stat_is_regular_file(osr_opf_pre_stat) then
+            _osr_fail("cannot read file: path is not a regular file")
+            give back nothing
+        end
+        if pre_open_hook is not nothing and type_of(pre_open_hook) is "function" then
+            try
+                pre_open_hook()
+            catch problem
+                _osr_fail("cannot read file: path changed during read")
+                give back nothing
+            end
+        end
+        if is_text(trusted_root) then
+            if not _osr_validate_private_components_under(canonical_path, trusted_root) then
+                _osr_fail("cannot read file: trusted_root and its path components must not be world-writable or hard-linked directories")
+                give back nothing
+            end
+        end
+        set osr_opf_before to _osr_fd_snapshot()
+        if osr_opf_before is nothing then
+            _osr_fail("cannot read file: path identity could not be verified")
+            give back nothing
+        end
+        // Recheck kind after the (potentially slow) fd snapshot so the final
+        // lstat->open window is reduced to the single open syscall. This
+        // closes the snapshot-induced gap even though the runtime exposes no
+        // O_NONBLOCK/openat primitive for a formally race-free open.
+        set osr_opf_tight_stat to _osr_lstat_file_path(canonical_path)
+        if osr_opf_tight_stat is nothing then
+            _osr_fail("cannot read file: path does not exist")
+            give back nothing
+        end
+        if not _osr_stat_is_regular_file(osr_opf_tight_stat) then
+            _osr_fail("cannot read file: path is not a regular file")
+            give back nothing
+        end
+        set osr_opf_handle to nothing
         try
-            set osr_rp_handle to files_open_lines(canonical_path)
+            set osr_opf_handle to files_open_lines(canonical_path)
         catch problem
             _osr_fail("cannot read file: I/O error")
             give back nothing
         end
-        if osr_rp_handle is nothing then
+        if osr_opf_handle is nothing then
             _osr_fail("cannot read file: I/O error")
             give back nothing
         end
-        set osr_rp_content to nothing
+        // Any failure between a successful open and returning the pin must
+        // close the freshly opened descriptor. In particular
+        // _osr_validate_opened_pin raises on an invalid snapshot or missing
+        // candidate, so closing only its nothing return path would leak fds.
+        set osr_opf_keep_handle to no
         try
-            // Bind the pinned descriptor itself to the validated canonical
-            // inode before trusting any bytes streamed from it.
-            set osr_rp_after to _osr_fd_snapshot()
-            if osr_rp_after is nothing then
-                _osr_fail("cannot read file: path identity could not be verified")
+            if post_open_hook is not nothing and type_of(post_open_hook) is "function" then
+                try
+                    post_open_hook()
+                catch problem
+                    _osr_fail("cannot read file: path changed during read")
+                    give back nothing
+                end
+            end
+            set osr_opf_after to _osr_fd_snapshot()
+            set osr_opf_pin to _osr_validate_opened_pin(osr_opf_before, osr_opf_after, osr_opf_handle, canonical_path)
+            if osr_opf_pin is nothing then
                 give back nothing
             end
-            if not _osr_verify_handle_identity(osr_rp_before, osr_rp_after, canonical_path) then
+            set osr_opf_size to collections.field(osr_opf_tight_stat, "size")
+            set osr_opf_hash to _osr_pin_content_hash(osr_opf_pin.fd_name, osr_opf_size)
+            set osr_opf_result to {handle: osr_opf_pin.handle, fd_name: osr_opf_pin.fd_name, target: osr_opf_pin.target, ino: osr_opf_pin.ino, mnt_id: osr_opf_pin.mnt_id, size: osr_opf_size, sha256: osr_opf_hash}
+            set osr_opf_keep_handle to yes
+            give back osr_opf_result
+        finally
+            if osr_opf_keep_handle is not yes then
+                _osr_close_handle_quietly(osr_opf_handle)
+            end
+        end
+    end
+
+    to _osr_open_pinned_file_with_hooks(canonical_path, pre_open_hook, post_open_hook)
+        give back _osr_open_pinned_file_with_hooks_under(canonical_path, nothing, pre_open_hook, post_open_hook)
+    end
+
+    to _osr_open_pinned_file_with_pre_open_hook(canonical_path, pre_open_hook)
+        give back _osr_open_pinned_file_with_hooks(canonical_path, pre_open_hook, nothing)
+    end
+
+    to _osr_open_pinned_file(canonical_path)
+        give back _osr_open_pinned_file_with_pre_open_hook(canonical_path, nothing)
+    end
+
+    to _osr_open_pinned_file_under(canonical_path, trusted_root)
+        give back _osr_open_pinned_file_with_hooks_under(canonical_path, trusted_root, nothing, nothing)
+    end
+
+    to _osr_open_pinned_file_under_with_pre_open_hook(canonical_path, trusted_root, pre_open_hook)
+        give back _osr_open_pinned_file_with_hooks_under(canonical_path, trusted_root, pre_open_hook, nothing)
+    end
+
+    to _osr_pinned_entry_still_matches(pin, canonical_path)
+        if not is_record(pin) or not is_text(pin.fd_name) or not is_text(pin.ino) or not is_text(pin.mnt_id) then
+            give back no
+        end
+        set osr_pes_snapshot to _osr_fd_snapshot()
+        if not is_list(osr_pes_snapshot) then
+            give back no
+        end
+        set osr_pes_found to no
+        for each osr_pes_entry in osr_pes_snapshot
+            if osr_pes_entry.name is pin.fd_name then
+                if osr_pes_entry.target is not pin.target or osr_pes_entry.ino is not pin.ino or osr_pes_entry.mnt_id is not pin.mnt_id then
+                    give back no
+                end
+                set osr_pes_found to yes
+            end
+        end
+        if not osr_pes_found then
+            give back no
+        end
+        set osr_pes_same to no
+        try
+            if path.same_file("/proc/self/fd/" + pin.fd_name, canonical_path) is yes then
+                set osr_pes_same to yes
+            end
+        catch problem
+            set osr_pes_same to no
+        end
+        if not osr_pes_same then
+            give back no
+        end
+        set osr_pes_keys to keys(pin)
+        if contains(osr_pes_keys, "sha256") and contains(osr_pes_keys, "size") then
+            set osr_pes_hash to collections.field(pin, "sha256")
+            set osr_pes_size to collections.field(pin, "size")
+            if is_text(osr_pes_hash) then
+                set osr_pes_live_hash to _osr_pin_content_hash(pin.fd_name, osr_pes_size)
+                if osr_pes_live_hash is not osr_pes_hash then
+                    give back no
+                end
+            end
+        end
+        give back yes
+    end
+
+    to _osr_verify_pinned_open(pin, resolved_path, canonical_path, expected_size)
+        if not _osr_pinned_entry_still_matches(pin, canonical_path) then
+            _osr_fail("cannot read file: path changed during read")
+            give back no
+        end
+        if not _osr_verify_open_path(resolved_path, canonical_path, expected_size) then
+            give back no
+        end
+        give back yes
+    end
+
+    to _osr_read_pinned_once_under(resolved_path, canonical_path, expected_size, anchor_pin, trusted_root)
+        set osr_rp_pin to nothing
+        if is_text(trusted_root) then
+            set osr_rp_pin to _osr_open_pinned_file_under(canonical_path, trusted_root)
+        else
+            set osr_rp_pin to _osr_open_pinned_file(canonical_path)
+        end
+        if osr_rp_pin is nothing then
+            give back nothing
+        end
+        set osr_rp_handle to osr_rp_pin.handle
+        try
+            if osr_rp_pin.ino is not anchor_pin.ino or osr_rp_pin.mnt_id is not anchor_pin.mnt_id then
                 _osr_fail("cannot read file: path changed during read")
                 give back nothing
             end
-            // Revalidate path metadata while the pinned descriptor is open.
-            if not _osr_verify_open_path(resolved_path, canonical_path, expected_size) then
+            if not _osr_pinned_entry_still_matches(osr_rp_pin, canonical_path) then
+                _osr_fail("cannot read file: path changed during read")
                 give back nothing
             end
-            set osr_rp_content to _osr_stream_reader_lines(osr_rp_handle, expected_size)
+            if not _osr_verify_pinned_open(anchor_pin, resolved_path, canonical_path, expected_size) then
+                give back nothing
+            end
+            set osr_rp_content to _osr_stream_reader_lines_pinned(osr_rp_handle, expected_size, anchor_pin.fd_name)
             if not is_text(osr_rp_content) then
                 give back nothing
             end
-            // Post-stream path checks detect replacement during the read and
-            // fail closed; content itself came from the pinned descriptor.
-            if not _osr_verify_open_path(resolved_path, canonical_path, expected_size) then
+            set osr_rp_anchor_keys to keys(anchor_pin)
+            if contains(osr_rp_anchor_keys, "sha256") then
+                set osr_rp_anchor_hash to collections.field(anchor_pin, "sha256")
+                if is_text(osr_rp_anchor_hash) and hash.sha256(osr_rp_content) is not osr_rp_anchor_hash then
+                    _osr_fail("cannot read file: path changed during read")
+                    give back nothing
+                end
+            end
+            // The reader's OS descriptor closes at EOF; the still-open anchor
+            // pin verifies the pathname/inode did not change during the read.
+            if not _osr_verify_pinned_open(anchor_pin, resolved_path, canonical_path, expected_size) then
                 give back nothing
             end
+            give back osr_rp_content
         finally
-            try
-                files_close(osr_rp_handle)
-            catch problem
-                set osr_rp_close_ignored to yes
-            end
+            _osr_close_handle_quietly(osr_rp_handle)
         end
-        give back osr_rp_content
     end
 
-    to _osr_read_regular_file(resolved_path, canonical_path)
+    to _osr_read_pinned_once(resolved_path, canonical_path, expected_size, anchor_pin)
+        give back _osr_read_pinned_once_under(resolved_path, canonical_path, expected_size, anchor_pin, nothing)
+    end
+
+    // Revalidate parse_file_trusted fixture authorization against fresh live
+    // path resolution. Called after a pinned handle is opened and again after
+    // the read so a missing/transient lstat cannot skip authorization and a
+    // symlink swap to a non-fixture target such as .env fails closed.
+    to _osr_revalidate_trusted_fixture(resolved_path, canonical_path, trusted_root, trusted_cwd)
+        if not _osr_is_dedicated_fixture_path(resolved_path, trusted_root, trusted_cwd) then
+            _osr_fail("path is not an allowed regular file location")
+            give back no
+        end
+        if not _osr_is_dedicated_fixture_path(canonical_path, trusted_root, trusted_cwd) then
+            _osr_fail("path is not an allowed regular file location")
+            give back no
+        end
+        if not _osr_is_allowed_trusted_filename(resolved_path) then
+            _osr_fail("path is not an allowed regular file location")
+            give back no
+        end
+        if not _osr_is_allowed_trusted_filename(canonical_path) then
+            _osr_fail("path is not an allowed regular file location")
+            give back no
+        end
+        set osr_rtf_live to _osr_realpath_file_path(resolved_path)
+        if not is_text(osr_rtf_live) then
+            give back no
+        end
+        if not _osr_is_dedicated_fixture_path(osr_rtf_live, trusted_root, trusted_cwd) then
+            _osr_fail("path is not an allowed regular file location")
+            give back no
+        end
+        if not _osr_is_allowed_trusted_filename(osr_rtf_live) then
+            _osr_fail("path is not an allowed regular file location")
+            give back no
+        end
+        if not _osr_validate_private_components_under(resolved_path, trusted_root) or not _osr_validate_private_components_under(canonical_path, trusted_root) or not _osr_validate_private_components_under(osr_rtf_live, trusted_root) then
+            _osr_fail("trusted_root and its path components must not be world-writable or hard-linked directories")
+            give back no
+        end
+        give back yes
+    end
+
+    to _osr_read_regular_file(resolved_path, canonical_path, trusted_root, trusted_cwd)
         if not files_exists(canonical_path) then
             _osr_fail("cannot read file: path does not exist")
             give back nothing
@@ -1943,7 +3437,7 @@ module sys_os_release
             give back nothing
         end
         set osr_rr_size_before to collections.field(osr_rr_stat_before, "size")
-        if not is_number(osr_rr_size_before) then
+        if not _osr_is_finite_whole_number(osr_rr_size_before) or osr_rr_size_before < 0 then
             _osr_fail("cannot read file: path size could not be inspected")
             give back nothing
         end
@@ -1951,36 +3445,65 @@ module sys_os_release
             _osr_fail("content must be at most " + to_text(MAX_INPUT_BYTES) + " bytes")
             give back nothing
         end
-        // The Redblue runtime exposes no openat/fstat-style handle metadata,
-        // so the lstat->open gap cannot be closed with fd-pinned stat. Instead
-        // of silently assuming the pathname is stable, read twice through two
-        // independent pinned handles and fail closed unless both full streams
-        // are byte-for-byte identical and every path identity/type/size check
-        // succeeds before, during and after each read. This detects the
-        // documented swap-between-checks attack whenever swapped content
-        // differs; identical bytes carry no alternate parse result.
-        if not _osr_verify_open_path(resolved_path, canonical_path, osr_rr_size_before) then
+        if not _osr_stat_is_regular_file(osr_rr_stat_before) then
+            _osr_fail("cannot read file: path is not a regular file")
             give back nothing
         end
-        set osr_rr_first to _osr_read_pinned_once(resolved_path, canonical_path, osr_rr_size_before)
-        if not is_text(osr_rr_first) then
+        // Pin an initial fd identity immediately, then bind both independent
+        // reads and every post-check to that pinned (mount, inode) identity.
+        // Atomic same-size replacement at the same pathname no longer passes:
+        // the anchor still holds the original inode while canonical_path now
+        // resolves to the replacement inode. Trusted paths use the hardened
+        // open, which revalidates the root and every directory component
+        // immediately before the lstat/open sequence.
+        if is_text(trusted_root) then
+            if not _osr_validate_private_components_under(canonical_path, trusted_root) then
+                _osr_fail("cannot read file: trusted_root and its path components must not be world-writable or hard-linked directories")
+                give back nothing
+            end
+            set osr_rr_anchor to _osr_open_pinned_file_under(canonical_path, trusted_root)
+        else
+            set osr_rr_anchor to _osr_open_pinned_file(canonical_path)
+        end
+        if osr_rr_anchor is nothing then
             give back nothing
         end
-        if not _osr_verify_open_path(resolved_path, canonical_path, osr_rr_size_before) then
-            give back nothing
+        try
+            if is_text(trusted_root) then
+                if not _osr_revalidate_trusted_fixture(resolved_path, canonical_path, trusted_root, trusted_cwd) then
+                    give back nothing
+                end
+            end
+            if not _osr_verify_pinned_open(osr_rr_anchor, resolved_path, canonical_path, osr_rr_size_before) then
+                give back nothing
+            end
+            set osr_rr_first to _osr_read_pinned_once_under(resolved_path, canonical_path, osr_rr_size_before, osr_rr_anchor, trusted_root)
+            if not is_text(osr_rr_first) then
+                give back nothing
+            end
+            if not _osr_verify_pinned_open(osr_rr_anchor, resolved_path, canonical_path, osr_rr_size_before) then
+                give back nothing
+            end
+            set osr_rr_second to _osr_read_pinned_once_under(resolved_path, canonical_path, osr_rr_size_before, osr_rr_anchor, trusted_root)
+            if not is_text(osr_rr_second) then
+                give back nothing
+            end
+            if osr_rr_first is not osr_rr_second then
+                _osr_fail("cannot read file: path changed during read")
+                give back nothing
+            end
+            if not _osr_verify_pinned_open(osr_rr_anchor, resolved_path, canonical_path, osr_rr_size_before) then
+                give back nothing
+            end
+            if is_text(trusted_root) then
+                if not _osr_revalidate_trusted_fixture(resolved_path, canonical_path, trusted_root, trusted_cwd) then
+                    give back nothing
+                end
+            end
+            give back parse_os_release(osr_rr_first)
+        finally
+            _osr_close_handle_quietly(osr_rr_anchor.handle)
         end
-        set osr_rr_second to _osr_read_pinned_once(resolved_path, canonical_path, osr_rr_size_before)
-        if not is_text(osr_rr_second) then
-            give back nothing
-        end
-        if osr_rr_first is not osr_rr_second then
-            _osr_fail("cannot read file: path changed during read")
-            give back nothing
-        end
-        if not _osr_verify_open_path(resolved_path, canonical_path, osr_rr_size_before) then
-            give back nothing
-        end
-        give back parse_os_release(osr_rr_first)
     end
 
     to _osr_parse_file_with_allowlist(file_path, allowed_paths)
@@ -2008,7 +3531,7 @@ module sys_os_release
             _osr_fail("path is not an allowed regular file location")
             give back nothing
         end
-        give back _osr_read_regular_file(osr_pfa_resolved, osr_pfa_canonical)
+        give back _osr_read_regular_file(osr_pfa_resolved, osr_pfa_canonical, nothing, nothing)
     end
 
     to parse_file(file_path)
@@ -2040,9 +3563,17 @@ module sys_os_release
             _osr_fail("trusted_root must not be the filesystem root")
             give back nothing
         end
-        if _osr_is_denied_explicit_trusted_root(osr_pft_root_in) then
-            _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location; trusted_root is not an allowed regular file location")
+        // Resolve the caller working root before denied-root decisions so a
+        // private worktree located under /tmp can anchor its own fixture tree.
+        set osr_pft_cwd to _osr_private_working_root()
+        if not is_text(osr_pft_cwd) then
             give back nothing
+        end
+        if _osr_is_denied_trusted_root(osr_pft_root_in) then
+            if not _osr_is_allowed_private_tmp_root(osr_pft_root_in, osr_pft_cwd) then
+                _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location; trusted_root is not an allowed regular file location")
+                give back nothing
+            end
         end
         set osr_pft_root to _osr_realpath_file_path(osr_pft_root_in)
         if not is_text(osr_pft_root) then
@@ -2052,9 +3583,11 @@ module sys_os_release
             _osr_fail("trusted_root must not be the filesystem root")
             give back nothing
         end
-        if _osr_is_denied_explicit_trusted_root(osr_pft_root_in) or _osr_is_denied_explicit_trusted_root(osr_pft_root) then
-            _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location; trusted_root is not an allowed regular file location")
-            give back nothing
+        if _osr_is_denied_trusted_root(osr_pft_root) then
+            if not _osr_is_allowed_private_tmp_root(osr_pft_root, osr_pft_cwd) then
+                _osr_fail("trusted_root must not be world-writable or a pseudo-filesystem location; trusted_root is not an allowed regular file location")
+                give back nothing
+            end
         end
         set osr_pft_root_stat to _osr_lstat_file_path(osr_pft_root)
         if osr_pft_root_stat is nothing then
@@ -2065,29 +3598,37 @@ module sys_os_release
             _osr_fail("cannot read file: trusted_root must be a directory")
             give back nothing
         end
+        if not _osr_stat_is_private_directory(osr_pft_root_stat) then
+            _osr_fail("cannot read file: trusted_root must not be world-writable or a hard-linked directory")
+            give back nothing
+        end
         set osr_pft_resolved to _osr_resolve_file_path(osr_pft_path)
         if not is_text(osr_pft_resolved) then
             give back nothing
         end
-        if not _osr_reject_denied_trusted_target(osr_pft_resolved) then
-            give back nothing
+        if _osr_is_denied_trusted_root(osr_pft_resolved) then
+            if not _osr_path_under(osr_pft_resolved, osr_pft_cwd) then
+                if not _osr_reject_denied_trusted_target(osr_pft_resolved) then
+                    give back nothing
+                end
+            end
         end
         set osr_pft_canonical to _osr_realpath_file_path(osr_pft_resolved)
         if not is_text(osr_pft_canonical) then
             give back nothing
         end
-        if not _osr_reject_denied_trusted_target(osr_pft_canonical) then
-            give back nothing
+        if _osr_is_denied_trusted_root(osr_pft_canonical) then
+            if not _osr_path_under(osr_pft_canonical, osr_pft_cwd) then
+                if not _osr_reject_denied_trusted_target(osr_pft_canonical) then
+                    give back nothing
+                end
+            end
         end
         // The runtime exposes no ownership/mode fields, so additionally
         // anchor the trusted root to the caller's own working tree. Absolute
         // roots such as /home, /srv/share or /var outside cwd are rejected,
         // symlinked roots are canonicalized before this check, and cwd itself
         // is usable (as in parse_file_trusted(fixture, ".")).
-        set osr_pft_cwd to _osr_private_working_root()
-        if not is_text(osr_pft_cwd) then
-            give back nothing
-        end
         if not _osr_path_under(osr_pft_root, osr_pft_cwd) then
             _osr_fail("trusted_root must be a private directory under the caller working directory")
             give back nothing
@@ -2109,31 +3650,30 @@ module sys_os_release
             _osr_fail("trusted_root must be the caller working directory or a dedicated tests/fixtures directory")
             give back nothing
         end
-        // Let missing-path and non-regular-target diagnostics come from the
-        // shared reader unchanged; apply the fixture path/name authorization
-        // to existing regular files that would actually be opened.
+        // Preserve the dedicated directory diagnostic for a fixture-tree
+        // directory target; directories are never opened or read, so this
+        // cannot bypass fixture file authorization.
         set osr_pft_target_stat to _osr_lstat_file_path(osr_pft_canonical)
-        if osr_pft_target_stat is not nothing then
-            if collections.field(osr_pft_target_stat, "kind") is "file" then
-                if not _osr_is_dedicated_fixture_path(osr_pft_resolved, osr_pft_root, osr_pft_cwd) then
-                    _osr_fail("path is not an allowed regular file location")
-                    give back nothing
-                end
-                if not _osr_is_dedicated_fixture_path(osr_pft_canonical, osr_pft_root, osr_pft_cwd) then
-                    _osr_fail("path is not an allowed regular file location")
-                    give back nothing
-                end
-                if not _osr_is_allowed_trusted_filename(osr_pft_resolved) then
-                    _osr_fail("path is not an allowed regular file location")
-                    give back nothing
-                end
-                if not _osr_is_allowed_trusted_filename(osr_pft_canonical) then
-                    _osr_fail("path is not an allowed regular file location")
-                    give back nothing
-                end
-            end
+        if osr_pft_target_stat is not nothing and collections.field(osr_pft_target_stat, "kind") is "directory" then
+            _osr_fail("cannot read file: path is a directory")
+            give back nothing
         end
-        give back _osr_read_regular_file(osr_pft_resolved, osr_pft_canonical)
+        // Validate the trusted root and every intermediate directory component
+        // on hosts that expose mode/nlink metadata, in addition to the target
+        // file guard. This closes a world-writable fixture subdirectory with a
+        // private-looking 0644 target.
+        if not _osr_validate_private_components_under(osr_pft_resolved, osr_pft_root) or not _osr_validate_private_components_under(osr_pft_canonical, osr_pft_root) then
+            _osr_fail("trusted_root and its path components must not be world-writable or hard-linked directories")
+            give back nothing
+        end
+        // Apply fixture path/name authorization unconditionally to both the
+        // resolved and canonical spellings before any open/read, even when
+        // lstat returns nothing. The shared reader revalidates again after
+        // pinning the opened descriptor.
+        if not _osr_revalidate_trusted_fixture(osr_pft_resolved, osr_pft_canonical, osr_pft_root, osr_pft_cwd) then
+            give back nothing
+        end
+        give back _osr_read_regular_file(osr_pft_resolved, osr_pft_canonical, osr_pft_root, osr_pft_cwd)
     end
 
     to get_value(release, key, fallback)
@@ -2225,11 +3765,17 @@ module sys_os_release
     to ordered_keys(release)
         if is_record(release) then
             // Return a fresh list so callers cannot alias internal storage.
-            // The runtime exposes no non-allocating field-count/iteration
-            // primitive, so keys(release) is the minimal required enumeration;
-            // reject oversized caller-supplied records immediately after the
-            // runtime list is materialized and validate it in place, avoiding
-            // any second output-list allocation or copy.
+            // The runtime exposes no non-allocating record field-count
+            // primitive, so keys() on an arbitrary caller-supplied record
+            // would materialize an unbounded list before caps could run.
+            // Refuse unvalidated external records without enumerating them;
+            // only records built by this package (registered as bounded
+            // snapshots at construction time) are enumerated here. List
+            // inputs are validated and capped before any output allocation.
+            if not _osr_is_validated_record(release) then
+                _osr_fail("ordered_keys requires a record returned by this package or a list of entries")
+                give back nothing
+            end
             set osr_ok_record_keys to keys(release)
             if length(osr_ok_record_keys) > MAX_ENTRIES then
                 _osr_fail("too many entries (maximum " + to_text(MAX_ENTRIES) + ")")

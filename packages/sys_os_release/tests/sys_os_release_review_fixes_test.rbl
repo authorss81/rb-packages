@@ -107,13 +107,13 @@ test "review: exact MAX_LINE_BYTES and UTF-8 byte boundaries"
         give back ""
     end
     set osr_exact_line to "ID=" + osr_repeat("a", 1048576 - 3)
-    set osr_entry to O.parse_line(osr_exact_line)
+    set osr_entry to O.parse_line(osr_exact_line, 1)
     expect length(osr_entry.value) to be 1048573
     set osr_too_long to "ID=" + osr_repeat("a", 1048576 - 2)
     set osr_line_msg to osr_line_error(osr_too_long, 1)
     expect contains(osr_line_msg, "at most 1048576 bytes") to be yes
     set osr_exact_value to osr_repeat("b", 1048576)
-    expect length(O.unquote_value(osr_exact_value)) to be 1048576
+    expect length(O.unquote_value(osr_exact_value, 1)) to be 1048576
     set osr_value_msg to ""
     try
         O.unquote_value(osr_repeat("b", 1048577), 5)
@@ -123,7 +123,7 @@ test "review: exact MAX_LINE_BYTES and UTF-8 byte boundaries"
     expect contains(osr_value_msg, "line 5") to be yes
     expect contains(osr_value_msg, "at most 1048576 bytes") to be yes
     set osr_multi_ok to osr_repeat(bytes.text([195, 169]), 524288)
-    expect length(O.unquote_value(osr_multi_ok)) to be 524288
+    expect length(O.unquote_value(osr_multi_ok, 1)) to be 524288
     set osr_multi_bad to osr_multi_ok + bytes.text([195, 169])
     set osr_multi_msg to ""
     try
@@ -298,7 +298,7 @@ test "review: reserved runtime names rejected and surrounding ASCII whitespace t
     expect contains(osr_build_msg, "sys_os_release:") to be yes
     expect contains(osr_build_msg, "line 7") to be yes
     expect contains(osr_build_msg, "invalid variable name") to be yes
-    set osr_underscore_msg to osr_line_error("_A1=ok")
+    set osr_underscore_msg to osr_line_error("_A1=ok", 1)
     expect contains(osr_underscore_msg, "invalid variable name") to be yes
     set osr_underscore_parse_msg to ""
     try
@@ -308,7 +308,7 @@ test "review: reserved runtime names rejected and surrounding ASCII whitespace t
     end
     expect contains(osr_underscore_parse_msg, "line 1") to be yes
     expect contains(osr_underscore_parse_msg, "invalid variable name") to be yes
-    expect O.parse_line("ID=ok") to be {key: "ID", value: "ok"}
+    expect O.parse_line("ID=ok", 1) to be {key: "ID", value: "ok"}
     set osr_nbsp to bytes.text([194, 160])
     set osr_leading_nbsp to osr_line_error(osr_nbsp + "ID=ok", 2)
     expect contains(osr_leading_nbsp, "line 2") to be yes
@@ -317,8 +317,8 @@ test "review: reserved runtime names rejected and surrounding ASCII whitespace t
     expect contains(osr_trailing_nbsp, "invalid variable name") to be yes
     set osr_blank_nbsp to osr_line_error(osr_nbsp, 4)
     expect contains(osr_blank_nbsp, "expected KEY=VALUE") to be yes
-    expect O.parse_line("  ID = ok  ") to be {key: "ID", value: "ok"}
-    expect O.parse_line("# comment") to be nothing
+    expect O.parse_line("  ID = ok  ", 1) to be {key: "ID", value: "ok"}
+    expect O.parse_line("# comment", 1) to be nothing
 end
 
 test "review: ordered_keys returns a fresh list and errors are sanitized"
@@ -391,18 +391,31 @@ test "review: line_number must be a positive integer on every entry"
     end
     expect contains(osr_fail_line_msg, "sys_os_release:") to be yes
     expect contains(osr_fail_line_msg, "line_number must be a positive integer") to be yes
-    expect O.parse_line("ID=ok", nothing) to be {key: "ID", value: "ok"}
-    expect O.unquote_value("ok", nothing) to be "ok"
+    // Malformed line_number values, including an explicit nothing, fail closed.
+    for each osr_nothing_style in ["parse", "unquote"]
+        set osr_nothing_msg to ""
+        try
+            if osr_nothing_style is "parse" then
+                O.parse_line("ID=ok", nothing)
+            else
+                O.unquote_value("ok", nothing)
+            end
+        catch error of Runtime failure
+            set osr_nothing_msg to failure.message
+        end
+        expect contains(osr_nothing_msg, "sys_os_release:") to be yes
+        expect contains(osr_nothing_msg, "line_number must be a positive integer") to be yes
+    end
 end
 
 test "review: multibyte trimming and large control-character content"
     import sys_os_release as O
     set osr_eacute to bytes.text([195, 169])
-    expect O.parse_line("NAME= " + osr_eacute + " ").value to be osr_eacute
-    expect O.parse_line("NAME=\t" + osr_eacute + " ").value to be osr_eacute
-    expect O.parse_line("NAME=" + osr_eacute + " ").value to be osr_eacute
-    expect O.unquote_value(" " + osr_eacute + " ") to be osr_eacute
-    expect O.unquote_value("\t" + osr_eacute + " ") to be osr_eacute
+    expect O.parse_line("NAME= " + osr_eacute + " ", 1).value to be osr_eacute
+    expect O.parse_line("NAME=\t" + osr_eacute + " ", 1).value to be osr_eacute
+    expect O.parse_line("NAME=" + osr_eacute + " ", 1).value to be osr_eacute
+    expect O.unquote_value(" " + osr_eacute + " ", 1) to be osr_eacute
+    expect O.unquote_value("\t" + osr_eacute + " ", 1) to be osr_eacute
     to osr_line_error(line, line_number)
         try
             O.parse_line(line, line_number)
@@ -426,7 +439,7 @@ test "review: multibyte trimming and large control-character content"
     end
     set osr_esc to bytes.text([27])
     set osr_large to osr_repeat("a", 5000)
-    expect O.parse_line("NAME=" + osr_large).value to be osr_large
+    expect O.parse_line("NAME=" + osr_large, 1).value to be osr_large
     set osr_large_control to osr_large + osr_esc + "b"
     set osr_large_msg to osr_line_error("NAME=" + osr_large_control, 3)
     expect contains(osr_large_msg, "sys_os_release:") to be yes
@@ -534,8 +547,8 @@ test "review: control characters rejected in comments and blank lines"
         expect contains(osr_parse_blank_msg, "control characters") to be yes
     end
     // Tab-only blank lines and tab-bearing comments remain legal.
-    expect O.parse_line("\t") to be nothing
-    expect O.parse_line("  # comment\twith tab") to be nothing
+    expect O.parse_line("\t", 1) to be nothing
+    expect O.parse_line("  # comment\twith tab", 1) to be nothing
     expect O.ordered_keys(O.parse_os_release("\t\n# comment\t\nID=ok\n")) to be ["ID"]
 end
 

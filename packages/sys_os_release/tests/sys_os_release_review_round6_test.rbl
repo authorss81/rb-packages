@@ -185,7 +185,6 @@ test "round6: malformed numeric line_number values reject through all APIs"
         end
         expect contains(osr_msg, "line_number must be a positive integer") to be yes
     end
-    expect O.parse_line("ID=ok", nothing) to be {key: "ID", value: "ok"}
     expect O.parse_line("ID=ok", 1) to be {key: "ID", value: "ok"}
     expect O.parse_line("ID=ok", 2147483647) to be {key: "ID", value: "ok"}
 end

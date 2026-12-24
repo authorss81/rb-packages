@@ -177,7 +177,7 @@ test "round4: interior BOM rejected consistently in comments keys and values"
     end
     to osr_line_error(line)
         try
-            O.parse_line(line)
+            O.parse_line(line, 1)
         catch error of Runtime failure
             give back failure.message
         end

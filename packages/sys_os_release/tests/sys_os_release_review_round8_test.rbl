@@ -5,6 +5,7 @@
 // trailing blank lines, and method-name-safe record lookup.
 test "round8: public allowlist denies /run/os-release and reports explicit parse_file outcome"
     import sys_os_release as O
+    import path
     expect O._osr_is_allowed_os_release_path("/etc/os-release") to be yes
     expect O._osr_is_allowed_os_release_path("/usr/lib/os-release") to be yes
     expect O._osr_is_allowed_os_release_path("/usr/local/lib/os-release") to be yes
@@ -21,9 +22,10 @@ test "round8: public allowlist denies /run/os-release and reports explicit parse
     end
     expect contains(osr_run_msg, "sys_os_release:") to be yes
     expect contains(osr_run_msg, "not an allowed regular file location") to be yes
-    // Exercise the actual public parse_file success path on the host. If no
-    // standard file exists, print a visible skip marker instead of silently
-    // accepting a vacuous pass.
+    // Exercise the actual public parse_file success path deterministically.
+    // Linux hosts following the freedesktop spec expose at least one standard
+    // os-release location; compare public parse_file output with a direct
+    // parse of the same bytes so a public-path regression cannot pass.
     set osr_standard to ["/etc/os-release", "/usr/lib/os-release", "/usr/local/lib/os-release", "/etc/initrd-release"]
     set osr_parsed_any to no
     for each osr_path in osr_standard
@@ -32,11 +34,45 @@ test "round8: public allowlist denies /run/os-release and reports explicit parse
             expect is_record(osr_parsed) to be yes
             set osr_id to O.get_value(osr_parsed, "ID", "missing")
             expect is_text(osr_id) to be yes
+            set osr_manual to O.parse_os_release(files_read(osr_path))
+            expect O.ordered_keys(osr_parsed) to be O.ordered_keys(osr_manual)
+            expect O.get_value(osr_parsed, "ID") to be O.get_value(osr_manual, "ID")
             set osr_parsed_any to yes
         end
     end
-    if not osr_parsed_any then
-        print "[SKIP] sys_os_release public parse_file: host has no standard os-release file"
+    expect osr_parsed_any to be yes
+    // Deterministic fixture-based coverage of both the private allowlist
+    // boundary and the public parse_file_trusted success path.
+    set osr_root to "tests/fixtures"
+    if not files_exists("tests/fixtures/ubuntu_22_04_os-release") then
+        set osr_root to "packages/sys_os_release/tests/fixtures"
+    end
+    set osr_fixture_path to osr_root + "/sys_os_release_r8_allow_" + to_text(random_number()) + ".txt"
+    try
+        files_write(osr_fixture_path, "ID=allow_fixture\n")
+        set osr_fixture_abs to to_text(path.realpath(osr_fixture_path))
+        set osr_allowlisted to O._osr_parse_file_with_allowlist(osr_fixture_abs, [osr_fixture_abs])
+        expect O.get_value(osr_allowlisted, "ID") to be "allow_fixture"
+        set osr_trusted_public to O.parse_file_trusted(osr_fixture_path, osr_root)
+        expect O.get_value(osr_trusted_public, "ID") to be "allow_fixture"
+        set osr_not_allowed_msg to ""
+        try
+            O._osr_parse_file_with_allowlist(osr_fixture_abs, ["/etc/os-release"])
+        catch error of Runtime failure
+            set osr_not_allowed_msg to failure.message
+        end
+        expect contains(osr_not_allowed_msg, "not an allowed regular file location") to be yes
+        set osr_public_msg to ""
+        try
+            O.parse_file(osr_fixture_abs)
+        catch error of Runtime failure
+            set osr_public_msg to failure.message
+        end
+        expect contains(osr_public_msg, "not an allowed regular file location") to be yes
+    finally
+        if files_exists(osr_fixture_path) then
+            files_delete(osr_fixture_path)
+        end
     end
 end
 
@@ -138,8 +174,10 @@ test "round8: merge helper validates element types fail-closed"
     for each osr_case in osr_cases
         set osr_msg to osr_merge_error(osr_case[0], osr_case[1], osr_case[2])
         expect contains(osr_msg, "sys_os_release:") to be yes
-        if not contains(osr_msg, "record construction failed") and not contains(osr_msg, "line_number") then
-            expect osr_msg to be "expected package-prefixed merge type error"
+        if contains(osr_msg, "line_number") then
+            expect contains(osr_msg, "line_number must be a positive integer") to be yes
+        else
+            expect contains(osr_msg, "record construction failed") to be yes
         end
     end
 end

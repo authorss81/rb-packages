@@ -103,9 +103,9 @@ test "adversarial: control characters rejected in values and keys"
         expect contains(osr_parse_msg, "control characters") to be yes
     end
     // Horizontal tab stays legal in values (including escaped tabs).
-    expect O.parse_line("NAME=a" + osr_tab + "b") to be {key: "NAME", value: "a" + osr_tab + "b"}
+    expect O.parse_line("NAME=a" + osr_tab + "b", 1) to be {key: "NAME", value: "a" + osr_tab + "b"}
     set osr_bs to "\\"
-    expect O.unquote_value("a" + osr_bs + osr_tab + "b") to be "a" + osr_tab + "b"
+    expect O.unquote_value("a" + osr_bs + osr_tab + "b", 1) to be "a" + osr_tab + "b"
     // Control characters in keys are invalid variable names and sanitized.
     set osr_key_msg to osr_line_error("A" + osr_esc + "[31m=v", 3)
     expect contains(osr_key_msg, "sys_os_release:") to be yes
@@ -188,7 +188,7 @@ test "adversarial: fail-closed primitives never fall through to success"
     set osr_bad_line_returned to no
     set osr_bad_line_msg to ""
     try
-        O.parse_line(7)
+        O.parse_line(7, 1)
         set osr_bad_line_returned to yes
     catch error of Runtime failure
         set osr_bad_line_msg to failure.message

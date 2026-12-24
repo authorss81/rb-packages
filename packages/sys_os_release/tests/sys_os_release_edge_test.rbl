@@ -50,7 +50,7 @@ test "os-release parse_line reports custom line context and dangling escapes"
         end
         give back ""
     end
-    expect O.parse_line("A=1=2") to be {key: "A", value: "1=2"}
+    expect O.parse_line("A=1=2", 1) to be {key: "A", value: "1=2"}
     set osr_quote_error to osr_line_error("VERSION=\"broken", 42)
     expect contains(osr_quote_error, "sys_os_release:") to be yes
     expect contains(osr_quote_error, "line 42") to be yes
@@ -70,8 +70,8 @@ test "os-release unquote_value rejects malformed values with line context"
         end
         give back ""
     end
-    expect O.unquote_value("") to be ""
-    expect O.unquote_value("'a\\b'") to be "a\\b"
+    expect O.unquote_value("", 1) to be ""
+    expect O.unquote_value("'a\\b'", 1) to be "a\\b"
     set osr_quote_error to osr_unquote_error("\"open", 12)
     expect contains(osr_quote_error, "line 12") to be yes
     expect contains(osr_quote_error, "unterminated double quote") to be yes
