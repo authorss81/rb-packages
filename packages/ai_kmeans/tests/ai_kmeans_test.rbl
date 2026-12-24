@@ -778,7 +778,7 @@ test "kmeans_fit accepts max_iter and tol aliases and rejects unknown options"
         K.kmeans_fit(points, 2, {max_iter: 1, tol: 1000, mystery: "ignored"})
     catch error of Runtime failure
         set unknown_caught to yes
-        expect contains(failure.message, "ai_kmeans: options contains unsupported key 'mystery'") to be yes
+        expect contains(failure.message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
     end
     expect unknown_caught to be yes
     set labelled to K.kmeans_fit(points, 2, {iterations: 2, tolerance: 0.0001})

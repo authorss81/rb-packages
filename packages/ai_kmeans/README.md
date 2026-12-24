@@ -75,9 +75,23 @@ and `shift = k * distance`. Each executed fit iteration charges
 reserving a static worst-case total for `max_iterations`: a fit that
 converges in one iteration is not rejected for a large `max_iterations`, and
 `tolerance: 0` still stops at `max_iterations` or when the executed work
-reaches the ceiling. Before initialization, one iteration plus the final
-`inertia = n * (distance + 4)` pass is reserved so initialization cannot
-starve the loop. Initialization shares the same cumulative budget without
+reaches the ceiling. Before initialization, one loop iteration plus one reconciliation probe
+assignment, one fallback relabel assignment and the final
+`inertia = n * (distance + 4)` pass are reserved so initialization cannot
+starve finalization. After the loop stops on tolerance, `kmeans_fit` reconciles
+labels and centroids to a fixed point, charging each reconciliation pass to
+the same cumulative budget while keeping the fallback relabel and inertia floor
+intact. Returned `labels` equal `assign_clusters(points, centroids)`, and when
+reconciliation reaches a fixed point `centroids` are the means of those labels
+and `inertia` is recomputed from that consistent pairing. If the budget or the
+256-pass reconciliation cap halts reconciliation before a fixed point, or
+reconciliation would oscillate because of floating-point mean rounding, the
+stable loop centroids are restored and labels are relabeled against them so
+`labels`, `predict` and the recomputed `inertia` still agree with the returned
+centroids. When the iteration cap ends a non-converged fit, `kmeans_fit` keeps
+the loop centroids and performs one final assignment pass, so returned `labels`
+still equal `predict` against the returned centroids and `inertia` is
+recomputed for that consistent pairing. Initialization shares the same cumulative budget without
 recharging points validation already paid by `kmeans_fit`:
 validated first/sample seeding charges `k * (2 * dimension + 6) + 8`,
 validated farthest-first/k-means++ seeding charges
@@ -86,16 +100,32 @@ validated random seeding charges `n + n * k + k * (n + dimension + 16)`
 while the standalone exported init helpers also charge `points_validation`.
 `inertia` charges its assignment/computation path together with validation and
 distance work under one cumulative budget. Its underflow strictness is unified
-with the exported `_akm_inertia_value` helper: a dataset whose nonzero squared
-distances all underflow to zero fails catchably instead of silently returning
-zero.
+across public `inertia`, `kmeans_fit`, and the exported `_akm_inertia_value`
+helper: a dataset whose nonzero squared distances all underflow to zero fails
+catchably instead of silently returning zero.
 Degenerate farthest-first and k-means++ seeding advance to the first
 unselected input index instead of reusing an already chosen index, so
 duplicate centroid values are emitted only when `k` exceeds the number of
-distinct point values. Record key scans distinguish a non-record/invalid key
-scan from a record above the 64-key cap, so oversized option/alias values are
-reported as exceeding the key cap rather than as conflicts, and all alias
-value comparisons share one bounded comparison budget per call.
+distinct point values. Record key scans use bounded candidate field probes plus native shape
+equality over at most the fixed option allowlist, so non-records, records with
+unknown keys, and over-wide records fail closed without returning untrusted key
+names or materializing a full key list; all alias value comparisons share one
+bounded comparison budget per call. The exported `_akm_key_scan` diagnostic
+reports `"ok"` with allowlisted names only for conforming option-shaped
+records. Unsupported-key and over-wide records both fail closed as
+`"too-many"` with an empty name list, because distinguishing them would require
+enumerating untrusted keys. Alias pre-flight scans and structural comparisons
+are capped by the caller's remaining active work limit, so a small
+exported-initialization limit cannot be bypassed with a large alias structure.
+Initialization helpers also preflight the raw point/centroid shape against the
+caller limit before validation or copying, and `_akm_same_value_iter` validates
+primitive leaves as finite numbers with a distinct invalid result instead of
+treating malformed leaves as ordinary inequality. Option validation probes the
+fixed allowlist of supported keys with bounded field probes and confirms the
+exact shape with native record equality, so it never calls `keys()` or
+materializes a key list for valid, unknown-key, or over-wide records (including
+million-key adversarial records). Unknown or oversized records fail closed
+with a generic bounded diagnostic that never echoes untrusted key names.
 Text length and slicing in Redblue count Unicode code points, not bytes or
 grapheme clusters. Init mode text longer than 256 characters is rejected
 before normalization or error formatting, option keys longer than 64

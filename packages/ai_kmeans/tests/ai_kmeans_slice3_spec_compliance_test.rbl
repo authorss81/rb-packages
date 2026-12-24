@@ -218,7 +218,7 @@ test "unknown option keys are rejected and the options record is not mutated"
         set message to failure.message
     end
     expect caught to be yes
-    expect contains(message, "ai_kmeans: options contains unsupported key") to be yes
+    expect contains(message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
     expect options.mystery to be "ignored"
     expect options.extra to be [1, 2, 3]
     expect options.max_iter to be 1

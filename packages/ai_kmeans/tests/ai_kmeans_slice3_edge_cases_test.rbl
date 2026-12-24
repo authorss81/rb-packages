@@ -119,12 +119,29 @@ test "inertia keeps large but representable squared distances finite"
 end
 test "kmeans_fit handles very small finite coordinates"
     import ai_kmeans to K
-    set tiny to 1.0e-300
+    // Use coordinates whose squared distances remain representable so the
+    // strict inertia contract can report a nonzero score.
+    set tiny to 1.0e-150
     set model to K.kmeans_fit([[tiny], [0 - tiny], [tiny]], 1)
     expect K._akm_is_finite_number(model.centroids[0][0]) to be yes
     expect math.abs(model.centroids[0][0] / (tiny / 3) - 1) < 0.000000001 to be yes
-    expect model.inertia >= 0 to be yes
+    expect model.inertia > 0 to be yes
+    expect model.inertia to be K.inertia([[tiny], [0 - tiny], [tiny]], model.centroids, model.labels)
     expect model.converged to be yes
+end
+test "kmeans_fit rejects underflowed tiny inertia consistently with public inertia"
+    import ai_kmeans to K
+    set tiny to 1.0e-300
+    set caught to no
+    set message to ""
+    try
+        K.kmeans_fit([[tiny], [0 - tiny], [tiny]], 1)
+    catch error of Runtime failure
+        set caught to yes
+        set message to failure.message
+    end
+    expect caught to be yes
+    expect contains(message, "ai_kmeans: inertia underflows the finite numeric range") to be yes
 end
 test "public APIs reject malformed values before numeric work"
     import ai_kmeans to K

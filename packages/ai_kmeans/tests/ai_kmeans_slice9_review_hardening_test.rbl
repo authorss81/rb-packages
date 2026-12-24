@@ -112,7 +112,7 @@ test "option keys are length-bounded before sanitization and normalization"
         set huge_message to failure.message
     end
     expect huge_caught to be yes
-    expect contains(huge_message, "ai_kmeans: options keys must not exceed 64 characters") to be yes
+    expect contains(huge_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
     expect length(huge_message) < 160 to be yes
     expect contains(huge_message, "kkkk") to be no
     set exact_key to ""
@@ -131,8 +131,8 @@ test "option keys are length-bounded before sanitization and normalization"
         set exact_message to failure.message
     end
     expect exact_caught to be yes
-    expect contains(exact_message, "ai_kmeans: options contains unsupported key '") to be yes
-    expect contains(exact_message, exact_key) to be yes
+    expect contains(exact_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
+    expect contains(exact_message, exact_key) to be no
     expect length(exact_message) < 200 to be yes
     set over_key to exact_key + "k"
     set over_options to collections.namedtuple([over_key], [1])
@@ -145,7 +145,7 @@ test "option keys are length-bounded before sanitization and normalization"
         set over_message to failure.message
     end
     expect over_caught to be yes
-    expect contains(over_message, "ai_kmeans: options keys must not exceed 64 characters") to be yes
+    expect contains(over_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
     expect length(over_message) < 160 to be yes
 end
 
@@ -169,7 +169,7 @@ test "Unicode and combining text is sanitized in option keys and init modes"
         set key_message to failure.message
     end
     expect key_caught to be yes
-    expect contains(key_message, "ai_kmeans: options contains unsupported key 'bad??'") to be yes
+    expect contains(key_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
     expect contains(key_message, emoji) to be no
     expect contains(key_message, combining) to be no
     set mode_caught to no

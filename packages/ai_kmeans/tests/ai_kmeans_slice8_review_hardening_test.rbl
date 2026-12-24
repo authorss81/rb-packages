@@ -117,7 +117,7 @@ test "exported initialization helpers reject malformed points, k, and options"
     expect contains(pp_message, "ai_kmeans: all points must have the same dimension") to be yes
     expect contains(random_message, "ai_kmeans: k must not exceed the number of points") to be yes
     expect contains(options_message, "ai_kmeans: options must be a record when provided") to be yes
-    expect contains(key_message, "ai_kmeans: options contains unsupported key 'bogus'") to be yes
+    expect contains(key_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
 end
 
 test "nearest distance, mean update, sum guard, and centroid helpers validate malformed input"
@@ -231,7 +231,7 @@ test "unknown init modes and option keys are reflected only as safe text"
         set key_message to failure.message
     end
     expect key_caught to be yes
-    expect contains(key_message, "ai_kmeans: options contains unsupported key 'bad?key'") to be yes
+    expect contains(key_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
     expect contains(key_message, "\n") to be no
     set long_init to "z"
     set round to 0

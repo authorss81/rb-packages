@@ -31,6 +31,7 @@ module ai_kmeans
     constant AKM_SEED_MODULUS to 2147483647
     constant AKM_MAX_VALUE_DEPTH to 64
     constant AKM_MAX_VALUE_NODES to 524288
+    constant AKM_MAX_RECONCILE_PASSES to 256
     to _akm_is_finite_number(value)
         if not is_number(value) then
             give back no
@@ -113,48 +114,471 @@ module ai_kmeans
         give back {remaining: akm_cvb_state.remaining, exceeded: akm_cvb_state.exceeded, too_many_keys: akm_cvb_state.too_many_keys}
     end
     to _akm_apply_value_comparison(budget, result)
-        set budget.remaining to result.remaining
+        // Return a fresh merged budget record instead of relying on argument
+        // mutation: Redblue passes records by value, so ignoring the return
+        // value must never appear to update a caller's budget.
+        set akm_avc_state to _akm_copy_value_budget(budget)
+        set akm_avc_state.remaining to result.remaining
         if result.too_many_keys then
-            set budget.too_many_keys to yes
+            set akm_avc_state.too_many_keys to yes
         end
         if result.exceeded then
-            set budget.exceeded to yes
+            set akm_avc_state.exceeded to yes
         end
-        give back budget
+        give back akm_avc_state
+    end
+    to _akm_option_key_names()
+        // Complete allowlist of supported option field names. Key validation
+        // rejects over-cap records before per-name checks and never echoes
+        // untrusted key names.
+        give back ["max_iterations", "max_iter", "iterations", "tolerance", "tol", "init", "initialization", "centroids", "initial_centroids", "seed", "random_state", "random_seed"]
+    end
+    to _akm_probe_record_fields(record, candidates)
+        // Bounded fixed-schema probe used by option validation and key-scan
+        // callers. Only the allowlisted candidate fields are inspected via
+        // collections.field; the input record is then compared with a
+        // same-shape record built from those probes. Any unknown, oversized,
+        // or duplicate key set fails closed without enumerating or allocating
+        // the record's full key list.
+        if not is_record(record) then
+            give back {status: "not-record", names: [], values: []}
+        end
+        if not is_list(candidates) then
+            give back {status: "invalid", names: [], values: []}
+        end
+        if length(candidates) > AKM_MAX_OPTION_KEYS then
+            give back {status: "invalid", names: [], values: []}
+        end
+        set akm_pr_names to []
+        set akm_pr_values to []
+        for each akm_pr_candidate in candidates
+            if not is_text(akm_pr_candidate) then
+                give back {status: "invalid", names: [], values: []}
+            end
+            if akm_pr_candidate is in akm_pr_names then
+                give back {status: "invalid", names: [], values: []}
+            end
+            set akm_pr_value to nothing
+            set akm_pr_found to no
+            try
+                set akm_pr_value to collections.field(record, akm_pr_candidate)
+                set akm_pr_found to yes
+            catch error of Runtime failure
+                set akm_pr_found to no
+            end
+            if akm_pr_found then
+                set akm_pr_names to push(akm_pr_names, akm_pr_candidate)
+                set akm_pr_values to push(akm_pr_values, akm_pr_value)
+            end
+        end
+        set akm_pr_exact to collections.namedtuple(akm_pr_names, akm_pr_values)
+        if record is not akm_pr_exact then
+            give back {status: "too-many", names: [], values: []}
+        end
+        give back {status: "ok", names: akm_pr_names, values: akm_pr_values}
     end
     to _akm_key_scan(record)
-        // `keys()` is the only runtime entry point for enumerating a record.
-        // Return a machine-readable status so callers can distinguish a
-        // non-record, an invalid key scan, and an oversized key set instead of
-        // collapsing all three into `nothing` and misreporting the failure.
+        // Capped key inspection for callers that need the key names of a
+        // caller-supplied option-shaped record. Oversized or unsupported
+        // records fail closed as over the cap and no key names are returned
+        // or echoed on failure.
         if not is_record(record) then
             give back {status: "not-record", names: []}
         end
-        set akm_ks_names to nothing
-        try
-            set akm_ks_names to keys(record)
-        catch error of Runtime failure
+        set akm_ks_probe to _akm_probe_record_fields(record, _akm_option_key_names())
+        if akm_ks_probe.status is "not-record" then
+            give back {status: "not-record", names: []}
+        end
+        if akm_ks_probe.status is "invalid" then
             give back {status: "invalid", names: []}
         end
-        if not is_list(akm_ks_names) then
-            give back {status: "invalid", names: []}
-        end
-        if length(akm_ks_names) > AKM_MAX_OPTION_KEYS then
+        if akm_ks_probe.status is not "ok" then
+            // The probe checks the cap before any per-name or value work and
+            // classifies any mismatch as over the cap. The status stays
+            // fail-closed and never returns or echoes names.
             give back {status: "too-many", names: []}
         end
-        give back {status: "ok", names: akm_ks_names}
+        give back {status: "ok", names: akm_ks_probe.names}
     end
-    to _akm_capped_keys(record)
+    to _akm_capped_keys(candidate)
         // Compatibility helper for callers that only need the names when the
         // record is within the cap.
-        set akm_ck_scan to _akm_key_scan(record)
+        set akm_ck_scan to _akm_key_scan(candidate)
         if akm_ck_scan.status is not "ok" then
             give back nothing
         end
         give back akm_ck_scan.names
     end
+    to _akm_alias_budget(shared_budget, limit)
+        // Bind structural alias validation to the caller's active work
+        // limit as well as the package-wide node ceiling. Without this cap an
+        // exported initialization call with a tiny caller limit could still
+        // spend hundreds of thousands of nodes walking alias values.
+        set akm_ab_state to _akm_copy_value_budget(shared_budget)
+        if limit is not nothing then
+            if not _akm_is_finite_number(limit) or limit < 0 then
+                set akm_ab_state.remaining to 0
+                set akm_ab_state.exceeded to yes
+            else
+                set akm_ab_cap to math.floor(limit)
+                if akm_ab_cap < akm_ab_state.remaining then
+                    set akm_ab_state.remaining to akm_ab_cap
+                end
+            end
+        end
+        if akm_ab_state.remaining <= 0 then
+            set akm_ab_state.exceeded to yes
+        end
+        give back akm_ab_state
+    end
+    to _akm_alias_value_scan(value, shared_budget)
+        // Pre-flight rejection for untrusted alias values before structural
+        // comparison. Records are rejected without record key enumeration, so
+        // nested large-key records can never force key materialization.
+        // Lists are required to contain only finite numeric leaves, and the
+        // walk is charged against the caller's bounded value budget so a
+        // small initialization limit also caps this scan.
+        set akm_avs_budget to _akm_copy_value_budget(shared_budget)
+        if akm_avs_budget.too_many_keys or akm_avs_budget.exceeded then
+            give back {status: "exceeded", remaining: akm_avs_budget.remaining}
+        end
+        if is_record(value) then
+            give back {status: "record", remaining: akm_avs_budget.remaining}
+        end
+        if not is_list(value) then
+            give back {status: "ok", remaining: akm_avs_budget.remaining}
+        end
+        if akm_avs_budget.remaining <= 0 then
+            give back {status: "exceeded", remaining: akm_avs_budget.remaining}
+        end
+        set akm_avs_budget.remaining to akm_avs_budget.remaining - 1
+        set akm_avs_work to collections.deque([[value, 0]])
+        while length(akm_avs_work) > 0
+            set akm_avs_popped to collections.pop_right(akm_avs_work)
+            set akm_avs_work to akm_avs_popped.deque
+            set akm_avs_task to akm_avs_popped.value
+            set akm_avs_node to akm_avs_task[0]
+            set akm_avs_depth to akm_avs_task[1]
+            if akm_avs_depth > AKM_MAX_VALUE_DEPTH then
+                give back {status: "exceeded", remaining: akm_avs_budget.remaining}
+            end
+            set akm_avs_len to length(akm_avs_node)
+            set akm_avs_index to 0
+            while akm_avs_index < akm_avs_len
+                set akm_avs_child to akm_avs_node[akm_avs_index]
+                if is_record(akm_avs_child) then
+                    give back {status: "record", remaining: akm_avs_budget.remaining}
+                end
+                if akm_avs_budget.remaining <= 0 then
+                    give back {status: "exceeded", remaining: akm_avs_budget.remaining}
+                end
+                set akm_avs_budget.remaining to akm_avs_budget.remaining - 1
+                if is_list(akm_avs_child) then
+                    if akm_avs_depth + 1 > AKM_MAX_VALUE_DEPTH then
+                        give back {status: "exceeded", remaining: akm_avs_budget.remaining}
+                    end
+                    set akm_avs_work to collections.push_right(akm_avs_work, [akm_avs_child, akm_avs_depth + 1])
+                else if not _akm_is_finite_number(akm_avs_child) then
+                    give back {status: "invalid", remaining: akm_avs_budget.remaining}
+                end
+                set akm_avs_index to akm_avs_index + 1
+            end
+        end
+        give back {status: "ok", remaining: akm_avs_budget.remaining}
+    end
+    to _akm_alias_pair_compare(left, right, shared_budget)
+        // Single bounded lockstep traversal that validates both alias values
+        // and compares them. Charging one node per aligned pair lets a
+        // maximum-cell equal alias pair fit inside the per-call value budget
+        // instead of paying for two scans plus a third comparison walk.
+        set akm_apc_state to _akm_copy_value_budget(shared_budget)
+        if akm_apc_state.too_many_keys then
+            give back {status: "too-many", equal: no, remaining: 0, exceeded: yes}
+        end
+        if akm_apc_state.exceeded or akm_apc_state.remaining <= 0 then
+            give back {status: "exceeded", equal: no, remaining: 0, exceeded: yes}
+        end
+        set akm_apc_remaining to akm_apc_state.remaining
+        set akm_apc_equal to yes
+        set akm_apc_status to "ok"
+        if akm_apc_remaining <= 0 then
+            give back {status: "exceeded", equal: no, remaining: 0, exceeded: yes}
+        end
+        set akm_apc_remaining to akm_apc_remaining - 1
+        set akm_apc_work to collections.deque([[left, right, 0]])
+        while length(akm_apc_work) > 0 and akm_apc_status is "ok"
+            set akm_apc_popped to collections.pop_right(akm_apc_work)
+            set akm_apc_work to akm_apc_popped.deque
+            set akm_apc_task to akm_apc_popped.value
+            set akm_apc_left to akm_apc_task[0]
+            set akm_apc_right to akm_apc_task[1]
+            set akm_apc_depth to akm_apc_task[2]
+            if akm_apc_depth > AKM_MAX_VALUE_DEPTH then
+                set akm_apc_status to "exceeded"
+                break
+            end
+            if is_record(akm_apc_left) or is_record(akm_apc_right) then
+                set akm_apc_status to "record"
+                break
+            end
+            if is_list(akm_apc_left) or is_list(akm_apc_right) then
+                if not is_list(akm_apc_left) or not is_list(akm_apc_right) then
+                    set akm_apc_equal to no
+                    break
+                end
+                set akm_apc_left_len to length(akm_apc_left)
+                set akm_apc_right_len to length(akm_apc_right)
+                if akm_apc_left_len is not akm_apc_right_len then
+                    set akm_apc_equal to no
+                    break
+                end
+                if akm_apc_left_len > 0 and akm_apc_depth + 1 > AKM_MAX_VALUE_DEPTH then
+                    set akm_apc_status to "exceeded"
+                    break
+                end
+                set akm_apc_index to 0
+                while akm_apc_index < akm_apc_left_len and akm_apc_status is "ok"
+                    if akm_apc_remaining <= 0 then
+                        set akm_apc_status to "exceeded"
+                        break
+                    end
+                    set akm_apc_remaining to akm_apc_remaining - 1
+                    set akm_apc_child_left to akm_apc_left[akm_apc_index]
+                    set akm_apc_child_right to akm_apc_right[akm_apc_index]
+                    if is_record(akm_apc_child_left) or is_record(akm_apc_child_right) then
+                        set akm_apc_status to "record"
+                        break
+                    end
+                    if is_list(akm_apc_child_left) or is_list(akm_apc_child_right) then
+                        if not is_list(akm_apc_child_left) or not is_list(akm_apc_child_right) then
+                            set akm_apc_equal to no
+                            break
+                        end
+                        set akm_apc_work to collections.push_right(akm_apc_work, [akm_apc_child_left, akm_apc_child_right, akm_apc_depth + 1])
+                    else if is_text(akm_apc_child_left) or is_text(akm_apc_child_right) then
+                        if not is_text(akm_apc_child_left) or not is_text(akm_apc_child_right) then
+                            set akm_apc_equal to no
+                            break
+                        end
+                        set akm_apc_text_ok to yes
+                        set akm_apc_child_left_len to 0
+                        set akm_apc_child_right_len to 0
+                        try
+                            set akm_apc_child_left_len to length(akm_apc_child_left)
+                            set akm_apc_child_right_len to length(akm_apc_child_right)
+                        catch error of Runtime failure
+                            set akm_apc_text_ok to no
+                        end
+                        if akm_apc_text_ok is no then
+                            set akm_apc_status to "exceeded"
+                            break
+                        end
+                        if akm_apc_child_left_len is not akm_apc_child_right_len then
+                            set akm_apc_equal to no
+                        else if akm_apc_child_left_len > akm_apc_remaining then
+                            set akm_apc_status to "exceeded"
+                            break
+                        else
+                            set akm_apc_remaining to akm_apc_remaining - akm_apc_child_left_len
+                            try
+                                if akm_apc_child_left is not akm_apc_child_right then
+                                    set akm_apc_equal to no
+                                end
+                            catch error of Runtime failure
+                                set akm_apc_text_ok to no
+                            end
+                            if akm_apc_text_ok is no then
+                                set akm_apc_status to "exceeded"
+                                break
+                            end
+                            // List-valued option aliases only accept finite
+                            // numeric leaves; equal text still fails validation
+                            // rather than reaching centroid/iteration checks.
+                            if akm_apc_equal is yes then
+                                set akm_apc_status to "invalid"
+                                break
+                            end
+                        end
+                    else if akm_apc_child_left is akm_apc_child_right then
+                        if not _akm_is_finite_number(akm_apc_child_left) then
+                            set akm_apc_status to "invalid"
+                            break
+                        end
+                    else
+                        if not _akm_is_finite_number(akm_apc_child_left) or not _akm_is_finite_number(akm_apc_child_right) then
+                            set akm_apc_status to "invalid"
+                            break
+                        end
+                        set akm_apc_equal to no
+                    end
+                    set akm_apc_index to akm_apc_index + 1
+                end
+            else if is_text(akm_apc_left) or is_text(akm_apc_right) then
+                if not is_text(akm_apc_left) or not is_text(akm_apc_right) then
+                    set akm_apc_equal to no
+                else
+                    set akm_apc_text_ok to yes
+                    set akm_apc_left_len to 0
+                    set akm_apc_right_len to 0
+                    try
+                        set akm_apc_left_len to length(akm_apc_left)
+                        set akm_apc_right_len to length(akm_apc_right)
+                    catch error of Runtime failure
+                        set akm_apc_text_ok to no
+                    end
+                    if akm_apc_text_ok is no then
+                        set akm_apc_status to "exceeded"
+                        break
+                    end
+                    if akm_apc_left_len is not akm_apc_right_len then
+                        set akm_apc_equal to no
+                    else if akm_apc_left_len > akm_apc_remaining then
+                        set akm_apc_status to "exceeded"
+                        break
+                    else
+                        set akm_apc_remaining to akm_apc_remaining - akm_apc_left_len
+                        try
+                            if akm_apc_left is not akm_apc_right then
+                                set akm_apc_equal to no
+                            end
+                        catch error of Runtime failure
+                            set akm_apc_text_ok to no
+                        end
+                        if akm_apc_text_ok is no then
+                            set akm_apc_status to "exceeded"
+                            break
+                        end
+                    end
+                end
+            else
+                if not _akm_is_finite_number(akm_apc_left) or not _akm_is_finite_number(akm_apc_right) then
+                    set akm_apc_status to "invalid"
+                    break
+                end
+                if akm_apc_left is not akm_apc_right then
+                    set akm_apc_equal to no
+                end
+            end
+        end
+        if akm_apc_status is "exceeded" then
+            set akm_apc_remaining to 0
+            give back {status: "exceeded", equal: no, remaining: 0, exceeded: yes}
+        end
+        give back {status: akm_apc_status, equal: akm_apc_equal, remaining: akm_apc_remaining, exceeded: no}
+    end
+    to _akm_equal_vector_lists(alias_values, shared_budget)
+        // Validate and compare two or three centroid alias candidate lists in
+        // one lockstep bounded traversal. Each coordinate position is charged
+        // once against the shared per-call value budget, while every alias
+        // value is still validated and compared before returning.
+        set akm_evl_state to _akm_copy_value_budget(shared_budget)
+        if akm_evl_state.too_many_keys then
+            give back {status: "exceeded", equal: no, remaining: 0, exceeded: yes}
+        end
+        if akm_evl_state.exceeded or akm_evl_state.remaining <= 0 then
+            give back {status: "exceeded", equal: no, remaining: 0, exceeded: yes}
+        end
+        if not is_list(alias_values) then
+            give back {status: "invalid", equal: no, remaining: akm_evl_state.remaining, exceeded: no}
+        end
+        set akm_evl_alias_count to length(alias_values)
+        if akm_evl_alias_count < 2 then
+            give back {status: "ok", equal: yes, remaining: akm_evl_state.remaining, exceeded: no}
+        end
+        set akm_evl_remaining to akm_evl_state.remaining
+        set akm_evl_first to alias_values[0]
+        if not is_list(akm_evl_first) then
+            give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+        end
+        set akm_evl_k to length(akm_evl_first)
+        if akm_evl_k < 1 or akm_evl_k > AKM_MAX_CENTROIDS then
+            give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+        end
+        set akm_evl_alias_index to 1
+        while akm_evl_alias_index < akm_evl_alias_count
+            set akm_evl_candidate to alias_values[akm_evl_alias_index]
+            if not is_list(akm_evl_candidate) then
+                give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+            end
+            if length(akm_evl_candidate) is not akm_evl_k then
+                give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+            end
+            set akm_evl_alias_index to akm_evl_alias_index + 1
+        end
+        if akm_evl_remaining <= akm_evl_alias_count then
+            give back {status: "exceeded", equal: no, remaining: 0, exceeded: yes}
+        end
+        set akm_evl_remaining to akm_evl_remaining - akm_evl_alias_count
+        set akm_evl_total_cells to 0
+        set akm_evl_vector_index to 0
+        while akm_evl_vector_index < akm_evl_k
+            set akm_evl_first_vector to akm_evl_first[akm_evl_vector_index]
+            if not is_list(akm_evl_first_vector) then
+                give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+            end
+            set akm_evl_dim to length(akm_evl_first_vector)
+            if akm_evl_dim < 1 or akm_evl_dim > AKM_MAX_VECTOR_LENGTH then
+                give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+            end
+            set akm_evl_total_cells to akm_evl_total_cells + akm_evl_dim
+            if akm_evl_total_cells > AKM_MAX_CENTROID_CELLS then
+                give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+            end
+            set akm_evl_alias_index to 1
+            while akm_evl_alias_index < akm_evl_alias_count
+                set akm_evl_candidate_alias to alias_values[akm_evl_alias_index]
+                set akm_evl_candidate_vector to akm_evl_candidate_alias[akm_evl_vector_index]
+                if not is_list(akm_evl_candidate_vector) then
+                    give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+                end
+                if length(akm_evl_candidate_vector) is not akm_evl_dim then
+                    give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+                end
+                set akm_evl_alias_index to akm_evl_alias_index + 1
+            end
+            if akm_evl_remaining <= akm_evl_alias_count then
+                give back {status: "exceeded", equal: no, remaining: 0, exceeded: yes}
+            end
+            set akm_evl_remaining to akm_evl_remaining - akm_evl_alias_count
+            set akm_evl_cell_index to 0
+            while akm_evl_cell_index < akm_evl_dim
+                if akm_evl_remaining <= 0 then
+                    give back {status: "exceeded", equal: no, remaining: 0, exceeded: yes}
+                end
+                set akm_evl_remaining to akm_evl_remaining - 1
+                set akm_evl_base_cell to akm_evl_first_vector[akm_evl_cell_index]
+                if not _akm_is_finite_number(akm_evl_base_cell) then
+                    give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+                end
+                set akm_evl_alias_index to 1
+                while akm_evl_alias_index < akm_evl_alias_count
+                    set akm_evl_candidate_alias to alias_values[akm_evl_alias_index]
+                    set akm_evl_candidate_vector to akm_evl_candidate_alias[akm_evl_vector_index]
+                    set akm_evl_candidate_cell to akm_evl_candidate_vector[akm_evl_cell_index]
+                    if akm_evl_candidate_cell is not akm_evl_base_cell then
+                        give back {status: "invalid", equal: no, remaining: akm_evl_remaining, exceeded: no}
+                    end
+                    set akm_evl_alias_index to akm_evl_alias_index + 1
+                end
+                set akm_evl_cell_index to akm_evl_cell_index + 1
+            end
+            set akm_evl_vector_index to akm_evl_vector_index + 1
+        end
+        give back {status: "ok", equal: yes, remaining: akm_evl_remaining, exceeded: no}
+    end
     to _akm_svi_result(equal, budget)
-        give back {equal: equal, remaining: budget.remaining, exceeded: budget.exceeded, too_many_keys: budget.too_many_keys}
+        set akm_svi_status to "ok"
+        if budget.too_many_keys then
+            set akm_svi_status to "too-many"
+        else if budget.exceeded then
+            set akm_svi_status to "exceeded"
+        else if equal is no then
+            set akm_svi_status to "different"
+        end
+        give back {equal: equal, remaining: budget.remaining, exceeded: budget.exceeded, too_many_keys: budget.too_many_keys, invalid: no, status: akm_svi_status}
+    end
+    to _akm_svi_invalid_result(budget)
+        give back {equal: no, remaining: budget.remaining, exceeded: budget.exceeded, too_many_keys: budget.too_many_keys, invalid: yes, status: "invalid"}
     end
     to _akm_same_value_iter(left, right, budget)
         // Redblue module variables are shared across recursive calls, so use
@@ -193,62 +617,12 @@ module ai_kmeans
                 give back _akm_svi_result(no, akm_svi_budget)
             end
             if is_record(akm_svi_left) or is_record(akm_svi_right) then
-                if not is_record(akm_svi_left) or not is_record(akm_svi_right) then
-                    give back _akm_svi_result(no, akm_svi_budget)
-                end
-                set akm_svi_left_scan to _akm_key_scan(akm_svi_left)
-                set akm_svi_right_scan to _akm_key_scan(akm_svi_right)
-                if akm_svi_left_scan.status is "too-many" or akm_svi_right_scan.status is "too-many" then
-                    set akm_svi_budget.too_many_keys to yes
-                    set akm_svi_budget.exceeded to yes
-                    give back _akm_svi_result(no, akm_svi_budget)
-                end
-                if akm_svi_left_scan.status is not "ok" or akm_svi_right_scan.status is not "ok" then
-                    set akm_svi_budget.exceeded to yes
-                    give back _akm_svi_result(no, akm_svi_budget)
-                end
-                set akm_svi_left_keys to akm_svi_left_scan.names
-                set akm_svi_right_keys to akm_svi_right_scan.names
-                if length(akm_svi_left_keys) is not length(akm_svi_right_keys) then
-                    give back _akm_svi_result(no, akm_svi_budget)
-                end
-                set akm_svi_count to length(akm_svi_left_keys)
-                set akm_svi_cost to akm_svi_count * akm_svi_count * 4
-                if akm_svi_cost > akm_svi_budget.remaining then
-                    set akm_svi_budget.exceeded to yes
-                    give back _akm_svi_result(no, akm_svi_budget)
-                end
-                set akm_svi_budget.remaining to akm_svi_budget.remaining - akm_svi_cost
-                set akm_svi_index to 0
-                while akm_svi_index < akm_svi_count
-                    set akm_svi_key to akm_svi_left_keys[akm_svi_index]
-                    set akm_svi_found to no
-                    set akm_svi_scan to 0
-                    while akm_svi_scan < length(akm_svi_right_keys)
-                        if akm_svi_right_keys[akm_svi_scan] is akm_svi_key then
-                            set akm_svi_found to yes
-                        end
-                        set akm_svi_scan to akm_svi_scan + 1
-                    end
-                    if not akm_svi_found then
-                        give back _akm_svi_result(no, akm_svi_budget)
-                    end
-                    set akm_svi_left_value to nothing
-                    set akm_svi_right_value to nothing
-                    try
-                        set akm_svi_left_value to collections.field(akm_svi_left, akm_svi_key)
-                        set akm_svi_right_value to collections.field(akm_svi_right, akm_svi_key)
-                    catch error of Runtime failure
-                        _akm_fail("record field access failed during comparison")
-                    end
-                    if akm_svi_budget.remaining <= 0 then
-                        set akm_svi_budget.exceeded to yes
-                        give back _akm_svi_result(no, akm_svi_budget)
-                    end
-                    set akm_svi_budget.remaining to akm_svi_budget.remaining - 1
-                    set akm_svi_work to collections.push_right(akm_svi_work, [akm_svi_left_value, akm_svi_right_value, akm_svi_depth + 1])
-                    set akm_svi_index to akm_svi_index + 1
-                end
+                // Records are deliberately rejected here rather than passed
+                // to record key enumeration, which would materialize every key before any
+                // cap could be applied. Alias callers validate/reject record
+                // values before reaching this bounded comparison helper.
+                set akm_svi_budget.exceeded to yes
+                give back _akm_svi_result(no, akm_svi_budget)
             else if is_list(akm_svi_left) or is_list(akm_svi_right) then
                 if not is_list(akm_svi_left) or not is_list(akm_svi_right) then
                     give back _akm_svi_result(no, akm_svi_budget)
@@ -262,20 +636,48 @@ module ai_kmeans
                     set akm_svi_budget.exceeded to yes
                     give back _akm_svi_result(no, akm_svi_budget)
                 end
+                if akm_svi_left_len > 0 and akm_svi_depth + 1 > AKM_MAX_VALUE_DEPTH then
+                    set akm_svi_budget.exceeded to yes
+                    give back _akm_svi_result(no, akm_svi_budget)
+                end
                 set akm_svi_list_index to 0
                 while akm_svi_list_index < akm_svi_left_len
                     // Reserve each child immediately so queue depth is bounded
-                    // by the remaining node budget.
+                    // by the remaining node budget. Compare primitive children
+                    // inline to avoid deque overhead on large numeric vectors.
                     set akm_svi_budget.remaining to akm_svi_budget.remaining - 1
-                    set akm_svi_work to collections.push_right(akm_svi_work, [akm_svi_left[akm_svi_list_index], akm_svi_right[akm_svi_list_index], akm_svi_depth + 1])
+                    set akm_svi_child_left to akm_svi_left[akm_svi_list_index]
+                    set akm_svi_child_right to akm_svi_right[akm_svi_list_index]
+                    if not is_record(akm_svi_child_left) and not is_list(akm_svi_child_left) and not is_text(akm_svi_child_left) and not is_record(akm_svi_child_right) and not is_list(akm_svi_child_right) and not is_text(akm_svi_child_right) then
+                        if not _akm_is_finite_number(akm_svi_child_left) or not _akm_is_finite_number(akm_svi_child_right) then
+                            give back _akm_svi_invalid_result(akm_svi_budget)
+                        end
+                        if akm_svi_child_left is not akm_svi_child_right then
+                            give back _akm_svi_result(no, akm_svi_budget)
+                        end
+                    else
+                        set akm_svi_work to collections.push_right(akm_svi_work, [akm_svi_child_left, akm_svi_child_right, akm_svi_depth + 1])
+                    end
                     set akm_svi_list_index to akm_svi_list_index + 1
                 end
             else if is_text(akm_svi_left) or is_text(akm_svi_right) then
                 if not is_text(akm_svi_left) or not is_text(akm_svi_right) then
                     give back _akm_svi_result(no, akm_svi_budget)
                 end
-                set akm_svi_text_len to length(akm_svi_left)
-                if akm_svi_text_len is not length(akm_svi_right) then
+                set akm_svi_text_len to 0
+                set akm_svi_right_text_len to 0
+                set akm_svi_text_ok to yes
+                try
+                    set akm_svi_text_len to length(akm_svi_left)
+                    set akm_svi_right_text_len to length(akm_svi_right)
+                catch error of Runtime failure
+                    set akm_svi_text_ok to no
+                end
+                if akm_svi_text_ok is no then
+                    set akm_svi_budget.exceeded to yes
+                    give back _akm_svi_result(no, akm_svi_budget)
+                end
+                if akm_svi_text_len is not akm_svi_right_text_len then
                     give back _akm_svi_result(no, akm_svi_budget)
                 end
                 if akm_svi_text_len > akm_svi_budget.remaining then
@@ -283,11 +685,21 @@ module ai_kmeans
                     give back _akm_svi_result(no, akm_svi_budget)
                 end
                 set akm_svi_budget.remaining to akm_svi_budget.remaining - akm_svi_text_len
+                try
+                    if akm_svi_left is not akm_svi_right then
+                        give back _akm_svi_result(no, akm_svi_budget)
+                    end
+                catch error of Runtime failure
+                    set akm_svi_budget.exceeded to yes
+                    give back _akm_svi_result(no, akm_svi_budget)
+                end
+            else
+                if not _akm_is_finite_number(akm_svi_left) or not _akm_is_finite_number(akm_svi_right) then
+                    give back _akm_svi_invalid_result(akm_svi_budget)
+                end
                 if akm_svi_left is not akm_svi_right then
                     give back _akm_svi_result(no, akm_svi_budget)
                 end
-            else if akm_svi_left is not akm_svi_right then
-                give back _akm_svi_result(no, akm_svi_budget)
             end
         end
         give back _akm_svi_result(yes, akm_svi_budget)
@@ -431,23 +843,29 @@ module ai_kmeans
         give back {remaining: limit}
     end
     to _akm_charge(budget, cost, label)
+        set akm_ch_label to _akm_safe_text(label)
         if not _akm_is_finite_number(cost) or cost < 0 then
-            _akm_fail(label + " exceeds the maximum work budget")
+            _akm_fail(akm_ch_label + " exceeds the maximum work budget")
         end
         if not is_record(budget) then
-            _akm_fail(label + " exceeds the maximum work budget")
+            _akm_fail(akm_ch_label + " exceeds the maximum work budget")
         end
         set akm_ch_remaining to nothing
         try
             set akm_ch_remaining to collections.field(budget, "remaining")
         catch error of Runtime failure
-            _akm_fail(label + " exceeds the maximum work budget")
+            _akm_fail(akm_ch_label + " exceeds the maximum work budget")
         end
         if not _akm_is_finite_number(akm_ch_remaining) or akm_ch_remaining < 0 then
-            _akm_fail(label + " exceeds the maximum work budget")
+            _akm_fail(akm_ch_label + " exceeds the maximum work budget")
+        end
+        // Caller supplied remaining budgets can never widen the package-wide
+        // ceiling, even through the exported helper.
+        if akm_ch_remaining > AKM_MAX_WORK then
+            set akm_ch_remaining to AKM_MAX_WORK
         end
         if cost > akm_ch_remaining then
-            _akm_fail(label + " exceeds the maximum work budget")
+            _akm_fail(akm_ch_label + " exceeds the maximum work budget")
         end
         set akm_ch_remaining to akm_ch_remaining - cost
         set budget.remaining to akm_ch_remaining
@@ -478,10 +896,16 @@ module ai_kmeans
         if akm_sv_state.too_many_keys then
             give back {equal: no, status: "too-many", remaining: akm_sv_state.remaining, exceeded: yes, too_many_keys: yes}
         end
+        if akm_sv_state.invalid then
+            give back {equal: no, status: "invalid", remaining: akm_sv_state.remaining, exceeded: no, too_many_keys: no}
+        end
         if akm_sv_state.exceeded then
             give back {equal: no, status: "exceeded", remaining: akm_sv_state.remaining, exceeded: yes, too_many_keys: no}
         end
-        give back {equal: akm_sv_state.equal, status: "ok", remaining: akm_sv_state.remaining, exceeded: no, too_many_keys: no}
+        if not akm_sv_state.equal then
+            give back {equal: no, status: "different", remaining: akm_sv_state.remaining, exceeded: no, too_many_keys: no}
+        end
+        give back {equal: yes, status: "ok", remaining: akm_sv_state.remaining, exceeded: no, too_many_keys: no}
     end
     to _akm_limit_precheck(limit, label, minimum)
         if limit is nothing then
@@ -497,6 +921,87 @@ module ai_kmeans
             _akm_fail(label + " exceeds the maximum work budget")
         end
         give back limit
+    end
+    to _akm_preflight_points_shape(points)
+        // O(1) raw-shape probe for caller-supplied work limits. It reads only
+        // the outer list length and the first point length so an undersized
+        // limit rejects before validation/copying scans every coordinate.
+        // Malformed shapes fall through to the normal validation diagnostics.
+        if not is_list(points) then
+            give back {ok: no, n: 0, dim: 0, cost: 0}
+        end
+        set akm_pp_n to 0
+        set akm_pp_dim to 0
+        set akm_pp_first to nothing
+        try
+            set akm_pp_n to length(points)
+            if akm_pp_n > 0 then
+                set akm_pp_first to points[0]
+            end
+            if akm_pp_n > 0 and akm_pp_n <= AKM_MAX_POINTS and is_list(akm_pp_first) then
+                set akm_pp_dim to length(akm_pp_first)
+                if akm_pp_dim > 0 and akm_pp_dim <= AKM_MAX_VECTOR_LENGTH and akm_pp_n * akm_pp_dim <= AKM_MAX_POINT_CELLS then
+                    set akm_pp_cost to _akm_points_validation_cost(akm_pp_n, akm_pp_dim)
+                    if _akm_is_finite_number(akm_pp_cost) then
+                        give back {ok: yes, n: akm_pp_n, dim: akm_pp_dim, cost: akm_pp_cost}
+                    end
+                end
+            end
+        catch error of Runtime failure
+            give back {ok: no, n: 0, dim: 0, cost: 0}
+        end
+        give back {ok: no, n: 0, dim: 0, cost: 0}
+    end
+    to _akm_preflight_centroids_shape(value, dim)
+        // Bounded raw-shape preflight for explicit centroids validation.
+        if not is_list(value) then
+            give back {ok: no, n: 0, cost: 0}
+        end
+        if not _akm_is_finite_number(dim) or dim % 1 is not 0 or dim < 1 or dim > AKM_MAX_VECTOR_LENGTH then
+            give back {ok: no, n: 0, cost: 0}
+        end
+        try
+            set akm_pc_n to length(value)
+            if akm_pc_n < 1 or akm_pc_n > AKM_MAX_CENTROIDS or akm_pc_n * dim > AKM_MAX_CENTROID_CELLS then
+                give back {ok: no, n: 0, cost: 0}
+            end
+            set akm_pc_first to value[0]
+            if not is_list(akm_pc_first) then
+                give back {ok: no, n: 0, cost: 0}
+            end
+            if length(akm_pc_first) is not dim then
+                give back {ok: no, n: 0, cost: 0}
+            end
+            set akm_pc_cost to _akm_centroids_validation_cost(akm_pc_n, dim)
+            if _akm_is_finite_number(akm_pc_cost) then
+                give back {ok: yes, n: akm_pc_n, cost: akm_pc_cost}
+            end
+        catch error of Runtime failure
+            give back {ok: no, n: 0, cost: 0}
+        end
+        give back {ok: no, n: 0, cost: 0}
+    end
+    to _akm_preflight_raw_k(value, maximum)
+        if not _akm_is_finite_number(value) or value % 1 is not 0 then
+            give back nothing
+        end
+        if math.abs(value) > AKM_MAX_SAFE_INTEGER then
+            give back nothing
+        end
+        set akm_prk_value to math.floor(value)
+        if akm_prk_value < 1 or akm_prk_value > maximum or akm_prk_value > AKM_MAX_CENTROIDS then
+            give back nothing
+        end
+        give back akm_prk_value
+    end
+    to _akm_preflight_work(limit, work, label)
+        if limit is nothing then
+            give back nothing
+        end
+        if not _akm_is_finite_number(work) or work > limit then
+            _akm_fail(label + " exceeds the maximum work budget")
+        end
+        give back work
     end
     to _akm_vector_validation_cost(dim)
         // _akm_is_vector scans every coordinate before the copy loop.
@@ -684,6 +1189,14 @@ module ai_kmeans
             if akm_ivl_cells > AKM_MAX_CENTROID_CELLS then
                 give back no
             end
+            // Validate numeric leaves before duplicate-alias comparisons so
+            // nested records or other malformed cells cannot reach a
+            // structural walk.
+            for each akm_ivl_cell in akm_ivl_item
+                if not _akm_is_finite_number(akm_ivl_cell) then
+                    give back no
+                end
+            end
         end
         give back yes
     end
@@ -705,7 +1218,7 @@ module ai_kmeans
         end
         set akm_v_out to []
         for each akm_v_item in value
-            set akm_v_out to push(akm_v_out, akm_v_item)
+            append("akm_v_out", akm_v_item)
         end
         give back akm_v_out
     end
@@ -745,7 +1258,7 @@ module ai_kmeans
                 _akm_fail("all points must have the same dimension")
             end
             set akm_p_vector to _akm_vector(akm_p_item, "each point")
-            set akm_p_out to push(akm_p_out, akm_p_vector)
+            append("akm_p_out", akm_p_vector)
             set akm_p_index to akm_p_index + 1
         end
         give back akm_p_out
@@ -788,7 +1301,7 @@ module ai_kmeans
                 _akm_fail(label + " must use the same dimension as the points")
             end
             set akm_c_vector to _akm_vector(akm_c_item, label)
-            set akm_c_out to push(akm_c_out, akm_c_vector)
+            append("akm_c_out", akm_c_vector)
             set akm_c_index to akm_c_index + 1
         end
         give back akm_c_out
@@ -844,7 +1357,7 @@ module ai_kmeans
                     _akm_fail("assignment is outside the centroid range")
                 end
             end
-            set akm_a_out to push(akm_a_out, akm_a_index)
+            append("akm_a_out", akm_a_index)
         end
         give back akm_a_out
     end
@@ -860,21 +1373,21 @@ module ai_kmeans
     to _akm_copy_vector(value)
         set akm_cv_out to []
         for each akm_cv_item in value
-            set akm_cv_out to push(akm_cv_out, akm_cv_item)
+            append("akm_cv_out", akm_cv_item)
         end
         give back akm_cv_out
     end
     to _akm_copy_vectors(value)
         set akm_cvs_out to []
         for each akm_cvs_item in value
-            set akm_cvs_out to push(akm_cvs_out, _akm_copy_vector(akm_cvs_item))
+            append("akm_cvs_out", _akm_copy_vector(akm_cvs_item))
         end
         give back akm_cvs_out
     end
     to _akm_copy_numbers(value)
         set akm_cn_out to []
         for each akm_cn_item in value
-            set akm_cn_out to push(akm_cn_out, akm_cn_item)
+            append("akm_cn_out", akm_cn_item)
         end
         give back akm_cn_out
     end
@@ -892,7 +1405,7 @@ module ai_kmeans
         set akm_zv_out to []
         set akm_zv_index to 0
         while akm_zv_index < dim
-            set akm_zv_out to push(akm_zv_out, 0)
+            append("akm_zv_out", 0)
             set akm_zv_index to akm_zv_index + 1
         end
         give back akm_zv_out
@@ -918,9 +1431,9 @@ module ai_kmeans
         set akm_ls_position to 0
         for each akm_ls_item in values
             if akm_ls_position is index then
-                set akm_ls_out to push(akm_ls_out, value)
+                append("akm_ls_out", value)
             else
-                set akm_ls_out to push(akm_ls_out, akm_ls_item)
+                append("akm_ls_out", akm_ls_item)
             end
             set akm_ls_position to akm_ls_position + 1
         end
@@ -957,17 +1470,22 @@ module ai_kmeans
                     set akm_o_used to akm_o_name
                     set akm_o_found to yes
                 else
-                    // Oversized record values are oversized, not conflicting.
-                    // Let the bounded structural comparison perform the single
-                    // key-cap check instead of enumerating both records here
-                    // and again inside `_akm_same_value_bounded`.
-                    set akm_o_compare to _akm_same_value_bounded(akm_o_candidate, akm_o_value, "options alias comparison", akm_o_budget)
-                    set akm_o_budget to _akm_apply_value_comparison(akm_o_budget, akm_o_compare)
-                    if akm_o_compare.status is "too-many" then
-                        _akm_fail("options '" + akm_o_used + "' and '" + akm_o_name + "' values must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys")
+                    // Validate and compare both aliases in one bounded
+                    // lockstep traversal so untrusted values can never trigger
+                    // record key enumeration or double-charge a max-cell pair.
+                    set akm_o_compare to _akm_alias_pair_compare(akm_o_candidate, akm_o_value, akm_o_budget)
+                    set akm_o_budget.remaining to akm_o_compare.remaining
+                    if akm_o_compare.exceeded then
+                        set akm_o_budget.exceeded to yes
+                    end
+                    if akm_o_compare.status is "record" or akm_o_compare.status is "too-many" then
+                        _akm_fail("options '" + akm_o_used + "' and '" + akm_o_name + "' values must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys; record rejected")
                     end
                     if akm_o_compare.status is "exceeded" then
                         _akm_fail("options '" + akm_o_used + "' and '" + akm_o_name + "' alias comparison exceeds the maximum work budget")
+                    end
+                    if akm_o_compare.status is "invalid" then
+                        _akm_fail("options '" + akm_o_used + "' and '" + akm_o_name + "' alias values must contain finite numbers")
                     end
                     set akm_o_conflict to not akm_o_compare.equal
                     if akm_o_conflict then
@@ -1024,37 +1542,22 @@ module ai_kmeans
         if not is_record(value) then
             _akm_fail("options must be a record when provided")
         end
-        set akm_o_scan to _akm_key_scan(value)
-        if akm_o_scan.status is "too-many" then
-            _akm_fail("options must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys")
+        set akm_o_allowed to ["max_iterations", "max_iter", "iterations", "tolerance", "tol", "init", "initialization", "centroids", "initial_centroids", "seed", "random_state", "random_seed"]
+        // Check only the top-level key names and cap, never option values.
+        // Structural equality on a probe record would recursively compare
+        // untrusted values (deep lists, nested wide records) before the
+        // package's bounded walkers run, enabling stack overflow or key-array
+        // allocation. Values are validated later by their bounded consumers.
+        set akm_o_scan to _akm_probe_record_fields(value, akm_o_allowed)
+        if akm_o_scan.status is "not-record" then
+            _akm_fail("options must be a record when provided")
         end
         if akm_o_scan.status is not "ok" then
-            _akm_fail("options keys must be valid text")
+            _akm_fail("options must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys; options contains unsupported key '<redacted>'")
         end
-        set akm_o_keys to akm_o_scan.names
-        // Bound each key with a prefix probe before any full-length scan.
-        set akm_o_allowed to ["max_iterations", "max_iter", "iterations", "tolerance", "tol", "init", "initialization", "centroids", "initial_centroids", "seed", "random_state", "random_seed"]
-        for each akm_o_key in akm_o_keys
-            if not is_text(akm_o_key) then
-                _akm_fail("options keys must be text")
-            end
-            set akm_o_key_info to _akm_bounded_prefix(akm_o_key, AKM_MAX_OPTION_KEY_LENGTH)
-            if akm_o_key_info is nothing then
-                _akm_fail("options keys must be valid text")
-            end
-            set akm_o_key_prefix to akm_o_key_info.source
-            set akm_o_key_len to akm_o_key_info.length
-            if akm_o_key_info.limited then
-                _akm_fail("options keys must not exceed " + to_text(AKM_MAX_OPTION_KEY_LENGTH) + " characters")
-            end
-            set akm_o_supported to no
-            try
-                set akm_o_supported to akm_o_key_prefix is in akm_o_allowed
-            catch error of Runtime failure
-                _akm_fail("options keys must be valid text")
-            end
-            if not akm_o_supported then
-                _akm_fail("options contains unsupported key '" + _akm_safe_text(akm_o_key_prefix) + "'")
+        for each akm_o_key in akm_o_scan.names
+            if not (akm_o_key is in akm_o_allowed) then
+                _akm_fail("options must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys; options contains unsupported key '<redacted>'")
             end
         end
         give back value
@@ -1193,7 +1696,7 @@ module ai_kmeans
         _akm_guard_work(_akm_assign_cost(length(akm_acs_points), length(akm_acs_centroids), length(akm_acs_points[0])), "assign_clusters")
         set akm_acs_out to []
         for each akm_acs_point in akm_acs_points
-            set akm_acs_out to push(akm_acs_out, _akm_assign_validated(akm_acs_point, akm_acs_centroids))
+            append("akm_acs_out", _akm_assign_validated(akm_acs_point, akm_acs_centroids))
         end
         give back akm_acs_out
     end
@@ -1218,28 +1721,70 @@ module ai_kmeans
         _akm_guard_work(akm_nd_work, "_akm_nearest_distance")
         give back _akm_nearest_distance_validated(akm_nd_point, akm_nd_centroids)
     end
+    to _akm_initial_core_guard(points, k)
+        // Defense-in-depth bounds for every initialization core. Validated
+        // internal callers already checked every cell, but k, outer shape,
+        // vector dimensions, and total cells are re-enforced here so no core
+        // can loop on malformed or oversized arguments.
+        if not is_list(points) then
+            _akm_fail("points must be a non-empty list of vectors")
+        end
+        set akm_icg_n to length(points)
+        if akm_icg_n < 1 then
+            _akm_fail("points must be a non-empty list of vectors")
+        end
+        if akm_icg_n > AKM_MAX_POINTS then
+            _akm_fail("points must not exceed " + to_text(AKM_MAX_POINTS) + " vectors")
+        end
+        set akm_icg_first to points[0]
+        if not is_list(akm_icg_first) then
+            _akm_fail("each point must be a non-empty list of numbers")
+        end
+        set akm_icg_dim to length(akm_icg_first)
+        if akm_icg_dim < 1 or akm_icg_dim > AKM_MAX_VECTOR_LENGTH then
+            _akm_fail("each point must be a non-empty list of numbers")
+        end
+        if akm_icg_n * akm_icg_dim > AKM_MAX_POINT_CELLS then
+            _akm_fail("points exceed the maximum cell budget")
+        end
+        set akm_icg_k to _akm_k(k, akm_icg_n, "k")
+        give back {k: akm_icg_k, dim: akm_icg_dim}
+    end
     to _akm_initial_first_core(points, k)
+        _akm_initial_core_guard(points, k)
         set akm_if_out to []
         set akm_if_index to 0
         while akm_if_index < k
-            set akm_if_out to push(akm_if_out, _akm_copy_vector(points[akm_if_index]))
+            append("akm_if_out", _akm_copy_vector(points[akm_if_index]))
             set akm_if_index to akm_if_index + 1
         end
         give back akm_if_out
     end
     to _akm_initial_first(points, k, limit)
         set limit to _akm_limit_precheck(limit, "first initialization", 28)
+        if limit is not nothing then
+            set akm_if_pre to _akm_preflight_points_shape(points)
+            if akm_if_pre.ok then
+                _akm_preflight_work(limit, akm_if_pre.cost, "first initialization")
+                set akm_if_pre_k to _akm_preflight_raw_k(k, akm_if_pre.n)
+                if akm_if_pre_k is not nothing then
+                    set akm_if_pre_work to akm_if_pre.cost + akm_if_pre_k * (2 * akm_if_pre.dim + 6) + 8
+                    _akm_preflight_work(limit, akm_if_pre_work, "first initialization")
+                end
+            end
+        end
         set akm_if_points to _akm_points(points)
         set akm_if_k to _akm_k(k, length(akm_if_points), "k")
         _akm_first_budget(akm_if_points, akm_if_k, "first initialization", limit, no, nothing, nothing)
         give back _akm_initial_first_core(akm_if_points, akm_if_k)
     end
     to _akm_initial_farthest_core(points, k)
+        _akm_initial_core_guard(points, k)
         set akm_ifa_points to points
         set akm_ifa_k to k
         set akm_ifa_out to []
         set akm_ifa_selected to [0]
-        set akm_ifa_out to push(akm_ifa_out, _akm_copy_vector(akm_ifa_points[0]))
+        append("akm_ifa_out", _akm_copy_vector(akm_ifa_points[0]))
         while length(akm_ifa_out) < akm_ifa_k
             set akm_ifa_best to 0
             set akm_ifa_score to -1
@@ -1276,24 +1821,37 @@ module ai_kmeans
                     set akm_ifa_pick to length(akm_ifa_out) % length(akm_ifa_points)
                 end
             end
-            set akm_ifa_selected to push(akm_ifa_selected, akm_ifa_pick)
-            set akm_ifa_out to push(akm_ifa_out, _akm_copy_vector(akm_ifa_points[akm_ifa_pick]))
+            append("akm_ifa_selected", akm_ifa_pick)
+            append("akm_ifa_out", _akm_copy_vector(akm_ifa_points[akm_ifa_pick]))
         end
         give back akm_ifa_out
     end
     to _akm_initial_farthest(points, k, limit)
         set limit to _akm_limit_precheck(limit, "farthest-first initialization", 27)
+        if limit is not nothing then
+            set akm_ifa_pre to _akm_preflight_points_shape(points)
+            if akm_ifa_pre.ok then
+                _akm_preflight_work(limit, akm_ifa_pre.cost, "farthest-first initialization")
+                set akm_ifa_pre_k to _akm_preflight_raw_k(k, akm_ifa_pre.n)
+                if akm_ifa_pre_k is not nothing then
+                    set akm_ifa_pre_distances to akm_ifa_pre.n * akm_ifa_pre_k * (akm_ifa_pre_k - 1) / 2
+                    set akm_ifa_pre_work to akm_ifa_pre.cost + akm_ifa_pre_k * (akm_ifa_pre.dim + 6) + akm_ifa_pre_distances * _akm_distance_cost(akm_ifa_pre.dim) + akm_ifa_pre.n * akm_ifa_pre_k * 8
+                    _akm_preflight_work(limit, akm_ifa_pre_work, "farthest-first initialization")
+                end
+            end
+        end
         set akm_ifa_points to _akm_points(points)
         set akm_ifa_k to _akm_k(k, length(akm_ifa_points), "k")
         _akm_scan_init_budget(akm_ifa_points, akm_ifa_k, "farthest-first initialization", limit, no, nothing, nothing)
         give back _akm_initial_farthest_core(akm_ifa_points, akm_ifa_k)
     end
     to _akm_initial_kmeanspp_core(points, k, seed)
+        _akm_initial_core_guard(points, k)
         set akm_ik_points to points
         set akm_ik_k to k
         set akm_ik_out to []
         set akm_ik_selected to [0]
-        set akm_ik_out to push(akm_ik_out, _akm_copy_vector(akm_ik_points[0]))
+        append("akm_ik_out", _akm_copy_vector(akm_ik_points[0]))
         set akm_ik_seed to AKM_SEED_DEFAULT_KMEANSPP
         if seed is not nothing then
             set akm_ik_seed to seed
@@ -1307,7 +1865,7 @@ module ai_kmeans
                 if akm_ik_distance > akm_ik_peak then
                     set akm_ik_peak to akm_ik_distance
                 end
-                set akm_ik_distances to push(akm_ik_distances, akm_ik_distance)
+                append("akm_ik_distances", akm_ik_distance)
             end
             set akm_ik_scale to 1
             if akm_ik_peak > AKM_SAFE_SQUARE then
@@ -1321,7 +1879,7 @@ module ai_kmeans
             while akm_ik_index < length(akm_ik_points)
                 set akm_ik_normalized to akm_ik_distances[akm_ik_index] / akm_ik_scale
                 set akm_ik_weight to akm_ik_normalized * akm_ik_normalized
-                set akm_ik_weights to push(akm_ik_weights, akm_ik_weight)
+                append("akm_ik_weights", akm_ik_weight)
                 set akm_ik_total to akm_ik_total + akm_ik_weight
                 set akm_ik_index to akm_ik_index + 1
             end
@@ -1362,13 +1920,25 @@ module ai_kmeans
             if akm_ik_pick is nothing then
                 set akm_ik_pick to length(akm_ik_out) % length(akm_ik_points)
             end
-            set akm_ik_selected to push(akm_ik_selected, akm_ik_pick)
-            set akm_ik_out to push(akm_ik_out, _akm_copy_vector(akm_ik_points[akm_ik_pick]))
+            append("akm_ik_selected", akm_ik_pick)
+            append("akm_ik_out", _akm_copy_vector(akm_ik_points[akm_ik_pick]))
         end
         give back akm_ik_out
     end
     to _akm_initial_kmeanspp(points, k, limit, seed)
         set limit to _akm_limit_precheck(limit, "kmeans++ initialization", 27)
+        if limit is not nothing then
+            set akm_ik_pre to _akm_preflight_points_shape(points)
+            if akm_ik_pre.ok then
+                _akm_preflight_work(limit, akm_ik_pre.cost, "kmeans++ initialization")
+                set akm_ik_pre_k to _akm_preflight_raw_k(k, akm_ik_pre.n)
+                if akm_ik_pre_k is not nothing then
+                    set akm_ik_pre_distances to akm_ik_pre.n * akm_ik_pre_k * (akm_ik_pre_k - 1) / 2
+                    set akm_ik_pre_work to akm_ik_pre.cost + akm_ik_pre_k * (akm_ik_pre.dim + 6) + akm_ik_pre_distances * _akm_distance_cost(akm_ik_pre.dim) + akm_ik_pre.n * akm_ik_pre_k * 8
+                    _akm_preflight_work(limit, akm_ik_pre_work, "kmeans++ initialization")
+                end
+            end
+        end
         set akm_ik_points to _akm_points(points)
         set akm_ik_k to _akm_k(k, length(akm_ik_points), "k")
         _akm_scan_init_budget(akm_ik_points, akm_ik_k, "kmeans++ initialization", limit, no, nothing, nothing)
@@ -1385,12 +1955,13 @@ module ai_kmeans
         give back _akm_initial_kmeanspp_core(akm_ik_points, akm_ik_k, akm_ik_seed_value)
     end
     to _akm_initial_random_core(points, k, seed)
+        _akm_initial_core_guard(points, k)
         set akm_ir_points to points
         set akm_ir_k to k
         set akm_ir_out to []
         set akm_ir_taken to []
         while length(akm_ir_taken) < length(akm_ir_points)
-            set akm_ir_taken to push(akm_ir_taken, no)
+            append("akm_ir_taken", no)
         end
         set akm_ir_seed to AKM_SEED_DEFAULT_RANDOM
         if seed is not nothing then
@@ -1410,12 +1981,23 @@ module ai_kmeans
                 end
             end
             set akm_ir_taken to _akm_list_set(akm_ir_taken, akm_ir_pick, yes)
-            set akm_ir_out to push(akm_ir_out, _akm_copy_vector(akm_ir_points[akm_ir_pick]))
+            append("akm_ir_out", _akm_copy_vector(akm_ir_points[akm_ir_pick]))
         end
         give back akm_ir_out
     end
     to _akm_initial_random(points, k, limit, seed)
         set limit to _akm_limit_precheck(limit, "random initialization", 32)
+        if limit is not nothing then
+            set akm_ir_pre to _akm_preflight_points_shape(points)
+            if akm_ir_pre.ok then
+                _akm_preflight_work(limit, akm_ir_pre.cost, "random initialization")
+                set akm_ir_pre_k to _akm_preflight_raw_k(k, akm_ir_pre.n)
+                if akm_ir_pre_k is not nothing then
+                    set akm_ir_pre_work to akm_ir_pre.cost + akm_ir_pre.n + akm_ir_pre.n * akm_ir_pre_k + akm_ir_pre_k * (akm_ir_pre.n + akm_ir_pre.dim + 16)
+                    _akm_preflight_work(limit, akm_ir_pre_work, "random initialization")
+                end
+            end
+        end
         set akm_ir_points to _akm_points(points)
         set akm_ir_k to _akm_k(k, length(akm_ir_points), "k")
         _akm_random_budget(akm_ir_points, akm_ir_k, "random initialization", limit, no, nothing, nothing)
@@ -1469,11 +2051,20 @@ module ai_kmeans
         _akm_fail("unknown init mode: " + _akm_safe_text(mode))
         give back nothing
     end
-    to _akm_initial_core(points, k, options, limit, validated, budget, charge_label, shared_value_budget)
+    to _akm_initial_core_impl(points, k, options, limit, validated, budget, charge_label, shared_value_budget)
         set limit to _akm_limit_precheck(limit, "initialization", 24)
+        if validated is not yes and limit is not nothing then
+            // Reject an undersized caller limit from the raw point shape
+            // before validation/copying scans or allocates any point vectors.
+            set akm_i_pre_shape to _akm_preflight_points_shape(points)
+            if akm_i_pre_shape.ok then
+                _akm_preflight_work(limit, akm_i_pre_shape.cost, "initialization")
+            end
+        end
         if validated is yes then
+            set akm_i_guard to _akm_initial_core_guard(points, k)
             set akm_i_points to points
-            set akm_i_k to k
+            set akm_i_k to akm_i_guard.k
             set akm_i_options to options
         else
             set akm_i_points to _akm_points(points)
@@ -1482,8 +2073,19 @@ module ai_kmeans
         end
         set akm_i_dim to length(akm_i_points[0])
         // Share the caller's alias-comparison budget explicitly across the
-        // call chain by threading the returned budget record.
-        set akm_i_value_budget to _akm_copy_value_budget(shared_value_budget)
+        // call chain by threading the returned budget record. For raw public
+        // entry, the points validation work already consumes part of the
+        // caller limit before any alias value is scanned.
+        set akm_i_alias_limit to limit
+        if limit is not nothing and validated is not yes then
+            set akm_i_points_limit_cost to _akm_points_validation_cost(length(akm_i_points), akm_i_dim)
+            set akm_i_alias_limit to limit - akm_i_points_limit_cost
+            if akm_i_alias_limit < 0 then
+                set akm_i_alias_limit to 0
+            end
+        end
+        set akm_i_value_budget to _akm_alias_budget(shared_value_budget, akm_i_alias_limit)
+        set akm_i_value_start to akm_i_value_budget.remaining
         if validated is not yes then
             // Public `_akm_initial` accepts the same option record as
             // `kmeans_fit`. Validate the iteration/tolerance values there too
@@ -1539,13 +2141,19 @@ module ai_kmeans
         set akm_i_name to "explicit"
         if is_list(akm_i_mode) then
             if akm_i_explicit is not nothing then
-                set akm_i_mode_compare to _akm_same_value_bounded(akm_i_explicit, akm_i_mode, "initialization alias comparison", akm_i_value_budget)
-                set akm_i_value_budget to _akm_apply_value_comparison(akm_i_value_budget, akm_i_mode_compare)
-                if akm_i_mode_compare.status is "too-many" then
-                    _akm_fail("initialization alias values must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys")
+                set akm_i_mode_compare to _akm_alias_pair_compare(akm_i_explicit, akm_i_mode, akm_i_value_budget)
+                set akm_i_value_budget.remaining to akm_i_mode_compare.remaining
+                if akm_i_mode_compare.exceeded then
+                    set akm_i_value_budget.exceeded to yes
+                end
+                if akm_i_mode_compare.status is "record" or akm_i_mode_compare.status is "too-many" then
+                    _akm_fail("initialization alias values must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys; record rejected")
                 end
                 if akm_i_mode_compare.status is "exceeded" then
                     _akm_fail("initialization alias comparison exceeds the maximum work budget")
+                end
+                if akm_i_mode_compare.status is "invalid" then
+                    _akm_fail("initialization alias values must contain finite numbers")
                 end
                 set akm_i_mode_equal to akm_i_mode_compare.equal
                 if not akm_i_mode_equal then
@@ -1563,7 +2171,44 @@ module ai_kmeans
         else
             _akm_fail("init must be text, a centroid list, or omitted")
         end
+        // Thread the caller limit minus any alias-scan work already spent
+        // into the remaining validation and mode execution guards.
+        set akm_i_limit_after_alias to limit
+        set akm_i_alias_used to akm_i_value_start - akm_i_value_budget.remaining
+        if akm_i_alias_used < 0 then
+            set akm_i_alias_used to 0
+        end
+        if limit is not nothing then
+            set akm_i_limit_after_alias to limit - akm_i_alias_used
+            if akm_i_limit_after_alias < 0 then
+                set akm_i_limit_after_alias to 0
+            end
+        end
+        // Charge the bounded value-budget delta spent on option/alias scans
+        // into the shared cumulative fit budget so those nodes are not free
+        // against later initialization and iteration work.
+        if budget is not nothing and akm_i_alias_used > 0 then
+            set akm_i_alias_charge_label to "initialization"
+            if charge_label is not nothing then
+                set akm_i_alias_charge_label to charge_label
+            end
+            set budget.remaining to _akm_charge(budget, akm_i_alias_used, akm_i_alias_charge_label)
+        end
         if akm_i_explicit is not nothing then
+            set akm_i_explicit_label to "explicit initialization"
+            if charge_label is not nothing then
+                set akm_i_explicit_label to charge_label
+            end
+            if limit is not nothing then
+                set akm_i_explicit_shape to _akm_preflight_centroids_shape(akm_i_explicit, akm_i_dim)
+                if akm_i_explicit_shape.ok and akm_i_explicit_shape.n is akm_i_k then
+                    set akm_i_explicit_pre_work to akm_i_explicit_shape.cost
+                    if validated is not yes then
+                        set akm_i_explicit_pre_work to akm_i_explicit_pre_work + _akm_points_validation_cost(length(akm_i_points), akm_i_dim)
+                    end
+                    _akm_preflight_work(akm_i_limit_after_alias, akm_i_explicit_pre_work, akm_i_explicit_label)
+                end
+            end
             set akm_i_centroids to _akm_centroids(akm_i_explicit, akm_i_dim, "initial centroids")
             if length(akm_i_centroids) is not akm_i_k then
                 _akm_fail("initial centroids must contain exactly k vectors")
@@ -1574,14 +2219,10 @@ module ai_kmeans
             if validated is not yes then
                 set akm_i_explicit_work to akm_i_explicit_work + _akm_points_validation_cost(length(akm_i_points), akm_i_dim)
             end
-            set akm_i_explicit_label to "explicit initialization"
-            if charge_label is not nothing then
-                set akm_i_explicit_label to charge_label
-            end
             if limit is nothing then
                 _akm_guard_work(akm_i_explicit_work, akm_i_explicit_label)
             else
-                _akm_guard_work_limit(akm_i_explicit_work, akm_i_explicit_label, limit)
+                _akm_guard_work_limit(akm_i_explicit_work, akm_i_explicit_label, akm_i_limit_after_alias)
             end
             set akm_i_return_budget to budget
             if budget is not nothing then
@@ -1590,28 +2231,28 @@ module ai_kmeans
             give back {centroids: akm_i_centroids, budget: akm_i_return_budget, value_budget: akm_i_value_budget}
         end
         if akm_i_name is "first" or akm_i_name is "sample" then
-            set akm_i_charge_result to _akm_first_budget(akm_i_points, akm_i_k, "first initialization", limit, validated, budget, charge_label)
+            set akm_i_charge_result to _akm_first_budget(akm_i_points, akm_i_k, "first initialization", akm_i_limit_after_alias, validated, budget, charge_label)
             if budget is not nothing then
                 set budget to akm_i_charge_result.budget
             end
             give back {centroids: _akm_initial_first_core(akm_i_points, akm_i_k), budget: budget, value_budget: akm_i_value_budget}
         end
         if akm_i_name is "kmeans++" or akm_i_name is "kmeanspp" or akm_i_name is "k-means++" or akm_i_name is "k-meanspp" then
-            set akm_i_charge_result to _akm_scan_init_budget(akm_i_points, akm_i_k, "kmeans++ initialization", limit, validated, budget, charge_label)
+            set akm_i_charge_result to _akm_scan_init_budget(akm_i_points, akm_i_k, "kmeans++ initialization", akm_i_limit_after_alias, validated, budget, charge_label)
             if budget is not nothing then
                 set budget to akm_i_charge_result.budget
             end
             give back {centroids: _akm_initial_kmeanspp_core(akm_i_points, akm_i_k, akm_i_seed), budget: budget, value_budget: akm_i_value_budget}
         end
         if akm_i_name is "random" then
-            set akm_i_charge_result to _akm_random_budget(akm_i_points, akm_i_k, "random initialization", limit, validated, budget, charge_label)
+            set akm_i_charge_result to _akm_random_budget(akm_i_points, akm_i_k, "random initialization", akm_i_limit_after_alias, validated, budget, charge_label)
             if budget is not nothing then
                 set budget to akm_i_charge_result.budget
             end
             give back {centroids: _akm_initial_random_core(akm_i_points, akm_i_k, akm_i_seed), budget: budget, value_budget: akm_i_value_budget}
         end
         if akm_i_name is "farthest" or akm_i_name is "farthestfirst" or akm_i_name is "farthest-first" or akm_i_name is "auto" then
-            set akm_i_charge_result to _akm_scan_init_budget(akm_i_points, akm_i_k, "farthest-first initialization", limit, validated, budget, charge_label)
+            set akm_i_charge_result to _akm_scan_init_budget(akm_i_points, akm_i_k, "farthest-first initialization", akm_i_limit_after_alias, validated, budget, charge_label)
             if budget is not nothing then
                 set budget to akm_i_charge_result.budget
             end
@@ -1619,6 +2260,12 @@ module ai_kmeans
         end
         _akm_fail("unknown init mode: " + _akm_safe_text(akm_i_mode))
         give back nothing
+    end
+    to _akm_initial_core(points, k, options, limit, validated, budget, charge_label, shared_value_budget)
+        // Exported entry never trusts a caller-controlled validation flag.
+        // Always revalidate points, k, and options and recharge points
+        // validation even when a legacy caller passes `validated: yes`.
+        give back _akm_initial_core_impl(points, k, options, limit, no, budget, charge_label, shared_value_budget)
     end
     to _akm_initial(points, k, options, limit)
         set akm_i_result to _akm_initial_core(points, k, options, limit, no, nothing, nothing, nothing)
@@ -1628,7 +2275,7 @@ module ai_kmeans
         set akm_vs_out to []
         set akm_vs_index to 0
         while akm_vs_index < length(first)
-            set akm_vs_out to push(akm_vs_out, first[akm_vs_index] + second[akm_vs_index])
+            append("akm_vs_out", first[akm_vs_index] + second[akm_vs_index])
             set akm_vs_index to akm_vs_index + 1
         end
         give back akm_vs_out
@@ -1636,7 +2283,7 @@ module ai_kmeans
     to _akm_divide_vector(vector, divisor)
         set akm_dv_out to []
         for each akm_dv_item in vector
-            set akm_dv_out to push(akm_dv_out, akm_dv_item / divisor)
+            append("akm_dv_out", akm_dv_item / divisor)
         end
         give back akm_dv_out
     end
@@ -1687,7 +2334,7 @@ module ai_kmeans
             if not _akm_is_finite_number(akm_um_value) then
                 _akm_fail("mean update exceeds the finite numeric range")
             end
-            set akm_um_out to push(akm_um_out, akm_um_value)
+            append("akm_um_out", akm_um_value)
             set akm_um_index to akm_um_index + 1
         end
         give back akm_um_out
@@ -1713,31 +2360,23 @@ module ai_kmeans
     end
     to _akm_compute_centroids_core(akm_cc_points, akm_cc_assignments, akm_cc_k, akm_cc_dim, akm_cc_previous, akm_cc_previous_valid)
         // Inputs are validated and their work is already charged by the caller.
-        set akm_cc_sums to []
-        set akm_cc_counts to []
+        // Use the incremental mean update for every cluster instead of a
+        // sum-then-divide pass: it avoids overflow for extreme finite values
+        // and keeps identical coordinates exact (no 0.30000000000000004 / 3
+        // rounding drift), which lets fit reconciliation reach a fixed point.
         set akm_cc_means to []
-        set akm_cc_modes to []
+        set akm_cc_counts to []
         set akm_cc_cluster to 0
         while akm_cc_cluster < akm_cc_k
-            set akm_cc_sums to push(akm_cc_sums, _akm_zero_vector(akm_cc_dim))
-            set akm_cc_counts to push(akm_cc_counts, 0)
-            set akm_cc_means to push(akm_cc_means, _akm_zero_vector(akm_cc_dim))
-            set akm_cc_modes to push(akm_cc_modes, no)
+            append("akm_cc_means", _akm_zero_vector(akm_cc_dim))
+            append("akm_cc_counts", 0)
             set akm_cc_cluster to akm_cc_cluster + 1
         end
         set akm_cc_index to 0
         while akm_cc_index < length(akm_cc_points)
             set akm_cc_cluster to akm_cc_assignments[akm_cc_index]
             set akm_cc_count to akm_cc_counts[akm_cc_cluster]
-            if akm_cc_modes[akm_cc_cluster] then
-                set akm_cc_means to _akm_list_set(akm_cc_means, akm_cc_cluster, _akm_update_mean(akm_cc_means[akm_cc_cluster], akm_cc_count, akm_cc_points[akm_cc_index]))
-            else if akm_cc_count is 0 or _akm_sum_safe_validated(akm_cc_sums[akm_cc_cluster], akm_cc_points[akm_cc_index]) then
-                set akm_cc_sums to _akm_list_set(akm_cc_sums, akm_cc_cluster, _akm_vector_sum(akm_cc_sums[akm_cc_cluster], akm_cc_points[akm_cc_index]))
-            else
-                set akm_cc_base to _akm_divide_vector(akm_cc_sums[akm_cc_cluster], akm_cc_count)
-                set akm_cc_means to _akm_list_set(akm_cc_means, akm_cc_cluster, _akm_update_mean(akm_cc_base, akm_cc_count, akm_cc_points[akm_cc_index]))
-                set akm_cc_modes to _akm_list_set(akm_cc_modes, akm_cc_cluster, yes)
-            end
+            set akm_cc_means to _akm_list_set(akm_cc_means, akm_cc_cluster, _akm_update_mean(akm_cc_means[akm_cc_cluster], akm_cc_count, akm_cc_points[akm_cc_index]))
             set akm_cc_counts to _akm_list_set(akm_cc_counts, akm_cc_cluster, akm_cc_count + 1)
             set akm_cc_index to akm_cc_index + 1
         end
@@ -1746,15 +2385,13 @@ module ai_kmeans
         while akm_cc_cluster < akm_cc_k
             if akm_cc_counts[akm_cc_cluster] is 0 then
                 if akm_cc_previous_valid then
-                    set akm_cc_out to push(akm_cc_out, _akm_copy_vector(akm_cc_previous[akm_cc_cluster]))
+                    append("akm_cc_out", _akm_copy_vector(akm_cc_previous[akm_cc_cluster]))
                 else
                     set akm_cc_fallback to akm_cc_cluster % length(akm_cc_points)
-                    set akm_cc_out to push(akm_cc_out, _akm_copy_vector(akm_cc_points[akm_cc_fallback]))
+                    append("akm_cc_out", _akm_copy_vector(akm_cc_points[akm_cc_fallback]))
                 end
-            else if akm_cc_modes[akm_cc_cluster] then
-                set akm_cc_out to push(akm_cc_out, _akm_copy_vector(akm_cc_means[akm_cc_cluster]))
             else
-                set akm_cc_out to push(akm_cc_out, _akm_divide_vector(akm_cc_sums[akm_cc_cluster], akm_cc_counts[akm_cc_cluster]))
+                append("akm_cc_out", _akm_copy_vector(akm_cc_means[akm_cc_cluster]))
             end
             set akm_cc_cluster to akm_cc_cluster + 1
         end
@@ -1839,7 +2476,7 @@ module ai_kmeans
         // Internal caller has already validated and charged both inputs.
         set akm_acv_out to []
         for each akm_acv_point in points
-            set akm_acv_out to push(akm_acv_out, _akm_assign_validated(akm_acv_point, centroids))
+            append("akm_acv_out", _akm_assign_validated(akm_acv_point, centroids))
         end
         give back akm_acv_out
     end
@@ -1855,7 +2492,7 @@ module ai_kmeans
             if akm_in_distance > akm_in_peak then
                 set akm_in_peak to akm_in_distance
             end
-            set akm_in_distances to push(akm_in_distances, akm_in_distance)
+            append("akm_in_distances", akm_in_distance)
             set akm_in_index to akm_in_index + 1
         end
         if akm_in_peak is 0 then
@@ -1956,7 +2593,7 @@ module ai_kmeans
                 set akm_in_budget.remaining to _akm_charge(akm_in_budget, _akm_assign_core_cost(akm_in_n, akm_in_k, akm_in_dim), "inertia")
                 set akm_in_assignments to []
                 for each akm_in_point in akm_in_points
-                    set akm_in_assignments to push(akm_in_assignments, _akm_assign_validated(akm_in_point, akm_in_centroids))
+                    append("akm_in_assignments", _akm_assign_validated(akm_in_point, akm_in_centroids))
                 end
             else
                 set akm_in_budget.remaining to _akm_charge(akm_in_budget, _akm_assignments_cost(akm_in_n), "inertia")
@@ -2010,8 +2647,8 @@ module ai_kmeans
         end
         give back akm_ms_max
     end
-    to kmeans_fit(points, k, options)
-        set akm_kf_budget to _akm_budget(nothing)
+    to _akm_kmeans_fit_budgeted(points, k, options, limit)
+        set akm_kf_budget to _akm_budget(limit)
         set akm_kf_points to _akm_points(points)
         set akm_kf_dim to length(akm_kf_points[0])
         set akm_kf_n to length(akm_kf_points)
@@ -2030,13 +2667,24 @@ module ai_kmeans
         // of rejecting up front for a worst-case max_iterations that may
         // converge in one pass. Reserve one iteration plus the final inertia
         // pass so initialization cannot consume the whole budget.
-        set akm_kf_per_iteration to _akm_assign_cost(akm_kf_n, akm_kf_k, akm_kf_dim) + _akm_compute_cost(akm_kf_n, akm_kf_k, akm_kf_dim) + _akm_shift_cost(akm_kf_k, akm_kf_dim)
-        set akm_kf_reserve to akm_kf_per_iteration + _akm_inertia_cost(akm_kf_n, akm_kf_dim)
+        set akm_kf_assign_cost to _akm_assign_cost(akm_kf_n, akm_kf_k, akm_kf_dim)
+        set akm_kf_compute_cost to _akm_compute_cost(akm_kf_n, akm_kf_k, akm_kf_dim)
+        set akm_kf_inertia_cost to _akm_inertia_cost(akm_kf_n, akm_kf_dim)
+        set akm_kf_per_iteration to akm_kf_assign_cost + akm_kf_compute_cost + _akm_shift_cost(akm_kf_k, akm_kf_dim)
+        // Reserve one executed loop iteration plus a guaranteed finalization
+        // path: one reconciliation probe/final relabel, one fallback relabel,
+        // and the trailing inertia pass. This worst-case reserve ensures a
+        // mismatch probe can always fall back to a consistent relabel+inertia
+        // result without spurious budget failure. Extra reconciliation passes
+        // (compute + probe) are charged dynamically only when they leave room
+        // for this same fallback floor.
+        set akm_kf_fallback_floor to akm_kf_assign_cost + akm_kf_inertia_cost
+        set akm_kf_reserve to akm_kf_per_iteration + akm_kf_assign_cost + akm_kf_fallback_floor
         set akm_kf_init_limit to akm_kf_budget.remaining - akm_kf_reserve
         if akm_kf_init_limit < 0 then
             _akm_fail("kmeans_fit exceeds the maximum work budget")
         end
-        set akm_kf_init_result to _akm_initial_core(akm_kf_points, akm_kf_k, akm_kf_options, akm_kf_init_limit, yes, akm_kf_budget, nothing, akm_kf_value_budget)
+        set akm_kf_init_result to _akm_initial_core_impl(akm_kf_points, akm_kf_k, akm_kf_options, akm_kf_init_limit, yes, akm_kf_budget, nothing, akm_kf_value_budget)
         set akm_kf_centroids to akm_kf_init_result.centroids
         set akm_kf_value_budget to akm_kf_init_result.value_budget
         if akm_kf_init_result.budget is not nothing then
@@ -2057,23 +2705,79 @@ module ai_kmeans
                 break
             end
         end
-        // Every loop iteration ends with `centroids` equal to the means of the
-        // labels that produced them. Do not reassign labels here: doing so
-        // would pair fresh labels with centroids computed from the previous
-        // assignment and break the model invariants
-        // (centroids == means(labels), inertia == recompute(centroids, labels)).
-        set akm_kf_budget.remaining to _akm_charge(akm_kf_budget, _akm_inertia_cost(akm_kf_n, akm_kf_dim), "kmeans_fit")
-        set akm_kf_score to _akm_inertia_core(akm_kf_points, akm_kf_centroids, akm_kf_assignments, no)
+        // The loop may stop on tolerance or max_iterations with labels from
+        // the previous centroid set. For a converged/tolerance stop, reconcile
+        // to a fixed point where every label matches the returned centroids
+        // and the centroids remain the means of those labels. If the floating
+        // point means oscillate in a cycle, fall back to the loop result so
+        // the caller still sees a stable model. For a non-converged iteration
+        // cap, keep the returned loop centroids and perform one final
+        // assignment pass so `predict` matches the returned labels and inertia
+        // is the minimum for those centroids. All extra work is charged to the
+        // same cumulative budget; `iterations` still counts only the main loop.
+        set akm_kf_old_centroids to akm_kf_centroids
+        set akm_kf_old_assignments to akm_kf_assignments
+        set akm_kf_reconcile_passes to 0
+        if akm_kf_converged is no then
+            // Non-converged max-iteration stop: keep loop centroids and do one
+            // final relabel so labels/inertia match the returned centroids.
+            set akm_kf_budget.remaining to _akm_charge(akm_kf_budget, akm_kf_assign_cost, "kmeans_fit")
+            set akm_kf_assignments to _akm_assign_clusters_validated(akm_kf_points, akm_kf_centroids)
+        else
+            set akm_kf_reconciled to no
+            set akm_kf_cycle to no
+            set akm_kf_cycle_labels to nothing
+            while akm_kf_reconcile_passes < AKM_MAX_RECONCILE_PASSES and akm_kf_reconciled is no and akm_kf_cycle is no
+                // First probe is reserved. Extra probes require room for the
+                // fallback relabel + inertia floor.
+                if akm_kf_reconcile_passes > 0 and akm_kf_budget.remaining < akm_kf_assign_cost + akm_kf_fallback_floor then
+                    break
+                end
+                set akm_kf_budget.remaining to _akm_charge(akm_kf_budget, akm_kf_assign_cost, "kmeans_fit")
+                set akm_kf_final_labels to _akm_assign_clusters_validated(akm_kf_points, akm_kf_centroids)
+                if akm_kf_final_labels is akm_kf_assignments then
+                    set akm_kf_reconciled to yes
+                else if akm_kf_cycle_labels is not nothing and akm_kf_final_labels is akm_kf_cycle_labels then
+                    set akm_kf_cycle to yes
+                else
+                    // A mismatch means we may need fallback relabel+inertia.
+                    // Only update centroids when compute still leaves that floor.
+                    if akm_kf_budget.remaining < akm_kf_compute_cost + akm_kf_fallback_floor then
+                        break
+                    end
+                    set akm_kf_cycle_labels to akm_kf_assignments
+                    set akm_kf_budget.remaining to _akm_charge(akm_kf_budget, akm_kf_compute_cost, "kmeans_fit")
+                    set akm_kf_centroids to _akm_compute_centroids_core(akm_kf_points, akm_kf_final_labels, akm_kf_k, akm_kf_dim, akm_kf_centroids, no)
+                    set akm_kf_assignments to akm_kf_final_labels
+                    set akm_kf_reconcile_passes to akm_kf_reconcile_passes + 1
+                end
+            end
+            if akm_kf_reconciled is no then
+                set akm_kf_centroids to akm_kf_old_centroids
+                set akm_kf_assignments to akm_kf_old_assignments
+                // Fallback: relabel against restored loop centroids so labels,
+                // predict, and inertia remain consistent with returned model.
+                set akm_kf_budget.remaining to _akm_charge(akm_kf_budget, akm_kf_assign_cost, "kmeans_fit")
+                set akm_kf_assignments to _akm_assign_clusters_validated(akm_kf_points, akm_kf_centroids)
+            end
+        end
+        set akm_kf_budget.remaining to _akm_charge(akm_kf_budget, akm_kf_inertia_cost, "kmeans_fit")
+        // Match the strict public inertia contract: a nonzero dataset whose
+        // squared distances all underflow to zero must fail catchably instead
+        // of silently publishing `inertia: 0`.
+        set akm_kf_score to _akm_inertia_core(akm_kf_points, akm_kf_centroids, akm_kf_assignments, yes)
         give back {k: akm_kf_k, centroids: akm_kf_centroids, cluster_centers: _akm_copy_vectors(akm_kf_centroids), cluster_centers_: _akm_copy_vectors(akm_kf_centroids), assignments: akm_kf_assignments, labels: _akm_copy_numbers(akm_kf_assignments), labels_: _akm_copy_numbers(akm_kf_assignments), inertia: akm_kf_score, inertia_: akm_kf_score, iterations: akm_kf_iterations, n_iter: akm_kf_iterations, n_iter_: akm_kf_iterations, converged: akm_kf_converged}
+    end
+    to kmeans_fit(points, k, options)
+        give back _akm_kmeans_fit_budgeted(points, k, options, nothing)
     end
     to predict(point, model)
         if is_record(model) then
-                // Probe only the three known centroid fields instead of
+            // Probe only the three known centroid fields instead of
             // materializing or scanning every key in an unbounded model
             // record. Presence is distinguished from an explicit `nothing`
             // value by catching missing-field Runtime failures.
-            set akm_pr_selected to nothing
-            set akm_pr_selected_found to no
+            set akm_pr_aliases to []
             for each akm_pr_name in ["centroids", "cluster_centers", "cluster_centers_"]
                 set akm_pr_present to no
                 set akm_pr_candidate to nothing
@@ -2087,40 +2791,25 @@ module ai_kmeans
                     if akm_pr_candidate is nothing then
                         _akm_fail("centroids must be a non-empty list of vectors")
                     end
-                    if akm_pr_selected_found is no then
-                        set akm_pr_selected to akm_pr_candidate
-                        set akm_pr_selected_found to yes
-                    else if not _akm_is_vector_list(akm_pr_candidate) or not _akm_is_vector_list(akm_pr_selected) then
-                        // A duplicate alias that is malformed must not be
-                        // silently ignored just because the other alias is
-                        // valid; that would hide a conflicting/stale model.
-                        _akm_fail("centroid fields conflict")
-                    else
-                        // Two valid centroid aliases must agree. Silently
-                        // preferring the first would let a stale `centroids`
-                        // field override the canonical `cluster_centers`.
-                        // Each generated centroid alias can legitimately hold
-                        // a maximum-cell model (e.g. k=1, dim=500000), so each
-                        // pair comparison gets its own bounded node allowance
-                        // instead of cumulatively exhausting one allowance on
-                        // the second alias.
-                        set akm_pr_budget to _akm_copy_value_budget(nothing)
-                        set akm_pr_compare to _akm_same_value_bounded(akm_pr_candidate, akm_pr_selected, "predict centroid comparison", akm_pr_budget)
-                        set akm_pr_budget to _akm_apply_value_comparison(akm_pr_budget, akm_pr_compare)
-                        if akm_pr_compare.status is "too-many" then
-                            _akm_fail("centroid fields must contain at most " + to_text(AKM_MAX_OPTION_KEYS) + " keys")
-                        end
-                        if akm_pr_compare.status is "exceeded" then
-                            _akm_fail("predict centroid comparison exceeds the maximum work budget")
-                        end
-                        set akm_pr_conflict to not akm_pr_compare.equal
-                        if akm_pr_conflict then
-                            _akm_fail("centroid fields conflict")
-                        end
-                    end
+                    append("akm_pr_aliases", akm_pr_candidate)
                 end
             end
-            if akm_pr_selected_found then
+            if length(akm_pr_aliases) > 0 then
+                set akm_pr_selected to akm_pr_aliases[0]
+                if length(akm_pr_aliases) > 1 then
+                    // Validate all centroid aliases and compare them in one
+                    // bounded lockstep walk under a single per-call budget so
+                    // duplicate fields cannot spend unbounded validation work.
+                    set akm_pr_budget to _akm_copy_value_budget(nothing)
+                    set akm_pr_group to _akm_equal_vector_lists(akm_pr_aliases, akm_pr_budget)
+                    if akm_pr_group.status is "exceeded" then
+                        _akm_fail("predict centroid comparison exceeds the maximum work budget")
+                    end
+                    if akm_pr_group.status is not "ok" or not akm_pr_group.equal then
+                        _akm_fail("centroid fields conflict")
+                    end
+                    _akm_guard_work(length(akm_pr_aliases) * 4 + (AKM_MAX_VALUE_NODES - akm_pr_group.remaining), "predict alias validation")
+                end
                 _akm_single_assign_guard(akm_pr_selected, point, "predict")
                 give back assign_cluster(point, akm_pr_selected)
             end
@@ -2165,4 +2854,7 @@ module ai_kmeans
     export _akm_initial, _akm_initial_first, _akm_initial_farthest, _akm_initial_kmeanspp, _akm_initial_random
     export _akm_inertia_value
     export _akm_same_value_iter, _akm_budget, _akm_charge
+    export _akm_initial_core
+    export _akm_kmeans_fit_budgeted
+    export _akm_key_scan, _akm_capped_keys
 end

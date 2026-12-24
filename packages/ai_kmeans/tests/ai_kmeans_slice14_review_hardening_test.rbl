@@ -113,7 +113,7 @@ test "oversized option records fail before any option value is trusted"
     try
         K.kmeans_fit([[0, 0]], 1, {max_iterations: 1, poisoned: 2})
     catch error of Runtime failure
-        set unsupported_caught to contains(failure.message, "ai_kmeans: options contains unsupported key 'poisoned'")
+        set unsupported_caught to contains(failure.message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'")
     end
     expect unsupported_caught to be yes
 end

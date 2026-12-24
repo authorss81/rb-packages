@@ -205,6 +205,6 @@ test "oversized options records are rejected before evaluation"
         set mixed_message to failure.message
     end
     expect mixed_caught to be yes
-    expect contains(mixed_message, "ai_kmeans: options contains unsupported key '") to be yes
+    expect contains(mixed_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
     expect length(mixed_message) < 160 to be yes
 end

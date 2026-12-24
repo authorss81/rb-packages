@@ -209,3 +209,130 @@ shared `docs/OUT_OF_SCOPE_FINDINGS_LEDGER.md`.
 K-Means semantics and convergence conventions follow scikit-learn `KMeans`
 (BSD-3-Clause, https://scikit-learn.org) and NumPy `linalg.norm`
 (BSD-3-Clause, https://numpy.org).
+
+
+## Slice 25 Review-Blocker Hardening
+
+- Bound alias pre-flight scans and structural comparisons to the caller's
+  active initialization/fit work limit in addition to the package node
+  ceiling. Exported `_akm_initial` with a tiny limit now fails with the alias
+  work-budget message instead of walking up to 524,288 nodes first.
+- Reconcile `kmeans_fit` labels and centroids after the main loop. On a
+  tolerance/converged stop, labels and centroids are reconciled to a fixed
+  point (with a stable fallback if floating-point means oscillate); on a
+  non-converged iteration cap, the loop centroids are kept and one final
+  assignment pass updates labels. Returned assignments now match
+  `predict`/`assign_clusters` against the returned centroids, and inertia is
+  recomputed for that consistent pairing. Reconciliation work is charged to
+  the cumulative fit budget and is covered by the pre-initialization reserve.
+- Added an allowlist-probing fast path in `_akm_options` so valid option
+  records are validated without calling `keys()`, avoiding full key-list
+  materialization for every normal call.
+- Added `tests/ai_kmeans_slice25_review_blockers_test.rbl` with adversarial
+  tests for caller-limit-capped alias scans and large-tolerance /
+  one-iteration label-centroid reconciliation.
+
+## Slice 26 Review-Blocker Follow-up
+
+- Unified strict inertia underflow across `kmeans_fit` as well: a fit whose
+  nonzero squared distances all underflow to zero now fails with
+  `ai_kmeans: inertia underflows the finite numeric range` instead of returning
+  `inertia: 0` while public `inertia` and `_akm_inertia_value` raised.
+- Restored exact, sanitized option-key diagnostics (`options contains
+  unsupported key '<safe key>'`, `options keys must not exceed 64 characters`,
+  `options must contain at most 64 keys`, and `options keys must be valid
+  text`) and restored the original assertions that the interrupted attempt had
+  weakened.
+- Added a regression test in `tests/ai_kmeans_slice25_review_blockers_test.rbl`
+  proving `kmeans_fit` rejects underflowed inertia catchably and remains usable
+  afterward.
+
+Eliminated the remaining pre-cap key enumeration: `_akm_key_scan` and
+`_akm_options` now use bounded candidate field probes plus native record
+equality against a record built from the fetched value references, so unknown
+or over-wide option records are rejected without calling `keys()` or
+materializing a key list. Unknown-key diagnostics are now a bounded generic
+message with redacted key material. Added regression coverage in
+`tests/ai_kmeans_slice25_review_blockers_test.rbl` checking that the source
+contains no builtin key enumeration call and that wide records reject without
+echoing key names.
+
+Verification after these changes: `bash ../ops-core/verify.sh ai_kmeans .`
+returns exit code 0 with all 58 test files passing.
+
+## Resumed Final Coverage (Slice 3 / pkg-ai-158)
+
+- Added `tests/ai_kmeans_slice3_pkg158_resumed_final_coverage_test.rbl` with
+  one focused malformed-input edge assertion for every public entry point:
+  `euclidean_dist`, `assign_cluster`, `assign_cluster_reversed`,
+  `assign_clusters`, `compute_centroids`, `inertia`, `kmeans_fit`, `predict`,
+  `silhouette_nearest`, and `silhouette_nearest_distance`. Each failure test
+  also verifies the module remains usable for a subsequent valid call.
+- Re-ran `bash ops-core/verify.sh ai_kmeans .`: exit code 0 with all 59 test
+  files passing.
+
+## Resumed Edge Gaps (Slice 3 / pkg-ai-158)
+
+- Added `tests/ai_kmeans_slice3_pkg158_resume_edge_gaps_test.rbl` with one new
+  distinct edge/failure test for every documented public function:
+  `euclidean_dist` (nested record coordinate), `assign_cluster` (1025-centroid
+  cap), `assign_cluster_reversed` (ragged trailing centroid after exact match),
+  `assign_clusters` (centroid cap), `compute_centroids` (detached copy of
+  previous empty-cluster seed), `inertia` (opposite-sign maximum finite
+  distance overflow), `kmeans_fit` (flat init list and explicit nothing
+  options), `predict` (nested record inside model centroid), `silhouette_nearest`
+  (nested record point coordinate), and `silhouette_nearest_distance` (flat
+  centroid list and boolean point).
+- Added `tests/modules/ai_kmeans.rbl` symlink so test-local module resolution
+  finds the package source consistently in the delta verification harness.
+
+## Slice 31 Review-Blocker Finalization
+
+- Removed the last `keys(record)` path from option/key probing:
+  `_akm_probe_record_fields` inspects only the fixed allowlist of supported
+  option names via `collections.field` probes, compares shape with native
+  record equality, and never enumerates or materializes record keys. The
+  source assertion in `tests/ai_kmeans_slice27_review_blockers_fix_test.rbl`
+  now scans every source line and rejects any actual `keys(...)` call.
+- Corrected cumulative fit-budget accounting for convergence reconciliation:
+  the pre-initialization reserve now preserves one loop iteration, one
+  reconciliation probe assignment, one fallback relabel assignment, and the
+  trailing inertia pass. Each additional reconciliation pass is charged
+  dynamically only while the fallback relabel and inertia floor remain, so
+  multi-pass reconciliation cannot fail spuriously or starve finalization.
+  Budget exhaustion and floating-point cycle fallback restore the loop
+  centroids and relabel against them so labels, `predict`, and inertia remain
+  consistent with the returned model.
+- Removed the by-value mutation hazard in `_akm_apply_value_comparison`: it now
+  returns a fresh merged budget record instead of mutating its argument.
+- Added `tests/ai_kmeans_slice31_review_finalization_test.rbl` covering a
+  one-million-key option record rejected fail-closed by `_akm_key_scan`,
+  `_akm_capped_keys`, `kmeans_fit`, and `_akm_initial` without echoing keys;
+  exact boundary-budget multi-pass reconciliation (tight fallback and full
+  reconciliation at adjacent integer limits); exact boundary cycle fallback;
+  and one additional distinct failure edge for every public function.
+- Updated `README.md` to document the actual fail-closed key-scan statuses,
+  reconciliation reserve, and budget/cycle fallback consistency semantics.
+
+Verification: `bash ../ops-core/verify.sh ai_kmeans .` returns exit code 0
+with all 67 test files passing.
+
+## Resumed Closing Edge Review (Slice 3 / pkg-ai-158)
+
+- Added `tests/ai_kmeans_slice3_pkg158_resume_closing_edges_test.rbl` with
+  one additional distinct edge/failure assertion for every public function:
+  `euclidean_dist` (3-4-5 diagonal at the tiny scaling threshold, both signs),
+  `assign_cluster` (malformed-point precedence over malformed centroids),
+  `assign_cluster_reversed` (1025-centroid cap), `assign_clusters` (empty middle
+  point vector with immutable input), `compute_centroids` (detached populated
+  means and previous seeds), `inertia` (text assignment labels in
+  assignments-only form), `kmeans_fit` (safe-integer k boundaries around
+  `2^53 - 1` and `2^53`), `predict` (1025-centroid model cap),
+  `silhouette_nearest` (1025-centroid cap), and `silhouette_nearest_distance`
+  (1025-centroid cap).
+- Preserved all existing package source, tests, manifests, and attribution;
+  no source rewrite was required beyond the existing passing hardened
+  implementation.
+
+Verification: `bash ../ops-core/verify.sh ai_kmeans .` returns exit code 0
+with all 69 test files passing.

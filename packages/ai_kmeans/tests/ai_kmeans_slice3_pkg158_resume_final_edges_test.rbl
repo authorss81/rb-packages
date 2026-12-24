@@ -206,10 +206,13 @@ test "kmeans_fit mixes subnormal and maximum scales without mutation"
     expect model.labels to be [0, 1]
     expect model.inertia to be 0
     expect model.converged to be yes
-    set single to K.kmeans_fit([[1.0e-320], [3.0e-320]], 1)
+    // A single-cluster fit whose squared distances would underflow now fails
+    // through the strict inertia contract; use a tiny scale with representable
+    // squared distances to verify mean reconstruction here.
+    set single to K.kmeans_fit([[1.0e-150], [3.0e-150]], 1)
     expect single.centroids[0][0] > 0 to be yes
-    expect math.abs(single.centroids[0][0] / 2.0e-320 - 1) < 0.01 to be yes
-    expect single.inertia to be 0
+    expect math.abs(single.centroids[0][0] / 2.0e-150 - 1) < 0.01 to be yes
+    expect single.inertia > 0 to be yes
     expect points to be [[1.0e-320], [1.0e308]]
 end
 

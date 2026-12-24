@@ -57,7 +57,7 @@ test "error sanitization removes shell-substitution punctuation from labels and 
     expect key_caught to be yes
     expect contains(key_message, "$") to be no
     expect contains(key_message, "`") to be no
-    expect contains(key_message, "options contains unsupported key 'bad??id??x'") to be yes
+    expect contains(key_message, "options contains unsupported key '<redacted>'") to be yes
 end
 
 test "option key caps reject oversized records and accept exact-cap records"
@@ -80,7 +80,7 @@ test "option key caps reject oversized records and accept exact-cap records"
         set message_64 to failure.message
     end
     expect caught_64 to be yes
-    expect contains(message_64, "options contains unsupported key 'k0'") to be yes
+    expect contains(message_64, "options contains unsupported key '<redacted>'") to be yes
     expect length(message_64) < 160 to be yes
     set names_65 to push(names_64, "k64")
     set values_65 to push(values_64, 64)

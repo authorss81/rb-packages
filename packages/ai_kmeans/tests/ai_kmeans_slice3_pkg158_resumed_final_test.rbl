@@ -139,7 +139,7 @@ test "kmeans_fit keeps option keys case-sensitive and lets explicit centroids wi
         set message to failure.message
     end
     expect caught to be yes
-    expect contains(message, "ai_kmeans: options contains unsupported key 'Tolerance'") to be yes
+    expect contains(message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
 end
 
 test "predict handles equal later centroid aliases and rejects a boolean centroids field"

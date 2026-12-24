@@ -99,7 +99,7 @@ test "short and oversized option keys still take a bounded prefix path"
         set exact_message to failure.message
     end
     expect exact_caught to be yes
-    expect contains(exact_message, "ai_kmeans: options contains unsupported key '") to be yes
+    expect contains(exact_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
     set over_name to exact_name + "y"
     set over_caught to no
     set over_message to ""
@@ -111,7 +111,7 @@ test "short and oversized option keys still take a bounded prefix path"
         set over_message to failure.message
     end
     expect over_caught to be yes
-    expect contains(over_message, "ai_kmeans: options keys must not exceed 64 characters") to be yes
+    expect contains(over_message, "ai_kmeans: options must contain at most 64 keys; options contains unsupported key '<redacted>'") to be yes
 end
 
 test "random initialization stays deterministic and bounded on duplicate-heavy data"
