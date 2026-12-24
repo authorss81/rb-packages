@@ -33,8 +33,8 @@ test "slice3 requeued edge: extension_from_mime rejects BOM and preserves unicod
     expect W.extension_from_mime("text/\uFEFFhtml") to be nothing
     expect W.extension_from_mime("text/html\uFEFF") to be nothing
     expect W.extension_from_mime("text/html; note=\"a\uFEFFb\"") to be nothing
-    expect W.extension_from_mime("\u2003text/html\u2003") to be "html"
-    expect W.extension_from_mime("application/vnd.requeued+json; charset=utf-8") to be "json"
+    expect W.extension_from_mime("\u2003text/html\u2003") to be nothing
+    expect W.extension_from_mime("application/vnd.requeued+json; charset=utf-8") to be nothing
 end
 
 test "slice3 requeued edge: is_text_mime rejects BOM and non-text values fail closed"
@@ -42,7 +42,7 @@ test "slice3 requeued edge: is_text_mime rejects BOM and non-text values fail cl
     expect W.is_text_mime("\uFEFFtext/html") to be no
     expect W.is_text_mime("text/\uFEFFhtml") to be no
     expect W.is_text_mime("text/html; note=\"a\uFEFFb\"") to be no
-    expect W.is_text_mime("\u2003application/json\u2003") to be yes
+    expect W.is_text_mime("\u2003application/json\u2003") to be no
     expect W.is_text_mime("application/vnd.requeued+toml") to be yes
     expect W.is_text_mime("application/vnd.requeued+zip") to be no
 end

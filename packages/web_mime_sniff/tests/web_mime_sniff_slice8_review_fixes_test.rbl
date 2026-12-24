@@ -55,11 +55,12 @@ end
 
 test "slice8 dotfiles: percent-encoded directories preserve raw extension semantics"
     import web_mime_sniff as W
-    // Extension helper: single-leading-dot names are valid regardless of
-    // percent-encoded directories elsewhere in the path.
-    expect W.mime_from_extension("dir%20name/.env") to be "text/plain"
-    expect W.mime_from_extension("dir name/.env") to be "text/plain"
-    expect W.mime_from_extension("https://host/dir%20name/.env") to be "text/plain"
+    // Single-leading-dot bare extensions stay valid, but dotfile basenames
+    // inside paths or URLs are rejected consistently by every helper.
+    expect W.mime_from_extension(".env") to be "text/plain"
+    expect W.mime_from_extension("dir%20name/.env") to be nothing
+    expect W.mime_from_extension("dir name/.env") to be nothing
+    expect W.mime_from_extension("https://host/dir%20name/.env") to be nothing
     expect W.mime_from_extension("dir%20name/.hidden.txt") to be "text/plain"
     expect W.mime_from_extension("dir%20name/..hidden.txt") to be "text/plain"
     expect W.mime_from_extension("dir%20name/..env") to be nothing
@@ -76,7 +77,7 @@ end
 test "slice8 registry: text/*+zip and registered textual rows classify consistently"
     import web_mime_sniff as W
     expect W.is_text_mime("text/foo+zip") to be no
-    expect W.extension_from_mime("text/foo+zip") to be "zip"
+    expect W.extension_from_mime("text/foo+zip") to be nothing
     expect W.mime_from_extension("zip") to be "application/zip"
     expect W.is_text_mime("TEXT/PLAIN; charset=utf-8") to be yes
     expect W.is_text_mime("text/foo+json") to be yes
@@ -105,10 +106,10 @@ test "slice8 performance: near-cap parameter and percent inputs stay linear and 
         end
         give back text.join(wms8_parts, "")
     end
-    set many_params to "file.txt" + wms8_repeat_text(";x=1", 800)
+    set many_params to "https://host/tmp/file.txt" + wms8_repeat_text(";x=1", 800)
     expect W.mime_from_extension(many_params) to be "text/plain"
-    expect W.mime_from_path("/tmp/" + many_params) to be "text/plain"
-    expect W.extension_from_path("/tmp/" + many_params) to be "txt"
+    expect W.mime_from_path(many_params) to be "text/plain"
+    expect W.extension_from_path(many_params) to be "txt"
     set many_encoded to "/tmp/" + wms8_repeat_text("%41", 1000) + ".txt"
     expect W.mime_from_path(many_encoded) to be "text/plain"
     expect W.mime_from_extension(many_encoded) to be "text/plain"

@@ -27,11 +27,11 @@ end
 
 test "slice3 final: optional whitespace around matrix parameters is ignored"
     import web_mime_sniff as W
-    expect W.mime_from_extension("file.txt ;v=1") to be "text/plain"
+    expect W.mime_from_extension("file.txt ;v=1") to be nothing
     expect W.mime_from_extension("file.txt\t;v=1") to be nothing
-    expect W.mime_from_extension("file.txt ; download=1") to be "text/plain"
-    expect W.mime_from_extension("file.txt;v=1 ;x=2") to be "text/plain"
-    expect W.mime_from_extension("report.pdf ;v.1") to be "application/pdf"
+    expect W.mime_from_extension("file.txt ; download=1") to be nothing
+    expect W.mime_from_extension("file.txt;v=1 ;x=2") to be nothing
+    expect W.mime_from_extension("report.pdf ;v.1") to be nothing
     expect W.mime_from_extension("file;v=1.txt ;x=2") to be nothing
     expect W.mime_from_extension("file.txt ;v=1/extra") to be nothing
 end
@@ -56,10 +56,10 @@ end
 
 test "slice3 final: path matrix parameters allow surrounding whitespace"
     import web_mime_sniff as W
-    expect W.mime_from_path("/tmp/file.txt ;v=1") to be "text/plain"
+    expect W.mime_from_path("/tmp/file.txt ;v=1") to be nothing
     expect W.mime_from_path("/tmp/file.txt\t;download=1") to be nothing
     expect W.mime_from_path("https://host/file.txt ;v=1") to be "text/plain"
-    expect W.mime_from_path("C:\\Users\\me\\file.TXT ;v=1") to be "text/plain"
+    expect W.mime_from_path("C:\\Users\\me\\file.TXT ;v=1") to be nothing
     expect W.mime_from_path("https://host/file.txt ;v=1?x=1#top") to be "text/plain"
     expect W.mime_from_path("https://host/file;v=1.txt ;x=2") to be nothing
     expect W.mime_from_path("https://host/dir.with.dot/file ;v=1") to be nothing
@@ -67,14 +67,14 @@ end
 
 test "slice3 final: vendor media subtype tokens and suffix casing"
     import web_mime_sniff as W
-    expect W.extension_from_mime("application/vnd.foo.bar+JSON") to be "json"
-    expect W.extension_from_mime("application/vnd.foo.bar+json; charset=utf-8") to be "json"
-    expect W.extension_from_mime("APPLICATION/VND.FOO.BAR+YAML") to be "yaml"
-    expect W.extension_from_mime("application/vnd.foo.bar+toml ") to be "toml"
-    expect W.extension_from_mime("application/vnd.foo.bar+zip") to be "zip"
+    expect W.extension_from_mime("application/vnd.foo.bar+JSON") to be nothing
+    expect W.extension_from_mime("application/vnd.foo.bar+json; charset=utf-8") to be nothing
+    expect W.extension_from_mime("APPLICATION/VND.FOO.BAR+YAML") to be nothing
+    expect W.extension_from_mime("application/vnd.foo.bar+toml ") to be nothing
+    expect W.extension_from_mime("application/vnd.foo.bar+zip") to be nothing
     expect W.extension_from_mime("application/vnd.foo.bar+zstd") to be nothing
     expect W.extension_from_mime("application/vnd.foo.bar+") to be nothing
-    expect W.extension_from_mime("application/vnd..bar+json") to be "json"
+    expect W.extension_from_mime("application/vnd..bar+json") to be nothing
     expect W.extension_from_mime("text/html; profile=\"https://example.com/a/b\"; charset=utf-8") to be "html"
 end
 

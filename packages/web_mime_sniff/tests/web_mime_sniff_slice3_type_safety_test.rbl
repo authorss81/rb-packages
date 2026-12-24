@@ -26,11 +26,12 @@ test "extension_from_mime: quoted URL parameters stay opaque"
     expect W.extension_from_mime("application/json; schema=\"https://x/y+z\"; charset=utf-8") to be "json"
     // A quoted parameter that is never closed still fails closed.
     expect W.extension_from_mime("text/html; profile=\"https://example.com/a") to be nothing
-    // Structured suffixes are case-insensitive.
-    expect W.extension_from_mime("application/vnd.example+JSON") to be "json"
-    expect W.extension_from_mime("application/vnd.example+XML") to be "xml"
-    // Registered aliases win over the generic suffix fallback.
-    expect W.extension_from_mime("application/vnd.api+json") to be "json"
+    // Unregistered structured suffixes fail closed instead of synthesizing
+    // generic extensions that could launder into an allowlisted type.
+    expect W.extension_from_mime("application/vnd.example+JSON") to be nothing
+    expect W.extension_from_mime("application/vnd.example+XML") to be nothing
+    // Registered suffix media types stay case-insensitive.
+    expect W.extension_from_mime("application/vnd.api+JSON") to be nothing
     expect W.extension_from_mime("application/x-www-form-urlencoded") to be "form"
 end
 
@@ -78,9 +79,10 @@ test "cap: the 4096-byte boundary counts UTF-8 bytes for both media helpers"
         end
         give back wms3t_out
     end
-    // "text/plain;" is 11 bytes; 1361 three-byte characters plus two ASCII
-    // bytes bring the header to exactly 4096 bytes.
-    set exact to "text/plain;" + wms3t_repeat("\u6587", 1361) + "ab"
+    // "text/plain;x=\"" plus closing quote is 15 bytes; 1360 three-byte
+    // characters plus one ASCII byte bring the quoted value to 4081 bytes
+    // and the header to exactly 4096 bytes.
+    set exact to "text/plain;x=\"" + wms3t_repeat("\u6587", 1360) + "a\""
     expect W.extension_from_mime(exact) to be "txt"
     expect W.is_text_mime(exact) to be yes
     expect W.is_registered_mime(exact) to be yes

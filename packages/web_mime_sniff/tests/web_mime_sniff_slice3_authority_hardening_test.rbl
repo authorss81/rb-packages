@@ -69,3 +69,27 @@ test "mime_from_path: Windows long-path and UNC prefixes still resolve"
     expect W.mime_from_path("C:\\dir\\file.PNG") to be "image/png"
     expect W.mime_from_path("\\\\server\\share\\dir\\") to be nothing
 end
+
+test "authority: reg-name hosts reject semicolon, equals, and comma sub-delimiters"
+    import web_mime_sniff as W
+    set rejected to [
+        "https://host;params=1/a/file.txt",
+        "https://host;x=1/a/file.txt",
+        "https://host=1/a/file.txt",
+        "https://host,evil/a/file.txt",
+        "https://host,evil.com/download.pdf",
+        "https://user:pass@host;x=1/a/file.pdf",
+        "//host;v=1/a/file.css",
+        "//host=v/a/file.css",
+        "//host,evil/a/file.css"
+    ]
+    for each value in rejected
+        expect W.mime_from_path(value) to be nothing
+        expect W.mime_from_extension(value) to be nothing
+    end
+    // Non-conflicting host syntax and path-only matrix parameters still work.
+    expect W.mime_from_path("https://(sub).example.com/a/file.txt") to be "text/plain"
+    expect W.mime_from_path("https://a.b-c_d~e/a/file.txt") to be "text/plain"
+    expect W.mime_from_path("https://host/a;v=1/file.txt") to be "text/plain"
+    expect W.mime_from_path("https://host/file.txt;v=1") to be "text/plain"
+end

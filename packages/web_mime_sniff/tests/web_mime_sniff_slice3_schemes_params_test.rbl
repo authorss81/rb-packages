@@ -88,17 +88,17 @@ test "slice3 params: extensionless names with matrix parameters stay extensionle
     expect W.mime_from_path("https://host/json;charset=utf-8.txt") to be nothing
 end
 
-test "slice3 params: real filename extensions keep parameter transparency"
+test "slice3 params: URL extensions keep parameter transparency while local tails fail closed"
     import web_mime_sniff as W
-    expect W.mime_from_extension("report.pdf;v=1") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf;v.1") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf;download=a.txt") to be "application/pdf"
-    expect W.mime_from_extension("file.txt;v=1") to be "text/plain"
-    expect W.mime_from_extension("file.txt;a.b=1") to be "text/plain"
+    expect W.mime_from_extension("report.pdf;v=1") to be nothing
+    expect W.mime_from_extension("report.pdf;v.1") to be nothing
+    expect W.mime_from_extension("report.pdf;download=a.txt") to be nothing
+    expect W.mime_from_extension("file.txt;v=1") to be nothing
+    expect W.mime_from_extension("file.txt;a.b=1") to be nothing
     expect W.mime_from_extension("file;v.1.txt") to be "text/plain"
     expect W.mime_from_extension("semi;colon.txt") to be "text/plain"
-    expect W.mime_from_path("/download/report.pdf;jsessionid=ABC") to be "application/pdf"
-    expect W.mime_from_path("/download/report.pdf;v=1.txt") to be "application/pdf"
+    expect W.mime_from_path("/download/report.pdf;jsessionid=ABC") to be nothing
+    expect W.mime_from_path("/download/report.pdf;v=1.txt") to be nothing
     expect W.mime_from_path("https://host/report.pdf;v=1.txt?x=1#top") to be "application/pdf"
     expect W.mime_from_path("https://host/file.txt;a.b=1") to be "text/plain"
 end

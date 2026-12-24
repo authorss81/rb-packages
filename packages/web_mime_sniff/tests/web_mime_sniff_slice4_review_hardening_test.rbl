@@ -13,15 +13,15 @@ test "slice4 params: only trailing parameter suffixes are stripped from the righ
     expect W.mime_from_path("/tmp/report;final") to be nothing
     expect W.mime_from_extension("a;b;c.html") to be "text/html"
     expect W.mime_from_extension(";.html") to be "text/html"
-    expect W.mime_from_extension("report;final.pdf;v=1") to be "application/pdf"
-    expect W.mime_from_extension("report;final.pdf;a=b.c") to be "application/pdf"
-    expect W.mime_from_extension("a;b;c.html;v=1;lang=en") to be "text/html"
-    expect W.mime_from_extension("x.html;a=b.c") to be "text/html"
-    expect W.mime_from_extension("report.pdf;v.1") to be "application/pdf"
+    expect W.mime_from_extension("report;final.pdf;v=1") to be nothing
+    expect W.mime_from_extension("report;final.pdf;a=b.c") to be nothing
+    expect W.mime_from_extension("a;b;c.html;v=1;lang=en") to be nothing
+    expect W.mime_from_extension("x.html;a=b.c") to be nothing
+    expect W.mime_from_extension("report.pdf;v.1") to be nothing
     expect W.mime_from_extension("file;v.1.txt") to be "text/plain"
     expect W.mime_from_extension("file;v=1.txt") to be nothing
     expect W.mime_from_extension("html;v=1") to be nothing
-    expect W.mime_from_extension("report.pdf;v=1;lang=en") to be "application/pdf"
+    expect W.mime_from_extension("report.pdf;v=1;lang=en") to be nothing
 end
 
 test "slice4 cap: inputs over 4096 bytes fail closed at the exact boundary"
@@ -41,7 +41,7 @@ test "slice4 cap: inputs over 4096 bytes fail closed at the exact boundary"
     set exact_path to "/" + wms4_repeat("a", 4088) + ".txt"
     expect W.mime_from_path(exact_path) to be "text/plain"
     expect W.mime_from_path(exact_path + "x") to be nothing
-    set exact_media to "text/plain;" + wms4_repeat("a", 4085)
+    set exact_media to "text/plain;x=" + wms4_repeat("a", 4083)
     expect W.extension_from_mime(exact_media) to be "txt"
     expect W.is_text_mime(exact_media) to be yes
     expect W.is_registered_mime(exact_media) to be yes
@@ -174,7 +174,7 @@ test "slice4 schemes: percent-encoded schemes and scheme delimiters fail closed"
         expect W.mime_from_extension(value) to be nothing
         expect W.mime_from_path(value) to be nothing
     end
-    expect W.mime_from_path("https://host/a%2Fb/file.css") to be "text/css"
+    expect W.mime_from_path("https://host/a%2Fb/file.css") to be nothing
     expect W.mime_from_extension("file.%74xt") to be nothing
     expect W.mime_from_extension("file%2Etxt") to be nothing
 end

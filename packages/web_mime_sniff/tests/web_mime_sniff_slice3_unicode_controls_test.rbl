@@ -59,7 +59,7 @@ test "slice3 unicode controls: non-control Unicode names still resolve"
     expect W.mime_from_path("/tmp/文件.css") to be "text/css"
     expect W.mime_from_extension("résumé.PDF") to be "application/pdf"
     expect W.mime_from_path("/tmp/naïve.JSON") to be "application/json"
-    expect W.mime_from_extension("\u00a0file.PNG\u00a0") to be "image/png"
+    expect W.mime_from_extension("\u00a0file.PNG\u00a0") to be nothing
     expect W.extension_from_mime("text/plain; charset=utf-8") to be "txt"
     expect W.extension_from_mime("\ttext/html\t; charset=utf-8\t") to be "html"
     expect W.is_text_mime("TEXT/HTML; charset=utf-8") to be yes

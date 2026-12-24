@@ -47,6 +47,49 @@
 - Added `tests/web_mime_sniff_slice8_review_fixes_test.rbl` covering all fixes and near-cap adversarial inputs.
 - Verified: `ops-core/verify.sh web_mime_sniff target-repo` → PASS (21 test files).
 
+## Slice 10 review fixes and hardening (pkg-web-177 requeued)
+
+- Restored the final reviewed source state after the interrupted attempt left a
+  stale older copy in the working tree; all previously passing tests were
+  preserved except pins explicitly updated for the hardening changes below.
+- Implemented the exported `registered_media_types()` helper (previously
+  exported but missing at runtime), returning the unique canonical-first
+  registry media types.
+- Connected `is_text_mime` to `WMS_TEXTUAL_MEDIA_TYPES` so registered textual
+  formats such as `application/postscript`, `application/pgp-keys`,
+  `application/x-abiword`, `application/vnd.apple.mpegurl`,
+  `application/x-mpegurl`, `audio/x-mpegurl`, `image/x-xbitmap`, and
+  `image/x-xpixmap` classify as text while remaining unsafe to inline.
+- Separated URL delimiter semantics from local-filesystem semantics. Only URLs
+  with an allowed authority scheme or `//` authority strip query/fragment and
+  matrix parameters. Local names reject `?`/`#` (including Windows device UNC
+  paths after the `\\?\` prefix) and ambiguous semicolon tails
+  (`payload.txt;v=1`, `payload.txt#x=.php`, `payload.txt?x=.php`); safe local
+  stem semicolons such as `report;final.pdf` remain valid.
+- Tightened reg-name host grammar to reject parser-differential `;`, `=`, and
+  `,` sub-delimiters while preserving documented valid hosts such as
+  `(sub).example.com`; added vectors to
+  `tests/web_mime_sniff_slice3_authority_hardening_test.rbl` and
+  `tests/web_mime_sniff_slice6_authority_percent_test.rbl`.
+- Removed synthetic structured-suffix fallback for unregistered media types.
+  `extension_from_mime("application/evil+json")` and unregistered `+zip`/`+xml`/
+  `+yaml`/`+toml` forms now return `nothing`, closing the
+  `mime_from_extension(extension_from_mime(..))` laundering path into
+  `application/json` and other allowlisted types. Registered structured rows
+  keep their canonical round trips.
+- Generated the Unicode control/format range table from Unicode 18.0.0 UCD
+  sources, documented provenance in source, exported
+  `unicode_control_table_version()`, deduplicated the media/extension control
+  helpers behind shared `has_non_tab_control_character`, and added boundary
+  provenance tests.
+- Extended `tests/web_mime_sniff_slice10_review_fixes_test.rbl` with local/URL
+  parser-differential vectors, authority sub-delimiter vectors, suffix
+  laundering composition checks, and Unicode version/boundary checks. Updated
+  existing pinned tests that expected local delimiter stripping or unregistered
+  synthetic suffix extensions to the fail-closed behavior.
+- Verified: `ops-core/verify.sh web_mime_sniff target-repo` → PASS (23 test
+  files, exit 0).
+
 ## Status
 
 - No `[BLOCKED_BY_CORE]` items.

@@ -46,8 +46,28 @@ test "slice3 malformed: media type structure rejection grid"
         expect W.extension_from_mime(value) to be nothing
         expect W.is_text_mime(value) to be no
     end
-    expect W.extension_from_mime("text/plain; charset") to be "txt"
-    expect W.extension_from_mime("text/plain; charset=") to be "txt"
+    // RFC 9110 parameter grammar is strict: valueless, empty, and malformed
+    // chunks fail closed instead of silently reducing to the bare type.
+    set bad_params to [
+        "text/plain; charset",
+        "text/plain; charset=",
+        "text/plain;",
+        "text/plain;;",
+        "text/plain; ;",
+        "text/plain; =utf-8",
+        "text/plain; charset= ut f-8",
+        "text/plain; charset=\"utf-8\"x",
+        "text/plain; charset=\"utf-8",
+        "text/plain; bad name=x",
+        "text/plain; a=[x]",
+        "text/plain; object=[object Object]"
+    ]
+    for each value in bad_params
+        expect W.extension_from_mime(value) to be nothing
+        expect W.is_text_mime(value) to be no
+    end
+    expect W.extension_from_mime("text/plain; charset = \"utf-8\"") to be "txt"
+    expect W.extension_from_mime("text/plain; charset*=UTF-8''%E2%9C%93") to be "txt"
     expect W.extension_from_mime("text/html\\; x=1") to be nothing
 end
 
@@ -74,11 +94,11 @@ test "slice3 malformed: wildcard and suffix near misses stay rejected"
         expect W.extension_from_mime(value) to be nothing
         expect W.is_text_mime(value) to be no
     end
-    expect W.extension_from_mime("application/problem+json") to be "json"
-    expect W.extension_from_mime("application/custom+xml") to be "xml"
-    expect W.extension_from_mime("application/custom+yaml") to be "yaml"
-    expect W.extension_from_mime("application/custom+toml") to be "toml"
-    expect W.extension_from_mime("application/custom+zip") to be "zip"
+    expect W.extension_from_mime("application/problem+json") to be nothing
+    expect W.extension_from_mime("application/custom+xml") to be nothing
+    expect W.extension_from_mime("application/custom+yaml") to be nothing
+    expect W.extension_from_mime("application/custom+toml") to be nothing
+    expect W.extension_from_mime("application/custom+zip") to be nothing
 end
 
 test "slice3 malformed: whitespace, quotes, and parameter torture"
@@ -87,8 +107,8 @@ test "slice3 malformed: whitespace, quotes, and parameter torture"
     expect W.extension_from_mime("\ttext/html\t;\tcharset=utf-8\t") to be "html"
     expect W.extension_from_mime("text/html; a=\"x;y\"; b=\"q\\\"r\"") to be "html"
     expect W.extension_from_mime("text/html; a=\"unterminated") to be nothing
-    expect W.extension_from_mime("text/html;;;;") to be "html"
-    expect W.extension_from_mime("text/html; ; ;") to be "html"
+    expect W.extension_from_mime("text/html;;;;") to be nothing
+    expect W.extension_from_mime("text/html; ; ;") to be nothing
     expect W.extension_from_mime("text/html; a=\"\"") to be "html"
     expect W.extension_from_mime("text/html; a=\"\\\\\"") to be "html"
     expect W.extension_from_mime("text/\"html\"") to be nothing
@@ -119,7 +139,7 @@ test "slice3 malformed: allowed and forbidden token characters"
     expect W.is_text_mime("text/plain") to be yes
     expect W.is_text_mime("text/plain+json") to be yes
     expect W.is_text_mime("text/+a") to be no
-    expect W.is_text_mime("text/a;") to be yes
+    expect W.is_text_mime("text/a;") to be no
     expect W.is_text_mime("text/a;x=y") to be yes
 end
 
@@ -167,9 +187,9 @@ test "slice3 malformed: invalid paths and extensions fail closed"
         expect W.mime_from_extension(value) to be nothing
         expect W.mime_from_path(value) to be nothing
     end
-    expect W.mime_from_path("file.txt?") to be "text/plain"
-    expect W.mime_from_path("file.txt#") to be "text/plain"
-    expect W.mime_from_path("file.txt;") to be "text/plain"
+    expect W.mime_from_path("file.txt?") to be nothing
+    expect W.mime_from_path("file.txt#") to be nothing
+    expect W.mime_from_path("file.txt;") to be nothing
     expect W.mime_from_path("//host/file.txt") to be "text/plain"
 end
 
@@ -221,6 +241,6 @@ test "slice3 malformed: numeric and string-like objects stay rejected"
     expect W.mime_from_extension("true") to be nothing
     expect W.mime_from_extension("false") to be nothing
     expect W.mime_from_extension("[object Object]") to be nothing
-    expect W.extension_from_mime("text/html; object=[object Object]") to be "html"
-    expect W.is_text_mime("text/html; object=[object Object]") to be yes
+    expect W.extension_from_mime("text/html; object=[object Object]") to be nothing
+    expect W.is_text_mime("text/html; object=[object Object]") to be no
 end

@@ -29,8 +29,8 @@ end
 
 test "mime_from_extension handles paths, queries, and fragments"
     import web_mime_sniff
-    expect web_mime_sniff.mime_from_extension("file.name.html#fragment") to be "text/html"
-    expect web_mime_sniff.mime_from_extension("file.html?raw=1") to be "text/html"
+    expect web_mime_sniff.mime_from_extension("file.name.html#fragment") to be nothing
+    expect web_mime_sniff.mime_from_extension("file.html?raw=1") to be nothing
     expect web_mime_sniff.mime_from_extension("https://example.com/a/b/photo.WEBP?size=2") to be "image/webp"
     expect web_mime_sniff.mime_from_extension("C:\\docs\\notes.MD") to be "text/markdown"
 end
@@ -107,10 +107,10 @@ test "extension_from_mime handles parameters, whitespace, and structured suffixe
     expect web_mime_sniff.extension_from_mime("  Application/JSON ; charset=UTF-8 ") to be "json"
     expect web_mime_sniff.extension_from_mime("text/html; charset=\"utf-8\"") to be "html"
     expect web_mime_sniff.extension_from_mime("multipart/form-data; boundary=\"a;b\"") to be nothing
-    expect web_mime_sniff.extension_from_mime("application/problem+json") to be "json"
-    expect web_mime_sniff.extension_from_mime("application/geo+xml") to be "xml"
-    expect web_mime_sniff.extension_from_mime("application/custom+yaml") to be "yaml"
-    expect web_mime_sniff.extension_from_mime("application/custom+toml") to be "toml"
+    expect web_mime_sniff.extension_from_mime("application/problem+json") to be nothing
+    expect web_mime_sniff.extension_from_mime("application/geo+xml") to be nothing
+    expect web_mime_sniff.extension_from_mime("application/custom+yaml") to be nothing
+    expect web_mime_sniff.extension_from_mime("application/custom+toml") to be nothing
 end
 
 test "extension_from_mime returns nothing for unknown or invalid input"
@@ -192,12 +192,12 @@ test "URL authority is not treated as a filename"
     expect web_mime_sniff.mime_from_extension("//cdn.example.com/assets/app.js") to be "text/javascript"
 end
 
-test "URL path parameters are ignored"
+test "URL path parameters are ignored while ambiguous local semicolon tails fail closed"
     import web_mime_sniff
-    expect web_mime_sniff.mime_from_path("/download/report.pdf;jsessionid=ABC") to be "application/pdf"
-    expect web_mime_sniff.mime_from_extension("report.PDF;jsessionid=ABC") to be "application/pdf"
+    expect web_mime_sniff.mime_from_path("/download/report.pdf;jsessionid=ABC") to be nothing
+    expect web_mime_sniff.mime_from_extension("report.PDF;jsessionid=ABC") to be nothing
     expect web_mime_sniff.mime_from_path("/files;matrix=1/data.csv") to be "text/csv"
-    expect web_mime_sniff.mime_from_extension("notes.txt;preview=1") to be "text/plain"
+    expect web_mime_sniff.mime_from_extension("notes.txt;preview=1") to be nothing
     expect web_mime_sniff.mime_from_path("https://example.com/a/report.pdf;jsessionid=ABC?x=1") to be "application/pdf"
     expect web_mime_sniff.mime_from_extension("semi;colon.txt") to be "text/plain"
 end
@@ -267,9 +267,9 @@ test "mime_from_path handles Windows separators, hidden files, and parameter pla
     expect web_mime_sniff.mime_from_path("C:\\Users\\me\\.bashrc") to be nothing
     expect web_mime_sniff.mime_from_path("/tmp/.env") to be nothing
     expect web_mime_sniff.mime_from_path("file..txt") to be "text/plain"
-    expect web_mime_sniff.mime_from_path("file.txt?x=1") to be "text/plain"
-    expect web_mime_sniff.mime_from_path("file.txt#frag") to be "text/plain"
-    expect web_mime_sniff.mime_from_path("file.txt;v=1") to be "text/plain"
+    expect web_mime_sniff.mime_from_path("file.txt?x=1") to be nothing
+    expect web_mime_sniff.mime_from_path("file.txt#frag") to be nothing
+    expect web_mime_sniff.mime_from_path("file.txt;v=1") to be nothing
     expect web_mime_sniff.mime_from_path("file;v=1.txt") to be nothing
 end
 
@@ -279,7 +279,7 @@ test "extension_from_mime covers structured types and canonical office formats"
     expect web_mime_sniff.extension_from_mime("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") to be "xlsx"
     expect web_mime_sniff.extension_from_mime("application/ld+json") to be "jsonld"
     expect web_mime_sniff.extension_from_mime("application/manifest+json") to be "webmanifest"
-    expect web_mime_sniff.extension_from_mime("application/vnd.api+json") to be "json"
+    expect web_mime_sniff.extension_from_mime("application/vnd.api+json") to be nothing
     expect web_mime_sniff.extension_from_mime("application/geo+json") to be "geojson"
     expect web_mime_sniff.extension_from_mime("application/x-ipynb+json") to be "ipynb"
     expect web_mime_sniff.extension_from_mime("application/vnd.google-earth.kml+xml") to be "kml"
@@ -320,7 +320,7 @@ test "path parameters on extensionless names do not crash"
     expect web_mime_sniff.mime_from_path("file;v=1") to be nothing
     expect web_mime_sniff.mime_from_extension("file;") to be nothing
     expect web_mime_sniff.mime_from_path("//example.com/download;jsessionid=ABC") to be nothing
-    expect web_mime_sniff.mime_from_extension("file.txt;v=1") to be "text/plain"
+    expect web_mime_sniff.mime_from_extension("file.txt;v=1") to be nothing
     expect web_mime_sniff.mime_from_extension("semi;colon.txt") to be "text/plain"
     expect web_mime_sniff.mime_from_extension("file;v=1.txt") to be nothing
 end

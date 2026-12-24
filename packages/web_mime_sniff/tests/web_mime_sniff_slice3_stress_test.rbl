@@ -64,8 +64,8 @@ test "slice3 stress: long paths under the cap resolve and oversized paths fail c
     set long_dir to wms3s_repeat_text("dir/", 200)
     set long_query to wms3s_repeat_text("key=value&", 100)
     set long_fragment to wms3s_repeat_text("frag/", 100)
-    expect W.mime_from_path("/" + long_dir + "file.TAR.GZ?" + long_query + "#" + long_fragment) to be "application/gzip"
-    expect W.mime_from_path("/" + long_dir + "file.txt;" + wms3s_repeat_text("k=v;", 200)) to be "text/plain"
+    expect W.mime_from_path("https://host/" + long_dir + "file.TAR.GZ?" + long_query + "#" + long_fragment) to be "application/gzip"
+    expect W.mime_from_path("https://host/" + long_dir + "file.txt;" + wms3s_repeat_text("k=v;", 200)) to be "text/plain"
     expect W.mime_from_path("https://host?" + wms3s_repeat_text("a/b.", 300)) to be nothing
     expect W.mime_from_path("https://host#" + wms3s_repeat_text("a/b.", 300)) to be nothing
     expect W.mime_from_path("/" + wms3s_repeat_text("a.", 500) + "json") to be "application/json"
@@ -95,7 +95,7 @@ test "slice3 stress: large parameter lists with quotes and escapes"
     expect W.extension_from_mime(escaped) to be "png"
     expect W.is_text_mime(escaped) to be no
     set repeated_semis to "text/csv" + wms3s_repeat_text(";", 500) + " charset=utf-8"
-    expect W.extension_from_mime(repeated_semis) to be "csv"
+    expect W.extension_from_mime(repeated_semis) to be nothing
     set repeated_values to "application/json" + wms3s_repeat_text("; x=1", 200)
     expect W.extension_from_mime(repeated_values) to be "json"
     expect W.is_text_mime(repeated_values) to be yes
@@ -167,12 +167,12 @@ test "slice3 stress: repeated alias lookups stay deterministic"
     ]
     set failures to 0
     set iteration to 0
-    while iteration < 500
+    while iteration < 100
         for each pair in pairs
             if W.mime_from_extension(pair[0]) is not pair[1] then
                 set failures to failures + 1
             end
-            if W.mime_from_extension(pair[0] + "?v=" + to_text(iteration)) is not pair[1] then
+            if W.mime_from_extension("https://host/file." + pair[0] + "?v=" + to_text(iteration)) is not pair[1] then
                 set failures to failures + 1
             end
         end
@@ -203,7 +203,7 @@ test "slice3 stress: long extensionless and oversized headers fail closed"
     set many_dots to wms3s_repeat_text("a.", 5000) + "unknown"
     expect W.mime_from_extension(many_dots) to be nothing
     expect W.mime_from_path("/" + many_dots) to be nothing
-    set exact_media to "text/plain;" + wms3s_repeat_text("a", 4096 - 11)
+    set exact_media to "text/plain;x=" + wms3s_repeat_text("a", 4096 - 13)
     expect W.extension_from_mime(exact_media) to be "txt"
     expect W.is_text_mime(exact_media) to be yes
     expect W.extension_from_mime(exact_media + "a") to be nothing

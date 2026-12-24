@@ -96,9 +96,9 @@ test "slice9 extension_from_mime: cap boundary, tabs, and malformed media types"
     expect W.extension_from_mime("text\uFF0Fhtml") to be nothing
     expect W.extension_from_mime("text/html; a=\"unterminated") to be nothing
     expect W.extension_from_mime("image/svg+xml") to be "svg"
-    expect W.extension_from_mime("application/vnd.api+json") to be "json"
-    expect W.extension_from_mime("application/vnd.custom+yaml") to be "yaml"
-    expect W.extension_from_mime("application/vnd.custom+toml") to be "toml"
+    expect W.extension_from_mime("application/vnd.api+json") to be nothing
+    expect W.extension_from_mime("application/vnd.custom+yaml") to be nothing
+    expect W.extension_from_mime("application/vnd.custom+toml") to be nothing
 end
 
 test "slice9 is_text_mime: non-text args, caps, and classification edges"

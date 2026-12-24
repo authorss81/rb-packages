@@ -27,22 +27,22 @@ end
 
 test "slice3 edge: query, fragment, and matrix parameters in every order"
     import web_mime_sniff as W
-    expect W.mime_from_extension("report.pdf;jsessionid=ABC?x=1#top") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf?x=1;jsessionid=ABC") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf#top?x=1") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf;v.1") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf;foo.bar") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf;v=1;x=2") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf;;;") to be "application/pdf"
+    expect W.mime_from_extension("report.pdf;jsessionid=ABC?x=1#top") to be nothing
+    expect W.mime_from_extension("report.pdf?x=1;jsessionid=ABC") to be nothing
+    expect W.mime_from_extension("report.pdf#top?x=1") to be nothing
+    expect W.mime_from_extension("report.pdf;v.1") to be nothing
+    expect W.mime_from_extension("report.pdf;foo.bar") to be nothing
+    expect W.mime_from_extension("report.pdf;v=1;x=2") to be nothing
+    expect W.mime_from_extension("report.pdf;;;") to be nothing
     expect W.mime_from_extension("semi;colon.txt") to be "text/plain"
-    expect W.mime_from_extension("file.txt;v=1") to be "text/plain"
+    expect W.mime_from_extension("file.txt;v=1") to be nothing
     expect W.mime_from_extension("file;v=1.txt") to be nothing
     expect W.mime_from_extension("file;v.1.txt") to be "text/plain"
-    expect W.mime_from_path("/download/report.pdf;jsessionid=ABC") to be "application/pdf"
+    expect W.mime_from_path("/download/report.pdf;jsessionid=ABC") to be nothing
     expect W.mime_from_path("/files;matrix=1/data.csv") to be "text/csv"
     expect W.mime_from_path("/files;matrix/data.csv") to be "text/csv"
-    expect W.mime_from_path("/download/file.txt?x=.html#y.css") to be "text/plain"
-    expect W.mime_from_path("/download/file.txt?x=1/y.png") to be "text/plain"
+    expect W.mime_from_path("/download/file.txt?x=.html#y.css") to be nothing
+    expect W.mime_from_path("/download/file.txt?x=1/y.png") to be nothing
 end
 
 test "slice3 edge: URL authorities, userinfo, ports, and IPv6 hosts"
@@ -177,7 +177,7 @@ test "slice3 edge: generated long names remain linear and correct"
     expect W.mime_from_extension(long_stem) to be "application/pdf"
     expect W.mime_from_path("/a/" + long_stem) to be "application/pdf"
     set many_semicolons to "file.pdf" + wms3e_repeat_text(";k=v", 500)
-    expect W.mime_from_extension(many_semicolons) to be "application/pdf"
+    expect W.mime_from_extension(many_semicolons) to be nothing
     set dotted to wms3e_repeat_text("a.", 1000) + "json"
     expect W.mime_from_extension(dotted) to be "application/json"
     set long_header to "text/html; " + wms3e_repeat_text("x=y; ", 500) + "charset=utf-8"

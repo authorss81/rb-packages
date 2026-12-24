@@ -35,11 +35,11 @@ test "slice5 params: unbalanced quotes and trailing escapes fail closed"
     expect W.is_text_mime("text/html; a=\"unterminated") to be no
     expect W.is_registered_mime("text/html; a=\"unterminated") to be no
     expect W.is_safe_to_inline("text/plain; a=\"unterminated") to be no
-    // Balanced quoting, empty values, and escaped quotes keep working.
+    // Balanced quoting and escaped quotes keep working; empty chunks fail closed.
     expect W.extension_from_mime("text/html; a=\"x;y\"; b=\"q\\\"r\"") to be "html"
     expect W.extension_from_mime("text/html; a=\"\"") to be "html"
-    expect W.extension_from_mime("text/html;;;;") to be "html"
-    expect W.extension_from_mime("text/html; ; ;") to be "html"
+    expect W.extension_from_mime("text/html;;;;") to be nothing
+    expect W.extension_from_mime("text/html; ; ;") to be nothing
     expect W.is_text_mime("text/plain; charset=\"utf-8\"") to be yes
 end
 
@@ -301,10 +301,10 @@ test "slice5 paths: percent-encoded controls and delimiters fail closed"
         expect W.mime_from_extension(value) to be nothing
         expect W.extension_from_path(value) to be nothing
     end
-    // Encoded delimiters that decode to the same final extension stay valid.
-    expect W.mime_from_path("https://host/a%2Fb/file.css") to be "text/css"
-    expect W.mime_from_path("https://host/a%5Cb/file.css") to be "text/css"
-    expect W.mime_from_path("https://host/a%2Fb.css") to be "text/css"
+    // Newly introduced encoded path delimiters fail closed for URLs too.
+    expect W.mime_from_path("https://host/a%2Fb/file.css") to be nothing
+    expect W.mime_from_path("https://host/a%5Cb/file.css") to be nothing
+    expect W.mime_from_path("https://host/a%2Fb.css") to be nothing
 end
 
 test "slice5 inline: PDF active content is never safe to inline"
@@ -335,9 +335,9 @@ test "slice5 schemes: encoded path delimiters anywhere in unknown-scheme payload
         expect W.mime_from_extension(value) to be nothing
         expect W.mime_from_path(value) to be nothing
     end
-    // Allowed hierarchical schemes still resolve encoded path segments.
-    expect W.mime_from_path("https://host/a%2Fb/file.css") to be "text/css"
-    expect W.mime_from_path("https://host/a%5Cb/file.css") to be "text/css"
+    // Allowed hierarchical schemes reject encoded path delimiters too.
+    expect W.mime_from_path("https://host/a%2Fb/file.css") to be nothing
+    expect W.mime_from_path("https://host/a%5Cb/file.css") to be nothing
 end
 
 test "slice5 authority: malformed and ambiguous authorities fail closed"

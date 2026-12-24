@@ -11,7 +11,7 @@ test "slice3 web formats: subtitles and JSON5 resolve from extensions"
     expect W.mime_from_extension("subtitles.srt") to be "application/x-subrip"
     expect W.mime_from_extension("subtitles.ttml") to be "application/ttml+xml"
     expect W.mime_from_extension("config.json5") to be "application/x-json5"
-    expect W.mime_from_path("/media/captions.vtt?lang=en#top") to be "text/vtt"
+    expect W.mime_from_path("/media/captions.vtt?lang=en#top") to be nothing
     expect W.mime_from_path("C:\\media\\captions.SRT") to be "application/x-subrip"
     expect W.mime_from_extension("https://cdn.example.com/a/b/config.JSON5?x=1") to be "application/x-json5"
 end
@@ -29,8 +29,8 @@ test "slice3 web formats: 3D model payloads resolve and round trip"
     expect W.extension_from_mime("model/obj") to be "obj"
     expect W.extension_from_mime("model/stl") to be "stl"
     expect W.extension_from_mime("model/vnd.usdz+zip") to be "usdz"
-    expect W.extension_from_mime("model/custom+json") to be "json"
-    expect W.extension_from_mime("model/custom+zip") to be "zip"
+    expect W.extension_from_mime("model/custom+json") to be nothing
+    expect W.extension_from_mime("model/custom+zip") to be nothing
 end
 
 test "slice3 web formats: textual classification for new payload families"

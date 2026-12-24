@@ -165,16 +165,16 @@ test "slice3 spec: media type tokens follow RFC 6838 and RFC 9110 OWS"
     expect W.is_text_mime("multipart/form-data; boundary=\"a;b\"") to be no
 end
 
-test "slice3 spec: structured suffix fallback and registry overrides"
+test "slice3 spec: structured suffix unregistered fallback closed and registry overrides"
     import web_mime_sniff as W
     set cases to [
-        ["application/problem+json", "json"],
-        ["application/vnd.example+json", "json"],
-        ["application/problem+xml", "xml"],
-        ["application/vnd.example+xml", "xml"],
-        ["application/custom+yaml", "yaml"],
-        ["application/custom+toml", "toml"],
-        ["application/custom+zip", "zip"],
+        ["application/problem+json", nothing],
+        ["application/vnd.example+json", nothing],
+        ["application/problem+xml", nothing],
+        ["application/vnd.example+xml", nothing],
+        ["application/custom+yaml", nothing],
+        ["application/custom+toml", nothing],
+        ["application/custom+zip", nothing],
         ["application/ld+json", "jsonld"],
         ["application/manifest+json", "webmanifest"],
         ["application/geo+json", "geojson"],
@@ -188,8 +188,8 @@ test "slice3 spec: structured suffix fallback and registry overrides"
     for each row in cases
         expect W.extension_from_mime(row[0]) to be row[1]
     end
-    expect W.extension_from_mime("application/unknown+json; charset=utf-8") to be "json"
-    expect W.extension_from_mime("application/unknown+xml; charset=utf-8") to be "xml"
+    expect W.extension_from_mime("application/unknown+json; charset=utf-8") to be nothing
+    expect W.extension_from_mime("application/unknown+xml; charset=utf-8") to be nothing
 end
 
 test "slice3 spec: textual classification matrix"
@@ -289,8 +289,8 @@ test "slice3 spec: URL path extraction follows RFC 3986 component order"
     import web_mime_sniff as W
     expect W.mime_from_path("https://example.com/a/b/file.tgz?x=1#frag") to be "application/gzip"
     expect W.mime_from_path("https://example.com/a;v=1/b/file.css?x=1") to be "text/css"
-    expect W.mime_from_path("https://example.com/a%2Fb/file.css") to be "text/css"
-    expect W.mime_from_path("https://example.com/a%2Fb.css") to be "text/css"
+    expect W.mime_from_path("https://example.com/a%2Fb/file.css") to be nothing
+    expect W.mime_from_path("https://example.com/a%2Fb.css") to be nothing
     expect W.mime_from_path("https://example.com/dir.with.dot/file") to be nothing
     expect W.mime_from_path("https://example.com/dir.with.dot/file.csv") to be "text/csv"
     expect W.mime_from_path("https://example.com/file.csv;jsessionid=1") to be "text/csv"

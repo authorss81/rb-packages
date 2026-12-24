@@ -37,7 +37,7 @@ test "slice6 backslash authority: complete UNC paths keep resolving"
     expect W.mime_from_path("\\\\server\\share\\dir\\file.PDF") to be "application/pdf"
     expect W.mime_from_path("\\\\server\\share\\archive.tar.gz") to be "application/gzip"
     expect W.mime_from_path("\\\\server\\share\\.hidden.txt") to be "text/plain"
-    expect W.mime_from_extension("\\\\server\\share\\.env") to be "text/plain"
+    expect W.mime_from_extension("\\\\server\\share\\.env") to be nothing
     expect W.mime_from_path("\\\\server\\share\\.env") to be nothing
     // Mixed separators still describe host, share, and file.
     expect W.mime_from_path("\\\\server/share/file.css") to be "text/css"
@@ -190,21 +190,21 @@ test "slice6 authority percent: valid encoded hosts and IPv6 zones still resolve
     expect W.mime_from_extension("https://cdn.example.com/assets/app.js") to be "text/javascript"
 end
 
-test "slice6 +zip suffix fallback stays pinned and documented"
+test "slice6 +zip suffix fallback returns nothing and cannot launder"
     import web_mime_sniff as W
     // Registered +zip types resolve through the table first.
     expect W.extension_from_mime("application/epub+zip") to be "epub"
     expect W.extension_from_mime("application/vnd.comicbook+zip") to be "cbz"
     expect W.extension_from_mime("model/vnd.usdz+zip") to be "usdz"
-    // Unregistered +zip containers fall back to "zip" and stay binary.
-    expect W.extension_from_mime("application/vnd.unknown+zip") to be "zip"
-    expect W.extension_from_mime("application/custom+zip") to be "zip"
-    expect W.extension_from_mime("APPLICATION/VND.UNKNOWN+ZIP; charset=binary") to be "zip"
+    // Unregistered +zip containers fail closed instead of synthesizing "zip".
+    expect W.extension_from_mime("application/vnd.unknown+zip") to be nothing
+    expect W.extension_from_mime("application/custom+zip") to be nothing
+    expect W.extension_from_mime("APPLICATION/VND.UNKNOWN+ZIP; charset=binary") to be nothing
     expect W.is_text_mime("application/vnd.unknown+zip") to be no
     expect W.is_registered_mime("application/vnd.unknown+zip") to be no
     expect W.is_safe_to_inline("application/vnd.unknown+zip") to be no
-    // The pinned fallback round-trips to the zip media type.
-    expect W.mime_from_extension(W.extension_from_mime("application/vnd.unknown+zip")) to be "application/zip"
+    // The old composition path no longer yields application/zip.
+    expect W.mime_from_extension(W.extension_from_mime("application/vnd.unknown+zip")) to be nothing
 end
 
 test "slice6 authority percent: strict UTF-8 host validation accepts valid IDN hosts"
@@ -232,4 +232,76 @@ test "slice6 authority percent: non-ASCII percent-encoded path segments resolve"
     expect W.mime_from_path("https://host/caf%C.txt") to be nothing
     expect W.mime_from_path("https://host/%E6%96%00.txt") to be nothing
     expect W.mime_from_path("https://host/%zz.txt") to be nothing
+end
+
+test "slice6 authority host: raw and encoded ; = , sub-delimiters fail closed"
+    import web_mime_sniff as W
+    set rejected to [
+        "https://host;params=1/a/file.txt",
+        "https://host=1/a/file.txt",
+        "https://host,evil/a/file.txt",
+        "https://host%3Bparams=1/a/file.txt",
+        "https://host%3D1/a/file.txt",
+        "https://host%2Cevil/a/file.txt",
+        "//host;v=1/a/file.css",
+        "//host%3Bv=1/a/file.css"
+    ]
+    for each value in rejected
+        expect W.mime_from_path(value) to be nothing
+        expect W.mime_from_extension(value) to be nothing
+    end
+    // The same delimiters remain valid in URL path components, not the host.
+    expect W.mime_from_path("https://host/a;v=1/file.txt") to be "text/plain"
+    expect W.mime_from_path("https://host/file.txt;v=1") to be "text/plain"
+    expect W.mime_from_path("https://(sub).example.com/a/file.txt") to be "text/plain"
+end
+
+test "slice6 authority percent: Unicode whitespace and IDNA delimiters fail closed"
+    import web_mime_sniff as W
+    set rejected to [
+        // NBSP, ideographic space, ideographic/fullwidth/halfwidth stops,
+        // fullwidth solidus, and fullwidth reverse solidus.
+        "https://host%C2%A0evil/a/file.txt",
+        "https://host%c2%a0evil/a/file.txt",
+        "https://host%C2%A0.evil/a/file.txt",
+        "https://host%E3%80%80/a/file.txt",
+        "https://host%E3%80%82evil/a/file.txt",
+        "https://host%EF%BC%8Eevil/a/file.txt",
+        "https://host%EF%BC%8Fevil/a/file.txt",
+        "https://host%EF%BC%A1%EF%BC%8Fevil/a/file.txt",
+        "https://host%EF%BC%BCevil/a/file.txt",
+        "https://host%EF%BD%A1evil/a/file.txt",
+        // Unicode line/paragraph separators, narrow NBSP, math space, MVS.
+        "https://host%E2%80%A8evil/a/file.txt",
+        "https://host%E2%80%A9evil/a/file.txt",
+        "https://host%E2%80%AFevil/a/file.txt",
+        "https://host%E2%81%9Fevil/a/file.txt",
+        "https://host%E1%A0%8Eevil/a/file.txt",
+        // Other compatibility/normalization separators.
+        "https://host%E2%80%A4evil/a/file.txt",
+        "https://host%E2%81%84evil/a/file.txt",
+        "https://host%E2%88%95evil/a/file.txt",
+        "https://host%E3%80%82/a/file.css",
+        // Userinfo suffers the same post-decode mapping hazard.
+        "https://user%C2%A0name@host/a/file.txt",
+        "https://user%E3%80%80@host/a/file.txt",
+        // Network-path authorities and mixed literal/percent forms.
+        "//host%C2%A0/a/file.css",
+        "//host%E3%80%82/a/file.css",
+        "https://h%C3%B4te%E3%80%82evil/a/file.txt",
+        "https://h%C3%B4te%C2%A0.evil/a/file.txt",
+        "https://host%C2%A0 evil/a/file.txt"
+    ]
+    for each value in rejected
+        expect W.mime_from_path(value) to be nothing
+        expect W.mime_from_extension(value) to be nothing
+    end
+    // Literal NBSP and Unicode punctuation remain invalid raw authority bytes
+    // even when combined with ordinary percent-encoded IDN characters.
+    expect W.mime_from_path("https://host evil/a/file.txt") to be nothing
+    expect W.mime_from_path("https://host。evil/a/file.txt") to be nothing
+    expect W.mime_from_path("https://host／evil/a/file.txt") to be nothing
+    // Ordinary non-ASCII IDN letters and mixed literal/percent hosts still pass.
+    expect W.mime_from_path("https://h%C3%B4te/a/file.txt") to be "text/plain"
+    expect W.mime_from_path("https://ex%C3%A4mple.com/a/file.css") to be "text/css"
 end

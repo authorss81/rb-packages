@@ -35,7 +35,7 @@ test "slice3 additional: matrix parameters in directories and filenames"
     expect W.mime_from_path("https://host/file.csv;jsessionid=abc?x=1#f") to be "text/csv"
     expect W.mime_from_path("/build;v=2/assets/app.min.js") to be "text/javascript"
     expect W.mime_from_path("/download;v=1/report.pdf") to be "application/pdf"
-    expect W.mime_from_extension("report.pdf;download=1") to be "application/pdf"
+    expect W.mime_from_extension("report.pdf;download=1") to be nothing
     expect W.mime_from_extension("semi;colon.txt") to be "text/plain"
     expect W.mime_from_extension("semi;colon=1.txt") to be nothing
 end
@@ -52,16 +52,16 @@ test "slice3 additional: hybrid Windows and URL path shapes"
     expect W.mime_from_extension("..hidden.MD") to be "text/markdown"
 end
 
-test "slice3 additional: registry overrides precede generic suffix fallback"
+test "slice3 additional: registered suffix rows resolve and unregistered fallback fails closed"
     import web_mime_sniff as W
     expect W.extension_from_mime("application/epub+zip") to be "epub"
     expect W.extension_from_mime("model/vnd.usdz+zip") to be "usdz"
     expect W.extension_from_mime("application/vnd.google-earth.kmz") to be "kmz"
-    expect W.extension_from_mime("application/vnd.unknown+zip") to be "zip"
-    expect W.extension_from_mime("application/vnd.unknown+json") to be "json"
-    expect W.extension_from_mime("application/vnd.unknown+xml") to be "xml"
-    expect W.extension_from_mime("application/vnd.unknown+yaml") to be "yaml"
-    expect W.extension_from_mime("application/vnd.unknown+toml") to be "toml"
+    expect W.extension_from_mime("application/vnd.unknown+zip") to be nothing
+    expect W.extension_from_mime("application/vnd.unknown+json") to be nothing
+    expect W.extension_from_mime("application/vnd.unknown+xml") to be nothing
+    expect W.extension_from_mime("application/vnd.unknown+yaml") to be nothing
+    expect W.extension_from_mime("application/vnd.unknown+toml") to be nothing
     expect W.mime_from_extension(W.extension_from_mime("application/epub+zip")) to be "application/epub+zip"
     expect W.mime_from_extension(W.extension_from_mime("model/vnd.usdz+zip")) to be "model/vnd.usdz+zip"
 end
@@ -91,11 +91,11 @@ test "slice3 additional: long names and quoted parameters remain deterministic"
     end
     set long_unicode_stem to wms3add_repeat("文件", 600)
     expect W.mime_from_extension(long_unicode_stem + ".JSON") to be "application/json"
-    expect W.mime_from_path("/" + long_unicode_stem + "/data.CSV?x=1") to be "text/csv"
+    expect W.mime_from_path("/" + long_unicode_stem + "/data.CSV?x=1") to be nothing
     set quoted_torture to "application/json" + wms3add_repeat("; a=\"x;y\\\";z\"", 150) + "; charset=utf-8"
     expect W.extension_from_mime(quoted_torture) to be "json"
     expect W.is_text_mime(quoted_torture) to be yes
     set many_matrix to wms3add_repeat(";k=v", 400)
     expect W.mime_from_path("https://host/" + wms3add_repeat("a/", 500) + "file.PDF" + many_matrix) to be "application/pdf"
-    expect W.mime_from_extension("file.TXT" + many_matrix) to be "text/plain"
+    expect W.mime_from_extension("file.TXT" + many_matrix) to be nothing
 end

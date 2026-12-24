@@ -27,13 +27,12 @@ test "slice7 mime_from_extension: percent-encoded invalid UTF-8 and controls fai
     for each value in rejected
         expect W.mime_from_extension(value) to be nothing
     end
-    // Valid non-ASCII UTF-8 percent encodings and encoded delimiters keep
-    // resolving when they do not alter the final extension.
+    // Valid non-ASCII UTF-8 percent encodings keep resolving.
     expect W.mime_from_extension("/tmp/caf%C3%A9.txt") to be "text/plain"
     expect W.mime_from_extension("/tmp/%E6%96%87%E4%BB%B6.css") to be "text/css"
     expect W.mime_from_extension("/tmp/%E2%82%AC.txt") to be "text/plain"
     expect W.mime_from_extension("/tmp/%F0%9F%98%80.txt") to be "text/plain"
-    expect W.mime_from_extension("https://host/a%2Fb.txt?x=1") to be "text/plain"
+    expect W.mime_from_extension("https://host/a%2Fb.txt?x=1") to be nothing
 end
 
 test "slice7 mime_from_path: malformed percent-encoded UTF-8 paths fail closed"
@@ -58,7 +57,7 @@ test "slice7 mime_from_path: malformed percent-encoded UTF-8 paths fail closed"
     expect W.mime_from_path("/tmp/caf%C3%A9.txt") to be "text/plain"
     expect W.mime_from_path("/tmp/%E6%96%87%E4%BB%B6.PDF") to be "application/pdf"
     expect W.mime_from_path("C:\\Users\\caf%C3%A9.txt") to be "text/plain"
-    expect W.mime_from_path("https://host/a%2Fb/file.css") to be "text/css"
+    expect W.mime_from_path("https://host/a%2Fb/file.css") to be nothing
 end
 
 test "slice7 extension_from_mime: escaped backslash quotes across later parameters"
@@ -66,9 +65,9 @@ test "slice7 extension_from_mime: escaped backslash quotes across later paramete
     expect W.extension_from_mime("text/html; a=\"x\\\\\"; b=\"y\"") to be "html"
     expect W.extension_from_mime("text/html; a=\"x\\\\\"; b=\"y") to be nothing
     expect W.extension_from_mime("text/html; a=\"x\\\"y\"; b=\"z\"") to be "html"
-    expect W.extension_from_mime("application/vnd.foo+zip; a=\"x\\\\\"; b=\"y\"") to be "zip"
+    expect W.extension_from_mime("application/vnd.foo+zip; a=\"x\\\\\"; b=\"y\"") to be nothing
     expect W.extension_from_mime("application/vnd.foo+zip; a=\"x\\\\\"; b=\"y") to be nothing
-    expect W.extension_from_mime("application/vnd.foo+json; a=\"x\\\"y\"; b=\"z\"") to be "json"
+    expect W.extension_from_mime("application/vnd.foo+json; a=\"x\\\"y\"; b=\"z\"") to be nothing
 end
 
 test "slice7 is_text_mime: structured suffixes with escaped parameters"

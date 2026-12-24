@@ -76,7 +76,7 @@ test "slice3 trim injection: ordinary surrounding whitespace still trims"
     import web_mime_sniff as W
     expect W.mime_from_extension("  file.txt  ") to be "text/plain"
     expect W.mime_from_extension("\tfile.txt\t") to be "text/plain"
-    expect W.mime_from_extension("\u00a0file.PNG\u00a0") to be "image/png"
+    expect W.mime_from_extension("\u00a0file.PNG\u00a0") to be nothing
     expect W.mime_from_path("  /tmp/file.txt  ") to be "text/plain"
     expect W.mime_from_path("\t/tmp/file.txt\t") to be "text/plain"
     expect W.extension_from_mime("  text/html  ") to be "html"
