@@ -12,16 +12,25 @@ test "query helpers tolerate malformed headers instead of leaking parse errors"
     expect C.is_cacheable("max-age=-1") to be no
 end
 
-test "duplicate quoted directives keep first position and last escaped value"
+test "duplicate quoted directives deduplicate identical values and reject conflicts"
     import web_cache_control to C
-    set header to "private=\"first\", x-note=\"a,b\", private=\"last\", x-note=\"a\\\"b\""
+    set header to "private=\"first\", x-note=\"a,b\", private=\"first\", x-note=\"a,b\""
     set parsed to C.parse_cache_control(header)
     expect keys(parsed) to be ["private", "x-note"]
-    expect C.get_directive_value(parsed, "private") to be "last"
-    expect C.get_directive_value(parsed, "x-note") to be "a\"b"
+    expect C.get_directive_value(parsed, "private") to be "first"
+    expect C.get_directive_value(parsed, "x-note") to be "a,b"
     set rendered to C.serialize_cache_control(parsed)
-    expect rendered to be "private=\"last\", x-note=\"a\\\"b\""
+    expect rendered to be "private=\"first\", x-note=\"a,b\""
     expect C.serialize_cache_control(C.parse_cache_control(rendered)) to be rendered
+    set rejected to no
+    try
+        C.parse_cache_control("private=\"first\", x-note=\"a,b\", private=\"last\", x-note=\"a\\\"b\"")
+    catch error of Runtime failure
+        if contains(failure.message, "web_cache_control:") then
+            set rejected to yes
+        end
+    end
+    expect rejected to be yes
 end
 
 test "numeric guards accept long zero padding and reject overflow after trimming"
@@ -41,10 +50,14 @@ test "numeric guards accept long zero padding and reject overflow after trimming
     set all_rejected to yes
     for each header in bad_headers
         set rejected to no
+        set message to ""
         try
             C.parse_cache_control(header)
-        catch problem
-            set rejected to yes
+        catch error of Runtime failure
+            set message to failure.message
+            if contains(message, "web_cache_control:") then
+                set rejected to yes
+            end
         end
         if rejected is no then
             set all_rejected to no
@@ -66,10 +79,14 @@ test "serialization rejects CRLF and overflow in names and values"
     set all_rejected to yes
     for each record in bad_records
         set rejected to no
+        set message to ""
         try
             C.serialize_cache_control(record)
-        catch problem
-            set rejected to yes
+        catch error of Runtime failure
+            set message to failure.message
+            if contains(message, "web_cache_control:") then
+                set rejected to yes
+            end
         end
         if rejected is no then
             set all_rejected to no

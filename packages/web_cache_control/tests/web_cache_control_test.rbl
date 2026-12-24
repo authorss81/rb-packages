@@ -6,7 +6,9 @@ test "parse_cache_control parses the canonical sample"
     expect C.get_directive_value(parsed, "no-cache") to be yes
     expect C.get_directive_value(parsed, "private") to be "set-cookie"
     expect C.get_max_age(parsed) to be 60
-    expect C.is_cacheable(parsed) to be yes
+    expect C.is_cacheable(parsed) to be no
+    expect C.is_cacheable(parsed, "shared") to be no
+    expect C.is_cacheable(parsed, "private") to be yes
     expect C.serialize_cache_control(parsed) to be "max-age=60, no-cache, private=\"set-cookie\""
 end
 
@@ -19,15 +21,38 @@ test "directive names are lowercased and surrounding whitespace is ignored"
     expect C.is_cacheable(parsed) to be no
 end
 
-test "duplicate directives keep first position and last value"
+test "duplicate directives deduplicate only when values match"
     import web_cache_control to C
-    set parsed to C.parse_cache_control("max-age=60, public, max-age=120, no-cache, max-age=0")
+    set parsed to C.parse_cache_control("max-age=60, public, MAX-AGE=0060, no-cache, PUBLIC")
     expect keys(parsed) to be ["max-age", "public", "no-cache"]
-    expect C.get_max_age(parsed) to be 0
-    expect C.serialize_cache_control(parsed) to be "max-age=0, public, no-cache"
-    set flags to C.parse_cache_control("public, public, no-store, no-store")
+    expect C.get_max_age(parsed) to be 60
+    expect C.serialize_cache_control(parsed) to be "max-age=60, public, no-cache"
+    set flags to C.parse_cache_control("public, PUBLIC, no-store, NO-STORE")
     expect keys(flags) to be ["public", "no-store"]
     expect C.is_cacheable(flags) to be no
+    set conflicts to [
+        "max-age=0, max-age=31536000",
+        "public, public=abc",
+        "private=first, private=second",
+        "no-store, no-store=no"
+    ]
+    set all_rejected to yes
+    for each header in conflicts
+        set rejected to no
+        set message to ""
+        try
+            C.parse_cache_control(header)
+        catch error of Runtime failure
+            set message to failure.message
+            if contains(message, "web_cache_control:") and contains(message, "conflicting duplicate directive") then
+                set rejected to yes
+            end
+        end
+        if rejected is no then
+            set all_rejected to no
+        end
+    end
+    expect all_rejected to be yes
 end
 
 test "quoted values support commas, equals signs, escaped quotes and backslashes"
@@ -83,10 +108,14 @@ test "negative, fractional, non-numeric and overflowing max-age values are rejec
     set all_rejected to yes
     for each header in bad_headers
         set rejected to no
+        set message to ""
         try
             C.parse_cache_control(header)
-        catch problem
-            set rejected to yes
+        catch error of Runtime failure
+            set message to failure.message
+            if contains(message, "web_cache_control:") then
+                set rejected to yes
+            end
         end
         if rejected is no then
             set all_rejected to no
@@ -109,10 +138,14 @@ test "s-maxage and stale directives use the same overflow guards"
     set all_rejected to yes
     for each header in bad_headers
         set rejected to no
+        set message to ""
         try
             C.parse_cache_control(header)
-        catch problem
-            set rejected to yes
+        catch error of Runtime failure
+            set message to failure.message
+            if contains(message, "web_cache_control:") then
+                set rejected to yes
+            end
         end
         if rejected is no then
             set all_rejected to no
@@ -143,10 +176,14 @@ test "malformed directives and tokens are rejected"
     set all_rejected to yes
     for each header in bad_headers
         set rejected to no
+        set message to ""
         try
             C.parse_cache_control(header)
-        catch problem
-            set rejected to yes
+        catch error of Runtime failure
+            set message to failure.message
+            if contains(message, "web_cache_control:") then
+                set rejected to yes
+            end
         end
         if rejected is no then
             set all_rejected to no
@@ -171,10 +208,14 @@ test "CRLF and control-character injection are rejected in names and values"
     set all_rejected to yes
     for each header in bad_headers
         set rejected to no
+        set message to ""
         try
             C.parse_cache_control(header)
-        catch problem
-            set rejected to yes
+        catch error of Runtime failure
+            set message to failure.message
+            if contains(message, "web_cache_control:") then
+                set rejected to yes
+            end
         end
         if rejected is no then
             set all_rejected to no
@@ -202,10 +243,14 @@ test "serialize_cache_control validates names, flags and numeric values"
     set all_rejected to yes
     for each record in bad_records
         set rejected to no
+        set message to ""
         try
             C.serialize_cache_control(record)
-        catch problem
-            set rejected to yes
+        catch error of Runtime failure
+            set message to failure.message
+            if contains(message, "web_cache_control:") then
+                set rejected to yes
+            end
         end
         if rejected is no then
             set all_rejected to no
@@ -239,12 +284,18 @@ test "get_max_age returns only a valid max-age value"
     expect C.get_max_age(collections.namedtuple(["max-age"], [yes])) is nothing to be yes
 end
 
-test "is_cacheable is false for no-store and true for public max-age"
+test "is_cacheable is false for no-store and fails closed for shared private"
     import web_cache_control to C
     expect C.is_cacheable("public, max-age=300") to be yes
     expect C.is_cacheable("no-store, public, max-age=300") to be no
     expect C.is_cacheable("NO-STORE") to be no
-    expect C.is_cacheable("private, max-age=60") to be yes
+    expect C.is_cacheable("private, max-age=60") to be no
+    expect C.is_cacheable("private, max-age=60", "shared") to be no
+    expect C.is_cacheable("private, max-age=60", "private") to be yes
+    expect C.is_cacheable("private=\"set-cookie\"", "shared") to be no
+    expect C.is_cacheable("private=\"set-cookie\"", "private") to be yes
+    expect C.is_cacheable("public, max-age=300", "bogus") to be no
+    expect C.is_cacheable("public, max-age=300", 42) to be no
     expect C.is_cacheable("no-cache") to be yes
     expect C.is_cacheable("max-age=0") to be yes
     expect C.is_cacheable("max-age=-1") to be no
@@ -272,10 +323,14 @@ end
 test "a failed parse leaves the module usable"
     import web_cache_control to C
     set caught to no
+    set caught_message to ""
     try
         C.parse_cache_control("max-age=-1")
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        set caught_message to failure.message
+        if contains(caught_message, "web_cache_control:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     expect C.get_max_age(C.parse_cache_control("max-age=60")) to be 60
