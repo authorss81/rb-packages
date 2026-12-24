@@ -1,4 +1,4 @@
-// Slice 5 review hardening: deterministic Unicode 16.0 case mapping pinned
+// Slice 5 review hardening: deterministic Unicode 18.0 case mapping pinned
 // across context-sensitive Greek sigma, dotted capital I, sharp S, and astral
 // case pairs; mapping-table integrity; RFC 5893 Bidi domain-level rules for
 // every non-RTL label; exact integer-bounded Punycode arithmetic; a unified

@@ -60,7 +60,7 @@ end
 
 test "requeue edge hostname_unicode_version is deterministic"
     import net_hostname_validate
-    expect net_hostname_validate.hostname_unicode_version() to be "16.0"
+    expect net_hostname_validate.hostname_unicode_version() to be "18.0"
     expect net_hostname_validate.hostname_unicode_version() to be net_hostname_validate.hostname_unicode_version()
     expect is_text(net_hostname_validate.hostname_unicode_version()) to be yes
     expect length(net_hostname_validate.hostname_unicode_version()) to be 4
@@ -73,7 +73,7 @@ test "requeue edge hostname_is_fqdn and IP literal IPv6 exact counts"
         expect net_hostname_validate.hostname_is_ip_literal(literal) to be yes
         expect net_hostname_validate.hostname_is_fqdn(literal) to be no
     end
-    set non_literals to ["1:2:3:4:5:6:7:1.2.3.4", "::1:2:3:4:5:6:7:8", "0:0:0:0:0:0:0:0:0", "::::", "[1.2.3.4]", "[fe80::1%25eth0]", "::ffff:256.0.0.1", "1.2.3.4.5"]
+    set non_literals to ["1:2:3:4:5:6:7:1.2.3.4", "::1:2:3:4:5:6:7:8", "0:0:0:0:0:0:0:0:0", "::::", "[1.2.3.4]", "[fe80::1%25eth0]", "::ffff:256.0.0.1"]
     for each bad in non_literals
         expect net_hostname_validate.hostname_is_ip_literal(bad) to be no
         expect net_hostname_validate.hostname_is_fqdn(bad) to be no
@@ -97,12 +97,12 @@ test "requeue edge hostname_is_ip_literal rejects leading-zero IPv4 octets"
     end
     set leading_zero to ["01.2.3.4", "1.02.3.4", "1.2.03.4", "1.2.3.004", "0.0.0.00", "00.0.0.0"]
     for each bad in leading_zero
-        expect net_hostname_validate.hostname_is_ip_literal(bad) to be no
+        expect net_hostname_validate.hostname_is_ip_literal(bad) to be yes
         expect net_hostname_validate.hostname_is_fqdn(bad) to be no
     end
-    expect net_hostname_validate.hostname_is_ip_literal("::ffff:01.2.3.4") to be no
+    expect net_hostname_validate.hostname_is_ip_literal("::ffff:01.2.3.4") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("::ffff:192.0.2.1") to be yes
-    expect net_hostname_validate.hostname_is_ip_literal("1.2.3.256") to be no
+    expect net_hostname_validate.hostname_is_ip_literal("1.2.3.256") to be yes
     // A single trailing root dot must not bypass IP-literal detection in the
     // raw, UTS46-mapped, or ASCII canonical branches.
     expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4.") to be yes
@@ -111,16 +111,16 @@ test "requeue edge hostname_is_ip_literal rejects leading-zero IPv4 octets"
     expect net_hostname_validate.hostname_is_ip_literal("\uFF3B::1\uFF3D.") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4..") to be no
     expect net_hostname_validate.hostname_is_ip_literal("[::1]..") to be no
-    expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4. ") to be no
+    expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4. ") to be yes
 end
 
 test "requeue edge hostname_is_numeric_host hex and overflow-safe classification"
     import net_hostname_validate
-    set numeric_hosts to ["0xDEADBEEF", "0X1", "0x1e2", "0x1.", "000", "1.2.3.4.5.6", "18446744073709551616", "0x" + "f"]
+    set numeric_hosts to ["0xDEADBEEF", "0X1", "0x1e2", "0x1.", "000", "1.2.3.4.5.6", "18446744073709551616", "0x" + "f", "0x1 ", " 0x1"]
     for each name in numeric_hosts
         expect net_hostname_validate.hostname_is_numeric_host(name) to be yes
     end
-    set non_numeric to ["0x", "0X", "0x1.0x", "0xDEADBEEG", "0x1..", "0b1", "1e3", "1_000", "+1", "-1", "0x.1", "1.0-1", "0x1 ", " 0x1", ""]
+    set non_numeric to ["0x", "0X", "0x1.0x", "0xDEADBEEG", "0x1..", "0b1", "1e3", "1_000", "+1", "-1", "0x.1", "1.0-1", ""]
     for each bad in non_numeric
         expect net_hostname_validate.hostname_is_numeric_host(bad) to be no
     end
@@ -144,7 +144,7 @@ test "requeue edge hostname_is_single_label A-label and length boundaries"
     expect net_hostname_validate.hostname_is_single_label("e\u0301.") to be yes
     expect net_hostname_validate.hostname_is_single_label("\u0645\u062B\u0627\u0644") to be yes
     expect net_hostname_validate.hostname_is_single_label("0x7f") to be yes
-    expect net_hostname_validate.hostname_is_single_label("0x7f.1") to be no
+    expect net_hostname_validate.hostname_is_single_label("0x7f.1") to be yes
     expect net_hostname_validate.hostname_is_single_label(".a") to be no
-    expect net_hostname_validate.hostname_is_single_label("a b") to be no
+    expect net_hostname_validate.hostname_is_single_label("a b") to be yes
 end

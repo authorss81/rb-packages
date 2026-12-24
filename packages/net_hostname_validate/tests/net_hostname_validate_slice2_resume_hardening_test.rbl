@@ -1,9 +1,9 @@
-// Slice 2 resumed hardening: Unicode 16.0 script coverage, unassigned and
+// Slice 2 resumed hardening: Unicode 18.0 script coverage, unassigned and
 // post-16 format/modifier rejection, raw-input padding boundaries, 127-label
 // boundaries with absolute trailing dots, result-list isolation, and version
 // consistency checks. Each public API has a new edge/failure test.
 
-test "slice2 resume hostname_to_ascii handles Unicode 16.0 letters and rejects unassigned and combining-mark scripts"
+test "slice2 resume hostname_to_ascii handles Unicode 18.0 letters and rejects unassigned and combining-mark scripts"
     import net_hostname_validate
     set good to [["ខមរ", "xn--j2e0cg"], ["မနမ", "xn--7idjb"], ["සහල", "xn--30cld"], ["བདག", "xn--7cd3ao"], ["ኢትዮጵያ", "xn--m0d3gwjla96a"], ["საქართველო", "xn--lodamdjuvtg5b"], ["հայաստան", "xn--y9aaa1d0ai1cq"], ["ދވހ", "xn--hqbpi"], ["ߒߞߏ", "xn--qsbf0b"], ["ܣܘܪܝܝܐ", "xn--9mbppa1a7b"], ["ᚠᚢᚦᚨᚱᚲ", "xn--3veemi9bg"], ["ᐃᓄᒃᑎᑐᑦ", "xn--zce4mg2gqg3p"], ["ᠮᠣᠩᠭᠣᠯ", "xn--56earqck"], ["ⵜⴰⵎⴰⵣⵉⵖⵜ", "xn--4lja9esa6b5af7c"], ["ಕವನ", "xn--nsc2bxb"], ["కవన", "xn--zoc2bxb"], ["കവന", "xn--bwc2bxb"], ["କବନ", "xn--ohc2bl"], ["ਕਵਨ", "xn--d9b2bxb"], ["કવન", "xn--0dc2bxb"], ["கவன", "xn--clc4b9a"], ["ᲊ", "xn--d4f"], ["𐗀", "xn--4u8c"], ["𞗐", "xn--zo5h"], ["𐵰", "xn--dh0d"]]
     for each g in good
@@ -106,17 +106,17 @@ test "slice2 resume hostname_is_valid pins absolute 127-label and 253-octet boun
     expect net_hostname_validate.hostname_is_valid(1) to be no
 end
 
-test "slice2 resume hostname_unicode_version pins Unicode 16.0 and agrees with assigned and unassigned code points"
+test "slice2 resume hostname_unicode_version pins Unicode 18.0 and agrees with assigned and unassigned code points"
     import net_hostname_validate
     set v to net_hostname_validate.hostname_unicode_version()
     expect is_text(v) to be yes
-    expect v to be "16.0"
+    expect v to be "18.0"
     expect length(v) to be 4
     expect text.index_of(v, ".") to be 2
     expect text.index_of("0123456789.", "6") to be 6
     expect text.uppercase(v) to be v
-    expect net_hostname_validate.hostname_unicode_version() to be "16.0"
-    // Unicode 16.0 assigned letters are accepted, while unassigned code
+    expect net_hostname_validate.hostname_unicode_version() to be "18.0"
+    // Unicode 18.0 assigned letters are accepted, while unassigned code
     // points in the same snapshot are rejected.
     expect net_hostname_validate.hostname_to_ascii("ᲊ") to be "xn--d4f"
     expect net_hostname_validate.hostname_to_ascii("𐵰") to be "xn--dh0d"

@@ -18,18 +18,27 @@ test "review fixes FQDN predicate separates DNS names from SSRF host classes"
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
     set invalid_names to [nothing, 0, -1, yes, no, [], {}]
-    set malformed_names to ["", ".", "..", "example..", "example.com..", "-a.example", "example-.com", "exa mple.com", "example.com ", " example.com", "example.com:80", "example.com/path", "example.com%00"]
+    set malformed_names to ["", ".", "..", "example..", "example.com..", "-a.example", "example-.com", "example.com:80", "example.com/path", "example.com%00"]
     for each bad in invalid_names
         expect net_hostname_validate.hostname_is_fqdn(bad) to be no
-        expect net_hostname_validate.hostname_is_ip_literal(bad) to be no
-        expect net_hostname_validate.hostname_is_numeric_host(bad) to be no
-        expect net_hostname_validate.hostname_is_single_label(bad) to be no
+        // Deny-class predicates fail closed uniformly for every input type.
+        expect net_hostname_validate.hostname_is_ip_literal(bad) to be yes
+        expect net_hostname_validate.hostname_is_numeric_host(bad) to be yes
+        expect net_hostname_validate.hostname_is_single_label(bad) to be yes
     end
     for each bad in malformed_names
         expect net_hostname_validate.hostname_is_fqdn(bad) to be no
         expect net_hostname_validate.hostname_is_ip_literal(bad) to be no
         expect net_hostname_validate.hostname_is_numeric_host(bad) to be no
         expect net_hostname_validate.hostname_is_single_label(bad) to be no
+    end
+    // Whitespace/control-padded forms fail closed in every deny predicate.
+    set padded_names to ["exa mple.com", "example.com ", " example.com"]
+    for each bad in padded_names
+        expect net_hostname_validate.hostname_is_fqdn(bad) to be no
+        expect net_hostname_validate.hostname_is_ip_literal(bad) to be yes
+        expect net_hostname_validate.hostname_is_numeric_host(bad) to be yes
+        expect net_hostname_validate.hostname_is_single_label(bad) to be yes
     end
     // Existing permissive predicate behavior is preserved.
     expect net_hostname_validate.hostname_is_valid("1.2.3.4") to be yes
@@ -49,11 +58,19 @@ test "review fixes IP literal predicate covers IPv4 and IPv6 forms only"
         expect net_hostname_validate.hostname_is_ip_literal(name) to be yes
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
-    set non_literals to ["256.1.1.1", "1.2.3", "1.2.3.4.5", "1.2.3.256", "999.999.999.999", "1.2.3.4:80", "0x7f.1", "127.1", "2130706433", ":::", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "gggg::1", "::ffff:999.0.2.1", "1:2:3:4:5:6:7:1.2.3.4", "1.2.3.4::", "fe80::1%eth0", "::1 ", " ::1"]
+    set numeric_like to ["256.1.1.1", "1.2.3", "1.2.3.4.5", "1.2.3.256", "999.999.999.999", "0x7f.1", "127.1", "2130706433"]
+    for each name in numeric_like
+        expect net_hostname_validate.hostname_is_ip_literal(name) to be yes
+        expect net_hostname_validate.hostname_is_fqdn(name) to be no
+    end
+    set non_literals to ["1.2.3.4:80", ":::", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "gggg::1", "::ffff:999.0.2.1", "1:2:3:4:5:6:7:1.2.3.4", "1.2.3.4::", "fe80::1%eth0"]
     for each name in non_literals
         expect net_hostname_validate.hostname_is_ip_literal(name) to be no
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
+    // Whitespace-padded deny predicates fail closed.
+    expect net_hostname_validate.hostname_is_ip_literal("::1 ") to be yes
+    expect net_hostname_validate.hostname_is_ip_literal(" ::1") to be yes
     // A single trailing root dot still denotes the same literal address.
     expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4.") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("[::1].") to be yes
@@ -80,11 +97,13 @@ test "review fixes single-label predicate is exact"
         expect net_hostname_validate.hostname_is_single_label(name) to be yes
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
-    set multi_labels to ["example.com", "1.2.3.4", "localhost.localdomain", "a.b.c"]
+    set multi_labels to ["example.com", "localhost.localdomain", "a.b.c"]
     for each name in multi_labels
         expect net_hostname_validate.hostname_is_single_label(name) to be no
     end
-    expect net_hostname_validate.hostname_is_single_label("::1") to be no
+    // Numeric/IP deny-class inputs fail closed in the single-label predicate.
+    expect net_hostname_validate.hostname_is_single_label("1.2.3.4") to be yes
+    expect net_hostname_validate.hostname_is_single_label("::1") to be yes
     expect net_hostname_validate.hostname_is_single_label(".") to be no
 end
 

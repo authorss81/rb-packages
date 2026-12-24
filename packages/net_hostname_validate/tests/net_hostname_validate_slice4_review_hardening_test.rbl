@@ -430,7 +430,7 @@ end
 
 test "slice4 review Unicode snapshot version is pinned"
     import net_hostname_validate
-    expect net_hostname_validate.hostname_unicode_version() to be "16.0"
+    expect net_hostname_validate.hostname_unicode_version() to be "18.0"
     set non_strings to [nothing, 0, yes, no, [], {}]
     for each bad_value in non_strings
         expect net_hostname_validate.hostname_to_ascii(bad_value) to be nothing

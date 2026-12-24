@@ -58,8 +58,8 @@ test "slice9 hostname_is_ip_literal detects mapped separators and rejects bad fo
     expect net_hostname_validate.hostname_is_ip_literal("127。0。0。1") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("１２７。０。０。１") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("[ABCD::EF01].") to be yes
-    // Leading-zero octets stay rejected even after separator mapping.
-    expect net_hostname_validate.hostname_is_ip_literal("01。2。3。4") to be no
+    // Leading-zero/legacy IPv4 octets fail closed as IP-like even after mapping.
+    expect net_hostname_validate.hostname_is_ip_literal("01。2。3。4") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("::ffff:256.0.0.0") to be no
     expect net_hostname_validate.hostname_is_ip_literal("[ABCD::EF01") to be no
 end
@@ -111,11 +111,11 @@ test "slice9 hostname_unicode_version stays canonical and stable"
     expect length(parts) to be 2
     expect length(parts[0]) to be 2
     expect length(parts[1]) to be 1
-    expect parts[0] to be "16"
+    expect parts[0] to be "18"
     expect parts[1] to be "0"
-    expect version to be "16.0"
+    expect version to be "18.0"
     expect net_hostname_validate.hostname_unicode_version() is version to be yes
-    expect net_hostname_validate.hostname_unicode_version() to be "16.0"
+    expect net_hostname_validate.hostname_unicode_version() to be "18.0"
 end
 
 test "slice9 hostname_test_utf8_bytes_valid rejects malformed and non-integer lists"
@@ -175,23 +175,23 @@ test "slice9 unicode tables have pinned independent checksums and fixed mapping 
     // table edit must update both source and these explicit expectations.
     set sums to net_hostname_validate.hostname_test_unicode_table_checksums()
     expect sums.nhv_lower to be 438774078
-    expect sums.nhv_cased to be 639174833
-    expect sums.nhv_case_ignorable to be 896770925
+    expect sums.nhv_cased to be 865953285
+    expect sums.nhv_case_ignorable to be 866242547
     expect sums.nhv_nfd to be 751024481
-    expect sums.nhv_ccc to be 722071711
+    expect sums.nhv_ccc to be 946071414
     expect sums.nhv_nfc_keys to be 378921140
     expect sums.nhv_nfc_values to be 617112673
-    expect sums.nhv_nfkc_unstable to be 922277475
+    expect sums.nhv_nfkc_unstable to be 398031933
     expect sums.nhv_disallowed_stable to be 81264672
-    expect sums.nhv_uts46_single to be 249526160
-    expect sums.nhv_uts46_multi to be 634937551
-    expect sums.nhv_idna_pvalid to be 764538434
+    expect sums.nhv_uts46_single to be 603995417
+    expect sums.nhv_uts46_multi to be 51514244
+    expect sums.nhv_idna_pvalid to be 792275555
     expect sums.nhv_idna_contextj to be 24614
     expect sums.nhv_idna_contexto to be 370286
-    expect sums.nhv_joining_type to be 529710526
-    expect sums.nhv_bidi_class to be 961230116
-    expect sums.nhv_script to be 852996900
-    expect sums.nhv_mark to be 883315043
+    expect sums.nhv_joining_type to be 835854035
+    expect sums.nhv_bidi_class to be 317707994
+    expect sums.nhv_script to be 952784086
+    expect sums.nhv_mark to be 661354987
     expect net_hostname_validate.hostname_test_unicode_mapping_integrity() to be yes
     // Fixed public mapping outputs across each table family.
     expect net_hostname_validate.hostname_to_ascii("ΣΣ。Example") to be "xn--4xaa.example"

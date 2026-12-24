@@ -73,8 +73,8 @@ test "pkg178 hostname_unicode_version is deterministic after failed validation p
     expect net_hostname_validate.hostname_is_valid(nothing) to be no
     set first_version to net_hostname_validate.hostname_unicode_version()
     set second_version to net_hostname_validate.hostname_unicode_version()
-    expect first_version to be "16.0"
+    expect first_version to be "18.0"
     expect second_version to be first_version
-    expect starts_with(first_version, "16.") to be yes
+    expect starts_with(first_version, "18.") to be yes
     expect length(first_version) to be 4
 end

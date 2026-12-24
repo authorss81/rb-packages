@@ -28,7 +28,7 @@ test "ignored-character padding cannot hide IPv4 or numeric hosts"
     expect net_hostname_validate.hostname_is_numeric_host(ignored + "2130706433") to be yes
     expect net_hostname_validate.hostname_is_numeric_host(ignored + "0177.0.0.1") to be yes
     expect net_hostname_validate.hostname_is_numeric_host(ignored + "0x7f.0.0.1") to be yes
-    expect net_hostname_validate.hostname_is_ip_literal(ignored + "0x7f.0.0.1") to be no
+    expect net_hostname_validate.hostname_is_ip_literal(ignored + "0x7f.0.0.1") to be yes
 end
 
 test "ignored-character padding cannot hide fullwidth IP and IPv6 hosts"
@@ -84,6 +84,6 @@ test "over-bound SSRF predicates fail closed while strict APIs reject"
     expect net_hostname_validate.hostname_is_numeric_host(over) to be yes
     expect net_hostname_validate.hostname_to_ascii(over) to be nothing
     // Non-text and invalid UTF-8 still classify as no.
-    expect net_hostname_validate.hostname_is_ip_literal(nothing) to be no
-    expect net_hostname_validate.hostname_is_numeric_host(nothing) to be no
+    expect net_hostname_validate.hostname_is_ip_literal(nothing) to be yes
+    expect net_hostname_validate.hostname_is_numeric_host(nothing) to be yes
 end

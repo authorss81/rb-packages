@@ -270,8 +270,8 @@ test "slice3.11 deterministic cross-API fuzz over separators and controls"
         end
         set count to count + 1
     end
-    expect accepted_count >= 40 to be yes
-    expect rejected_count >= 100 to be yes
+    expect accepted_count to be 61
+    expect rejected_count to be 339
     expect net_hostname_validate.hostname_to_ascii("example.com") to be "example.com"
     expect net_hostname_validate.hostname_to_ascii("münchen.de") to be "xn--mnchen-3ya.de"
     expect net_hostname_validate.hostname_to_ascii("مثال") to be "xn--mgbh0fb"

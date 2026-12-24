@@ -1,10 +1,10 @@
 // Slice 6 review fixes: consistent padding rejection in hostname_normalize,
-// pinned Unicode 16.0 Mark classification, malformed UTF-8 rejection through
+// pinned Unicode 18.0 Mark classification, malformed UTF-8 rejection through
 // every public API, compressed IPv6 weight accounting, and exact 63/64 and
 // 253/254 A-label/total-name boundary vectors.
 test "slice6 public APIs reject ASCII padding consistently"
     import net_hostname_validate
-    expect net_hostname_validate.hostname_unicode_version() to be "16.0"
+    expect net_hostname_validate.hostname_unicode_version() to be "18.0"
     set pads to [" ", "\t", "\r", "\n", " \t\r\n"]
     set names to ["example.com", "Example.COM.", "münchen.de", "例え.テスト", "xn--bcher-kva.example"]
     for each pad in pads
@@ -20,7 +20,7 @@ test "slice6 public APIs reject ASCII padding consistently"
     expect net_hostname_validate.hostname_normalize(" \t\r\nexample.com \t\r\n") to be nothing
 end
 
-test "slice6 leading marks are classified from pinned Unicode 16.0 tables"
+test "slice6 leading marks are classified from pinned Unicode 18.0 tables"
     import net_hostname_validate
     set leading_marks to ["\u0301", "\u0903", "\u20DD"]
     for each mark in leading_marks
@@ -30,7 +30,7 @@ test "slice6 leading marks are classified from pinned Unicode 16.0 tables"
         expect net_hostname_validate.hostname_split_labels(bad_name) to be nothing
         expect net_hostname_validate.hostname_normalize(bad_name) to be nothing
     end
-    // Unicode 16.0 newly assigned marks from several blocks.
+    // Unicode 18.0 newly assigned marks from several blocks.
     set new_marks to [bytes_text([240, 144, 181, 169]), bytes_text([240, 145, 142, 184]), bytes_text([240, 158, 151, 174]), bytes_text([240, 150, 132, 158])]
     for each mark in new_marks
         set bad_name to mark + "a.example"
@@ -69,9 +69,9 @@ test "slice6 byte-list inputs fail public type guards and UTF-8 seam rejects mal
         expect net_hostname_validate.hostname_is_valid(sequence) to be no
         expect net_hostname_validate.hostname_split_labels(sequence) to be nothing
         expect net_hostname_validate.hostname_normalize(sequence) to be nothing
-        expect net_hostname_validate.hostname_is_ip_literal(sequence) to be no
-        expect net_hostname_validate.hostname_is_numeric_host(sequence) to be no
-        expect net_hostname_validate.hostname_is_single_label(sequence) to be no
+        expect net_hostname_validate.hostname_is_ip_literal(sequence) to be yes
+        expect net_hostname_validate.hostname_is_numeric_host(sequence) to be yes
+        expect net_hostname_validate.hostname_is_single_label(sequence) to be yes
         expect net_hostname_validate.hostname_is_fqdn(sequence) to be no
         set with_suffix to [65, 46, 101, 120, 97, 109, 112, 108, 101]
         set merged to []
@@ -85,9 +85,9 @@ test "slice6 byte-list inputs fail public type guards and UTF-8 seam rejects mal
         expect net_hostname_validate.hostname_is_valid(merged) to be no
         expect net_hostname_validate.hostname_split_labels(merged) to be nothing
         expect net_hostname_validate.hostname_normalize(merged) to be nothing
-        expect net_hostname_validate.hostname_is_ip_literal(merged) to be no
-        expect net_hostname_validate.hostname_is_numeric_host(merged) to be no
-        expect net_hostname_validate.hostname_is_single_label(merged) to be no
+        expect net_hostname_validate.hostname_is_ip_literal(merged) to be yes
+        expect net_hostname_validate.hostname_is_numeric_host(merged) to be yes
+        expect net_hostname_validate.hostname_is_single_label(merged) to be yes
         expect net_hostname_validate.hostname_is_fqdn(merged) to be no
         // The UTF-8 seam itself must reject each malformed sequence and must
         // never decode one to a scalar value.

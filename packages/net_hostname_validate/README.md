@@ -3,7 +3,7 @@
 Pure-Redblue hostname validation and normalization. The package implements the
 RFC 1034 / RFC 1123 hostname label rules, RFC 3492 Punycode, and an
 IDNA2008-style UTS46 map -> NFC -> validate pipeline directly in Redblue, with
-no C, Rust, or other FFI shims. Unicode tables are pinned to Unicode 16.0.
+no C, Rust, or other FFI shims. Unicode tables are pinned to Unicode 18.0.
 
 - Labels are 1 to 63 octets from the LDH set (`A-Z`, `a-z`, `0-9`, `-`).
 - A label cannot begin or end with a hyphen.
@@ -113,7 +113,7 @@ Returns the pinned Unicode snapshot version used by the NFC and RFC 5892
 Unstable/DISALLOWED tables.
 
 ```redblue
-net_hostname_validate.hostname_unicode_version() // "16.0"
+net_hostname_validate.hostname_unicode_version() // "18.0"
 ```
 
 ## Behavior notes
@@ -135,10 +135,12 @@ net_hostname_validate.hostname_unicode_version() // "16.0"
   composed remain rejected.
 - `hostname_split_labels` applies the same per-label and 253-octet total-name
   limits as `hostname_to_ascii`, including after Unicode labels are encoded.
-- Inputs longer than 1024 UTF-8 octets are rejected before label scanning. This
-  is far above the largest valid hostname and bounds work on pathological
-  input. All documented octet bounds use UTF-8 byte counts rather than
-  character counts.
+- Inputs longer than 1024 UTF-8 octets are rejected before label scanning. A
+  code-point count check runs before `bytes_from_text()` materializes bytes, so
+  multi-megabyte inputs fail fast, followed by the exact UTF-8 octet check on
+  the bounded text. This is far above the largest valid hostname and bounds
+  work on pathological input. All documented octet bounds use UTF-8 byte counts
+  rather than character counts.
 - Raw C0, DEL, C1, format, private-use, noncharacter, and bidi control code
   points are rejected inside labels. The UTS46 full-stop variants U+3002,
   U+FF0E, and U+FF61 are mapped to ASCII label separators before splitting;
@@ -305,55 +307,91 @@ total-name octet checks prove valid long Unicode labels/names still fit encoded
 limits; exact 1,024/1,025-octet boundaries use multi-byte text; root/empty
 forms reject atomically; whitespace policy rejects all leading and trailing
 spaces, including ASCII padding and VT/FF/Unicode spaces; malformed UTF-8 and
-surrogate byte sequences prove the no-exception contract; the Unicode 16.0 snapshot version is
+surrogate byte sequences prove the no-exception contract; the Unicode 18.0 snapshot version is
 pinned; and a deterministic 240-case cross-API property fuzz checks
 validity/normalization/label-splitting invariants. It also pins the documented
 non-goal that visually confusable homographs remain distinct because no
 confusables/skeleton pass is performed.
 
-The slice 2 resumed hardening suite adds Unicode 16.0 script coverage (Khmer,
+The slice 2 resumed hardening suite adds Unicode 18.0 script coverage (Khmer,
 Myanmar, Sinhala, Tibetan, Ethiopic, Georgian, Armenian, Thaana, NKo, Syriac,
 Runic, Canadian Aboriginal, Mongolian, Tifinagh, Kannada, Telugu, Malayalam,
-Oriya, Gurmukhi, Gujarati, Tamil, and the Unicode 16.0 Tje, Todhri, Ol Onal,
+Oriya, Gurmukhi, Gujarati, Tamil, and the Unicode 18.0 Tje, Todhri, Ol Onal,
 and Garay letters), rejects combining-mark script spellings and unassigned,
 format, modifier, and sign code points, pins the 1,023/1,024-octet padded
 normalization guard, splits a 127-label absolute name while proving result
 isolation, checks the absolute 127-label and strict-whitespace validity
-boundaries, and verifies Unicode 16.0 version consistency.
+boundaries, and verifies Unicode 18.0 version consistency.
 
 ## License
 
 MIT
 
 The review-fixes suite adds explicit host category predicates for URL/SSRF
-safety: `hostname_is_ip_literal` (IPv4 dotted quads and IPv6 text/bracketed
-forms), `hostname_is_numeric_host` (integer, hex, octal, and abbreviated
-inet_aton forms such as `2130706433`, `0x7f.1`, and `127.1`),
-`hostname_is_single_label` (internal names such as `localhost`), and
-`hostname_is_fqdn` (multi-label DNS names that are none of the above and do not
-end in a numeric-only label). The existing permissive `hostname_is_valid`
-contract is unchanged. `hostname_is_ip_literal` follows RFC 3986 dec-octet
-rules and rejects leading zeros in multi-digit IPv4 octets (including embedded
-IPv4 in IPv6 forms) to avoid octal-parser differentials. Host-category
-predicates are audited against URL/SSRF parser differentials: fullwidth and
-UTS46-mapped separators/brackets, ignored soft hyphens, trailing root dots,
-IPv6 compression weight rules (including embedded IPv4 tails), malformed
-brackets, zone identifiers, hex/octal/short numeric forms, and numeric final
-labels are all pinned in the final-review suite.
+safety: `hostname_is_ip_literal` (IPv4 dotted quads, legacy leading-zero/octal
+IPv4, and IPv6 text/bracketed forms), `hostname_is_numeric_host` (integer,
+hex, octal, and abbreviated inet_aton forms such as `2130706433`, `0x7f.1`,
+`0177.0.0.1`, and `127.1`), `hostname_is_single_label` (internal names such as
+`localhost`), and `hostname_is_fqdn` (multi-label DNS names that are none of
+the above and do not end in a numeric-only label). The existing permissive
+`hostname_is_valid` contract is unchanged. The deny-class predicates
+(`hostname_is_ip_literal`, `hostname_is_numeric_host`,
+`hostname_is_single_label`) fail closed: over-bound, malformed, NUL/control,
+and whitespace-padded text returns `yes` so direct deny-list callers cannot be
+bypassed by parser trimming/truncation or legacy numeric IPv4 forms.
+`hostname_is_fqdn` is the corresponding allow predicate and returns `no` for
+all of those forms. The deny-class predicates have a uniform contract across
+every input type: non-text values (for example `nothing`, numbers, maps, or
+lists, including wire byte payloads) return `yes` just like malformed text, so
+callers cannot accidentally compose a fail-open check by mixing input types.
+`hostname_is_fqdn` uniformly returns `no` for malformed or non-text input.
+Security-sensitive callers should prefer the consolidated
+`hostname_is_ssrf_denied` predicate below rather than composing the per-axis
+predicates by hand. Host-category predicates are audited against URL/SSRF
+parser differentials: fullwidth and UTS46-mapped separators/brackets, ignored
+soft hyphens, trailing root dots, IPv6 compression weight rules (including
+embedded IPv4 tails), malformed brackets, zone identifiers, hex/octal/short
+numeric forms, and numeric final labels are all pinned in the final-review
+suite.
+
+`hostname_is_ssrf_denied(name)` is the consolidated fail-closed SSRF deny
+predicate. In addition to malformed/control/whitespace inputs, IP literals,
+legacy numeric hosts, and single-label names, it denies reserved
+loopback/localhost subdomains such as `foo.localhost` (RFC 6761),
+private/internal suffixes (`localhost`, `local`, `localdomain`, `internal`,
+`home.arpa`, `lan`, `corp`, `intranet`, `private`), and well-known cloud
+metadata hostnames such as `metadata.google.internal`, `metadata.goog`,
+`instance-data`, and `instance-data.ec2.internal`. Callers that need an
+application-specific internal domain can use
+`hostname_is_ssrf_denied_with_suffixes(name, extra_suffixes)`, which extends
+the default deny policy with caller-supplied suffixes (leading dots are
+accepted), and `hostname_ssrf_default_suffixes()` returns an independent list
+of the built-in suffixes.
 
 Unicode tables are module-private immutable constants; importers cannot access
-constant properties, and returned rows/test results are independent values, so
-caller mutation cannot alter validation tables. The final-review suite pins
-independent table checksums and fixed mapping outputs rather than relying on a
+constant properties, and returned rows are independent copies, so caller
+mutation cannot alter validation tables. Internal table-row helpers and
+deterministic test seams (`hostname_test_*`) are exported only as read-only
+inspection/verification helpers; every returned row, checksum map, suffix list,
+and test result is an independent value so caller mutation cannot alter
+validation tables or cached results. `hostname_test_unicode_table_checksums()`
+recomputes each checksum over the live tables, and tests pin explicit golden
+values plus fixed IDNA differential vectors rather than relying only on a
 self-referential integrity predicate.
 
 Malformed UTF-8 limitation: Redblue's `bytes_text` refuses invalid UTF-8 before
 a Text value can exist, so public hostname APIs cannot receive malformed bytes
 as Text; they reject byte-list payloads at the `is_text` type guard and
-fail-closed on the bounded decoder seams. Test-only internal seams
+fail-closed on the bounded decoder seams. Every exported entry point is tested
+with truncated multi-byte byte lists, overlong encodings, UTF-16 surrogates,
+above-Unicode lead bytes, embedded NUL/C0/DEL/C1 controls, and Unicode
+whitespace, asserting `nothing`/`no` for allow pipelines and `yes` for
+fail-closed deny predicates. Exported deterministic test seams
 (`hostname_test_utf8_bytes_valid`, `hostname_test_char_code_from_bytes`,
 `hostname_test_unicode_lowercase`, `hostname_test_codepoints`,
 `hostname_test_char_code`, `hostname_test_unicode_table_checksums`) enforce the
-same 1,024-octet input bound as public APIs and fail closed above it. The
-UTF-8 decoder and `nhv_char_code`/`nhv_codepoints` seam are fuzzed directly
-against independent encoding boundaries.
+same 1,024-octet input bound and explicit UTF-8 validation as public APIs and
+fail closed above it. The UTF-8 decoder and `nhv_char_code`/`nhv_codepoints`
+seam are fuzzed directly against independent encoding boundaries, and SSRF
+suffix normalization equivalence covers uppercase, mapped full stops, ignored
+characters, trailing dots, U-label/A-label pairs, and malformed policy input.

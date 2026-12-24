@@ -169,8 +169,8 @@ test "slice2 core every Latin-1 code point keeps every API consistent"
         end
         set code to code + 1
     end
-    expect accepted_count >= 120 to be yes
-    expect rejected_count >= 120 to be yes
+    expect accepted_count to be 133
+    expect rejected_count to be 123
 end
 
 test "slice2 core mixed label positions stay valid or fail atomically"

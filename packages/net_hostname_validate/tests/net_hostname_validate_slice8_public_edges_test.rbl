@@ -45,7 +45,7 @@ test "slice8 hostname_unicode_version stays a pinned four-part snapshot string"
     set version to net_hostname_validate.hostname_unicode_version()
     expect is_text(version) to be yes
     expect length(version) to be 4
-    expect starts_with(version, "16.") to be yes
+    expect starts_with(version, "18.") to be yes
     expect ends_with(version, "0") to be yes
     expect version is not "15.0" to be yes
     expect net_hostname_validate.hostname_unicode_version() to be version
@@ -96,6 +96,6 @@ test "slice8 hostname_is_single_label pins bracket, trailing-dot, and mapped-nam
     expect net_hostname_validate.hostname_is_single_label("\u212A.") to be yes
     expect net_hostname_validate.hostname_is_single_label("A\u00ADB.") to be yes
     expect net_hostname_validate.hostname_is_single_label("a.b.") to be no
-    expect net_hostname_validate.hostname_is_single_label("[::1]") to be no
+    expect net_hostname_validate.hostname_is_single_label("[::1]") to be yes
     expect net_hostname_validate.hostname_is_single_label("\u00AD.example") to be no
 end

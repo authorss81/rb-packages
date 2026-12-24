@@ -57,7 +57,7 @@ end
 
 test "slice2 new edge hostname_unicode_version remains pinned and stable"
     import net_hostname_validate
-    expect net_hostname_validate.hostname_unicode_version() to be "16.0"
+    expect net_hostname_validate.hostname_unicode_version() to be "18.0"
     expect length(net_hostname_validate.hostname_unicode_version()) to be 4
     expect net_hostname_validate.hostname_unicode_version() is net_hostname_validate.hostname_unicode_version() to be yes
 end
@@ -70,12 +70,12 @@ test "slice2 new edge hostname_is_ip_literal rejects malformed and non-text inpu
     expect net_hostname_validate.hostname_is_ip_literal("127\u30020\u30020\u30021") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("[::1]") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("::1") to be yes
-    expect net_hostname_validate.hostname_is_ip_literal("256.0.0.1") to be no
-    expect net_hostname_validate.hostname_is_ip_literal("01.2.3.4") to be no
+    expect net_hostname_validate.hostname_is_ip_literal("256.0.0.1") to be yes
+    expect net_hostname_validate.hostname_is_ip_literal("01.2.3.4") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("::1%eth0") to be no
     expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4:80") to be no
-    expect net_hostname_validate.hostname_is_ip_literal(nothing) to be no
-    expect net_hostname_validate.hostname_is_ip_literal([]) to be no
+    expect net_hostname_validate.hostname_is_ip_literal(nothing) to be yes
+    expect net_hostname_validate.hostname_is_ip_literal([]) to be yes
 end
 
 test "slice2 new edge hostname_is_numeric_host rejects malformed numeric forms"
@@ -91,8 +91,8 @@ test "slice2 new edge hostname_is_numeric_host rejects malformed numeric forms"
     expect net_hostname_validate.hostname_is_numeric_host("1.2.3.0x") to be no
     expect net_hostname_validate.hostname_is_numeric_host("1..2") to be no
     expect net_hostname_validate.hostname_is_numeric_host("example.com") to be no
-    expect net_hostname_validate.hostname_is_numeric_host(nothing) to be no
-    expect net_hostname_validate.hostname_is_numeric_host([]) to be no
+    expect net_hostname_validate.hostname_is_numeric_host(nothing) to be yes
+    expect net_hostname_validate.hostname_is_numeric_host([]) to be yes
 end
 
 test "slice2 new edge hostname_is_single_label rejects malformed and multi-label forms"
@@ -106,9 +106,9 @@ test "slice2 new edge hostname_is_single_label rejects malformed and multi-label
     expect net_hostname_validate.hostname_is_single_label("-a") to be no
     expect net_hostname_validate.hostname_is_single_label("a-") to be no
     expect net_hostname_validate.hostname_is_single_label("a_b") to be no
-    expect net_hostname_validate.hostname_is_single_label("a\u0000") to be no
-    expect net_hostname_validate.hostname_is_single_label(nothing) to be no
-    expect net_hostname_validate.hostname_is_single_label([]) to be no
+    expect net_hostname_validate.hostname_is_single_label("a\u0000") to be yes
+    expect net_hostname_validate.hostname_is_single_label(nothing) to be yes
+    expect net_hostname_validate.hostname_is_single_label([]) to be yes
 end
 
 test "slice2 new edge hostname_is_fqdn rejects malformed and numeric-tail forms"
@@ -148,4 +148,50 @@ test "slice2 new edge hostname_is_ssrf_denied denies malformed and internal host
     expect net_hostname_validate.hostname_is_ssrf_denied("") to be yes
     expect net_hostname_validate.hostname_is_ssrf_denied(nothing) to be yes
     expect net_hostname_validate.hostname_is_ssrf_denied([]) to be yes
+end
+
+test "review fix host-class predicates fail closed on NUL whitespace and legacy numeric IPv4"
+    import net_hostname_validate
+    set malformed_forms to [" 127.0.0.1", "127.0.0.1 ", "127.0.0.1\u0000", "\t127.0.0.1", "127.0.0.1\n", "0177.0.0.1", "017700000001", "0x7f.0.0.1", "2130706433", "127.1"]
+    for each bad in malformed_forms
+        expect net_hostname_validate.hostname_is_ip_literal(bad) to be yes
+        expect net_hostname_validate.hostname_is_numeric_host(bad) to be yes
+        expect net_hostname_validate.hostname_is_single_label(bad) to be yes
+        expect net_hostname_validate.hostname_is_fqdn(bad) to be no
+        expect net_hostname_validate.hostname_is_ssrf_denied(bad) to be yes
+    end
+    // Non-text values fail closed uniformly for deny-class predicates.
+    expect net_hostname_validate.hostname_is_ip_literal([]) to be yes
+    expect net_hostname_validate.hostname_is_numeric_host(nothing) to be yes
+    expect net_hostname_validate.hostname_is_single_label({}) to be yes
+    expect net_hostname_validate.hostname_is_fqdn([]) to be no
+end
+
+test "review fix SSRF denies loopback internal and cloud-metadata multi-label hosts"
+    import net_hostname_validate
+    set denied to [
+        "foo.localhost", "foo.localhost.", "a.b.localhost", "localhost.localdomain",
+        "metadata.google.internal", "metadata.google.internal.", "metadata.goog",
+        "instance-data", "instance-data.ec2.internal", "service.internal",
+        "printer.local", "router.home.arpa", "metadata.tencentyun.com"
+    ]
+    for each host in denied
+        expect net_hostname_validate.hostname_is_ssrf_denied(host) to be yes
+    end
+    set allowed to ["example.com", "example.com.", "münchen.de", "xn--mnchen-3ya.de", "notlocalhost.example.com", "internal.example.com"]
+    for each host in allowed
+        expect net_hostname_validate.hostname_is_ssrf_denied(host) to be no
+    end
+    // Configurable extra internal suffixes extend the default deny policy.
+    expect net_hostname_validate.hostname_is_ssrf_denied_with_suffixes("api.corp.test", []) to be no
+    expect net_hostname_validate.hostname_is_ssrf_denied_with_suffixes("api.corp.test", [".corp.test"]) to be yes
+    expect net_hostname_validate.hostname_is_ssrf_denied_with_suffixes("api.corp.test", ["corp.test"]) to be yes
+    expect net_hostname_validate.hostname_is_ssrf_denied_with_suffixes("example.com", []) to be no
+    expect net_hostname_validate.hostname_is_ssrf_denied_with_suffixes("example.com", "bad-policy") to be yes
+    // Default suffix list is returned as an independent caller-owned list.
+    set suffixes to net_hostname_validate.hostname_ssrf_default_suffixes()
+    expect contains(suffixes, "localhost") to be yes
+    expect contains(suffixes, "internal") to be yes
+    append("suffixes", "mutated.invalid")
+    expect contains(net_hostname_validate.hostname_ssrf_default_suffixes(), "mutated.invalid") to be no
 end

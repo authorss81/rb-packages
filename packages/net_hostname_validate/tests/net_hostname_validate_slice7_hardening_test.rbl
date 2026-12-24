@@ -46,9 +46,9 @@ test "slice7 IDNA canonical forms do not bypass numeric host predicate"
         expect net_hostname_validate.hostname_is_numeric_host(name) to be yes
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
-    // Fullwidth hex form is numeric, not a dotted-quad IP literal.
+    // Fullwidth hex form is fail-closed as both numeric and IP-like.
     set fullwidth_hex to "\uFF10\uFF58\uFF17\uFF46.\uFF10.\uFF10.\uFF11"
-    expect net_hostname_validate.hostname_is_ip_literal(fullwidth_hex) to be no
+    expect net_hostname_validate.hostname_is_ip_literal(fullwidth_hex) to be yes
     expect net_hostname_validate.hostname_is_fqdn(fullwidth_hex) to be no
     // Non-numeric Unicode domains remain unaffected.
     expect net_hostname_validate.hostname_is_numeric_host("\u4F8B\u3048.\u30C6\u30B9\u30C8") to be no

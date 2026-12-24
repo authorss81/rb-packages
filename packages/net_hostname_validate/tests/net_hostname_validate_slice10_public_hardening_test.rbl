@@ -57,7 +57,7 @@ test "slice10 hostname_is_ip_literal handles mapped trailing dot and all-zero IP
     expect net_hostname_validate.hostname_is_ip_literal("::ffff:0.0.0.0") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("［１２７．０．０．１］") to be no
     expect net_hostname_validate.hostname_is_ip_literal("[]") to be no
-    expect net_hostname_validate.hostname_is_ip_literal({}) to be no
+    expect net_hostname_validate.hostname_is_ip_literal({}) to be yes
 end
 
 test "slice10 hostname_is_numeric_host handles fullwidth uppercase hex and malformed signs"
@@ -67,7 +67,7 @@ test "slice10 hostname_is_numeric_host handles fullwidth uppercase hex and malfo
     expect net_hostname_validate.hostname_is_numeric_host("0x_1") to be no
     expect net_hostname_validate.hostname_is_numeric_host("-1") to be no
     expect net_hostname_validate.hostname_is_numeric_host("+1.2") to be no
-    expect net_hostname_validate.hostname_is_numeric_host([]) to be no
+    expect net_hostname_validate.hostname_is_numeric_host([]) to be yes
 end
 
 test "slice10 hostname_is_single_label handles mapped trailing dots and empty-context failures"
@@ -76,7 +76,7 @@ test "slice10 hostname_is_single_label handles mapped trailing dots and empty-co
     expect net_hostname_validate.hostname_is_single_label("XN--BCHER-KVA\u3002") to be yes
     expect net_hostname_validate.hostname_is_single_label("a\u3002\u3002") to be no
     expect net_hostname_validate.hostname_is_single_label("\u00AD\uFF0E") to be no
-    expect net_hostname_validate.hostname_is_single_label(nothing) to be no
+    expect net_hostname_validate.hostname_is_single_label(nothing) to be yes
 end
 
 test "slice10 hostname_unicode_version is immutable canonical ASCII metadata"
@@ -85,14 +85,14 @@ test "slice10 hostname_unicode_version is immutable canonical ASCII metadata"
     expect is_text(version) to be yes
     expect length(bytes_from_text(version)) to be 4
     expect length(version) to be 4
-    expect version to be "16.0"
-    expect net_hostname_validate.hostname_unicode_version() to be "16.0"
+    expect version to be "18.0"
+    expect net_hostname_validate.hostname_unicode_version() to be "18.0"
     set first_call to net_hostname_validate.hostname_unicode_version()
     set second_call to net_hostname_validate.hostname_unicode_version()
     expect first_call is second_call to be yes
     // The pinned version has exactly one dot and numeric components.
     set parts to split(version, ".")
     expect length(parts) to be 2
-    expect parts[0] to be "16"
+    expect parts[0] to be "18"
     expect parts[1] to be "0"
 end

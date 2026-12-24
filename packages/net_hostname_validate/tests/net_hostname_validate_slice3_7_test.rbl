@@ -46,8 +46,8 @@ test "slice3.7 deterministic mixed-input fuzzing keeps every API consistent"
         end
         set fuzz_count to fuzz_count + 1
     end
-    expect accepted_count >= 20 to be yes
-    expect rejected_count >= 50 to be yes
+    expect accepted_count to be 42
+    expect rejected_count to be 208
     expect net_hostname_validate.hostname_to_ascii("example.com") to be "example.com"
     expect net_hostname_validate.hostname_to_ascii("münchen.de") to be "xn--mnchen-3ya.de"
     expect net_hostname_validate.hostname_to_ascii("例え.テスト") to be "xn--r8jz45g.xn--zckzah"

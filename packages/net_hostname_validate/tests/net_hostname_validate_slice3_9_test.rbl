@@ -140,8 +140,8 @@ test "slice3.9 deterministic four-character A-label suffixes stay consistent"
         end
         set fuzz_count to fuzz_count + 1
     end
-    expect accepted_count >= 80 to be yes
-    expect rejected_count >= 100 to be yes
+    expect accepted_count to be 144
+    expect rejected_count to be 356
     expect net_hostname_validate.hostname_to_ascii("xn--zca") to be "xn--zca"
     expect net_hostname_validate.hostname_to_ascii("xn--9ca") to be "xn--9ca"
     expect net_hostname_validate.hostname_to_ascii("xn--bcher-kva") to be "xn--bcher-kva"
