@@ -152,12 +152,12 @@ test "parity: large non-ASCII inputs fold ASCII case linearly without touching U
     set root to "C:\\base\\" + text.join(lower_parts, "\\")
     set candidate to "C:\\base\\" + text.join(upper_parts, "\\") + "\\child"
     // Containment is case-sensitive by default and never folds Unicode.
-    expect P.within_root(candidate, root, yes) to be no
+    expect P.lexical_within_root(candidate, root, yes) to be no
     set same_case to "C:\\base\\" + text.join(lower_parts, "\\") + "\\child"
-    expect P.within_root(same_case, root, yes) to be yes
-    expect P.within_root("C:\\base\\\u00C9", "C:\\base\\\u00E9", yes) to be no
-    expect P.within_root("C:\\base\u00C9\\x", "C:\\base\u00C9", yes) to be yes
-    expect P.within_root("C:\\BASE\u00C9\\x", "c:\\base\u00C9", yes) to be no
+    expect P.lexical_within_root(same_case, root, yes) to be yes
+    expect P.lexical_within_root("C:\\base\\\u00C9", "C:\\base\\\u00E9", yes) to be no
+    expect P.lexical_within_root("C:\\base\u00C9\\x", "C:\\base\u00C9", yes) to be yes
+    expect P.lexical_within_root("C:\\BASE\u00C9\\x", "c:\\base\u00C9", yes) to be no
     // Inert large non-ASCII plus ASCII uppercase takes the native lowercase path.
     set inert to "\u00E9"
     repeat 18 times
@@ -169,9 +169,9 @@ test "parity: large non-ASCII inputs fold ASCII case linearly without touching U
         append("inert_parts", text.slice(inert, 0, 64))
     end
     set inert_root to "C:\\base\\" + text.join(inert_parts, "\\")
-    expect P.within_root(inert_root + "\\a", "C:\\base\\" + text.join(inert_parts, "\\") + "\\a", yes) to be yes
-    expect P.within_root(inert_root + "\\A", "C:\\base\\" + text.join(inert_parts, "\\") + "\\a", yes) to be no
-    expect P.within_root(inert_root + "\\\u212A", inert_root + "\\k", yes) to be no
+    expect P.lexical_within_root(inert_root + "\\a", "C:\\base\\" + text.join(inert_parts, "\\") + "\\a", yes) to be yes
+    expect P.lexical_within_root(inert_root + "\\A", "C:\\base\\" + text.join(inert_parts, "\\") + "\\a", yes) to be no
+    expect P.lexical_within_root(inert_root + "\\\u212A", inert_root + "\\k", yes) to be no
 end
 
 
@@ -197,10 +197,10 @@ test "parity: strict Windows DEL and degenerate locked-slot parity across entry 
         set checked to P.windows_path_check(candidate, yes)
         expect checked.ok to be no
         expect checked.error.code to be "unsafe_component"
-        set within to P.clean_path_within(candidate, "C:\\base", strict)
+        set within to P.lexical_path_within(candidate, "C:\\base", strict)
         expect within.ok to be no
         expect within.error.code to be "unsafe_component"
-        expect P.within_root(candidate, "C:\\base", strict) to be no
+        expect P.lexical_within_root(candidate, "C:\\base", strict) to be no
         for each method in ["clean_path", "split_path", "path_components", "is_absolute"]
             set rejected to no
             try

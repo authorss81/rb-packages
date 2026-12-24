@@ -100,7 +100,7 @@ with code `invalid_root` (root is not absolute or invalid), `outside_root`
 (the cleaned path escapes the root), or the same error as `clean_path_safe`.
 `within_root` returns a yes/no boolean.
 
-These functions are **lexical-only** checks, not an operating-system sandbox:
+These functions are **previously named lexical-only helpers**; the default `clean_path_within` / `within_root` names are now filesystem-aware aliases of `canonical_path_within` / `canonical_within_root`. Explicit `lexical_path_within`, `lexical_within_root`, and `lexical_contained` preserve the pure lexical algebra. They are not an operating-system sandbox:
 they reject leading relative `..` escapes and paths that normalize outside the
 root, but they do not inspect the filesystem and therefore cannot detect
 symlinks, junctions, or reparse points. Windows containment comparison uses
@@ -122,8 +122,24 @@ code. A symlink passed as the root is resolved before comparison, and internal
 links whose canonical target remains inside the resolved root are allowed.
 `canonical_path_within` returns `{ok: yes, value: <canonical absolute path>,
 error: nothing}` or `{ok: no, value: nothing, error: {code, message}}`, where
-codes include `invalid_root`, `outside_root`, and the same errors as
-`clean_path_safe`. `canonical_within_root` returns a yes/no boolean.
+codes include `invalid_root`, `outside_root`, `component_limit`, `text_limit`,
+and the same errors as `clean_path_safe`. Canonical resolution walks existing
+components incrementally from the root without materializing cumulative prefix
+lists, treats only ENOENT/ENOTDIR as a non-existing tail, fails closed on all
+other `lstat`/`realpath` errors, and caps canonical paths at 256 components and
+32768 characters. Io missing-path classification trusts only a trailing
+`(os error N)` suffix (or an exact whole-message fallback) so attacker-text
+inside a path cannot spoof EACCES/ELOOP/EIO as a missing tail.
+`canonical_within_root` returns a yes/no boolean.
+
+**Advisory-only / TOCTOU limitation:** these canonical helpers return a plain
+path string after an `lstat`/`realpath` check-then-use sequence. They are
+advisory containment checks, **not** atomic authorization primitives or an OS
+sandbox: an ancestor symlink or junction can be swapped after validation and
+before a caller opens the returned path. Callers requiring atomic confinement
+must re-open the target through an OS handle/fd-relative API (`openat2`-style
+`RESOLVE_BENEATH`/`NO_SYMLINKS` or component-wise `openat` plus final open)
+and verify the opened descriptor/inode.
 
 ### `windows_path_check(path, options)`
 

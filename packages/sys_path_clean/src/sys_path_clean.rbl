@@ -5,6 +5,10 @@ module sys_path_clean
     constant SPC_MAX_DOTDOT to 100000
     constant SPC_MAX_ERROR_LENGTH to 512
     constant SPC_MAX_WINDOWS_COMPONENT_UNITS to 255
+    // Filesystem-aware canonicalization cap: small enough that root-to-leaf
+    // lstat/realpath walking stays linear in both memory and syscalls.
+    constant SPC_MAX_CANONICAL_COMPONENTS to 256
+    constant SPC_MAX_CANONICAL_TEXT_LENGTH to 32768
     constant SPC_LETTERS to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
     to _spc_fail(code, reason)
@@ -402,6 +406,28 @@ module sys_path_clean
         give back {found: yes, head: text.slice(spc_hn_work, 0, spc_hn_slash), rest: text.slice(spc_hn_work, spc_hn_slash + 1, length(spc_hn_work) - spc_hn_slash - 1)}
     end
 
+    // Strict head scanner for namespace and UNC grammar. Unlike
+    // _spc_head_nonempty this never skips separators, so an empty segment
+    // right after //?/, //./, UNC/, or between UNC server and share is
+    // rejected instead of being repaired into a valid device/UNC path.
+    to _spc_head_strict(value)
+        set spc_hs_length to length(value)
+        if spc_hs_length is 0 then
+            give back {found: no, head: "", rest: ""}
+        end
+        if text.starts_with(value, "/") then
+            give back {found: no, head: "", rest: ""}
+        end
+        set spc_hs_slash to text.index_of(value, "/")
+        if spc_hs_slash is nothing then
+            give back {found: yes, head: value, rest: ""}
+        end
+        if spc_hs_slash is 0 then
+            give back {found: no, head: "", rest: ""}
+        end
+        give back {found: yes, head: text.slice(value, 0, spc_hs_slash), rest: text.slice(value, spc_hs_slash + 1, spc_hs_length - spc_hs_slash - 1)}
+    end
+
     to _spc_parse(source, options)
         set spc_p_windows to options.windows
         set spc_p_separator to options.separator
@@ -434,7 +460,10 @@ module sys_path_clean
                 // root, not a UNC server named "?".
                 if length(spc_p_work) >= 3 then
                     if text.slice(spc_p_work, 2, 1) is "?" then
-                        if length(spc_p_work) < 4 or text.slice(spc_p_work, 3, 1) is not "/" then
+                        if length(spc_p_work) < 4 then
+                            give back {windows: yes, absolute: yes, drive: no, unc: no, device: "", rooted: no, prefix: "", body: "", separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: no, namespace: "malformed"}
+                        end
+                        if text.slice(spc_p_work, 3, 1) is not "/" then
                             give back {windows: yes, absolute: yes, drive: no, unc: no, device: "", rooted: no, prefix: "", body: "", separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: no, namespace: "malformed"}
                         end
                     end
@@ -449,6 +478,12 @@ module sys_path_clean
                             set spc_p_ns_kind to "extended"
                         end
                         set spc_p_rest to text.slice(spc_p_rest, 2, length(spc_p_rest) - 2)
+                        // Empty namespace roots and separator floods like
+                        // //?//C:/x or //.//pipe/name are malformed, never
+                        // normalized into valid device/extended paths.
+                        if spc_p_rest is "" or text.starts_with(spc_p_rest, "/") then
+                            give back {windows: yes, absolute: yes, drive: no, unc: no, device: "", rooted: no, prefix: "", body: "", separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: no, namespace: "malformed"}
+                        end
                         if length(spc_p_rest) is 3 then
                             if _spc_ascii_fold(spc_p_rest) is "unc" then
                                 give back {windows: yes, absolute: yes, drive: no, unc: yes, device: "", rooted: no, prefix: spc_p_ns_prefix + spc_p_separator + "UNC" + spc_p_separator, body: "", separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: yes, namespace: spc_p_ns_kind}
@@ -458,9 +493,12 @@ module sys_path_clean
                             if _spc_ascii_fold(text.slice(spc_p_rest, 0, 4)) is "unc/" then
                                 set spc_p_ns_prefix to spc_p_ns_prefix + spc_p_separator + "UNC"
                                 set spc_p_rest to text.slice(spc_p_rest, 4, length(spc_p_rest) - 4)
-                                set spc_p_server to _spc_head_nonempty(spc_p_rest)
+                                if spc_p_rest is "" or text.starts_with(spc_p_rest, "/") then
+                                    give back {windows: yes, absolute: yes, drive: no, unc: yes, device: "", rooted: no, prefix: spc_p_ns_prefix + spc_p_separator, body: spc_p_rest, separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: yes, namespace: spc_p_ns_kind}
+                                end
+                                set spc_p_server to _spc_head_strict(spc_p_rest)
                                 if spc_p_server.found then
-                                    set spc_p_share to _spc_head_nonempty(spc_p_server.rest)
+                                    set spc_p_share to _spc_head_strict(spc_p_server.rest)
                                 else
                                     set spc_p_share to {found: no, head: "", rest: ""}
                                 end
@@ -482,7 +520,7 @@ module sys_path_clean
                             end
                             give back {windows: yes, absolute: spc_p_drive_abs, drive: yes, unc: no, device: "", rooted: no, prefix: spc_p_drive_prefix, body: spc_p_drive_body, separator: spc_p_separator, locked: 0, root: [], malformed: no, prefix_ends_separator: no, namespace: spc_p_ns_kind}
                         end
-                        set spc_p_device to _spc_head_nonempty(spc_p_rest)
+                        set spc_p_device to _spc_head_strict(spc_p_rest)
                         if not spc_p_device.found then
                             give back {windows: yes, absolute: yes, drive: no, unc: no, device: "", rooted: yes, prefix: spc_p_ns_prefix, body: spc_p_rest, separator: spc_p_separator, locked: 0, root: [], malformed: yes, prefix_ends_separator: no, namespace: "device"}
                         end
@@ -841,12 +879,10 @@ module sys_path_clean
         give back "relative:" + parsed.separator
     end
 
-    // Lexical containment helper. This is NOT an operating-system sandbox:
-    // symlinks, junctions, reparse points, and filesystem case rules are not
-    // consulted. Windows mode always enforces strict component validation for
-    // containment, and root comparison is case-sensitive by default. Use
-    // canonical_path_within / canonical_within_root for filesystem-aware checks.
-    to _spc_within_impl(path, root, options)
+    // Lexically confines a path to an absolute root without consulting the
+    // filesystem. Prefer canonical_path_within / clean_path_within for security
+    // containment; these explicit lexical helpers are for pure path algebra.
+    to _spc_lexical_within_impl(path, root, options)
         set spc_wr_option_result to _spc_options_safe(options)
         if not spc_wr_option_result.ok then
             give back _spc_result_error("invalid_option", "options are invalid")
@@ -913,14 +949,14 @@ module sys_path_clean
         give back _spc_result_error("outside_root", "path escapes root")
     end
 
-    to clean_path_within(path, root, options)
+    to lexical_path_within(path, root, options)
         set spc_cw_ok to yes
         set spc_cw_value to nothing
         set spc_cw_code to "clean_failed"
         set spc_cw_message to "path could not be contained"
         try
             try
-                set spc_cw_value to _spc_within_impl(path, root, options)
+                set spc_cw_value to _spc_lexical_within_impl(path, root, options)
             catch error of Runtime
                 set spc_cw_ok to no
                 set spc_cw_message to _spc_error_message(error)
@@ -938,17 +974,13 @@ module sys_path_clean
         give back _spc_result_error(spc_cw_code, spc_cw_message)
     end
 
-    to _spc_lstat_safe(value)
-        set spc_ls_result to nothing
-        try
-            set spc_ls_result to path.lstat(value)
-        catch spc_ls_error
-            set spc_ls_result to nothing
-        end
-        if not is_record(spc_ls_result) then
-            give back nothing
-        end
-        give back spc_ls_result
+    to lexical_within_root(path, root, options)
+        set spc_lwr_result to lexical_path_within(path, root, options)
+        give back spc_lwr_result.ok
+    end
+
+    to lexical_contained(path, root, options)
+        give back lexical_within_root(path, root, options)
     end
 
     to _spc_realpath_safe(value)
@@ -962,6 +994,65 @@ module sys_path_clean
             give back nothing
         end
         give back spc_rp_result
+    end
+
+    // Classifies only missing-path / non-directory Io failures as "missing".
+    // Redblue surfaces Io failures as a typed Io record whose message embeds
+    // the numeric raw OS code as a trailing "(os error N)" on every platform.
+    // Only the trailing suffix is trusted: attacker-influenced path text can
+    // contain a fake "(os error 2)" or English phrase earlier in the message.
+    // Any other/unparseable error fails closed as "error".
+    to _spc_io_missing_message(message)
+        set spc_imm_message to to_text(message)
+        set spc_imm_code_text to regex.capture(spc_imm_message, "\\(os error ([0-9]+)\\)$", 1)
+        if spc_imm_code_text is not nothing then
+            if length(spc_imm_code_text) > 9 then
+                give back no
+            end
+            set spc_imm_code to to_number(spc_imm_code_text)
+            // POSIX: ENOENT=2, ENOTDIR=20.
+            // Windows: ERROR_FILE_NOT_FOUND=2, ERROR_PATH_NOT_FOUND=3,
+            // ERROR_DIRECTORY=267 (plus ENOTDIR-compatible 20).
+            if spc_imm_code is 2 or spc_imm_code is 3 or spc_imm_code is 20 or spc_imm_code is 267 then
+                give back yes
+            end
+            give back no
+        end
+        // Tight fallback only for hosts whose Io message omits the numeric
+        // suffix: the entire message (with an optional "path: " prefix) must
+        // be exactly one of the known missing-path phrases. Substring matches
+        // are rejected so attacker-controlled path prefixes cannot spoof an
+        // EACCES/ELOOP/EIO failure into a missing tail.
+        set spc_imm_folded to _spc_ascii_fold(spc_imm_message)
+        for each spc_imm_phrase in ["no such file or directory", "not a directory", "cannot find the path specified", "cannot find the file specified", "the directory name is invalid"]
+            if spc_imm_folded is spc_imm_phrase or spc_imm_folded is "path: " + spc_imm_phrase then
+                give back yes
+            end
+        end
+        give back no
+    end
+
+    // Three-way lstat result. Only ENOENT/ENOTDIR (and Windows missing /
+    // non-directory codes) mean "does not exist"; any other error (EACCES,
+    // ELOOP, ENAMETOOLONG, EIO, ...) fails closed.
+    to _spc_lstat_status(value)
+        set spc_ls_result to nothing
+        try
+            set spc_ls_result to path.lstat(value)
+        catch error of Io
+            if _spc_io_missing_message(error.message) then
+                give back {status: "missing", value: nothing}
+            end
+            give back {status: "error", value: nothing}
+        end
+        if not is_record(spc_ls_result) then
+            give back {status: "error", value: nothing}
+        end
+        give back {status: "exists", value: spc_ls_result}
+    end
+
+    to _spc_canonical_fail(reason)
+        give back {ok: no, value: nothing, reason: reason}
     end
 
     to _spc_canonical_separator(value, fallback)
@@ -988,9 +1079,12 @@ module sys_path_clean
     // reparse points are resolved by realpath; unresolvable/broken links fail
     // closed.
     to _spc_canonicalize(value, options)
+        if length(value) > SPC_MAX_CANONICAL_TEXT_LENGTH then
+            give back _spc_canonical_fail("text_limit")
+        end
         set spc_cn_parsed to _spc_parse(value, options)
         if spc_cn_parsed.malformed or not spc_cn_parsed.absolute then
-            give back {ok: no, value: nothing}
+            give back _spc_canonical_fail("not_absolute")
         end
         set spc_cn_sep to spc_cn_parsed.separator
         set spc_cn_base to spc_cn_parsed.prefix
@@ -1003,6 +1097,9 @@ module sys_path_clean
         if not text.ends_with(spc_cn_base, spc_cn_sep) then
             set spc_cn_base to spc_cn_base + spc_cn_sep
         end
+        if length(spc_cn_base) > SPC_MAX_CANONICAL_TEXT_LENGTH then
+            give back _spc_canonical_fail("text_limit")
+        end
         set spc_cn_parts to []
         if length(spc_cn_parsed.body) > 0 then
             for each spc_cn_part in text.split(spc_cn_parsed.body, "/")
@@ -1011,84 +1108,82 @@ module sys_path_clean
                 end
             end
         end
-        set spc_cn_prefixes to [spc_cn_base]
-        set spc_cn_built to spc_cn_base
-        for each spc_cn_step in spc_cn_parts
-            if text.ends_with(spc_cn_built, spc_cn_sep) then
-                set spc_cn_built to spc_cn_built + spc_cn_step
-            else
-                set spc_cn_built to spc_cn_built + spc_cn_sep + spc_cn_step
-            end
-            append("spc_cn_prefixes", spc_cn_built)
+        if length(spc_cn_parsed.root) + length(spc_cn_parts) > SPC_MAX_CANONICAL_COMPONENTS then
+            give back _spc_canonical_fail("component_limit")
         end
-        set spc_cn_index to length(spc_cn_prefixes) - 1
-        while spc_cn_index >= 0
-            set spc_cn_prefix to spc_cn_prefixes[spc_cn_index]
-            if _spc_lstat_safe(spc_cn_prefix) is not nothing then
-                set spc_cn_real to _spc_realpath_safe(spc_cn_prefix)
-                if spc_cn_real is nothing then
-                    give back {ok: no, value: nothing}
-                end
-                set spc_cn_result to spc_cn_real
-                set spc_cn_out_sep to _spc_canonical_separator(spc_cn_result, spc_cn_sep)
-                set spc_cn_tail to collections.deque([])
-                set spc_cn_ri to spc_cn_index
-                while spc_cn_ri < length(spc_cn_parts)
-                    set spc_cn_rem to spc_cn_parts[spc_cn_ri]
-                    if spc_cn_rem is not "." then
-                        if spc_cn_rem is ".." then
-                            if length(spc_cn_tail) > 0 then
-                                set spc_cn_popped to collections.pop_right(spc_cn_tail)
-                                set spc_cn_tail to spc_cn_popped.deque
-                            else
-                                set spc_cn_parent to spc_cn_result
-                                if not text.ends_with(spc_cn_parent, spc_cn_out_sep) then
-                                    set spc_cn_parent to spc_cn_parent + spc_cn_out_sep
-                                end
-                                set spc_cn_parent to spc_cn_parent + ".."
-                                set spc_cn_parent_real to _spc_realpath_safe(spc_cn_parent)
-                                if spc_cn_parent_real is nothing then
-                                    give back {ok: no, value: nothing}
-                                end
-                                set spc_cn_result to spc_cn_parent_real
-                                set spc_cn_out_sep to _spc_canonical_separator(spc_cn_result, spc_cn_sep)
-                            end
-                        else if length(spc_cn_tail) is 0 then
-                            set spc_cn_candidate to spc_cn_result
-                            if not text.ends_with(spc_cn_candidate, spc_cn_out_sep) then
-                                set spc_cn_candidate to spc_cn_candidate + spc_cn_out_sep
-                            end
-                            set spc_cn_candidate to spc_cn_candidate + spc_cn_rem
-                            if _spc_lstat_safe(spc_cn_candidate) is not nothing then
-                                set spc_cn_candidate_real to _spc_realpath_safe(spc_cn_candidate)
-                                if spc_cn_candidate_real is nothing then
-                                    give back {ok: no, value: nothing}
-                                end
-                                set spc_cn_result to spc_cn_candidate_real
-                                set spc_cn_out_sep to _spc_canonical_separator(spc_cn_result, spc_cn_sep)
-                            else
-                                set spc_cn_tail to collections.push_right(spc_cn_tail, spc_cn_rem)
-                            end
-                        else
-                            set spc_cn_tail to collections.push_right(spc_cn_tail, spc_cn_rem)
+        // Resolve the base root once, then walk each component incrementally
+        // from root to leaf. No cumulative prefix list is materialized.
+        set spc_cn_base_status to _spc_lstat_status(spc_cn_base)
+        if spc_cn_base_status.status is not "exists" then
+            give back _spc_canonical_fail("io_error")
+        end
+        set spc_cn_result to _spc_realpath_safe(spc_cn_base)
+        if spc_cn_result is nothing then
+            give back _spc_canonical_fail("unresolvable")
+        end
+        set spc_cn_out_sep to _spc_canonical_separator(spc_cn_result, spc_cn_sep)
+        set spc_cn_missing to no
+        set spc_cn_tail to collections.deque([])
+        for each spc_cn_rem in spc_cn_parts
+            if spc_cn_rem is not "." then
+                if spc_cn_rem is ".." then
+                    if length(spc_cn_tail) > 0 then
+                        set spc_cn_popped to collections.pop_right(spc_cn_tail)
+                        set spc_cn_tail to spc_cn_popped.deque
+                    else
+                        set spc_cn_parent to spc_cn_result
+                        if not text.ends_with(spc_cn_parent, spc_cn_out_sep) then
+                            set spc_cn_parent to spc_cn_parent + spc_cn_out_sep
                         end
+                        set spc_cn_parent to spc_cn_parent + ".."
+                        set spc_cn_parent_real to _spc_realpath_safe(spc_cn_parent)
+                        if spc_cn_parent_real is nothing then
+                            give back _spc_canonical_fail("unresolvable")
+                        end
+                        set spc_cn_result to spc_cn_parent_real
+                        set spc_cn_out_sep to _spc_canonical_separator(spc_cn_result, spc_cn_sep)
                     end
-                    set spc_cn_ri to spc_cn_ri + 1
-                end
-                set spc_cn_final to spc_cn_result
-                while length(spc_cn_tail) > 0
-                    set spc_cn_popped to collections.pop_left(spc_cn_tail)
-                    set spc_cn_tail to spc_cn_popped.deque
-                    if not text.ends_with(spc_cn_final, spc_cn_out_sep) then
-                        set spc_cn_final to spc_cn_final + spc_cn_out_sep
+                else if spc_cn_missing then
+                    set spc_cn_tail to collections.push_right(spc_cn_tail, spc_cn_rem)
+                else
+                    set spc_cn_candidate to spc_cn_result
+                    if not text.ends_with(spc_cn_candidate, spc_cn_out_sep) then
+                        set spc_cn_candidate to spc_cn_candidate + spc_cn_out_sep
                     end
-                    set spc_cn_final to spc_cn_final + spc_cn_popped.value
+                    set spc_cn_candidate to spc_cn_candidate + spc_cn_rem
+                    if length(spc_cn_candidate) > SPC_MAX_CANONICAL_TEXT_LENGTH then
+                        give back _spc_canonical_fail("text_limit")
+                    end
+                    set spc_cn_candidate_status to _spc_lstat_status(spc_cn_candidate)
+                    if spc_cn_candidate_status.status is "exists" then
+                        set spc_cn_candidate_real to _spc_realpath_safe(spc_cn_candidate)
+                        if spc_cn_candidate_real is nothing then
+                            give back _spc_canonical_fail("unresolvable")
+                        end
+                        set spc_cn_result to spc_cn_candidate_real
+                        set spc_cn_out_sep to _spc_canonical_separator(spc_cn_result, spc_cn_sep)
+                    else if spc_cn_candidate_status.status is "missing" then
+                        set spc_cn_missing to yes
+                        set spc_cn_tail to collections.push_right(spc_cn_tail, spc_cn_rem)
+                    else
+                        give back _spc_canonical_fail("io_error")
+                    end
                 end
-                give back {ok: yes, value: spc_cn_final}
             end
-            set spc_cn_index to spc_cn_index - 1
         end
-        give back {ok: no, value: nothing}
+        set spc_cn_final to spc_cn_result
+        while length(spc_cn_tail) > 0
+            set spc_cn_popped to collections.pop_left(spc_cn_tail)
+            set spc_cn_tail to spc_cn_popped.deque
+            if not text.ends_with(spc_cn_final, spc_cn_out_sep) then
+                set spc_cn_final to spc_cn_final + spc_cn_out_sep
+            end
+            set spc_cn_final to spc_cn_final + spc_cn_popped.value
+            if length(spc_cn_final) > SPC_MAX_CANONICAL_TEXT_LENGTH then
+                give back _spc_canonical_fail("text_limit")
+            end
+        end
+        give back {ok: yes, value: spc_cn_final, reason: ""}
     end
 
     // Advisory filesystem-aware containment check. Returns canonical path
@@ -1139,10 +1234,16 @@ module sys_path_clean
         end
         set spc_cwi_root_canonical to _spc_canonicalize(root_value, spc_cwi_options)
         if not spc_cwi_root_canonical.ok then
+            if spc_cwi_root_canonical.reason is "component_limit" or spc_cwi_root_canonical.reason is "text_limit" then
+                give back _spc_result_error(spc_cwi_root_canonical.reason, "root exceeds canonical path limits")
+            end
             give back _spc_result_error("invalid_root", "root could not be resolved")
         end
         set spc_cwi_candidate_canonical to _spc_canonicalize(spc_cwi_raw_target, spc_cwi_options)
         if not spc_cwi_candidate_canonical.ok then
+            if spc_cwi_candidate_canonical.reason is "component_limit" or spc_cwi_candidate_canonical.reason is "text_limit" then
+                give back _spc_result_error(spc_cwi_candidate_canonical.reason, "path exceeds canonical limits")
+            end
             give back _spc_result_error("outside_root", "path contains an unresolvable symlink or junction")
         end
         set spc_cwi_root_text to spc_cwi_root_canonical.value
@@ -1191,6 +1292,17 @@ module sys_path_clean
         give back spc_cwr_result.ok
     end
 
+    // Default containment names are filesystem-aware and fail closed on
+    // symlink escapes or resolution errors. Use explicit lexical_* helpers for
+    // pure lexical algebra.
+    to clean_path_within(path, root, options)
+        give back canonical_path_within(path, root, options)
+    end
+
+    to within_root(path, root, options)
+        give back canonical_within_root(path, root, options)
+    end
+
     // Explicit NTFS-hostile component validation for Windows paths. Returns a
     // structured result; rejects ADS colons, trailing dots/spaces, and reserved
     // device names (including names with extensions).
@@ -1207,10 +1319,5 @@ module sys_path_clean
         give back clean_path_safe(path, spc_wpc_strict_options)
     end
 
-    to within_root(path, root, options)
-        set spc_within_result to clean_path_within(path, root, options)
-        give back spc_within_result.ok
-    end
-
-    export clean_path, clean_path_safe, clean_path_result, is_absolute, split_path, path_components, join_paths, clean_path_within, within_root, canonical_path_within, canonical_within_root, windows_path_check
+    export clean_path, clean_path_safe, clean_path_result, is_absolute, split_path, path_components, join_paths, lexical_path_within, lexical_within_root, lexical_contained, clean_path_within, within_root, canonical_path_within, canonical_within_root, windows_path_check
 end
