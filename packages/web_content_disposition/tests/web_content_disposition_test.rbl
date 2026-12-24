@@ -124,73 +124,85 @@ end
 
 test "parse_content_disposition rejects CRLF and NUL injection"
     import web_content_disposition as C
-    to wcd_test_reject_controls(value)
+    to wcd_test_reject_controls(value, expected_reason)
         try
             C.parse_content_disposition(value)
-        catch error
-            give back yes
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") and contains(to_text(problem.message), expected_reason) then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
-    expect wcd_test_reject_controls("attachment; filename=\"a\r\nSet-Cookie: x\"") to be yes
-    expect wcd_test_reject_controls("attachment\r\nX-Injected: yes") to be yes
-    expect wcd_test_reject_controls("attachment; filename=\"a" + bytes.text([0]) + "b.txt\"") to be yes
-    expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%0D%0Ab.txt") to be yes
-    expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%0d%0ab.txt") to be yes
-    expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%00b.txt") to be yes
+    expect wcd_test_reject_controls("attachment; filename=\"a\r\nSet-Cookie: x\"", "header contains forbidden control") to be yes
+    expect wcd_test_reject_controls("attachment\r\nX-Injected: yes", "header contains forbidden control") to be yes
+    expect wcd_test_reject_controls("attachment; filename=\"a" + bytes.text([0]) + "b.txt\"", "header contains forbidden control") to be yes
+    expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%0D%0Ab.txt", "filename contains forbidden control") to be yes
+    expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%0d%0ab.txt", "filename contains forbidden control") to be yes
+    expect wcd_test_reject_controls("attachment; filename*=UTF-8''a%00b.txt", "filename contains forbidden control") to be yes
 end
 
 test "parse_content_disposition rejects malformed escapes and invalid UTF-8"
     import web_content_disposition as C
-    to wcd_test_reject_parse(value)
+    to wcd_test_reject_parse(value, expected_reason)
         try
             C.parse_content_disposition(value)
-        catch error
-            give back yes
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") and contains(to_text(problem.message), expected_reason) then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
-    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%E2%82") to be yes
-    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%ZZ") to be yes
-    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%") to be yes
-    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%FF") to be yes
-    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%C0%AF") to be yes
-    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%ED%A0%80") to be yes
-    expect wcd_test_reject_parse("attachment; filename*=ok.txt") to be yes
+    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%E2%82", "filename* contains invalid UTF-8") to be yes
+    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%ZZ", "malformed percent escape") to be yes
+    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%", "malformed percent escape") to be yes
+    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%FF", "filename* contains invalid UTF-8") to be yes
+    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%C0%AF", "filename* contains invalid UTF-8") to be yes
+    expect wcd_test_reject_parse("attachment; filename*=UTF-8''%ED%A0%80", "filename* contains invalid UTF-8") to be yes
+    expect wcd_test_reject_parse("attachment; filename*=ok.txt", "filename* is missing its charset delimiter") to be yes
 end
 
 test "parse_content_disposition rejects invalid charsets and malformed headers"
     import web_content_disposition as C
-    to wcd_test_reject_header(value)
+    to wcd_test_reject_header(value, expected_reason)
         try
             C.parse_content_disposition(value)
-        catch error
-            give back yes
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") and contains(to_text(problem.message), expected_reason) then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
-    expect wcd_test_reject_header("attachment; filename*=UTF-16''%00a") to be yes
-    expect wcd_test_reject_header("attachment; filename*=bogus''abc") to be yes
-    expect wcd_test_reject_header("attachment; filename*=US-ASCII''caf%E9.txt") to be yes
-    expect wcd_test_reject_header("attachment; filename=\"unterminated") to be yes
-    expect wcd_test_reject_header("attachment; filename=\"a\\\"") to be yes
-    expect wcd_test_reject_header("attachment; filename") to be yes
-    expect wcd_test_reject_header("not a type; filename=\"a.txt\"") to be yes
+    expect wcd_test_reject_header("attachment; filename*=UTF-16''%00a", "unsupported filename* charset") to be yes
+    expect wcd_test_reject_header("attachment; filename*=bogus''abc", "unsupported filename* charset") to be yes
+    expect wcd_test_reject_header("attachment; filename*=US-ASCII''caf%E9.txt", "non-ASCII byte for US-ASCII") to be yes
+    expect wcd_test_reject_header("attachment; filename=\"unterminated", "unterminated quoted string in header") to be yes
+    expect wcd_test_reject_header("attachment; filename=\"a\\\"", "unterminated quoted string in header") to be yes
+    expect wcd_test_reject_header("attachment; filename", "parameter is missing '='") to be yes
+    expect wcd_test_reject_header("not a type; filename=\"a.txt\"", "invalid disposition type") to be yes
 end
 
 test "decode_filename rejects malformed escapes and traversal is stripped"
     import web_content_disposition as C
-    to wcd_test_reject_decode(value)
+    to wcd_test_reject_decode(value, expected_reason)
         try
             C.decode_filename(value)
-        catch error
-            give back yes
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") and contains(to_text(problem.message), expected_reason) then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
-    expect wcd_test_reject_decode("%E2%82") to be yes
-    expect wcd_test_reject_decode("%GG") to be yes
-    expect wcd_test_reject_decode("UTF-8''%FF") to be yes
+    expect wcd_test_reject_decode("%E2%82", "filename* contains invalid UTF-8") to be yes
+    expect wcd_test_reject_decode("%GG", "malformed percent escape") to be yes
+    expect wcd_test_reject_decode("UTF-8''%FF", "filename* contains invalid UTF-8") to be yes
     expect C.decode_filename("..%2F..%2Fetc%2Fpasswd") to be "passwd"
     expect C.decode_filename("..%5C..%5Cwin.ini") to be "win.ini"
 end
@@ -221,16 +233,144 @@ end
 
 test "parse_content_disposition rejects incomplete and invalid percent sequences"
     import web_content_disposition as C
-    to wcd_test_reject_percent(value)
+    to wcd_test_reject_percent(value, expected_reason)
         try
             C.parse_content_disposition(value)
-        catch error
-            give back yes
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") and contains(to_text(problem.message), expected_reason) then
+                give back yes
+            end
+            give back no
         end
         give back no
     end
-    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%2") to be yes
-    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%E2%82%AC%0D.txt") to be yes
-    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%C3%28") to be yes
-    expect wcd_test_reject_percent("attachment; filename*=ISO-8859-1''%00name") to be yes
+    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%2", "malformed percent escape") to be yes
+    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%E2%82%AC%0D.txt", "filename contains forbidden control") to be yes
+    expect wcd_test_reject_percent("attachment; filename*=UTF-8''%C3%28", "filename* contains invalid UTF-8") to be yes
+    expect wcd_test_reject_percent("attachment; filename*=ISO-8859-1''%00name", "filename contains forbidden control") to be yes
+end
+
+// Hardening tests covering previously untested edge and failure cases for
+// every public function.
+
+test "parse_content_disposition rejects malformed quoted values and raw non-ASCII ext values"
+    import web_content_disposition as C
+    to wcd_test_reject_hardened_parse(value)
+        try
+            C.parse_content_disposition(value)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    expect wcd_test_reject_hardened_parse("attachment; filename=\"a\"b\"c\"") to be yes
+    expect wcd_test_reject_hardened_parse("attachment; filename*=UTF-8''café.txt") to be yes
+    expect wcd_test_reject_hardened_parse("attachment; filename*=UTF-8''%2") to be yes
+    set dup to C.parse_content_disposition("attachment; filename*=UTF-8''old.txt; filename*=UTF-8''new.txt")
+    expect dup.filename to be "new.txt"
+end
+
+test "format_content_disposition forces an ASCII fallback and rejects bad controls"
+    import web_content_disposition as C
+    expect C.format_content_disposition("attachment", "€.txt", "€ rates.txt") to be "attachment; filename=\"? rates.txt\"; filename*=UTF-8''%E2%82%AC.txt"
+    expect C.format_content_disposition("attachment", "€.txt", "../legacy.txt") to be "attachment; filename=\"legacy.txt\"; filename*=UTF-8''%E2%82%AC.txt"
+    expect C.format_content_disposition("attachment", "€.txt", "") to be "attachment; filename=\"download\"; filename*=UTF-8''%E2%82%AC.txt"
+    to wcd_test_reject_format(kind, value)
+        try
+            C.format_content_disposition(kind, value)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    expect wcd_test_reject_format("attachment", "a\r\nX-Injected: yes.txt") to be yes
+    expect wcd_test_reject_format("attachment", "a" + bytes.text([0]) + "b.txt") to be yes
+    expect wcd_test_reject_format("bad type", "a.txt") to be yes
+end
+
+test "encode_filename rejects controls and encodes astral UTF-8"
+    import web_content_disposition as C
+    to wcd_test_reject_encode(value)
+        try
+            C.encode_filename(value)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    expect wcd_test_reject_encode("a\r\nb.txt") to be yes
+    expect wcd_test_reject_encode("a" + bytes.text([0]) + "b.txt") to be yes
+    expect C.encode_filename("😀.txt") to be "UTF-8''%F0%9F%98%80.txt"
+    expect C.decode_filename(C.encode_filename("😀.txt")) to be "😀.txt"
+end
+
+test "decode_filename rejects malformed ext delimiters, charsets, and raw non-ASCII"
+    import web_content_disposition as C
+    to wcd_test_reject_decode_hardened(value)
+        try
+            C.decode_filename(value)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    expect wcd_test_reject_decode_hardened("UTF-8'abc") to be yes
+    expect wcd_test_reject_decode_hardened("bogus''abc") to be yes
+    expect wcd_test_reject_decode_hardened("UTF-16''abc") to be yes
+    expect wcd_test_reject_decode_hardened("UTF-16'abc") to be yes
+    expect wcd_test_reject_decode_hardened("UTF-8''café.txt") to be yes
+    expect wcd_test_reject_decode_hardened("UTF-8''%E2%82") to be yes
+    expect C.decode_filename("ISO-8859-1''caf%E9.txt") to be "café.txt"
+end
+
+test "get_filename sanitizes records and fallbacks and rejects controls"
+    import web_content_disposition as C
+    expect C.get_filename("inline", "../../etc/passwd") to be "passwd"
+    expect C.get_filename({filename: "..\\..\\secret.txt"}) to be "secret.txt"
+    expect C.get_filename({filename: "", parameters: {filename: "../nested/a.txt"}}) to be "a.txt"
+    to wcd_test_reject_get_filename(fallback)
+        try
+            C.get_filename("inline", fallback)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    expect wcd_test_reject_get_filename("a\r\nX-Injected: yes") to be yes
+    expect wcd_test_reject_get_filename("a" + bytes.text([0]) + "b.txt") to be yes
+end
+
+test "is_attachment handles labeled headers and rejects malformed input"
+    import web_content_disposition as C
+    expect C.is_attachment("Content-Disposition: ATTACHMENT; filename=\"a.txt\"") to be yes
+    expect C.is_attachment("Content-Disposition: INLINE; filename=\"a.txt\"") to be no
+    expect C.is_attachment({type: " ATTACHMENT ", filename: "a.txt"}) to be yes
+    to wcd_test_reject_is_attachment(value)
+        try
+            C.is_attachment(value)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                give back yes
+            end
+            give back no
+        end
+        give back no
+    end
+    expect wcd_test_reject_is_attachment("attachment; filename=\"a\r\nb.txt\"") to be yes
+    expect wcd_test_reject_is_attachment("attachment; filename=\"unterminated") to be yes
 end
