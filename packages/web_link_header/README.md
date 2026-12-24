@@ -38,8 +38,9 @@ CR/LF/NUL header injection raise a catchable Redblue runtime error.
 
 Serializes one link record or a list of link records. Values are emitted as
 tokens when safe and quoted with backslash escaping otherwise. An optional base
-URL resolves relative URIs before writing. Injection characters and invalid
-percent escapes are rejected.
+URL resolves relative URIs before writing; `nothing` or an empty string base
+means no resolution. Injection characters and invalid percent escapes are
+rejected.
 
 ```redblue
 L.format_link_header(links)
