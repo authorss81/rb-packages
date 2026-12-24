@@ -4,7 +4,7 @@
   "description": "Pure Redblue neural network activation functions: ReLU, Leaky ReLU, Sigmoid, Tanh, Softmax, and Argmax.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/ai_activations.rb",
+  "main": "src/ai_activations.rbl",
   "concept_id": "ai.inference.activations",
   "keywords": [
     "redblue",

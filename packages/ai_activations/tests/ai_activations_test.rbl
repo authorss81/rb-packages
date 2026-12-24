@@ -602,7 +602,7 @@ test "activation functions handle a large vector with correct values"
     end
     expect math.abs(total - 1) < 0.000000001 to be yes
 end
-test "activation functions accept exactly the 131072-entry cap"
+test "activation functions accept their exact entry caps"
     import ai_activations to A
     set values to []
     set index to 0
@@ -610,17 +610,19 @@ test "activation functions accept exactly the 131072-entry cap"
         append("values", 1)
         set index to index + 1
     end
+    set tanh_values to take(values, 16384)
     set relu_out to A.relu(values)
     set leaky_out to A.leaky_relu(values, 0.05)
     set sigmoid_out to A.sigmoid(values)
-    set tanh_out to A.tanh(values)
+    set tanh_out to A.tanh(tanh_values)
     set softmax_out to A.softmax(values)
     set best to A.argmax(values)
     expect length(values) to be 131072
     expect length(relu_out) to be 131072
     expect length(leaky_out) to be 131072
     expect length(sigmoid_out) to be 131072
-    expect length(tanh_out) to be 131072
+    expect length(tanh_values) to be 16384
+    expect length(tanh_out) to be 16384
     expect length(softmax_out) to be 131072
     expect relu_out[0] to be 1
     expect relu_out[131071] to be 1
@@ -635,7 +637,8 @@ test "activation functions accept exactly the 131072-entry cap"
     end
     expect math.abs(total - 1) < 0.000000001 to be yes
 end
-test "activation functions reject 131073 entries just above the cap"
+test "activation functions reject entries just above their caps"
+    import math to M
     import ai_activations to A
     set values to []
     set index to 0
@@ -691,50 +694,99 @@ test "activation functions reject 131073 entries just above the cap"
     expect length(A.relu(accepted)) to be 131072
     expect length(A.leaky_relu(accepted)) to be 131072
     expect length(A.sigmoid(accepted)) to be 131072
-    expect length(A.tanh(accepted)) to be 131072
     expect length(A.softmax(accepted)) to be 131072
     expect A.argmax(accepted) to be 0
+    set tanh_over_cap_caught to no
+    try
+        A.tanh(accepted)
+    catch problem
+        set tanh_over_cap_caught to yes
+    end
+    expect tanh_over_cap_caught to be yes
+    set tanh_at_cap to take(values, 16384)
+    expect length(A.tanh(tanh_at_cap)) to be 16384
+    set tanh_over_work_caught to no
+    set tanh_over_work to take(values, 16385)
+    try
+        A.tanh(tanh_over_work)
+    catch problem
+        set tanh_over_work_caught to yes
+    end
+    expect tanh_over_work_caught to be yes
     set vector_cap_caught to no
     try
-        A._aa_vector(values, "input")
+        A._aa_checked_vector(values, "input")
     catch problem
         set vector_cap_caught to yes
     end
     expect vector_cap_caught to be yes
-    set vector_copy to A._aa_vector(accepted, "input")
-    expect length(vector_copy) to be 131072
-    expect vector_copy[0] to be 1
-    expect vector_copy[131071] to be 1
+    expect A._aa_is_number_vector(values) to be no
+    expect A._aa_is_number_vector(accepted) to be yes
+    expect A._aa_checked_vector(accepted, "input") to be yes
+    expect length(A.relu(accepted)) to be 131072
 end
-test "internal vector helper copies valid lists and rejects malformed inputs"
+test "tanh worst-case Taylor branch is bounded at its cap inside the VM step budget"
+    import math to M
+    import ai_activations to A
+    set count to 16384
+    set values to []
+    set index to 0
+    while index <= count
+        append("values", 0.25)
+        set index to index + 1
+    end
+    set at_cap to take(values, count)
+    set output to A.tanh(at_cap)
+    expect length(output) to be count
+    expect math.abs(output[0] - 0.24491866240370913) <= M.pow(2, -54) to be yes
+    expect math.abs(output[8192] - 0.24491866240370913) <= M.pow(2, -54) to be yes
+    expect math.abs(output[count - 1] - 0.24491866240370913) <= M.pow(2, -54) to be yes
+    set over_cap_rejections to 0
+    try
+        A.tanh(values)
+    catch problem
+        set over_cap_rejections to over_cap_rejections + 1
+    end
+    try
+        A._aa_activate(values, "tanh", 0)
+    catch problem
+        set over_cap_rejections to over_cap_rejections + 1
+    end
+    expect over_cap_rejections to be 2
+end
+test "internal vector validator accepts valid lists and rejects malformed inputs"
     import ai_activations to A
     set source to [1, -2, 3.5]
-    set copy to A._aa_vector(source, "input")
-    expect copy to be [1, -2, 3.5]
-    append("source", 99)
-    expect copy to be [1, -2, 3.5]
-    expect length(source) to be 4
+    expect A._aa_checked_vector(source, "input") to be yes
     set invalid_caught to no
     set scalar_caught to no
     set empty_caught to no
+    set label_caught to no
     try
-        A._aa_vector([1, nothing, 3], "input")
+        A._aa_checked_vector([1, nothing, 3], "input")
     catch problem
         set invalid_caught to yes
     end
     try
-        A._aa_vector(5, "input")
+        A._aa_checked_vector(5, "input")
     catch problem
         set scalar_caught to yes
     end
     try
-        A._aa_vector([], "input")
+        A._aa_checked_vector([], "input")
     catch problem
         set empty_caught to yes
+    end
+    try
+        A._aa_checked_vector(source, 5)
+    catch problem
+        set label_caught to yes
     end
     expect invalid_caught to be yes
     expect scalar_caught to be yes
     expect empty_caught to be yes
+    expect label_caught to be yes
+    expect source to be [1, -2, 3.5]
 end
 test "tanh preserves tiny magnitudes and signs instead of collapsing to zero"
     import ai_activations to A
