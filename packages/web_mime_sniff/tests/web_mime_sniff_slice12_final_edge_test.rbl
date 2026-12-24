@@ -119,6 +119,17 @@ test "slice12 is_safe_to_inline: registered-but-active and lookalike boundaries"
     expect W.is_safe_to_inline({}) to be no
 end
 
+test "slice12 is_safe_to_inline: Unicode charset confusables and repeated charset"
+    import web_mime_sniff as W
+    set kelvin to "\u212A"
+    expect W.is_safe_to_inline("text/plain; charset=\"UTF" + kelvin + "\"") to be no
+    expect W.is_safe_to_inline("text/plain; charset=\"" + kelvin + "OI8-R\"") to be no
+    expect W.is_safe_to_inline("text/plain; charset=\"utf-8" + kelvin + "\"") to be no
+    expect W.is_safe_to_inline("text/csv; charset=utf-8; charset=\"UTF" + kelvin + "\"") to be no
+    expect W.is_safe_to_inline("text/csv; charset=\"UTF" + kelvin + "\"; charset=utf-8") to be no
+    expect W.is_safe_to_inline("text/csv; charset=\"utf-8\"; charset=utf-8") to be yes
+end
+
 test "slice12 registered_media_types: caller copies do not mutate registry"
     import web_mime_sniff as W
     set first to W.registered_media_types()

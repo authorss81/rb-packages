@@ -35,6 +35,13 @@ mime_from_extension("https://example.com/report.pdf;jsessionid=ABC") // "applica
 mime_from_extension("nope")                 // nothing
 ```
 
+**Dotfile warning:** `mime_from_extension` accepts filename-like strings and
+resolves a leading dot as an extension (`mime_from_extension(".html")` returns
+`text/html`), whereas `mime_from_path` fails closed for hidden dotfiles
+(`mime_from_path(".html")` returns `nothing`). Pass full paths to
+`mime_from_path` when handling untrusted filenames; use `mime_from_extension`
+only for trusted extension tokens or non-hidden filenames.
+
 ### `mime_from_path(path)`
 
 Extracts the final extension from a local path or URL path and resolves its media
@@ -176,7 +183,16 @@ whenever the table is regenerated.
   and `mime_from_path(".env")` return `nothing`, while an explicit extension such
   as `.hidden.txt` still resolves.
 - Windows separators, mixed case, trailing slashes, and extensionless URL paths
-  are normalised consistently across both path helpers.
+  are normalised consistently across both path helpers. Drive-qualified local
+  paths resolve against the filename after the drive prefix, so
+  `C:.txt`, `C:..txt`, and `\\?\C:.txt` fail closed while `C:.hidden.txt` and
+  `\\?\C:..hidden.txt` still resolve. Local percent-decoded paths keep local
+  semicolon semantics (`/tmp/caf%C3%A9;final.pdf` resolves) instead of applying
+  URL matrix-parameter stripping to local names.
+- Extended-length UNC forms (`\\?\UNC\host\share\file` and
+  `\\.\UNC\host\share\file`) require non-empty host, share, and file
+  components just like ordinary UNC paths; incomplete forms such as
+  `\\?\UNC\example.html` or `\\?\UNC\server\share.txt` return `nothing`.
 - URL versus local delimiter semantics are separate. For hierarchical URLs,
   trailing matrix/path-parameter suffixes are removed from the right only, not
   at the first semicolon (`https://host/report.pdf;v=1`,
@@ -311,6 +327,9 @@ rb test packages/web_mime_sniff/tests/web_mime_sniff_slice3_resume_hardening_tes
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice10_review_fixes_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice11_review_fixes_test.rbl
 rb test packages/web_mime_sniff/tests/web_mime_sniff_slice12_final_edge_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice18_public_edge_fixes_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice19_review_nfkc_split_protorel_test.rbl
+rb test packages/web_mime_sniff/tests/web_mime_sniff_slice20_layered_delimiter_hardening_test.rbl
 ```
 
 All suites use the canonical `.rbl` extension with no `.rb` mirror. Slice 3

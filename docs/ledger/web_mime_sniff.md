@@ -93,3 +93,23 @@
 ## Status
 
 - No `[BLOCKED_BY_CORE]` items.
+
+## Slice 19 review fixes (pkg-web-177)
+
+- Applied the NFKC/UTS46 compatibility-delimiter rejection table to raw and
+  percent-decoded local and URL paths (excluding legal ASCII SP), so
+  fullwidth/division-dot/slash/semicolon/equals punctuation cannot smuggle a
+  different extension past a normalizing downstream parser.
+- Centralized layered percent decoding through
+  `percent_decode_valid_triplets`: nested control detection and opaque-URI
+  payload delimiter detection now decode every valid `%HH` triplet per layer,
+  catching split-triplet forms such as `%25%30%41` -> `%0A` and
+  `%25%32%66` -> `%2f`.
+- Fixed protocol-relative URL handling in `strip_url_authority` and
+  `has_malformed_authority_marker` so a later `://` inside the URL path is
+  treated as path text, while malformed scheme markers still fail closed.
+- Centralized leading-`//` precedence in `is_protocol_relative_url` so all
+  authority scanners agree that a later `://` inside the path is path text.
+- Added `tests/web_mime_sniff_slice19_review_nfkc_split_protorel_test.rbl` and
+  `tests/web_mime_sniff_slice20_layered_delimiter_hardening_test.rbl`.
+- Verified: `ops-core/verify.sh web_mime_sniff .` -> PASS (33 test files, exit 0).

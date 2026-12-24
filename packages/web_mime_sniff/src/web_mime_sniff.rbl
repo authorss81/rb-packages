@@ -1382,7 +1382,38 @@ module web_mime_sniff
         give back yes
     end
 
+    // A leading "//" owns the URL authority; any later "://" is ordinary
+    // path text, not a scheme marker. Keep this single check ahead of all
+    // "://" scans in authority detection and stripping.
+    to is_protocol_relative_url(value)
+        give back starts_with(value, "//")
+    end
+
     to strip_url_authority(value)
+        if is_protocol_relative_url(value) then
+            if length(value) is 2 then
+                give back ""
+            end
+            set wms_pr_rest to text.slice(value, 2, length(value) - 2)
+            set wms_pr_slash to text.index_of(wms_pr_rest, "/")
+            set wms_pr_bslash to text.index_of(wms_pr_rest, "\\")
+            if wms_pr_bslash is not nothing then
+                if wms_pr_slash is nothing then
+                    give back ""
+                end
+                if wms_pr_bslash < wms_pr_slash then
+                    give back ""
+                end
+            end
+            if wms_pr_slash is nothing then
+                give back ""
+            end
+            set wms_pr_authority to text.slice(wms_pr_rest, 0, wms_pr_slash)
+            if not url_authority_is_valid(wms_pr_authority, "") then
+                give back ""
+            end
+            give back text.slice(wms_pr_rest, wms_pr_slash, length(wms_pr_rest) - wms_pr_slash)
+        end
         set wms_marker to text.index_of(value, "://")
         if wms_marker is not nothing then
             set wms_after to wms_marker + 3
@@ -1406,30 +1437,6 @@ module web_mime_sniff
             end
             set wms_authority to text.slice(wms_rest, 0, wms_slash)
             if not url_authority_is_valid(wms_authority, wms_scheme) then
-                give back ""
-            end
-            give back text.slice(wms_rest, wms_slash, length(wms_rest) - wms_slash)
-        end
-        if starts_with(value, "//") then
-            if length(value) is 2 then
-                give back ""
-            end
-            set wms_rest to text.slice(value, 2, length(value) - 2)
-            set wms_slash to text.index_of(wms_rest, "/")
-            set wms_bslash to text.index_of(wms_rest, "\\")
-            if wms_bslash is not nothing then
-                if wms_slash is nothing then
-                    give back ""
-                end
-                if wms_bslash < wms_slash then
-                    give back ""
-                end
-            end
-            if wms_slash is nothing then
-                give back ""
-            end
-            set wms_authority to text.slice(wms_rest, 0, wms_slash)
-            if not url_authority_is_valid(wms_authority, "") then
                 give back ""
             end
             give back text.slice(wms_rest, wms_slash, length(wms_rest) - wms_slash)
@@ -1479,41 +1486,60 @@ module web_mime_sniff
         give back no
     end
 
+    to percent_decode_valid_triplets(value)
+        // Decode every valid %HH triplet in one layer into a UTF-8 string.
+        // Invalid escapes stay literal so callers can decide whether to fail
+        // closed; malformed UTF-8 returns nothing.
+        set wms_pdvt_parts to []
+        set wms_pdvt_i to 0
+        set wms_pdvt_len to length(value)
+        while wms_pdvt_i < wms_pdvt_len
+            set wms_pdvt_consumed to no
+            if text.slice(value, wms_pdvt_i, 1) is "%" then
+                if wms_pdvt_i + 2 < wms_pdvt_len then
+                    set wms_pdvt_pair to lowercase(text.slice(value, wms_pdvt_i + 1, 2))
+                    if hex_pair_is_valid(wms_pdvt_pair) then
+                        set wms_pdvt_parts to push(wms_pdvt_parts, hex_pair_to_byte(wms_pdvt_pair))
+                        set wms_pdvt_i to wms_pdvt_i + 3
+                        set wms_pdvt_consumed to yes
+                    end
+                end
+            end
+            if wms_pdvt_consumed is no then
+                set wms_pdvt_ch to text.slice(value, wms_pdvt_i, 1)
+                for each wms_pdvt_lit in bytes.from_text(wms_pdvt_ch)
+                    set wms_pdvt_parts to push(wms_pdvt_parts, wms_pdvt_lit)
+                end
+                set wms_pdvt_i to wms_pdvt_i + 1
+            end
+        end
+        if not utf8_bytes_are_valid(wms_pdvt_parts) then
+            give back nothing
+        end
+        give back bytes.text(wms_pdvt_parts)
+    end
+
     to payload_has_encoded_path_delimiter(payload)
         set wms_probe to lowercase(payload)
         set wms_round to 0
         while wms_round < 16
+            if text.index_of(wms_probe, "%") is nothing then
+                give back no
+            end
             if text.index_of(wms_probe, "%2f") is not nothing then
                 give back yes
             end
             if text.index_of(wms_probe, "%5c") is not nothing then
                 give back yes
             end
-            if text.index_of(wms_probe, "%25") is nothing then
+            set wms_next to percent_decode_valid_triplets(wms_probe)
+            if wms_next is nothing then
+                give back yes
+            end
+            if wms_next is wms_probe then
                 give back no
             end
-            // Decode %25 one layer so recursively encoded delimiters (%252f,
-            // %25252f, ...) are exposed on later rounds. Build with a list
-            // and a single join to keep each round linear.
-            set wms_parts to []
-            set wms_i to 0
-            set wms_len to length(wms_probe)
-            while wms_i < wms_len
-                set wms_is_pct25 to no
-                if wms_i + 2 < wms_len then
-                    if text.slice(wms_probe, wms_i, 3) is "%25" then
-                        set wms_is_pct25 to yes
-                    end
-                end
-                if wms_is_pct25 then
-                    set wms_parts to push(wms_parts, "%")
-                    set wms_i to wms_i + 3
-                else
-                    set wms_parts to push(wms_parts, text.slice(wms_probe, wms_i, 1))
-                    set wms_i to wms_i + 1
-                end
-            end
-            set wms_probe to text.join(wms_parts, "")
+            set wms_probe to wms_next
             set wms_round to wms_round + 1
         end
         // Excessive recursive encoding is suspicious; fail closed.
@@ -1596,7 +1622,7 @@ module web_mime_sniff
     // fail closed, as do ambiguous semicolon tails (e.g. "payload.txt#x=.php"
     // is really ".php" under local-path semantics).
     to has_url_authority_marker(value)
-        if starts_with(value, "//") then
+        if is_protocol_relative_url(value) then
             give back yes
         end
         set wms_uam_marker to text.index_of(value, "://")
@@ -1614,6 +1640,9 @@ module web_mime_sniff
     end
 
     to has_malformed_authority_marker(value)
+        if is_protocol_relative_url(value) then
+            give back no
+        end
         set wms_marker to text.index_of(value, "://")
         if wms_marker is nothing then
             give back no
@@ -1780,6 +1809,27 @@ module web_mime_sniff
         give back text.slice(value, wms_separator + 1, length(value) - wms_separator - 1)
     end
 
+    to local_drive_remainder(value)
+        // Strip a Windows drive prefix (C:...) after an optional extended-length
+        // or device marker so local basename parsing sees the true filename.
+        set wms_ldr_v to value
+        if starts_with(wms_ldr_v, "\\\\?\\") or starts_with(wms_ldr_v, "\\\\.\\") then
+            set wms_ldr_v to text.slice(wms_ldr_v, 4, length(wms_ldr_v) - 4)
+        end
+        if length(wms_ldr_v) >= 2 then
+            if text.slice(wms_ldr_v, 1, 1) is ":" then
+                if text.index_of("abcdefghijklmnopqrstuvwxyz", lowercase(text.slice(wms_ldr_v, 0, 1))) is not nothing then
+                    give back text.slice(wms_ldr_v, 2, length(wms_ldr_v) - 2)
+                end
+            end
+        end
+        give back value
+    end
+
+    to local_basename(value)
+        give back basename(local_drive_remainder(value))
+    end
+
     to is_all_dots(value)
         if value is "" then
             give back no
@@ -1876,38 +1926,26 @@ module web_mime_sniff
 
     to has_nested_percent_encoded_control(value)
         // Reject percent-encoded controls hidden behind one or more layers of
-        // %25 encoding (e.g. %2500 -> %00) anywhere in the raw input, before
-        // query/fragment stripping can hide them.
+        // encoding (e.g. %2500 -> %00 or split %25%30%41 -> %0A) anywhere in
+        // the raw input, before query/fragment stripping can hide them. Every
+        // valid triplet is decoded per layer, not only %25.
         set wms_hnp_probe to value
         set wms_hnp_round to 0
         while wms_hnp_round < 16
+            if text.index_of(wms_hnp_probe, "%") is nothing then
+                give back no
+            end
             if has_percent_encoded_control(wms_hnp_probe) then
                 give back yes
             end
-            if text.index_of(wms_hnp_probe, "%25") is nothing then
+            set wms_hnp_next to percent_decode_valid_triplets(wms_hnp_probe)
+            if wms_hnp_next is nothing then
+                give back yes
+            end
+            if wms_hnp_next is wms_hnp_probe then
                 give back no
             end
-            // Decode one %25 layer using a list builder so each round is
-            // linear instead of rebuilding the string character by character.
-            set wms_hnp_parts to []
-            set wms_hnp_i to 0
-            set wms_hnp_len to length(wms_hnp_probe)
-            while wms_hnp_i < wms_hnp_len
-                set wms_hnp_is_escape to no
-                if wms_hnp_i + 2 < wms_hnp_len then
-                    if text.slice(wms_hnp_probe, wms_hnp_i, 3) is "%25" then
-                        set wms_hnp_is_escape to yes
-                    end
-                end
-                if wms_hnp_is_escape then
-                    set wms_hnp_parts to push(wms_hnp_parts, "%")
-                    set wms_hnp_i to wms_hnp_i + 3
-                else
-                    set wms_hnp_parts to push(wms_hnp_parts, text.slice(wms_hnp_probe, wms_hnp_i, 1))
-                    set wms_hnp_i to wms_hnp_i + 1
-                end
-            end
-            set wms_hnp_probe to text.join(wms_hnp_parts, "")
+            set wms_hnp_probe to wms_hnp_next
             set wms_hnp_round to wms_hnp_round + 1
         end
         // Excessive nested encoding is treated as hostile (fail closed).
@@ -1983,9 +2021,65 @@ module web_mime_sniff
         give back wms_pdd_current
     end
 
+    to path_codepoint_is_forbidden(codepoint)
+        // ASCII SP is legal inside filesystem/URL paths even though it is
+        // forbidden in authorities; ASCII controls are rejected by the path
+        // control guards. Every NFKC/UTS46 compatibility delimiter mapping
+        // from the authority table also fails closed for non-ASCII paths.
+        if codepoint < 128 then
+            give back no
+        end
+        give back authority_codepoint_is_forbidden(codepoint)
+    end
+
+    to has_forbidden_path_codepoint(value)
+        if type_of(value) is not "text" then
+            give back no
+        end
+        set wms_fpc_bytes to bytes.from_text(value)
+        if not utf8_bytes_are_valid(wms_fpc_bytes) then
+            give back yes
+        end
+        set wms_fpc_count to length(wms_fpc_bytes)
+        set wms_fpc_i to 0
+        while wms_fpc_i < wms_fpc_count
+            set wms_fpc_b0 to wms_fpc_bytes[wms_fpc_i]
+            set wms_fpc_cp to wms_fpc_b0
+            if wms_fpc_b0 < 128 then
+                set wms_fpc_i to wms_fpc_i + 1
+            else if wms_fpc_b0 < 194 then
+                give back yes
+            else if wms_fpc_b0 < 224 then
+                set wms_fpc_b1 to byte_at_or(wms_fpc_bytes, wms_fpc_i + 1, 0)
+                set wms_fpc_cp to (wms_fpc_b0 - 192) * 64 + (wms_fpc_b1 - 128)
+                set wms_fpc_i to wms_fpc_i + 2
+            else if wms_fpc_b0 < 240 then
+                set wms_fpc_b1 to byte_at_or(wms_fpc_bytes, wms_fpc_i + 1, 0)
+                set wms_fpc_b2 to byte_at_or(wms_fpc_bytes, wms_fpc_i + 2, 0)
+                set wms_fpc_cp to (wms_fpc_b0 - 224) * 4096 + (wms_fpc_b1 - 128) * 64 + (wms_fpc_b2 - 128)
+                set wms_fpc_i to wms_fpc_i + 3
+            else
+                set wms_fpc_b1 to byte_at_or(wms_fpc_bytes, wms_fpc_i + 1, 0)
+                set wms_fpc_b2 to byte_at_or(wms_fpc_bytes, wms_fpc_i + 2, 0)
+                set wms_fpc_b3 to byte_at_or(wms_fpc_bytes, wms_fpc_i + 3, 0)
+                set wms_fpc_cp to (wms_fpc_b0 - 240) * 262144 + (wms_fpc_b1 - 128) * 4096 + (wms_fpc_b2 - 128) * 64 + (wms_fpc_b3 - 128)
+                set wms_fpc_i to wms_fpc_i + 4
+            end
+            if wms_fpc_cp >= 128 then
+                if path_codepoint_is_forbidden(wms_fpc_cp) then
+                    give back yes
+                end
+            end
+        end
+        give back no
+    end
+
     to decoded_path_is_valid(value)
         set wms_dpv_path to percent_decode_deep(value)
         if wms_dpv_path is nothing then
+            give back nothing
+        end
+        if has_forbidden_path_codepoint(wms_dpv_path) then
             give back nothing
         end
         if has_non_ows_whitespace_character(wms_dpv_path) then
@@ -2006,7 +2100,58 @@ module web_mime_sniff
     // legal in local stems (report;final.pdf), but a semicolon after an
     // extension dot or combined with "=" is an ambiguous parameter/extension
     // tail and also fails closed.
+    // Extended-length UNC forms (\\?\UNC\host\share\file and
+    // \\.\UNC\host\share\file) still require non-empty host, share, and file
+    // components; host/share-like single components must not resolve.
+    to device_unc_is_valid(value)
+        if starts_with(value, "\\\\?\\") or starts_with(value, "\\\\.\\") then
+            set wms_duv_rest to text.slice(value, 4, length(value) - 4)
+            if length(wms_duv_rest) >= 3 then
+                if lowercase(text.slice(wms_duv_rest, 0, 3)) is "unc" then
+                    if length(wms_duv_rest) is 3 then
+                        give back no
+                    end
+                    set wms_duv_sep to text.slice(wms_duv_rest, 3, 1)
+                    if wms_duv_sep is not "\\" and wms_duv_sep is not "/" then
+                        give back yes
+                    end
+                    set wms_duv_tail to text.slice(wms_duv_rest, 4, length(wms_duv_rest) - 4)
+                    set wms_duv_count to 0
+                    set wms_duv_start to 0
+                    set wms_duv_i to 0
+                    set wms_duv_len to length(wms_duv_tail)
+                    while wms_duv_i <= wms_duv_len
+                        set wms_duv_is_sep to no
+                        if wms_duv_i < wms_duv_len then
+                            set wms_duv_ch to text.slice(wms_duv_tail, wms_duv_i, 1)
+                            if wms_duv_ch is "\\" or wms_duv_ch is "/" then
+                                set wms_duv_is_sep to yes
+                            end
+                        else
+                            set wms_duv_is_sep to yes
+                        end
+                        if wms_duv_is_sep then
+                            if wms_duv_i is wms_duv_start then
+                                give back no
+                            end
+                            set wms_duv_count to wms_duv_count + 1
+                            set wms_duv_start to wms_duv_i + 1
+                        end
+                        set wms_duv_i to wms_duv_i + 1
+                    end
+                    if wms_duv_count < 3 then
+                        give back no
+                    end
+                end
+            end
+        end
+        give back yes
+    end
+
     to local_path_delimiters_are_valid(value)
+        if not device_unc_is_valid(value) then
+            give back no
+        end
         if not local_colon_tails_are_valid(value) then
             give back no
         end
@@ -2160,8 +2305,30 @@ module web_mime_sniff
         give back yes
     end
 
+    // URL paths are separated from an authority by "/", but some servers
+    // and proxies strip that leading slash or normalize backslashes into
+    // separators. Reject paths whose post-slash remainder begins with a
+    // backslash, including \\server\share and \\.\ / \\?\ device
+    // namespaces, and reuse the local UNC/device validator on that component.
+    to url_path_delimiters_are_valid(value)
+        set wms_updv_path to value
+        while starts_with(wms_updv_path, "/")
+            set wms_updv_path to text.slice(wms_updv_path, 1, length(wms_updv_path) - 1)
+        end
+        if starts_with(wms_updv_path, "\\") then
+            give back no
+        end
+        if not device_unc_is_valid(wms_updv_path) then
+            give back no
+        end
+        give back yes
+    end
+
     to url_decoded_path_is_valid(raw_value, decoded_value)
         if has_non_ows_whitespace_character(decoded_value) then
+            give back no
+        end
+        if not url_path_delimiters_are_valid(decoded_value) then
             give back no
         end
         if not decoded_delimiter_parity_is_valid(raw_value, decoded_value) then
@@ -2176,9 +2343,16 @@ module web_mime_sniff
         give back yes
     end
 
-    to extension_from_decoded_path(decoded_path, allow_dotfile)
+    to extension_from_decoded_path(decoded_path, allow_dotfile, is_url)
         set wms_edp_base to basename(decoded_path)
-        set wms_edp_base to trim_ows(strip_path_parameters(wms_edp_base))
+        if not is_url then
+            set wms_edp_base to local_basename(decoded_path)
+        end
+        if is_url then
+            set wms_edp_base to trim_ows(strip_path_parameters(wms_edp_base))
+        else
+            set wms_edp_base to trim_ows(wms_edp_base)
+        end
         if wms_edp_base is "" or wms_edp_base is "." or wms_edp_base is ".." then
             give back ""
         end
@@ -2235,6 +2409,9 @@ module web_mime_sniff
         if has_nested_percent_encoded_control(wms_v) then
             give back ""
         end
+        if has_forbidden_path_codepoint(wms_v) then
+            give back ""
+        end
         set wms_is_url to has_url_authority_marker(wms_v)
         if wms_is_url then
             set wms_v to strip_query_and_fragment(wms_v)
@@ -2255,7 +2432,7 @@ module web_mime_sniff
         if text.index_of(wms_v, "://") is not nothing then
             set wms_has_authority to yes
         end
-        if starts_with(wms_v, "//") then
+        if is_protocol_relative_url(wms_v) then
             set wms_has_authority to yes
         end
         set wms_has_separator to no
@@ -2266,6 +2443,16 @@ module web_mime_sniff
             set wms_has_separator to yes
         end
         set wms_v to strip_url_authority(wms_v)
+        if wms_is_url then
+            if not url_path_delimiters_are_valid(wms_v) then
+                give back ""
+            end
+        end
+        if not wms_is_url then
+            if local_drive_remainder(wms_v) is not wms_v then
+                set wms_has_separator to yes
+            end
+        end
         if wms_is_url then
             if not local_colon_tails_are_valid(wms_v) then
                 give back ""
@@ -2287,7 +2474,11 @@ module web_mime_sniff
                 end
             end
         end
-        set wms_base to basename(wms_v)
+        if wms_is_url then
+            set wms_base to basename(wms_v)
+        else
+            set wms_base to local_basename(wms_v)
+        end
         set wms_base_raw to wms_base
         if wms_is_url then
             set wms_base to trim_ows(strip_path_parameters(wms_base))
@@ -2350,7 +2541,7 @@ module web_mime_sniff
             if wms_dot is 0 then
                 set wms_allow_dotfile to yes
             end
-            set wms_decoded_ext to extension_from_decoded_path(wms_decoded_path, wms_allow_dotfile)
+            set wms_decoded_ext to extension_from_decoded_path(wms_decoded_path, wms_allow_dotfile, wms_is_url)
             if wms_decoded_ext is not wms_result then
                 give back ""
             end
@@ -2381,6 +2572,9 @@ module web_mime_sniff
         if has_nested_percent_encoded_control(wms_v) then
             give back nothing
         end
+        if has_forbidden_path_codepoint(wms_v) then
+            give back nothing
+        end
         set wms_efp_is_url to has_url_authority_marker(wms_v)
         if wms_efp_is_url then
             set wms_v to strip_query_and_fragment(wms_v)
@@ -2399,6 +2593,9 @@ module web_mime_sniff
         end
         set wms_v to strip_url_authority(wms_v)
         if wms_efp_is_url then
+            if not url_path_delimiters_are_valid(wms_v) then
+                give back nothing
+            end
             if not local_colon_tails_are_valid(wms_v) then
                 give back nothing
             end
@@ -2419,7 +2616,11 @@ module web_mime_sniff
                 end
             end
         end
-        set wms_base to basename(wms_v)
+        if wms_efp_is_url then
+            set wms_base to basename(wms_v)
+        else
+            set wms_base to local_basename(wms_v)
+        end
         if wms_efp_is_url then
             set wms_base to trim_ows(strip_path_parameters(wms_base))
         else
@@ -2450,7 +2651,7 @@ module web_mime_sniff
         end
         set wms_result to lowercase(wms_raw_ext)
         if wms_decoded_path is not nothing then
-            set wms_decoded_ext to extension_from_decoded_path(wms_decoded_path, no)
+            set wms_decoded_ext to extension_from_decoded_path(wms_decoded_path, no, wms_efp_is_url)
             if wms_decoded_ext is not wms_result then
                 give back nothing
             end
@@ -2955,7 +3156,25 @@ module web_mime_sniff
         // labels may accompany textual inline content. Anything unknown or
         // stateful fails closed, covering UTF-7/16/32, ISO-2022, SCSU, BOCS,
         // EBCDIC, UTF-EBCDIC, and their canonical aliases.
-        set wms_cs to lowercase(trim_ows(charset))
+        if type_of(charset) is not "text" then
+            give back no
+        end
+        set wms_cs_raw to trim_ows(charset)
+        if wms_cs_raw is "" then
+            give back no
+        end
+        // Enforce strict ASCII allowlisted label bytes before lowercasing so
+        // Unicode case-folding confusables (e.g. U+212A KELVIN SIGN -> "k")
+        // cannot smuggle quoted non-ASCII labels onto the safe allowlist.
+        set wms_cs_allowed to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:"
+        set wms_cs_i to 0
+        while wms_cs_i < length(wms_cs_raw)
+            if text.index_of(wms_cs_allowed, text.slice(wms_cs_raw, wms_cs_i, 1)) is nothing then
+                give back no
+            end
+            set wms_cs_i to wms_cs_i + 1
+        end
+        set wms_cs to lowercase(wms_cs_raw)
         set wms_safe_exact to [
             "utf-8",
             "utf8",
@@ -3031,21 +3250,24 @@ module web_mime_sniff
     end
 
     to has_inline_hostile_charset(value)
-        set wms_chunks to split_semicolons(trim_ows(value))
-        set wms_i to 1
-        while wms_i < length(wms_chunks)
-            set wms_chunk to wms_chunks[wms_i]
-            set wms_eq to text.index_of(wms_chunk, "=")
-            if wms_eq is not nothing then
-                set wms_name to lowercase(trim_ows(text.slice(wms_chunk, 0, wms_eq)))
-                if wms_name is "charset" then
-                    set wms_val to unquote_parameter_value(text.slice(wms_chunk, wms_eq + 1, length(wms_chunk) - wms_eq - 1))
-                    if not charset_is_inline_safe(wms_val) then
+        // Use dedicated loop variables: Redblue variables are function-wide,
+        // so unquote_parameter_value's internal wms_i would otherwise clobber
+        // the chunk cursor and skip parameters after the first charset.
+        set wms_hic_chunks to split_semicolons(trim_ows(value))
+        set wms_hic_i to 1
+        while wms_hic_i < length(wms_hic_chunks)
+            set wms_hic_chunk to wms_hic_chunks[wms_hic_i]
+            set wms_hic_eq to text.index_of(wms_hic_chunk, "=")
+            if wms_hic_eq is not nothing then
+                set wms_hic_name to lowercase(trim_ows(text.slice(wms_hic_chunk, 0, wms_hic_eq)))
+                if wms_hic_name is "charset" then
+                    set wms_hic_val to unquote_parameter_value(text.slice(wms_hic_chunk, wms_hic_eq + 1, length(wms_hic_chunk) - wms_hic_eq - 1))
+                    if not charset_is_inline_safe(wms_hic_val) then
                         give back yes
                     end
                 end
             end
-            set wms_i to wms_i + 1
+            set wms_hic_i to wms_hic_i + 1
         end
         give back no
     end
