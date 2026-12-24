@@ -404,3 +404,21 @@ findings:
 
 Verification: `bash ../ops-core/verify.sh net_uri_parse .` exit 0 (64 test
 files, all tests passing). No `[BLOCKED_BY_CORE]` condition encountered.
+
+## Requeued completion edge pass
+
+Preserved all existing source and test files while completing the requeued
+Slice 3 public-function edge/failure coverage:
+
+- Added `tests/net_uri_parse_requeue_completion_edges_test.rbl` with 24 new
+  tests, one per exported public function, covering previously uncovered edge
+  and failure paths for `normalize_host`, `format_uri_strict`,
+  `constant_time_text_equal`, `fixed_work_byte_lists_equal`, and
+  `best_effort_text_equal`, plus additional malformed-input, Unicode control,
+  duplicate-query, port-boundary, traversal, and ambiguous-path assertions for
+  the remaining public APIs.
+- No source changes were required: all existing hardened pipelines correctly
+  rejected or canonicalized the new edge cases.
+
+Verification: `bash ../ops-core/verify.sh net_uri_parse .` exit 0 (66 test
+files, all tests passing). No `[BLOCKED_BY_CORE]` condition encountered.

@@ -226,9 +226,9 @@ test "net_uri_parse review15: refusal fails closed without normal fallthrough"
 
     // Every refused path must raise a package-prefixed Runtime failure and
     // must never fall through to its post-call continuation. The refuse()
-    // helper also contains an unconditional non-returning fallback loop so a
-    // host with assertions disabled or permissive coercion/division/indexing
-    // still cannot resume a refused validation.
+    // helper chains a numeric-coercion failure, assertion failure, and missing
+    // field lookup so refusal stays fail-closed without a blocking loop even
+    // when a host disables assertions or coerces permissively.
     set cases to [0, 1, 2, 3, 4, 5]
     for each case_id in cases
         set returned to no

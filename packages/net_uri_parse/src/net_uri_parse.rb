@@ -169,20 +169,15 @@ module net_uri_parse
             set nup_refuse_bounded to nup_refuse_bounded + "..."
         end
         set nup_refuse_message to nup_refuse_prefix + nup_refuse_bounded
-        // Runtime-independent fail-closed abort. First trigger the normal
-        // catchable package-prefixed Runtime failure through numeric coercion.
-        // Then, if a host disables assertions or treats coercion, division,
-        // and out-of-bounds indexing permissively, enter an unconditional loop
-        // with no exit path so refused validation can never return normally.
+        // Runtime-independent fail-closed abort. Numeric coercion first raises
+        // the normal catchable Runtime failure carrying the package-prefixed
+        // message, preserving historical diagnostic formatting. If a host
+        // coerces permissively or disables assertions, the assertion and then
+        // missing-field lookup still fail closed; unlike an unconditional
+        // loop, a permissive host cannot stall here.
         set nup_refuse_trigger to to_number(nup_refuse_message)
         assert(no, nup_refuse_message)
-        while yes
-            set nup_refuse_stalled to to_number(nup_refuse_message)
-            assert(no, nup_refuse_message)
-            set nup_refuse_zero_division to 1 / 0
-            set nup_refuse_dead to [][0]
-        end
-        give back nothing
+        give back collections.field({}, nup_refuse_message)
     end
 
     to byte_length(value)
@@ -190,6 +185,24 @@ module net_uri_parse
             refuse("byte_length expects text")
         end
         give back length(bytes.from_text(value))
+    end
+
+    to byte_length_exceeds(value, limit)
+        // Precheck code-point length before materialising UTF-8 bytes so an
+        // oversized input fails without an O(n) host-buffer copy for every
+        // byte beyond the cap. A text with more code points than limit bytes
+        // necessarily exceeds limit UTF-8 bytes; only values already within
+        // the code-point cap are converted for the exact byte comparison.
+        if not is_text(value) then
+            refuse("byte_length expects text")
+        end
+        if limit is less than 0 then
+            give back yes
+        end
+        if length(value) is greater than limit then
+            give back yes
+        end
+        give back length(bytes.from_text(value)) is greater than limit
     end
 
     to split_bounded(value, delimiter, max_separators, reason)
@@ -427,17 +440,17 @@ module net_uri_parse
         // username+password concatenation and a long best-effort scan merely
         // to discover that the URI limit rejects the result.
         if userinfo is not nothing then
-            if byte_length(userinfo) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(userinfo, NUP_MAX_URI_LENGTH) then
                 refuse("userinfo exceeds maximum length")
             end
         end
         if username is not nothing then
-            if byte_length(username) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(username, NUP_MAX_URI_LENGTH) then
                 refuse("username exceeds maximum length")
             end
         end
         if password is not nothing then
-            if byte_length(password) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(password, NUP_MAX_URI_LENGTH) then
                 refuse("password exceeds maximum length")
             end
         end
@@ -654,7 +667,7 @@ module net_uri_parse
         if not is_text(value) then
             give back no
         end
-        if byte_length(value) is greater than 256 then
+        if byte_length_exceeds(value, 256) then
             if regex.is_match(value, "\\A[0-9]+\\z") then
                 give back yes
             end
@@ -676,7 +689,7 @@ module net_uri_parse
         if not is_text(value) then
             give back no
         end
-        if byte_length(value) is greater than 256 then
+        if byte_length_exceeds(value, 256) then
             if regex.is_match(value, "\\A[A-Za-z][A-Za-z0-9+.-]*\\z") then
                 give back yes
             end
@@ -1454,7 +1467,7 @@ module net_uri_parse
         if not is_text(value) then
             give back value
         end
-        if byte_length(value) is greater than 256 then
+        if byte_length_exceeds(value, 256) then
             // Large-input fast path: host regex confirms percent grammar and
             // then rejects any forbidden raw character or Unicode code point
             // in one scan. Strip only the '%' markers after grammar validation
@@ -1556,7 +1569,7 @@ module net_uri_parse
         if text.index_of(value, "%") is nothing then
             give back value
         end
-        if byte_length(value) is greater than 256 then
+        if byte_length_exceeds(value, 256) then
             give back percent_normalize_large(value, component)
         end
         set nup_pn_parts to text.split(value, "%")
@@ -1814,7 +1827,7 @@ module net_uri_parse
         if not is_text(value) then
             give back value
         end
-        if byte_length(value) is greater than NUP_MAX_HOST_LENGTH then
+        if byte_length_exceeds(value, NUP_MAX_HOST_LENGTH) then
             refuse("a host exceeds maximum length of " + to_text(NUP_MAX_HOST_LENGTH))
         end
         if starts_with(value, "[") then
@@ -1984,7 +1997,7 @@ module net_uri_parse
         if host is "" then
             give back host
         end
-        if byte_length(host) is greater than NUP_MAX_HOST_LENGTH then
+        if byte_length_exceeds(host, NUP_MAX_HOST_LENGTH) then
             refuse("a host exceeds maximum length of " + to_text(NUP_MAX_HOST_LENGTH))
         end
         if text.slice(host, length(host) - 1, 1) is "." then
@@ -1995,7 +2008,7 @@ module net_uri_parse
             if nup_rhp_part is "" then
                 refuse("a host cannot contain an empty label")
             end
-            if byte_length(nup_rhp_part) is greater than NUP_MAX_HOST_LABEL_LENGTH then
+            if byte_length_exceeds(nup_rhp_part, NUP_MAX_HOST_LABEL_LENGTH) then
                 refuse("a host label exceeds maximum length of " + to_text(NUP_MAX_HOST_LABEL_LENGTH))
             end
         end
@@ -2072,7 +2085,7 @@ module net_uri_parse
         if value is "" then
             give back no
         end
-        if byte_length(value) is greater than NUP_MAX_HOST_LENGTH then
+        if byte_length_exceeds(value, NUP_MAX_HOST_LENGTH) then
             give back no
         end
         if text.index_of(value, "/") is not nothing then
@@ -2103,7 +2116,7 @@ module net_uri_parse
     end
 
     to is_ipvfuture_literal(value)
-        if byte_length(value) is greater than NUP_MAX_HOST_LENGTH then
+        if byte_length_exceeds(value, NUP_MAX_HOST_LENGTH) then
             give back no
         end
         if length(value) is less than 4 then
@@ -2147,7 +2160,7 @@ module net_uri_parse
         // Enforce the reg-name/IP-literal length cap before any per-byte scan
         // or normalization so a 1 MiB URI host fails in constant interpreter
         // work rather than after scanning the whole component.
-        if byte_length(host) is greater than NUP_MAX_HOST_LENGTH then
+        if byte_length_exceeds(host, NUP_MAX_HOST_LENGTH) then
             refuse("a host exceeds maximum length of " + to_text(NUP_MAX_HOST_LENGTH))
         end
         if starts_with(host, "[") then
@@ -2527,36 +2540,26 @@ module net_uri_parse
         if value is "" then
             give back nothing
         end
-        if byte_length(value) is greater than NUP_MAX_PORT_LENGTH then
+        if byte_length_exceeds(value, NUP_MAX_PORT_LENGTH) then
             if regex.is_match(value, "\\A[0-9]+\\z") then
                 refuse("port exceeds maximum length of " + to_text(NUP_MAX_PORT_LENGTH))
             end
             refuse("invalid port '" + escape_diagnostic(text.slice(value, 0, NUP_MAX_DIAGNOSTIC_LENGTH)) + "'")
         end
-        set nup_port_data to bytes.from_text(value)
-        set nup_port_total to length(nup_port_data)
-        set nup_port_index to 0
-        while nup_port_index is less than nup_port_total
-            if nup_port_data[nup_port_index] is less than 48 or nup_port_data[nup_port_index] is greater than 57 then
-                refuse("invalid port '" + escape_diagnostic(value) + "'")
-            end
-            set nup_port_index to nup_port_index + 1
+        // Validate digits and strip arbitrary leading-zero runs with native,
+        // host-bounded scans before any numeric conversion. This removes the
+        // per-byte interpreter loops that a near-cap 64 KiB port could use to
+        // burn VM iterations while preserving canonical leading-zero parsing.
+        if not regex.is_match(value, "\\A[0-9]+\\z") then
+            refuse("invalid port '" + escape_diagnostic(value) + "'")
         end
-        set nup_port_first to 0
-        while nup_port_first is less than nup_port_total
-            if nup_port_data[nup_port_first] is not 48 then
-                break
-            end
-            set nup_port_first to nup_port_first + 1
-        end
-        if nup_port_first is nup_port_total then
+        set nup_port_digits to regex.replace(value, "\\A0+", "")
+        if nup_port_digits is "" then
             give back 0
         end
-        set nup_port_significant to nup_port_total - nup_port_first
-        if nup_port_significant is greater than 5 then
+        if length(nup_port_digits) is greater than 5 then
             refuse("port is outside 0 to 65535")
         end
-        set nup_port_digits to text.slice(value, nup_port_first, nup_port_significant)
         set nup_port_number to to_number(nup_port_digits)
         if nup_port_number is greater than 65535 then
             refuse("port is outside 0 to 65535")
@@ -2881,7 +2884,7 @@ module net_uri_parse
         if not is_text(query_text) then
             refuse("query expects a text query string")
         end
-        if byte_length(query_text) is greater than NUP_MAX_QUERY_LENGTH then
+        if byte_length_exceeds(query_text, NUP_MAX_QUERY_LENGTH) then
             refuse("query exceeds maximum length of " + to_text(NUP_MAX_QUERY_LENGTH))
         end
         query_pair_count_bounded(query_text)
@@ -2923,7 +2926,7 @@ module net_uri_parse
             end
             give back text.replace(nup_pd_text, "+", " ")
         end
-        if byte_length(nup_pd_text) is greater than 256 then
+        if byte_length_exceeds(nup_pd_text, 256) then
             if text.index_of(nup_pd_text, "+") is nothing then
                 if regex.is_match(nup_pd_text, "\\A(%[0-9A-Fa-f][0-9A-Fa-f])+\\z") then
                     give back bytes_text_strict(hex.decode(text.replace(nup_pd_text, "%", "")))
@@ -3040,7 +3043,7 @@ module net_uri_parse
         if key is "" then
             give back no
         end
-        if byte_length(key) is less than or equal to 256 then
+        if not byte_length_exceeds(key, 256) then
             set nup_qkrfe_data to bytes.from_text(key)
             set nup_qkrfe_identifier to yes
             set nup_qkrfe_index to 0
@@ -3094,7 +3097,7 @@ module net_uri_parse
         if not is_text(key) then
             refuse("query key must be text")
         end
-        if byte_length(key) is greater than NUP_MAX_COMPONENT_LENGTH then
+        if byte_length_exceeds(key, NUP_MAX_COMPONENT_LENGTH) then
             refuse("query key exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
         end
         if key is "" then
@@ -3106,7 +3109,7 @@ module net_uri_parse
         // All-alphanumeric large keys need no per-byte rewrite; returning the
         // original text preserves case and avoids interpreter loops for
         // multi-megabyte keys that fit the component length cap.
-        if byte_length(key) is greater than 256 then
+        if byte_length_exceeds(key, 256) then
             if regex.is_match(key, "\\A[A-Za-z0-9]+\\z") then
                 give back key
             end
@@ -3194,7 +3197,7 @@ module net_uri_parse
         if not is_text(query_text) then
             refuse("query_pairs expects a text query string")
         end
-        if byte_length(query_text) is greater than NUP_MAX_QUERY_LENGTH then
+        if byte_length_exceeds(query_text, NUP_MAX_QUERY_LENGTH) then
             refuse("query exceeds maximum length of " + to_text(NUP_MAX_QUERY_LENGTH))
         end
         if query_text is "" then
@@ -3307,7 +3310,7 @@ module net_uri_parse
         if not is_text(key) then
             refuse("query key must be text")
         end
-        if byte_length(key) is greater than NUP_MAX_COMPONENT_LENGTH then
+        if byte_length_exceeds(key, NUP_MAX_COMPONENT_LENGTH) then
             refuse("query key exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
         end
         if key is "" then
@@ -3402,7 +3405,7 @@ module net_uri_parse
     end
 
     to percent_decode_component_bytes(value)
-        if byte_length(value) is greater than 256 then
+        if byte_length_exceeds(value, 256) then
             if regex.is_match(value, "\\A(%[0-9A-Fa-f][0-9A-Fa-f]|[^%])*\\z") then
                 give back bytes_text_strict(percent_decode_valid_grammar_text(value))
             end
@@ -3449,7 +3452,7 @@ module net_uri_parse
         // Decode only well-formed %HH sequences and leave stray percent bytes
         // literal. Used on already-decoded inner layers so a literal '%' from
         // single-encoded %25 is not mistaken for a fresh malformed escape.
-        if byte_length(value) is greater than 256 then
+        if byte_length_exceeds(value, 256) then
             if text.index_of(value, "%") is nothing then
                 give back value
             end
@@ -3971,7 +3974,7 @@ module net_uri_parse
         if not is_text(value) then
             refuse(nup_vuac_label + " must be text")
         end
-        if byte_length(value) is greater than NUP_MAX_COMPONENT_LENGTH then
+        if byte_length_exceeds(value, NUP_MAX_COMPONENT_LENGTH) then
             refuse(nup_vuac_label + " exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
         end
         reject_raw_literal_whitespace_or_hash(value, nup_vuac_label)
@@ -3979,7 +3982,7 @@ module net_uri_parse
         // Component-specific raw grammar runs identically at every input
         // length (including <=256 bytes) before the decoded pipeline. Large
         // values use host-native regex scans instead of a per-byte loop.
-        if byte_length(value) is greater than 256 then
+        if byte_length_exceeds(value, 256) then
             set nup_vuac_fast_text to value
             if text.index_of(value, "%") is not nothing then
                 set nup_vuac_fast_text to text.replace(value, "%", "")
@@ -4082,7 +4085,7 @@ module net_uri_parse
         if not is_text(value) then
             refuse(nup_vdbc_label + " must be text")
         end
-        if byte_length(value) is greater than NUP_MAX_COMPONENT_LENGTH then
+        if byte_length_exceeds(value, NUP_MAX_COMPONENT_LENGTH) then
             refuse(nup_vdbc_label + " exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
         end
         give back validate_recursive_decoded_bytes_bounded(value, nup_vdbc_label, NUP_DECODE_MODE_SAFE_BOUNDARY, max_passes)
@@ -4100,7 +4103,7 @@ module net_uri_parse
         if not is_text(value) then
             refuse(nup_vdcls_label + " must be text")
         end
-        if byte_length(value) is greater than NUP_MAX_COMPONENT_LENGTH then
+        if byte_length_exceeds(value, NUP_MAX_COMPONENT_LENGTH) then
             refuse(nup_vdcls_label + " exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
         end
         give back validate_recursive_decoded_bytes_bounded(value, nup_vdcls_label, NUP_DECODE_MODE_CLI_SAFE, max_passes)
@@ -4160,7 +4163,7 @@ module net_uri_parse
         if not is_text(value) then
             refuse(nup_dqc_label + " must be text")
         end
-        if byte_length(value) is greater than NUP_MAX_COMPONENT_LENGTH then
+        if byte_length_exceeds(value, NUP_MAX_COMPONENT_LENGTH) then
             refuse(nup_dqc_label + " exceeds maximum length of " + to_text(NUP_MAX_COMPONENT_LENGTH))
         end
         // Recursive control/Unicode validation runs in one linear traversal
@@ -4242,44 +4245,44 @@ module net_uri_parse
 
         validate_credential_consistency(nup_fmt_userinfo, nup_fmt_username, nup_fmt_password)
         if nup_fmt_scheme is not nothing then
-            if byte_length(nup_fmt_scheme) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(nup_fmt_scheme, NUP_MAX_URI_LENGTH) then
                 refuse("scheme exceeds maximum length")
             end
         end
         if nup_fmt_authority is not nothing then
-            if byte_length(nup_fmt_authority) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(nup_fmt_authority, NUP_MAX_URI_LENGTH) then
                 refuse("authority exceeds maximum length")
             end
         end
         if nup_fmt_userinfo is not nothing then
-            if byte_length(nup_fmt_userinfo) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(nup_fmt_userinfo, NUP_MAX_URI_LENGTH) then
                 refuse("userinfo exceeds maximum length")
             end
         end
         if nup_fmt_username is not nothing then
-            if byte_length(nup_fmt_username) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(nup_fmt_username, NUP_MAX_URI_LENGTH) then
                 refuse("username exceeds maximum length")
             end
         end
         if nup_fmt_password is not nothing then
-            if byte_length(nup_fmt_password) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(nup_fmt_password, NUP_MAX_URI_LENGTH) then
                 refuse("password exceeds maximum length")
             end
         end
         if nup_fmt_host is not nothing then
-            if byte_length(nup_fmt_host) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(nup_fmt_host, NUP_MAX_URI_LENGTH) then
                 refuse("host exceeds maximum length")
             end
         end
         if nup_fmt_port is not nothing then
             if is_text(nup_fmt_port) then
-                if byte_length(nup_fmt_port) is greater than NUP_MAX_URI_LENGTH then
+                if byte_length_exceeds(nup_fmt_port, NUP_MAX_URI_LENGTH) then
                     refuse("port exceeds maximum length")
                 end
             end
         end
         if nup_fmt_path is not nothing then
-            if byte_length(nup_fmt_path) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(nup_fmt_path, NUP_MAX_URI_LENGTH) then
                 refuse("path exceeds maximum length")
             end
             if text.count(nup_fmt_path, "/") is greater than or equal to NUP_MAX_PATH_SEGMENTS then
@@ -4287,12 +4290,12 @@ module net_uri_parse
             end
         end
         if nup_fmt_query is not nothing then
-            if byte_length(nup_fmt_query) is greater than NUP_MAX_QUERY_LENGTH then
+            if byte_length_exceeds(nup_fmt_query, NUP_MAX_QUERY_LENGTH) then
                 refuse("query exceeds maximum length of " + to_text(NUP_MAX_QUERY_LENGTH))
             end
         end
         if nup_fmt_fragment is not nothing then
-            if byte_length(nup_fmt_fragment) is greater than NUP_MAX_URI_LENGTH then
+            if byte_length_exceeds(nup_fmt_fragment, NUP_MAX_URI_LENGTH) then
                 refuse("fragment exceeds maximum length")
             end
         end
@@ -4467,7 +4470,7 @@ module net_uri_parse
         if not is_text(raw) then
             refuse("parse_uri expects a text URI")
         end
-        if byte_length(raw) is greater than NUP_MAX_URI_LENGTH then
+        if byte_length_exceeds(raw, NUP_MAX_URI_LENGTH) then
             refuse("URI exceeds maximum length of " + to_text(NUP_MAX_URI_LENGTH))
         end
 

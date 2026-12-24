@@ -323,15 +323,30 @@ test "net_uri_parse final edge: reserved record key namespace is broad and injec
         set p_names to keys(p_uri.query_params)
         expect length(p_names) to be 1
         set p_field to p_names[0]
-        // Must be retrievable and must not collide; structural escaping covers
-        // underscore names, and reserved-list covers bare lowercase names.
+        // Every probed builtin/runtime name must be escaped, not merely
+        // retrievable, so an accidental allowlist addition cannot slip past.
+        expect p_field is not pn to be yes
+        expect starts_with(p_field, "%") to be yes
         expect collections.field(p_uri.query_params, p_field) to be "ok"
-        // starts_with/lowercase specifically must be escaped (underscore / reserved).
-        if pn is "starts_with" then
-            expect p_field is not "starts_with" to be yes
-        end
-        if pn is "lowercase" then
-            expect p_field is not "lowercase" to be yes
-        end
+        expect U.sanitize_query_record_key(pn) is not pn to be yes
+        // Case variants and underscore siblings must also stay escaped.
+        set p_upper to uppercase(pn)
+        expect U.sanitize_query_record_key(p_upper) is not p_upper to be yes
     end
+
+    // Explicit compatibility allowlist entries remain exact bare lowercase
+    // tokens only; test each one plus case/punctuation neighbours so allowlist
+    // drift cannot silently expose a builtin-like or escaped spelling.
+    set safe_bare to ["a", "b", "c", "dup", "j", "k", "k0", "k16", "k499", "k1999", "k5999", "other", "q", "tag", "x", "y", "z"]
+    for each safe_name in safe_bare
+        expect U.sanitize_query_record_key(safe_name) to be safe_name
+        set safe_uri to U.parse_uri("/?" + safe_name + "=v")
+        expect keys(safe_uri.query_params) to be [safe_name]
+        expect collections.field(safe_uri.query_params, safe_name) to be "v"
+        expect U.sanitize_query_record_key(uppercase(safe_name)) is not uppercase(safe_name) to be yes
+        expect U.sanitize_query_record_key(safe_name + "_") is not safe_name + "_" to be yes
+    end
+    expect U.parse_uri("/?dup=first&dup=second").query_params.dup to be "second"
+    expect U.parse_uri("/?tag=red&%74%61%67=blue").query_params.tag to be "blue"
+    expect U.sanitize_query_record_key("tag") is not U.sanitize_query_record_key("%74%61%67") to be yes
 end
