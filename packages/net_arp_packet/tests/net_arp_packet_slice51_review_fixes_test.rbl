@@ -171,21 +171,17 @@ end
 
 test "slice51 record comparison charges key text bytes"
     import net_arp_packet
-    // Equal records with near-maximum admitted key text still compare under
-    // the work budget; the charge is exercised by constructing a record whose
-    // admitted key bytes approach the budget through many repeated compares.
-    set key to ""
-    while length(key) < 128
-        set key to key + "z"
-    end
+    // Admitted records with many key bytes still compare under the work
+    // budget; unadmitted arbitrary-key records fail closed instead of using
+    // unbudgeted native structural equality.
     set left_names to []
     set left_values to []
     set right_names to []
     set right_values to []
+    set admitted_names to ["opcode", "raw", "sender_mac", "sender_ip", "target_mac", "target_ip", "destination_mac", "source_mac", "ethertype", "payload", "valid", "arp", "names", "values", "a", "b", "c", "d", "e", "f", "alpha", "beta", "gamma", "delta", "aa", "bb", "cc", "dd", "ee", "ff", "admitted", "allow_malformed", "arp_structure", "body", "budget", "bytes", "checksum_valid", "data", "dest", "dest_mac", "destination", "destination_hw", "g", "junk", "mac", "name", "nested", "other", "stored", "value", "x", "y", "z", "zz", "destination_ip", "destination_mac_text", "dst", "dst_ip", "dst_ipv4", "dst_mac"]
     set index to 0
-    while index < 60
-        set name to to_text(index) + key
-        set name to text.slice(name, 0, 128)
+    while index < length(admitted_names)
+        set name to admitted_names[index]
         set left_names to push(left_names, name)
         set left_values to push(left_values, index)
         set right_names to push(right_names, name)

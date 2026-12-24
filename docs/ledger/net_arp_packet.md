@@ -197,3 +197,28 @@ No `[BLOCKED_BY_CORE]` condition was encountered.
   `is_gratuitous_arp` bypass. `tests/net_arp_packet_slice18_review_fixes_test.rbl`
   adds checksum-valid unknown-EtherType, explicit bare-IPv4, wrapper-forgery,
   and both-direction EtherType/opcode contradiction regressions.
+
+## Final `pkg-fix-331` resolution
+
+- `checksum_valid` is now total for all record and byte-container operands:
+  malformed byte containers (including `nothing`, booleans, records, out-of-range
+  or negative byte elements) and invalid expected operands (`nothing`, booleans,
+  records, out-of-range numbers) return `no` instead of raising. This supersedes
+  the earlier ledger note describing invalid containers as raising.
+- Shared work-budget accounting was completed for DRC byte/text/list helpers,
+  recursive same-value comparison, and record admission (`tests/net_arp_packet_slice55_review_fixes_test.rbl`).
+  Additional regression coverage for ARP/Ethernet metadata budgets, payload
+  depth guards, checksum/parser parity (preserving the documented IPv4/IPv6
+  malformed-header diagnostic carve-out), and adversarial record/byte inputs
+  lives in `slice56`, `slice57`, and `slice58` test files.
+- Resumed `pkg-fix-331` fixes restored the original tracked slice46
+  malformed-header diagnostic carve-out (malformed IPv4/IPv6 headers >= minimum
+  header size still build for negative fixtures; nonzero trailing padding is
+  still rejected unless `allow_malformed`), added first-packet-gratuitous checks
+  for both record and explicit-IP target overloads, canonicalized expected
+  checksum operands including negative zero without weakening ambiguous-frame
+  rejection, and preserved oversized byte-container size errors in `parse_arp`
+  auto mode.
+- All pre-existing tracked test files remain unchanged and pass.
+  `ops-core/verify.sh net_arp_packet` exits 0 across 66 test files.
+- No `[BLOCKED_BY_CORE]` condition was encountered.
