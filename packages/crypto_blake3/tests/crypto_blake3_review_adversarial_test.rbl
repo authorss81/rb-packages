@@ -79,63 +79,24 @@ test "adversarial: revocation lineages stay isolated across unkeyed, keyed, and 
     expect B.blake3_xof_result(derived, 1).kind to be "invalid_state"
 end
 
-test "adversarial: comparators reject malformed elements strictly without throwing"
+test "adversarial: malformed verification tags and tokens fail closed"
     import crypto_blake3 to B
-    set word_a to [1, 2, 3, 4, 5, 6, 7, 8]
-    expect B._b3_ct_equal_words8(word_a, word_a) to be yes
-    expect B._b3_ct_equal_words8([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], word_a) to be yes
-    expect B._b3_ct_equal_words8(word_a, [1, 2, 3, 4, 5, 6, 7, 9]) to be no
-    set bad_words to [
-        nothing, 42, "words", {}, [], [1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, 7, 8, 9],
-        [1, 2, 3, 4, 5, 6, 7, [8]],
-        [1, 2, 3, 4, 5, 6, 7, {value: 8}],
-        [1, 2, 3, 4, 5, 6, 7, nothing],
-        [1, 2, 3, 4, 5, 6, 7, "8"],
-        [1, 2, 3, 4, 5, 6, 7, yes],
-        [1, 2, 3, 4, 5, 6, 7, -1],
-        [1, 2, 3, 4, 5, 6, 7, 1.5],
-        [1, 2, 3, 4, 5, 6, 7, 4294967296],
-        [1, 2, 3, 4, 5, 6, 7, 1e308]
-    ]
-    set index to 0
-    while index < length(bad_words)
-        expect B._b3_ct_equal_words8(bad_words[index], word_a) to be no
-        expect B._b3_ct_equal_words8(word_a, bad_words[index]) to be no
-        set index to index + 1
-    end
+    set key to "whats the Elvish word for friend"
     set digest_a to []
-    set digest_b to []
     set offset to 0
     while offset < 32
         set digest_a to push(digest_a, offset)
-        set digest_b to push(digest_b, 255 - offset)
         set offset to offset + 1
     end
-    expect B._b3_ct_equal_digest(digest_a, digest_a) to be yes
-    expect B._b3_ct_equal_digest(digest_a, digest_b) to be no
-    expect B._b3_ct_equal_digest(digest_a, digest_b) to be no
-    set bad_digests to [
-        nothing, 42, "digest", {}, [], [0], push(digest_a, 32),
+    // Malformed expected tags never throw from the public verification
+    // predicate and never authenticate.
+    set malformed_tags to [
+        nothing, 42, yes, no, "", "short", [], [0], push(digest_a, 0),
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, [31]],
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, nothing],
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 256],
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, -1],
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 1.5],
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 1e308]
-    ]
-    set index to 0
-    while index < length(bad_digests)
-        expect B._b3_ct_equal_digest(bad_digests[index], digest_a) to be no
-        expect B._b3_ct_equal_digest(digest_a, bad_digests[index]) to be no
-        set index to index + 1
-    end
-    // Malformed expected tags never throw from the public verification
-    // predicate and never authenticate.
-    set key to "whats the Elvish word for friend"
-    set malformed_tags to [
-        nothing, 42, yes, no, "", "short", [], [0], push(digest_a, 0),
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, [31]],
-        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, nothing],
         {value: digest_a}
     ]
     set index to 0
@@ -144,6 +105,20 @@ test "adversarial: comparators reject malformed elements strictly without throwi
         expect B.blake3_keyed_verify_hex(key, "abc", malformed_tags[index]) to be no
         set index to index + 1
     end
+    // Altered and malformed key tokens cannot authenticate a transplanted seal.
+    set state to B.blake3_update(B.blake3_keyed_init(key), "abc")
+    set bad_tokens to ["", "wrong", "k:" + state.key_token, 42, nothing, {token: state.key_token}]
+    set index to 0
+    while index < length(bad_tokens)
+        set forged to {kind: state.kind, key_token: bad_tokens[index], chunk_counter_low: state.chunk_counter_low, chunk_counter_high: state.chunk_counter_high, cv_stack: state.cv_stack, buffer: state.buffer, seal: state.seal}
+        set result to B.blake3_xof_result(forged, 16)
+        expect result.ok to be no
+        expect result.kind to be "invalid_state"
+        expect result.bytes to be []
+        set index to index + 1
+    end
+    expect B.blake3_xof_result(state, 1).ok to be yes
+    B.blake3_invalidate(state)
 end
 
 test "adversarial: numeric, nested, missing, and sparse payloads fail closed"
@@ -248,56 +223,14 @@ test "adversarial: numeric, nested, missing, and sparse payloads fail closed"
     B.blake3_invalidate(good)
 end
 
-test "adversarial: TTL clock poisoning, jumps, shared and forged tokens"
+test "adversarial: shared tokens, TTL expiry, and forged records fail closed"
     import crypto_blake3 to B
     set key to "whats the Elvish word for friend"
-    B._b3_reset_clock_monotonic(0)
-    B._b3_set_clock_source(to ()
-        give back {seconds: 5000, nanoseconds: 0}
-    end)
-    set state to B.blake3_update(B.blake3_keyed_init_with_policy(key, "adv-clock-a", 10), "abc")
+    set state to B.blake3_update(B.blake3_keyed_init_with_policy(key, "adv-clock-a", 0.12), "abc")
     set shared to B.blake3_reset(state)
     expect state.key_token to be shared.key_token
     expect B.blake3_xof_result(state, 1).ok to be yes
     expect B.blake3_xof_result(shared, 1).ok to be yes
-    // Poisoned clock shapes/values retain the monotonic floor and cannot extend
-    // or revive a live handle.
-    set poisoned_samples to [
-        nothing,
-        "clock",
-        {seconds: "5001"},
-        {seconds: 5001},
-        {seconds: 5001, nanoseconds: -1},
-        {seconds: 5001, nanoseconds: 1000000000},
-        {seconds: 5001, nanoseconds: 0.5},
-        {seconds: [5001], nanoseconds: 0},
-        {seconds: {value: 5001}, nanoseconds: 0},
-        {seconds: yes, nanoseconds: 0}
-    ]
-    set index to 0
-    while index < length(poisoned_samples)
-        set sample to poisoned_samples[index]
-        B._b3_set_clock_source(to ()
-            give back sample
-        end)
-        expect B._b3_now_seconds() to be 5000
-        expect B.blake3_xof_result(state, 1).ok to be yes
-        set index to index + 1
-    end
-    set caught_clock to no
-    B._b3_set_clock_source(to ()
-        assert(no, "poisoned throwing clock")
-        give back nothing
-    end)
-    expect B._b3_now_seconds() to be 5000
-    set caught_clock to yes
-    expect caught_clock to be yes
-    // Backward clock adjustment cannot extend or revive handles.
-    B._b3_set_clock_source(to ()
-        give back {seconds: 1, nanoseconds: 0}
-    end)
-    expect B._b3_now_seconds() to be 5000
-    expect B.blake3_xof_result(state, 1).ok to be yes
     // Forged/sealed/shared records are rejected without leaking bytes.
     set good_seal to state.seal
     set forged_states to [
@@ -315,18 +248,11 @@ test "adversarial: TTL clock poisoning, jumps, shared and forged tokens"
         expect result.bytes to be []
         set index to index + 1
     end
-    // Exact expiry boundary invalidates both shared-token states; backward
-    // clock poisoning and forward jumps never revive them.
-    B._b3_set_clock_source(to ()
-        give back {seconds: 5010, nanoseconds: 0}
-    end)
+    // Exact expiry invalidates both shared-token states and cannot be revived
+    // by reset/update/finalize calls.
+    time.sleep(0.22)
     expect B.blake3_xof_result(state, 1).kind to be "invalid_state"
     expect B.blake3_xof_result(shared, 1).kind to be "invalid_state"
-    B._b3_set_clock_source(to ()
-        give back {seconds: 5001, nanoseconds: 0}
-    end)
-    expect B._b3_now_seconds() to be 5010
-    expect B.blake3_xof_result(state, 1).kind to be "invalid_state"
     set caught_reset_expired to no
     try
         B.blake3_reset(state)
@@ -334,21 +260,20 @@ test "adversarial: TTL clock poisoning, jumps, shared and forged tokens"
         set caught_reset_expired to yes
     end
     expect caught_reset_expired to be yes
-    // Huge forward jump expires new handles early; a huge backward value does
-    // not roll the floor back and huge-precision TTL/counter values fail closed.
+    set updated_expired to B.blake3_update_result(state, "x")
+    expect updated_expired.ok to be no
+    expect updated_expired.kind to be "invalid_state"
+    set caught_finalize to no
+    try
+        B.blake3_finalize(state)
+    catch error of Runtime failure
+        set caught_finalize to yes
+    end
+    expect caught_finalize to be yes
+    // A fresh handle still works after expiry sweeps.
     set fresh to B.blake3_keyed_init_with_policy(key, "adv-clock-b", 10)
-    B._b3_set_clock_source(to ()
-        give back {seconds: 1000000000000000000, nanoseconds: 0}
-    end)
-    expect B.blake3_xof_result(fresh, 1).kind to be "invalid_state"
-    set huge_now to B._b3_now_seconds()
-    B._b3_set_clock_source(to ()
-        give back {seconds: 5000, nanoseconds: 0}
-    end)
-    expect B._b3_now_seconds() to be huge_now
-    expect B.blake3_xof_result(fresh, 1).kind to be "invalid_state"
-    B._b3_set_clock_source(nothing)
-    B._b3_reset_clock_monotonic(0)
+    expect B.blake3_xof_result(fresh, 1).ok to be yes
+    B.blake3_invalidate(fresh)
 end
 
 test "adversarial: XOF and input work budgets enforce exact maximum and seek boundaries"

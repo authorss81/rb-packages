@@ -6,19 +6,15 @@ test "mixed-ttl global cap: global pressure never evicts another tenant"
     import crypto_blake3 to B
     set key to "whats the Elvish word for friend"
     set attacker_key to "abcdefghijklmnopqrstuvwxyz012345"
-    set tenant_keys to [
-        key,
-        attacker_key,
-        "0123456789abcdefghijklmnopqrstuv"
-    ]
     set max_registry to B.blake3_limits().key_registry_max
     set base to B.blake3_registry_stats()
     // Fill global capacity across distinct key principals, leaving room for
-    // the two-entry victim bucket below.
+    // the two-entry victim bucket below. Distinct principals keep every
+    // bucket within its fair-share quota.
     set live_other to nothing
     set index to 0
     while index < max_registry - 2
-        set bucket_key to tenant_keys[index % length(tenant_keys)]
+        set bucket_key to B.blake3_hash("mixed-global-fill-" + to_text(index))
         set state to B.blake3_keyed_init_with_policy(bucket_key, "mixed-global-fill-" + to_text(index), 300)
         if index is 0 then
             set live_other to state
@@ -75,6 +71,7 @@ test "mixed-ttl global cap: global pressure never evicts another tenant"
     // Wait past the short handle's TTL.
     set waited to no
     while waited is no
+        time.sleep(0.05)
         set now to time.now()
         set now_s to now.seconds + now.nanoseconds / 1000000000
         if now_s - start_s > 1.2 then

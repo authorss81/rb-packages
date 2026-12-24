@@ -10,7 +10,7 @@ test "adversarial: owner-label spoof cannot quota-squat or evict another key"
     set attacker_key to "whats the Elvish word for friend"
     set victim to B.blake3_update(B.blake3_keyed_init_owned(victim_key, "target-owner"), "victim-data")
     set victim_seal to victim.seal
-    set max_owner to B.blake3_limits().key_owner_max
+    set max_owner to B.blake3_limits().key_principal_quota
     set attacker_handles to []
     set index to 0
     while index < max_owner
@@ -50,11 +50,11 @@ test "adversarial: shared key across owner labels shares one principal quota"
     import crypto_blake3 to B
     set shared_key to "whats the Elvish word for friend"
     set victim to B.blake3_update(B.blake3_keyed_init_owned(shared_key, "victim-label"), "abc")
-    set max_owner to B.blake3_limits().key_owner_max
+    set max_owner to B.blake3_limits().key_principal_quota
     set attacker_handles to []
     set index to 0
     // Span multiple labels to show owner labels cannot multiply the same key's
-    // allowance beyond key_owner_max.
+    // allowance beyond the per-principal fair share quota.
     while index < max_owner - 1
         set label to "attacker-label-" + to_text(index % 4)
         set attacker_handles to push(attacker_handles, B.blake3_keyed_init_owned(shared_key, label))

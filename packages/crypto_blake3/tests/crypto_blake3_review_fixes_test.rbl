@@ -106,7 +106,7 @@ test "review fixes: owner-label squatting is isolated and saturation fails close
     import crypto_blake3 to B
     set attacker_key to "whats the Elvish word for friend"
     set victim_key to "abcdefghijklmnopqrstuvwxyz012345"
-    set max_owner to B.blake3_limits().key_owner_max
+    set max_owner to B.blake3_limits().key_principal_quota
     set handles to []
     set index to 0
     while index < max_owner

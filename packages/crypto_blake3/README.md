@@ -45,9 +45,15 @@ byte encoding of the state (kind, opaque key handle, counters, chaining-value
 stack, pending buffer length, and the complete pending buffer bytes).
 The seal key and the
 per-owner key-handle registry live in a module-private vault created at module
-load. No module property or callable factory exposes that vault, so consumers
-can read a state record and its seal but cannot recompute a valid seal for a
-tampered record, reset the secret, or mint a state accepted by the real vault.
+load. Every internal helper (including state guards, vault operations, clock
+sampling, and random-source validation) is a module-scope closure variable, not
+a callable module function; no module property, index, or callable factory
+exposes the vault or any `_b3_*` helper, and no clock-injection or
+revocation-seeding test seam exists in production. Consumers can read a state
+record and its seal but cannot call internal guards to recover `key_words`,
+recompute a valid seal for a tampered record, reset the secret, reset the
+monotonic clock, force unkeyed epoch rollover, or mint a state accepted by the
+real vault.
 Structural validation remains fail-closed: unexpected fields (including any
 raw `key` field), malformed counters/stacks/buffers, malformed UTF-8 key
 handles (including host-smuggled unpaired surrogates), unknown or cross-mode
@@ -132,22 +138,40 @@ including repeated genuine states, forged or tampered records, guessed seals,
 and any changed public field or pending-buffer byte -- recomputes the full
 keyed BLAKE3 MAC over its canonical bytes, so there is no cache-hit fast path
 that could confirm byte guesses. Expired handles are scrubbed on
-verification and resolution.
+verification and resolution. State verification authenticates the complete
+keyed seal before sampling the clock or sweeping the registry, so forged or
+tampered state records cannot advance shared clock failure/stall counters or
+mutate key handles.
 
 Key handles are bounded per key-material principal and by TTL:
-`B3_KEY_OWNER_MAX = 256` live handles per distinct key, `B3_KEY_TTL_SECONDS =
-300` by default, `B3_KEY_TTL_MAX_SECONDS = 3600` as the enforced maximum, and
-the global backstop `B3_KEY_REGISTRY_MAX = 512`. Quota buckets bind to a
-private-key MAC fingerprint of the key words, not to caller-supplied owner
-labels, so arbitrary labels cannot multiply a caller's allowance or let one key
-squat a victim label's quota; owner labels remain per-entry metadata for scoped
-diagnostics. Expired handles are scrubbed on the verification and resolution
-paths as well as on registration and size checks, so probing expired states
-cannot retain key material. Capacity is fail-closed: at the per-key cap
-registration raises `key_owner_limit`, and when the global registry is full it
-raises `key_registry_limit`. Live authenticated handles, including reset and
-update descendants sharing a handle, are never silently evicted or revoked;
-callers must explicitly invalidate unused states or wait for TTL expiry.
+`B3_KEY_PRINCIPAL_QUOTA = 64` is the per-principal ceiling,
+`B3_KEY_MIN_PRINCIPALS = 8` remains the documented independent-principal floor,
+`B3_KEY_OWNER_MAX = 256` UTF-8 bytes for an owner-label metadata value,
+`B3_KEY_TTL_SECONDS = 300` by default, `B3_KEY_TTL_MAX_SECONDS = 3600` as the
+enforced maximum, and the global backstop `B3_KEY_REGISTRY_MAX = 512`. Quota
+buckets bind to a private-key MAC fingerprint of the key words, not to
+caller-supplied owner labels, so arbitrary labels cannot multiply a caller's
+allowance or let one key squat a victim label's quota; owner labels remain
+per-entry metadata for scoped diagnostics. To prevent a small set of
+principals from pinning the entire global pool, the effective per-principal
+cap is also capped by a dynamic proportional fair share that shrinks as more
+distinct principals become active, reserving capacity for newcomers while
+still allowing the global registry to fill across many distinct principals.
+TTL expiry is measured against a non-decreasing wall-clock floor: backward
+clock steps and persistent stalls fail closed (`clock_unavailable`) instead of
+freezing time and extending handle lifetimes. Equal timestamps within one OS
+clock tick or under rapid probing are coalesced rather than treated as clock
+failures, so a coarse clock cannot be poisoned into a shared-key availability
+DoS; only a sustained stall over `B3_CLOCK_STALL_SAMPLE_LIMIT` consecutive
+samples fails closed. Expired handles are scrubbed on
+the verification and resolution paths as well as on registration and size
+checks, so probing expired states cannot retain key material. Capacity is
+fail-closed: at the per-principal fair-share cap registration raises
+`key_owner_limit`, and when the global registry is full it raises
+`key_registry_limit` without evicting foreign principals. Live authenticated
+handles, including reset and update descendants sharing a handle, are never
+silently evicted or revoked; callers must explicitly invalidate unused states
+or wait for TTL expiry.
 `blake3_registry_stats()` sweeps expired handles before reporting read-only
 `{handles, owners}` counts without exposing tokens, key words, or bucket
 identities; globally `owners` counts live key-principal buckets, while an
@@ -200,18 +224,19 @@ handle (including reset/update descendants) fail closed with `invalid_state` in
 revokes the state's unique lineage handle, so the original record with its
 pending plaintext buffer and any reset/update descendants sharing that handle
 are likewise rejected by every hasher API; unrelated unkeyed lineages remain
-usable while the bounded revocation window is below capacity. To prevent the
-process-wide revocation table from being exhausted and to keep invalidation
-from ever failing open, the current-epoch revocation window is capped at
-`B3_REVOKED_UNKEYED_MAX = 4096` tokens; when it is full, invalidation advances
-the unkeyed epoch, clears the window, and permanently rejects every older
-unkeyed lineage handle fail-closed (freshly minted unkeyed states use the new
-epoch). Invalidation never fails with a table-full error or leaves the
-requested plaintext state usable. Because public state records are immutable values, revocation is
-enforced at every guard/API entry point and the returned marker is fully
-zeroized; the original caller-held immutable record cannot be mutated in place,
-but its plaintext buffer is inaccessible through every hasher API. The marker
-itself is rejected by every hasher API instead of being silently reused.
+usable regardless of how many other lineages were invalidated. Revocation is
+recorded in a bounded exact tombstone set (`B3_UNKEYED_REVOKED_MAX = 1024`,
+bucket-indexed without probabilistic false positives) and never evicts
+historical tombstones, so a retained copy of an invalidated state cannot
+become valid again after arbitrary later invalidations and no unrelated live
+unkeyed state can be falsely rejected. If the bounded revocation set is full,
+a new unkeyed invalidation fails closed with the typed `revocation_limit`
+error; core hashing, XOF, and fresh unkeyed states remain usable. Because
+public state records are immutable values, revocation is enforced at every
+guard/API entry point and the returned marker is fully zeroized; the original
+caller-held immutable record cannot be mutated in place, but its plaintext
+buffer is inaccessible through every hasher API. The marker itself is rejected
+by every hasher API instead of being silently reused.
 
 `blake3_keyed_xof_result(key, data, output_length, seek)` validates the output
 length and seek range before validating the key or hashing data, matching the
@@ -230,8 +255,9 @@ instead of panicking or producing partial output:
   `2^64 - 1`;
 - `invalid_state`, `invalid_data`, and `invalid_byte` for malformed records,
   containers, and byte values;
-- `invalid_owner`, `invalid_ttl`, `key_owner_limit`, and `key_registry_limit`
-  for invalid key-handle ownership policies or exhausted fail-closed bounds.
+- `invalid_owner`, `invalid_ttl`, `key_owner_limit`, `key_registry_limit`,
+  and `revocation_limit` for invalid key-handle ownership policies or
+  exhausted fail-closed bounds (including the bounded unkeyed revocation set).
 
 The non-throwing companion `blake3_xof_result(state_or_data, output_length,
 seek)` returns either `{ok: yes, kind: "ok", detail: "", bytes: [...]}` or
@@ -245,7 +271,10 @@ throwing.
 `blake3_limits()` returns the active policy as a record
 (`max_output_bytes`, `max_input_bytes`, `max_seek`, `key_length`,
 `state_fields`, `state_kinds`, `key_registry_max`, `key_owner_max`,
-`key_ttl_seconds`, `key_ttl_max_seconds`, and the BLAKE3 mode flags).
+`key_ttl_seconds`, `key_ttl_max_seconds`, `unkeyed_revoked_max`,
+`unkeyed_revocation_buckets`, and the BLAKE3 mode flags; legacy
+`unkeyed_revoked_bloom_bits`/`unkeyed_revoked_bloom_hashes` fields remain for
+wire compatibility even though revocation now uses the bounded exact set).
 `blake3_registry_stats()` sweeps expired handles first and returns a
 secret-free snapshot `{handles, owners}` of live key handles; globally `owners`
 counts live key-principal buckets, and an optional owner label scopes the
@@ -319,8 +348,8 @@ The test suite covers:
   invalidation markers and real key registry erasure, per-owner/TTL registry
   isolation and DoS attribution, key-principal quota isolation against
   unauthenticated owner-label squatting and multi-label quota multiplication,
-  fail-closed live-handle survival across global saturation, bounded unkeyed
-  revocation saturation without fail-open, live registry stats sweeping,
+  fail-closed live-handle survival across global saturation, permanent unkeyed
+  revocation saturation without historical replay or fail-open, live registry stats sweeping,
   expiry scrubbing on the verify and resolve paths, and seal-cache scrubbing, rejection of `nothing` where a state is
   required, keyed verify positive/negative coverage, exhaustive 8-bit XOR
   equivalence, counter overflow and the `2^64 - 1` / `2^64 - 2` boundary with

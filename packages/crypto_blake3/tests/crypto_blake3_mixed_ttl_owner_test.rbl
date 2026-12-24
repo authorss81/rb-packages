@@ -5,7 +5,7 @@
 test "mixed-ttl owner cap: surviving earlier expiry is not masked by replacement"
     import crypto_blake3 to B
     set key to "whats the Elvish word for friend"
-    set max_owner to B.blake3_limits().key_owner_max
+    set max_owner to B.blake3_limits().key_principal_quota
     set base to B.blake3_registry_stats()
     // Oldest handle (long TTL) becomes the eviction victim.
     set victim to B.blake3_update(B.blake3_keyed_init_with_policy(key, "mixed-owner-cap", 10), "oldest")

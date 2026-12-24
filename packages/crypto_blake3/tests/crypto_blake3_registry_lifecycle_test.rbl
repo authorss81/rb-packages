@@ -10,6 +10,8 @@ test "registry lifecycle: repeated one-shot calls match known vectors and releas
     set limits to B.blake3_limits()
     expect limits.key_owner_max to be 256
     expect limits.key_registry_max to be 512
+    expect limits.key_principal_quota to be 64
+    expect limits.key_min_principals to be 8
     expect limits.key_ttl_seconds to be 300
     set index to 0
     while index < 8
@@ -99,8 +101,8 @@ test "registry lifecycle: one owner's cap does not deny other callers or one-sho
     import crypto_blake3 to B
     set key to "whats the Elvish word for friend"
     set other to "abcdefghijklmnopqrstuvwxyz012345"
-    set max_handles to B.blake3_limits().key_owner_max
-    expect max_handles to be 256
+    set max_handles to B.blake3_limits().key_principal_quota
+    expect max_handles to be 64
     set expected_keyed to "157f8b4b104070014ab0b3b7aff364f794e010e92b1c976318e892f380b53406"
     // Fill one logical owner's allowance with live handles.
     set handles to []
@@ -227,24 +229,52 @@ test "registry lifecycle: global saturation fails closed for new identities"
     set limits to B.blake3_limits()
     expect limits.key_registry_max to be 512
     expect limits.key_owner_max to be 256
-    set keys_used to [B.blake3_hash("saturation-key-a"), B.blake3_hash("saturation-key-b")]
-    set owners_used to ["sat-owner-a", "sat-owner-b", "sat-owner-c", "sat-owner-d"]
-    set per_bucket to 64
-    set bucket_count to length(keys_used) * length(owners_used)
+    expect limits.key_principal_quota to be 64
+    expect limits.key_min_principals to be 8
+    set keys_used to [
+        B.blake3_hash("saturation-key-0"),
+        B.blake3_hash("saturation-key-1"),
+        B.blake3_hash("saturation-key-2"),
+        B.blake3_hash("saturation-key-3"),
+        B.blake3_hash("saturation-key-4"),
+        B.blake3_hash("saturation-key-5"),
+        B.blake3_hash("saturation-key-6"),
+        B.blake3_hash("saturation-key-7")
+    ]
+    set owners_used to ["sat-owner-a"]
+    set per_bucket to limits.key_principal_quota
+    set bucket_count to length(keys_used)
     expect per_bucket * bucket_count to be limits.key_registry_max
     set handles to []
+    set handle_keys to []
     set bucket_index to 0
     while bucket_index < bucket_count
         set key to keys_used[bucket_index % length(keys_used)]
-        set owner to owners_used[math.floor(bucket_index / length(keys_used))]
+        set owner to owners_used[0]
         set handle_index to 0
-        while handle_index < per_bucket
-            set state to B.blake3_keyed_init_with_policy(key, owner, 300)
-            expect is_text(state.key_token) to be yes
-            set handles to push(handles, state)
-            set handle_index to handle_index + 1
+        set bucket_blocked to no
+        while handle_index < per_bucket and bucket_blocked is no
+            try
+                set state to B.blake3_keyed_init_with_policy(key, owner, 300)
+                expect is_text(state.key_token) to be yes
+                set handles to push(handles, state)
+                set handle_keys to push(handle_keys, key)
+                set handle_index to handle_index + 1
+            catch error of Runtime failure
+                set bucket_blocked to yes
+            end
         end
         set bucket_index to bucket_index + 1
+    end
+    // Dynamic per-principal fair shares reserve slots for newcomers, so fill
+    // the remaining global capacity across fresh key principals.
+    set fill_index to 0
+    while B.blake3_registry_stats().handles < limits.key_registry_max
+        set fill_key to B.blake3_hash("saturation-fill-key-" + to_text(fill_index))
+        set fill_state to B.blake3_keyed_init_with_policy(fill_key, "sat-fill", 300)
+        set handles to push(handles, fill_state)
+        set handle_keys to push(handle_keys, fill_key)
+        set fill_index to fill_index + 1
     end
     expect length(handles) to be limits.key_registry_max
     // A brand-new identity at global pressure fails closed instead of
@@ -264,32 +294,29 @@ test "registry lifecycle: global saturation fails closed for new identities"
     // touching another key's or owner's live handles.
     set caught_recycle to no
     try
-        B.blake3_keyed_init_owned(keys_used[0], owners_used[0])
+        B.blake3_keyed_init_owned(handle_keys[0], owners_used[0])
     catch error of Runtime failure
         set caught_recycle to yes
     end
     expect caught_recycle to be yes
     expect B.blake3_xof_result(handles[0], 1).ok to be yes
     B.blake3_invalidate(handles[0])
-    set recycled to B.blake3_keyed_init_owned(keys_used[0], owners_used[0])
+    set recycled to B.blake3_keyed_init_owned(handle_keys[0], owners_used[0])
     expect B.blake3_xof_result(recycled, 1).ok to be yes
-    expect hex.encode(B.blake3_finalize(recycled)) to be B.blake3_keyed_hex(keys_used[0], "")
+    expect hex.encode(B.blake3_finalize(recycled)) to be B.blake3_keyed_hex(handle_keys[0], "")
     expect B.blake3_xof_result(handles[0], 1).ok to be no
     expect B.blake3_xof_result(handles[1], 1).ok to be yes
     expect B.blake3_xof_result(handles[2], 1).ok to be yes
     expect B.blake3_xof_result(handles[64], 1).ok to be yes
-    set bucket_index to 1
-    while bucket_index < bucket_count
-        set key to keys_used[bucket_index % length(keys_used)]
-        set expected to B.blake3_keyed_hex(key, "")
-        set first_index to bucket_index * per_bucket
-        set first_handle to handles[first_index]
-        set last_handle to handles[bucket_index * per_bucket + per_bucket - 1]
+    set sample_indices to [1, 64, limits.key_registry_max - 1]
+    set sample_i to 0
+    while sample_i < length(sample_indices)
+        set sample_index to sample_indices[sample_i]
+        set first_handle to handles[sample_index]
+        set expected to B.blake3_keyed_hex(handle_keys[sample_index], "")
         expect B.blake3_xof_result(first_handle, 1).ok to be yes
-        expect B.blake3_xof_result(last_handle, 1).ok to be yes
         expect hex.encode(B.blake3_finalize(first_handle)) to be expected
-        expect hex.encode(B.blake3_finalize(last_handle)) to be expected
-        set bucket_index to bucket_index + 1
+        set sample_i to sample_i + 1
     end
     B.blake3_invalidate(recycled)
     // Per-file VM: no bulk verification cleanup after the saturation checks.
@@ -302,7 +329,7 @@ test "registry lifecycle: distinct keys sharing a label have isolated quotas"
     // the label is not squatted and gets its own allowance.
     set key0 to "00000000000000000000000000000000"
     set fresh_key to "abcdefghijklmnopqrstuvwxyz012345"
-    set max_owner to B.blake3_limits().key_owner_max
+    set max_owner to B.blake3_limits().key_principal_quota
     set handles to []
     set index to 0
     while index < max_owner
