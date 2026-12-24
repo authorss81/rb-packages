@@ -640,11 +640,14 @@ module cli_text_wrap
         give back length(value)
     end
 
-    to _ctw_ansi_string_end(value, start)
+    to _ctw_ansi_string_end(value, start, allow_bel)
         set ctw_as_index to start
         while ctw_as_index < length(value)
             set ctw_as_char to text.slice(value, ctw_as_index, 1)
-            if ctw_as_char is CTW_BEL or ctw_as_char is CTW_C1_ST then
+            if ctw_as_char is CTW_C1_ST then
+                give back ctw_as_index + 1
+            end
+            if allow_bel and ctw_as_char is CTW_BEL then
                 give back ctw_as_index + 1
             end
             if ctw_as_char is CTW_ESC and ctw_as_index + 1 < length(value) then
@@ -668,8 +671,11 @@ module cli_text_wrap
             if ctw_ae_next is "[" then
                 give back _ctw_ansi_csi_end(value, ctw_ae_next_index + 1)
             end
-            if ctw_ae_next is "]" or ctw_ae_next is "P" or ctw_ae_next is "X" or ctw_ae_next is "^" or ctw_ae_next is "_" then
-                give back _ctw_ansi_string_end(value, ctw_ae_next_index + 1)
+            if ctw_ae_next is "]" then
+                give back _ctw_ansi_string_end(value, ctw_ae_next_index + 1, yes)
+            end
+            if ctw_ae_next is "P" or ctw_ae_next is "X" or ctw_ae_next is "^" or ctw_ae_next is "_" then
+                give back _ctw_ansi_string_end(value, ctw_ae_next_index + 1, no)
             end
             set ctw_ae_next_code to _ctw_char_code(ctw_ae_next)
             if ctw_ae_next_code < 32 or ctw_ae_next_code > 126 then
@@ -695,8 +701,11 @@ module cli_text_wrap
         if ctw_ae_char is CTW_C1_CSI then
             give back _ctw_ansi_csi_end(value, index + 1)
         end
-        if ctw_ae_char is CTW_C1_DCS or ctw_ae_char is CTW_C1_SOS or ctw_ae_char is CTW_C1_OSC or ctw_ae_char is CTW_C1_PM or ctw_ae_char is CTW_C1_APC then
-            give back _ctw_ansi_string_end(value, index + 1)
+        if ctw_ae_char is CTW_C1_OSC then
+            give back _ctw_ansi_string_end(value, index + 1, yes)
+        end
+        if ctw_ae_char is CTW_C1_DCS or ctw_ae_char is CTW_C1_SOS or ctw_ae_char is CTW_C1_PM or ctw_ae_char is CTW_C1_APC then
+            give back _ctw_ansi_string_end(value, index + 1, no)
         end
         give back index
     end
