@@ -95,7 +95,9 @@ test "excessive parameters are rejected before allocation"
     expect huge_output.error_code to be "output_overflow"
     set high_memory to S.scrypt_params_validate(4294967296, 1, 1, 16)
     expect high_memory.ok to be no
-    expect high_memory.error_code to be "memory_limit"
+    expect high_memory.error_code to be "n_overflow"
+    set high_verify to S.scrypt_kdf_result("password", "salt", 4294967296, 1, 1, 16)
+    expect high_verify.kind to be "n_overflow"
 end
 
 test "the non-throwing result companion preserves typed errors"

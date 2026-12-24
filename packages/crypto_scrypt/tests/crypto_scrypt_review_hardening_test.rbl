@@ -109,7 +109,8 @@ test "review: primitive helpers reject invalid types, ranges, and non-finite val
     expect S._s2_is_power_of_two(yes) to be no
     expect S._s2_is_power_of_two(1.5) to be no
     expect S._s2_is_power_of_two(0) to be no
-    expect S._s2_is_power_of_two(4294967296) to be yes
+    expect S._s2_is_power_of_two(2147483648) to be yes
+    expect S._s2_is_power_of_two(4294967296) to be no
     expect S._s2_is_power_of_two(8589934592) to be no
     expect S._s2_is_power_of_two(1e308) to be no
 end
@@ -129,9 +130,10 @@ test "review: verification work ceilings are caller-configurable but hard-capped
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected, 1, 1.5).kind to be "bad_parameter"
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected, 1, "16").kind to be "bad_parameter"
     expect S.scrypt_verify_result("password", "NaCl", 16, 1, 1, expected, 1, yes).kind to be "bad_parameter"
-    // The default ceiling is aligned with 131,072; explicit caps can lower
-    // it, and values above the hard ceiling clamp to 131,072.
-    expect S._s2_verify_error(16384, 8, 1) to be []
+    // The default ceiling is anchored at 512 work units; explicit caps can
+    // raise it up to the 262,144 hard ceiling.
+    expect S._s2_verify_error(16384, 8, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(512, 1, 1) to be []
     expect S._s2_verify_error(16384, 8, 1, 131072) to be []
     expect S._s2_verify_error(16384, 8, 1, 999999999) to be []
     expect S._s2_verify_error(16384, 8, 1, 131071)[0] to be "work_limit"
@@ -251,8 +253,8 @@ test "review: internal verification ceiling fails closed on adversarial paramete
     expect S._s2_verify_error(2, 1024, 1)[0] to be "work_limit"
     expect S._s2_verify_error(2, 129, 1)[0] to be "work_limit"
     expect S._s2_verify_error(2, 128, 1) to be []
-    expect S._s2_verify_error(1e308, 1, 1)[0] to be "bad_parameter"
-    expect S._s2_verify_error(4294967296, 1, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(1e308, 1, 1)[0] to be "n_overflow"
+    expect S._s2_verify_error(4294967296, 1, 1)[0] to be "n_overflow"
     expect S._s2_verify_error(16384, 1e308, 1)[0] to be "work_limit"
     expect S._s2_verify_error(16, 1, 1e308)[0] to be "work_limit"
     expect S._s2_verify_error(16, 1, 1) to be []

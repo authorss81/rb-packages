@@ -38,15 +38,15 @@ end
 
 test "pkg-135 review: default verification floor and cap are coherent"
     import crypto_scrypt to S
-    expect S.scrypt_default_limits().max_verify_work to be 131072
-    expect S.scrypt_default_limits().max_verify_work to be 131072
-    expect S._s2_verify_default_cap(nothing) to be 131072
+    expect S.scrypt_default_limits().max_verify_work to be 512
+    expect S.scrypt_default_limits().max_verify_work to be 512
+    expect S._s2_verify_default_cap(nothing) to be 512
     expect S._s2_verify_default_cap({max_verify_work: 131072}) to be 131072
-    // Profiles inside the default window pass header preflight and are still
+    // Profiles inside an explicit window pass header preflight and are still
     // classifiable as weak below the recommended pure-Redblue floor (512).
     // Validate the guard boundaries without running a large derivation.
     expect S._s2_params_error(128, 8, 1, 16, 16, 1024) to be []
-    expect S._s2_verify_error(128, 8, 1) to be []
+    expect S._s2_verify_error(128, 8, 1)[0] to be "work_limit"
     expect S._s2_verify_error(128, 8, 1, 1024) to be []
     expect S._s2_verify_error(128, 8, 1, 1023)[0] to be "work_limit"
     expect S._s2_safe_work_factor(128, 8, 1) < 131072 to be yes
@@ -103,7 +103,7 @@ test "pkg-135 review: direct verification cap rejection preserves weakness prove
     expect weak_capped.weak to be yes
     expect weak_capped.work_factor to be 256
     expect contains(weak_capped.detail, "128") to be yes
-    expect S._s2_verify_default_cap(nothing) to be 131072
+    expect S._s2_verify_default_cap(nothing) to be 512
     expect S._s2_verify_error(256, 1, 1) to be []
     expect S._s2_verify_error(256, 1, 1, 256) to be []
     expect S._s2_verify_error(256, 1, 1, 128)[0] to be "work_limit"

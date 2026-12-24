@@ -23,7 +23,7 @@ test "pkg-135 completion: KDF alias, validation, and configuration edges"
     expect bad_salt_len.kind to be "bad_parameter"
     // Configuration helpers return the documented production values.
     set limits to S.scrypt_default_limits()
-    expect limits.max_verify_work to be 131072
+    expect limits.max_verify_work to be 512
     expect limits.max_rows to be 131072
     expect limits.max_alloc_nodes to be 4194304
     set recommended to S.scrypt_recommended_params()
@@ -103,12 +103,27 @@ test "pkg-135 completion: comparison, base64, and PHC malformed edges"
     expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], non_bool_comparator) to be no
     expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], raising_comparator) to be no
     expect S.scrypt_equal_bytes_with_comparator([1, 2], [1, 2], nothing) to be no
-    // Empty encode/decode round-trip to the empty byte list; impossible
-    // base64 lengths still fail closed with typed errors.
+    // Empty encode stays canonical, while empty decode rejects with typed
+    // bad_length on both public and internal paths; impossible lengths still
+    // fail closed with typed errors.
     expect S.scrypt_base64_encode([]) to be ""
     expect S.scrypt_base64_encode("") to be ""
-    expect S.scrypt_base64_decode("") to be []
-    expect S._s2_b64_decode("") to be []
+    set caught to no
+    try
+        S.scrypt_base64_decode("")
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S._s2_b64_decode("")
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect caught to be yes
     set caught to no
     try
         S.scrypt_base64_decode("A")

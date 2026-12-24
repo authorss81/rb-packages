@@ -1,9 +1,10 @@
 // Heavy reference KATs for RFC 7914 vectors 2 and 3 plus the recommended
 // profile PHC round-trip. These profiles intentionally run 131,072 N*r*p work
-// units in the pure Redblue interpreter, which matches the default
-// verification ceiling but exceeds the per-process interpreter step budget,
-// so they live outside the tests/*.rbl glob used by ops-core/verify.sh. Run
-// them explicitly with a raised step budget:
+// units in the pure Redblue interpreter, which exceeds both the 512-work
+// default untrusted verification ceiling (callers must opt in explicitly) and
+// the per-process interpreter step budget, so they live outside the
+// tests/*.rbl glob used by ops-core/verify.sh. Run them explicitly with a
+// raised step budget:
 //
 //   cd packages/crypto_scrypt
 //   REDBLUE_MAX_STEPS=100000000000 rb test tests/heavy/rfc7914_heavy_kats.rbl
@@ -30,14 +31,19 @@ test "heavy recommended-profile PHC encode and verify round-trip"
     expect decoded.ok to be yes
     expect decoded.weak to be no
     expect decoded.work_factor to be 131072
-    // The default verification ceiling is aligned with the recommended
-    // profile; an explicit tighter cap still rejects it before derivation.
-    expect S.scrypt_default_limits().max_verify_work to be 131072
+    // The default untrusted verification ceiling is anchored at the
+    // recommended 512-work profile; the standard production profile needs an
+    // explicit opt-in, and an explicit tighter cap still rejects it.
+    expect S.scrypt_default_limits().max_verify_work to be 512
+    set default_rejected to S.scrypt_verify_phc_result("password", phc, 131072)
+    expect default_rejected.ok to be no
+    expect default_rejected.kind to be "work_limit"
+    expect default_rejected.work_factor to be 131072
     set capped to S.scrypt_verify_phc_result("password", phc, 131072, 4096)
     expect capped.ok to be no
     expect capped.kind to be "work_limit"
     expect capped.work_factor to be 131072
-    set verified to S.scrypt_verify_phc_result("password", phc, 131072)
+    set verified to S.scrypt_verify_phc_result("password", phc, 131072, 131072)
     expect verified.ok to be yes
     expect verified.verified to be yes
     expect verified.match to be yes

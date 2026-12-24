@@ -107,7 +107,10 @@ test "pkg-135 harden: _s2_phc_header_params returns [] for oversized hash fields
     set bad_hash_45109 to prefix + text.slice(chunk, 0, 45109)
     expect S._s2_phc_header_params(bad_hash_45109) to be []
     expect S._s2_phc_header_params(42) to be []
-    expect S._s2_phc_header_params("$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$") to be [16384, 8, 1, 14, 0]
+    // Empty hash fields fail the shared 16-byte structural minimum and
+    // must never be promoted to header provenance.
+    expect S._s2_phc_header_params("$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$") to be []
+    expect S.scrypt_decode_phc("$scrypt$ln=14,r=8,p=1$TmFDbE5hQ2xOYUNsTmFDbA$").kind to be "output_too_short"
 end
 
 test "pkg-135 harden: _s2_u32be validates finite whole uint32 inputs"

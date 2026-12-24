@@ -13,7 +13,7 @@ test "resume edge: verification expected validation order and PHC cap precedence
     expect expensive.ok to be no
     expect expensive.verified to be no
     expect expensive.kind to be "work_limit"
-    expect contains(expensive.detail, "verification work cap of 131072") to be yes
+    expect contains(expensive.detail, "verification work cap of 512") to be yes
     set opt_in to S.scrypt_verify_phc_result("password", expensive_phc, 1, 131072)
     expect opt_in.ok to be no
     expect opt_in.kind to be "work_limit"
@@ -21,6 +21,10 @@ test "resume edge: verification expected validation order and PHC cap precedence
     set decoded to S.scrypt_decode_phc(expensive_phc, 1)
     expect decoded.ok to be no
     expect decoded.error_code to be "work_limit"
+    expect decoded.reason_code to be "mixing_op_budget"
+    set mixing_error to S._s2_params_error(16384, 8, 3, 32, 16, nothing)
+    expect mixing_error[0] to be "work_limit"
+    expect mixing_error[2] to be "mixing_op_budget"
     // One step above the default cap but inside the 262,144 hard ceiling is
     // accepted with explicit opt-in; bad password input reaches bad_input
     // instead of work_limit without deriving the heavy key here.
@@ -98,6 +102,6 @@ test "resume edge: primitive and encoding helpers reject hostile boundary inputs
     end
     expect caught to be yes
     set limits to S.scrypt_default_limits()
-    expect limits.max_verify_work to be 131072
+    expect limits.max_verify_work to be 512
     expect S.scrypt_recommended_params().n to be 64
 end

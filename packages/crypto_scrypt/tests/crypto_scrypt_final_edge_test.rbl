@@ -25,19 +25,20 @@ end
 test "final edge: verification default ceiling matches limits and caller caps still tighten"
     import crypto_scrypt to S
     set limits to S.scrypt_default_limits()
-    expect limits.max_verify_work to be 131072
+    expect limits.max_verify_work to be 512
     set key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16, 1)
     // An explicit lower cap still rejects before derivation.
     set capped to S.scrypt_verify_result("password", "NaCl", 8192, 1, 1, key, 1, 4096)
     expect capped.ok to be no
     expect capped.kind to be "work_limit"
     expect contains(capped.detail, "4096") to be yes
-    expect S._s2_verify_error(8192, 1, 1) to be []
+    expect S._s2_verify_error(512, 1, 1) to be []
+    expect S._s2_verify_error(8192, 1, 1)[0] to be "work_limit"
     expect S._s2_verify_error(8192, 1, 1, 4096)[0] to be "work_limit"
     expect S._s2_verify_error(8192, 1, 1, 8192) to be []
-    expect S._s2_verify_error(16384, 8, 1) to be []
+    expect S._s2_verify_error(16384, 8, 1)[0] to be "work_limit"
     expect S._s2_verify_error(16384, 8, 1, 131072) to be []
-    expect S._s2_verify_default_cap(nothing) to be 131072
+    expect S._s2_verify_default_cap(nothing) to be 512
     expect S._s2_verify_default_cap({max_verify_work: 131072}) to be 131072
     expect S._s2_verify_error(8192, 1, 1, 4096)[0] to be "work_limit"
 end

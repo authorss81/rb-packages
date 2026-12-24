@@ -72,9 +72,12 @@ test "pkg-135 review6: verification contract explicitly isolates non-constant-ti
     expect contract.default_constant_time to be no
     expect contract.timing_safe to be no
     expect contract.side_channel_hardened to be no
+    expect contract.security_context_verification_supported to be no
+    expect contract.verify_in_security_context_allowed to be no
     expect contract.ct_api_available to be no
     expect contract.ct_api_failure_kind to be "constant_time_unavailable"
     expect contract.production_verification_requires_external_constant_time_backend to be yes
+    expect contains(contract.note, "NO-VERIFY-IN-SECURITY-CONTEXT") to be yes
     set key to S.scrypt_kdf("password", "NaCl", 16, 1, 1, 16, 1)
     set good to S.scrypt_verify_result("password", "NaCl", 16, 1, 1, key, 1)
     expect good.ok to be yes

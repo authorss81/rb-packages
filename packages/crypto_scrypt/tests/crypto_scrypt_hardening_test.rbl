@@ -1276,8 +1276,8 @@ test "internal power and log helpers validate bounded arguments"
     end
     expect S._s2_log2_exact(1) to be 0
     expect S._s2_log2_exact(16) to be 4
-    expect S._s2_log2_exact(4294967296) to be 32
-    set bad_log_values to [0, -16, 3, 1.5, "16", nothing, yes, 4294967297, 8589934592, [1]]
+    expect S._s2_log2_exact(2147483648) to be 31
+    set bad_log_values to [0, -16, 3, 1.5, "16", nothing, yes, 4294967296, 4294967297, 8589934592, [1]]
     set index to 0
     while index < length(bad_log_values)
         set caught to no
@@ -1571,8 +1571,22 @@ test "push-based base64 encoder and decoder round-trip boundaries and reject mal
     expect S.scrypt_base64_encode("fo") to be "Zm8"
     expect S.scrypt_base64_encode("foo") to be "Zm9v"
     expect S.scrypt_base64_encode("foobar") to be "Zm9vYmFy"
-    expect S.scrypt_base64_decode("") to be []
-    expect S._s2_b64_decode("") to be []
+    set caught to no
+    try
+        S.scrypt_base64_decode("")
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        S._s2_b64_decode("")
+    catch error of Runtime failure
+        set caught to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect caught to be yes
     expect S.scrypt_base64_decode("Zg") to be [102]
     expect S.scrypt_base64_decode("Zm8") to be [102, 111]
     expect S.scrypt_base64_decode("Zm9v") to be [102, 111, 111]
@@ -2450,13 +2464,14 @@ test "verification results distinguish mismatch weak guards and verification cap
     expect oversized_expected.ok to be no
     expect oversized_expected.kind to be "input_too_large"
     expect S.scrypt_verify_result("password", "NaCl", 3, 1, 1, key, 1).kind to be "n_not_power_of_two"
-    // The default cap is 131,072 (256x the recommended 512-work profile);
+    // The default cap is anchored at the recommended 512-work profile;
     // profiles above it are rejected unless explicitly opted in up to the
     // 262,144 hard ceiling.
-    expect S._s2_verify_error(16384, 8, 1) to be []
-    expect S._s2_verify_error(131072, 1, 1) to be []
+    expect S._s2_verify_error(16384, 8, 1)[0] to be "work_limit"
+    expect S._s2_verify_error(131072, 1, 1)[0] to be "work_limit"
     expect S._s2_verify_error(131072, 1, 2)[0] to be "work_limit"
-    expect S._s2_verify_error(131072, 1, 2)[1] to be "verification requires N*r*p 262144 above the verification work cap of 131072"
+    expect S._s2_verify_error(131072, 1, 2, 131072)[0] to be "work_limit"
+    expect S._s2_verify_error(131072, 1, 2, 131072)[1] to be "verification requires N*r*p 262144 above the verification work cap of 131072"
     expect S._s2_verify_error(16384, 8, 1, 131072) to be []
     expect S._s2_verify_error(16384, 8, 1, nothing, {max_verify_work: 131072}) to be []
     expect S._s2_verify_error(16384, 8, 2)[0] to be "work_limit"
@@ -2509,7 +2524,7 @@ test "PHC verification results distinguish weak guard mismatch and malformed inp
     expect expensive.ok to be no
     expect expensive.verified to be no
     expect expensive.kind to be "work_limit"
-    expect contains(expensive.detail, "verification work cap of 131072") to be yes
+    expect contains(expensive.detail, "verification work cap of 512") to be yes
     expect S.scrypt_verify_phc("password", expensive_phc, 1) to be no
     set expensive_opt_in to S.scrypt_verify_phc_result("password", expensive_phc, 1, 131072)
     expect expensive_opt_in.ok to be no

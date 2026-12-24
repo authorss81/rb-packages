@@ -150,10 +150,30 @@ test "pkg-135 review4: base64 empty-string round trip and equality helper contra
 
     expect S.scrypt_base64_encode("") to be ""
     expect S.scrypt_base64_encode([]) to be ""
-    expect S.scrypt_base64_decode("") to be []
-    expect S._s2_b64_decode("") to be []
-    expect S.scrypt_base64_encode(S.scrypt_base64_decode("")) to be ""
-    expect S.scrypt_base64_decode(S.scrypt_base64_encode([])) to be []
+    set caught_empty to no
+    try
+        S.scrypt_base64_decode("")
+    catch error of Runtime failure
+        set caught_empty to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect caught_empty to be yes
+    set caught_internal_empty to no
+    try
+        S._s2_b64_decode("")
+    catch error of Runtime failure
+        set caught_internal_empty to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect caught_internal_empty to be yes
+    set caught_empty_roundtrip to no
+    try
+        S.scrypt_base64_decode(S.scrypt_base64_encode([]))
+    catch error of Runtime failure
+        set caught_empty_roundtrip to yes
+        expect contains(failure.message, "crypto_scrypt: bad_length:") to be yes
+    end
+    expect caught_empty_roundtrip to be yes
 
     set empty_hash to S.scrypt_decode_phc("$scrypt$ln=4,r=1,p=1$TmFDbE5hQ2xOYUNsTmFDbA$", 1)
     expect empty_hash.ok to be no
