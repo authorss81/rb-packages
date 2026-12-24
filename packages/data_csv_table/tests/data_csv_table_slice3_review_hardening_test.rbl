@@ -80,9 +80,14 @@ test "review hardening: duplicate headers always resolve to first occurrence"
     expect C.select_columns(parsed, ["a"]).rows to be [["1"], ["3"]]
     expect C.get_cell(parsed, 1, "a") to be "3"
     set raw to [["a", "a"], ["1", "2"], ["3", "4"]]
-    expect C.select_col(raw, "a") to be ["1", "3"]
-    expect C.select_columns(raw, ["a"]).header to be ["a"]
-    expect C.select_columns(raw, ["a"]).rows to be [["1"], ["3"]]
+    set raw_rejected to no
+    try
+        C.select_col(raw, "a")
+    catch error of Runtime failure
+        expect contains(failure.message, "duplicate header") to be yes
+        set raw_rejected to yes
+    end
+    expect raw_rejected to be yes
     set counts to C.group_count(parsed, "a")
     expect collections.field(counts, "1") to be 1
     expect collections.field(counts, "3") to be 1
