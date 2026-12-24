@@ -2137,3 +2137,120 @@ test "net_uri_parse: format_uri rejects authority-free paths starting with doubl
     set with_authority to {scheme: "http", authority: "a", userinfo: nothing, username: nothing, password: nothing, host: "a", port: nothing, path: "//evil", query: nothing, fragment: nothing}
     expect U.format_uri(with_authority) to be "http://a//evil"
 end
+
+test "net_uri_parse: normalize_host enforces IPvFuture grammar directly and via normalize_uri"
+    import net_uri_parse as U
+    expect U.normalize_host("[vF.Foo:Bar]") to be "[vf.foo:bar]"
+    expect U.normalize_host("[v1.!$&'()*+,;=:]") to be "[v1.!$&'()*+,;=:]"
+    set bads to ["[v1.a/b]", "[v1.<x>]", "[v1.\"]", "[v1.a@]", "[v1.a?b]", "[v1.]", "[v.a]", "[vG.a]"]
+    for each bad in bads
+        set direct_caught to no
+        try
+            set normalized to U.normalize_host(bad)
+        catch error of Runtime
+            set direct_caught to yes
+        end
+        expect direct_caught to be yes
+        set uri_caught to no
+        try
+            set normalized_uri to U.normalize_uri("http://" + bad + "/x")
+        catch error of Runtime
+            set uri_caught to yes
+        end
+        expect uri_caught to be yes
+    end
+end
+
+test "net_uri_parse: SAFE_BOUNDARY rejects interior single-dot path segments"
+    import net_uri_parse as U
+    for each bad in ["a/./b", "a/b/./c", "a/./b/./c", "a/%2E/b"]
+        set caught to no
+        try
+            set validated to U.validate_decoded_boundary_component(bad, "value")
+        catch error of Runtime
+            set caught to yes
+        end
+        expect caught to be yes
+    end
+    expect U.validate_decoded_boundary_component("a.hidden.b", "value") to be "a.hidden.b"
+    expect U.validate_decoded_boundary_component("b..c", "value") to be "b..c"
+    set query_caught to no
+    try
+        set safe_pairs to U.query_pairs_safe("k=a/./b")
+    catch error of Runtime
+        set query_caught to yes
+    end
+    expect query_caught to be yes
+
+    set chunky to "b"
+    while length(chunky) < 500
+        set chunky to chunky + chunky
+    end
+    set long_segment to text.slice(chunky, 0, 400)
+    set large_caught to no
+    try
+        set large_validated to U.validate_decoded_boundary_component(long_segment + "/./c", "value")
+    catch error of Runtime
+        set large_caught to yes
+    end
+    expect large_caught to be yes
+    expect U.validate_decoded_boundary_component(long_segment + ".hidden.c", "value") to be long_segment + ".hidden.c"
+end
+
+test "net_uri_parse: large punctuation query keys are bounded and exactly escaped"
+    import net_uri_parse as U
+    import regex
+    set chunk to "a"
+    while length(chunk) < 1048560
+        set chunk to chunk + chunk
+    end
+    set prefix to text.slice(chunk, 0, 1048560)
+    set key to prefix + ".=v"
+    expect U.sanitize_query_record_key(key) to be prefix + "%2E%3Dv"
+    set mixed_key to "a" + text.slice(chunk, 0, 300) + "_A.b"
+    set mixed_escaped to U.sanitize_query_record_key(mixed_key)
+    expect length(mixed_escaped) is greater than 300 to be yes
+    expect regex.is_match(mixed_escaped, "\\A[A-Za-z0-9%]+\\z") to be yes
+end
+
+test "net_uri_parse: large invalid UTF-8 payloads fail closed without byte-loop fallback"
+    import net_uri_parse as U
+    set chunk to "%41"
+    while length(chunk) < 1048575
+        set chunk to chunk + chunk
+    end
+    set prefix to text.slice(chunk, 0, 1048563)
+    set payload to prefix + "%FF"
+    set path_caught to no
+    try
+        set parsed to U.parse_uri("http://a/" + payload)
+    catch error of Runtime
+        set path_caught to yes
+    end
+    expect path_caught to be yes
+
+    set boundary_caught to no
+    try
+        set validated to U.validate_decoded_boundary_component(payload, "value")
+    catch error of Runtime
+        set boundary_caught to yes
+    end
+    expect boundary_caught to be yes
+
+    set delim_prefix to text.slice(chunk, 0, 1048554)
+    set delim_caught to no
+    try
+        set parsed_delim to U.parse_uri("http://a/" + delim_prefix + "%23%FF")
+    catch error of Runtime
+        set delim_caught to yes
+    end
+    expect delim_caught to be yes
+
+    set cred_caught to no
+    try
+        set parsed_cred to U.parse_uri("http://" + payload + "@a/")
+    catch error of Runtime
+        set cred_caught to yes
+    end
+    expect cred_caught to be yes
+end

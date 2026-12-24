@@ -286,3 +286,121 @@ Verification for this pass:
 - `rb lint tests/net_uri_parse_slice3_requeue_test.rbl`: exit 0.
 - No source behavior change was required; all original tests remain unchanged.
 - No `[BLOCKED_BY_CORE]` items were encountered.
+
+## Resumed Slice 3 review-fix pass
+
+Resumed from the interrupted `wip/pkg-net-163` workspace and preserved all
+existing source and test files. Fixes made:
+
+- Restored the package-prefixed refusal path to the established fail-closed
+  numeric-coercion trigger instead of `assert(no, ...)`, whose equality-failure
+  wrapper double-escaped hostile diagnostic labels and broke existing
+  `error.message` assertions across `net_uri_parse_final_slice4_hardening_test.rbl`
+  and `net_uri_parse_review7_hardening_test.rbl`.
+- Removed the redundant second full validation pass inside `parse_uri_impl`'s
+  href formatting (components are already validated immediately above), while
+  keeping revalidation at the public `format_uri`, `normalize_uri`, and
+  `join_uri` composition boundaries. This restores the generated URI-matrix
+  test under the 32M step budget without dropping fail-closed composition
+  checks.
+- Verified the forbidden Unicode range tables are sorted and strictly disjoint
+  (75 unique ranges, zero overlaps) and confirmed complete NFKC compatibility
+  coverage against Unicode 16.0 (`4964` scalars, zero missing/extra).
+- Added `tests/net_uri_parse_slice3_resumed_final_regression_test.rbl` guarding
+  U+FFF9..U+FFFB rejection across raw/encoded/format paths and bounded
+  single-line refusal diagnostics.
+
+Verification: `ops-core/verify.sh net_uri_parse target-repo` exit 0 (58 test
+files). No `[BLOCKED_BY_CORE]` condition encountered.
+
+## Slice 3 requeue closure pass
+
+Re-ran the full package without deleting or weakening any existing file. Added
+`tests/net_uri_parse_slice3_requeue_closure_test.rbl` (24 tests, one new
+edge/failure case for every exported public API plus `default_port`,
+`byte_length`, and `constant_time_text_equal`):
+
+- `parse_uri` canonical authority/percent preservation; `parse_uri_strict`
+  edge-whitespace, empty-port canonicalization and decoded duplicate-key
+  refusal; `parse_uri_ascii` raw bracket/non-ASCII refusal and escaped fields;
+- `normalize_uri` IPvFuture/default-port/unknown-scheme handling;
+  `normalize_host` IPv6 longest-run tie-breaking and full-form canonicalization;
+  `join_uri` IPv6 authority replacement, query dropping and ambiguous-path
+  refusal;
+- `query_pairs` one-question-mark stripping and encoded `=`/`&`/`+` forms;
+  `query_pairs_strict` decoded NBSP acceptance versus bidi-isolate/tag-char
+  refusal; `query_pairs_safe` Unicode letters and encoded leading-dot/device
+  refusal; `query_pairs_unique` duplicate empty/decoded keys;
+  `query_pairs_cli_safe` encoded option/traversal/space/Unicode refusal;
+- `query_record`/`query_record_strict` decoded duplicate grouping, empty query
+  and full key escaping;
+- all decoded/boundary/CLI/URI-ASCII validators covering controls, combining
+  marks, nested traversal, unknown labels, strict fragments and encoded
+  delimiters;
+- `format_uri` authority/component merge plus conflict refusal;
+  `format_uri_strict` permissive-hash/non-ASCII/bracket refusal;
+  `sanitize_query_record_key` keyword escaping and
+  `sanitize_query_record_key_strict` full-byte escaping/non-text rejection;
+- `default_port`, `byte_length`, and `constant_time_text_equal` Unicode, NUL,
+  boundary and failure cases.
+
+Verification: `ops-core/verify.sh net_uri_parse target-repo` exit 0
+(59 test files, 24/24 new assertions passing). No `[BLOCKED_BY_CORE]` condition
+encountered.
+
+## Review round 2 hardening pass (slices 4-8)
+
+Preserved all existing source and tests while closing the remaining review
+findings:
+
+- `format_uri_impl` now accepts an explicit decode-pass budget and threads it
+  through path, query-pair, and fragment revalidation; `parse_uri_impl` and
+  `format_uri_strict` share that budget across formatting and strict reparse
+  instead of restarting at 8 passes per stage. Plain default parse keeps the
+  compatibility matrix under the 32M step budget by avoiding a duplicate
+  validation pass over already-validated, component-preserving fields.
+- `parse_uri_impl` revalidates the final serialized href for strict, ASCII,
+  transformed, and budget-limited parses; `format_uri_strict` computes the
+  decode depth already consumed and passes the remaining budget into the strict
+  reparse, so format + reparse together respect one 8-pass ceiling.
+- Added explicit package-prefixed diagnostic coverage across every public
+  refusal category in `tests/net_uri_parse_review10_unified_pipeline_test.rbl`.
+- Added 256-byte fast/slow parity tests for percent encoding, decoded bytes,
+  reserved device names (CON/LPT/COM), NFKC compatibility ranges, and query key
+  sanitization, plus Unicode overlap/boundary fail-closed tests in
+  `tests/net_uri_parse_review6_allowlist_edge_test.rbl`.
+
+Verification: `bash ops-core/verify.sh net_uri_parse .` exit 0, 60 test files
+passing. No `[BLOCKED_BY_CORE]` conditions.
+
+## Review round 14 final gaps pass
+
+Preserved all existing source and tests while closing the remaining review
+findings:
+
+- `refuse()` now keeps the package-prefixed diagnostic through the established
+  fail-closed numeric-coercion trigger and adds independent
+  `assert(no, ...)`, divide-by-zero, and empty-index fallbacks, so a permissive
+  coercion or disabled assertion cannot let a refused validation return.
+- Replaced `percent_normalize_large`'s per-byte regex rewrites with a bounded
+  batch tokenizer that performs a constant number of host-native scans,
+  canonicalizes reserved escapes to uppercase hex, decodes unreserved escapes
+  (preserving `%2E` in paths), and leaves raw text byte-exact.
+- Fixed `resolve_relative_base_path` base-segment accounting across
+  `filter_empty_middle` so empty middle segments cannot shift reference `..`
+  segments into the base side (for example `join_uri("..//b", "..") == "/"`).
+- Removed the dead `reject_invalid_utf8` parameter from
+  `validate_decoded_bytes_layer` and `decode_validate_pipeline` callers so the
+  always-enforced UTF-8 rejection contract is no longer misleading.
+- Documented the strict query API split in README and source: `query_pairs_strict`
+  preserves ordered duplicate decoded pairs, `query_pairs_unique` refuses
+  duplicate decoded names, and `query_record_strict` enforces duplicate refusal
+  plus unconditionally escaped record keys.
+- Decoupled tests from interpreter-internal wrapper text by asserting stable
+  package-prefixed diagnostics and added `tests/net_uri_parse_review14_final_gaps_test.rbl`
+  covering refusal diagnostics, relative-base empty-segment boundaries, large
+  percent-normalization parity, strict query split behavior, and invalid UTF-8
+  refusal.
+
+Verification: `bash ../ops-core/verify.sh net_uri_parse .` exit 0 (64 test
+files, all tests passing). No `[BLOCKED_BY_CORE]` condition encountered.

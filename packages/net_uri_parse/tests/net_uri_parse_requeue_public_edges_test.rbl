@@ -296,7 +296,16 @@ test "net_uri_parse requeue coverage: query_record_strict edge cases"
     end
     expect caught to be yes
 
-    expect to_text(U.query_record_strict(nothing)) to be "{}"
+    set record_strict_nil_caught to no
+    set record_strict_nil_message to ""
+    try
+        U.query_record_strict(nothing)
+    catch error of Runtime
+        set record_strict_nil_caught to yes
+        set record_strict_nil_message to error.message
+    end
+    expect record_strict_nil_caught to be yes
+    expect text.contains(record_strict_nil_message, "net_uri_parse: query_record_strict expects a text query string") to be yes
 
     set caught to no
     try

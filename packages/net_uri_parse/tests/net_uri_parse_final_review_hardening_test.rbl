@@ -180,7 +180,16 @@ test "net_uri_parse final review: strict decoded query validation blocks control
     import net_uri_parse as U
 
     expect U.query_pairs_strict("?a=hello+world&%C3%A9=%E2%82%AC") to be [["a", "hello world"], ["é", "€"]]
-    expect U.query_pairs_strict(nothing) to be []
+    set strict_nil_caught to no
+    set strict_nil_message to ""
+    try
+        U.query_pairs_strict(nothing)
+    catch error of Runtime
+        set strict_nil_caught to yes
+        set strict_nil_message to error.message
+    end
+    expect strict_nil_caught to be yes
+    expect text.contains(strict_nil_message, "net_uri_parse: query_pairs_strict expects a text query string") to be yes
     expect U.validate_decoded_query_component("safe value", "query value") to be "safe value"
     expect U.validate_decoded_query_component("café €", "query value") to be "café €"
 

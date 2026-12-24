@@ -494,3 +494,127 @@ test "net_uri_parse review10: query key sanitizer fast path rejects >256-byte co
         expect text.index_of(strict_key, "\u0000") is nothing to be yes
     end
 end
+
+test "net_uri_parse review10: cumulative decode budget spans strict format and reparse"
+    import net_uri_parse as U
+
+    to nup10_cumulative_nested(depth)
+        set current to "%41"
+        set layer to 1
+        while layer < depth
+            set current to "%25" + text.slice(current, 1, length(current) - 1)
+            set layer to layer + 1
+        end
+        give back current
+    end
+
+    for each depth in [1, 2, 3, 4]
+        set nested to nup10_cumulative_nested(depth)
+        // Each stage consumes part of the shared 8-pass ceiling; up to depth
+        // 4 format + reparse fits exactly within one budget.
+        expect U.format_uri_strict({scheme: "http", host: "h", path: "/" + nested}) to be "http://h/" + nested
+        expect U.format_uri_strict({scheme: "http", host: "h", path: "/", query: "k=" + nested}) to be "http://h/?k=" + nested
+        expect U.format_uri_strict({scheme: "http", host: "h", path: "/", fragment: nested}) to be "http://h/#" + nested
+        expect U.format_uri_strict({scheme: "http", username: nested, host: "h", path: "/"}) to be "http://" + nested + "@h/"
+    end
+
+    // Depth 5 through 8 remain accepted in strict formatting exactly as
+    // parse_uri_strict accepts them; only depth 9 and deeper exceed the
+    // per-component nesting ceiling.
+    for each depth in [5, 6, 7, 8]
+        set nested to nup10_cumulative_nested(depth)
+        expect U.format_uri_strict({scheme: "http", host: "h", path: "/" + nested}) to be "http://h/" + nested
+        expect U.format_uri_strict({scheme: "http", host: "h", path: "/", query: "k=" + nested}) to be "http://h/?k=" + nested
+        expect U.format_uri_strict({scheme: "http", host: "h", path: "/", fragment: nested}) to be "http://h/#" + nested
+    end
+
+    for each depth in [9, 10, 12]
+        set nested to nup10_cumulative_nested(depth)
+        for each bad_record in [
+            {scheme: "http", host: "h", path: "/" + nested},
+            {scheme: "http", host: "h", path: "/", query: "k=" + nested},
+            {scheme: "http", host: "h", path: "/", fragment: nested}
+        ]
+            set caught to no
+            set message to ""
+            try
+                U.format_uri_strict(bad_record)
+            catch error of Runtime
+                set caught to yes
+                set message to error.message
+            end
+            expect caught to be yes
+            expect text.contains(message, "net_uri_parse: ") to be yes
+        end
+    end
+end
+
+test "net_uri_parse review10: every refusal carries package-prefixed diagnostic"
+    import net_uri_parse as U
+    import regex
+
+    set cases to [
+        {kind: "parse", value: "http://h/%GG"},
+        {kind: "strict", value: " http://h/"},
+        {kind: "ascii", value: "http://h/caf\u00e9"},
+        {kind: "normalize", value: "http://h/a%23b"},
+        {kind: "join", value: "http://a/%GG"},
+        {kind: "format", value: {scheme: "http", host: "h", path: "/a#b"}},
+        {kind: "format_strict", value: {scheme: "http", host: "h", path: "/", fragment: "%23"}},
+        {kind: "query", value: "q=%GG"},
+        {kind: "query_strict", value: "q=%2500"},
+        {kind: "query_safe", value: "q=a%2Fb"},
+        {kind: "query_cli", value: "q=-o"},
+        {kind: "query_unique", value: "a=1&a=2"},
+        {kind: "boundary", value: "a/b"},
+        {kind: "cli", value: "a b"},
+        {kind: "uri_ascii", value: "a b"},
+        {kind: "sanitize", value: 42}
+    ]
+    for each item in cases
+        set caught to no
+        set message to ""
+        try
+            if item.kind is "parse" then
+                U.parse_uri(item.value)
+            else if item.kind is "strict" then
+                U.parse_uri_strict(item.value)
+            else if item.kind is "ascii" then
+                U.parse_uri_ascii(item.value)
+            else if item.kind is "normalize" then
+                U.normalize_uri(item.value)
+            else if item.kind is "join" then
+                U.join_uri(item.value, "")
+            else if item.kind is "format" then
+                U.format_uri(item.value)
+            else if item.kind is "format_strict" then
+                U.format_uri_strict(item.value)
+            else if item.kind is "query" then
+                U.query_pairs(item.value)
+            else if item.kind is "query_strict" then
+                U.query_pairs_strict(item.value)
+            else if item.kind is "query_safe" then
+                U.query_pairs_safe(item.value)
+            else if item.kind is "query_cli" then
+                U.query_pairs_cli_safe(item.value)
+            else if item.kind is "query_unique" then
+                U.query_pairs_unique(item.value)
+            else if item.kind is "boundary" then
+                U.validate_decoded_boundary_component(item.value, "filename")
+            else if item.kind is "cli" then
+                U.validate_decoded_cli_safe_component(item.value, "argument")
+            else if item.kind is "uri_ascii" then
+                U.validate_uri_ascii_component(item.value, "path")
+            else if item.kind is "sanitize" then
+                U.sanitize_query_record_key(item.value)
+            end
+        catch error of Runtime
+            set caught to yes
+            set message to error.message
+        end
+        expect caught to be yes
+        expect text.contains(message, "net_uri_parse: ") to be yes
+        expect length(message) is less than or equal to 300 to be yes
+        expect regex.is_match(message, "[\\r\\n]") to be no
+    end
+end

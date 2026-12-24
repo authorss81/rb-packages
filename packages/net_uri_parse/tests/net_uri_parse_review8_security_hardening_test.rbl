@@ -128,9 +128,17 @@ test "net_uri_parse review8: large non-ASCII boundary validation stays fast and 
     set cjk_payload to join(cjk_parts, "")
     expect U.validate_decoded_boundary_component(cjk_payload, "filename") to be cjk_payload
 
-    // Range endpoints and known non-letter neighbors.
-    expect U.validate_decoded_boundary_component("ª", "filename") to be "ª"
-    expect U.validate_decoded_boundary_component("µ", "filename") to be "µ"
+    // Compatibility-decomposition forms (including spacing modifiers and
+    // micro sign) are NFKC-unsafe and refused; precomposed é stays accepted.
+    for each compat_bad in ["ª", "µ"]
+        set compat_caught to no
+        try
+            U.validate_decoded_boundary_component(compat_bad, "filename")
+        catch error of Runtime
+            set compat_caught to yes
+        end
+        expect compat_caught to be yes
+    end
     expect U.validate_decoded_boundary_component("é", "filename") to be "é"
     expect U.validate_decoded_boundary_component("一", "filename") to be "一"
     expect U.validate_decoded_query_component("漢字", "query value") to be "漢字"
