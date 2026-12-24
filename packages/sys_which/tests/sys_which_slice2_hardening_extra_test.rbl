@@ -28,11 +28,11 @@ end
 test "record map numeric modes accept zero and one as permission masks"
     import sys_which
     set map to {exec: 1, noexec: 0, user: 64, group: 8, other: 1, all: 511}
-    expect sys_which.is_executable("exec", map) to be no
+    expect sys_which.is_executable("exec", map) to be yes
     expect sys_which.is_executable("noexec", map) to be no
-    expect sys_which.is_executable("user", map) to be yes
+    expect sys_which.is_executable("user", map) to be no
     expect sys_which.is_executable("group", map) to be no
-    expect sys_which.is_executable("other", map) to be no
+    expect sys_which.is_executable("other", map) to be yes
     expect sys_which.is_executable("all", map) to be yes
     expect sys_which.find_in_path("noexec", ["."], collections.namedtuple(["./exec", "./noexec"], [1, 0])) to be nothing
 end
@@ -114,8 +114,14 @@ end
 test "exists false entries are ignored but metadata is still validated"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755", exists: no}, {path: "/bin/tool", kind: "file", mode: "755"}]
-    expect sys_which.is_executable("/bin/tool", files) to be yes
-    expect sys_which.find_in_path("tool", ["/bin"], files) to be "/bin/tool"
+    set rejected to no
+    try
+        sys_which.is_executable("/bin/tool", files)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     set bad to [{path: "/bin/tool", kind: "wormhole", exists: no}]
     set rejected to no
     try

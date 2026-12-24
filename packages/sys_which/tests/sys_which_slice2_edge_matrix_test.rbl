@@ -38,7 +38,7 @@ test "edge matrix: record-map scalar values and integral float modes"
     set map to {yes_file: yes, no_file: no, one: 1, zero: 0, exec_float: 493, zero_float: 0, dir_alias: {directory: yes}, exists_one: {exists: 1}, exists_zero: {exists: 0}, text_upper: "0O755", text_other: "0001", text_none: "0000"}
     expect sys_which.is_executable("yes_file", map) to be yes
     expect sys_which.is_executable("no_file", map) to be no
-    expect sys_which.is_executable("one", map) to be no
+    expect sys_which.is_executable("one", map) to be yes
     expect sys_which.is_executable("zero", map) to be no
     expect sys_which.is_executable("exec_float", map) to be yes
     expect sys_which.is_executable("zero_float", map) to be no
@@ -46,7 +46,7 @@ test "edge matrix: record-map scalar values and integral float modes"
     expect sys_which.is_executable("exists_one", map) to be no
     expect sys_which.is_executable("exists_zero", map) to be no
     expect sys_which.is_executable("text_upper", map) to be yes
-    expect sys_which.is_executable("text_other", map) to be no
+    expect sys_which.is_executable("text_other", map) to be yes
     expect sys_which.is_executable("text_none", map) to be no
     expect sys_which.find_in_path("exec_float", ["."], map) to be "exec_float"
     set float_files to [{path: "/", kind: "directory", mode: "755"}, {path: "/float", kind: "directory", mode: "755"}, {path: "/float/exec", mode: 493.5 * 2}, {path: "/float/nonexec", mode: 0.5 * 0}]
@@ -97,7 +97,7 @@ test "edge matrix: wrapper precedence ignores sibling fields"
 end
 test "edge matrix: record-map symlink targets are pinned to the key path"
     import sys_which
-    set map to collections.namedtuple(["/", "/bin", "/bin/tool", "/bin/link", "/bin/chain", "/bin/abs"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/wrong", kind: "file", mode: "755"}, {path: "/wrong", kind: "symlink", target: "tool"}, {path: "/wrong", kind: "symlink", target: "link"}, {path: "/wrong", kind: "symlink", target: "/bin/tool"}])
+    set map to collections.namedtuple(["/", "/bin", "/bin/tool", "/bin/link", "/bin/chain", "/bin/abs"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/bin/link", kind: "symlink", target: "tool"}, {path: "/bin/chain", kind: "symlink", target: "link"}, {path: "/bin/abs", kind: "symlink", target: "/bin/tool"}])
     expect sys_which.is_executable("/bin/tool", map) to be yes
     expect sys_which.is_executable("/bin/link", map) to be yes
     expect sys_which.is_executable("/bin/chain", map) to be yes

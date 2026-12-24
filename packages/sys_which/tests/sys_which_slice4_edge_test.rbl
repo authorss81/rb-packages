@@ -1,10 +1,10 @@
 // Slice 4 edge and failure coverage for sys_which.
 //
 // Additive to every earlier suite. These tests pin full PATH-list validation
-// before an early match, alias-only snapshot entries under symlinked PATH
-// directories, direct-path environment isolation with NUL-bearing nested
-// aliases, per-hop symlink target fallback lookups, and snapshot validation
-// for non-empty rejected path shapes and empty PATH text.
+// before an early match, rejection of contradictory alias-only snapshot
+// entries under symlinked PATH directories, direct-path environment isolation
+// with NUL-bearing nested aliases, canonical-entry precedence, and snapshot
+// validation for non-empty rejected path shapes and empty PATH text.
 test "slice4 edge: find_in_path validates the full PATH list before returning an early match"
     import sys_which
     set nul to bytes.text([0])
@@ -29,17 +29,20 @@ test "slice4 edge: find_in_path validates the full PATH list before returning an
     end
     expect rejected to be yes
 end
-test "slice4 edge: find_in_path resolves alias-only entries under symlinked PATH directories"
+test "slice4 edge: find_in_path rejects alias-only entries under symlinked PATH directories"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/plain", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/link/tool", kind: "file", mode: "755"}, {path: "/plain/tool", kind: "file", mode: "755"}]
-    expect sys_which.find_in_path("tool", ["/link"], files) to be "/link/tool"
-    expect sys_which.find_in_path("tool", ["//link///"], files) to be "/link/tool"
-    expect sys_which.find_in_path("tool", ["/missing", "/link"], files) to be "/link/tool"
-    expect sys_which.find_in_path("tool", "/missing:/link", files) to be "/link/tool"
+    expect sys_which.find_in_path("tool", ["/link"], files) to be nothing
+    expect sys_which.find_in_path("tool", ["//link///"], files) to be nothing
+    expect sys_which.find_in_path("tool", ["/missing", "/link"], files) to be nothing
+    expect sys_which.find_in_path("tool", "/missing:/link", files) to be nothing
     expect sys_which.find_in_path("tool", ["/plain"], files) to be "/plain/tool"
-    expect sys_which.find_in_path("/link/tool", [], files) to be "/link/tool"
-    expect sys_which.find_in_path("//link///tool", [], files) to be "/link/tool"
+    expect sys_which.find_in_path("/link/tool", [], files) to be nothing
+    expect sys_which.find_in_path("//link///tool", [], files) to be nothing
     expect sys_which.find_in_path("missing", ["/link"], files) to be nothing
+    set canonical to push(files, {path: "/real/bin/tool", kind: "file", mode: "755"})
+    expect sys_which.find_in_path("tool", ["/link"], canonical) to be "/link/tool"
+    expect sys_which.find_in_path("/link/tool", [], canonical) to be "/link/tool"
 end
 test "slice4 edge: which validates entire environment PATH lists and keeps direct isolation"
     import sys_which
@@ -67,15 +70,19 @@ test "slice4 edge: which validates entire environment PATH lists and keeps direc
     end
     expect rejected to be yes
 end
-test "slice4 edge: is_executable follows alias-only final links and symlinked parents"
+test "slice4 edge: is_executable rejects alias-only entries and honors canonical precedence"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/link/tool", kind: "file", mode: "755"}, {path: "/link/a", kind: "symlink", target: "b"}, {path: "/link/b", kind: "symlink", target: "tool"}]
-    expect sys_which.is_executable("/link/tool", files) to be yes
-    expect sys_which.is_executable("//link///tool", files) to be yes
-    expect sys_which.is_executable("/link/a", files) to be yes
-    expect sys_which.is_executable("/link/b", files) to be yes
+    expect sys_which.is_executable("/link/tool", files) to be no
+    expect sys_which.is_executable("//link///tool", files) to be no
+    expect sys_which.is_executable("/link/a", files) to be no
+    expect sys_which.is_executable("/link/b", files) to be no
     expect sys_which.is_executable("/link/missing", files) to be no
     expect sys_which.is_executable("/link/tool/", files) to be no
+    set canonical_yes to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/link/tool", kind: "file", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "755"}]
+    expect sys_which.is_executable("/link/tool", canonical_yes) to be yes
+    set canonical_no to [{path: "/", kind: "directory", mode: "755"}, {path: "/real", kind: "directory", mode: "755"}, {path: "/real/bin", kind: "directory", mode: "755"}, {path: "/link", kind: "symlink", target: "/real/bin"}, {path: "/link/tool", kind: "file", mode: "755"}, {path: "/real/bin/tool", kind: "file", mode: "644"}]
+    expect sys_which.is_executable("/link/tool", canonical_no) to be no
 end
 test "slice4 edge: is_executable validates snapshots for non-empty rejected path shapes"
     import sys_which

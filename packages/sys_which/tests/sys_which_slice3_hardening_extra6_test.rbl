@@ -65,7 +65,7 @@ test "slice3 extra6: malformed PATH lists fail before an unmatched lookup"
 end
 test "slice3 extra6: symlinks follow explicit flags and zero modes of their targets"
     import sys_which
-    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/t", kind: "directory", mode: "755"}, {path: "/t/plain", kind: "file", mode: "755"}, {path: "/t/no", kind: "file", mode: "755", executable: no}, {path: "/t/zero", kind: "file", mode: "000"}, {path: "/t/yes", kind: "file", mode: "000", executable: yes}, {path: "/t/link-plain", kind: "symlink", target: "plain"}, {path: "/t/link-no", kind: "symlink", target: "no"}, {path: "/t/link-zero", kind: "symlink", target: "zero"}, {path: "/t/link-yes", kind: "symlink", target: "yes"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/t", kind: "directory", mode: "755"}, {path: "/t/plain", kind: "file", mode: "755"}, {path: "/t/no", kind: "file", mode: "644", executable: no}, {path: "/t/zero", kind: "file", mode: "000"}, {path: "/t/yes", kind: "file", mode: "745", executable: yes}, {path: "/t/link-plain", kind: "symlink", target: "plain"}, {path: "/t/link-no", kind: "symlink", target: "no"}, {path: "/t/link-zero", kind: "symlink", target: "zero"}, {path: "/t/link-yes", kind: "symlink", target: "yes"}]
     expect sys_which.is_executable("/t/link-plain", files) to be yes
     expect sys_which.is_executable("/t/link-no", files) to be no
     expect sys_which.is_executable("/t/link-zero", files) to be no

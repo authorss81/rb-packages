@@ -8,26 +8,24 @@
 test "audit: PATH/Path/path precedence validates only the winning alias"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/alt", kind: "directory", mode: "755"}, {path: "/alt/tool", kind: "file", mode: "755"}]
-    expect sys_which.which("tool", {PATH: "/bin", Path: 42, path: 42}, files) to be "/bin/tool"
-    expect sys_which.which("tool", {Path: "/alt", path: 42}, files) to be "/alt/tool"
     expect sys_which.which("tool", {path: "/alt"}, files) to be "/alt/tool"
-    expect sys_which.which("tool", {PATH: "", Path: "/alt"}, files) to be nothing
-    expect sys_which.which("tool", {PATH: [], Path: "/alt"}, files) to be nothing
-    expect sys_which.which("tool", {Path: [], path: "/alt"}, files) to be nothing
-    set bad_environments to [{PATH: 42, Path: "/alt"}, {PATH: nothing, Path: "/alt"}, {Path: nothing, path: "/alt"}, {PATH: ["/alt", 7], Path: "/alt"}, {PATH: {PATH: "/alt"}}]
+    expect sys_which.which("tool", {PATH: "/alt", Path: "/alt/./", path: ["/alt"]}, files) to be "/alt/tool"
+    set bad_environments to [{PATH: "/bin", Path: 42, path: 42}, {Path: "/alt", path: 42}, {PATH: "", Path: "/alt"}, {PATH: [], Path: "/alt"}, {Path: [], path: "/alt"}, {PATH: 42, Path: "/alt"}, {PATH: nothing, Path: "/alt"}, {Path: nothing, path: "/alt"}, {PATH: ["/alt", 7], Path: "/alt"}, {PATH: {PATH: "/alt"}}]
     for each environment in bad_environments
         set rejected to no
         try
             sys_which.which("tool", environment, files)
-        catch problem
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
     end
 end
-test "audit: record-map entries pin metadata to keys and ignore path aliases"
+test "audit: record-map entries pin metadata to keys and validate path aliases"
     import sys_which
-    set map to collections.namedtuple(["/", "/m", "/n", "/m/tool", "/m/link", "/m/other", "/n/entry"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/wrong", name: "/wrong-name", filename: "/wrong-file", kind: "file", mode: "755"}, {path: "/wrong", kind: "symlink", target: "tool"}, {path: "/wrong", kind: "file", mode: "644"}, {entries: [{path: "/wrong"}], kind: "file", mode: "755"}])
+    set map to collections.namedtuple(["/", "/m", "/n", "/m/tool", "/m/link", "/m/other", "/n/entry"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/m/tool", name: "/m/tool", filename: "/m/./tool", kind: "file", mode: "755"}, {path: "/m/link", kind: "symlink", target: "tool"}, {path: "/m/other", kind: "file", mode: "644"}, {entries: [{path: "/wrong"}], kind: "file", mode: "755"}])
     expect sys_which.is_executable("/m/tool", map) to be yes
     expect sys_which.is_executable("/m/link", map) to be yes
     expect sys_which.is_executable("/m/other", map) to be no
@@ -37,6 +35,14 @@ test "audit: record-map entries pin metadata to keys and ignore path aliases"
     expect sys_which.is_executable("/wrong", map) to be no
     expect sys_which.is_executable("/wrong-name", map) to be no
     expect sys_which.is_executable("/wrong-file", map) to be no
+    set conflicting_map to collections.namedtuple(["/", "/m", "/m/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/wrong", kind: "file", mode: "755"}])
+    set rejected to no
+    try
+        sys_which.is_executable("/m/tool", conflicting_map)
+    catch problem
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 test "audit: text snapshot entries normalize dot segments and fail closed"
     import sys_which
@@ -131,7 +137,7 @@ test "audit: scalar map modes accept trimmed prefix forms and reject out-of-rang
     expect sys_which.is_executable("max_text", map) to be yes
     expect sys_which.is_executable("max_num", map) to be yes
     expect sys_which.is_executable("min_num", map) to be no
-    expect sys_which.is_executable("one", map) to be no
+    expect sys_which.is_executable("one", map) to be yes
     expect sys_which.is_executable("rw", map) to be no
     set bad_modes to [4096, 0 - 1, 1.5, "07777", "0o07777", "0o", "0O", "00000", "8", "09", "  ", "+755", "-755"]
     for each bad_mode in bad_modes

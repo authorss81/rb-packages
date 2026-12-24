@@ -12,7 +12,9 @@ test "slice3 malformed: metadata aliases reject null and non-text values"
         set rejected to no
         try
             sys_which.is_executable("/x", [bad_entry])
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -27,7 +29,9 @@ test "slice3 malformed: environment aliases reject invalid shapes"
         set rejected to no
         try
             sys_which.which("tool", bad_environment, files)
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -40,7 +44,9 @@ test "slice3 malformed: record maps wrappers and text entries reject bad metadat
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", bad_map)
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -50,7 +56,9 @@ test "slice3 malformed: record maps wrappers and text entries reject bad metadat
         set rejected to no
         try
             sys_which.is_executable("/x", bad_wrapper)
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -60,7 +68,9 @@ test "slice3 malformed: record maps wrappers and text entries reject bad metadat
         set rejected to no
         try
             sys_which.is_executable("/x", bad_entry)
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -73,7 +83,9 @@ test "slice3 malformed: mode boolean and kind parsers reject near-miss syntax"
         set rejected to no
         try
             sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", mode: bad_mode}])
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -83,7 +95,9 @@ test "slice3 malformed: mode boolean and kind parsers reject near-miss syntax"
         set rejected to no
         try
             sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", executable: bad_boolean}])
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -93,7 +107,9 @@ test "slice3 malformed: mode boolean and kind parsers reject near-miss syntax"
         set rejected to no
         try
             sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: bad_kind}])
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -107,7 +123,9 @@ test "slice3 malformed: NUL characters are rejected in every path-bearing field"
         set rejected to no
         try
             sys_which.is_executable("/x", [bad_entry])
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -117,7 +135,9 @@ test "slice3 malformed: NUL characters are rejected in every path-bearing field"
         set rejected to no
         try
             sys_which.is_executable("/x", bad_list)
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -126,7 +146,9 @@ test "slice3 malformed: NUL characters are rejected in every path-bearing field"
     set rejected to no
     try
         sys_which.is_executable("/x/tool", bad_map)
-    catch problem
+    catch error of Runtime problem
+    expect text.contains(problem.message, "sys_which:") to be yes
+    expect length(problem.message) <= 1024 to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -138,21 +160,27 @@ test "slice3 malformed: malformed snapshots are rejected before any lookup"
         set rejected to no
         try
             sys_which.is_executable("/missing", bad_filesystem)
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.find_in_path("missing", ["/none"], bad_filesystem)
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.which("missing", {PATH: "/none"}, bad_filesystem)
-        catch problem
+        catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes

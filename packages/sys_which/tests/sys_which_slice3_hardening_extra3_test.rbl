@@ -13,16 +13,18 @@ end
 test "slice3 extra3: PATH alias precedence ignores unused malformed lower aliases"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/b", kind: "directory", mode: "755"}, {path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}]
-    expect sys_which.which("tool", {PATH: "/a", Path: 42, path: nothing}, files) to be "/a/tool"
-    expect sys_which.which("tool", {Path: "/b", path: [1]}, files) to be "/b/tool"
+    expect sys_which.which("tool", {PATH: "/a", Path: "/a/./", path: ["/a"]}, files) to be "/a/tool"
     expect sys_which.which("tool", {path: "/a"}, files) to be "/a/tool"
-    set rejected to no
-    try
-        sys_which.which("tool", {Path: 42, path: "/a"}, files)
-    catch problem
-        set rejected to yes
+    for each bad in [{PATH: "/a", Path: 42, path: nothing}, {Path: "/b", path: [1]}, {Path: 42, path: "/a"}]
+        set rejected to no
+        try
+            sys_which.which("tool", bad, files)
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
     end
-    expect rejected to be yes
 end
 test "slice3 extra3: mode and kind aliases normalize consistently"
     import sys_which

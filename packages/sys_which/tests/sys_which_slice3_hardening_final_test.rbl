@@ -64,12 +64,19 @@ end
 test "slice3 hardening: which honors PATH/Path/path precedence and empty aliases"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/b", kind: "directory", mode: "755"}, {path: "/c", kind: "directory", mode: "755"}, {path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}, {path: "/c/tool", kind: "file", mode: "755"}]
-    expect sys_which.which("tool", {PATH: "/a", Path: "/b", path: "/c"}, files) to be "/a/tool"
-    expect sys_which.which("tool", {Path: "/b", path: "/c"}, files) to be "/b/tool"
     expect sys_which.which("tool", {path: "/c"}, files) to be "/c/tool"
-    expect sys_which.which("tool", {PATH: "", Path: "/b"}, files) to be nothing
-    expect sys_which.which("tool", {PATH: [] , Path: "/b"}, files) to be nothing
-    expect sys_which.which("tool", {Path: "", path: "/c"}, files) to be nothing
+    expect sys_which.which("tool", {PATH: "/a", Path: "/a/./", path: ["/a"]}, files) to be "/a/tool"
+    for each conflict in [{PATH: "/a", Path: "/b", path: "/c"}, {Path: "/b", path: "/c"}, {PATH: "", Path: "/b"}, {PATH: [] , Path: "/b"}, {Path: "", path: "/c"}]
+        set rejected to no
+        try
+            sys_which.which("tool", conflict, files)
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "environment PATH aliases disagree") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
     expect sys_which.which("tool", {path: ""}, files) to be nothing
 end
 test "slice3 hardening: direct paths ignore PATH shape but not command validity"
@@ -124,7 +131,7 @@ test "slice3 hardening: mode boundaries and octal prefix forms are enforced"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/m", kind: "directory", mode: "755"}, {path: "/m/o755", mode: "0o755"}, {path: "/m/O700", mode: "0O700"}, {path: "/m/0755", mode: "0755"}, {path: "/m/max", mode: 4095}, {path: "/m/min", mode: 0}, {path: "/m/1000", mode: "1000"}]
     expect sys_which.is_executable("/m/o755", files) to be yes
-    expect sys_which.is_executable("/m/O700", files) to be yes
+    expect sys_which.is_executable("/m/O700", files) to be no
     expect sys_which.is_executable("/m/0755", files) to be yes
     expect sys_which.is_executable("/m/max", files) to be yes
     expect sys_which.is_executable("/m/min", files) to be no

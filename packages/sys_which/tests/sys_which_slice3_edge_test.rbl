@@ -100,7 +100,7 @@ test "slice3 edge: record maps fail closed on empty metadata and accept scalar a
     expect sys_which.is_executable("/m/file", file_meta) to be no
     set alias_map to collections.namedtuple(["/", "/m", "/m/typed", "/m/octal", "/m/flag"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {type: "file", permissions: "0755"}, "0O700", yes])
     expect sys_which.is_executable("/m/typed", alias_map) to be yes
-    expect sys_which.is_executable("/m/octal", alias_map) to be yes
+    expect sys_which.is_executable("/m/octal", alias_map) to be no
     expect sys_which.is_executable("/m/flag", alias_map) to be yes
     expect sys_which.find_in_path("typed", ["/m"], alias_map) to be "/m/typed"
 end

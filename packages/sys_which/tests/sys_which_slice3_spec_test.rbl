@@ -1,57 +1,58 @@
 // Slice 3 spec-compliance coverage for sys_which.
 //
 // Additive to all earlier suites. These tests pin the POSIX execute-bit
-// contract (any user/group/other execute bit, independent of read/write and
-// special bits), the exact default PATH order, direct-path environment
-// isolation, sparse-snapshot versus ENOTDIR behaviour, and the shared symlink
-// hop budget for directory and final components.
-test "slice3 spec: any execute bit grants execution and rw/special bits do not"
+// contract under the fail-closed unresolved-caller default (only the other
+// execute bit grants execution, independent of read/write and special bits),
+// the exact default PATH order, direct-path environment isolation,
+// sparse-snapshot versus ENOTDIR behaviour, and the shared symlink hop budget
+// for directory and final components.
+test "slice3 spec: unresolved identity grants only other execute and rw/special bits do not"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/m", kind: "directory", mode: "755"}, {path: "/n", kind: "directory", mode: "755"}, {path: "/m/0000", mode: "0000"}, {path: "/m/0001", mode: "0001"}, {path: "/m/0002", mode: "0002"}, {path: "/m/0004", mode: "0004"}, {path: "/m/0010", mode: "0010"}, {path: "/m/0020", mode: "0020"}, {path: "/m/0040", mode: "0040"}, {path: "/m/0100", mode: "0100"}, {path: "/m/0200", mode: "0200"}, {path: "/m/0400", mode: "0400"}, {path: "/m/0011", mode: "0011"}, {path: "/m/0101", mode: "0101"}, {path: "/m/0110", mode: "0110"}, {path: "/m/0111", mode: "0111"}, {path: "/m/0222", mode: "0222"}, {path: "/m/0444", mode: "0444"}, {path: "/m/0666", mode: "0666"}, {path: "/m/0777", mode: "0777"}, {path: "/m/0700", mode: "0700"}, {path: "/m/0070", mode: "0070"}, {path: "/m/0007", mode: "0007"}, {path: "/m/0770", mode: "0770"}, {path: "/m/0707", mode: "0707"}, {path: "/m/0077", mode: "0077"}, {path: "/m/1000", mode: "1000"}, {path: "/m/2000", mode: "2000"}, {path: "/m/4000", mode: "4000"}, {path: "/m/7000", mode: "7000"}, {path: "/m/4100", mode: "4100"}, {path: "/n/0", mode: 0}, {path: "/n/1", mode: 1}, {path: "/n/2", mode: 2}, {path: "/n/4", mode: 4}, {path: "/n/8", mode: 8}, {path: "/n/16", mode: 16}, {path: "/n/32", mode: 32}, {path: "/n/64", mode: 64}, {path: "/n/128", mode: 128}, {path: "/n/256", mode: 256}, {path: "/n/73", mode: 73}, {path: "/n/292", mode: 292}, {path: "/n/493", mode: 493}, {path: "/n/511", mode: 511}, {path: "/n/4088", mode: 4088}, {path: "/n/4095", mode: 4095}]
     expect sys_which.is_executable("/m/0000", files) to be no
-    expect sys_which.is_executable("/m/0001", files) to be no
+    expect sys_which.is_executable("/m/0001", files) to be yes
     expect sys_which.is_executable("/m/0002", files) to be no
     expect sys_which.is_executable("/m/0004", files) to be no
     expect sys_which.is_executable("/m/0010", files) to be no
     expect sys_which.is_executable("/m/0020", files) to be no
     expect sys_which.is_executable("/m/0040", files) to be no
-    expect sys_which.is_executable("/m/0100", files) to be yes
+    expect sys_which.is_executable("/m/0100", files) to be no
     expect sys_which.is_executable("/m/0200", files) to be no
     expect sys_which.is_executable("/m/0400", files) to be no
-    expect sys_which.is_executable("/m/0011", files) to be no
+    expect sys_which.is_executable("/m/0011", files) to be yes
     expect sys_which.is_executable("/m/0101", files) to be yes
-    expect sys_which.is_executable("/m/0110", files) to be yes
+    expect sys_which.is_executable("/m/0110", files) to be no
     expect sys_which.is_executable("/m/0111", files) to be yes
     expect sys_which.is_executable("/m/0222", files) to be no
     expect sys_which.is_executable("/m/0444", files) to be no
     expect sys_which.is_executable("/m/0666", files) to be no
     expect sys_which.is_executable("/m/0777", files) to be yes
-    expect sys_which.is_executable("/m/0700", files) to be yes
+    expect sys_which.is_executable("/m/0700", files) to be no
     expect sys_which.is_executable("/m/0070", files) to be no
-    expect sys_which.is_executable("/m/0007", files) to be no
-    expect sys_which.is_executable("/m/0770", files) to be yes
+    expect sys_which.is_executable("/m/0007", files) to be yes
+    expect sys_which.is_executable("/m/0770", files) to be no
     expect sys_which.is_executable("/m/0707", files) to be yes
-    expect sys_which.is_executable("/m/0077", files) to be no
+    expect sys_which.is_executable("/m/0077", files) to be yes
     expect sys_which.is_executable("/m/1000", files) to be no
     expect sys_which.is_executable("/m/2000", files) to be no
     expect sys_which.is_executable("/m/4000", files) to be no
     expect sys_which.is_executable("/m/7000", files) to be no
-    expect sys_which.is_executable("/m/4100", files) to be yes
+    expect sys_which.is_executable("/m/4100", files) to be no
     expect sys_which.is_executable("/n/0", files) to be no
-    expect sys_which.is_executable("/n/1", files) to be no
+    expect sys_which.is_executable("/n/1", files) to be yes
     expect sys_which.is_executable("/n/2", files) to be no
     expect sys_which.is_executable("/n/4", files) to be no
     expect sys_which.is_executable("/n/8", files) to be no
     expect sys_which.is_executable("/n/16", files) to be no
     expect sys_which.is_executable("/n/32", files) to be no
-    expect sys_which.is_executable("/n/64", files) to be yes
+    expect sys_which.is_executable("/n/64", files) to be no
     expect sys_which.is_executable("/n/128", files) to be no
     expect sys_which.is_executable("/n/256", files) to be no
     expect sys_which.is_executable("/n/73", files) to be yes
     expect sys_which.is_executable("/n/292", files) to be no
     expect sys_which.is_executable("/n/493", files) to be yes
     expect sys_which.is_executable("/n/511", files) to be yes
-    expect sys_which.is_executable("/n/4088", files) to be yes
+    expect sys_which.is_executable("/n/4088", files) to be no
     expect sys_which.is_executable("/n/4095", files) to be yes
 end
 test "slice3 spec: default PATH order is local bin, bin, local sbin, sbin"

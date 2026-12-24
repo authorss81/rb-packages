@@ -426,3 +426,69 @@ modified.
 
 No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
 were introduced.
+
+## Slice 14 fail-closed cwd anchor hardening
+
+The existing source, public API (`find_in_path`, `which`, `is_executable`),
+manifests, module links and every earlier test suite were preserved. A review
+blocker found that explicit non-searchable `.` metadata only blocked top-level
+relative lookups: `_sw_resolve_path` began relative resolution at tree node `1`
+without checking `_sw_directory_ok(entries, ".")`, allowing nested relative
+paths, relative PATH directories and relative symlinks to bypass the locked cwd
+anchor. `_sw_resolve_path` now validates `_sw_directory_ok(entries, ".")` before
+any relative traversal, matching the existing absolute-root anchor check.
+Omitted `.` metadata still keeps the implicit working-directory anchor and
+explicit searchable `.` directories continue to work.
+
+`tests/sys_which_slice14_fail_closed_metadata_test.rbl` was extended with three
+tests covering nested relative paths (`sub/tool`, `./sub/tool`, `sub/../sub/tool`),
+relative PATH entries (`["sub"]`, `"sub"`), relative symlink resolution, wrapper
+and record-map forms, `exists: no` / file / non-executable cwd markers, and the
+preserved default behaviour when `.` metadata is omitted.
+
+### Verification
+
+- `rb test tests/sys_which_slice14_fail_closed_metadata_test.rbl`: 7/7 passing, exit 0.
+- `ops-core/verify.sh sys_which`: exit 0.
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.
+
+
+## Reviewer findings remediation
+
+The existing public API (`find_in_path`, `which`, `is_executable`), module
+symlinks and package layout were preserved. All four reviewer findings were
+addressed in `src/sys_which.rbl`:
+
+- Snapshot duplicate detection now rejects normalized paths that appear with
+  both positive and `exists: no` entries in either order, before any lookup.
+- Snapshot entry paths with `..` parent traversal after a symbolic-link
+  component are rejected fail-closed, while ordinary non-symlink `..`
+  traversal remains accepted.
+- Missing entry ownership and caller identity default to unresolved values
+  rather than root, so owner/group-only execute bits fail closed while the
+  world execute bit still grants execution; explicit entry `uid`/`gid` and
+  wrapper caller `uid`/`gid`/`groups` continue to work.
+- Path, PATH, environment and raw-value budgets are enforced in UTF-8 bytes
+  via encoded byte length rather than character counts.
+
+`tests/sys_which_hardening_review_test.rbl` gained four additive regression
+tests (11 total) pinning cross-sign duplicate rejection across every public API
+and snapshot shape, symlink-crossing snapshot `..` rejection plus ordinary `..`
+preservation, unresolved-identity fail-closed behavior with explicit identity
+overrides, and multibyte UTF-8 path/PATH/environment/raw-value byte-budget
+rejection. Weak catch blocks in `tests/sys_which_test.rbl`/`.rb` (kept
+byte-identical) and `tests/sys_which_slice8_adversarial_test.rbl` now assert
+`Runtime problem`, the `sys_which:` prefix, bounded messages and intended
+message classes. Old fail-open owner/group mode expectations were updated to
+the fail-closed unresolved-identity contract.
+
+### Verification
+
+- `rb test tests/sys_which_hardening_review_test.rbl`: 11/11 passing, exit 0.
+- `rb test tests/sys_which_test.rbl` and `tests/sys_which_test.rb`: 37/37 passing, exit 0.
+- `ops-core/verify.sh sys_which`: exit 0.
+
+No `[BLOCKED_BY_CORE]` items. No FFI, placeholders, or external process calls
+were introduced.

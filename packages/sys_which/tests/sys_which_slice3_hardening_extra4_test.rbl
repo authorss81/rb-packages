@@ -29,7 +29,7 @@ test "slice3 extra4: integral float modes and numeric booleans stay bounded"
         set rejected to no
         try
             sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", mode: bad_mode}])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -39,7 +39,7 @@ test "slice3 extra4: integral float modes and numeric booleans stay bounded"
         set rejected to no
         try
             sys_which.is_executable("/x", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", executable: bad_boolean}])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -57,7 +57,7 @@ test "slice3 extra4: intermediate symlink separators are legal but final ones ar
     expect sys_which.is_executable("/real/dir/tool", files) to be yes
     expect sys_which.find_in_path("tool", ["/real/dir"], files) to be "/real/dir/tool"
 end
-test "slice3 extra4: mixed snapshot shapes keep the first live duplicate spelling"
+test "slice3 extra4: mixed snapshot shapes reject live duplicates but keep ignored ones"
     import sys_which
     set single to {path: "//tool", kind: "file", mode: "0755"}
     expect sys_which.is_executable("tool", single) to be no
@@ -65,21 +65,53 @@ test "slice3 extra4: mixed snapshot shapes keep the first live duplicate spellin
     expect sys_which.is_executable("tool", single_rel) to be yes
     expect sys_which.find_in_path("tool", ["."], single_rel) to be "tool"
     set wrapper_shadow to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/w", kind: "directory", mode: "755"}, {path: "/w/tool", kind: "file", mode: "644"}, {path: "/w//tool", kind: "file", mode: "755"}, {path: "/w/gone", kind: "file", mode: "755", exists: no}]}
-    expect sys_which.is_executable("/w/tool", wrapper_shadow) to be no
-    expect sys_which.find_in_path("gone", ["/w"], wrapper_shadow) to be nothing
+    set rejected to no
+    try
+        sys_which.is_executable("/w/tool", wrapper_shadow)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set wrapper_clean to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/w", kind: "directory", mode: "755"}, {path: "/w/gone", kind: "file", mode: "755", exists: no}]}
+    expect sys_which.find_in_path("gone", ["/w"], wrapper_clean) to be nothing
     set skipped_then_live to collections.namedtuple(["/", "/d", "/d//tool", "/d/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "755", exists: no}, "755"])
-    expect sys_which.is_executable("/d/tool", skipped_then_live) to be yes
+    set rejected to no
+    try
+        sys_which.is_executable("/d/tool", skipped_then_live)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     set live_then_shadowed to collections.namedtuple(["/", "/d", "/d/tool", "/d//tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "644"}, "755"])
-    expect sys_which.is_executable("/d//tool", live_then_shadowed) to be no
+    set rejected to no
+    try
+        sys_which.is_executable("/d//tool", live_then_shadowed)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 test "slice3 extra4: direct environment lists and aliases do not fall through"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/y", kind: "directory", mode: "755"}, {path: "/x/tool", kind: "file", mode: "755"}, {path: "/y/tool", kind: "file", mode: "755"}]
     expect sys_which.which("tool", ["", "/x"], files) to be "/x/tool"
     expect sys_which.which("tool", ["/missing", "/x"], files) to be "/x/tool"
-    expect sys_which.which("tool", {PATH: "/x", Path: "/y", path: "/missing"}, files) to be "/x/tool"
-    expect sys_which.which("tool", {Path: "/y", path: "/x"}, files) to be "/y/tool"
-    expect sys_which.which("tool", {Path: "/missing", path: "/x"}, files) to be nothing
+    expect sys_which.which("tool", {PATH: "/x", Path: "/x/./", path: ["/x"]}, files) to be "/x/tool"
+    for each conflict in [{PATH: "/x", Path: "/y", path: "/missing"}, {Path: "/y", path: "/x"}, {Path: "/missing", path: "/x"}]
+        set rejected to no
+        try
+            sys_which.which("tool", conflict, files)
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "environment PATH aliases disagree") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
     expect sys_which.which("tool", {unrelated: "/x"}, files) to be nothing
 end
 test "slice3 extra4: wide mixed scalar and record map values stay deterministic"

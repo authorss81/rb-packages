@@ -6,16 +6,35 @@
 // command names, relative and absolute symlink targets, whitespace/prefix mode
 // syntax, special-file kinds, direct paths through symlinked parents, and
 // current-directory PATH semantics.
-test "slice3 remediation: normalized map keys are first-wins in key order"
+test "slice3 remediation: conflicting normalized map and snapshot keys are rejected"
     import sys_which
     set shadowing to collections.namedtuple(["/", "/b", "/b/./tool", "/b/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "644"}, {kind: "file", mode: "755"}])
-    expect sys_which.find_in_path("tool", ["/b"], shadowing) to be nothing
-    expect sys_which.which("tool", {PATH: "/b"}, shadowing) to be nothing
+    set rejected to no
+    try
+        sys_which.find_in_path("tool", ["/b"], shadowing)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     set executable_first to collections.namedtuple(["/", "/b", "/b/tool", "/b/./tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "755"}, {kind: "file", mode: "644"}])
-    expect sys_which.find_in_path("tool", ["/b"], executable_first) to be "/b/tool"
-    expect sys_which.is_executable("/b/tool", executable_first) to be yes
+    set rejected to no
+    try
+        sys_which.which("tool", {PATH: "/b"}, executable_first)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     set extra_slashes to collections.namedtuple(["/", "/c", "/c//tool", "/c/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "644"}, {kind: "file", mode: "755"}])
-    expect sys_which.find_in_path("tool", ["/c"], extra_slashes) to be nothing
+    set rejected to no
+    try
+        sys_which.is_executable("/c/tool", extra_slashes)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 test "slice3 remediation: numeric and textual existence spellings are honored"
     import sys_which
@@ -33,7 +52,7 @@ test "slice3 remediation: numeric and textual existence spellings are honored"
         set rejected to no
         try
             sys_which.is_executable("/x/bad", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/x/bad", exists: bad, mode: "755"}])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -41,7 +60,7 @@ test "slice3 remediation: numeric and textual existence spellings are honored"
     set rejected to no
     try
         sys_which.is_executable("/x/bad", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/x/bad", exists: no, mode: "888"}])
-    catch problem
+    catch error of Runtime problem
         set rejected to yes
     end
     expect rejected to be yes
@@ -96,7 +115,7 @@ end
 test "slice3 remediation: mode text whitespace prefixes and near-misses"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/m", kind: "directory", mode: "755"}, {path: "/m/space", mode: " 0o001 "}, {path: "/m/four", mode: "0o0000"}, {path: "/m/upper", mode: "0O010"}, {path: "/m/plain", mode: " 0755 "}, {path: "/m/none", mode: "000"}]
-    expect sys_which.is_executable("/m/space", files) to be no
+    expect sys_which.is_executable("/m/space", files) to be yes
     expect sys_which.is_executable("/m/four", files) to be no
     expect sys_which.is_executable("/m/upper", files) to be no
     expect sys_which.is_executable("/m/plain", files) to be yes
@@ -106,7 +125,7 @@ test "slice3 remediation: mode text whitespace prefixes and near-misses"
         set rejected to no
         try
             sys_which.is_executable("/m/bad", [{path: "/", kind: "directory", mode: "755"}, {path: "/m", kind: "directory", mode: "755"}, {path: "/m/bad", mode: bad}])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -144,13 +163,21 @@ test "slice3 remediation: current-directory PATH and relative spellings"
     expect sys_which.is_executable("./tool", files) to be yes
     expect sys_which.is_executable("sub/../tool", files) to be yes
     expect sys_which.which("tool", {PATH: "."}, files) to be "tool"
-    expect sys_which.which("tool", {PATH: ""}, files) to be nothing
+    expect sys_which.which("tool", {PATH: ""}, files) to be "tool"
 end
 test "slice3 remediation: map values are path-pinned and case sensitive"
     import sys_which
-    set pinned to collections.namedtuple(["/", "/k", "/k/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/wrong", kind: "file", mode: "755"}])
+    set pinned to collections.namedtuple(["/", "/k", "/k/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/k/tool", kind: "file", mode: "755"}])
     expect sys_which.is_executable("/k/tool", pinned) to be yes
     expect sys_which.is_executable("/wrong", pinned) to be no
+    set conflicting to collections.namedtuple(["/", "/k", "/k/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/wrong", kind: "file", mode: "755"}])
+    set rejected to no
+    try
+        sys_which.is_executable("/k/tool", conflicting)
+    catch error of Runtime problem
+        set rejected to yes
+    end
+    expect rejected to be yes
     set cases to collections.namedtuple(["/", "/A", "/a", "/A/tool", "/a/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "755"}, {kind: "file", mode: "644"}])
     expect sys_which.is_executable("/A/tool", cases) to be yes
     expect sys_which.is_executable("/a/tool", cases) to be no
@@ -158,7 +185,7 @@ test "slice3 remediation: map values are path-pinned and case sensitive"
     set rejected to no
     try
         sys_which.is_executable("/m/tool", bad_map)
-    catch problem
+    catch error of Runtime problem
         set rejected to yes
     end
     expect rejected to be yes

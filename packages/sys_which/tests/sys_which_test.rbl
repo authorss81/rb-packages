@@ -1,13 +1,13 @@
 // Tests for the sys_which package.
 test "is_executable reads octal, numeric and fail-closed default permission information"
     import sys_which
-    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/a", kind: "file", mode: "755"}, {path: "/bin/b", kind: "file", mode: "644"}, {path: "/bin/c", kind: "file", mode: "100"}, {path: "/bin/d", kind: "file", mode: "010"}, {path: "/bin/e", kind: "file", mode: "001"}, {path: "/bin/f", kind: "file", mode: "0o700"}, {path: "/bin/g", kind: "file", mode: 493}, {path: "/bin/h", kind: "file", mode: 420}, {path: "/bin/i", kind: "file", executable: yes, mode: "644"}, {path: "/bin/j", kind: "file", executable: no, mode: "755"}, {path: "/bin/k", kind: "file"}, {path: "/bin/l", kind: "regular", mode: " 0755 "}, {path: "/bin/m", kind: "file", mode: "7777"}, {path: "/bin/n", kind: "file", mode: "0000"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/a", kind: "file", mode: "755"}, {path: "/bin/b", kind: "file", mode: "644"}, {path: "/bin/c", kind: "file", mode: "100"}, {path: "/bin/d", kind: "file", mode: "010"}, {path: "/bin/e", kind: "file", mode: "001"}, {path: "/bin/f", kind: "file", mode: "0o700"}, {path: "/bin/g", kind: "file", mode: 493}, {path: "/bin/h", kind: "file", mode: 420}, {path: "/bin/i", kind: "file", executable: yes}, {path: "/bin/j", kind: "file", executable: no}, {path: "/bin/k", kind: "file"}, {path: "/bin/l", kind: "regular", mode: " 0755 "}, {path: "/bin/m", kind: "file", mode: "7777"}, {path: "/bin/n", kind: "file", mode: "0000"}]
     expect sys_which.is_executable("/bin/a", files) to be yes
     expect sys_which.is_executable("/bin/b", files) to be no
-    expect sys_which.is_executable("/bin/c", files) to be yes
+    expect sys_which.is_executable("/bin/c", files) to be no
     expect sys_which.is_executable("/bin/d", files) to be no
-    expect sys_which.is_executable("/bin/e", files) to be no
-    expect sys_which.is_executable("/bin/f", files) to be yes
+    expect sys_which.is_executable("/bin/e", files) to be yes
+    expect sys_which.is_executable("/bin/f", files) to be no
     expect sys_which.is_executable("/bin/g", files) to be yes
     expect sys_which.is_executable("/bin/h", files) to be no
     expect sys_which.is_executable("/bin/i", files) to be yes
@@ -34,7 +34,7 @@ test "missing execute metadata fails closed for records and text entries"
 end
 test "directories without search permission deny traversal"
     import sys_which
-    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/locked", kind: "directory", mode: "000"}, {path: "/locked/tool", kind: "file", mode: "755"}, {path: "/noexec", kind: "directory", executable: no, mode: "755"}, {path: "/noexec/tool", kind: "file", mode: "755"}, {path: "/nowrite", kind: "directory", mode: "644"}, {path: "/nowrite/tool", kind: "file", mode: "755"}, {path: "/missingmeta", kind: "directory"}, {path: "/missingmeta/tool", kind: "file", mode: "755"}, {path: "/search", kind: "directory", mode: "700"}, {path: "/search/tool", kind: "file", mode: "755"}, {path: "/deep", kind: "directory", mode: "000"}, {path: "/deep/sub", kind: "directory", mode: "755"}, {path: "/deep/sub/tool", kind: "file", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/locked", kind: "directory", mode: "000"}, {path: "/locked/tool", kind: "file", mode: "755"}, {path: "/noexec", kind: "directory", executable: no}, {path: "/noexec/tool", kind: "file", mode: "755"}, {path: "/nowrite", kind: "directory", mode: "644"}, {path: "/nowrite/tool", kind: "file", mode: "755"}, {path: "/missingmeta", kind: "directory"}, {path: "/missingmeta/tool", kind: "file", mode: "755"}, {path: "/search", kind: "directory", mode: "705"}, {path: "/search/tool", kind: "file", mode: "755"}, {path: "/deep", kind: "directory", mode: "000"}, {path: "/deep/sub", kind: "directory", mode: "755"}, {path: "/deep/sub/tool", kind: "file", mode: "755"}]
     set denied_dirs to ["/locked", "/noexec", "/nowrite", "/missingmeta"]
     for each denied_dir in denied_dirs
         expect sys_which.is_executable(denied_dir + "/tool", files) to be no
@@ -131,7 +131,7 @@ test "is_executable normalizes paths lexically before lookup"
 end
 test "find_in_path skips shadows that are not executable"
     import sys_which
-    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/first", kind: "directory", mode: "755"}, {path: "/second", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/first/tool", kind: "file", mode: "644"}, {path: "/second/tool", kind: "file", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/bin/other", kind: "file", mode: "700"}, {path: "/bin/dirname", kind: "directory", mode: "755"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/first", kind: "directory", mode: "755"}, {path: "/second", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/first/tool", kind: "file", mode: "644"}, {path: "/second/tool", kind: "file", mode: "755"}, {path: "/usr/bin/tool", kind: "file", mode: "755"}, {path: "/bin/other", kind: "file", mode: "705"}, {path: "/bin/dirname", kind: "directory", mode: "755"}]
     set dirs to ["/first", "/second", "/usr/bin"]
     expect sys_which.find_in_path("tool", dirs, files) to be "/second/tool"
     expect sys_which.find_in_path("tool", ["/usr/bin", "/second"], files) to be "/usr/bin/tool"
@@ -234,8 +234,8 @@ end
 test "which distinguishes empty PATH text from empty PATH entries"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "tool", kind: "file", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
-    expect sys_which.which("tool", {PATH: ""}, files) to be nothing
-    expect sys_which.which("tool", "", files) to be nothing
+    expect sys_which.which("tool", {PATH: ""}, files) to be "tool"
+    expect sys_which.which("tool", "", files) to be "tool"
     expect sys_which.which("tool", {PATH: ":/bin"}, files) to be "tool"
     expect sys_which.which("tool", [""], files) to be "tool"
     expect sys_which.which("tool", {PATH: [""]}, files) to be "tool"
@@ -291,7 +291,7 @@ test "text entries fail closed and record map snapshots are accepted"
     expect sys_which.is_executable("cat", simple_map) to be yes
     expect sys_which.is_executable("sh", simple_map) to be no
     expect sys_which.is_executable("gone", simple_map) to be no
-    set octal_map to {tool: "755", other: "0644", prefixed: "0o700"}
+    set octal_map to {tool: "755", other: "0644", prefixed: "0o705"}
     expect sys_which.is_executable("tool", octal_map) to be yes
     expect sys_which.is_executable("other", octal_map) to be no
     expect sys_which.is_executable("prefixed", octal_map) to be yes
@@ -627,7 +627,7 @@ test "case and alias metadata remain predictable"
 end
 test "documented metadata aliases are honored"
     import sys_which
-    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {name: "/bin/named", kind: "file", mode: "755"}, {filename: "/bin/filed", type: "file", permissions: "755"}, {path: "/bin/typed-dir", type: "directory", permissions: "755"}, {path: "/bin/flag-x-no", kind: "file", x: no, mode: "755"}, {path: "/bin/flag-x-yes", kind: "file", x: yes, mode: "644"}, {path: "/bin/flag-exec-no", kind: "file", is_executable: no, mode: "755"}, {path: "/bin/flag-exec-yes", kind: "file", is_executable: yes, mode: "644"}, {path: "/bin/dir-alias", is_directory: yes, mode: "755"}, {path: "/bin/dir-alias-no", dir: no, mode: "755"}, {path: "/bin/dir-alias-yes", dir: yes, mode: "755"}, {path: "/bin/dest-link", kind: "symlink", destination: "named"}, {path: "/bin/points-link", kind: "symlink", points_to: "filed"}]
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {name: "/bin/named", kind: "file", mode: "755"}, {filename: "/bin/filed", type: "file", permissions: "755"}, {path: "/bin/typed-dir", type: "directory", permissions: "755"}, {path: "/bin/flag-x-no", kind: "file", x: no, mode: "644"}, {path: "/bin/flag-x-yes", kind: "file", x: yes, mode: "745"}, {path: "/bin/flag-exec-no", kind: "file", is_executable: no, mode: "644"}, {path: "/bin/flag-exec-yes", kind: "file", is_executable: yes, mode: "745"}, {path: "/bin/dir-alias", is_directory: yes, mode: "755"}, {path: "/bin/dir-alias-no", dir: no, mode: "755"}, {path: "/bin/dir-alias-yes", dir: yes, mode: "755"}, {path: "/bin/dest-link", kind: "symlink", destination: "named"}, {path: "/bin/points-link", kind: "symlink", points_to: "filed"}]
     expect sys_which.is_executable("/bin/named", files) to be yes
     expect sys_which.is_executable("/bin/filed", files) to be yes
     expect sys_which.is_executable("/bin/typed-dir", files) to be no
@@ -649,14 +649,22 @@ test "malformed snapshot paths and map metadata are rejected"
     set rejected to no
     try
         sys_which.is_executable("/bin/tool", ["/bin/to" + nul + "ol"])
-    catch problem
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "filesystem entry 0 path") to be yes
+        expect text.contains(problem.message, "NUL") to be yes
+        expect length(problem.message) <= 1024 to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "symlink", target: "to" + nul + "ol"}])
-    catch problem
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "symlink target") to be yes
+        expect text.contains(problem.message, "NUL") to be yes
+        expect length(problem.message) <= 1024 to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -664,16 +672,27 @@ test "malformed snapshot paths and map metadata are rejected"
     set rejected to no
     try
         sys_which.is_executable("/bin/tool", nul_key_map)
-    catch problem
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "filesystem entry 0 path") to be yes
+        expect text.contains(problem.message, "NUL") to be yes
+        expect length(problem.message) <= 1024 to be yes
         set rejected to yes
     end
     expect rejected to be yes
     set invalid_maps to [collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, nothing]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, 1.5]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, [1, 2]]), collections.namedtuple(["/", "/bin", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "abc"}])]
-    for each invalid_map in invalid_maps
+    set invalid_map_messages to ["metadata must be a record", "mode must be a whole number", "metadata must be a record", "mode may only contain octal digits"]
+    for each invalid_index from 0 to length(invalid_maps) - 1
+        set invalid_map to invalid_maps[invalid_index]
+        set expected_message to invalid_map_messages[invalid_index]
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", invalid_map)
-        catch problem
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "filesystem entry 2") to be yes
+            expect text.contains(problem.message, expected_message) to be yes
+            expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -683,7 +702,10 @@ test "malformed snapshot paths and map metadata are rejected"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", bad_entry)
-        catch problem
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "unknown file kind") to be yes
+            expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -703,25 +725,43 @@ test "single entry records reject non-text and NUL paths under all public APIs"
     import sys_which
     set nul to bytes.text([0])
     set bad_snapshots to [{path: 42, kind: "file"}, {path: yes}, {name: {kind: "file"}}, {filename: no}, {path: "/bin/to" + nul + "ol", kind: "file", mode: "755"}, {name: "/bin/to" + nul + "ol", kind: "file"}]
-    for each bad_snapshot in bad_snapshots
+    set bad_snapshot_messages to ["path must be text", "path must be text", "path must be text", "path must be text", "NUL", "NUL"]
+    for each snapshot_index from 0 to length(bad_snapshots) - 1
+        set bad_snapshot to bad_snapshots[snapshot_index]
+        set expected_snapshot_message to bad_snapshot_messages[snapshot_index]
         set rejected to no
         try
             sys_which.find_in_path("tool", ["/bin"], bad_snapshot)
-        catch problem
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "filesystem entry") to be yes
+            expect text.contains(problem.message, "path") to be yes
+            expect text.contains(problem.message, expected_snapshot_message) to be yes
+            expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.which("tool", {PATH: "/bin"}, bad_snapshot)
-        catch problem
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "filesystem entry") to be yes
+            expect text.contains(problem.message, "path") to be yes
+            expect text.contains(problem.message, expected_snapshot_message) to be yes
+            expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", bad_snapshot)
-        catch problem
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "filesystem entry") to be yes
+            expect text.contains(problem.message, "path") to be yes
+            expect text.contains(problem.message, expected_snapshot_message) to be yes
+            expect length(problem.message) <= 1024 to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -729,7 +769,7 @@ test "single entry records reject non-text and NUL paths under all public APIs"
 end
 test "directory and final symlink chains share the same hop budget"
     import sys_which
-    set prefix_files to []
+    set prefix_files to [{path: "/", kind: "directory", mode: "755"}]
     for each index from 0 to 19
         set prefix_files to push(prefix_files, {path: "/p" + to_text(index), kind: "symlink", target: "/p" + to_text(index + 1)})
     end
@@ -740,7 +780,7 @@ test "directory and final symlink chains share the same hop budget"
     set prefix_files to push(prefix_files, {path: "/p20/t20", kind: "file", mode: "755"})
     expect sys_which.is_executable("/p0/t0", prefix_files) to be yes
     expect sys_which.which("t0", {PATH: "/p0"}, prefix_files) to be "/p0/t0"
-    set too_many_files to []
+    set too_many_files to [{path: "/", kind: "directory", mode: "755"}]
     for each index from 0 to 24
         set too_many_files to push(too_many_files, {path: "/q" + to_text(index), kind: "symlink", target: "/q" + to_text(index + 1)})
     end
@@ -750,7 +790,7 @@ test "directory and final symlink chains share the same hop budget"
     end
     set too_many_files to push(too_many_files, {path: "/q25/u25", kind: "file", mode: "755"})
     expect sys_which.is_executable("/q0/u0", too_many_files) to be no
-    set full_prefix_files to []
+    set full_prefix_files to [{path: "/", kind: "directory", mode: "755"}]
     for each index from 0 to 39
         set full_prefix_files to push(full_prefix_files, {path: "/r" + to_text(index), kind: "symlink", target: "/r" + to_text(index + 1)})
     end
@@ -776,4 +816,15 @@ test "final dot and dot-dot components are rejected before normalization"
     expect sys_which.is_executable("/bin/link-dot-slash", files) to be no
     expect sys_which.is_executable("/bin/ok-dot", files) to be yes
     expect sys_which.is_executable("/bin/ok-parent", files) to be yes
+end
+
+test "missing root metadata fails closed for absolute paths"
+    import sys_which
+    set no_root to [{path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
+    expect sys_which.is_executable("/bin/tool", no_root) to be no
+    expect sys_which.find_in_path("tool", ["/bin"], no_root) to be nothing
+    expect sys_which.which("tool", {PATH: "/bin"}, no_root) to be nothing
+    expect sys_which.find_in_path("/bin/tool", [], no_root) to be nothing
+    set with_root to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
+    expect sys_which.is_executable("/bin/tool", with_root) to be yes
 end

@@ -35,21 +35,29 @@ end
 test "slice3 extra5: execute bits per class and special bits stay exact"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/n", kind: "directory", mode: "755"}, {path: "/x/other", mode: "0001"}, {path: "/x/group", mode: "0010"}, {path: "/x/user", mode: "0100"}, {path: "/x/none", mode: "0000"}, {path: "/x/rw", mode: "0444"}, {path: "/x/setuid-only", mode: "4000"}, {path: "/x/special-exec", mode: "2111"}, {path: "/x/all", mode: "7777"}, {path: "/n/one", mode: 1}, {path: "/n/group", mode: 8}, {path: "/n/user", mode: 64}, {path: "/n/rw", mode: 6}, {path: "/n/exec-all", mode: 73}, {path: "/n/max", mode: 4095}]
-    expect sys_which.is_executable("/x/other", files) to be no
+    expect sys_which.is_executable("/x/other", files) to be yes
     expect sys_which.is_executable("/x/group", files) to be no
-    expect sys_which.is_executable("/x/user", files) to be yes
+    expect sys_which.is_executable("/x/user", files) to be no
     expect sys_which.is_executable("/x/none", files) to be no
     expect sys_which.is_executable("/x/rw", files) to be no
     expect sys_which.is_executable("/x/setuid-only", files) to be no
     expect sys_which.is_executable("/x/special-exec", files) to be yes
     expect sys_which.is_executable("/x/all", files) to be yes
-    expect sys_which.is_executable("/n/one", files) to be no
+    expect sys_which.is_executable("/n/one", files) to be yes
     expect sys_which.is_executable("/n/group", files) to be no
-    expect sys_which.is_executable("/n/user", files) to be yes
+    expect sys_which.is_executable("/n/user", files) to be no
     expect sys_which.is_executable("/n/rw", files) to be no
     expect sys_which.is_executable("/n/exec-all", files) to be yes
     expect sys_which.is_executable("/n/max", files) to be yes
-    expect sys_which.is_executable("/x/override", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/x/override", mode: "000", executable: yes}]) to be yes
+    set rejected to no
+    try
+        sys_which.is_executable("/x/override", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/x/override", mode: "000", executable: yes}])
+    catch error of Runtime problem
+        expect text.contains(problem.message, "executable aliases disagree") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
+    expect sys_which.is_executable("/x/override-ok", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/x/override-ok", mode: "745", executable: yes}]) to be yes
     set rejected to no
     try
         sys_which.is_executable("/x/bad-override", [{path: "/", kind: "directory", mode: "755"}, {path: "/x", kind: "directory", mode: "755"}, {path: "/x/bad-override", mode: "not-octal", executable: no}])
@@ -70,12 +78,21 @@ test "slice3 extra5: wrapper and map precedence ignore or validate siblings corr
     set single_sibling to {entries: {kind: "directory"}, path: "singleton", kind: "file", mode: "755"}
     expect sys_which.is_executable("singleton", single_sibling) to be yes
     set aliased to {name: "name", filename: "filename", path: "path", mode: "755"}
-    expect sys_which.is_executable("path", aliased) to be yes
-    expect sys_which.is_executable("name", aliased) to be no
+    set rejected to no
+    try
+        sys_which.is_executable("path", aliased)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "path aliases disagree") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set agreeing_aliases to {name: "same", filename: "./same", path: "x/../same", mode: "755"}
+    expect sys_which.is_executable("same", agreeing_aliases) to be yes
     set rejected to no
     try
         sys_which.is_executable("/n/path", {path: 42, name: "/n/path", mode: "755"})
-    catch problem
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
         set rejected to yes
     end
     expect rejected to be yes

@@ -12,7 +12,7 @@ test "explicit null metadata fields are rejected"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", [bad_entry])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -21,7 +21,7 @@ test "explicit null metadata fields are rejected"
     set rejected to no
     try
         sys_which.is_executable("/bin/tool", bad_map)
-    catch problem
+    catch error of Runtime problem
         set rejected to yes
     end
     expect rejected to be yes
@@ -30,13 +30,13 @@ test "mode boundaries and textual boolean spellings are deterministic"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/m", kind: "directory", mode: "755"}, {path: "/m/zero", mode: 0}, {path: "/m/one", mode: 1}, {path: "/m/six", mode: 6}, {path: "/m/seven", mode: 7}, {path: "/m/eight", mode: 8}, {path: "/m/group-rw", mode: 48}, {path: "/m/group-rwx", mode: 63}, {path: "/m/user-x", mode: 64}, {path: "/m/user-rw", mode: 384}, {path: "/m/all", mode: 511}, {path: "/m/max", mode: 4095}, {path: "/m/text-max", mode: "7777"}, {path: "/m/integral-float", mode: 493}]
     expect sys_which.is_executable("/m/zero", files) to be no
-    expect sys_which.is_executable("/m/one", files) to be no
+    expect sys_which.is_executable("/m/one", files) to be yes
     expect sys_which.is_executable("/m/six", files) to be no
-    expect sys_which.is_executable("/m/seven", files) to be no
+    expect sys_which.is_executable("/m/seven", files) to be yes
     expect sys_which.is_executable("/m/eight", files) to be no
     expect sys_which.is_executable("/m/group-rw", files) to be no
-    expect sys_which.is_executable("/m/group-rwx", files) to be no
-    expect sys_which.is_executable("/m/user-x", files) to be yes
+    expect sys_which.is_executable("/m/group-rwx", files) to be yes
+    expect sys_which.is_executable("/m/user-x", files) to be no
     expect sys_which.is_executable("/m/user-rw", files) to be no
     expect sys_which.is_executable("/m/all", files) to be yes
     expect sys_which.is_executable("/m/max", files) to be yes
@@ -47,7 +47,7 @@ test "mode boundaries and textual boolean spellings are deterministic"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", mode: bad_mode}])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -67,7 +67,7 @@ test "mode boundaries and textual boolean spellings are deterministic"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", executable: bad_boolean}])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -94,22 +94,29 @@ test "kind aliases cover regular files directories links and special files"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: bad_kind}])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
     end
 end
-test "record field precedence is deterministic"
+test "record field precedence is deterministic and conflicting aliases reject"
     import sys_which
-    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/p", kind: "directory", mode: "755"}, {path: "/p/path-wins", name: "/p/name-loses", kind: "file", mode: "755"}, {path: "/p/kind-wins", kind: "file", directory: yes, mode: "755"}, {path: "/p/kind-dir-wins", kind: "directory", directory: no, mode: "755"}, {path: "/p/exec-wins-no", kind: "file", executable: no, mode: "755"}, {path: "/p/exec-wins-yes", kind: "file", executable: yes, mode: "644"}]
-    expect sys_which.is_executable("/p/path-wins", files) to be yes
-    expect sys_which.is_executable("/p/name-loses", files) to be no
-    expect sys_which.is_executable("/p/kind-wins", files) to be yes
-    expect sys_which.is_executable("/p/kind-dir-wins", files) to be no
-    expect sys_which.is_executable("/p/exec-wins-no", files) to be no
-    expect sys_which.is_executable("/p/exec-wins-yes", files) to be yes
-    set map to collections.namedtuple(["/", "/p", "/p/key"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/p/meta", kind: "file", mode: "755"}])
+    set conflicts to [{path: "/p/path-wins", name: "/p/name-loses", kind: "file", mode: "755"}, {path: "/p/kind-wins", kind: "file", directory: yes, mode: "755"}, {path: "/p/kind-dir-wins", kind: "directory", directory: no, mode: "755"}, {path: "/p/exec-wins-no", kind: "file", executable: no, mode: "755"}, {path: "/p/exec-wins-yes", kind: "file", executable: yes, mode: "644"}]
+    for each conflict in conflicts
+        set rejected to no
+        try
+            sys_which.is_executable("/p/conflict", [conflict])
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/p", kind: "directory", mode: "755"}, {path: "/p/agree", name: "/p/./agree", kind: "file", type: "file", mode: "755", executable: yes}, {path: "/p/dir-agree", kind: "directory", type: "dir", directory: yes, is_directory: yes, dir: yes, mode: "755"}]
+    expect sys_which.is_executable("/p/agree", files) to be yes
+    expect sys_which.is_executable("/p/dir-agree", files) to be no
+    set map to collections.namedtuple(["/", "/p", "/p/key"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {path: "/p/key", kind: "file", mode: "755"}])
     expect sys_which.is_executable("/p/key", map) to be yes
     expect sys_which.is_executable("/p/meta", map) to be no
     set wrapper to {entries: [{path: "/", kind: "directory", mode: "755"}, {path: "/p", kind: "directory", mode: "755"}, {path: "/p/wrapped", kind: "file", mode: "755"}], path: "/p/ignored"}
@@ -117,10 +124,18 @@ test "record field precedence is deterministic"
     expect sys_which.is_executable("/p/ignored", wrapper) to be no
     set single_with_text_entries to {entries: "not a list", path: "single", kind: "file", mode: "755"}
     expect sys_which.is_executable("single", single_with_text_entries) to be yes
-    set duplicate_first_gone to [{path: "/", kind: "directory", mode: "755"}, {path: "/p", kind: "directory", mode: "755"}, {path: "/p/dup", kind: "file", mode: "644"}, {path: "/p/dup", kind: "file", mode: "755"}]
-    set duplicate_first_live to [{path: "/", kind: "directory", mode: "755"}, {path: "/p", kind: "directory", mode: "755"}, {path: "/p/dup", kind: "file", mode: "755"}, {path: "/p/dup", kind: "file", mode: "644"}]
-    expect sys_which.is_executable("/p/dup", duplicate_first_gone) to be no
-    expect sys_which.is_executable("/p/dup", duplicate_first_live) to be yes
+    set duplicate_shadowed to [{path: "/", kind: "directory", mode: "755"}, {path: "/p", kind: "directory", mode: "755"}, {path: "/p/dup", kind: "file", mode: "644"}, {path: "/p/dup", kind: "file", mode: "755"}]
+    set duplicate_live to [{path: "/", kind: "directory", mode: "755"}, {path: "/p", kind: "directory", mode: "755"}, {path: "/p/dup", kind: "file", mode: "755"}, {path: "/p/dup", kind: "file", mode: "644"}]
+    for each duplicate_snapshot in [duplicate_shadowed, duplicate_live]
+        set rejected to no
+        try
+            sys_which.is_executable("/p/dup", duplicate_snapshot)
+        catch error of Runtime problem
+            expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
 end
 test "lexical normalization covers unusual valid paths"
     import sys_which
@@ -196,21 +211,21 @@ test "malformed arguments are rejected across every public entry point"
         set rejected to no
         try
             sys_which.find_in_path(bad_value, ["/bin"], files)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.which(bad_value, {PATH: "/bin"}, files)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.is_executable(bad_value, files)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -221,21 +236,21 @@ test "malformed arguments are rejected across every public entry point"
         set rejected to no
         try
             sys_which.find_in_path(nul_value, ["/bin"], files)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.which(nul_value, {PATH: "/bin"}, files)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.is_executable(nul_value, files)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -245,7 +260,7 @@ test "malformed arguments are rejected across every public entry point"
         set rejected to no
         try
             sys_which.find_in_path("tool", bad_path, files)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -255,7 +270,7 @@ test "malformed arguments are rejected across every public entry point"
         set rejected to no
         try
             sys_which.which("tool", bad_environment, files)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -269,21 +284,21 @@ test "malformed snapshot shapes and metadata are rejected"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", bad_filesystem)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.find_in_path("tool", ["/bin"], bad_filesystem)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
         set rejected to no
         try
             sys_which.which("tool", {PATH: "/bin"}, bad_filesystem)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -293,7 +308,7 @@ test "malformed snapshot shapes and metadata are rejected"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", [bad_entry])
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -303,7 +318,7 @@ test "malformed snapshot shapes and metadata are rejected"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", bad_map)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -313,7 +328,7 @@ test "malformed snapshot shapes and metadata are rejected"
     set rejected to no
     try
         sys_which.is_executable("/bin/tool", nul_map)
-    catch problem
+    catch error of Runtime problem
         set rejected to yes
     end
     expect rejected to be yes
@@ -322,7 +337,7 @@ test "malformed snapshot shapes and metadata are rejected"
         set rejected to no
         try
             sys_which.is_executable("/bin/tool", bad_wrapper)
-        catch problem
+        catch error of Runtime problem
             set rejected to yes
         end
         expect rejected to be yes
@@ -347,18 +362,26 @@ end
 test "PATH environment aliases precedence and direct-path isolation"
     import sys_which
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/b", kind: "directory", mode: "755"}, {path: "/d", kind: "directory", mode: "755"}, {path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}, {path: "/d/tool", kind: "file", mode: "755"}, {path: "tool", kind: "file", mode: "755"}]
-    expect sys_which.which("tool", {PATH: "/a", Path: "/b", path: "/d"}, files) to be "/a/tool"
-    expect sys_which.which("tool", {Path: "/b", path: "/d"}, files) to be "/b/tool"
     expect sys_which.which("tool", {path: "/d"}, files) to be "/d/tool"
     expect sys_which.which("tool", {PATH: ["/a", "/b"]}, files) to be "/a/tool"
-    expect sys_which.which("tool", {PATH: "", Path: "/b"}, files) to be nothing
-    expect sys_which.which("tool", {PATH: [], Path: "/b"}, files) to be nothing
+    expect sys_which.which("tool", {PATH: "/a", Path: "/a/./", path: ["/a"]}, files) to be "/a/tool"
+    for each conflict in [{PATH: "/a", Path: "/b", path: "/d"}, {Path: "/b", path: "/d"}, {PATH: "", Path: "/b"}, {PATH: [], Path: "/b"}, {PATH: "/a", Path: ["/a", "/b"]}]
+        set rejected to no
+        try
+            sys_which.which("tool", conflict, files)
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "environment PATH aliases disagree") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
     expect sys_which.which("tool", {}, files) to be nothing
     expect sys_which.which("tool", nothing, files) to be nothing
     expect sys_which.which("tool", {FOO: "bar"}, files) to be nothing
     expect sys_which.which("tool", "/a", files) to be "/a/tool"
     expect sys_which.which("tool", ["/a"], files) to be "/a/tool"
-    expect sys_which.which("tool", "", files) to be nothing
+    expect sys_which.which("tool", "", files) to be "tool"
     expect sys_which.which("tool", {PATH: ":/a"}, files) to be "tool"
     expect sys_which.which("tool", {PATH: ["", "/a"]}, files) to be "tool"
     expect sys_which.which("tool", {PATH: ":"}, files) to be "tool"
@@ -408,12 +431,10 @@ test "stress: wide snapshots and long paths remain deterministic"
     expect sys_which.find_in_path(deep_path, [], files) to be deep_path
     expect sys_which.which(deep_path, {PATH: "/nope"}, files) to be deep_path
     set clamp_prefix to ""
-    set files to push(files, {path: "/", kind: "directory", mode: "755"})
     for each index from 0 to 199
         set clamp_prefix to clamp_prefix + "/c" + to_text(index)
         set files to push(files, {path: clamp_prefix, kind: "directory", mode: "755"})
     end
-    set files to push(files, {path: "/d0", kind: "directory", mode: "755"})
     set clamped to clamp_prefix
     for each index from 0 to 299
         set clamped to clamped + "/.."

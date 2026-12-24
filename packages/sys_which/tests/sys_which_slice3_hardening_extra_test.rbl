@@ -49,7 +49,7 @@ test "slice3 extra: numeric mode values and map scalars respect bounds"
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/n", kind: "directory", mode: "755"}, {path: "/n/full", mode: 493}, {path: "/n/none", mode: 0}, {path: "/n/user", mode: 64}, {path: "/n/max", mode: 4095}]
     expect sys_which.is_executable("/n/full", files) to be yes
     expect sys_which.is_executable("/n/none", files) to be no
-    expect sys_which.is_executable("/n/user", files) to be yes
+    expect sys_which.is_executable("/n/user", files) to be no
     expect sys_which.is_executable("/n/max", files) to be yes
     set map to collections.namedtuple(["/", "/n", "/n/map-full", "/n/map-none"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, 493, 0])
     expect sys_which.is_executable("/n/map-full", map) to be yes
@@ -57,22 +57,49 @@ test "slice3 extra: numeric mode values and map scalars respect bounds"
     set rejected to no
     try
         sys_which.is_executable("/n/bad", [{path: "/", kind: "directory", mode: "755"}, {path: "/n", kind: "directory", mode: "755"}, {path: "/n/bad", mode: 4096}])
-    catch problem
+    catch error of Runtime problem
         set rejected to yes
     end
     expect rejected to be yes
 end
-test "slice3 extra: duplicate normalized entries skip ignored records and keep first live record"
+test "slice3 extra: duplicate normalized entries keep only ignored duplicates and reject live ones"
     import sys_which
     set gone_first to [{path: "/", kind: "directory", mode: "755"}, {path: "/d", kind: "directory", mode: "755"}, {path: "/d/tool/", kind: "file", mode: "755", exists: no}, {path: "/d/./tool", kind: "file", mode: "755"}]
-    expect sys_which.is_executable("/d/tool", gone_first) to be yes
-    expect sys_which.find_in_path("tool", ["/d"], gone_first) to be "/d/tool"
+    for each check in ["is_executable", "find_in_path", "which"]
+        set rejected to no
+        try
+            if check is "is_executable" then
+                sys_which.is_executable("/d/tool", gone_first)
+            else if check is "find_in_path" then
+                sys_which.find_in_path("tool", ["/d"], gone_first)
+            else
+                sys_which.which("tool", {PATH: "/d"}, gone_first)
+            end
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
     set shadow_first to [{path: "/", kind: "directory", mode: "755"}, {path: "/d", kind: "directory", mode: "755"}, {path: "/d/tool", kind: "file", mode: "644"}, {path: "/d/tool/", kind: "file", mode: "755"}]
-    expect sys_which.is_executable("/d/tool", shadow_first) to be no
-    expect sys_which.find_in_path("tool", ["/d"], shadow_first) to be nothing
+    set rejected to no
+    try
+        sys_which.is_executable("/d/tool", shadow_first)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     set live_first to [{path: "/", kind: "directory", mode: "755"}, {path: "/d", kind: "directory", mode: "755"}, {path: "/d/tool", kind: "file", mode: "755"}, {path: "/d//tool", kind: "file", mode: "644"}]
-    expect sys_which.is_executable("/d/tool", live_first) to be yes
-    expect sys_which.find_in_path("tool", ["/d"], live_first) to be "/d/tool"
+    set rejected to no
+    try
+        sys_which.find_in_path("tool", ["/d"], live_first)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 test "slice3 extra: direct paths ignore PATH parsing but still validate command and snapshot"
     import sys_which
@@ -87,14 +114,14 @@ test "slice3 extra: direct paths ignore PATH parsing but still validate command 
     set rejected to no
     try
         sys_which.find_in_path("/bin/tool", [], 42)
-    catch problem
+    catch error of Runtime problem
         set rejected to yes
     end
     expect rejected to be yes
     set rejected to no
     try
         sys_which.which("/bin/tool", 42, 42)
-    catch problem
+    catch error of Runtime problem
         set rejected to yes
     end
     expect rejected to be yes
@@ -102,7 +129,7 @@ test "slice3 extra: direct paths ignore PATH parsing but still validate command 
     set rejected to no
     try
         sys_which.find_in_path("/bin/to" + nul + "ol", 42, files)
-    catch problem
+    catch error of Runtime problem
         set rejected to yes
     end
     expect rejected to be yes
@@ -124,14 +151,15 @@ test "slice3 extra: environment PATH aliases use precedence and do not fall thro
     set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/b", kind: "directory", mode: "755"}, {path: "/a/tool", kind: "file", mode: "755"}, {path: "/b/tool", kind: "file", mode: "755"}]
     expect sys_which.which("tool", {Path: ["/b"]}, files) to be "/b/tool"
     expect sys_which.which("tool", {path: ["/a", "/b"]}, files) to be "/a/tool"
-    expect sys_which.which("tool", {PATH: "/b", Path: "/a"}, files) to be "/b/tool"
-    expect sys_which.which("tool", {PATH: [], Path: "/a"}, files) to be nothing
-    expect sys_which.which("tool", {Path: "", path: "/a"}, files) to be nothing
-    set rejected to no
-    try
-        sys_which.which("tool", {PATH: nothing, Path: "/a"}, files)
-    catch problem
-        set rejected to yes
+    expect sys_which.which("tool", {PATH: "/b", Path: "/b/./", path: ["/b"]}, files) to be "/b/tool"
+    for each bad in [{PATH: "/b", Path: "/a"}, {PATH: [], Path: "/a"}, {Path: "", path: "/a"}, {PATH: nothing, Path: "/a"}]
+        set rejected to no
+        try
+            sys_which.which("tool", bad, files)
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
     end
-    expect rejected to be yes
 end

@@ -28,27 +28,51 @@ test "slice3 stress: wide record maps remain deterministic"
     expect sys_which.find_in_path("tool297", ["/map/d297"], snapshot) to be nothing
     expect sys_which.which("missing", {PATH: names}, snapshot) to be nothing
 end
-test "slice3 stress: duplicate first-wins survives long lists and spelling aliases"
+test "slice3 stress: duplicate live snapshot entries reject in long lists and alias spellings"
     import sys_which
     set shadowed to [{path: "/", kind: "directory", mode: "755"}, {path: "/dup", kind: "directory", mode: "755"}]
     for each index from 0 to 399
         set shadowed to push(shadowed, {path: "/dup/tool", kind: "file", mode: "644"})
     end
     set shadowed to push(shadowed, {path: "/dup/tool", kind: "file", mode: "755"})
-    expect sys_which.is_executable("/dup/tool", shadowed) to be no
-    expect sys_which.find_in_path("tool", ["/dup"], shadowed) to be nothing
+    set rejected to no
+    try
+        sys_which.is_executable("/dup/tool", shadowed)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     set visible to [{path: "/", kind: "directory", mode: "755"}, {path: "/dup", kind: "directory", mode: "755"}, {path: "/dup/tool", kind: "file", mode: "755"}]
     for each index from 0 to 399
         set visible to push(visible, {path: "/dup/tool", kind: "file", mode: "644"})
     end
-    expect sys_which.is_executable("/dup/tool", visible) to be yes
-    expect sys_which.find_in_path("tool", ["/dup"], visible) to be "/dup/tool"
+    set rejected to no
+    try
+        sys_which.find_in_path("tool", ["/dup"], visible)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     set alias_shadowed to [{path: "/", kind: "directory", mode: "755"}, {path: "/norm", kind: "directory", mode: "755"}, {path: "/norm//tool", kind: "file", mode: "644"}, {path: "/norm/tool", kind: "file", mode: "755"}]
-    expect sys_which.is_executable("/norm/tool", alias_shadowed) to be no
-    expect sys_which.find_in_path("tool", ["/norm//"], alias_shadowed) to be nothing
+    set rejected to no
+    try
+        sys_which.is_executable("/norm/tool", alias_shadowed)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
     set alias_visible to [{path: "/", kind: "directory", mode: "755"}, {path: "/norm", kind: "directory", mode: "755"}, {path: "/norm/tool", kind: "file", mode: "755"}, {path: "/norm//tool", kind: "file", mode: "644"}]
-    expect sys_which.is_executable("/norm//tool", alias_visible) to be yes
-    expect sys_which.find_in_path("tool", ["/norm"], alias_visible) to be "/norm/tool"
+    set rejected to no
+    try
+        sys_which.find_in_path("tool", ["/norm"], alias_visible)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
 end
 test "slice3 stress: long PATH scans and empty-entry runs preserve order"
     import sys_which

@@ -24,7 +24,14 @@ test "review hardening: traversal requires directory metadata for every ancestor
     expect sys_which.is_executable("/a/tool", blocked) to be no
     expect sys_which.find_in_path("tool", ["/a"], blocked) to be nothing
     set overridden to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "644", executable: yes}, {path: "/a/tool", kind: "file", mode: "755"}]
-    expect sys_which.is_executable("/a/tool", overridden) to be yes
+    set override_rejected to no
+    try
+        sys_which.is_executable("/a/tool", overridden)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "executable aliases disagree") to be yes
+        set override_rejected to yes
+    end
+    expect override_rejected to be yes
     expect sys_which.is_executable("tool", [{path: "tool", kind: "file", mode: "755"}]) to be yes
     expect sys_which.is_executable("./tool", [{path: "tool", kind: "file", mode: "755"}]) to be yes
     expect sys_which.is_executable("sub/tool", [{path: "sub/tool", kind: "file", mode: "755"}]) to be no
@@ -40,8 +47,8 @@ test "review hardening: effective POSIX execute access uses identity and class p
         {path: "group-no", kind: "file", uid: 5000, gid: 2000, mode: "0001"},
         {path: "other-yes", kind: "file", uid: 5000, gid: 8000, mode: "0001"},
         {path: "none", kind: "file", uid: 5000, gid: 8000, mode: "0000"},
-        {path: "override-yes", kind: "file", uid: 1000, mode: "0000", executable: yes},
-        {path: "override-no", kind: "file", uid: 1000, mode: "0100", executable: no}
+        {path: "override-yes", kind: "file", uid: 1000, mode: "0100", executable: yes},
+        {path: "override-no", kind: "file", uid: 1000, mode: "0000", executable: no}
     ]}
     expect sys_which.is_executable("owner-yes", files) to be yes
     expect sys_which.is_executable("owner-no", files) to be no
@@ -56,49 +63,145 @@ end
 test "review hardening: non-finite and fractional numeric modes and ids are rejected"
     import sys_which
     set root to {path: "/", kind: "directory", mode: "755"}
-    set nan_mode_caught to no
+    set nan_mode_materialized to no
+    set nan_mode_value to nothing
     try
-        sys_which.is_executable("/tool", [root, {path: "/tool", kind: "file", mode: 0 / 0}])
-    catch problem
-        set nan_mode_caught to yes
+        set nan_mode_value to 0 / 0
+        set nan_mode_materialized to yes
+    catch error of Runtime problem
+        expect text.contains(problem.message, "Division by zero") to be yes
+        set nan_mode_materialized to no
     end
-    expect nan_mode_caught to be yes
-    set inf_mode_caught to no
+    if nan_mode_materialized is yes then
+        set nan_mode_caught to no
+        try
+            sys_which.is_executable("/tool", [root, {path: "/tool", kind: "file", mode: nan_mode_value}])
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "mode") to be yes
+            expect length(problem.message) <= 1024 to be yes
+            set nan_mode_caught to yes
+        end
+        expect nan_mode_caught to be yes
+    end
+    set inf_mode_materialized to no
+    set inf_mode_value to nothing
     try
-        sys_which.is_executable("/tool", [root, {path: "/tool", kind: "file", mode: 1.0 / 0.0}])
-    catch problem
-        set inf_mode_caught to yes
+        set inf_mode_value to 1.0 / 0.0
+        set inf_mode_materialized to yes
+    catch error of Runtime problem
+        expect text.contains(problem.message, "Division by zero") to be yes
+        set inf_mode_materialized to no
     end
-    expect inf_mode_caught to be yes
-    set neg_inf_mode_caught to no
+    if inf_mode_materialized is yes then
+        set inf_mode_caught to no
+        try
+            sys_which.is_executable("/tool", [root, {path: "/tool", kind: "file", mode: inf_mode_value}])
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "mode") to be yes
+            expect length(problem.message) <= 1024 to be yes
+            set inf_mode_caught to yes
+        end
+        expect inf_mode_caught to be yes
+    end
+    set neg_inf_materialized to no
+    set neg_inf_value to nothing
     try
-        sys_which.is_executable("/tool", [root, {path: "/tool", kind: "file", mode: -1.0 / 0.0}])
-    catch problem
-        set neg_inf_mode_caught to yes
+        set neg_inf_value to -1.0 / 0.0
+        set neg_inf_materialized to yes
+    catch error of Runtime problem
+        expect text.contains(problem.message, "Division by zero") to be yes
+        set neg_inf_materialized to no
     end
-    expect neg_inf_mode_caught to be yes
+    if neg_inf_materialized is yes then
+        set neg_inf_caught to no
+        try
+            sys_which.is_executable("/tool", [root, {path: "/tool", kind: "file", mode: neg_inf_value}])
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "mode") to be yes
+            expect length(problem.message) <= 1024 to be yes
+            set neg_inf_caught to yes
+        end
+        expect neg_inf_caught to be yes
+    end
     set fraction_mode_caught to no
     try
         sys_which.is_executable("/tool", [root, {path: "/tool", kind: "file", mode: 493.5}])
-    catch problem
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "mode") to be yes
+        expect text.contains(problem.message, "must be a whole number") to be yes
+        expect length(problem.message) <= 1024 to be yes
         set fraction_mode_caught to yes
     end
     expect fraction_mode_caught to be yes
     expect sys_which.is_executable("/tool", [root, {path: "/tool", kind: "file", mode: 493.0}]) to be yes
-    set nan_uid_caught to no
+    set nan_uid_materialized to no
+    set nan_uid_value to nothing
     try
-        sys_which.is_executable("tool", {uid: 0 / 0, entries: [{path: "tool", kind: "file", mode: "755"}]})
-    catch problem
-        set nan_uid_caught to yes
+        set nan_uid_value to 0 / 0
+        set nan_uid_materialized to yes
+    catch error of Runtime problem
+        expect text.contains(problem.message, "Division by zero") to be yes
+        set nan_uid_materialized to no
     end
-    expect nan_uid_caught to be yes
-    set inf_gid_caught to no
+    if nan_uid_materialized is yes then
+        set nan_uid_caught to no
+        try
+            sys_which.is_executable("tool", {uid: nan_uid_value, entries: [{path: "tool", kind: "file", mode: "755"}]})
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "uid") to be yes
+            expect length(problem.message) <= 1024 to be yes
+            set nan_uid_caught to yes
+        end
+        expect nan_uid_caught to be yes
+    end
+    set inf_gid_materialized to no
+    set inf_gid_value to nothing
     try
-        sys_which.is_executable("tool", [root, {path: "/tool", kind: "file", mode: "755", gid: 1.0 / 0.0}])
-    catch problem
-        set inf_gid_caught to yes
+        set inf_gid_value to 1.0 / 0.0
+        set inf_gid_materialized to yes
+    catch error of Runtime problem
+        expect text.contains(problem.message, "Division by zero") to be yes
+        set inf_gid_materialized to no
     end
-    expect inf_gid_caught to be yes
+    if inf_gid_materialized is yes then
+        set inf_gid_caught to no
+        try
+            sys_which.is_executable("tool", [root, {path: "/tool", kind: "file", mode: "755", gid: inf_gid_value}])
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "gid") to be yes
+            expect length(problem.message) <= 1024 to be yes
+            set inf_gid_caught to yes
+        end
+        expect inf_gid_caught to be yes
+    end
+    set fraction_uid_caught to no
+    try
+        sys_which.is_executable("tool", {uid: 1.5, entries: [{path: "tool", kind: "file", mode: "755"}]})
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "uid") to be yes
+        expect text.contains(problem.message, "must be a whole number") to be yes
+        expect length(problem.message) <= 1024 to be yes
+        set fraction_uid_caught to yes
+    end
+    expect fraction_uid_caught to be yes
+    set fraction_gid_caught to no
+    try
+        sys_which.is_executable("tool", [root, {path: "/tool", kind: "file", mode: "755", gid: 1.5}])
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "gid") to be yes
+        expect text.contains(problem.message, "must be a whole number") to be yes
+        expect length(problem.message) <= 1024 to be yes
+        set fraction_gid_caught to yes
+    end
+    expect fraction_gid_caught to be yes
 end
 test "review hardening: hostile error text is escaped and bounded"
     import sys_which
@@ -218,10 +321,9 @@ test "review hardening: aggregate PATH and snapshot budget spans both inputs"
         end
         give back sw_hr_result
     end
-    set snapshot_path to sw_hr_repeat("s", 30000)
     set snapshot to []
     for each index from 0 to 19
-        set snapshot to push(snapshot, snapshot_path)
+        set snapshot to push(snapshot, "/" + sw_hr_repeat("s", 29980) + to_text(index))
     end
     set long_entry to sw_hr_repeat("p", 50000)
     set path_list to []
@@ -238,15 +340,17 @@ test "review hardening: aggregate PATH and snapshot budget spans both inputs"
     end
     expect combined_caught to be yes
     expect text.contains(combined_message, "aggregate input budget") to be yes
-    set over_path to "/" + sw_hr_repeat("q", 55000)
     set over_snapshot to []
     for each index from 0 to 19
-        set over_snapshot to push(over_snapshot, over_path)
+        set over_snapshot to push(over_snapshot, "/" + sw_hr_repeat("q", 55000) + to_text(index))
     end
     set snapshot_caught to no
     try
         sys_which.is_executable("tool", over_snapshot)
-    catch problem
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "aggregate input budget") to be yes
+        expect length(problem.message) <= 1024 to be yes
         set snapshot_caught to yes
     end
     expect snapshot_caught to be yes
@@ -275,4 +379,210 @@ test "review hardening: symlink-aware canonicalization keeps resolved display an
         {path: "/real/bin/sub/inner", kind: "file", mode: "755"}
     ]
     expect sys_which.is_executable("/link/sub/inner", missing_sub) to be no
+end
+test "review hardening: cross-sign duplicate snapshot paths are rejected in both orders"
+    import sys_which
+    set snapshots to [
+        [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}, {path: "/bin//tool", kind: "file", mode: "755", exists: no}],
+        [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin//tool", kind: "file", mode: "644", exists: no}, {path: "/bin/tool", kind: "file", mode: "755"}],
+        collections.namedtuple(["/", "/bin", "/bin/tool", "/bin//tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "file", mode: "755"}, no]),
+        collections.namedtuple(["/", "/bin", "/bin//tool", "/bin/tool"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, no, {kind: "file", mode: "755"}])
+    ]
+    for each snapshot in snapshots
+        for each api in ["is_executable", "find_in_path", "find_direct", "which"]
+            set rejected to no
+            try
+                if api is "is_executable" then
+                    sys_which.is_executable("/bin/tool", snapshot)
+                else if api is "find_in_path" then
+                    sys_which.find_in_path("tool", ["/bin"], snapshot)
+                else if api is "find_direct" then
+                    sys_which.find_in_path("/bin/tool", [], snapshot)
+                else
+                    sys_which.which("tool", {PATH: "/bin"}, snapshot)
+                end
+            catch error of Runtime problem
+                expect text.contains(problem.message, "sys_which:") to be yes
+                expect text.contains(problem.message, "duplicate normalized snapshot path") to be yes
+                expect length(problem.message) <= 1024 to be yes
+                set rejected to yes
+            end
+            expect rejected to be yes
+        end
+    end
+end
+test "review hardening: snapshot parent traversal across a symlink is rejected"
+    import sys_which
+    set crossing_list to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/bin", kind: "symlink", target: "/usr/bin"}, {path: "/bin/../evil", kind: "file", mode: "755"}]
+    set crossing_map to collections.namedtuple(["/", "/usr", "/usr/bin", "/bin", "/bin/../evil"], [{kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "directory", mode: "755"}, {kind: "symlink", target: "/usr/bin"}, {kind: "file", mode: "755"}])
+    set crossing_negative to [{path: "/", kind: "directory", mode: "755"}, {path: "/usr", kind: "directory", mode: "755"}, {path: "/usr/bin", kind: "directory", mode: "755"}, {path: "/bin", kind: "symlink", target: "/usr/bin"}, {path: "/bin/../gone", kind: "file", mode: "755", exists: no}]
+    for each crossing in [crossing_list, crossing_map, crossing_negative]
+        for each api in ["is_executable", "find_in_path", "find_direct", "which"]
+            set rejected to no
+            try
+                if api is "is_executable" then
+                    sys_which.is_executable("/evil", crossing)
+                else if api is "find_in_path" then
+                    sys_which.find_in_path("evil", ["/"], crossing)
+                else if api is "find_direct" then
+                    sys_which.find_in_path("/evil", [], crossing)
+                else
+                    sys_which.which("evil", {PATH: "/"}, crossing)
+                end
+            catch error of Runtime problem
+                expect text.contains(problem.message, "sys_which:") to be yes
+                expect text.contains(problem.message, "must not traverse a symbolic link with a parent component") to be yes
+                expect length(problem.message) <= 1024 to be yes
+                set rejected to yes
+            end
+            expect rejected to be yes
+        end
+    end
+    set ordinary to [{path: "/", kind: "directory", mode: "755"}, {path: "/a", kind: "directory", mode: "755"}, {path: "/a/../plain", kind: "file", mode: "755"}]
+    expect sys_which.is_executable("/plain", ordinary) to be yes
+    expect sys_which.find_in_path("plain", ["/"], ordinary) to be "/plain"
+    expect sys_which.which("plain", {PATH: "/"}, ordinary) to be "/plain"
+end
+test "review hardening: unresolved ownership and caller identity fail closed"
+    import sys_which
+    set files to [
+        {path: "/", kind: "directory", mode: "755"},
+        {path: "/owner-only", kind: "file", mode: "0700"},
+        {path: "/group-only", kind: "file", mode: "0070"},
+        {path: "/world-only", kind: "file", mode: "0001"},
+        {path: "/owner-and-group", kind: "file", mode: "0770"},
+        {path: "/no-meta", kind: "file", mode: "0000"},
+        {path: "/owned-no-caller", kind: "file", uid: 1000, gid: 2000, mode: "0700"},
+        {path: "/owner-dir", kind: "directory", mode: "700"},
+        {path: "/owner-dir/tool", kind: "file", mode: "755"},
+        {path: "/world-dir", kind: "directory", mode: "701"},
+        {path: "/world-dir/tool", kind: "file", mode: "755"}
+    ]
+    expect sys_which.is_executable("/owner-only", files) to be no
+    expect sys_which.is_executable("/group-only", files) to be no
+    expect sys_which.is_executable("/world-only", files) to be yes
+    expect sys_which.is_executable("/owner-and-group", files) to be no
+    expect sys_which.is_executable("/no-meta", files) to be no
+    expect sys_which.is_executable("/owned-no-caller", files) to be no
+    expect sys_which.is_executable("/owner-dir/tool", files) to be no
+    expect sys_which.find_in_path("tool", ["/owner-dir"], files) to be nothing
+    expect sys_which.is_executable("/world-dir/tool", files) to be yes
+    expect sys_which.find_in_path("tool", ["/world-dir"], files) to be "/world-dir/tool"
+    set explicit to {uid: 1000, gid: 2000, groups: [3000], entries: [
+        {path: "/", kind: "directory", mode: "755"},
+        {path: "owner", kind: "file", uid: 1000, gid: 9000, mode: "0700"},
+        {path: "owner-denied", kind: "file", uid: 1000, gid: 9000, mode: "0011"},
+        {path: "group-gid", kind: "file", uid: 9000, gid: 2000, mode: "0070"},
+        {path: "group-supp", kind: "file", uid: 9000, gid: 3000, mode: "0070"},
+        {path: "other", kind: "file", uid: 9000, gid: 9000, mode: "0001"},
+        {path: "denied-other", kind: "file", uid: 9000, gid: 9000, mode: "0770"},
+        {path: "missing-owner", kind: "file", mode: "0700"},
+        {path: "missing-group", kind: "file", uid: 9000, mode: "0070"},
+        {path: "explicit-flag", kind: "file", executable: yes}
+    ]}
+    expect sys_which.is_executable("owner", explicit) to be yes
+    expect sys_which.is_executable("owner-denied", explicit) to be no
+    expect sys_which.is_executable("group-gid", explicit) to be yes
+    expect sys_which.is_executable("group-supp", explicit) to be yes
+    expect sys_which.is_executable("other", explicit) to be yes
+    expect sys_which.is_executable("denied-other", explicit) to be no
+    expect sys_which.is_executable("missing-owner", explicit) to be no
+    expect sys_which.is_executable("missing-group", explicit) to be no
+    expect sys_which.is_executable("explicit-flag", explicit) to be yes
+end
+test "review hardening: multibyte UTF-8 inputs enforce byte budgets"
+    import sys_which
+    to sw_hr_repeat(piece, count)
+        set sw_hr_result to ""
+        set sw_hr_chunk to piece
+        set sw_hr_remaining to count
+        while sw_hr_remaining > 0
+            if sw_hr_remaining % 2 is 1 then
+                set sw_hr_result to sw_hr_result + sw_hr_chunk
+            end
+            set sw_hr_remaining to math.floor(sw_hr_remaining / 2)
+            if sw_hr_remaining > 0 then
+                set sw_hr_chunk to sw_hr_chunk + sw_hr_chunk
+            end
+        end
+        give back sw_hr_result
+    end
+    set files to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755"}]
+    set near_limit to sw_hr_repeat("é", 32768)
+    expect length(near_limit) <= 65536 to be yes
+    expect length(bytes.from_text(near_limit)) to be 65536
+    expect sys_which.is_executable(near_limit, files) to be no
+    set over_path to sw_hr_repeat("é", 32769)
+    expect length(over_path) <= 65536 to be yes
+    expect length(bytes.from_text(over_path)) > 65536 to be yes
+    for each api in ["is_executable", "find_in_path", "which"]
+        set rejected to no
+        try
+            if api is "is_executable" then
+                sys_which.is_executable("/" + over_path, files)
+            else if api is "find_in_path" then
+                sys_which.find_in_path(over_path, ["/bin"], files)
+            else
+                sys_which.which(over_path, {PATH: "/bin"}, files)
+            end
+        catch error of Runtime problem
+            expect text.contains(problem.message, "sys_which:") to be yes
+            expect text.contains(problem.message, "65536 bytes") to be yes
+            expect length(problem.message) <= 1024 to be yes
+            set rejected to yes
+        end
+        expect rejected to be yes
+    end
+    set rejected to no
+    try
+        sys_which.which("tool", {PATH: over_path}, files)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "PATH must have at most 65536 bytes") to be yes
+        expect length(problem.message) <= 1024 to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set path_piece to sw_hr_repeat("é", 32767)
+    expect length(path_piece) <= 65536 to be yes
+    expect length(bytes.from_text(path_piece)) to be 65534
+    set path_list to []
+    for each index from 0 to 16
+        set path_list to push(path_list, path_piece)
+    end
+    expect length(path_list) to be 17
+    set rejected to no
+    try
+        sys_which.find_in_path("tool", path_list, files)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "aggregate input budget") to be yes
+        expect length(problem.message) <= 1024 to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set over_budget_text to sw_hr_repeat("é", 524289)
+    expect length(over_budget_text) <= 1048576 to be yes
+    expect length(bytes.from_text(over_budget_text)) > 1048576 to be yes
+    set rejected to no
+    try
+        sys_which.which("tool", {PATH: "/bin", extra: over_budget_text}, files)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "aggregate input budget") to be yes
+        expect length(problem.message) <= 1024 to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set metadata_snapshot to [{path: "/", kind: "directory", mode: "755"}, {path: "/bin", kind: "directory", mode: "755"}, {path: "/bin/tool", kind: "file", mode: "755", metadata: over_budget_text}]
+    set rejected to no
+    try
+        sys_which.is_executable("/bin/tool", metadata_snapshot)
+    catch error of Runtime problem
+        expect text.contains(problem.message, "sys_which:") to be yes
+        expect text.contains(problem.message, "aggregate input budget") to be yes
+        expect length(problem.message) <= 1024 to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
 end

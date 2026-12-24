@@ -11,8 +11,8 @@ test "high permission bits and textual existence spellings are honored"
     expect sys_which.is_executable("/m/setuid", files) to be yes
     expect sys_which.is_executable("/m/setgid", files) to be yes
     expect sys_which.is_executable("/m/noexec-high", files) to be no
-    expect sys_which.is_executable("/m/only-other", files) to be no
-    expect sys_which.is_executable("/m/only-user", files) to be yes
+    expect sys_which.is_executable("/m/only-other", files) to be yes
+    expect sys_which.is_executable("/m/only-user", files) to be no
     expect sys_which.is_executable("/m/only-group", files) to be no
     expect sys_which.is_executable("/m/none", files) to be no
     expect sys_which.is_executable("/m/spaced-prefix", files) to be yes
@@ -56,7 +56,7 @@ test "PATH trailing and duplicate separators keep first-match order"
     expect sys_which.which("local", {PATH: "/nope:"}, files) to be "local"
     expect sys_which.which("local", {PATH: ":/nope"}, files) to be "local"
     expect sys_which.which("local", {PATH: "/nope"}, files) to be nothing
-    expect sys_which.which("local", {PATH: ""}, files) to be nothing
+    expect sys_which.which("local", {PATH: ""}, files) to be "local"
     expect sys_which.find_in_path("local", "/nope:", files) to be "local"
 end
 test "wrapper and single-entry snapshots interact with symlinks"
