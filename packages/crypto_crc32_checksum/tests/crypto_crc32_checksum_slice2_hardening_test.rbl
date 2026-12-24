@@ -67,8 +67,8 @@ test "slice2 verify accepts decimal values and normalizes expected text"
     expect C.crc32_verify("123456789", "\tCBF43926\n") to be yes
     expect C.crc32_verify("123456789", "0Xcbf43926") to be yes
     expect C.crc32_verify("123456789", decimal.from_number(3421780262)) to be yes
-    expect C.crc32_verify(decimal.from_number(3421780262), "123456789") to be yes
-    expect C.crc32_verify(3421780262, [49, 50, 51, 52, 53, 54, 55, 56, 57]) to be yes
+    expect C.crc32_verify("123456789", decimal.from_number(3421780262)) to be yes
+    expect C.crc32_verify([49, 50, 51, 52, 53, 54, 55, 56, 57], 3421780262) to be yes
     expect C.crc32_verify("123456789", decimal.from_number(3421780263)) to be no
     expect C.verify_checksum("123456789", "0Xcbf43926", "  CRC-32/ISO-HDLC  ") to be yes
     expect C.crc32_hex("123456789", "  CASTAGNOLI  ") to be "e3069283"
@@ -110,13 +110,19 @@ test "slice2 malformed expectations never raise for any dispatch algorithm"
     expect C.verify_checksum("abc", "0x024d0127", "adler32") to be yes
     expect C.verify_checksum("abc", "0Xe71fa2190541574b", "fnv1a_64") to be yes
 end
-test "slice2 state records accept exact decimal metadata and reject damage"
+test "slice2 state records issue exact metadata and reject damage"
     import crypto_crc32_checksum to C
-    set state to {algorithm: "ieee", value: decimal.from_number(0), length: decimal.from_number(0)}
+    set state to C.crc32_init("ieee")
     set state to C.crc32_update(state, "123456789")
     expect state.length to be 9
     expect C.crc32_final(state) to be 3421780262
-    expect C.crc32_final({algorithm: "ieee", value: decimal.from_number(4294967295), length: 0}) to be 4294967295
+    set literal_caught to no
+    try
+        C.crc32_final({algorithm: "ieee", value: decimal.from_number(4294967295), length: 1})
+    catch problem
+        set literal_caught to yes
+    end
+    expect literal_caught to be yes
     set no_length_caught to no
     try
         C.crc32_update({algorithm: "castagnoli", value: 0}, "abc")
@@ -306,26 +312,36 @@ test "slice2 crc32_hex normalizes optional argument positions and types"
     end
     expect caught to be yes
 end
-test "slice2 crc32_update rejects algorithm changes on value-only or length-only states"
+test "slice2 crc32_update rejects algorithm changes on non-empty issued states and literal records"
     import crypto_crc32_checksum to C
-    set value_only to {algorithm: "ieee", value: 5, length: 0}
-    set caught to no
+    set value_only to {algorithm: "ieee", value: 5, length: 1}
+    set caught to 0
     try
         C.crc32_update(value_only, "abc", "castagnoli")
     catch problem
-        set caught to yes
+        set caught to caught + 1
     end
-    expect caught to be yes
+    try
+        C.crc32_update(value_only, "abc", "ieee")
+    catch problem
+        set caught to caught + 1
+    end
     set length_only to {algorithm: "ieee", value: 0, length: 5}
-    set caught to no
     try
         C.crc32_update(length_only, "abc", "castagnoli")
     catch problem
-        set caught to yes
+        set caught to caught + 1
     end
-    expect caught to be yes
-    set same to C.crc32_update(value_only, "abc", "ieee")
-    expect same.value to be C.crc32_ieee("abc", 5)
+    expect caught to be 3
+    set issued to C.crc32_update(C.crc32_init("ieee"), "a")
+    try
+        C.crc32_update(issued, "bc", "castagnoli")
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 4
+    set same to C.crc32_update(issued, "bc", "ieee")
+    expect same.value to be C.crc32_ieee("abc")
     expect same.length to be 3
     set aliased to C.crc32_update(C.crc32_init("ieee"), "abc")
     set aliased to C.crc32_update(aliased, "def", "CRC-32/ISO-HDLC")
@@ -333,9 +349,10 @@ test "slice2 crc32_update rejects algorithm changes on value-only or length-only
     expect aliased.length to be 6
     expect C.crc32_final(aliased) to be C.crc32_ieee("abcdef")
 end
-test "slice2 state records tolerate extra keys and reject missing length"
+test "slice2 issued states tolerate extra keys and reject missing length"
     import crypto_crc32_checksum to C
-    set with_extra to {algorithm: "ieee", value: 0, length: 0, note: "ignored"}
+    set issued to C.crc32_init("ieee")
+    set with_extra to {algorithm: issued.algorithm, value: issued.value, length: issued.length, token: issued.token, note: "ignored"}
     set updated to C.crc32_update(with_extra, "abc")
     expect updated.length to be 3
     expect C.crc32_final(updated) to be C.crc32_ieee("abc")
@@ -347,12 +364,20 @@ test "slice2 state records tolerate extra keys and reject missing length"
         set missing_length_caught to yes
     end
     expect missing_length_caught to be yes
-    set continued to C.crc32_update({algorithm: "ieee", value: C.crc32_ieee("abc"), length: 3}, "def")
+    set continued to C.crc32_update(updated, "def")
     expect continued.length to be 6
     expect C.crc32_final(continued) to be C.crc32_ieee("abcdef")
     set decimal_length to {algorithm: "ieee", value: 0, length: decimal.from_number(9007199254740991)}
-    set same to C.crc32_update(decimal_length, "", nothing)
-    expect same.length to be 9007199254740991
+    set caught to no
+    try
+        C.crc32_update(decimal_length, "", nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
+    set unchanged to C.crc32_update(continued, "", nothing)
+    expect unchanged.length to be 6
+    expect C.crc32_final(unchanged) to be C.crc32_ieee("abcdef")
     set caught to no
     try
         C.crc32_update(decimal_length, "a", nothing)
@@ -361,10 +386,11 @@ test "slice2 state records tolerate extra keys and reject missing length"
     end
     expect caught to be yes
 end
-test "slice2 crc32_final validates the checksum value field catchably"
+test "slice2 crc32_final validates issued state records catchably"
     import crypto_crc32_checksum to C
-    expect C.crc32_final({algorithm: "ieee", value: decimal.from_number(4294967295), length: 0}) to be 4294967295
-    expect C.crc32_final({algorithm: "ieee", value: decimal.from_number(0), length: 0}) to be 0
+    set issued to C.crc32_update(C.crc32_init("ieee"), "a")
+    expect C.crc32_final(issued) to be C.crc32_ieee("a")
+    expect C.crc32_final(C.crc32_init("ieee")) to be 0
     set bad_states to [{value: "0"}, {value: -1}, {value: 1.5}, {value: decimal.from_number(4294967296)}, {value: yes}, {value: nothing}, [], {value: 0}, {algorithm: "ieee", value: 0}]
     for each bad in bad_states
         set caught to no

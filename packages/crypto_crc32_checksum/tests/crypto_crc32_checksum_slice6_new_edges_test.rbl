@@ -99,12 +99,14 @@ test "slice6 new edge: crc32_init trims control-free whitespace aliases and reje
     end
     expect caught to be 2
 end
-test "slice6 new edge: crc32_final validates record fields in fixed order and does not mutate records"
+test "slice6 new edge: crc32_final validates issued record fields and does not mutate records"
     import crypto_crc32_checksum to C
-    set state to {algorithm: " CRC-32C ", value: decimal.from_text("4294967295"), length: decimal.from_text("9007199254740991"), extra: "kept"}
-    expect C.crc32_final(state) to be 4294967295
-    expect state.algorithm to be " CRC-32C "
-    expect state.length to be decimal.from_text("9007199254740991")
+    set issued to C.crc32_update(C.crc32_init(" CRC-32C "), "abc")
+    set state to {algorithm: issued.algorithm, value: issued.value, length: issued.length, token: issued.token, extra: "kept"}
+    expect C.crc32_final(state) to be C.crc32_castagnoli("abc")
+    expect state.algorithm to be "castagnoli"
+    expect state.length to be 3
+    expect state.extra to be "kept"
     set caught to 0
     try
         C.crc32_final({algorithm: "ieee", value: 0, length: decimal.from_text("9007199254740992")})
@@ -116,7 +118,12 @@ test "slice6 new edge: crc32_final validates record fields in fixed order and do
     catch problem
         set caught to caught + 1
     end
-    expect caught to be 2
+    try
+        C.crc32_final({algorithm: " CRC-32C ", value: decimal.from_text("4294967295"), length: decimal.from_text("9007199254740991"), extra: "kept"})
+    catch problem
+        set caught to caught + 1
+    end
+    expect caught to be 3
 end
 test "slice6 new edge: crc32_hex accepts decimal initials with style options in either order"
     import crypto_crc32_checksum to C
@@ -142,7 +149,7 @@ test "slice6 new edge: crc32_verify handles whole-float expectations and rejects
     expect C.crc32_verify("abc", 891568578.0) to be yes
     expect C.crc32_verify("abc", "000891568578") to be yes
     expect C.crc32_verify("abc", decimal.from_text("891568578.000000000000000000")) to be yes
-    expect C.crc32_verify(decimal.from_text("891568578.000000000000000000"), [97, 98, 99]) to be yes
+    expect C.crc32_verify([97, 98, 99], decimal.from_text("891568578.000000000000000000")) to be yes
     set long_expected to ""
     set index to 0
     while index < 1025
@@ -203,7 +210,10 @@ test "slice6 new edge: fnv1a_64 returns exact decimal and preserves caller lists
     import crypto_crc32_checksum to C
     set data to [0, 97, 255]
     set value to C.fnv1a_64(data)
-    expect decimal.to_text(value) to be decimal.to_text(C.fnv1a_64([0, 97, 255]))
+    // Independent FNV-1a 64 vector (offset basis 14695981039346656037,
+    // prime 1099511628211) for bytes [0, 97, 255].
+    expect decimal.to_text(value) to be "15626425385094132703"
+    expect C.fnv1a_64_hex(data) to be "d8dc37186baeb3df"
     expect C.fnv1a_64("\u0000a") to be C.fnv1a_64([0, 97])
     expect C.fnv1a_64_hex([255]) to be "af64724c8602eb6e"
     expect data[0] to be 0

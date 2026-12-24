@@ -58,13 +58,12 @@ zeros and enforce that width, but the internal guard now prevents a future
 caller from accumulating a hex value past the exact integer range.
 
 An additional Slice 3 pass hardened 64-bit expectation parsing for FNV-1a 64.
-`_ccc_parse_expected64` now returns every valid interpretation of an expected
-value instead of only the first one: a 16-character text made solely of decimal
-digits can legitimately mean either an exact decimal hash or a hexadecimal
-hash. Numeric-only hexadecimal expectations such as `4565301818197840` (the
-FNV-1a 64 of `171`) therefore verify successfully alongside the existing
-decimal and `0x` forms, while out-of-range values still answer `no` without
-raising. `verify_checksum` iterates the candidate list and compares exactly.
+The original multi-interpretation behavior was superseded by the Slice 13
+canonical rule: every unprefixed all-digit expectation is decimal, while
+hexadecimal requires an explicit `0x` prefix or a letter `a` through `f`.
+Numeric-only hexadecimal output such as `4565301818197840` (the FNV-1a 64 hex
+of `171`) must therefore be passed with `0x` or as its decimal value, while
+out-of-range values still answer `no` without raising.
 
 An alias-hardening pass added separator-mixed catalogue spellings that combine
 `/`, `-`, and `_` in ISO-HDLC and iSCSI names, such as `crc32/iso_hdlc`,
@@ -253,3 +252,82 @@ source or any existing test:
 No `[BLOCKED_BY_CORE]` condition was encountered. Final verification:
 `ops-core/verify.sh crypto_crc32_checksum .` exits 0 across 23 test files, and
 `rb lint` passes on the new suite.
+
+## Slice 13 review remediation addendum
+
+`tests/crypto_crc32_checksum_slice13_review_remediation_test.rbl` adds four
+adversarial tests covering the Slice 12 review findings:
+
+- Eliminated all-digit width-based hex/decimal ambiguity: unprefixed all-digit
+  expectations are always decimal, while hex requires explicit `0x` or an
+  `a-f` digit. Updated existing tests and docs that codified the old 8/16-digit
+  reinterpretation rule; added false-accept/false-reject cases for Adler-32,
+  CRC-32, and FNV-1a 64.
+- Upgraded streaming tokens to full 64-character SHA-256 hex digests and
+  documented honestly that tokens are tamper evidence, not an adversarial
+  authentication boundary (callers can mint reachable states through the
+  streaming API).
+- Replaced `keys(state)` enumeration with fixed-field validation so wide
+  records cannot force a whole-record key scan; added 1,028-field valid and
+  malformed record tests.
+- Added cached O(1) decimal magnitude bounds before `decimal.to_text` and
+  added 38-digit, fractional, exponent-rejection, and `1e308` stress cases.
+- Made `_ccc_fail` fall closed via an assert-independent out-of-bounds list
+  index after `assert(no, ...)`, and added package-prefix failure assertions
+  for every public function.
+
+`tests/crypto_crc32_checksum_slice14_final_edges_test.rbl` adds thirteen
+additive tests, one per public function, covering new boundaries beyond the
+earlier suites:
+
+- Full `0..255` byte-ramp vectors for CRC-32 IEEE, CRC-32C Castagnoli, Adler-32,
+  and FNV-1a 64/hex, plus arbitrary finalized initials on the ramp.
+- `crc32_update` preserves checksum, length, and token across empty chunks on
+  both fresh and non-empty issued states, while rejecting invalid overrides.
+- `crc32_init` rejects embedded NUL/control characters and non-CRC families.
+- `crc32_final` rejects non-canonical algorithm names (`crc32`), negative and
+  fractional lengths, and length-65 tokens, while leaving the issued state
+  usable after each failed check.
+- `crc32_final_raw` normalizes trailing-zero decimals (`4294967295.000`, `0.0`,
+  `-0`) and rejects out-of-range 64-bit decimals, text, lists, and records.
+- `crc32_hex` supports `nothing` placeholder positions with algorithm or
+  uppercase style in the third argument, and rejects boolean/record/list/array
+  options.
+- `crc32_verify` and `verify_checksum` cover padded/uppercase prefixes across
+  CRC, Adler-32, and FNV-1a 64, reject embedded NUL and fractional FNV decimal
+  spellings, reject lossy numeric 64-bit expectations, and reject non-text
+  algorithms.
+- `adler32`, `fnv1a_64`, and `fnv1a_64_hex` reject boolean byte entries,
+  fractional/out-of-range decimals, non-list data, and preserve caller lists
+  without mutation.
+
+Verification: `ops-core/verify.sh crypto_crc32_checksum` exits 0 across 41 test
+files (including the new slice14 suite); `rb test` on the new suite reports
+13/13 passing. No `[BLOCKED_BY_CORE]` condition.
+
+## Slice 15 adversarial review addendum
+
+`tests/crypto_crc32_checksum_slice15_adversarial_review_test.rbl` adds four
+additive adversarial tests and source hardening on top of Slice 13:
+
+- Confirms unambiguous decimal/hex round trips for 8-digit Adler-32/CRC-32 and
+  16-character FNV-1a 64 digit-only hex values, plus false-accept/false-reject
+  matrix cases with leading zeros and mixed prefixes.
+- Demonstrates the public streaming API as a token oracle: a caller can choose
+  a 4-byte CRC-32 preimage for target checksum `123` (`[87,164,242,220]`) and
+  mint a deterministic accepted state record for that reachable canonical
+  state. Documentation and error messages state plainly that tokens are a
+  guard against naive field edits, not an adversarial authentication boundary.
+- Rejects malformed 2,049-field records through fixed-field checks without
+  key enumeration, and stress-tests hostile decimals (38-digit magnitudes,
+  fractional/max-scale values, arithmetic products above the cap, and huge
+  positive/negative exponent spellings) with no expansion or generic errors.
+- Verifies every malformed-state, malformed-algorithm, and malformed-decimal
+  failure path retains the `crypto_crc32_checksum:` prefix without echoing
+  caller marker text.
+
+Source changes add an O(1) whole-decimal floor check before `decimal.to_text`
+in `_ccc_decimal_canonical_text`, strengthen `_ccc_fail` with an
+assert-independent package-prefixed runtime error plus an unconditional guard
+index, and neutralize state-field error text so it does not overclaim
+adversarial tamper detection. Verification exits 0 across all 42 test files.

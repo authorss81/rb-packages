@@ -80,8 +80,16 @@ test "requeue edge: crc32_update rejects fractionally padded decimal state field
         set caught to caught + 1
     end
     expect caught to be 3
-    set exact to C.crc32_update({algorithm: "ieee", value: 0, length: decimal.from_text("1.000000000000000000")}, "bc")
-    expect exact.length to be 3
+    set literal_exact to {algorithm: "ieee", value: 0, length: decimal.from_text("1.000000000000000000")}
+    set rejected_exact to no
+    try
+        C.crc32_update(literal_exact, "bc")
+    catch problem
+        set rejected_exact to yes
+    end
+    expect rejected_exact to be yes
+    set exact to C.crc32_update(C.crc32_init("ieee"), "bc")
+    expect exact.length to be 2
     expect C.crc32_final(exact) to be C.crc32_ieee("bc")
     set base to C.crc32_update(C.crc32_init("crc32c"), "ab")
     set caught to 0
@@ -138,8 +146,8 @@ test "requeue edge: crc32_final rejects fractionally padded decimal values"
         set caught to caught + 1
     end
     expect caught to be 2
-    expect C.crc32_final(decimal.from_text("4294967295.000000000000000000")) to be 4294967295
-    expect C.crc32_final({algorithm: "ieee", value: decimal.from_text("0.000000000000000000"), length: 0}) to be 0
+    expect C.crc32_final_raw(decimal.from_text("4294967295.000000000000000000")) to be 4294967295
+    expect C.crc32_final(C.crc32_init("ieee")) to be 0
 end
 test "requeue edge: crc32_hex rejects fractionally padded decimal initials"
     import crypto_crc32_checksum to C
@@ -162,15 +170,23 @@ test "requeue edge: crc32_verify rejects fractionally padded decimal expectation
     import crypto_crc32_checksum to C
     set fractional to decimal.from_text("891568578.000000000000000001")
     expect C.crc32_verify("abc", fractional) to be no
-    expect C.crc32_verify(fractional, "abc") to be no
-    expect C.crc32_verify("abc", decimal.from_text("891568578.000000000000000000")) to be yes
     set caught to 0
+    set message to ""
+    try
+        C.crc32_verify(fractional, "abc")
+    catch error of Runtime problem
+        set caught to caught + 1
+        set message to to_text(problem)
+    end
+    expect caught to be 1
+    expect text.contains(message, "crypto_crc32_checksum:") to be yes
+    expect C.crc32_verify("abc", decimal.from_text("891568578.000000000000000000")) to be yes
     try
         C.crc32_verify([decimal.from_text("97.000000000000000001")], 891568578)
     catch problem
         set caught to caught + 1
     end
-    expect caught to be 1
+    expect caught to be 2
 end
 test "requeue edge: verify_checksum rejects fractionally padded decimal expectations for every family"
     import crypto_crc32_checksum to C

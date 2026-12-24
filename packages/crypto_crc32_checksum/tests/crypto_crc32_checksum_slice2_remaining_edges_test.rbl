@@ -39,7 +39,7 @@ test "slice2 remaining: streaming update permutations and state entry points agr
     expect state_c.length to be 9
     expect C.crc32_final(state_c) to be castagnoli_value
 
-    set switchable to C.crc32_update({algorithm: "ieee", value: 0, length: 0}, "", "castagnoli")
+    set switchable to C.crc32_update(C.crc32_init("ieee"), "", "castagnoli")
     expect switchable.algorithm to be "castagnoli"
     expect switchable.length to be 0
     expect switchable.value to be 0
@@ -120,7 +120,7 @@ test "slice2 remaining: crc32_init validates and normalizes every algorithm form
     expect defaulted.algorithm to be "ieee"
     expect defaulted.value to be 0
     expect defaulted.length to be 0
-    expect length(keys(defaulted)) to be 3
+    expect length(keys(defaulted)) to be 4
 
     for each alias in ["crc32", "crc-32", "CRC_32", "ieee802.3", "crc-32/iso_hdlc", "hdlc"]
         expect C.crc32_init(alias).algorithm to be "ieee"
@@ -248,15 +248,16 @@ test "slice2 remaining: verifier numeric boundaries and FNV text widths are exac
     expect C.crc32_verify("", 4294967296) to be no
     expect C.crc32_verify("", -1) to be no
     expect C.crc32_verify("", 1.5) to be no
-    expect C.verify_checksum("171", "4565301818197840", "fnv") to be yes
+    expect C.verify_checksum("171", "4565301818197840", "fnv") to be no
+    expect C.verify_checksum("171", "0x4565301818197840", "fnv") to be yes
     expect C.verify_checksum("171", "5000455841306474560", "fnv") to be yes
     expect C.verify_checksum("171", "0x4565301818197840", "fnv") to be yes
-    expect C.verify_checksum("171", "04565301818197840", "fnv") to be yes
+    expect C.verify_checksum("171", "04565301818197840", "fnv") to be no
     expect C.verify_checksum("171", "0x04565301818197840", "fnv") to be yes
     expect C.verify_checksum("abc", "891568578", "fnv") to be no
-    expect C.crc32_verify("352441c2", [97, 98, 99]) to be yes
-    expect C.crc32_verify("352441c3", [97, 98, 99]) to be no
-    expect C.crc32_verify(" 0x352441C2 ", [97, 98, 99]) to be yes
+    expect C.crc32_verify([97, 98, 99], "352441c2") to be yes
+    expect C.crc32_verify([97, 98, 99], "352441c3") to be no
+    expect C.crc32_verify([97, 98, 99], " 0x352441C2 ") to be yes
 end
 test "slice2 remaining: data validation precedes malformed expectations and recovers"
     import crypto_crc32_checksum to C
@@ -357,13 +358,20 @@ test "slice2 remaining: streaming metadata accepts exact decimals and rejects da
     set max_length to 9007199254740991
     set decimal_max to decimal.from_text("9007199254740991")
 
-    set accepted to C.crc32_update({algorithm: "IEEE", value: decimal.from_text("0"), length: decimal_max}, "")
+    set rejected_literal to no
+    try
+        C.crc32_update({algorithm: "IEEE", value: decimal.from_text("0"), length: decimal_max}, "")
+    catch problem
+        set rejected_literal to yes
+    end
+    expect rejected_literal to be yes
+    set accepted to C.crc32_update(C.crc32_init("IEEE"), "")
     expect accepted.algorithm to be "ieee"
-    expect accepted.length to be max_length
+    expect accepted.length to be 0
     expect accepted.value to be 0
-    expect length(keys(accepted)) to be 3
+    expect length(keys(accepted)) to be 4
 
-    set first to C.crc32_update({algorithm: "ieee", value: 0, length: decimal.from_text("0")}, "a")
+    set first to C.crc32_update(C.crc32_init("ieee"), "a")
     expect first.length to be 1
     expect first.value to be C.crc32_ieee("a")
 
@@ -408,8 +416,13 @@ test "slice2 remaining: streaming metadata accepts exact decimals and rejects da
     catch problem
         set forged_caught to forged_caught + 1
     end
-    expect forged_caught to be 2
-    expect C.crc32_final({value: 123, algorithm: "ieee", length: 1}) to be 123
+    try
+        C.crc32_final({value: 123, algorithm: "ieee", length: 1})
+    catch problem
+        set forged_caught to forged_caught + 1
+    end
+    expect forged_caught to be 3
+    expect C.crc32_final(C.crc32_update(C.crc32_init("ieee"), [123])) to be C.crc32_ieee([123])
 end
 test "slice2 remaining: independent reference vectors for every hash family"
     import crypto_crc32_checksum to C

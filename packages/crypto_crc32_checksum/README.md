@@ -61,14 +61,36 @@ expect value to be C.crc32_ieee("The quick brown fox jumps over the lazy dog")
 ```
 
 `crc32_init(algorithm)` returns an explicit state record with `algorithm`,
-`value`, and `length` fields. `crc32_update(state, data)` then returns a new
-state record, and `crc32_final(state)` returns its checksum. A third argument
-to `crc32_update(state, data, algorithm)` validates and overrides the record's
+`value`, `length`, and `token` fields. `crc32_update(state, data)` then returns
+a new issued state record, `crc32_final(state)` returns its checksum, and
+`crc32_final_raw(value)` explicitly finalizes a bare running checksum or
+`nothing` (treated as initial value `0`). A third argument to
+`crc32_update(state, data, algorithm)` validates and overrides the record's
 algorithm for that update; an override that changes the algorithm is rejected
-when the state already contains data. Both `crc32_update` and `crc32_final`
-reject state records that are missing any of `algorithm`, `value`, or `length`,
-and validate all three fields before use, so forged or truncated records fail
-closed with a catchable error.
+when the state already contains data.
+
+State records are tamper-evident, stateless process-local handles: `token` is
+a full 64-character lowercase SHA-256 digest over the canonical `algorithm`,
+`value`, and `length` fields mixed with a private per-process secret derived
+from host UUID material. No module-global registry is stored, so arbitrarily
+many streaming updates consume bounded memory and states can be finalized
+idempotently. The secret is not persisted or shared between processes/module
+instances, so state records are valid only within the issuing process and are
+not portable.
+
+The token detects accidental or naive field tampering, but it is **not an
+adversarial authentication boundary**: any caller able to invoke the streaming
+API can mint valid states for checksums and lengths reachable through
+`crc32_update`, and the host UUID source is trusted as provided by the runtime.
+Caller-constructed records without a matching token, `nothing`/raw values
+passed to strict `crc32_final`, records violating canonical invariants
+(including a zero-length state with a non-zero checksum), and records with
+altered `algorithm`, `value`, `length`, or `token` fields fail closed with a
+package-prefixed catchable error in both `crc32_update` and `crc32_final`.
+Extra caller-added fields are ignored; validation reads only the four fixed
+fields and never enumerates record keys, so wide records cannot force a key
+scan. Fields are never reinterpreted as authoritative checksum metadata
+without a matching token.
 
 ### `crc32_hex(data, option, extra)`
 
@@ -91,16 +113,21 @@ expect C.crc32_hex("") to be "00000000"
 
 Compares a checksum with `expected` and answers `yes` or `no`. `expected` may be
 a whole number, decimal text, hexadecimal text, or `0x`-prefixed hexadecimal
-text. Bare all-digit text is ambiguous and is accepted as either a decimal or
-a hexadecimal checksum when both interpretations fit in 32 bits; use the `0x`
-prefix to force hexadecimal parsing or make the intent explicit. Bare text
-containing `a` through `f` is parsed as hexadecimal. Leading zeros are accepted
-before the numeric range check. For convenience the
-arguments may be reversed when unambiguous: a numeric or `decimal` expected
-checksum may precede text or byte-list data, and an expected-checksum text may
-precede byte-list data. A mismatch returns `no` without raising. Corrupted or unparseable checksums are also reported as `no`.
-Unknown algorithm names, invalid data, and over-limit inputs raise a catchable
-package error even when the expected checksum is unparseable.
+text. The canonical rule is unambiguous: unprefixed all-digit text is always
+decimal, `0x`-prefixed text is hexadecimal, and bare text containing `a`
+through `f` is hexadecimal. Digit-only hexadecimal output from `crc32_hex`
+must therefore carry an explicit `0x` prefix when verified as text (for
+example `crc32_verify(data, "0x" + crc32_hex(data))`), or the expectation can be
+supplied as its decimal value. Cross-base text is never accepted as an
+alternate interpretation and no width-based reinterpretation occurs. Leading
+zeros are accepted before the numeric range check. The arguments are strictly
+data-first: the first argument is always the data to hash and the second is
+always the expected checksum. Arguments are never swapped based on type or
+content, so a numeric first argument or invalid data list is rejected with a
+catchable package error. A mismatch returns `no` without raising. Corrupted or
+unparseable checksums are also reported as `no`. Unknown algorithm names,
+invalid data, and over-limit inputs raise a package-prefixed catchable error
+even when the expected checksum is unparseable.
 
 ```redblue
 expect C.crc32_verify("123456789", 3421780262) to be yes
@@ -115,11 +142,14 @@ expect C.crc32_verify("123456789", "e3069283", "crc32c") to be yes
 Algorithm-dispatching verifier. It accepts all CRC aliases listed below
 (including `crc32`/`ieee` and `crc32c`/`castagnoli`), plus `adler32`/`adler`
 and `fnv1a_64`/`fnv1a`/`fnv`; the default is `crc32`. FNV-1a 64 expectations
-may be exact `decimal` values, decimal text, or `0x`-prefixed hexadecimal text.
-Bare all-digit text is ambiguous and accepted as either decimal or hexadecimal
-when both interpretations fit in 64 bits; use the `0x` prefix to force
-hexadecimal parsing. Binary `number` expectations for FNV-1a 64 must be exact
-whole numbers no larger than `9007199254740991` (2^53 - 1); larger numbers are
+may be exact `decimal` values, decimal text, or `0x`-prefixed hexadecimal
+text. Just like the 32-bit rule, unprefixed all-digit text is always decimal
+and unprefixed text containing `a` through `f` is hexadecimal; digit-only
+hexadecimal output from `fnv1a_64_hex` needs an explicit `0x` prefix when
+verified as text. Cross-base text is never accepted as an alternate
+interpretation and no width-based reinterpretation occurs. Binary `number`
+expectations for FNV-1a 64 must be exact whole numbers no larger than
+`9007199254740991` (2^53 - 1); larger numbers are
 already rounded by the interpreter and are rejected as ambiguous, so use
 `decimal` or text for full 64-bit values. FNV-1a 64 expectations above
 `18446744073709551615` (including long decimal text and large finite numbers)
@@ -170,23 +200,45 @@ expect C.fnv1a_64_hex("abc") to be "e71fa2190541574b"
   code points (32,768 encoded bytes) are accepted while one more is refused
   after conversion. Byte lists are refused before scanning. Stream large
   payloads in bounded chunks with `crc32_update` when needed.
-- Running checksums must be whole numbers from `0` to `4294967295`. A
-  streaming state record must contain valid `algorithm`, `value`, and `length`
-  fields; missing or malformed metadata is refused with a catchable error by
-  both `crc32_update` and `crc32_final`. A `length` field that is not a whole
-  number from `0` to `9007199254740991` is refused, and an update that would
-  make the length exceed that limit is also refused. A state may reach exactly
-  `9007199254740991`, but adding another byte to that state is rejected.
+- Text length checks, trimming, case normalization, slicing, and indexing are
+  wrapped so malformed text failures surface as package-prefixed catchable
+  `Runtime` errors rather than leaking generic interpreter errors.
+- `decimal` inputs (bytes, initials, and expectations) are first checked
+  against cached O(1) magnitude bounds and a whole-decimal floor check before
+  any `decimal.to_text` conversion, then converted to canonical text and
+  rejected when that representation exceeds 32 characters before any modulo,
+  comparison, or parsing work. Fractional, huge-magnitude, and huge-exponent
+  decimals fail closed without formatting expansion, bounding verifier CPU
+  and memory on hostile decimals.
+- Running checksums must be whole numbers from `0` to `4294967295`. Streaming
+  state records are tamper-evident, stateless process-local handles containing
+  `algorithm`, `value`, `length`, and a full 64-character hex `token`; both
+  `crc32_update` and strict `crc32_final` verify the keyed digest from the
+  canonical fields and reject canonical invariant violations, malformed or
+  tampered records (as well as `nothing` and bare raw values) with a
+  package-prefixed catchable error. Extra fields are ignored and validation
+  uses fixed-field reads rather than enumerating keys, so wide caller records
+  do not trigger a whole-record key scan. Tokens are not adversarial
+  authentication tags and are not portable across processes or module reloads.
+  No global state registry is retained, keeping repeated updates memory-bounded.
+  Use `crc32_final_raw` for explicit raw-value/nil finalization. State lengths
+  are bounded to `9007199254740991`, and an update that would exceed that limit
+  is refused.
 - Unknown algorithm names are rejected without echoing untrusted caller text,
   and over-long algorithm names are rejected before matching. Algorithm
   matching is case-insensitive and accepts catalogue-style spellings such as
   `crc-32/ieee`, `ieee802.3`, `hdlc`, `crc-32-iso-hdlc`, `crc32/iso_hdlc`,
   `crc_32_c`, `castagnoli32`, `crc32c-iscsi`, `crc32_c_iscsi`, `adler-32`,
   `fnv-1a-64`, and `fnv_1a_64`.
-- The CRC lookup tables are built once and cached per process.
-- All arithmetic stays in the exact integer range below 2^32. Redblue exposes
-  no bitwise operators, so XOR is implemented arithmetically with explicit
-  modulo-2^32 digit loops.
+- The CRC lookup tables and a 16x16 nibble XOR table are built once and cached
+  per process, giving bounded linear per-byte update work without nested per-bit
+  XOR loops.
+- CRC-32, CRC-32C, and Adler-32 intermediate arithmetic stays below `2^32`.
+  FNV-1a 64 products and high-word sums reach roughly `1.9e12`, still exact
+  under IEEE-754 safe integers below `2^53`, so no signed overflow or
+  floating-point rounding occurs for any input byte or table entry. Redblue
+  exposes no bitwise operators, so XOR is implemented arithmetically over the
+  cached nibble table.
 - The CRC parameters come from the public Rocksoft/Williams catalogue. The API
   is modeled on zlib `crc32`, Python `binascii.crc32`, Go `hash/crc32`, and the
   Rust `crc` and `crc32fast` crates; the implementation is original pure
@@ -195,7 +247,7 @@ expect C.fnv1a_64_hex("abc") to be "e71fa2190541574b"
   non-cryptographic checksums, not authentication tags or MACs. They detect
   accidental corruption only and must not be used to authenticate data, derive
   keys, or resist deliberate tampering; an adversary can forge a matching
-  checksum trivially. Both `crc32_verify` and `verify_checksum` use a
-  best-effort fixed-width comparison that scans every checksum digit without
-  early exit, but this is not a cryptographic constant-time guarantee and these
-  helpers must never be used for secrets or adversarial authentication.
+  checksum trivially. The comparison helpers are plain equality checks; they
+  are not constant-time, not side-channel resistant, and their interpreter
+  loops and table lookups depend on input values. Never use these helpers for
+  secrets, authentication, MACs, or adversarial tamper resistance.

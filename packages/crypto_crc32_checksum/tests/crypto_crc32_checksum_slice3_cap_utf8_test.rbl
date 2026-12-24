@@ -38,36 +38,46 @@ test "slice3 hardening: UTF-8 text is accepted at the exact byte cap and rejecte
     expect length(over_cap) to be 8193
     expect length(bytes.from_text(over_cap)) to be 32772
     set rejected to 0
+    set messages to []
     try
         C.crc32_ieee(over_cap)
-    catch problem
+    catch error of Runtime problem
         set rejected to rejected + 1
+        append("messages", to_text(problem))
     end
     try
         C.crc32_castagnoli(over_cap)
-    catch problem
+    catch error of Runtime problem
         set rejected to rejected + 1
+        append("messages", to_text(problem))
     end
     try
         C.crc32_update(0, over_cap)
-    catch problem
+    catch error of Runtime problem
         set rejected to rejected + 1
+        append("messages", to_text(problem))
     end
     try
         C.adler32(over_cap)
-    catch problem
+    catch error of Runtime problem
         set rejected to rejected + 1
+        append("messages", to_text(problem))
     end
     try
         C.fnv1a_64_hex(over_cap)
-    catch problem
+    catch error of Runtime problem
         set rejected to rejected + 1
+        append("messages", to_text(problem))
     end
     try
         C.verify_checksum(over_cap, "not-a-checksum", "fnv1a_64")
-    catch problem
+    catch error of Runtime problem
         set rejected to rejected + 1
+        append("messages", to_text(problem))
     end
     expect rejected to be 6
+    for each item in messages
+        expect text.contains(item, "crypto_crc32_checksum:") to be yes
+    end
     expect C.crc32_ieee("123456789") to be 3421780262
 end

@@ -1,28 +1,36 @@
-// Hardening coverage for crypto_crc32_checksum: ambiguous expected-text
+// Hardening coverage for crypto_crc32_checksum: canonical expected-text
 // parsing, leading-zero widths, decimal byte values, state algorithm
 // overrides, argument-order normalization, and sanitized errors.
-test "crc32_verify accepts all-digit expected text as decimal or hex"
+test "crc32_verify parses all-digit text as decimal and letter-bearing or 0x text as hex"
     import crypto_crc32_checksum to C
     set data to [120, 120, 29, 240, 161]
     expect C.crc32_ieee(data) to be 10000000
     expect C.crc32_verify(data, "10000000") to be yes
+    expect C.crc32_verify(data, 10000000) to be yes
+    expect C.crc32_verify(data, "010000000") to be yes
     expect C.crc32_verify(data, to_text(C.crc32_ieee(data))) to be yes
+    expect C.crc32_verify(data, "0x10000000") to be no
     set other to [120, 188, 204, 209, 167]
     expect C.crc32_ieee(other) to be 268435456
-    expect C.crc32_verify(other, "10000000") to be yes
+    expect C.crc32_verify(other, "10000000") to be no
     expect C.crc32_verify(other, 10000000) to be no
     expect C.crc32_verify(other, "0x10000000") to be yes
+    expect C.crc32_verify(other, "268435456") to be yes
     expect C.crc32_verify(other, 268435456) to be yes
     expect C.crc32_verify("😀", "88978756") to be yes
+    expect C.crc32_verify("😀", "088978756") to be yes
+    expect C.crc32_verify("😀", "0x88978756") to be no
     expect C.crc32_verify("😀", to_text(C.crc32_ieee("😀"))) to be yes
 end
-test "crc32_verify accepts unprefixed all-digit hexadecimal output"
+test "crc32_verify requires 0x for digit-only hex output"
     import crypto_crc32_checksum to C
     expect C.crc32_hex("an") to be "97350446"
-    expect C.crc32_verify("an", "97350446") to be yes
+    expect C.crc32_verify("an", "97350446") to be no
     expect C.crc32_verify("an", "0x97350446") to be yes
+    expect C.crc32_verify("an", "097350446") to be no
+    expect C.crc32_verify("an", "2536834118") to be yes
     expect C.crc32_verify("an", 2536834118) to be yes
-    expect C.crc32_verify("an", "97350447") to be no
+    expect C.crc32_verify("an", "0x97350447") to be no
     expect C.crc32_verify("123456789", "cbf43926") to be yes
 end
 test "crc32_verify validates data before parsing an unparseable checksum"
@@ -69,10 +77,17 @@ test "crc32_update rejects malformed state lengths"
         end
         expect caught to be yes
     end
-    set good to {algorithm: "ieee", value: 0, length: decimal.from_number(3)}
+    set good to C.crc32_init("ieee")
     set updated to C.crc32_update(good, "abc")
-    expect updated.length to be 6
+    expect updated.length to be 3
     expect C.crc32_final(updated) to be C.crc32_ieee("abc")
+    set literal_caught to no
+    try
+        C.crc32_update({algorithm: "ieee", value: 0, length: decimal.from_number(3)}, "abc")
+    catch problem
+        set literal_caught to yes
+    end
+    expect literal_caught to be yes
 end
 test "crc32_update rejects malformed state records"
     import crypto_crc32_checksum to C
@@ -196,12 +211,17 @@ test "crc32_update rejects an algorithm override on a non-empty state"
     expect nonempty_override.algorithm to be "castagnoli"
     expect C.crc32_final(nonempty_override) to be C.crc32_castagnoli("abc")
 end
-test "crc32_update caps state length to the safe integer range"
+test "crc32_update rejects forged length metadata beyond issued state bounds"
     import crypto_crc32_checksum to C
     set max_length to 9007199254740991
     set at_limit to {algorithm: "ieee", value: 0, length: max_length}
-    set same to C.crc32_update(at_limit, "", nothing)
-    expect same.length to be max_length
+    set caught to no
+    try
+        C.crc32_update(at_limit, "", nothing)
+    catch problem
+        set caught to yes
+    end
+    expect caught to be yes
     set caught to no
     try
         C.crc32_update(at_limit, "a", nothing)
@@ -217,8 +237,10 @@ test "crc32_update caps state length to the safe integer range"
         set caught to yes
     end
     expect caught to be yes
-    set good to {algorithm: "ieee", value: 0, length: decimal.from_number(3)}
-    expect C.crc32_update(good, "abc").length to be 6
+    set good to C.crc32_init("ieee")
+    set updated to C.crc32_update(good, "abc")
+    expect updated.length to be 3
+    expect C.crc32_final(updated) to be C.crc32_ieee("abc")
 end
 test "crc32_hex accepts the style and algorithm in either text position"
     import crypto_crc32_checksum to C
@@ -407,5 +429,62 @@ test "crc32_final rejects forged or malformed state records"
         end
     end
     expect caught to be 5
-    expect C.crc32_final({algorithm: "ieee", value: 891568578, length: 3}) to be 891568578
+    expect C.crc32_final(C.crc32_update(C.crc32_init("ieee"), "abc")) to be C.crc32_ieee("abc")
+    set literal_caught to no
+    try
+        C.crc32_final({algorithm: "ieee", value: 891568578, length: 3})
+    catch problem
+        set literal_caught to yes
+    end
+    expect literal_caught to be yes
+end
+test "hardening follow-up: wide records, hostile decimals, and prefixed fail-closed errors"
+    import crypto_crc32_checksum to C
+    set issued to C.crc32_update(C.crc32_init("castagnoli"), "abc")
+    set names to ["algorithm", "value", "length", "token"]
+    set values to [issued.algorithm, issued.value, issued.length, issued.token]
+    set index to 0
+    while index < 512
+        set names to push(names, "extra_" + to_text(index))
+        set values to push(values, index)
+        set index to index + 1
+    end
+    set wide to collections.namedtuple(names, values)
+    expect C.crc32_final(wide) to be C.crc32_castagnoli("abc")
+
+    // Old public-formula token and missing token both fail with the package prefix.
+    set bad_wide to collections.namedtuple(["algorithm", "value", "length"], ["castagnoli", issued.value, issued.length])
+    set caught to 0
+    set messages to []
+    try
+        C.crc32_final(bad_wide)
+    catch error of Runtime problem
+        set caught to caught + 1
+        append("messages", to_text(problem))
+    end
+    try
+        C.crc32_update(bad_wide, "def")
+    catch error of Runtime problem
+        set caught to caught + 1
+        append("messages", to_text(problem))
+    end
+    expect caught to be 2
+    for each item in messages
+        expect text.contains(item, "crypto_crc32_checksum:") to be yes
+    end
+
+    // Hostile decimal magnitude/fraction values return no without raising.
+    expect C.crc32_verify("abc", decimal.from_text("12345678901234567890123456789012345678")) to be no
+    expect C.crc32_verify("abc", decimal.from_text("0.000000000000000001")) to be no
+    expect C.verify_checksum("abc", decimal.from_text("-12345678901234567890123456789012345678"), "fnv1a_64") to be no
+    set caught to no
+    set message to ""
+    try
+        C.crc32_final_raw(decimal.from_text("1000000000000000000") * decimal.from_text("1000000000000000000"))
+    catch error of Runtime problem
+        set caught to yes
+        set message to to_text(problem)
+    end
+    expect caught to be yes
+    expect text.contains(message, "crypto_crc32_checksum:") to be yes
 end

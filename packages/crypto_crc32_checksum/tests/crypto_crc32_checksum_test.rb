@@ -156,8 +156,8 @@ test "crc32_update supports an explicit streaming state"
     set state to C.crc32_update(state, "12345")
     set state to C.crc32_update(state, "6789")
     expect C.crc32_final(state) to be C.crc32_castagnoli("123456789")
-    expect C.crc32_final(nothing) to be 0
-    expect C.crc32_final(0) to be 0
+    expect C.crc32_final_raw(nothing) to be 0
+    expect C.crc32_final_raw(0) to be 0
 end
 test "crc32_verify accepts numeric, hexadecimal, decimal, and 0x expectations"
     import crypto_crc32_checksum to C
@@ -179,13 +179,13 @@ test "crc32_verify returns false for corrupted checksums without raising"
     expect C.crc32_verify("abc", nothing) to be no
     expect C.crc32_verify("abc", 4294967296) to be no
 end
-test "crc32_verify supports Castagnoli aliases and reversed arguments"
+test "crc32_verify supports Castagnoli aliases and data-first arguments"
     import crypto_crc32_checksum to C
     expect C.crc32_verify("123456789", 3808858755, "castagnoli") to be yes
     expect C.crc32_verify("123456789", "e3069283", "crc32c") to be yes
     expect C.crc32_verify("123456789", "0xE3069283", "crc-32c") to be yes
     expect C.crc32_verify("123456789", "cbf43926", "crc32c") to be no
-    expect C.crc32_verify(3808858755, "123456789", "castagnoli") to be yes
+    expect C.crc32_verify("123456789", 3808858755, "castagnoli") to be yes
 end
 test "crc32 functions reject malformed byte lists"
     import crypto_crc32_checksum to C

@@ -161,8 +161,9 @@ test "slice3 hardening edges: crc32_update overrides aliases and rejects damaged
 end
 test "slice3 hardening edges: crc32_final rejects non-byte and non-scalar states"
     import crypto_crc32_checksum to C
-    expect C.crc32_final({algorithm: "ieee", value: decimal.from_text("4294967295"), length: 0}) to be 4294967295
-    expect C.crc32_final({algorithm: "ieee", value: 0, length: 0, extra: "ignored"}) to be 0
+    set issued to C.crc32_init("ieee")
+    set with_extra to {algorithm: issued.algorithm, value: issued.value, length: issued.length, token: issued.token, extra: "ignored"}
+    expect C.crc32_final(with_extra) to be 0
     set bad to [yes, [], {value: yes}, {value: [1]}, {value: decimal.from_text("-1")}, {value: {a: 1}}, {value: 0}, {algorithm: "ieee", value: 0}, {algorithm: "ieee", value: 0, length: -1}]
     set caught to 0
     for each value in bad
@@ -203,8 +204,8 @@ end
 test "slice3 hardening edges: crc32_verify normalizes odd expectations and validates failures"
     import crypto_crc32_checksum to C
     expect C.crc32_verify("abc", "0000352441c2") to be yes
-    expect C.crc32_verify(" 0X352441C2 ", [97, 98, 99]) to be yes
-    expect C.crc32_verify(decimal.from_text("910901175"), [97, 98, 99], "crc_32-c/iscsi") to be yes
+    expect C.crc32_verify([97, 98, 99], " 0X352441C2 ") to be yes
+    expect C.crc32_verify([97, 98, 99], decimal.from_text("910901175"), "crc_32-c/iscsi") to be yes
     expect C.crc32_verify([97, 98, 99], [891568578]) to be no
     expect C.crc32_verify("abc", {value: 891568578}) to be no
     expect C.crc32_verify("abc", yes) to be no

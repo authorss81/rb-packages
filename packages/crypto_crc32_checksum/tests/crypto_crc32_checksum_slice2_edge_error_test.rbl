@@ -77,15 +77,16 @@ test "slice2 addendum: duplicate optional arguments and bad option types fail"
     expect caught to be yes
     expect C.crc32_hex("abc", "upper", "upper") to be "352441C2"
 end
-test "slice2 addendum: crc32_final accepts raw values and validates record keys"
+test "slice2 addendum: crc32_final_raw accepts raw values and crc32_final rejects literal records"
     import crypto_crc32_checksum to C
-    expect C.crc32_final(nothing) to be 0
-    expect C.crc32_final(0) to be 0
-    expect C.crc32_final(4294967295) to be 4294967295
-    expect C.crc32_final(decimal.from_number(4294967295)) to be 4294967295
-    expect C.crc32_final({value: 123, algorithm: "ieee", length: 0}) to be 123
+    expect C.crc32_final_raw(nothing) to be 0
+    expect C.crc32_final_raw(0) to be 0
+    expect C.crc32_final_raw(4294967295) to be 4294967295
+    expect C.crc32_final_raw(decimal.from_number(4294967295)) to be 4294967295
+    set issued to C.crc32_update(C.crc32_init("ieee"), "a")
+    expect C.crc32_final(issued) to be C.crc32_ieee("a")
     set caught to 0
-    set damaged_states to [{value: 4294967296}, {value: -1}, {value: "1"}, {value: 1.5}, {algorithm: "ieee"}, [0], {value: 123}, {value: 123, algorithm: "not-checked", length: 999}, {value: 123, algorithm: "ieee", length: "bad"}]
+    set damaged_states to [{value: 123, algorithm: "ieee", length: 1}, {value: 4294967296}, {value: -1}, {value: "1"}, {value: 1.5}, {algorithm: "ieee"}, [0], {value: 123}, {value: 123, algorithm: "not-checked", length: 999}, {value: 123, algorithm: "ieee", length: "bad"}, {value: 123, algorithm: "ieee", length: 0}]
     for each damaged in damaged_states
         try
             C.crc32_final(damaged)
@@ -93,7 +94,7 @@ test "slice2 addendum: crc32_final accepts raw values and validates record keys"
             set caught to caught + 1
         end
     end
-    expect caught to be 9
+    expect caught to be 11
 end
 test "slice2 addendum: unsupported expectation shapes answer no without raising"
     import crypto_crc32_checksum to C

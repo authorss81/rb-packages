@@ -61,7 +61,7 @@ test "requeue public api: crc32_update rejects a record with a null algorithm"
     end
     expect caught to be 2
     expect C.crc32_update(nothing, "", "castagnoli") to be 0
-    set state to {algorithm: "crc_32/iso-hdlc", value: 0, length: 0}
+    set state to C.crc32_init("crc_32/iso-hdlc")
     expect C.crc32_update(state, "123456789").value to be 3421780262
 end
 
@@ -87,8 +87,10 @@ end
 
 test "requeue public api: crc32_final validates all state metadata"
     import crypto_crc32_checksum to C
-    expect C.crc32_final({algorithm: "ieee", value: 4294967295, length: 0}) to be 4294967295
-    expect C.crc32_final({algorithm: "castagnoli", value: decimal.from_text("4294967295"), length: 12}) to be 4294967295
+    set issued to C.crc32_update(C.crc32_init("ieee"), "abc")
+    expect C.crc32_final(issued) to be C.crc32_ieee("abc")
+    set issued_c to C.crc32_update(C.crc32_init("castagnoli"), "abc")
+    expect C.crc32_final(issued_c) to be C.crc32_castagnoli("abc")
     set caught to 0
     try
         C.crc32_final({algorithm: nothing, value: 4294967295, length: "bad"})

@@ -125,7 +125,7 @@ test "slice3 decimal edge: out-of-range decimal expectations answer no without r
 end
 test "slice3 decimal edge: decimal streaming metadata and algorithm overrides are validated"
     import crypto_crc32_checksum to C
-    set empty to {algorithm: "ieee", value: decimal.from_number(0), length: decimal.from_number(0)}
+    set empty to C.crc32_init("ieee")
     set switched to C.crc32_update(empty, "abc", "castagnoli")
     expect switched.algorithm to be "castagnoli"
     expect switched.length to be 3
@@ -159,6 +159,12 @@ test "slice3 decimal edge: decimal streaming metadata and algorithm overrides ar
         expect rejected to be yes
     end
 
-    expect C.crc32_final({algorithm: "ieee", value: decimal.from_number(4294967295), length: 0}) to be 4294967295
+    set literal_rejected to no
+    try
+        C.crc32_final({algorithm: "ieee", value: decimal.from_number(4294967295), length: 1})
+    catch problem
+        set literal_rejected to yes
+    end
+    expect literal_rejected to be yes
     expect C.crc32_ieee("abc") to be 891568578
 end

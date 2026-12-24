@@ -227,10 +227,18 @@ test "slice3 edge: crc32_hex optional-argument errors are catchable"
 end
 test "slice3 edge: crc32_final rejects damaged records without raising unexpectedly"
     import crypto_crc32_checksum to C
-    expect C.crc32_final(nothing) to be 0
-    expect C.crc32_final(0) to be 0
-    expect C.crc32_final(decimal.from_number(4294967295)) to be 4294967295
-    expect C.crc32_final({algorithm: "ieee", value: 0, length: 0}) to be 0
+    expect C.crc32_final_raw(nothing) to be 0
+    expect C.crc32_final_raw(0) to be 0
+    expect C.crc32_final_raw(decimal.from_number(4294967295)) to be 4294967295
+    expect C.crc32_final(C.crc32_init("ieee")) to be 0
+    set literal_state to {algorithm: "ieee", value: 0, length: 0}
+    set literal_caught to no
+    try
+        C.crc32_final(literal_state)
+    catch problem
+        set literal_caught to yes
+    end
+    expect literal_caught to be yes
     set bad to [{value: -1}, {value: 1.5}, {value: "0"}, {value: yes}, {value: nothing}, {value: [0]}, {value: {a: 1}}, {value: decimal.from_text("4294967296")}, {algorithm: "ieee"}, {}, {value: 4294967296}, {value: 0}, {algorithm: "sha999", value: 4294967295, length: -1}, {algorithm: "ieee", value: 0, length: -1}]
     for each value in bad
         set caught to no

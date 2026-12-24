@@ -97,7 +97,7 @@ test "edge decimal initial checksums and decimal byte values compose"
     expect C.crc32_ieee("56789", first) to be 3421780262
     expect C.crc32_hex("56789", first) to be "cbf43926"
     expect C.crc32_update("56789", first) to be 3421780262
-    expect C.crc32_verify(decimal.from_number(3421780262), "123456789") to be yes
+    expect C.crc32_verify("123456789", decimal.from_number(3421780262)) to be yes
 end
 test "edge crc32_hex normalizes aliases with decimal initial and style"
     import crypto_crc32_checksum to C
