@@ -125,41 +125,6 @@ test "exposed helpers enforce documented caps with package-prefixed errors"
     expect text.contains(value_message, "media_pcm_wave:") to be yes
 end
 
-test "sine wave accumulation stays accurate at max samples and max amplitude"
-    import media_pcm_wave to W
-    set tone to W.sine_wave(1, 1000000, 1, 1000000)
-    expect length(tone) to be 1000000
-    for each index in [0, 1, 12345, 250000, 500000, 750000, 999999]
-        set cycle to index / 1000000
-        set want to 1000000 * math.sin(6.283185307179586 * cycle)
-        expect math.abs(tone[index] - want) < 0.000001 to be yes
-    end
-end
-
-test "square wave accumulation stays accurate at max samples and max amplitude"
-    import media_pcm_wave to W
-    set pulse to W.square_wave(1, 1000000, 1, 1000000, 0.5)
-    expect length(pulse) to be 1000000
-    for each index in [0, 1, 12345, 249999, 250000, 499999]
-        expect pulse[index] to be 1000000
-    end
-    for each index in [500000, 500001, 750000, 999999]
-        expect pulse[index] to be 0 - 1000000
-    end
-end
-
-test "triangle wave accumulation stays accurate at max samples and max amplitude"
-    import media_pcm_wave to W
-    set ramp to W.triangle_wave(1, 1000000, 1, 1000000)
-    expect length(ramp) to be 1000000
-    for each index in [0, 1, 12345, 250000, 500000, 750000, 999999]
-        set cycle to index / 1000000
-        set want to 4 * cycle
-        if cycle >= 0.75 then
-            set want to 4 * cycle - 4
-        else if cycle >= 0.5 then
-            set want to 2 - 4 * cycle
-        end
-        expect math.abs(ramp[index] - 1000000 * want) < 0.000001 to be yes
-    end
-end
+// The three long max-amplitude accumulation tests were split into
+// media_pcm_wave_slice6_{sine,square,triangle}_max_test.rbl so each file
+// stays comfortably inside the per-file delta-verification timeout.

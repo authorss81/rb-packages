@@ -42,12 +42,12 @@ test "clamp_sample rejects one-sided bounds that invert the default range"
         set caught to caught + 1
     end
     try
-        W.clamp_sample(0, 0 - (1.0 / 0.0), 1)
+        W.clamp_sample(0, "negative Infinity", 1)
     catch error
         set caught to caught + 1
     end
     try
-        W.clamp_sample(0, 0 - 1, 1.0 / 0.0)
+        W.clamp_sample(0, 0 - 1, "Infinity")
     catch error
         set caught to caught + 1
     end
@@ -60,12 +60,12 @@ test "mix_tracks rejects non-finite and oversized samples and accepts empty trac
     import media_pcm_wave to W
     set caught to 0
     try
-        W.mix_tracks([[1, 0 / 0]])
+        W.mix_tracks([[1, "NaN"]])
     catch error
         set caught to caught + 1
     end
     try
-        W.mix_tracks([[0 - (1.0 / 0.0)]])
+        W.mix_tracks([["negative Infinity"]])
     catch error
         set caught to caught + 1
     end

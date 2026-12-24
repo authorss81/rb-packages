@@ -553,3 +553,101 @@ FFI shims.
   `[PASS] Package 'media_pcm_wave' passed delta verification (22 test file(s))`.
 - New holdout test file: 6/6 passing.
 - No `[BLOCKED_BY_CORE]` items.
+
+## Slice 4 resumed final hardening extension
+
+- Inspected the interrupted attempt's files and preserved all existing source
+  and passing tests.
+- Added `tests/media_pcm_wave_slice4_resume_final_test.rbl` with fresh
+  per-public-function edge/failure coverage:
+  - `sine_wave` rejects nested-list phases, accepts max-rate zero duration,
+    and canonicalizes a signed-zero phase render to literal `0`.
+  - `square_wave` treats a positive subnormal duty as in-range, canonicalizes
+    signed-zero duty to zero, and rejects negative subnormal duty.
+  - `triangle_wave` rejects a non-numeric frequency and preserves negative
+    sub-ULP phase sign at the maximum sample rate.
+  - `clamp_sample` accepts equal signed-zero bounds and rejects a non-numeric
+    lower bound with a package-prefixed error.
+  - `mix_tracks` clips at a subnormal positive limit and rejects a non-numeric
+    limit.
+  - `rms_level` is order independent at subnormal/max-magnitude extremes,
+    canonicalizes signed zero, and rejects nested-list samples.
+- Reconciled the README test command list with all canonical test files.
+- Verification command and results recorded below after the delta gate run.
+
+### Timeout blocker fix
+
+- `media_pcm_wave_slice6_hardening_test.rbl` ran all three 1,000,000-sample
+  max-amplitude generators in one VM process and exceeded the 300-second
+  per-file delta-gate timeout.
+- Preserved every assertion by splitting the three heavy tests into
+  `media_pcm_wave_slice6_sine_max_test.rbl`,
+  `media_pcm_wave_slice6_square_max_test.rbl`, and
+  `media_pcm_wave_slice6_triangle_max_test.rbl`, leaving the three fast
+  hardening tests in the original file.
+
+
+## Final review hardening
+
+- Rewrote `_mpw_exact_remainder` binary long division with an explicit
+  overflow-free scaling guard and `scaled <= remainder < 2*scaled` Sterbenz
+  invariant. The scaling loop doubles only when the doubled power of two is at
+  most the remainder, so every subtraction is exact and every quotient bit is
+  exact independent of division rounding; subnormal divisors and ratios up to
+  the full allowed 1e18 range match exact rational `fmod` bit-for-bit.
+- Replaced the recursive fallback in `_mpw_fail_closed` with an unconditional
+  out-of-bounds list read after the package-prefixed `to_number` probe. The
+  typed probe preserves package-prefixed diagnostics on normal hosts, while
+  the non-numeric list trap prevents normal return even on a host that returns
+  from `to_number`.
+- Documented honestly that Redblue export lists are declarative and underscore
+  helpers remain import-reachable, so every helper is hardened as a
+  self-validating seam; updated the export-surface test title/comment and
+  README accordingly.
+- Tightened existing exact-remainder golden vectors from 1e-9 tolerances to
+  bit-exact equality, and added
+  `tests/media_pcm_wave_exact_remainder_ulp_test.rbl` with rational-golden
+  public waveform and direct remainder vectors across minimum/maximum rates,
+  non-power-of-two adversarial rates, subnormal divisors, and extreme ratios,
+  plus malformed direct-helper coverage.
+
+
+## Resumed review fixes (pkg-media.graphics.pcm-155)
+
+- Replaced the placeholder scratch tests `tests/_d.rbl`, `tests/_d3.rbl`, and
+  `tests/_d4.rbl` with `tests/media_pcm_wave_review_resume_edge_test.rbl`,
+  which adds fresh edge or failure coverage for every exported function:
+  boolean/signed-zero sine amplitude, boolean duration/duty and duty-one
+  sub-ULP square behavior, boolean sample rate and signed-zero triangle
+  amplitude, exact and over-cap clamp bounds, subnormal `mix_tracks` clipping
+  with boolean sample rejection, mixed-extreme `rms_level` scaling with
+  boolean sample rejection, and whole-sample-count validation for
+  `_mpw_check_cycle_precision`.
+- Removed `assert` dependence from `_mpw_fail` and routed every failure through
+  the assertion-free deterministic VM trap `_mpw_abort`: a missing record-field
+  lookup raises a catchable Runtime failure whose message embeds the complete
+  package-prefixed validation text, backed by runtime-variable division by
+  zero so no normal return is reachable even if the lookup is coerced.
+  `_mpw_fail`, `_mpw_fail_closed`, and public validators are all verified to
+  throw package-prefixed `Runtime` failures without evaluating any non-finite
+  arithmetic before the call.
+- `_mpw_check_cycle_precision` now rejects fractional `count` values with a
+  package-prefixed error while accepting integral-valued floats such as `2.0`.
+- Rewrote the non-finite false-positive tests in
+  `media_pcm_wave_review_hardening_test.rbl`, `media_pcm_wave_slice7_precision_test.rbl`,
+  and the other suites to use non-numeric sentinel values and assert the
+  package prefix, so a host-side arithmetic exception can no longer satisfy a
+  catch block. Added `_mpw_is_finite_probe` to exercise NaN (self-inequality)
+  and Infinity (non-zero self-difference) classification branches without
+  pre-call arithmetic, plus direct-helper NaN/Infinity sentinel rejection across
+  every numeric seam and a 24-case helper adversarial table. Added
+  `tests/media_pcm_wave_review_round2_hardening_test.rbl` covering the
+  assertion-free trap paths, finite predicate seams, fractional/malformed
+  sample counts, and 39 public-API sentinel rejections. The ledger and README
+  now state honestly that the current VM rejects non-finite float construction
+  before package invocation and that the finite guards are defense in depth.
+- Reconciled the README test list and documentation with these changes.
+- Verified `bash ops-core/verify.sh media_pcm_wave .`: exit 0,
+  `[PASS] Package 'media_pcm_wave' passed delta verification (43 test file(s))`.
+  `rb lint` passes for the source and new test files; no `[BLOCKED_BY_CORE]`
+  items.

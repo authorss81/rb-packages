@@ -18,12 +18,13 @@ import media_pcm_wave to W
 
 The public API contract is exactly the exported function list:
 `sine_wave`, `square_wave`, `triangle_wave`, `clamp_sample`, `mix_tracks`, and
-`rms_level`. All underscore-prefixed helpers are unexported internal
-implementation details, are not part of the public contract, and may change or
-be removed without notice; tests may poke them directly to verify internal
-invariants, but callers must not depend on them. Validated sample and track
-helpers return defensive copies so internal paths never alias caller-owned
-lists.
+`rms_level`. All underscore-prefixed helpers are internal implementation
+details, are not part of the supported public contract, and may change or be
+removed without notice. Redblue's `export` statement is declarative rather than
+an access-control boundary, so helpers remain import-reachable; every helper is
+therefore self-validating and fails closed with catchable package-prefixed
+errors on malformed direct calls. Validated sample and track helpers return
+defensive copies so internal paths never alias caller-owned lists.
 
 ## Sample representation
 
@@ -114,10 +115,14 @@ expect math.abs(W.rms_level([3, 4]) - 3.5355339059327378) < 0.000000001 to be ye
 ## Error behavior
 
 Negative frequencies, non-positive sample rates, negative durations, negative
-amplitudes, non-numeric or non-finite parameters, duty cycles outside `[0, 1]`,
-inverted clamp bounds, malformed track lists, non-positive mix limits, and
-non-numeric or non-finite sample values raise a Redblue runtime error. Tests
-exercise these paths with `try` / `catch`.
+amplitudes, non-numeric parameters, duty cycles outside `[0, 1]`, inverted
+clamp bounds, malformed track lists, non-positive mix limits, and non-numeric
+sample values raise a package-prefixed Redblue runtime error. The package also
+guards every numeric seam with finite-number checks; on the current Redblue VM
+non-finite floating-point construction (`1.0/0.0`, `0/0`, and similar forms)
+raises a host runtime error before a package call, so non-finite guards remain
+defense in depth while tests exercise package-prefixed rejection with
+non-numeric sentinel values. Tests exercise these paths with `try` / `catch`.
 
 ## Resource limits
 
@@ -140,9 +145,10 @@ raw VM step-budget failures, the public API enforces these inclusive caps:
 Inputs exactly at a cap are accepted; values above a cap raise a
 package-prefixed runtime error before the VM step budget is exhausted.
 Generated samples and mixed output are built with linear-time list
-construction, and input sample lists are validated in place without copying.
-Extreme finite values such as `1.7e308` are rejected by these caps before any
-arithmetic can overflow.
+construction, and input sample and track lists are validated into defensive
+copies so internal paths never alias caller-owned lists. Extreme finite values
+such as `1.7e308` are rejected by these caps before any arithmetic can
+overflow.
 
 All three generators accumulate phase incrementally. The initial phase is
 reduced into one cycle, then each sample advances by the exact fractional
@@ -153,8 +159,12 @@ portable and exact even when `frequency / sample_rate` exceeds `2^53` (up to
 `1e9 / 1e-9 = 1e18`). Frequencies at or above `sample_rate` therefore alias by
 folding modulo the sample rate by design: a frequency that is an exact multiple
 of `sample_rate` (including `1e9` Hz at `1` sample/second) advances by zero
-cycles and produces a constant/DC buffer. Callers that need non-aliased content
-must keep frequency below the Nyquist rate (`sample_rate / 2`).
+cycles and produces a constant/DC buffer. A positive sub-resolution frequency
+whose remainder divided by `sample_rate` underflows to zero (for example
+`5e-324` Hz at `1e9` samples/second) follows the same documented folding
+policy and produces a zero increment and DC output rather than an error.
+Callers that need non-aliased content must keep frequency below the Nyquist
+rate (`sample_rate / 2`).
 Computing the remainder first avoids the loss of fractional cycles that occurs
 when the much larger `frequency / sample_rate` quotient is rounded to a double:
 for example, a quotient in `[2^51, 2^52)` rounds to a multiple of `0.5` cycles,
@@ -164,8 +174,10 @@ wrapped into `[0, 1)`, a huge integer quotient is harmless: the old `2^52`
 quotient cap is retired, and validation now checks that the remainder-based
 increment is finite and lies in `[0, 0.9999999999999999]`; the validated
 increment is consumed by all three generators. Validation failures use an
-assertion-independent fail-closed path (non-numeric text coercion plus an
-unconditional empty-list index), so rejected inputs cannot silently return even
+assertion-independent deterministic VM trap: a missing-field lookup on a plain
+record raises a catchable Runtime failure whose diagnostic embeds the complete
+package-prefixed message, followed by a runtime-variable division by zero
+shared by every failure path, so rejected inputs cannot silently return even
 if assertion checks are stripped by a host.
 All accepted zero-valued parameters, bounds, and outputs are canonicalized to
 the literal `0`, so negative zero cannot leak from amplitudes, phases, samples,
@@ -185,20 +197,26 @@ compensated paths agree on exact turns and differ only within documented
 direct-range rounding near half-cycle boundaries. Larger phases never apply a
 rounded integer-turn shortcut. Differential property suites exercise the
 `10000` boundary, ULP-adjacent phase/duty values, subnormal phases, and
-near-cap parameters. Wrapping each increment
+near-cap parameters. Direct calls to `_mpw_check_cycle_precision` also reject
+fractional sample counts, since counts are whole-sample quantities. Wrapping each increment
 modulo one before compensated (Kahan) accumulation keeps `cycle + step` below
 `2` and prevents cumulative per-sample rounding drift over the full accepted
 `1000000`-sample window, even at the maximum `1000000` amplitude; a long
 duration with many total cycles cannot cause large-angle error or a degenerate
 constant waveform even when the rounded quotient has a very large integer
-part. Negative phases whose
-wrapped fractional part rounds up to exactly `1.0` are reduced to the largest
-double below one (`0.9999999999999999`), so a phase just below zero keeps the
-correct just-below-one cycle position and the square-wave duty sign. The same
-guard covers negative sub-ULP phases whose division by `2*pi` underflows to
-negative zero: they reduce to `0.9999999999999999` instead of `0`, preserving
-the negative sign for sine, square, and triangle output. The phase argument
-itself remains capped by the maximum phase magnitude above.
+part. `mix_tracks` and `rms_level` use cancellation-safe Neumaier summation so
+large opposite-polarity tracks or samples cannot erase a small residual,
+including at the sample-magnitude cap and mix-limit boundaries.
+Negative phases whose wrapped fractional part rounds up to exactly `1.0` are
+reduced to the largest double below one (`0.9999999999999999`), so a phase just
+below zero keeps the correct just-below-one cycle position and the square-wave
+duty sign. The same guard covers negative sub-ULP phases whose division by
+`2*pi` underflows to negative zero: they reduce to `0.9999999999999999` instead
+of `0`, preserving the negative sign for sine, square, and triangle output.
+Positive subnormal phases whose division by `2*pi` underflows instead reduce to
+cycle `0`, the leading edge of the cycle, so their outputs stay on the
+non-negative start boundary rather than wrapping. The phase argument itself
+remains capped by the maximum phase magnitude above.
 
 ## Attribution
 
@@ -239,6 +257,25 @@ rb test tests/media_pcm_wave_slice4_requeue_holdout_test.rbl
 rb test tests/media_pcm_wave_slice5_hardening_test.rbl
 rb test tests/media_pcm_wave_slice4_completion_test.rbl
 rb test tests/media_pcm_wave_slice6_hardening_test.rbl
+rb test tests/media_pcm_wave_slice6_sine_max_test.rbl
+rb test tests/media_pcm_wave_slice6_square_max_test.rbl
+rb test tests/media_pcm_wave_slice6_triangle_max_test.rbl
 rb test tests/media_pcm_wave_slice4_requeue_edge_per_function_test.rbl
 rb test tests/media_pcm_wave_slice4_requeue_final_holdout_test.rbl
+rb test tests/media_pcm_wave_slice4_resume_edge_test.rbl
+rb test tests/media_pcm_wave_slice4_requeue_completion_test2.rbl
+rb test tests/media_pcm_wave_review_hardening_test.rbl
+rb test tests/media_pcm_wave_review_fixes_test.rbl
+rb test tests/media_pcm_wave_review_followup_test.rbl
+rb test tests/media_pcm_wave_public_contract_golden_test.rbl
+rb test tests/media_pcm_wave_slice4_requeue_completion_test.rbl
+rb test tests/media_pcm_wave_slice7_precision_test.rbl
+rb test tests/media_pcm_wave_slice4_closure_test.rbl
+rb test tests/media_pcm_wave_slice4_resume_final_test.rbl
+rb test tests/media_pcm_wave_slice4_requeue_edge2_test.rbl
+rb test tests/media_pcm_wave_review_resume_edge_test.rbl
+rb test tests/media_pcm_wave_review_round2_hardening_test.rbl
+rb test tests/media_pcm_wave_exact_remainder_ulp_test.rbl
+rb test tests/media_pcm_wave_slice4_requeue_finish_test.rbl
+rb test tests/media_pcm_wave_slice4_requeue_review_edge_test.rbl
 ```

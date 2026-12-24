@@ -99,6 +99,58 @@ test "negative phases just below a small cycle multiple keep their sign"
         expect W.triangle_wave(0, 1, 1, 1, phase)[0] < 0 to be yes
     end
 end
+
+test "phases within one ULP of 2pi multiples keep duty and sign polarity"
+    import media_pcm_wave to W
+    set two_pi to 6.283185307179586
+    set next_below_one to 0.9999999999999999
+    set ulp to 8.881784197001252e-16
+    set tiny_duty to 2.220446049250313e-16
+    set phase_above to two_pi + ulp
+    set phase_below_neg to 0 - (two_pi + ulp)
+    expect W.square_wave(0, 1, 1, 1, tiny_duty, phase_above) to be [1]
+    expect W.square_wave(0, 1, 1, 1, next_below_one, phase_below_neg) to be [0 - 1]
+    expect W.sine_wave(0, 1, 1, 1, phase_below_neg)[0] < 0 to be yes
+    set phase_below to two_pi - ulp
+    set phase_below_negated to 0 - phase_below
+    expect W.square_wave(0, 1, 1, 1, next_below_one, phase_below) to be [1]
+    expect W.square_wave(0, 1, 1, 1, tiny_duty, phase_below_negated) to be [1]
+    expect W.sine_wave(0, 1, 1, 1, phase_below_negated)[0] > 0 to be yes
+end
+test "phases within one ULP of cycle multiples keep boundary polarity"
+    import media_pcm_wave to W
+    set next_below_one to 0.9999999999999999
+    set phases_above to [6.283185307179587, 12.566370614359174]
+    set phases_below to [6.283185307179585, 12.56637061435917]
+    set tiny_duties to [1.5e-16, 3e-16]
+    set index to 0
+    while index < 2
+        set phase_above to phases_above[index]
+        set tiny_duty to tiny_duties[index]
+        expect W._mpw_reduce_phase(phase_above) > 0 to be yes
+        expect W._mpw_reduce_phase(phase_above) < tiny_duty to be yes
+        expect W.square_wave(0, 1, 1, 1, tiny_duty, phase_above) to be [1]
+        set opposite_above to 0 - phase_above
+        set opposite_cycle to W._mpw_reduce_phase(opposite_above)
+        expect opposite_cycle < 1 to be yes
+        expect opposite_cycle > 0.999999999999999 to be yes
+        expect W.square_wave(0, 1, 1, 1, opposite_cycle, opposite_above) to be [0 - 1]
+        expect W.sine_wave(0, 1, 1, 1, opposite_above)[0] < 0 to be yes
+        set phase_below to phases_below[index]
+        set below_cycle to W._mpw_reduce_phase(phase_below)
+        expect below_cycle < next_below_one to be yes
+        expect below_cycle > 0.99 to be yes
+        set opposite_below to 0 - phase_below
+        set opposite_below_cycle to W._mpw_reduce_phase(opposite_below)
+        expect opposite_below_cycle > tiny_duty to be yes
+        expect W.square_wave(0, 1, 1, 1, tiny_duty, opposite_below) to be [0 - 1]
+        set index to index + 1
+    end
+    expect W.square_wave(0, 1, 1, 1, next_below_one, 0 - 6.283185307179587) to be [0 - 1]
+    expect W.square_wave(0, 1, 1, 1, next_below_one, 6.283185307179585) to be [1]
+    expect W.square_wave(0, 1, 1, 1, 0.9999999999999998, 0 - 12.566370614359174) to be [0 - 1]
+    expect W.square_wave(0, 1, 1, 1, 0.9999999999999998, 12.56637061435917) to be [1]
+end
 test "retired 2^52 quotient cap accepts a finite remainder increment"
     import media_pcm_wave to W
     set frequency to 1000000000
@@ -120,11 +172,11 @@ test "retired 2^52 quotient cap accepts a finite remainder increment"
     expect length(pulse) to be 2
     expect length(ramp) to be 2
     expect pulse to be [1, 0 - 1]
-    expect math.abs(sine[0]) < 0.000000001 to be yes
-    expect math.abs(sine[1] - (0 - 0.9803644684161191)) < 0.000000001 to be yes
-    expect math.abs(sine[1] - math.sin(2 * 3.141592653589793 * golden_increment)) < 0.000000001 to be yes
-    expect math.abs(ramp[0]) < 0.000000001 to be yes
-    expect math.abs(ramp[1] + 0.87363416888059) < 0.000000001 to be yes
+    expect sine[0] to be 0
+    expect sine[1] to be 0 - 0.9803644684161191
+    expect sine[1] to be math.sin(2 * 3.141592653589793 * golden_increment)
+    expect ramp[0] to be 0
+    expect ramp[1] to be 0 - 0.87363416888059
 end
 test "invalid waveform parameters raise package errors"
     import media_pcm_wave to W

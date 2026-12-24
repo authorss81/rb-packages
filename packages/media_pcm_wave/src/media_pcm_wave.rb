@@ -2,7 +2,11 @@ module media_pcm_wave
     // Underscore-prefixed declarations are internal implementation details,
     // not part of the public API contract. Only the symbols in the export
     // statement at the bottom of this module are supported for callers.
+    // Redblue's export statement is declarative rather than an access-control
+    // boundary, so underscore helpers remain import-reachable; every helper
+    // is therefore self-validating and fails closed on malformed direct calls.
     constant MPW_TWO_PI to 6.283185307179586
+    constant MPW_MAX_FINITE to 1.7976931348623157e308
     constant MPW_MIN_SAMPLE_RATE to 0.000000001
     constant MPW_MAX_SAMPLE_RATE to 10000000
     constant MPW_MAX_SAMPLES to 1000000
@@ -22,29 +26,47 @@ module media_pcm_wave
     constant MPW_TWO_PI_3 to 2.727596917176732e-38
     constant MPW_TWO_PI_4 to -1.1572117790234288e-54
 
+    to _mpw_abort(message)
+        // Assertion-independent deterministic VM trap. Missing record-field
+        // lookup is a catchable Runtime failure whose diagnostic embeds the
+        // complete package-prefixed message as the missing field name. A
+        // runtime-variable division by zero is the final unconditional trap
+        // if a host ever returns from the lookup; no normal return is
+        // reachable, so validators cannot continue past a failed check even
+        // when assertions are stripped.
+        set mpw_ab_field to collections.field({}, message)
+        set mpw_ab_divisor to 0
+        give back 1 / mpw_ab_divisor
+    end
+
     to _mpw_fail(reason)
         set mpw_f_reason to "invalid argument"
         if is_text(reason) then
             set mpw_f_reason to reason
         end
-        // Unconditional, assertion-independent fail-closed path. Converting
-        // the non-numeric, package-prefixed message with to_number raises a
-        // catchable Runtime failure on every conforming host, so validation
-        // cannot silently return even when assertions are stripped. The
-        // empty-list index is a second, structurally non-returning guard in
-        // case a host's text-to-number coercion is ever made lenient.
         set mpw_f_message to "media_pcm_wave: " + mpw_f_reason
-        set mpw_f_result to to_number(mpw_f_message)
-        set mpw_f_impossible to [][0]
-        give back mpw_f_result + mpw_f_impossible
+        // Route every validation failure through the assertion-free VM trap
+        // so no host assertion configuration can let a validator continue.
+        give back _mpw_abort(mpw_f_message)
     end
 
     to _mpw_fail_closed()
-        // Legacy alias retained for compatibility with earlier callers. The
-        // empty-list index is structurally non-returning on every host and
-        // does not depend on assertion support or floating-point division.
-        set mpw_fc_impossible to [][0]
-        give back mpw_fc_impossible
+        // Pure assertion-free fail-closed primitive shared by direct probes.
+        give back _mpw_abort("media_pcm_wave: fail-closed")
+    end
+
+    to _mpw_is_finite_probe(self_equal, difference_zero)
+        // Classification seam mirroring the NaN (self-inequality) and Infinity
+        // (non-zero self-difference) branches for tests on hosts that cannot
+        // construct non-finite floats at the language boundary. Kept separate
+        // from the hot predicate so per-sample validation pays no call cost.
+        if self_equal is not yes then
+            give back no
+        end
+        if difference_zero is not yes then
+            give back no
+        end
+        give back yes
     end
 
     to _mpw_is_finite(value)
@@ -64,10 +86,17 @@ module media_pcm_wave
         // Exact IEEE-754 remainder for finite value >= 0 and divisor > 0.
         // This does not depend on the host `mod` operator, whose quotient
         // rounding is unspecified when value / divisor exceeds 2^53.
-        // Binary long division subtracts the largest power-of-two multiple of
-        // the divisor; each scaled divisor and each difference stays within a
-        // factor of two, so Sterbenz's lemma makes every operation exact.
-        // Malformed direct calls fail closed instead of looping forever.
+        // Binary long division emits quotient bits from largest to smallest:
+        // the scaling loop doubles the divisor only while the doubled value
+        // is <= the remainder, so on exit `scaled <= remainder < 2*scaled`
+        // (the half-max finite guard makes the doubling comparison itself
+        // overflow-free). Each subtraction therefore satisfies Sterbenz's
+        // lemma (`scaled <= remainder <= 2*scaled`) and is exact, while the
+        // descending scaled powers of two are exact reversals of the exact
+        // doublings down through `scaled == divisor`. No division by two or
+        // rounding quotient is ever used to decide a bit, so ratios far
+        // above 2^53 keep the exact remainder. Malformed direct calls fail
+        // closed instead of looping forever.
         if not _mpw_is_finite(value) then
             _mpw_fail("exact remainder value must be a finite number")
         end
@@ -89,15 +118,19 @@ module media_pcm_wave
         // minimum 5e-324 through max finite 1.8e308). Bound both loops well
         // above that so hostile inputs can never hang or spin forever.
         set mpw_er_guard to 0
-        while mpw_er_scaled <= mpw_er_remainder / 2
+        while mpw_er_scaled <= MPW_MAX_FINITE / 2
+            set mpw_er_next to mpw_er_scaled + mpw_er_scaled
+            if mpw_er_next > mpw_er_remainder then
+                break
+            end
             if mpw_er_guard >= 4096 then
                 _mpw_fail("exact remainder scaling exceeded iteration bound")
             end
             set mpw_er_guard to mpw_er_guard + 1
-            set mpw_er_scaled to mpw_er_scaled * 2
+            set mpw_er_scaled to mpw_er_next
         end
-        if not _mpw_is_finite(mpw_er_scaled) then
-            _mpw_fail("exact remainder scaling overflowed")
+        if not _mpw_is_finite(mpw_er_scaled) or mpw_er_scaled > mpw_er_remainder then
+            _mpw_fail("exact remainder scaling invariant violated")
         end
         set mpw_er_guard to 0
         while mpw_er_remainder >= divisor
@@ -227,6 +260,11 @@ module media_pcm_wave
         if mpw_cp_count > MPW_MAX_SAMPLES then
             _mpw_fail("count must be at most " + to_text(MPW_MAX_SAMPLES))
         end
+        if mpw_cp_count is not math.floor(mpw_cp_count) then
+            _mpw_fail("count must be a whole number of samples")
+        end
+        // Always validate the phase argument, including for direct helper
+        // callers, so unvalidated NaN/out-of-range values can never enter.
         _mpw_phase(phase, "phase")
         // Discrete-time aliasing is intentional and documented: frequency is
         // folded modulo sample_rate, so exact multiples of sample_rate yield
@@ -245,27 +283,32 @@ module media_pcm_wave
         give back mpw_cp_increment
     end
 
-    to _mpw_samples(value, label)
-        set mpw_s_label to _mpw_label(label)
+    to _mpw_validate_samples(value, label)
+        set mpw_vs_label to _mpw_label(label)
         if not is_list(value) then
-            _mpw_fail(mpw_s_label + " must be a list")
+            _mpw_fail(mpw_vs_label + " must be a list")
         end
         if length(value) > MPW_MAX_SAMPLES then
-            _mpw_fail(mpw_s_label + " must contain at most " + to_text(MPW_MAX_SAMPLES) + " samples")
+            _mpw_fail(mpw_vs_label + " must contain at most " + to_text(MPW_MAX_SAMPLES) + " samples")
         end
-        set mpw_s_copy to []
-        for each mpw_s_item in value
-            if not _mpw_is_finite(mpw_s_item) then
-                _mpw_fail(mpw_s_label + " must contain only finite numbers")
+        for each mpw_vs_item in value
+            if not _mpw_is_finite(mpw_vs_item) then
+                _mpw_fail(mpw_vs_label + " must contain only finite numbers")
             end
-            if math.abs(mpw_s_item) > MPW_MAX_SAMPLE_MAGNITUDE then
-                _mpw_fail(mpw_s_label + " must contain samples with magnitude at most " + to_text(MPW_MAX_SAMPLE_MAGNITUDE))
+            if math.abs(mpw_vs_item) > MPW_MAX_SAMPLE_MAGNITUDE then
+                _mpw_fail(mpw_vs_label + " must contain samples with magnitude at most " + to_text(MPW_MAX_SAMPLE_MAGNITUDE))
             end
-            append("mpw_s_copy", mpw_s_item)
         end
+        give back value
+    end
+
+    to _mpw_samples(value, label)
+        set mpw_s_validated to _mpw_validate_samples(value, label)
         // Return a defensive shallow copy so callers cannot alias the
-        // validated input list through internal helpers.
-        give back mpw_s_copy
+        // validated input list through internal helpers. Building the copy
+        // with chain keeps near-cap validation linear in the VM instead of
+        // paying per-element append overhead.
+        give back chain([], mpw_s_validated)
     end
 
     to _mpw_track_list(tracks)
@@ -277,19 +320,25 @@ module media_pcm_wave
         end
         set mpw_tl_total to 0
         set mpw_tl_max to 0
+        set mpw_tl_active to 0
         for each mpw_tl_hint in tracks
             if is_list(mpw_tl_hint) then
                 set mpw_tl_length to length(mpw_tl_hint)
                 set mpw_tl_total to mpw_tl_total + mpw_tl_length
-                if mpw_tl_length > mpw_tl_max then
-                    set mpw_tl_max to mpw_tl_length
+                if mpw_tl_length > 0 then
+                    set mpw_tl_active to mpw_tl_active + 1
+                    if mpw_tl_length > mpw_tl_max then
+                        set mpw_tl_max to mpw_tl_length
+                    end
                 end
                 if mpw_tl_total > MPW_MAX_MIX_SAMPLES then
                     _mpw_fail("mixed tracks must contain at most " + to_text(MPW_MAX_MIX_SAMPLES) + " samples")
                 end
             end
         end
-        if mpw_tl_max * length(tracks) > MPW_MAX_MIX_WORK then
+        // Empty tracks are dropped by mix_tracks before the mixing loop, so
+        // they must not be charged against the work budget either.
+        if mpw_tl_max * mpw_tl_active > MPW_MAX_MIX_WORK then
             _mpw_fail("mix work must be at most " + to_text(MPW_MAX_MIX_WORK) + " sample operations")
         end
         set mpw_tl_copy to []
@@ -349,15 +398,18 @@ module media_pcm_wave
 
     to _mpw_reduce_phase(phase)
         set mpw_rp_phase to _mpw_phase(phase, "phase")
+        set mpw_rp_turns to math.round(mpw_rp_phase / MPW_TWO_PI)
+        // Exact double multiples of the canonical 2*pi constant reduce to
+        // exactly zero at every magnitude. Other phases near a cycle boundary
+        // are refined through the compensated residual so quotient rounding
+        // can never shift the cycle by an ULP and flip a strict duty or sign
+        // comparison.
+        if mpw_rp_phase is mpw_rp_turns * MPW_TWO_PI then
+            give back 0
+        end
         if math.abs(mpw_rp_phase) <= MPW_DIRECT_PHASE_LIMIT then
-            set mpw_rp_quotient to mpw_rp_phase / MPW_TWO_PI
-            set mpw_rp_turns to math.round(mpw_rp_quotient)
-            set mpw_rp_exact to mpw_rp_turns * MPW_TWO_PI
-            if mpw_rp_phase is mpw_rp_exact then
-                give back 0
-            end
-            set mpw_rp_cycle to _mpw_wrap01(mpw_rp_quotient)
-            if mpw_rp_cycle is 0 then
+            set mpw_rp_cycle to _mpw_wrap01(mpw_rp_phase / MPW_TWO_PI)
+            if mpw_rp_cycle is 0 or mpw_rp_cycle < 1e-12 or mpw_rp_cycle > 1 - 1e-12 then
                 set mpw_rp_residual to _mpw_compensated_remainder(mpw_rp_phase, mpw_rp_turns)
                 if mpw_rp_residual is not 0 then
                     set mpw_rp_cycle to _mpw_wrap01(mpw_rp_residual / MPW_TWO_PI)
@@ -367,14 +419,6 @@ module media_pcm_wave
                 end
             end
             give back mpw_rp_cycle
-        end
-        set mpw_rp_turns to math.round(mpw_rp_phase / MPW_TWO_PI)
-        // Exact double multiples of the canonical 2*pi constant reduce to
-        // exactly zero at every magnitude, including turns well above the old
-        // direct-phase limit where the compensated residual can retain a tiny
-        // representation error and flip the square-wave polarity.
-        if mpw_rp_phase is mpw_rp_turns * MPW_TWO_PI then
-            give back 0
         end
         set mpw_rp_remainder to _mpw_compensated_remainder(mpw_rp_phase, mpw_rp_turns)
         set mpw_rp_quotient to mpw_rp_remainder / MPW_TWO_PI
@@ -526,12 +570,22 @@ module media_pcm_wave
     end
 
     to mix_tracks(tracks, limit)
-        set mpw_mx_tracks to _mpw_track_list(tracks)
+        // Validate scalar arguments before touching (and copying) tracks so a
+        // bad limit fails fast without scanning up to the sample cap.
         set mpw_mx_limit to 1
         if limit is not nothing then
             set mpw_mx_limit to _mpw_positive(limit, "limit")
             if mpw_mx_limit > MPW_MAX_SAMPLE_MAGNITUDE then
                 _mpw_fail("limit must be at most " + to_text(MPW_MAX_SAMPLE_MAGNITUDE))
+            end
+        end
+        set mpw_mx_validated to _mpw_track_list(tracks)
+        // Empty validated tracks contribute nothing; removing them keeps the
+        // common single-track case on a direct linear path.
+        set mpw_mx_tracks to []
+        for each mpw_mx_candidate in mpw_mx_validated
+            if length(mpw_mx_candidate) > 0 then
+                append("mpw_mx_tracks", mpw_mx_candidate)
             end
         end
         set mpw_mx_length to 0
@@ -540,29 +594,75 @@ module media_pcm_wave
                 set mpw_mx_length to length(mpw_mx_track)
             end
         end
+        if length(mpw_mx_tracks) is 1 then
+            set mpw_mx_only to mpw_mx_tracks[0]
+            set mpw_mx_out to []
+            for each mpw_mx_sample in mpw_mx_only
+                set mpw_mx_total to mpw_mx_sample
+                if mpw_mx_total < 0 - mpw_mx_limit then
+                    set mpw_mx_total to 0 - mpw_mx_limit
+                end
+                if mpw_mx_total > mpw_mx_limit then
+                    set mpw_mx_total to mpw_mx_limit
+                end
+                if mpw_mx_total is 0 then
+                    append("mpw_mx_out", 0)
+                else
+                    append("mpw_mx_out", _mpw_normalize_zero(mpw_mx_total))
+                end
+            end
+            give back mpw_mx_out
+        end
+        set mpw_mx_lengths to []
+        for each mpw_mx_track in mpw_mx_tracks
+            append("mpw_mx_lengths", length(mpw_mx_track))
+        end
         set mpw_mx_out to []
         set mpw_mx_index to 0
         while mpw_mx_index < mpw_mx_length
             set mpw_mx_total to 0
-            for each mpw_mx_track in mpw_mx_tracks
-                if mpw_mx_index < length(mpw_mx_track) then
-                    set mpw_mx_total to mpw_mx_total + mpw_mx_track[mpw_mx_index]
+            set mpw_mx_comp to 0
+            set mpw_mx_track_index to 0
+            while mpw_mx_track_index < length(mpw_mx_tracks)
+                if mpw_mx_index < mpw_mx_lengths[mpw_mx_track_index] then
+                    set mpw_mx_sample to mpw_mx_tracks[mpw_mx_track_index][mpw_mx_index]
+                    if mpw_mx_sample is not 0 then
+                        if mpw_mx_total is 0 then
+                            set mpw_mx_total to mpw_mx_sample
+                        else
+                            set mpw_mx_next to mpw_mx_total + mpw_mx_sample
+                            if math.abs(mpw_mx_total) >= math.abs(mpw_mx_sample) then
+                                set mpw_mx_comp to mpw_mx_comp + ((mpw_mx_total - mpw_mx_next) + mpw_mx_sample)
+                            else
+                                set mpw_mx_comp to mpw_mx_comp + ((mpw_mx_sample - mpw_mx_next) + mpw_mx_total)
+                            end
+                            set mpw_mx_total to mpw_mx_next
+                        end
+                    end
                 end
+                set mpw_mx_track_index to mpw_mx_track_index + 1
             end
+            set mpw_mx_total to mpw_mx_total + mpw_mx_comp
             if mpw_mx_total < 0 - mpw_mx_limit then
                 set mpw_mx_total to 0 - mpw_mx_limit
             end
             if mpw_mx_total > mpw_mx_limit then
                 set mpw_mx_total to mpw_mx_limit
             end
-            append("mpw_mx_out", _mpw_normalize_zero(mpw_mx_total))
+            if mpw_mx_total is 0 then
+                append("mpw_mx_out", 0)
+            else
+                append("mpw_mx_out", _mpw_normalize_zero(mpw_mx_total))
+            end
             set mpw_mx_index to mpw_mx_index + 1
         end
         give back mpw_mx_out
     end
 
     to rms_level(samples)
-        set mpw_rl_samples to _mpw_samples(samples, "samples")
+        // Analysis only reads the samples, so validate in place instead of
+        // building the defensive copy used by callers that retain input.
+        set mpw_rl_samples to _mpw_validate_samples(samples, "samples")
         if length(mpw_rl_samples) is 0 then
             give back 0
         end
@@ -577,10 +677,21 @@ module media_pcm_wave
             give back 0
         end
         set mpw_rl_sum to 0
+        set mpw_rl_comp to 0
         for each mpw_rl_sample in mpw_rl_samples
-            set mpw_rl_ratio to mpw_rl_sample / mpw_rl_scale
-            set mpw_rl_sum to mpw_rl_sum + mpw_rl_ratio * mpw_rl_ratio
+            if mpw_rl_sample is not 0 then
+                set mpw_rl_ratio to mpw_rl_sample / mpw_rl_scale
+                set mpw_rl_square to mpw_rl_ratio * mpw_rl_ratio
+                set mpw_rl_next to mpw_rl_sum + mpw_rl_square
+                if mpw_rl_sum >= mpw_rl_square then
+                    set mpw_rl_comp to mpw_rl_comp + ((mpw_rl_sum - mpw_rl_next) + mpw_rl_square)
+                else
+                    set mpw_rl_comp to mpw_rl_comp + ((mpw_rl_square - mpw_rl_next) + mpw_rl_sum)
+                end
+                set mpw_rl_sum to mpw_rl_next
+            end
         end
+        set mpw_rl_sum to mpw_rl_sum + mpw_rl_comp
         give back _mpw_normalize_zero(math.sqrt(mpw_rl_sum / length(mpw_rl_samples)) * mpw_rl_scale)
     end
 

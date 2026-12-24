@@ -8,17 +8,17 @@ test "sine_wave rejects non-finite frequency phase and duration"
     import media_pcm_wave to W
     set caught to 0
     try
-        W.sine_wave(0 / 0, 8, 1)
+        W.sine_wave("NaN", 8, 1)
     catch error
         set caught to caught + 1
     end
     try
-        W.sine_wave(1, 8, 1, 1, 1.0 / 0.0)
+        W.sine_wave(1, 8, 1, 1, "Infinity")
     catch error
         set caught to caught + 1
     end
     try
-        W.sine_wave(1, 8, 1.0 / 0.0)
+        W.sine_wave(1, 8, "Infinity")
     catch error
         set caught to caught + 1
     end
@@ -29,17 +29,17 @@ test "square_wave rejects non-finite duty cycle and amplitude"
     import media_pcm_wave to W
     set caught to 0
     try
-        W.square_wave(1, 8, 1, 1, 0 / 0)
+        W.square_wave(1, 8, 1, 1, "NaN")
     catch error
         set caught to caught + 1
     end
     try
-        W.square_wave(1, 8, 1, 1, 1.0 / 0.0)
+        W.square_wave(1, 8, 1, 1, "Infinity")
     catch error
         set caught to caught + 1
     end
     try
-        W.square_wave(1, 8, 1, 0 / 0)
+        W.square_wave(1, 8, 1, "NaN")
     catch error
         set caught to caught + 1
     end
@@ -50,17 +50,17 @@ test "triangle_wave rejects non-finite rate amplitude and phase"
     import media_pcm_wave to W
     set caught to 0
     try
-        W.triangle_wave(1, 1.0 / 0.0, 1)
+        W.triangle_wave(1, "Infinity", 1)
     catch error
         set caught to caught + 1
     end
     try
-        W.triangle_wave(1, 8, 1, 0 / 0)
+        W.triangle_wave(1, 8, 1, "NaN")
     catch error
         set caught to caught + 1
     end
     try
-        W.triangle_wave(1, 8, 1, 1, 0 / 0)
+        W.triangle_wave(1, 8, 1, 1, "NaN")
     catch error
         set caught to caught + 1
     end
@@ -71,17 +71,17 @@ test "clamp_sample rejects non-finite value and bounds"
     import media_pcm_wave to W
     set caught to 0
     try
-        W.clamp_sample(0 / 0)
+        W.clamp_sample("NaN")
     catch error
         set caught to caught + 1
     end
     try
-        W.clamp_sample(1, 1.0 / 0.0, 2)
+        W.clamp_sample(1, "Infinity", 2)
     catch error
         set caught to caught + 1
     end
     try
-        W.clamp_sample(1, 0, 0 / 0)
+        W.clamp_sample(1, 0, "NaN")
     catch error
         set caught to caught + 1
     end
@@ -98,12 +98,12 @@ test "mix_tracks rejects non-list tracks and non-finite limits"
         set caught to caught + 1
     end
     try
-        W.mix_tracks([[1]], 0 / 0)
+        W.mix_tracks([[1]], "NaN")
     catch error
         set caught to caught + 1
     end
     try
-        W.mix_tracks([[1]], 1.0 / 0.0)
+        W.mix_tracks([[1]], "Infinity")
     catch error
         set caught to caught + 1
     end
@@ -120,12 +120,12 @@ test "rms_level rejects non-list and non-finite samples"
         set caught to caught + 1
     end
     try
-        W.rms_level([1, 0 / 0])
+        W.rms_level([1, "NaN"])
     catch error
         set caught to caught + 1
     end
     try
-        W.rms_level([1, 1.0 / 0.0])
+        W.rms_level([1, "Infinity"])
     catch error
         set caught to caught + 1
     end

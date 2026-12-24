@@ -62,10 +62,10 @@ test "exact remainder golden vectors above the double integer range"
         expect length(sine) to be entry[3]
         expect length(pulse) to be entry[3]
         expect length(ramp) to be entry[3]
-        expect math.abs(sine[0]) < 0.000000001 to be yes
-        expect math.abs(sine[1] - entry[2]) < 0.000000001 to be yes
-        expect math.abs(pulse[0] - 1) < 0.000000001 to be yes
-        expect math.abs(ramp[0]) < 0.000000001 to be yes
+        expect sine[0] to be 0
+        expect sine[1] to be entry[2]
+        expect pulse[0] to be 1
+        expect ramp[0] to be 0
         // The second sample must stay finite when the exact remainder is
         // nonzero, bounded by the unit amplitude.
         expect math.abs(sine[1]) <= 1 to be yes

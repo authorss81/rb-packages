@@ -112,7 +112,7 @@ test "failure path uses the assertion-independent fail primitive"
         set closed_message to failure.message
     end
     expect closed_caught to be yes
-    expect length(closed_message) > 0 to be yes
+    expect text.contains(closed_message, "media_pcm_wave: fail-closed") to be yes
 end
 
 test "every generator and mix path produces exact documented output lengths"

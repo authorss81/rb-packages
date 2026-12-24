@@ -45,7 +45,7 @@ test "cycle precision helper rejects malformed count and phase arguments"
     expect text.contains(phase_message, "phase") to be yes
     set nan_caught to no
     try
-        W._mpw_check_cycle_precision(1, 8, 0 / 0, 0)
+        W._mpw_check_cycle_precision(1, 8, "NaN", 0)
     catch error of Runtime
         set nan_caught to yes
     end
@@ -151,14 +151,14 @@ test "clamp_sample enforces sample magnitude bounds and rejects non-finite"
     expect one_bound_caught to be yes
     set min_div_caught to no
     try
-        W.clamp_sample(0, 1.0 / 0.0, 1)
+        W.clamp_sample(0, "Infinity", 1)
     catch error of Runtime
         set min_div_caught to yes
     end
     expect min_div_caught to be yes
     set max_div_caught to no
     try
-        W.clamp_sample(0, 0 - 1, 0 / 0)
+        W.clamp_sample(0, 0 - 1, "NaN")
     catch error of Runtime
         set max_div_caught to yes
     end

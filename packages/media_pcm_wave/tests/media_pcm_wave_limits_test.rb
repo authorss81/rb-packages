@@ -27,10 +27,14 @@ test "rms level at the sample cap validates without copying"
     expect W.rms_level(samples) to be 0
     expect length(samples) to be 1000000
 end
-test "mix work cap rejects many tracks over one long track"
+test "mix work cap rejects many active tracks over one long track"
     import media_pcm_wave to W
     set tracks to []
     set index to 0
+    while index < 20
+        append("tracks", [0])
+        set index to index + 1
+    end
     while index < 255
         append("tracks", [])
         set index to index + 1

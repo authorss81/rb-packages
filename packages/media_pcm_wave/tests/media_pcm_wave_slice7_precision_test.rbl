@@ -125,6 +125,63 @@ test "ULP-adjacent duty boundaries use strict cycle comparison"
     expect math.abs(W.triangle_wave(0, 1, 1, 1, 0 - quarter_cycle)[0] + 1) < 0.000000001 to be yes
 end
 
+test "phases within one ULP of 2pi multiples keep duty polarity"
+    import media_pcm_wave to W
+    set two_pi to 6.283185307179586
+    set next_below_one to 0.9999999999999999
+    set ulp to 8.881784197001252e-16
+    set tiny_duty to 2.220446049250313e-16
+    set phase_above to two_pi + ulp
+    set phase_below to two_pi - ulp
+    expect W._mpw_reduce_phase(phase_above) > 0 to be yes
+    expect W._mpw_reduce_phase(phase_above) < tiny_duty to be yes
+    expect W.square_wave(0, 1, 1, 1, tiny_duty, phase_above) to be [1]
+    expect W.square_wave(0, 1, 1, 1, next_below_one, 0 - phase_above) to be [0 - 1]
+    expect W.sine_wave(0, 1, 1, 1, 0 - phase_above)[0] < 0 to be yes
+    expect W._mpw_reduce_phase(phase_below) > 0.999999999999999 to be yes
+    expect W._mpw_reduce_phase(phase_below) < next_below_one to be yes
+    expect W.square_wave(0, 1, 1, 1, next_below_one, phase_below) to be [1]
+    expect W.square_wave(0, 1, 1, 1, tiny_duty, 0 - phase_below) to be [1]
+    expect W.sine_wave(0, 1, 1, 1, 0 - phase_below)[0] > 0 to be yes
+    set phase_above_2 to 2 * two_pi + 2 * ulp
+    expect W._mpw_reduce_phase(phase_above_2) > 0 to be yes
+    expect W._mpw_reduce_phase(phase_above_2) < 3.1e-16 to be yes
+    expect W.square_wave(0, 1, 1, 1, 3.1e-16, phase_above_2) to be [1]
+    expect W.square_wave(0, 1, 1, 1, 0.9999999999999998, 0 - phase_above_2) to be [0 - 1]
+end
+
+test "adjacent cycle multiples keep ULP boundary polarity"
+    import media_pcm_wave to W
+    set next_below_one to 0.9999999999999999
+    // One-double-ULP neighbours of 2*pi and 4*pi must retain their side of
+    // the cycle boundary under strict duty comparison.
+    set p1_next to 6.283185307179587
+    set p1_prev to 6.283185307179585
+    set p2_next to 12.566370614359174
+    set p2_prev to 12.56637061435917
+    set tiny to 1.5e-16
+    set mid_tiny to 3e-16
+    expect W._mpw_reduce_phase(p1_next) > 0 to be yes
+    expect W._mpw_reduce_phase(p1_next) < tiny to be yes
+    expect W.square_wave(0, 1, 1, 1, tiny, p1_next) to be [1]
+    expect W._mpw_reduce_phase(0 - p1_next) to be next_below_one
+    expect W.square_wave(0, 1, 1, 1, next_below_one, 0 - p1_next) to be [0 - 1]
+    expect W.sine_wave(0, 1, 1, 1, 0 - p1_next)[0] < 0 to be yes
+    expect W.triangle_wave(0, 1, 1, 1, 0 - p1_next)[0] < 0 to be yes
+    expect W._mpw_reduce_phase(p1_prev) < next_below_one to be yes
+    expect W.square_wave(0, 1, 1, 1, next_below_one, p1_prev) to be [1]
+    expect W._mpw_reduce_phase(0 - p1_prev) > tiny to be yes
+    expect W.square_wave(0, 1, 1, 1, tiny, 0 - p1_prev) to be [0 - 1]
+    expect W._mpw_reduce_phase(p2_next) < mid_tiny to be yes
+    expect W.square_wave(0, 1, 1, 1, mid_tiny, p2_next) to be [1]
+    expect W._mpw_reduce_phase(0 - p2_next) to be 0.9999999999999998
+    expect W.square_wave(0, 1, 1, 1, 0.9999999999999998, 0 - p2_next) to be [0 - 1]
+    expect W._mpw_reduce_phase(p2_prev) < 0.9999999999999998 to be yes
+    expect W.square_wave(0, 1, 1, 1, 0.9999999999999998, p2_prev) to be [1]
+    expect W._mpw_reduce_phase(0 - p2_prev) > mid_tiny to be yes
+    expect W.square_wave(0, 1, 1, 1, mid_tiny, 0 - p2_prev) to be [0 - 1]
+end
+
 test "subnormal and near-cap parameters enforce inclusive limits"
     import media_pcm_wave to W
     set tiny to 5e-324
@@ -150,27 +207,38 @@ test "subnormal and near-cap parameters enforce inclusive limits"
     ]
     for each call in bad_calls
         set caught to no
+        set message to ""
         try
             W.sine_wave(call[0], call[1], call[2], call[3], call[4])
-        catch error
+        catch error of Runtime
             set caught to yes
+            set message to to_text(error)
         end
         expect caught to be yes
+        expect text.contains(message, "media_pcm_wave:") to be yes
     end
     set sample_caught to no
+    set sample_message to ""
     try
         W.rms_level([1.0000000000000002e150])
-    catch error
+    catch error of Runtime
         set sample_caught to yes
+        set sample_message to to_text(error)
     end
     expect sample_caught to be yes
+    expect text.contains(sample_message, "media_pcm_wave:") to be yes
+    expect text.contains(sample_message, "samples") to be yes
     set clamp_caught to no
+    set clamp_message to ""
     try
         W.clamp_sample(0, 0, 1.0000000000000002e150)
-    catch error
+    catch error of Runtime
         set clamp_caught to yes
+        set clamp_message to to_text(error)
     end
     expect clamp_caught to be yes
+    expect text.contains(clamp_message, "media_pcm_wave:") to be yes
+    expect text.contains(clamp_message, "maximum") to be yes
 end
 
 test "exact remainder rejects adversarial arguments instead of hanging"
@@ -205,31 +273,29 @@ test "exact remainder rejects adversarial arguments instead of hanging"
         set checked to checked + 1
     end
     expect checked to be length(bad_pairs)
-    // Non-finite expressions are rejected before the call by the host's
-    // division guard; the helper itself must also reject any non-finite
-    // number it can receive, so probe both argument positions.
+    // The VM rejects non-finite float construction before a package call, so
+    // probe invalid non-numeric sentinels in both argument positions instead;
+    // every catch must carry the package prefix and originate from validation.
     set non_finite_caught to 0
-    try
-        W._mpw_exact_remainder(1, 1.0 / 0.0)
-    catch error
-        set non_finite_caught to non_finite_caught + 1
-    end
-    try
-        W._mpw_exact_remainder(1, 0 / 0)
-    catch error
-        set non_finite_caught to non_finite_caught + 1
-    end
-    try
-        W._mpw_exact_remainder(1.0 / 0.0, 1)
-    catch error
-        set non_finite_caught to non_finite_caught + 1
-    end
-    try
-        W._mpw_exact_remainder(0 / 0, 1)
-    catch error
-        set non_finite_caught to non_finite_caught + 1
+    set non_finite_message to ""
+    for each bad in ["NaN", "Infinity"]
+        try
+            W._mpw_exact_remainder(1, bad)
+        catch error of Runtime failure
+            set non_finite_caught to non_finite_caught + 1
+            set non_finite_message to failure.message
+            expect text.contains(failure.message, "media_pcm_wave:") to be yes
+        end
+        try
+            W._mpw_exact_remainder(bad, 1)
+        catch error of Runtime failure
+            set non_finite_caught to non_finite_caught + 1
+            set non_finite_message to failure.message
+            expect text.contains(failure.message, "media_pcm_wave:") to be yes
+        end
     end
     expect non_finite_caught to be 4
+    expect length(non_finite_message) > 0 to be yes
 end
 
 test "exact remainder handles extreme finite ratios and subnormal divisors"
