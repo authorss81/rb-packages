@@ -317,21 +317,33 @@ test "verify_window computes TOTP counters from timestamp records"
     expect O.verify_window(secret, "287082", {timestamp: 89, period: 60}, {window: 1}) to be yes
 end
 
-test "verify_window supports numeric counters and code lists"
+test "verify_window supports digit codes and code lists while rejecting numeric overload"
     import crypto_otp_frame to O
     expect O.counter_within_window(5, 7, 2) to be yes
     expect O.counter_within_window(5, 7, 1) to be no
     expect O.counter_within_window(10, 10, 0) to be yes
-    expect O.verify_window(5, 7, 2) to be yes
-    expect O.verify_window(5, 7, 1) to be no
-    expect O.verify_window("287082", ["287082", "359152"], 0) to be yes
-    expect O.verify_window("359152", ["287082", "359152"], 0) to be yes
-    expect O.verify_window(287082, [287082, 359152], 0) to be yes
-    expect O.verify_window("000000", ["287082", "359152"], 0) to be no
-    expect O.verify_window("287082", [], 0) to be no
+    set caught to no
+    try
+        O.verify_window(5, 7, 2)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.verify_window(5, 7, 1)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    expect O.verify_window_codes("287082", ["287082", "359152"], 0) to be yes
+    expect O.verify_window_codes("359152", ["287082", "359152"], 0) to be yes
+    expect O.verify_window_codes(287082, [287082, 359152], 0) to be yes
+    expect O.verify_window_codes("000000", ["287082", "359152"], 0) to be no
+    expect O.verify_window_codes("287082", [], 0) to be no
     set secret to bytes.from_text("12345678901234567890")
-    expect O.verify_window("287082", secret, 1, 0) to be yes
-    expect O.verify_window(287082, secret, 1, 0) to be yes
+    expect O.verify_window(secret, "287082", 1, 0) to be yes
+    expect O.verify_window(secret, 287082, 1, 0) to be yes
 end
 
 test "verify_window_detail reports offsets and misses"
@@ -406,8 +418,9 @@ test "otpauth_uri builds the canonical TOTP URI"
     import crypto_otp_frame to O
     set expected to "otpauth://totp/ACME:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SHA1&digits=6&period=30"
     expect O.otpauth_uri("JBSWY3DPEHPK3PXP", "alice@example.com", "ACME") to be expected
-    expect O.otpauth_uri("JBSWY3DPEHPK3PXP", "ACME", "alice@example.com") to be expected
     expect O.generate_otpauth_uri("JBSWY3DPEHPK3PXP", "alice@example.com", "ACME") to be expected
+    set issuer_at_uri to "otpauth://totp/alice%40example.com:ACME?secret=JBSWY3DPEHPK3PXP&issuer=alice%40example.com&algorithm=SHA1&digits=6&period=30"
+    expect O.otpauth_uri("JBSWY3DPEHPK3PXP", "ACME", "alice@example.com") to be issuer_at_uri
 end
 
 test "otpauth_uri supports omitted issuers and lowercase or spaced secrets"
@@ -431,7 +444,7 @@ test "otpauth_uri handles labels that already contain an issuer prefix"
     import crypto_otp_frame to O
     set expected to "otpauth://totp/ACME:alice%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SHA1&digits=6&period=30"
     expect O.otpauth_uri("JBSWY3DPEHPK3PXP", "ACME:alice@example.com", "ACME") to be expected
-    set no_issuer to "otpauth://totp/ACME:alice%40example.com?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&period=30"
+    set no_issuer to "otpauth://totp/ACME%3Aalice%40example.com?secret=JBSWY3DPEHPK3PXP&algorithm=SHA1&digits=6&period=30"
     expect O.otpauth_uri("JBSWY3DPEHPK3PXP", "ACME:alice@example.com") to be no_issuer
 end
 
@@ -763,10 +776,10 @@ test "verify_window requires exact-length codes"
     expect O.verify_window_detail(secret, 7081804, {timestamp: 1111111109}, options).valid to be no
     expect O.verify_window_detail(secret, "070818040", {timestamp: 1111111109}, options).valid to be no
     expect O.verify_window_detail(secret, "", {timestamp: 1111111109}, options).valid to be no
-    expect O.verify_window("07081804", ["07081804"], 0) to be yes
-    expect O.verify_window("7081804", ["07081804"], 0) to be no
-    expect O.verify_window("070818040", ["07081804"], 0) to be no
-    expect O.verify_window("", ["07081804"], 0) to be no
+    expect O.verify_window_codes("07081804", ["07081804"], 0, {digits: 8}) to be yes
+    expect O.verify_window_codes("7081804", ["07081804"], 0, {digits: 8}) to be no
+    expect O.verify_window_codes("070818040", ["07081804"], 0, {digits: 8}) to be no
+    expect O.verify_window_codes("", ["07081804"], 0, {digits: 8}) to be no
 end
 
 test "verify_window_detail supports text and record counters"

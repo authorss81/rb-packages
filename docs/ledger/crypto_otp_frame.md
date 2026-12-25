@@ -204,9 +204,8 @@ Source (`src/crypto_otp_frame.rb`):
 - Numeric `verify_window` now rejects extra `window`/`digits`/`algorithm`
   arguments instead of silently ignoring an explicit zero window.
 - `format_code` applies the 256-character code cap before separator trimming.
-- The safe-integer boundary is documented: counters allow
-  `9007199254740991` inclusive, while numeric code values stop at
-  `9007199254740990`.
+- The safe-integer boundary is reconciled: counters and numeric code values all
+  allow `9007199254740991` inclusive, with larger values rejected consistently.
 
 Tests:
 
@@ -218,3 +217,128 @@ Tests:
 
 Verification after this hardening: 43 original tests, 24 hardening tests, and 25
 edge tests pass, and the delta gate exits 0 with 3 test files.
+
+## Slice 6 review hardening (pkg-fix-348)
+
+The final adversarial review found argument-dispatch ambiguity in
+`verify_window`, null/conflicting algorithm handling, unbounded UTF-8 text paths,
+and ambiguous automatic secret decoding.
+
+Source (`src/crypto_otp_frame.rbl`, mirrored to `src/crypto_otp_frame.rb` and
+through the `modules/` symlinks):
+
+- Separated single-code verification from batch verification.
+  `verify_window` and `verify_window_detail` accept only one text or numeric
+  code and reject list codes and record containers (`{secret: ...}`,
+  `{codes: ...}`, `{expected: ...}`). Batch verification is exposed through
+  `verify_window_codes` (alias `verify_codes`), which caps the expected list at
+  10 entries, defaults to 6 digits (1–10 invariant via `_of_require_digits`),
+  honors only `digits` in an options record, and rejects incompatible
+  positional/options arguments. The old reversal heuristic and inferred batch
+  digit width were removed.
+- Added strict option helpers `_of_record_algorithm` and `_of_merge_algorithm`.
+  Explicit `algorithm: nothing` / `algo: nothing` is rejected, conflicting
+  `algorithm` and `algo` keys are rejected, and record vs positional algorithm
+  conflicts raise an error in `hotp`, `totp`, `verify_window`, and
+  `otpauth_uri`. Options-record verification calls reject positional `digits`
+  or `algorithm` instead of silently ignoring them.
+- Added `_of_check_text_bytes` / `_of_check_text_bytes_only` and applied UTF-8
+  byte caps before conversion/normalization across text paths: 4096 bytes for
+  `_of_to_bytes`, `sha1`, `hmac_sha*`, `base32_encode`, `dynamic_truncate`,
+  secrets, base32 validation, URI components, and labels; 64 bytes for algorithm
+  and type options; existing code/period caps now also check UTF-8 bytes.
+- Hardened `_of_secret_bytes` with explicit `raw:` and `base32:` markers (while
+  retaining `hex:`), rejected ambiguous all-base32-alphabet text without a
+  base32 signal (for example `"password"`, `"hello"`, `"IY"`) instead of
+  silently treating it as base32, and retained raw text starting with `hex:`
+  only via the explicit `raw:` prefix.
+- Rejected conflicting `counter` and `step` keys in the same counter record.
+
+Tests:
+
+- Updated existing `verify_window` batch calls in
+  `tests/crypto_otp_frame_test.rb` and
+  `tests/crypto_otp_frame_hardening_test.rb` to use `verify_window_codes` and
+  explicit digit policies.
+- Added `tests/crypto_otp_frame_review_fixes_test.rbl` (4 tests) covering strict
+  options override/null/conflict rejection, UTF-8 byte caps including multibyte
+  exact-boundary inputs for SHA-1/truncation, verification container rejection,
+  and explicit raw/base32 secret markers with pinned raw UTF-8 outputs.
+- Pinned the raw UTF-8 HOTP result for `"ıY"` in the hardening suite instead of
+  only asserting two outputs differ.
+
+Verification: `ops-core/verify.sh crypto_otp_frame "$PWD"` passes with exit 0
+across 4 test files and 96 tests (43 original + 24 hardening + 25 edge + 4
+review regression).
+
+## Slice 7 review hardening (pkg-fix-348)
+
+Adversarial review findings fixed in `src/crypto_otp_frame.rbl` (mirrored to
+`src/crypto_otp_frame.rb` and `modules/` symlinks):
+
+- `verify_window_codes` now validates its `counter` argument and rejects negative,
+  textual, record, oversized, and non-zero values instead of silently ignoring
+  it. `nothing` and `0` remain accepted for compatibility.
+- Window verification resolves `_of_secret_bytes` and the HMAC key schedule once
+  per scan, eliminating per-offset secret reparsing and CPU amplification for
+  large secrets.
+- Fixed-width digit comparison scans every candidate and the full batch list
+  without early exits or per-comparison byte-list allocation, and timed/default
+  verification uses the normalized fixed width.
+- Added replay-safe verification: `verify_window` and `verify_window_detail`
+  accept `last_used_counter`, and `verify_window_once` returns
+  `{valid, offset, counter, next_counter}` so callers can persist and advance
+  consumed counters and reject replayed offsets.
+- `parse_period` record `uri` and `otpauth_uri` fields require text; numeric
+  values no longer fall through as period numbers.
+- Safe-integer boundaries accept `9007199254740991` consistently in
+  `format_code` and numeric verification as well as counters.
+- Added regression tests in `tests/crypto_otp_frame_hardening_test.rb` and
+  `tests/crypto_otp_frame_edge_test.rbl` for counter validation, replay state,
+  mismatched/edge list positions, large-secret scan cost, URI field type
+  rejection, and the maximum safe integer.
+
+`ops-core/verify.sh crypto_otp_frame "$PWD"` exits 0 across 4 test files
+(43 original + 24 hardening + 4 review fixes + 28 edge tests).
+
+## Slice 8 fix verification (pkg-fix-348)
+
+Fixed regressions discovered while finishing the resumed work:
+
+- Replaced the slow arithmetic-only 4-bit XOR helper with an immutable
+  precomputed lookup table and inlined the 32-bit byte-wise XOR path; optimized
+  the SHA-1 round loop (constant schedule table, direct rotations/modular
+  additions, and fewer nested boolean helper calls). This restored practical
+  runtime for all test suites and kept every digest vector unchanged.
+- Fixed the fixed-width verification comparison that accumulated digit
+  difference squares with XOR. Paired differences could XOR-cancel to zero and
+  falsely accept neighboring counters (for example, adjacent HOTP codes where
+  per-digit squared differences cancelled). The comparison now accumulates a
+  non-negative sum, so any differing digit position remains detectable.
+- Added a regression test in `tests/crypto_otp_frame_edge_test.rbl` for
+  cancellation-prone adjacent codes and exact window offsets.
+
+Verification: `ops-core/verify.sh crypto_otp_frame "$PWD"` exits 0 across 4
+test files (43 original + 24 hardening + 4 review fixes + 29 edge = 100 tests).
+No `[BLOCKED_BY_CORE]` items.
+
+## Slice 9 canonical source and strict conflict hardening (pkg-fix-348)
+
+Canonical source is `src/crypto_otp_frame.rbl`; `src/crypto_otp_frame.rb` is now
+a symlink to it (and `modules/crypto_otp_frame.rb` points through that link), so
+there is one hardened implementation with no stale split-brain copy.
+
+- Counter resolution rejects differing positional/record `period` and `t0`
+  values across `counter_steps`, `verify_window`, `verify_window_detail`, and
+  `verify_window_once`; equal values are accepted.
+- `t0`/`start` aliases in `counter_steps` period options, timestamp records, and
+  counter records now reject only differing values, matching `totp` semantics.
+- `otpauth_uri` rejects positional account/issuer/options combined with a secret
+  record, multiple options records, non-record positional options, conflicting
+  record positional issuer/secret values, and unsupported `period` on HOTP or
+  `counter` on TOTP.
+- Added regression tests for conflict rejection, equal alias acceptance,
+  reordered option-record keys, and replaced the wall-clock timing assertion in
+  the wide-window edge test with deterministic code verification.
+
+`ops-core/verify.sh crypto_otp_frame "$PWD"` exits 0 across 4 test files.

@@ -37,11 +37,9 @@ expect OTP.counter_steps({timestamp: 119, period: 30}) to be 3
 
 The period must be a whole number from 1 to 604800. Fractional timestamps are
 floored, matching the RFC 6238 time-step definition. Counters (including the
-computed TOTP counter) must fit the Redblue safe-integer range
-(`0` through `9007199254740991` inclusive); larger values are rejected instead
-of being silently truncated. Numeric values passed as codes to `format_code` or
-code verification are capped one lower, at `9007199254740990`, because the
-maximum safe integer itself is not accepted as a formatted or compared code.
+computed TOTP counter) and numeric code values must fit the Redblue safe-integer
+range (`0` through `9007199254740991` inclusive); larger values are rejected
+instead of being silently truncated.
 
 ### `format_code(code, digits)`
 
@@ -81,15 +79,26 @@ expect OTP.hotp(secret, 0) to be "755224"
 expect OTP.hotp(secret, 1) to be "287082"
 ```
 
-A text secret is decoded as base32, which is the format used by otpauth URIs.
-Text that is not valid base32 is treated as raw UTF-8 bytes, and a `hex:`
-prefix decodes a hexadecimal secret. Hex payloads must contain an even number
-of hexadecimal digits; empty, odd-length, separated, or non-hex payloads are
-rejected. Text made only of base32 alphabet characters and separators (spaces,
-hyphens, tabs, and line breaks) is always decoded as base32, so malformed
-lengths or padding are rejected instead of silently falling back to raw bytes.
-When the options record supplies `digits` but omits `algorithm`/`algo`, a
-separately supplied algorithm argument is still honored.
+Text secrets support explicit `raw:`, `base32:`, and `hex:` prefixes.
+`raw:` treats the remainder as raw UTF-8 bytes, `base32:` decodes RFC 4648
+base32 (the format used by otpauth URIs), and `hex:` decodes hexadecimal
+digits. Hex payloads must contain an even number of hexadecimal digits; empty,
+odd-length, separated, or non-hex payloads are rejected. Without a prefix,
+plain text that clearly looks like corrupted base32 (base32 letters plus
+digits, padding, or ASCII punctuation) is rejected and must use `raw:`; other
+non-base32 text is treated as raw UTF-8. Text made only of base32 alphabet
+characters and separators is decoded as base32 only when it contains a base32
+signal (`2`-`7` or `=`). Ambiguous all-alphabetic text such as `"password"`,
+`"hello"`, or `"IY"` is rejected and must use `base32:` or `raw:`. Because
+`hex:` is still auto-decoded, raw text beginning with `hex:` must be prefixed
+with `raw:`. Secrets are capped at 4096 UTF-8 bytes.
+
+Algorithm options are strict: `algorithm` and its `algo` alias must agree if
+both are present, explicit `nothing` values are rejected, and a record option
+that conflicts with a positional algorithm argument raises a catchable error
+instead of silently downgrading to SHA-1. Algorithm names are capped at 64
+UTF-8 bytes. When the options record supplies `digits` but omits
+`algorithm`/`algo`, a separately supplied algorithm argument is still honored.
 
 ### `totp(secret, timestamp, period, digits, t0, algorithm)`
 
@@ -113,21 +122,22 @@ expect OTP.totp(secret, {timestamp: 59, period: 30, digits: 8, algo: "SHA256"}) 
 
 ### `verify_window(secret, code, counter, window, digits, algorithm)`
 
-Verify a code against the HOTP counters from `counter - window` through
-`counter + window`, inclusive. Comparison is constant-time with respect to the
-code contents. `window` defaults to `1`, must be between `0` and `100`, `digits`
-defaults to `6`, and the algorithm to `"SHA1"`. Supplied codes must contain
-exactly `digits` decimal digits; shorter values such as a missing leading zero
-and longer values are rejected rather than zero-padded, while spaces, hyphens,
-tabs, and line breaks are ignored. Supplied code text is capped at 256
-characters and rejected before normalization, and numerically compared counters
-must be in the safe-integer range. A plain list second argument is treated as a
-batch of expected codes; for backward compatibility a byte list longer than the
-maximum code length (10 entries) is still treated as the reversed
-`(code, secret)` form. Wrap an ambiguous secret as `{secret: [...]}` to force
-the reversed form, or an expected-code list as `{codes: [...]}` (or
-`{expected: [...]}`) to force batch mode. This keeps short numeric code lists
-such as `[13]` from being misread as secret bytes.
+Verify a single code against the HOTP counters from `counter - window`
+through `counter + window`, inclusive. Comparison uses a fixed-width scan over
+the normalized digit strings without early exit, so timing does not reveal code
+contents or a matching offset within the window. `window` defaults to `1`, must
+be between `0` and `100`, `digits` defaults to `6`, and the algorithm to
+`"SHA1"`. Supplied codes must contain exactly `digits` decimal digits; shorter
+values such as a missing leading zero and longer values are rejected rather than
+zero-padded, while spaces, hyphens, tabs, and line breaks are ignored. Supplied
+code text is capped at 256 characters and UTF-8 bytes and rejected before
+normalization, and numerically compared counters must be in the safe-integer
+range. The secret and its HMAC key schedule are resolved once per window scan
+instead of being reparsed for every offset. The `code` argument must be a single
+text or numeric code: list codes and record containers such as
+`{secret: ...}`, `{codes: ...}`, or `{expected: ...}` are rejected. Use
+`verify_window_codes` for batch verification; this removes any ambiguity over
+which positional value is the secret or expected code.
 
 ```redblue
 set secret to bytes.from_text("12345678901234567890")
@@ -138,16 +148,27 @@ expect OTP.verify_window(secret, "000000", 1, 1) to be no
 ```
 
 The fourth argument may be an options record `{window, digits, algorithm,
-period, t0}`. If `counter` is a record with `timestamp`/`time`, the TOTP counter
-is computed automatically using the options' `period` and `t0`:
+period, t0}`. Options records cannot be combined with positional `digits` or
+`algorithm` arguments, and null or conflicting algorithm fields are rejected.
+If `counter` is a record with `timestamp`/`time`, the TOTP counter is computed
+automatically using the options' `period` and `t0`:
 
 ```redblue
 expect OTP.verify_window(secret, "287082", {timestamp: 30}, {window: 0, period: 30}) to be yes
 ```
 
-`verify_window_detail` returns `{valid, offset, counter}` instead of a boolean.
-It accepts the same numeric counters, text counters, timestamp/time/unix records,
-and `counter`/`step` records as `verify_window`:
+For those deployments, `verify_window` and `verify_window_detail` accept
+`last_used_counter` in the options record and reject any candidate counter less
+than or equal to it. `verify_window_once(secret, code, counter,
+last_used_counter, window, digits, algorithm)` is the replay-safe form: pass
+`nothing` as `last_used_counter` for the first verification, persist the
+returned `next_counter` on success, and pass it back on the next request. It
+returns `{valid, offset, counter, next_counter}`; replayed offsets return
+`valid: no` while preserving `next_counter`.
+
+`verify_window_detail` returns `{valid, offset, counter, next_counter}` instead
+of a boolean. It accepts the same numeric counters, text counters,
+timestamp/time/unix records, and `counter`/`step` records as `verify_window`:
 
 ```redblue
 expect O.verify_window_detail(secret, "287082", 2, 1).offset to be -1
@@ -158,10 +179,26 @@ For pure counter arithmetic, either use
 `counter_within_window(provided, expected, window)` or pass three numbers to
 `verify_window`; both return `yes` or `no`, and both reject negative or unsafe
 counters. The numeric form rejects any extra `window`/`digits`/`algorithm`
-arguments instead of silently ignoring them. The batch form
-`verify_window(code, expected_codes, counter)` honors a `digits` option but
-rejects `window`/`period`/`t0` and algorithm options rather than silently
-ignoring them.
+arguments instead of silently ignoring them.
+
+### `verify_window_codes(code, expected_codes, counter, options, digits, algorithm)`
+
+Verify a single code against a list of at most 10 expected codes using the same
+exact-length fixed-width comparison rules as `verify_window`, scanning the whole
+list before deciding so a match position is not leaked. The default digit count
+is 6; pass `{digits: n}` as the options record or `n` positionally to select
+another width from 1 to 10. The `counter` argument is stateless batch
+compatibility only: it must be `0` or `nothing`; negative, textual, record,
+oversized, and non-zero counters are rejected rather than silently ignored.
+`options` may only supply `digits` when used as a record; combining it with
+positional `digits`/`algorithm` is rejected. Batch verification rejects
+`window`, `period`, `t0`, `last_used_counter`, `algorithm`, and `algo` options
+rather than silently ignoring them. `verify_codes` is an alias.
+
+```redblue
+expect OTP.verify_window_codes("287082", ["287082", "359152"], 0) to be yes
+expect OTP.verify_window_codes("07081804", ["07081804"], 0, {digits: 8}) to be yes
+```
 
 ### `otpauth_uri(secret, account, issuer, options)`
 
@@ -186,8 +223,8 @@ When the account and issuer arguments are reversed but one looks like an email
 address, the email is detected as the account. Labels and query values are
 percent-encoded per RFC 3986. Secrets must be canonical base32: non-zero
 trailing bits are rejected so the URI builder never emits a secret that its own
-decoder refuses. Secrets are capped at 4096 characters, account and issuer
-labels at 1024 characters, and URI components at 4096 characters, all before
+decoder refuses. Secrets are capped at 4096 UTF-8 bytes, account and issuer
+labels at 1024 UTF-8 bytes, and URI components at 4096 UTF-8 bytes, all before
 encoding work begins.
 
 ### `parse_period(uri, default_period)`
@@ -205,7 +242,9 @@ expect OTP.parse_period({query: "secret=A"}, 30) to be 30
 ```
 
 Invalid periods, non-digit values, truncated percent escapes, and unsupported
-input types are rejected with a catchable runtime failure. Query keys and
+input types are rejected with a catchable runtime failure. Record `uri`,
+`otpauth_uri`, and `query` fields must be text; numeric values in those URI
+fields are rejected instead of being treated as period numbers. Query keys and
 values are percent-decoded, so `per%69od=45` is treated the same as
 `period=45`, and leading `?` markers and `#fragment` suffixes are stripped from
 query records. A URI-like input without a query is treated as having no period
@@ -222,9 +261,13 @@ conversion.
   length remainders, non-zero trailing bits, and non-trailing or incorrect
   padding rejected. Only ASCII `A-Z`/`a-z`/`2-7` letters are accepted, so
   Unicode case-folding lookalikes such as `ı` cannot collide with an ASCII
-  secret. Base32 text is capped at 4096 characters before validation.
-- `sha1(data)`, `hmac_sha1(key, message)`, `hmac_sha256`, `hmac_sha512`.
-- `dynamic_truncate(digest, digits)`: RFC 4226 dynamic truncation.
+  secret. Base32 text is capped at 4096 UTF-8 bytes before validation.
+- `sha1(data)`, `hmac_sha1(key, message)`, `hmac_sha256`, `hmac_sha512`, and
+  `base32_encode(bytes)` cap text inputs at 4096 UTF-8 bytes before converting
+  them to byte lists.
+- `dynamic_truncate(digest, digits)`: RFC 4226 dynamic truncation, with digest
+  bytes or text capped at 4096 UTF-8 bytes.
+- `verify_codes`: alias for `verify_window_codes`.
 - `generate_otpauth_uri`: alias for `otpauth_uri`.
 
 ## Error handling
@@ -246,8 +289,12 @@ parsing, and failure cases. `tests/crypto_otp_frame_hardening_test.rb` adds
 independent block-boundary hashes, RFC 2202 HMAC vectors, every-byte base32
 round-trips, separator tolerance, strict hex validation, HOTP/TOTP sequence
 stress, wide-window offset detection, URI round-trips, digit-count bounds,
-numeric-batch versus reversed-secret dispatch, oversized base32/label caps,
+strict batch versus single-code dispatch, oversized base32/label caps,
 safe-integer boundary failures, and non-canonical base32 URI rejection.
+`tests/crypto_otp_frame_review_fixes_test.rbl` adds adversarial regression
+coverage for strict option precedence, null/conflicting algorithms, UTF-8 byte
+caps on text hashing/base32/truncation paths, explicit raw/base32 secret
+markers, and rejection of ambiguous verifier containers.
 `tests/crypto_otp_frame_edge_test.rbl` adds long-message hashes, empty-key HMACs,
 every supported HOTP digit width, TOTP `algo`/`algorithm` record aliases,
 `t0`-offset equivalence, period extremes, separator-only and non-decimal code

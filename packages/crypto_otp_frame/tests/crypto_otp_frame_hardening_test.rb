@@ -370,9 +370,39 @@ test "otpauth and period parsing reject malformed structures"
         set caught to yes
     end
     expect caught to be yes
-    expect O.parse_period("otpauth://totp/a?period=60&period=45") to be 60
+    set numeric_uri_cases to [{uri: 60}, {otpauth_uri: 60}, {uri: -1}, {otpauth_uri: {}}]
+    set uri_case_index to 0
+    while uri_case_index < length(numeric_uri_cases)
+        set caught to no
+        try
+            O.parse_period(numeric_uri_cases[uri_case_index])
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+        set uri_case_index to uri_case_index + 1
+    end
+    set caught to no
+    try
+        O.parse_period("otpauth://totp/a?period=60&period=45")
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
     expect O.parse_period("otpauth://totp/a?foo=1&period=45#frag") to be 45
     expect O.parse_period("?period=45") to be 45
+    set bare_period_cases to ["otpauth://totp/a?period", "otpauth://totp/a?period=45&period", "otpauth://totp/a?PERIOD", "?period&foo=1"]
+    set bare_index to 0
+    while bare_index < length(bare_period_cases)
+        set caught to no
+        try
+            O.parse_period(bare_period_cases[bare_index])
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+        set bare_index to bare_index + 1
+    end
 end
 
 test "format_code stress covers every supported digit count"
@@ -441,13 +471,9 @@ test "numeric safe-integer boundaries are enforced without overflow"
         set caught to yes
     end
     expect caught to be yes
-    set caught to no
-    try
-        O.format_code(maximum, 6)
-    catch error
-        set caught to yes
-    end
-    expect caught to be yes
+    expect O.format_code(maximum, 6) to be "9007199254740991"
+    expect length(O.format_code(maximum, 6)) to be 16
+    expect O.verify_window_codes("123456", [maximum], 0) to be no
     set caught to no
     try
         O.format_code(maximum + 1, 6)
@@ -464,78 +490,89 @@ test "malformed argument types and empty values raise catchable failures"
     set caught to no
     try
         O.hotp(secret, yes)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.hotp(secret, 0, yes)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.hotp(secret, 0, 6, yes)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.hotp(nothing, 0)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.totp(secret, {})
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.totp(secret, 0, 0)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.format_code([], 6)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.base32_encode(nothing)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.base32_decode(nothing)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.dynamic_truncate([0, 0, 0, 0], 0)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
     set caught to no
     try
         O.counter_steps({timestamp: 30}, -1, 0)
-    catch error
+    catch error of Runtime failure
         set caught to yes
+        expect contains(failure.message, "crypto_otp_frame:") to be yes
     end
     expect caught to be yes
 end
@@ -562,8 +599,14 @@ test "numeric window helpers reject unsafe and negative counters"
     set maximum to 9007199254740991
     expect O.counter_within_window(maximum, maximum, 0) to be yes
     expect O.counter_within_window(maximum - 1, maximum, 1) to be yes
-    expect O.verify_window(maximum, maximum, 0) to be yes
     set overflow to maximum + 1
+    set caught to no
+    try
+        O.verify_window(maximum, maximum, 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
     set caught to no
     try
         O.counter_within_window(overflow, maximum, 0)
@@ -720,44 +763,140 @@ test "base32 decoding rejects non-ASCII case-folding lookalikes"
         set caught to yes
     end
     expect caught to be yes
-    expect (O.hotp("ıY", 0) is not O.hotp("IY", 0)) to be yes
+    expect O.hotp("ıY", 0) to be "182272"
+    expect O.hotp(bytes.from_text("ıY"), 0) to be "182272"
+    expect O.hotp("base32:IY", 0) to be "918950"
+    expect O.hotp("raw:password", 0) to be "514934"
+    expect O.hotp("raw:hex:3132", 0) to be "333075"
+    set caught to no
+    try
+        O.hotp("IY", 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.hotp("password", 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.hotp("hello", 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set caught to no
+    try
+        O.hotp("raw:", 0)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
 end
 
 test "batch code verification honors digits and rejects policy options"
     import crypto_otp_frame to O
-    expect O.verify_window("12345678", ["12345678"], 0, {digits: 8}) to be yes
-    expect O.verify_window("123456", ["123456"], 0, {digits: 8}) to be no
-    expect O.verify_window("12345678", ["12345678"], 0, nothing, 8) to be yes
+    expect O.verify_window_codes("12345678", ["12345678"], 0, {digits: 8}) to be yes
+    expect O.verify_window_codes("123456", ["123456"], 0, {digits: 8}) to be no
+    expect O.verify_window_codes("12345678", ["12345678"], 0, nothing, 8) to be yes
+    expect O.verify_codes("12345678", ["12345678"], 0, {digits: 8}) to be yes
     set caught to no
     try
-        O.verify_window("12345678", ["12345678"], 0, {digits: 8, algorithm: "SHA256"})
+        O.verify_window_codes("12345678", ["12345678"], 0, {digits: 8, algorithm: "SHA256"})
     catch error
         set caught to yes
     end
     expect caught to be yes
     set caught to no
     try
-        O.verify_window("12345678", ["12345678"], 0, {window: 1})
+        O.verify_window_codes("12345678", ["12345678"], 0, {window: 1})
     catch error
         set caught to yes
     end
     expect caught to be yes
+    set caught to no
+    try
+        O.verify_window_codes("12345678", ["12345678"], 0, {digits: 8}, 8)
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    expect O.verify_window_codes("12345678", ["12345678"], nothing, {digits: 8}) to be yes
+    set invalid_counters to [-1, "garbage", {}, 1, 9007199254740992]
+    set index to 0
+    while index < length(invalid_counters)
+        set caught to no
+        try
+            O.verify_window_codes("12345678", ["12345678"], invalid_counters[index], {digits: 8})
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+        set index to index + 1
+    end
 end
 
 test "numeric batch code lists are not mistaken for reversed byte secrets"
     import crypto_otp_frame to O
-    expect O.verify_window("1", [13], 0, {digits: 1}) to be no
-    expect O.verify_window("13", [13], 0, {digits: 2}) to be yes
-    expect O.verify_window("13", [13, 14], 0, {digits: 2}) to be yes
-    expect O.verify_window("15", [13, 14], 0, {digits: 2}) to be no
+    expect O.verify_window_codes("1", [13], 0, {digits: 1}) to be no
+    expect O.verify_window_codes("13", [13], 0, {digits: 2}) to be yes
+    expect O.verify_window_codes("13", [13, 14], 0, {digits: 2}) to be yes
+    expect O.verify_window_codes("15", [13, 14], 0, {digits: 2}) to be no
+    expect O.verify_window_codes("287082", ["287082"], 0) to be yes
+    expect O.verify_window_codes("12345678", ["12345678"], 0) to be no
+    set long_code to ""
+    set index to 0
+    while index < 64
+        set long_code to long_code + "1"
+        set index to index + 1
+    end
+    expect O.verify_window_codes(long_code, [long_code], 0) to be no
+    set caught to no
+    try
+        O.verify_window_codes(long_code, [long_code], 0, {digits: 64})
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
+    set long_list to []
+    set index to 0
+    while index < 11
+        set long_list to push(long_list, 13)
+        set index to index + 1
+    end
+    set caught to no
+    try
+        O.verify_window_codes("13", long_list, 0, {digits: 2})
+    catch error
+        set caught to yes
+    end
+    expect caught to be yes
     set secret to bytes.from_text("12345678901234567890")
-    expect O.verify_window("287082", secret, 1, 0) to be yes
-    expect O.verify_window("287082", {secret: secret}, 1, 0) to be yes
+    expect O.verify_window(secret, "287082", 1, 0) to be yes
+    set record_cases to [
+        ["287082", {secret: secret}],
+        ["287082", {codes: ["287082"]}],
+        ["287082", {expected: ["287082"]}],
+        ["287082", secret],
+        ["287082", long_list]
+    ]
+    set index to 0
+    while index < length(record_cases)
+        set caught to no
+        try
+            O.verify_window(record_cases[index][0], record_cases[index][1], 1, 0)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+        set index to index + 1
+    end
     set short_secret to [1, 2, 3, 4, 5, 6]
-    set short_code to O.hotp(short_secret, 0)
-    expect O.verify_window(short_code, {secret: short_secret}, 0, 0) to be yes
-    expect O.verify_window("13", {codes: [13]}, 0, {digits: 2}) to be yes
-    expect O.verify_window("15", {expected: [13, 14]}, 0, {digits: 2}) to be no
+    expect O.verify_window(short_secret, O.hotp(short_secret, 0), 0, 0) to be yes
 end
 
 test "parse_period treats queryless URIs as absent and skips invalid UTF-8 keys"
@@ -767,4 +906,59 @@ test "parse_period treats queryless URIs as absent and skips invalid UTF-8 keys"
     expect O.parse_period("?%FF=1&period=45") to be 45
     expect O.parse_period("otpauth://totp/a?%FF=1&period=45") to be 45
     expect O.parse_period("otpauth://totp/a#frag") to be 30
+end
+
+test "hardening: alias conflicts and exact counter floor division are rejected or exact"
+    import crypto_otp_frame to O
+    set secret to "JBSWY3DPEHPK3PXP"
+    set maximum to 9007199254740991
+    expect O.counter_steps(maximum, 2, 0) to be 4503599627370495
+    expect O.counter_steps(maximum, 3, 0) to be 3002399751580330
+    expect O.counter_steps(maximum, 604800, 0) to be 14892855910
+    set conflicts to [
+        {type: "totp", kind: "hotp"},
+        {secret: secret, issuer: "ACME", account: "alice", name: "bob"},
+        {account: "alice", name: "bob", issuer: "ACME"}
+    ]
+    set index to 0
+    while index < length(conflicts)
+        set caught to no
+        try
+            if index is 0 then
+                O.otpauth_uri(secret, "alice", "ACME", conflicts[index])
+            else if index is 1 then
+                O.otpauth_uri(conflicts[index])
+            else
+                O.otpauth_uri(secret, conflicts[index], "ACME")
+            end
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+        set index to index + 1
+    end
+    set invalid_period to [{period: 60, uri: "otpauth://totp/a?period=30"}, {period: 60, query: "period=45"}]
+    set index to 0
+    while index < length(invalid_period)
+        set caught to no
+        try
+            O.parse_period(invalid_period[index])
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+        set index to index + 1
+    end
+    set bad_counter to [{counter: 1, timestamp: 30}, {step: 1, t0: 500}]
+    set index to 0
+    while index < length(bad_counter)
+        set caught to no
+        try
+            O.verify_window(bytes.from_text("12345678901234567890"), "287082", bad_counter[index], 0)
+        catch error
+            set caught to yes
+        end
+        expect caught to be yes
+        set index to index + 1
+    end
 end
