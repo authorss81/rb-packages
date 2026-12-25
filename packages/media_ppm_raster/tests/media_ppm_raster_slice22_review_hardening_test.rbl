@@ -5,8 +5,17 @@
 
 test "slice22: sparse revoked bitmap stays exact across a 4096-sequence page boundary"
     import media_ppm_raster to M
+    to mpr_owner_valid(token)
+        try
+            M.get_pixel({handle: "00000000-0000-0000-0000-000000000000"}, 0, 0, token)
+        catch error of Runtime
+            if text.contains(to_text(error), "unknown buffer") then
+                give back yes
+            end
+            give back no
+        end
+    end
     import math
-    M.clear_buffers()
     // Explicitly drive the monotonic owner sequence to an authenticated
     // page-relative start (sequence % 4096 == 1) so this test no longer
     // depends on implicit fresh-module sequence state. Token 4094 then lands
@@ -62,7 +71,7 @@ test "slice22: sparse revoked bitmap stays exact across a 4096-sequence page bou
     end
     for each revoked_index in revoked_indexes
         set token to tokens[revoked_index]
-        expect M._mpr_owner_capability_valid(token) to be no
+        expect mpr_owner_valid(token) to be no
         set rejected to no
         set message to ""
         try
@@ -76,7 +85,7 @@ test "slice22: sparse revoked bitmap stays exact across a 4096-sequence page bou
     end
     for each gap_index in gap_indexes
         set gap_token to tokens[gap_index]
-        expect M._mpr_owner_capability_valid(gap_token) to be yes
+        expect mpr_owner_valid(gap_token) to be yes
         set canvas to M.new_buffer(1, 1, [gap_index % 256, 7, 9], gap_token)
         expect M.get_pixel(canvas, 0, 0, gap_token).g to be 7
         M.clear_buffers(gap_token)
@@ -85,14 +94,12 @@ test "slice22: sparse revoked bitmap stays exact across a 4096-sequence page bou
     for each revoked_index in revoked_indexes
         M.revoke_owner(tokens[revoked_index])
     end
-    expect M._mpr_owner_capability_valid(tokens[2]) to be yes
-    expect M._mpr_owner_capability_valid(tokens[4095]) to be no
-    M.clear_buffers()
+    expect mpr_owner_valid(tokens[2]) to be yes
+    expect mpr_owner_valid(tokens[4095]) to be no
 end
 
 test "slice22: handle-only registry and tombstone readers reject unauthenticated probes"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set canvas to M.new_buffer(2, 1, [10, 20, 30], owner)
     set doomed to M.new_buffer(1, 1, [40, 50, 60], owner)
@@ -136,5 +143,4 @@ test "slice22: handle-only registry and tombstone readers reject unauthenticated
     expect M._mpr_handle_is_retired(canvas.handle) to be no
     expect M.get_pixel(canvas, 1, 0, owner).b to be 30
     M.clear_buffers(owner)
-    M.clear_buffers()
 end

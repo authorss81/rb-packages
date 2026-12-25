@@ -11,10 +11,19 @@
 
 test "slice19: new_owner rejects a forged token sharing a live sequence prefix"
     import media_ppm_raster to M
-    M.clear_buffers()
+    to mpr_owner_valid(token)
+        try
+            M.get_pixel({handle: "00000000-0000-0000-0000-000000000000"}, 0, 0, token)
+        catch error of Runtime
+            if text.contains(to_text(error), "unknown buffer") then
+                give back yes
+            end
+            give back no
+        end
+    end
     set owner to M.new_owner()
     expect length(owner) to be 36
-    expect M._mpr_owner_capability_valid(owner) to be yes
+    expect mpr_owner_valid(owner) to be yes
     set forged to text.slice(owner, 0, 8) + "-0000-0000-0000-000000000000"
     expect forged is not owner to be yes
     set rejected to no
@@ -35,7 +44,6 @@ end
 
 test "slice19: new_buffer failures do not consume ids or owner scopes"
     import media_ppm_raster to M
-    M.clear_buffers()
     set before to M.new_buffer(1, 1, [1, 2, 3])
     set rejected to no
     set message to ""
@@ -60,12 +68,10 @@ test "slice19: new_buffer failures do not consume ids or owner scopes"
     expect third.id to be second.id + 1
     expect M.buffer_width(before) to be 1
     expect M.get_pixel(third, 0, 0).b to be 9
-    M.clear_buffers()
 end
 
 test "slice19: set_pixel rejects writes through a stale handle after delete"
     import media_ppm_raster to M
-    M.clear_buffers()
     set old to M.new_buffer(1, 1, [1, 2, 3])
     set stale to old.handle
     M.delete_buffer(old)
@@ -84,12 +90,10 @@ test "slice19: set_pixel rejects writes through a stale handle after delete"
     expect M.get_pixel(fresh, 0, 0).r to be 4
     expect M.get_pixel(fresh, 0, 0).g to be 5
     expect M.get_pixel(fresh, 0, 0).b to be 6
-    M.clear_buffers()
 end
 
 test "slice19: set_pixels accepts mixed color forms and rejects extra entry fields atomically"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(3, 1, [0, 0, 0])
     M.set_pixels(canvas, [[0, 0, "#0f0"], {x: 1, y: 0, color: 10}, [2, 0, [7, 8, 9, 0]]])
     expect M.get_pixel(canvas, 0, 0).g to be 255
@@ -109,12 +113,10 @@ test "slice19: set_pixels accepts mixed color forms and rejects extra entry fiel
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be before
-    M.clear_buffers()
 end
 
 test "slice19: fill_rect clips cap extents and validates color even for zero size"
     import media_ppm_raster to M
-    M.clear_buffers()
     set cap to 16777216
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set before to M.to_ppm(canvas)
@@ -133,12 +135,10 @@ test "slice19: fill_rect clips cap extents and validates color even for zero siz
     expect M.to_ppm(canvas) to be before
     M.fill_rect(canvas, 0 - cap, 0 - cap, cap, cap, [4, 5, 6])
     expect M.get_pixel(canvas, 1, 1).r to be 1
-    M.clear_buffers()
 end
 
 test "slice19: draw_line renders mirrored cap diagonals exactly and rejects off-canvas bad colors"
     import media_ppm_raster to M
-    M.clear_buffers()
     set cap to 16777216
     set canvas to M.new_buffer(3, 3, [0, 0, 0])
     M.draw_line(canvas, cap, cap, 0 - cap, 0 - cap, [11, 22, 33])
@@ -162,12 +162,10 @@ test "slice19: draw_line renders mirrored cap diagonals exactly and rejects off-
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(off_canvas, 0, 0).r to be 7
-    M.clear_buffers()
 end
 
 test "slice19: to_ppm wraps mixed-width channels within 70 columns without token loss"
     import media_ppm_raster to M
-    M.clear_buffers()
     set colors to [
         [0, 0, 0],
         [9, 9, 9],
@@ -208,12 +206,10 @@ test "slice19: to_ppm wraps mixed-width channels within 70 columns without token
         expect tokens[4 + index * 3 + 2] to be to_text(colors[index][2])
         set index to index + 1
     end
-    M.clear_buffers()
 end
 
 test "slice19: get_pixel rejects boolean coordinates and wrong-owner capability"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set canvas to M.new_buffer(2, 1, [1, 2, 3], owner)
     set rejected to no
@@ -242,7 +238,6 @@ end
 
 test "slice19: buffer_width ignores forged dimensions and rejects wrong owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set canvas to M.new_buffer(3, 2, [1, 2, 3], owner)
     set forged to {handle: canvas.handle, width: 999, height: 999, pixels: [9, 9, 9], background: [0, 0, 0]}
@@ -263,7 +258,6 @@ end
 
 test "slice19: buffer_height resolves live records and rejects cleared handles"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set canvas to M.new_buffer(3, 2, [1, 2, 3], owner)
     set forged to {handle: canvas.handle, width: 1, height: 777, pixels: [9, 9, 9], background: [0, 0, 0]}
@@ -279,12 +273,10 @@ test "slice19: buffer_height resolves live records and rejects cleared handles"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end
 
 test "slice19: delete_buffer rejects wrong owner and double delete without collateral damage"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1, [1, 2, 3])
     set second to M.new_buffer(1, 1, [4, 5, 6])
     set rejected to no
@@ -307,24 +299,22 @@ test "slice19: delete_buffer rejects wrong owner and double delete without colla
     end
     expect rejected to be yes
     expect M.get_pixel(second, 0, 0).r to be 4
-    M.clear_buffers()
 end
 
-test "slice19: clear_buffers without owner leaves authenticated scopes untouched"
+test "slice19: clear_buffers without owner rejects and leaves every scope untouched"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set capability_canvas to M.new_buffer(2, 1, [5, 6, 7], owner)
     set default_canvas to M.new_buffer(1, 1, [8, 9, 10])
-    M.clear_buffers()
-    expect M.get_pixel(capability_canvas, 1, 0, owner).b to be 7
     set rejected to no
     try
-        M.get_pixel(default_canvas, 0, 0)
+        M.clear_buffers()
     catch error of Runtime
         set rejected to yes
     end
     expect rejected to be yes
+    expect M.get_pixel(capability_canvas, 1, 0, owner).b to be 7
+    expect M.get_pixel(default_canvas, 0, 0).b to be 10
     M.clear_buffers(owner)
     set rejected to no
     try
@@ -333,12 +323,10 @@ test "slice19: clear_buffers without owner leaves authenticated scopes untouched
         set rejected to yes
     end
     expect rejected to be yes
-    M.clear_buffers()
 end
 
 test "slice19: revoke_owner rejects future allocation without consuming ids or scope quota"
     import media_ppm_raster to M
-    M.clear_buffers()
     set revoked to M.new_owner()
     M.revoke_owner(revoked)
     set survivor to M.new_owner()
@@ -359,12 +347,10 @@ test "slice19: revoke_owner rejects future allocation without consuming ids or s
     expect M.get_pixel(after, 0, 0, survivor).r to be 4
     expect M.buffer_width(before, survivor) to be 1
     M.clear_buffers(survivor)
-    M.clear_buffers()
 end
 
 test "slice19: reachable owner and ledger helpers bound oversized direct probes"
     import media_ppm_raster to M
-    M.clear_buffers()
     set anchor to M.new_buffer(1, 1, [1, 2, 3])
     set overlong to "k"
     while length(overlong) <= 256
@@ -436,5 +422,4 @@ test "slice19: reachable owner and ledger helpers bound oversized direct probes"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_width(anchor) to be 1
-    M.clear_buffers()
 end

@@ -5,7 +5,6 @@
 
 test "slice14: lifecycle state and registries are module-private and unreadable"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1, [4, 5, 6])
     set state_names to [
         "_mpr_lifecycle_secret",
@@ -100,12 +99,10 @@ test "slice14: lifecycle state and registries are module-private and unreadable"
     expect M.get_pixel(canvas, 0, 0).r to be 4
     expect M.get_pixel(canvas, 0, 0).g to be 5
     expect M.get_pixel(canvas, 0, 0).b to be 6
-    M.clear_buffers()
 end
 
 test "slice14: oversized capability keys are rejected before conversion or state mutation"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [7, 8, 9])
     set handle to canvas.handle
     set huge to "k"
@@ -168,12 +165,10 @@ test "slice14: oversized capability keys are rejected before conversion or state
     end
     expect huge_handle_rejected to be yes
     expect M.get_pixel(canvas, 0, 0).g to be 8
-    M.clear_buffers()
 end
 
 test "slice14: unicode and oversized owner inputs are rejected while handle equality stays exact"
     import media_ppm_raster to M
-    M.clear_buffers()
     expect M._mpr_handle_equal("café", "café") to be yes
     expect M._mpr_handle_equal("café", "cafe") to be no
     expect M._mpr_handle_equal("🚀", "🚀") to be yes
@@ -254,12 +249,10 @@ test "slice14: unicode and oversized owner inputs are rejected while handle equa
         set owned_gone to yes
     end
     expect owned_gone to be yes
-    M.clear_buffers()
 end
 
 test "slice14: spoofed owner labels cannot reach or grief authenticated owner scopes"
     import media_ppm_raster to M
-    M.clear_buffers()
     set victim to M.new_owner()
     set attacker to M.new_owner()
     expect victim is not attacker to be yes
@@ -364,12 +357,10 @@ test "slice14: spoofed owner labels cannot reach or grief authenticated owner sc
     set attacker_ok_again to M.new_buffer(1, 1, [1, 1, 1], attacker)
     expect M.get_pixel(attacker_ok_again, 0, 0, attacker).r to be 1
     M.clear_buffers(attacker)
-    M.clear_buffers()
 end
 
 test "slice14: 17-owner retirement cycling purges in bounded per-owner work"
     import media_ppm_raster to M
-    M.clear_buffers()
     set cycle_rounds to 20
     set cycle_count to 17
     set cycle_owners to []
@@ -413,5 +404,4 @@ test "slice14: 17-owner retirement cycling purges in bounded per-owner work"
         M.clear_buffers(cycle_owners[cleanup_index])
         set cleanup_index to cleanup_index + 1
     end
-    M.clear_buffers()
 end

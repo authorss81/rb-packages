@@ -3,7 +3,6 @@
 
 test "slice10: new_owner issues distinct UUID-shaped tokens across repeated calls"
     import media_ppm_raster to M
-    M.clear_buffers()
     set seen to []
     set index to 0
     while index < 64
@@ -24,7 +23,6 @@ end
 
 test "slice10: new_buffer rejects unauthenticated owner labels and accepts capabilities"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1, [1, 2, 3])
     set overlong to ""
     while length(overlong) < 257
@@ -56,12 +54,10 @@ test "slice10: new_buffer rejects unauthenticated owner labels and accepts capab
     expect M.get_pixel(first, 0, 0).r to be 1
     M.clear_buffers(owner_token)
     expect M.buffer_width(first) to be 1
-    M.clear_buffers()
 end
 
 test "slice10: set_pixel rejects a wrong owner and non-text owner atomically"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(2, 1, [1, 2, 3], owner)
     set rejected to no
@@ -91,7 +87,6 @@ end
 
 test "slice10: set_pixels rejects a four-part entry list and wrong owner atomically"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(2, 1, [1, 2, 3], owner)
     set before to M.to_ppm(owned, owner)
@@ -122,7 +117,6 @@ end
 
 test "slice10: fill_rect rejects wrong owner and negative alpha atomically"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(3, 2, [1, 2, 3], owner)
     set before to M.to_ppm(owned, owner)
@@ -153,7 +147,6 @@ end
 
 test "slice10: draw_line rejects wrong owner and accepts whole-valued float endpoints"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(4, 1, [0, 0, 0], owner)
     set before to M.to_ppm(owned, owner)
@@ -178,7 +171,6 @@ end
 
 test "slice10: to_ppm rejects wrong owner and exports only scoped buffers"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(1, 1, [1, 2, 3], owner)
     set rejected to no
@@ -196,12 +188,10 @@ test "slice10: to_ppm rejects wrong owner and exports only scoped buffers"
     expect M.to_ppm(owned, owner) to be "P3\n1 1\n255\n1 2 3\n"
     M.clear_buffers(owner)
     expect M.to_ppm(plain) to be "P3\n1 1\n255\n4 5 6\n"
-    M.clear_buffers()
 end
 
 test "slice10: get_pixel rejects non-text owner even when coordinates are valid"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(1, 1, [7, 8, 9], owner)
     set rejected to no
@@ -219,7 +209,6 @@ end
 
 test "slice10: buffer_width rejects wrong owner and non-text owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(3, 1, [1, 2, 3], owner)
     set wrong_owner to M.new_owner()
@@ -247,7 +236,6 @@ end
 
 test "slice10: buffer_height rejects a whitespace owner and keeps scoped height"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(1, 4, [1, 2, 3], owner)
     set rejected to no
@@ -265,7 +253,6 @@ end
 
 test "slice10: delete_buffer rejects wrong owner then deletes with the correct scope"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set owned to M.new_buffer(1, 1, [1, 2, 3], owner)
     set rejected to no
@@ -292,7 +279,6 @@ end
 
 test "slice10: clear_buffers ignores unknown owner and rejects overlong owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set plain to M.new_buffer(1, 1, [1, 2, 3])
     set unknown to M.new_owner()
     M.clear_buffers(unknown)
@@ -311,5 +297,4 @@ test "slice10: clear_buffers ignores unknown owner and rejects overlong owner"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(plain, 0, 0).r to be 1
-    M.clear_buffers()
 end

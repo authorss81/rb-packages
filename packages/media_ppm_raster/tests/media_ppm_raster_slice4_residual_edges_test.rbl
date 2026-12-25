@@ -9,7 +9,6 @@
 
 test "residual: new_buffer rejects a just-over-cap product without consuming ids"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1)
     set rejected to no
     set message to ""
@@ -26,7 +25,6 @@ test "residual: new_buffer rejects a just-over-cap product without consuming ids
     set second to M.new_buffer(1, 1)
     expect second.id to be first.id + 1
     expect second.handle is not first.handle to be yes
-    M.clear_buffers()
 end
 test "residual: set_pixel rejects the inclusive cap on either axis atomically"
     import media_ppm_raster to M
@@ -93,14 +91,12 @@ test "residual: draw_line paints a vertical line spanning the full coordinate ca
 end
 test "residual: to_ppm exports through a borrowed handle and sees later writes"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set borrowed to {handle: canvas.handle, width: 99, height: 99, pixels: []}
     expect M.to_ppm(borrowed) to be "P3\n2 1\n255\n1 2 3 1 2 3\n"
     M.set_pixel(canvas, 1, 0, [4, 5, 6])
     expect M.to_ppm(borrowed) to be "P3\n2 1\n255\n1 2 3 4 5 6\n"
     expect M.to_ppm(canvas) to be M.to_ppm(borrowed)
-    M.clear_buffers()
 end
 test "residual: get_pixel rejects boolean and list handles before reading"
     import media_ppm_raster to M
@@ -140,7 +136,6 @@ test "residual: buffer_width ignores forged fields and rejects boolean handles"
 end
 test "residual: buffer_height rejects numeric handles after another buffer dies"
     import media_ppm_raster to M
-    M.clear_buffers()
     set kept to M.new_buffer(2, 3)
     set doomed to M.new_buffer(1, 1)
     M.delete_buffer(doomed)
@@ -156,14 +151,13 @@ test "residual: buffer_height rejects numeric handles after another buffer dies"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end
 test "residual: delete_buffer rejects a stale handle after clear and deletes a fresh one"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set old to M.new_buffer(1, 1, [1, 2, 3])
+    set owner to M.new_owner()
+    set old to M.new_buffer(1, 1, [1, 2, 3], owner)
     set old_handle to old.handle
-    M.clear_buffers()
+    M.clear_buffers(owner)
     set rejected to no
     set message to ""
     try
@@ -186,16 +180,15 @@ test "residual: delete_buffer rejects a stale handle after clear and deletes a f
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end
 test "residual: clear_buffers on an empty registry preserves the id sequence"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set first to M.new_buffer(1, 1, [1, 1, 1])
+    set owner to M.new_owner()
+    set first to M.new_buffer(1, 1, [1, 1, 1], owner)
     set first_handle to first.handle
-    expect M.clear_buffers() to be nothing
-    expect M.clear_buffers() to be nothing
-    set second to M.new_buffer(1, 1, [2, 2, 2])
+    expect M.clear_buffers(owner) to be nothing
+    expect M.clear_buffers(owner) to be nothing
+    set second to M.new_buffer(1, 1, [2, 2, 2], owner)
     expect second.id to be first.id + 1
     expect second.handle is not first_handle to be yes
     set rejected to no
@@ -207,6 +200,5 @@ test "residual: clear_buffers on an empty registry preserves the id sequence"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    expect M.get_pixel(second, 0, 0).r to be 2
-    M.clear_buffers()
+    expect M.get_pixel(second, 0, 0, owner).r to be 2
 end

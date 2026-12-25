@@ -6,7 +6,6 @@
 
 test "stress: a 512x512 canvas fills, draws borders, and exports valid PPM"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(512, 512, [1, 2, 3])
     M.fill_rect(canvas, 0, 0, 512, 512, [10, 20, 30])
     M.draw_line(canvas, 0, 0, 511, 0, [255, 0, 0])
@@ -31,11 +30,9 @@ test "stress: a 512x512 canvas fills, draws borders, and exports valid PPM"
     for each line in split(ppm, "\n")
         expect length(line) <= 70 to be yes
     end
-    M.clear_buffers()
 end
 test "stress: long one-pixel-wide and one-pixel-tall canvases wrap correctly"
     import media_ppm_raster to M
-    M.clear_buffers()
     set tall to M.new_buffer(1, 2000, [7, 8, 9])
     M.fill_rect(tall, 0, 1000, 1, 1000, [70, 80, 90])
     expect M.get_pixel(tall, 0, 0).r to be 7
@@ -59,11 +56,9 @@ test "stress: long one-pixel-wide and one-pixel-tall canvases wrap correctly"
     for each line in split(wide_ppm, "\n")
         expect length(line) <= 70 to be yes
     end
-    M.clear_buffers()
 end
 test "stress: a 100x100 batch write covers every pixel in input order"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(100, 100, [0, 0, 0])
     set entries to []
     set y to 0
@@ -87,11 +82,9 @@ test "stress: a 100x100 batch write covers every pixel in input order"
     set ppm to M.to_ppm(canvas)
     set tokens to split(trim(text.replace(ppm, "\n", " ")), " ")
     expect length(tokens) to be 4 + 100 * 100 * 3
-    M.clear_buffers()
 end
 test "stress: long diagonals and anti-diagonals keep endpoints and center"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(300, 300, [0, 0, 0])
     M.draw_line(canvas, 0, 0, 299, 299, [11, 22, 33])
     M.draw_line(canvas, 299, 0, 0, 299, [44, 55, 66])
@@ -109,11 +102,9 @@ test "stress: long diagonals and anti-diagonals keep endpoints and center"
     set ppm to M.to_ppm(canvas)
     set tokens to split(trim(text.replace(ppm, "\n", " ")), " ")
     expect length(tokens) to be 4 + 300 * 300 * 3
-    M.clear_buffers()
 end
 test "stress: all 256 gray levels export in row-major order"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(16, 16)
     set index to 0
     while index < 256
@@ -131,11 +122,9 @@ test "stress: all 256 gray levels export in row-major order"
         expect tokens[4 + index * 3 + 2] to be to_text(index)
         set index to index + 1
     end
-    M.clear_buffers()
 end
 test "stress: hundreds of live buffers stay isolated and deletable"
     import media_ppm_raster to M
-    M.clear_buffers()
     set buffers to []
     set index to 0
     while index < 200
@@ -175,14 +164,11 @@ test "stress: hundreds of live buffers stay isolated and deletable"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
     set fresh to M.new_buffer(1, 1, [9, 9, 9])
     expect M.get_pixel(fresh, 0, 0).r to be 9
-    M.clear_buffers()
 end
 test "stress: repeated clipped line sweeps stay inside the canvas"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(200, 200, [0, 0, 0])
     set index to 0
     while index < 30
@@ -197,11 +183,9 @@ test "stress: repeated clipped line sweeps stay inside the canvas"
     for each line in split(ppm, "\n")
         expect length(line) <= 70 to be yes
     end
-    M.clear_buffers()
 end
 test "stress: many overlapping rectangles apply strictly in draw order"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(200, 200, [1, 2, 3])
     set index to 0
     while index < 99
@@ -219,5 +203,4 @@ test "stress: many overlapping rectangles apply strictly in draw order"
     set ppm to M.to_ppm(canvas)
     set tokens to split(trim(text.replace(ppm, "\n", " ")), " ")
     expect length(tokens) to be 4 + 200 * 200 * 3
-    M.clear_buffers()
 end

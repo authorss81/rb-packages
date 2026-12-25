@@ -4,7 +4,6 @@
 
 test "slice15: minted owner registration rejects missing, forged, and malformed inputs"
     import media_ppm_raster to M
-    M.clear_buffers()
     set forged_cap to "00000000-0000-0000-0000-000000000000"
     set bad_calls to [
         ["missing-key", forged_cap],
@@ -43,12 +42,10 @@ test "slice15: minted owner registration rejects missing, forged, and malformed 
         expect text.contains(to_text(error), "owner capability is invalid") to be yes
     end
     expect still_rejected to be yes
-    M.clear_buffers()
 end
 
 test "slice15: owner capability minting is self-authenticating and never exhausts a global table"
     import media_ppm_raster to M
-    M.clear_buffers()
     // Far beyond the previous 16,384-entry minted table and 16-scope cap.
     set tokens to []
     set index to 0
@@ -88,12 +85,10 @@ test "slice15: owner capability minting is self-authenticating and never exhaust
         M.clear_buffers(owners[index])
         set index to index + 1
     end
-    M.clear_buffers()
 end
 
 test "slice15: unauthenticated labels cannot create or clear owner scopes while capabilities keep working"
     import media_ppm_raster to M
-    M.clear_buffers()
     set default_canvas to M.new_buffer(1, 1, [3, 4, 5])
     set index to 0
     while index < 16
@@ -135,12 +130,10 @@ test "slice15: unauthenticated labels cannot create or clear owner scopes while 
         set index to index + 1
     end
     expect M.get_pixel(default_canvas, 0, 0).g to be 4
-    M.clear_buffers()
 end
 
 test "slice15: maximum horizontal canvas line rasterizes in one contiguous span"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1000000, 1, [1, 2, 3])
     M.draw_line(canvas, 0, 0, 999999, 0, [101, 102, 103])
     expect M.get_pixel(canvas, 0, 0).r to be 101
@@ -149,12 +142,10 @@ test "slice15: maximum horizontal canvas line rasterizes in one contiguous span"
     M.draw_line(canvas, 999999, 0, 0, 0, [201, 202, 203])
     expect M.get_pixel(canvas, 0, 0).r to be 201
     expect M.get_pixel(canvas, 999999, 0).b to be 203
-    M.clear_buffers()
 end
 
 test "slice15: maximum vertical one-pixel canvas line rasterizes in one contiguous span"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1000000, [4, 5, 6])
     M.draw_line(canvas, 0, 0, 0, 999999, [111, 112, 113])
     expect M.get_pixel(canvas, 0, 0).r to be 111
@@ -163,5 +154,4 @@ test "slice15: maximum vertical one-pixel canvas line rasterizes in one contiguo
     M.draw_line(canvas, 0, 999999, 0, 0, [211, 212, 213])
     expect M.get_pixel(canvas, 0, 0).r to be 211
     expect M.get_pixel(canvas, 0, 999999).b to be 213
-    M.clear_buffers()
 end

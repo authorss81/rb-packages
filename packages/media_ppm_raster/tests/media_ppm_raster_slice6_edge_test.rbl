@@ -7,7 +7,6 @@
 // to dimension/delete helpers, and clear_buffers after a rejected allocation.
 test "slice6: new_buffer rejects unprefixed hex text without consuming ids"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1, [1, 2, 3])
     set bad_colors to ["fff", "ffffff", "0088ff", "123", "abc", "0X", "0x12345"]
     for each value in bad_colors
@@ -29,11 +28,9 @@ test "slice6: new_buffer rejects unprefixed hex text without consuming ids"
     expect M.get_pixel(second, 0, 0).r to be 0
     expect M.get_pixel(second, 0, 0).g to be 255
     expect M.get_pixel(second, 0, 0).b to be 0
-    M.clear_buffers()
 end
 test "slice6: set_pixel rejects unprefixed hex and accepts negative-zero coordinates"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [0, 0, 0])
     set negative_zero to 0 * (0 - 1)
     M.set_pixel(canvas, negative_zero, negative_zero, [7, 8, 9])
@@ -53,11 +50,9 @@ test "slice6: set_pixel rejects unprefixed hex and accepts negative-zero coordin
         expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M.to_ppm(canvas) to be snapshot
-    M.clear_buffers()
 end
 test "slice6: set_pixels rejects unprefixed hex after a valid entry atomically"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set before to M.to_ppm(canvas)
     set rejected to no
@@ -79,11 +74,9 @@ test "slice6: set_pixels rejects unprefixed hex after a valid entry atomically"
     expect M.get_pixel(canvas, 1, 0).r to be 1
     expect M.get_pixel(canvas, 1, 0).g to be 2
     expect M.get_pixel(canvas, 1, 0).b to be 3
-    M.clear_buffers()
 end
 test "slice6: fill_rect rejects unprefixed hex and treats negative-zero extents as no-op"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set before to M.to_ppm(canvas)
     set rejected to no
@@ -102,11 +95,9 @@ test "slice6: fill_rect rejects unprefixed hex and treats negative-zero extents 
     set returned to M.fill_rect(canvas, 0, 0, negative_zero, 1, [9, 9, 9])
     expect returned.handle to be canvas.handle
     expect M.to_ppm(canvas) to be before
-    M.clear_buffers()
 end
 test "slice6: draw_line rejects unprefixed hex and accepts a four-channel color list"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set before to M.to_ppm(canvas)
     set rejected to no
@@ -127,11 +118,9 @@ test "slice6: draw_line rejects unprefixed hex and accepts a four-channel color 
     expect M.get_pixel(canvas, 0, 0).b to be 9
     expect M.get_pixel(canvas, 1, 0).r to be 7
     expect M.get_pixel(canvas, 1, 1).b to be 3
-    M.clear_buffers()
 end
 test "slice6: to_ppm requires an exact handle and rejects list handles"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1, "#102030")
     expect M.to_ppm(canvas) to be "P3\n1 1\n255\n16 32 48\n"
     set rejected to no
@@ -153,11 +142,9 @@ test "slice6: to_ppm requires an exact handle and rejects list handles"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be "P3\n1 1\n255\n16 32 48\n"
-    M.clear_buffers()
 end
 test "slice6: get_pixel accepts negative-zero coordinates and rejects boolean coordinates"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set negative_zero to 0 * (0 - 1)
     set pixel to M.get_pixel(canvas, negative_zero, negative_zero)
@@ -182,11 +169,9 @@ test "slice6: get_pixel accepts negative-zero coordinates and rejects boolean co
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end
 test "slice6: buffer_width rejects a padded handle and reads the live width"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 3, [4, 5, 6])
     set rejected to no
     try
@@ -200,11 +185,9 @@ test "slice6: buffer_width rejects a padded handle and reads the live width"
     expect M.buffer_width({handle: canvas.handle, width: 99, height: 99}) to be 2
     M.fill_rect(canvas, 0, 0, 1, 1, [9, 9, 9])
     expect M.buffer_width(canvas) to be 2
-    M.clear_buffers()
 end
 test "slice6: buffer_height rejects a list argument and a padded handle"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 3, [4, 5, 6])
     set rejected to no
     try
@@ -225,11 +208,9 @@ test "slice6: buffer_height rejects a list argument and a padded handle"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_height({handle: canvas.handle}) to be 3
-    M.clear_buffers()
 end
 test "slice6: delete_buffer resolves a handle-only record and rejects list handles"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1, [1, 2, 3])
     set second to M.new_buffer(1, 1, [4, 5, 6])
     set rejected to no
@@ -256,12 +237,11 @@ test "slice6: delete_buffer resolves a handle-only record and rejects list handl
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(second, 0, 0).r to be 4
     expect M.delete_buffer(second) to be nothing
-    M.clear_buffers()
 end
 test "slice6: clear_buffers after a failed allocation keeps ids monotonic and releases storage"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set first to M.new_buffer(1, 1, [1, 2, 3])
+    set owner to M.new_owner()
+    set first to M.new_buffer(1, 1, [1, 2, 3], owner)
     set rejected to no
     try
         M.new_buffer(1000001, 1)
@@ -271,20 +251,20 @@ test "slice6: clear_buffers after a failed allocation keeps ids monotonic and re
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    expect M.clear_buffers() to be nothing
+    expect M.clear_buffers(owner) to be nothing
     set rejected to no
     try
-        M.buffer_width(first)
+        M.buffer_width(first, owner)
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    set second to M.new_buffer(2, 1, [7, 8, 9])
+    set second to M.new_buffer(2, 1, [7, 8, 9], owner)
     expect second.id to be first.id + 1
-    expect M.get_pixel(second, 1, 0).r to be 7
-    expect M.get_pixel(second, 1, 0).g to be 8
-    expect M.get_pixel(second, 1, 0).b to be 9
-    expect M.clear_buffers() to be nothing
+    expect M.get_pixel(second, 1, 0, owner).r to be 7
+    expect M.get_pixel(second, 1, 0, owner).g to be 8
+    expect M.get_pixel(second, 1, 0, owner).b to be 9
+    expect M.clear_buffers(owner) to be nothing
 end

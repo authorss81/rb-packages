@@ -1,6 +1,5 @@
 test "slice4 capstone: new_owner capability is reusable after scope clear and tampering is rejected"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set other to M.new_owner()
     expect owner is not other to be yes
@@ -47,7 +46,6 @@ end
 
 test "slice4 capstone: new_buffer failed background validation consumes no id or owner capability"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set baseline to M.new_buffer(1, 1, 0, owner)
     set last_id to baseline.id
@@ -70,12 +68,10 @@ test "slice4 capstone: new_buffer failed background validation consumes no id or
     expect label_rejected to be yes
     expect M.buffer_width(valid, owner) to be 1
     M.clear_buffers(owner)
-    M.clear_buffers()
 end
 
 test "slice4 capstone: set_pixel accepts whole-float coordinates and isolates returned snapshots"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1)
     set first to M.set_pixel(canvas, 0.0, 0.0, [10, 20, 30])
     set second to M.set_pixel(canvas, 0, 0, [40, 50, 60])
@@ -94,12 +90,10 @@ test "slice4 capstone: set_pixel accepts whole-float coordinates and isolates re
     expect M.get_pixel(canvas, 0, 0).r to be 40
     expect M.get_pixel(canvas, 0, 0).g to be 50
     expect M.get_pixel(canvas, 0, 0).b to be 60
-    M.clear_buffers()
 end
 
 test "slice4 capstone: set_pixels rejects a trailing invalid alpha atomically and empty batch is a copy"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [5, 6, 7])
     M.set_pixels(canvas, [[0, 0, [1, 1, 1]]])
     set before to M.to_ppm(canvas)
@@ -115,12 +109,10 @@ test "slice4 capstone: set_pixels rejects a trailing invalid alpha atomically an
     expect snapshot.pixels[0] to be 1
     expect snapshot.pixels[3] to be 5
     expect snapshot.pixels[5] to be 7
-    M.clear_buffers()
 end
 
 test "slice4 capstone: fill_rect zero-size still validates color and coordinates"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [9, 8, 7])
     set before to M.to_ppm(canvas)
     set rejected to no
@@ -141,12 +133,10 @@ test "slice4 capstone: fill_rect zero-size still validates color and coordinates
     set noop to M.fill_rect(canvas, 0, 0, 0, 1, [1, 2, 3])
     expect noop.pixels[0] to be 9
     expect M.to_ppm(canvas) to be before
-    M.clear_buffers()
 end
 
 test "slice4 capstone: draw_line degenerate cap coordinates clip cleanly and cap-plus-one fails"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set before to M.to_ppm(canvas)
     M.draw_line(canvas, 16777216, 16777216, 16777216, 16777216, 255)
@@ -160,12 +150,10 @@ test "slice4 capstone: draw_line degenerate cap coordinates clip cleanly and cap
     end
     expect rejected to be yes
     expect M.to_ppm(canvas) to be before
-    M.clear_buffers()
 end
 
 test "slice4 capstone: to_ppm canonicalises negative-zero colors and rejects empty owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1)
     set negative_zero to 0 * (0 - 1)
     M.fill_rect(canvas, 0, 0, 1, 1, [negative_zero, 0, 255])
@@ -182,12 +170,10 @@ test "slice4 capstone: to_ppm canonicalises negative-zero colors and rejects emp
     end
     expect rejected to be yes
     expect M.to_ppm(canvas) to be "P3\n1 1\n255\n0 0 0\n"
-    M.clear_buffers()
 end
 
 test "slice4 capstone: get_pixel reads last duplicate with whole-float coordinates and rejects negative cap"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [0, 0, 0])
     M.set_pixels(canvas, [{x: 1, y: 1, color: "#010203"}, {x: 1, y: 1, color: [4, 5, 6]}])
     set pixel to M.get_pixel(canvas, 1.0, 1.0)
@@ -202,12 +188,10 @@ test "slice4 capstone: get_pixel reads last duplicate with whole-float coordinat
     end
     expect rejected to be yes
     expect M.get_pixel(canvas, 1.0, 1.0).g to be 5
-    M.clear_buffers()
 end
 
 test "slice4 capstone: buffer_width accepts whole-float dimensions and rejects empty owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(4.0, 2.0, [1, 2, 3])
     expect M.buffer_width(canvas) to be 4
     expect M.buffer_height(canvas) to be 2
@@ -219,12 +203,10 @@ test "slice4 capstone: buffer_width accepts whole-float dimensions and rejects e
     end
     expect rejected to be yes
     expect M.buffer_width(canvas) to be 4
-    M.clear_buffers()
 end
 
 test "slice4 capstone: buffer_height accepts whole-float dimensions and rejects overlong owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 7.0, [3, 2, 1])
     expect M.buffer_height(canvas) to be 7
     expect M.buffer_width(canvas) to be 2
@@ -240,12 +222,10 @@ test "slice4 capstone: buffer_height accepts whole-float dimensions and rejects 
     end
     expect rejected to be yes
     expect M.buffer_height(canvas) to be 7
-    M.clear_buffers()
 end
 
 test "slice4 capstone: delete_buffer rejects forged owner and deletes only with matching owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [8, 7, 6])
     set forged to "00000000-0000-0000-0000-000000000000"
     set rejected to no
@@ -267,12 +247,10 @@ test "slice4 capstone: delete_buffer rejects forged owner and deletes only with 
     expect removed to be yes
     set fresh to M.new_buffer(1, 1)
     expect fresh.id to be next_id
-    M.clear_buffers()
 end
 
 test "slice4 capstone: clear_buffers rejects empty owner and only clears the requested scope"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owned_owner to M.new_owner()
     set plain to M.new_buffer(1, 1, [1, 2, 3])
     set owned to M.new_buffer(1, 1, [4, 5, 6], owned_owner)
@@ -285,14 +263,14 @@ test "slice4 capstone: clear_buffers rejects empty owner and only clears the req
     expect rejected to be yes
     expect M.buffer_width(plain) to be 1
     expect M.buffer_width(owned, owned_owner) to be 1
-    M.clear_buffers()
-    set plain_gone to no
+    set rejected to no
     try
-        M.buffer_width(plain)
+        M.clear_buffers()
     catch error of Runtime
-        set plain_gone to yes
+        set rejected to yes
     end
-    expect plain_gone to be yes
+    expect rejected to be yes
+    expect M.buffer_width(plain) to be 1
     expect M.buffer_width(owned, owned_owner) to be 1
     M.clear_buffers(owned_owner)
     set owned_gone to no
@@ -302,5 +280,4 @@ test "slice4 capstone: clear_buffers rejects empty owner and only clears the req
         set owned_gone to yes
     end
     expect owned_gone to be yes
-    M.clear_buffers()
 end

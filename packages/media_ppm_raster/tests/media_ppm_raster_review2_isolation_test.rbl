@@ -4,7 +4,6 @@
 
 test "review2: owner scopes isolate buffers and clear only their own owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set alice to M.new_owner()
     set bob to M.new_owner()
     expect is_text(alice) to be yes
@@ -68,7 +67,6 @@ end
 
 test "review2: per-owner quotas prevent one owner from exhausting another"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first_owner to M.new_owner()
     set second_owner to M.new_owner()
     set held to []
@@ -101,7 +99,6 @@ end
 
 test "review2: max live registry handles resolve and mutate in bounded time"
     import media_ppm_raster to M
-    M.clear_buffers()
     set held to []
     set index to 0
     while index < 4096
@@ -127,43 +124,40 @@ test "review2: max live registry handles resolve and mutate in bounded time"
         expect M.get_pixel(held[4095], 0, 0).g to be 8
         set probe to probe + 1
     end
-    M.clear_buffers()
 end
 
 test "review2: deleted and cleared handles are tombstoned against collisions"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set first to M.new_buffer(1, 1, [1, 2, 3])
+    set owner to M.new_owner()
+    set first to M.new_buffer(1, 1, [1, 2, 3], owner)
     set first_handle to first.handle
     expect M._mpr_handle_is_available(first_handle) to be no
-    M.delete_buffer(first)
+    M.delete_buffer(first, owner)
     expect M._mpr_handle_is_retired(first_handle) to be yes
     expect M._mpr_handle_is_available(first_handle) to be no
-    set second to M.new_buffer(1, 1, [4, 5, 6])
+    set second to M.new_buffer(1, 1, [4, 5, 6], owner)
     set second_handle to second.handle
     expect second_handle is not first_handle to be yes
     expect M._mpr_handle_is_available(second_handle) to be no
     set rejected to no
     try
-        M.get_pixel({handle: first_handle}, 0, 0)
+        M.get_pixel({handle: first_handle}, 0, 0, owner)
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
+    M.clear_buffers(owner)
     expect M._mpr_handle_is_retired(second_handle) to be yes
     expect M._mpr_handle_is_available(second_handle) to be no
-    set third to M.new_buffer(1, 1, [7, 8, 9])
+    set third to M.new_buffer(1, 1, [7, 8, 9], owner)
     expect third.handle is not second_handle to be yes
     expect third.handle is not first_handle to be yes
-    M.clear_buffers()
 end
 
 test "review2: PPM export validates tampered channels before table indexing"
     import media_ppm_raster to M
-    M.clear_buffers()
     set bad_buffers to [
         {handle: "tampered", width: 1, height: 1, pixels: [999, 0, 0], background: [0, 0, 0]},
         {handle: "tampered", width: 1, height: 1, pixels: [0, 256, 0], background: [0, 0, 0]},
@@ -187,5 +181,4 @@ test "review2: PPM export validates tampered channels before table indexing"
     end
     set good to {handle: "ok", width: 1, height: 1, pixels: [0, 1, 255], background: [0, 0, 0]}
     expect M._mpr_ppm_export(good) to be "P3\n1 1\n255\n0 1 255\n"
-    M.clear_buffers()
 end

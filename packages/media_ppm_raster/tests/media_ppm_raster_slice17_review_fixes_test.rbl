@@ -4,7 +4,6 @@
 
 test "slice17: sequential revocation beyond the old global cap never blocks future revocations"
     import media_ppm_raster to M
-    M.clear_buffers()
     set survivor to M.new_owner()
     set survivor_canvas to M.new_buffer(1, 1, [1, 2, 3], survivor)
     set first_revoked to ""
@@ -51,12 +50,10 @@ test "slice17: sequential revocation beyond the old global cap never blocks futu
     // Idempotent revocation remains a no-op and never exhausts anything.
     M.revoke_owner(fresh)
     M.clear_buffers(survivor)
-    M.clear_buffers()
 end
 
 test "slice17: revocation intervals stay exact over unrevoked gaps and ordering"
     import media_ppm_raster to M
-    M.clear_buffers()
     set older to M.new_owner()
     set newer to M.new_owner()
     set middle to M.new_owner()
@@ -93,12 +90,10 @@ test "slice17: revocation intervals stay exact over unrevoked gaps and ordering"
         M.clear_buffers(live_owner)
         set index to index + 1
     end
-    M.clear_buffers()
 end
 
 test "slice17: multi-buffer owner clear and selective delete release only owner-local state"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner_a to M.new_owner()
     set owner_b to M.new_owner()
     set handles_a to []
@@ -125,12 +120,10 @@ test "slice17: multi-buffer owner clear and selective delete release only owner-
     expect M.get_pixel(reopened, 0, 0, owner_a).r to be 9
     M.clear_buffers(owner_a)
     M.clear_buffers(owner_b)
-    M.clear_buffers()
 end
 
 test "slice17: revoking a multi-buffer owner preserves unrelated owners and releases quotas"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owners to []
     set index to 0
     while index < 96
@@ -184,12 +177,10 @@ test "slice17: revoking a multi-buffer owner preserves unrelated owners and rele
         M.clear_buffers(label_owner)
         set label_index to label_index + 1
     end
-    M.clear_buffers()
 end
 
 test "slice17: sparse revocation overflow stays exact and never swallows live gaps"
     import media_ppm_raster to M
-    M.clear_buffers()
     set revoked_samples to []
     set gap_owners to []
     set index to 0
@@ -258,12 +249,10 @@ test "slice17: sparse revocation overflow stays exact and never swallows live ga
     end
     expect rejected to be yes
     expect text.contains(message, "owner capability is revoked") to be yes
-    M.clear_buffers()
 end
 
 test "slice17: overflow revocation never strands unrelated live buffers or quota"
     import media_ppm_raster to M
-    M.clear_buffers()
     set live_owners to []
     set live_handles to []
     set revoked_samples to []
@@ -361,5 +350,4 @@ test "slice17: overflow revocation never strands unrelated live buffers or quota
         expect released to be yes
         set index to index + 1
     end
-    M.clear_buffers()
 end

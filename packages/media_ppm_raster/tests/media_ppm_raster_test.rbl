@@ -519,34 +519,35 @@ test "media_ppm_raster: realistic canvas renders a line and exports PPM"
 end
 test "media_ppm_raster: delete_buffer and clear_buffers release canvases"
     import media_ppm_raster to M
-    set first to M.new_buffer(1, 1)
-    set second to M.new_buffer(1, 1, [9, 9, 9])
-    M.delete_buffer(first)
+    set owner to M.new_owner()
+    set first to M.new_buffer(1, 1, nothing, owner)
+    set second to M.new_buffer(1, 1, [9, 9, 9], owner)
+    M.delete_buffer(first, owner)
     set rejected to no
     try
-        M.get_pixel(first, 0, 0)
+        M.get_pixel(first, 0, 0, owner)
     catch error
         set rejected to yes
     end
     expect rejected to be yes
-    expect M.get_pixel(second, 0, 0).r to be 9
+    expect M.get_pixel(second, 0, 0, owner).r to be 9
     set rejected to no
     try
-        M.delete_buffer(first)
+        M.delete_buffer(first, owner)
     catch error
         set rejected to yes
     end
     expect rejected to be yes
-    M.clear_buffers()
+    M.clear_buffers(owner)
     set rejected to no
     try
-        M.get_pixel(second, 0, 0)
+        M.get_pixel(second, 0, 0, owner)
     catch error
         set rejected to yes
     end
     expect rejected to be yes
-    set fresh to M.new_buffer(1, 1, [1, 2, 3])
-    expect M.get_pixel(fresh, 0, 0).b to be 3
+    set fresh to M.new_buffer(1, 1, [1, 2, 3], owner)
+    expect M.get_pixel(fresh, 0, 0, owner).b to be 3
 end
 test "media_ppm_raster: single-pixel and full-canvas rectangles cover every pixel"
     import media_ppm_raster to M

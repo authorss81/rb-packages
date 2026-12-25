@@ -8,7 +8,6 @@
 // double-deletion, and id monotonicity across repeated registry clearing.
 test "final edges: new_buffer rejects boolean dimensions without consuming ids"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1)
     set bad_dimensions to [[yes, 1], [1, no]]
     for each pair in bad_dimensions
@@ -26,7 +25,6 @@ test "final edges: new_buffer rejects boolean dimensions without consuming ids"
     end
     set second to M.new_buffer(1, 1)
     expect second.id to be first.id + 1
-    M.clear_buffers()
 end
 test "final edges: set_pixel overwrites the last pixel and rejects the exact cap coordinate"
     import media_ppm_raster to M
@@ -141,7 +139,6 @@ test "final edges: buffer_height reads the live height, not borrowed record fiel
 end
 test "final edges: delete_buffer through one borrowed handle invalidates another"
     import media_ppm_raster to M
-    M.clear_buffers()
     set kept to M.new_buffer(1, 1, [1, 2, 3])
     set doomed to M.new_buffer(1, 1, [4, 5, 6])
     set first_borrow to {handle: doomed.handle}
@@ -159,18 +156,17 @@ test "final edges: delete_buffer through one borrowed handle invalidates another
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "unknown buffer") to be yes
     expect M.get_pixel(kept, 0, 0).b to be 3
-    M.clear_buffers()
 end
 test "final edges: clear_buffers keeps ids monotonic across repeated clears"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set first to M.new_buffer(1, 1, [1, 1, 1])
+    set owner to M.new_owner()
+    set first to M.new_buffer(1, 1, [1, 1, 1], owner)
     set first_handle to first.handle
-    M.clear_buffers()
-    set second to M.new_buffer(1, 1, [2, 2, 2])
+    M.clear_buffers(owner)
+    set second to M.new_buffer(1, 1, [2, 2, 2], owner)
     set second_handle to second.handle
-    M.clear_buffers()
-    set third to M.new_buffer(1, 1, [3, 3, 3])
+    M.clear_buffers(owner)
+    set third to M.new_buffer(1, 1, [3, 3, 3], owner)
     expect second.id > first.id to be yes
     expect third.id > second.id to be yes
     expect third.handle is not first_handle to be yes
@@ -185,6 +181,5 @@ test "final edges: clear_buffers keeps ids monotonic across repeated clears"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    expect M.get_pixel(third, 0, 0).r to be 3
-    M.clear_buffers()
+    expect M.get_pixel(third, 0, 0, owner).r to be 3
 end

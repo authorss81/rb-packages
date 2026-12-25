@@ -4,7 +4,16 @@
 
 test "slice20: owner MAC derivation helpers reject unauthenticated callers"
     import media_ppm_raster to M
-    M.clear_buffers()
+    to mpr_owner_valid(token)
+        try
+            M.get_pixel({handle: "00000000-0000-0000-0000-000000000000"}, 0, 0, token)
+        catch error of Runtime
+            if text.contains(to_text(error), "unknown buffer") then
+                give back yes
+            end
+            give back no
+        end
+    end
     set owner to M.new_owner()
     set victim to M.new_owner()
     set victim_canvas to M.new_buffer(2, 1, [21, 22, 23], victim)
@@ -132,9 +141,9 @@ test "slice20: owner MAC derivation helpers reject unauthenticated callers"
         set leaked_prefix to "00000001"
         set forged to leaked_prefix + "-" + text.slice(leaked_tag, 0, 4) + "-" + text.slice(leaked_tag, 4, 4) + "-" + text.slice(leaked_tag, 8, 4) + "-" + text.slice(leaked_tag, 12, 12)
     end
-    expect M._mpr_owner_capability_valid(forged) to be no
-    expect M._mpr_owner_capability_valid(owner) to be yes
-    expect M._mpr_owner_capability_valid(victim) to be yes
+    expect mpr_owner_valid(forged) to be no
+    expect mpr_owner_valid(owner) to be yes
+    expect mpr_owner_valid(victim) to be yes
 
     // Public owner-scoped calls must reject the forged capability and leave
     // the victim's live buffer untouched.

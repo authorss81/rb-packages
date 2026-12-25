@@ -44,7 +44,6 @@ end
 
 test "slice8: new_buffer/delete_buffer keep ledgers consistent after failures"
     import media_ppm_raster to M
-    M.clear_buffers()
     set a to M.new_buffer(2, 2, [1, 2, 3])
     set b to M.new_buffer(2, 2, [4, 5, 6])
     set rejected to no
@@ -69,12 +68,10 @@ test "slice8: new_buffer/delete_buffer keep ledgers consistent after failures"
     set pb2 to M.get_pixel(b, 0, 0)
     expect pb2.r to be 4
     M.delete_buffer(b)
-    M.clear_buffers()
 end
 
 test "slice8: set_pixel rejects float coords and bad channels"
     import media_ppm_raster to M
-    M.clear_buffers()
     set buf to M.new_buffer(2, 2, [0, 0, 0])
     set bad_calls to [[0.1, 0, [1, 2, 3]]]
     for each c in bad_calls
@@ -100,12 +97,10 @@ test "slice8: set_pixel rejects float coords and bad channels"
     expect p.r to be 0
     expect p.g to be 0
     expect p.b to be 0
-    M.clear_buffers()
 end
 
 test "slice8: unicode and weird text inputs are rejected safely"
     import media_ppm_raster to M
-    M.clear_buffers()
     set buf to M.new_buffer(1, 1, [0, 0, 0])
     set bad_colors to ["😀", "#00ffgg", "123456", "0x12"]
     for each c in bad_colors
@@ -131,12 +126,10 @@ test "slice8: unicode and weird text inputs are rejected safely"
         set rejected2 to yes
     end
     expect rejected2 to be yes
-    M.clear_buffers()
 end
 
 test "slice8: handles are opaque non-empty strings"
     import media_ppm_raster to M
-    M.clear_buffers()
     set a to M.new_buffer(1, 1, [0, 0, 0])
     set b to M.new_buffer(1, 1, [0, 0, 0])
     expect is_text(a.handle) to be yes
@@ -145,12 +138,10 @@ test "slice8: handles are opaque non-empty strings"
     expect (a.handle is b.handle) to be no
     M.delete_buffer(a)
     M.delete_buffer(b)
-    M.clear_buffers()
 end
 
 test "slice8: module imports are usable and not shadowed by caller local names"
     import media_ppm_raster to M
-    M.clear_buffers()
     set math to "shadow"
     set text to "shadow"
     set uuid to "shadow"
@@ -169,24 +160,20 @@ test "slice8: module imports are usable and not shadowed by caller local names"
     // own imported math/text/uuid modules internally.
     expect starts_with(ppm, "P3\n2 1\n255\n") to be yes
     expect ends_with(ppm, "255 0 0\n") to be yes
-    M.clear_buffers()
 end
 
 test "slice8: to_ppm output is bounded and canonical"
     import media_ppm_raster to M
-    M.clear_buffers()
     set buf to M.new_buffer(3, 1, [0, 0, 0])
     set b1 to M.set_pixel(buf, 0, 0, [255, 0, 0])
     set b2 to M.set_pixel(b1, 1, 0, [0, 255, 0])
     set b3 to M.set_pixel(b2, 2, 0, [0, 0, 255])
     set ppm to M.to_ppm(b3)
     expect ppm to be "P3\n3 1\n255\n255 0 0 0 255 0 0 0 255\n"
-    M.clear_buffers()
 end
 
 test "slice8: mutating returned buffer does not corrupt internal state"
     import media_ppm_raster to M
-    M.clear_buffers()
     set buf to M.new_buffer(1, 1, [1, 2, 3])
     set copy to M._mpr_find(buf)
     set copy_pixels to copy.pixels
@@ -199,12 +186,10 @@ test "slice8: mutating returned buffer does not corrupt internal state"
     append("buf_pixels", 999)
     set p2 to M.get_pixel(buf, 0, 0)
     expect p2.r to be 1
-    M.clear_buffers()
 end
 
 test "slice8: set_pixels last entry wins and validates bounds"
     import media_ppm_raster to M
-    M.clear_buffers()
     set buf to M.new_buffer(2, 2, [0, 0, 0])
     set b2 to M.set_pixels(buf, [
         [0, 0, [10, 10, 10]],
@@ -233,12 +218,10 @@ test "slice8: set_pixels last entry wins and validates bounds"
         set rejected2 to yes
     end
     expect rejected2 to be yes
-    M.clear_buffers()
 end
 
 test "slice8: fill_rect and draw_line reject bad inputs without corrupting buffer"
     import media_ppm_raster to M
-    M.clear_buffers()
     set buf to M.new_buffer(3, 3, [0, 0, 0])
     set bad1 to no
     try
@@ -265,5 +248,4 @@ test "slice8: fill_rect and draw_line reject bad inputs without corrupting buffe
     expect p.r to be 0
     expect p.g to be 0
     expect p.b to be 0
-    M.clear_buffers()
 end

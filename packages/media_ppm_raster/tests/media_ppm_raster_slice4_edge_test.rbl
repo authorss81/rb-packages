@@ -114,7 +114,6 @@ test "slice4 edge: Bresenham endpoints are exact in all directions at the cap"
 end
 test "slice4 edge: handles stay stable through mutation and die on deletion"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1)
     set original_handle to canvas.handle
     M.set_pixel(canvas, 0, 0, [9, 8, 7])

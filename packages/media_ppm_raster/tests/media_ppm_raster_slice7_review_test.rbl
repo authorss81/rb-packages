@@ -25,7 +25,6 @@ end
 
 test "slice7: returned canvas records never share mutable pixels or background"
     import media_ppm_raster to M
-    M.clear_buffers()
     set background to [4, 5, 6]
     set canvas to M.new_buffer(2, 1, background)
     append("background", 9)
@@ -41,12 +40,10 @@ test "slice7: returned canvas records never share mutable pixels or background"
     set plotted_pixels to plotted.pixels
     append("plotted_pixels", 11)
     expect M.to_ppm(canvas) to be "P3\n2 1\n255\n1 2 3 4 5 6\n"
-    M.clear_buffers()
 end
 
 test "slice7: strict error prefixes and messages on every public failure path"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set calls to [
         "new_buffer(0, 1)",
@@ -97,12 +94,10 @@ test "slice7: strict error prefixes and messages on every public failure path"
         expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M.to_ppm(canvas) to be "P3\n2 2\n255\n1 2 3 1 2 3\n1 2 3 1 2 3\n"
-    M.clear_buffers()
 end
 
 test "slice7: floats, NaN, and infinities are rejected everywhere"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set bad_numbers to [0.5, 0 - 0.5, 1.0000001, 255.0001, 0.0000001]
     for each bad in bad_numbers
@@ -135,12 +130,10 @@ test "slice7: floats, NaN, and infinities are rejected everywhere"
     M.set_pixel(canvas, negative_zero, negative_zero, [negative_zero, 0, 0])
     expect M.get_pixel(canvas, 0, 0).r to be 0
     expect text.contains(M.to_ppm(canvas), "-0") to be no
-    M.clear_buffers()
 end
 
 test "slice7: unicode text colors, whitespace, and handles are strict"
     import media_ppm_raster to M
-    M.clear_buffers()
     set bad_colors to [
         "#１２３",
         "#𝟘𝟙𝟚",
@@ -190,12 +183,10 @@ test "slice7: unicode text colors, whitespace, and handles are strict"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_width(ok) to be 1
-    M.clear_buffers()
 end
 
 test "slice7: maximum dimensions are bounded and per-axis limits are enforced"
     import media_ppm_raster to M
-    M.clear_buffers()
     set bad_calls to [
         [1000001, 1],
         [1, 1000001],
@@ -225,12 +216,10 @@ test "slice7: maximum dimensions are bounded and per-axis limits are enforced"
     expect M.buffer_height(tall) to be 1000000
     expect M.get_pixel(tall, 0, 999999).b to be 9
     expect M.delete_buffer(tall) to be nothing
-    M.clear_buffers()
 end
 
 test "slice7: caller math/text/uuid variables cannot shadow module helpers"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(3, 2, "#102030")
     set first_handle to canvas.handle
     set math to {floor: 0, abs: 0}
@@ -253,12 +242,10 @@ test "slice7: caller math/text/uuid variables cannot shadow module helpers"
     expect M.get_pixel(second, 0, 0).b to be 3
     expect M.to_ppm(second) to be "P3\n1 1\n255\n1 2 3\n"
     expect M.fill_rect(canvas_b, 0, 0, 1, 1, [4, 5, 6]).width to be 3
-    M.clear_buffers()
 end
 
 test "slice7: failed delete is atomic and leaves ledgers unchanged"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(2, 1, [1, 2, 3])
     set second to M.new_buffer(1, 1, [4, 5, 6])
     set rejected to no
@@ -283,12 +270,10 @@ test "slice7: failed delete is atomic and leaves ledgers unchanged"
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.buffer_width(second) to be 1
     expect M.delete_buffer(second) to be nothing
-    M.clear_buffers()
 end
 
 test "slice7: handle lookup compares every character and never accepts prefixes"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1, [1, 2, 3])
     set handle to canvas.handle
     expect M._mpr_handle_equal(handle, handle) to be yes
@@ -308,5 +293,4 @@ test "slice7: handle lookup compares every character and never accepts prefixes"
         expect text.contains(message, "media_ppm_raster:") to be yes
     end
     expect M._mpr_allocation_for(handle) to be 1
-    M.clear_buffers()
 end

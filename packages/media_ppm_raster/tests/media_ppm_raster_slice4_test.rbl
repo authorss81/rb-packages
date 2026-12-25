@@ -79,7 +79,6 @@ test "slice4: huge finite dimensions are rejected before multiplication"
 end
 test "slice4: buffers expose opaque handles that cannot be forged from ids"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1)
     set second to M.new_buffer(1, 1)
     expect is_text(first.handle) to be yes
@@ -114,16 +113,16 @@ test "slice4: buffers expose opaque handles that cannot be forged from ids"
 end
 test "slice4: live buffer registry and repeated allocations are bounded"
     import media_ppm_raster to M
-    M.clear_buffers()
+    set owner to M.new_owner()
     set index to 0
     while index < 4096
-        M.new_buffer(1, 1)
+        M.new_buffer(1, 1, nothing, owner)
         set index to index + 1
     end
     set rejected to no
     set message to ""
     try
-        M.new_buffer(1, 1)
+        M.new_buffer(1, 1, nothing, owner)
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)
@@ -131,7 +130,7 @@ test "slice4: live buffer registry and repeated allocations are bounded"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
+    M.clear_buffers(owner)
     set fresh to M.new_buffer(1, 1, [1, 2, 3])
     expect M.get_pixel(fresh, 0, 0).b to be 3
 end

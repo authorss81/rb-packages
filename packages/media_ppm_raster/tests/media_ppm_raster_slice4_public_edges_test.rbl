@@ -7,7 +7,6 @@
 
 test "public edges: new_buffer failure does not consume ids or registry slots"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1)
     set bad_args to [[0, 1, nothing], [0 - 1, 1, nothing], ["1", 1, nothing], [1, nothing, nothing], [1, 1, "not-a-color"]]
     for each args in bad_args
@@ -26,7 +25,6 @@ test "public edges: new_buffer failure does not consume ids or registry slots"
     set second to M.new_buffer(1, 1)
     expect second.id to be first.id + 1
     expect second.handle is not first.handle to be yes
-    M.clear_buffers()
 end
 test "public edges: set_pixel rejects non-numeric coordinates atomically"
     import media_ppm_raster to M
@@ -216,13 +214,13 @@ test "public edges: get_pixel rejects empty handles and fractional rows without 
 end
 test "public edges: buffer dimensions reject stale handles after clear_buffers"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set canvas to M.new_buffer(3, 2)
-    M.set_pixel(canvas, 2, 1, [1, 2, 3])
-    M.fill_rect(canvas, 0, 0, 3, 2, [4, 5, 6])
-    expect M.buffer_width(canvas) to be 3
-    expect M.buffer_height(canvas) to be 2
-    M.clear_buffers()
+    set owner to M.new_owner()
+    set canvas to M.new_buffer(3, 2, nothing, owner)
+    M.set_pixel(canvas, 2, 1, [1, 2, 3], owner)
+    M.fill_rect(canvas, 0, 0, 3, 2, [4, 5, 6], owner)
+    expect M.buffer_width(canvas, owner) to be 3
+    expect M.buffer_height(canvas, owner) to be 2
+    M.clear_buffers(owner)
     set rejected to no
     set message to ""
     try
@@ -246,11 +244,9 @@ test "public edges: buffer dimensions reject stale handles after clear_buffers"
     set fresh to M.new_buffer(1, 1)
     expect M.buffer_width(fresh) to be 1
     expect M.buffer_height(fresh) to be 1
-    M.clear_buffers()
 end
 test "public edges: delete_buffer resolves only by handle including borrowed records"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1, [1, 2, 3])
     set second to M.new_buffer(1, 1, [4, 5, 6])
     set borrowed to {handle: first.handle}
@@ -277,15 +273,14 @@ test "public edges: delete_buffer resolves only by handle including borrowed rec
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     M.delete_buffer(second)
-    M.clear_buffers()
 end
 test "public edges: clear_buffers invalidates every old handle and preserves ids"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set first to M.new_buffer(1, 1, [1, 1, 1])
-    set second to M.new_buffer(1, 1, [2, 2, 2])
+    set owner to M.new_owner()
+    set first to M.new_buffer(1, 1, [1, 1, 1], owner)
+    set second to M.new_buffer(1, 1, [2, 2, 2], owner)
     set old_handles to [first.handle, second.handle]
-    M.clear_buffers()
+    M.clear_buffers(owner)
     for each handle in old_handles
         set stale to {handle: handle}
         set rejected to no
@@ -303,5 +298,4 @@ test "public edges: clear_buffers invalidates every old handle and preserves ids
     expect fresh.handle is not old_handles[0] to be yes
     expect fresh.handle is not old_handles[1] to be yes
     expect M.get_pixel(fresh, 1, 0).r to be 3
-    M.clear_buffers()
 end

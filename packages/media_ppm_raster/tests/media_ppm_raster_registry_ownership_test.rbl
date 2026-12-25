@@ -7,7 +7,6 @@
 
 test "ownership: every store helper rejects forged channels and preserves the registry"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set expected to "P3\n2 1\n255\n1 2 3 1 2 3\n"
     set bad_samples to [
@@ -68,12 +67,10 @@ test "ownership: every store helper rejects forged channels and preserves the re
         expect M.get_pixel(canvas, 0, 0).r to be 1
         expect M.get_pixel(canvas, 1, 0).b to be 3
     end
-    M.clear_buffers()
 end
 
 test "ownership: store helpers copy caller lists so later mutation cannot alias the registry"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set supplied to [7, 8, 9, 4, 5, 6]
     set forged to {id: canvas.id, handle: canvas.handle, width: 2, height: 1, pixels: supplied, background: [0, 0, 0]}
@@ -83,12 +80,10 @@ test "ownership: store helpers copy caller lists so later mutation cannot alias 
     append("stored_pixels", 222)
     expect M.to_ppm(canvas) to be "P3\n2 1\n255\n7 8 9 4 5 6\n"
     expect length(M._mpr_plot_many(canvas, [], [0, 0, 0]).pixels) to be 6
-    M.clear_buffers()
 end
 
 test "ownership: _mpr_find returns a deep copy that cannot mutate registry state"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set expected to "P3\n2 1\n255\n1 2 3 1 2 3\n"
     set view to M._mpr_find(canvas)
@@ -105,12 +100,10 @@ test "ownership: _mpr_find returns a deep copy that cannot mutate registry state
     expect M.to_ppm(canvas) to be expected
     M.set_pixel(canvas, 1, 0, [4, 5, 6])
     expect M.to_ppm(canvas) to be "P3\n2 1\n255\n1 2 3 4 5 6\n"
-    M.clear_buffers()
 end
 
 test "ownership: delete_buffer releases ledger pixels even when the record copy is tampered"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1000, 1000, [0, 0, 0])
     set second to M.new_buffer(1000, 1000, [0, 0, 0])
     set tampered_copy to M._mpr_find(first)
@@ -137,12 +130,10 @@ test "ownership: delete_buffer releases ledger pixels even when the record copy 
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end
 
 test "ownership: PPM export always canonicalises and never accepts injected whitespace"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1, [1, 2, 3])
     set injections to [
         ["1 2 3\nP3\n1 1\n255\n9 9 9", 2, 3],
@@ -170,5 +161,4 @@ test "ownership: PPM export always canonicalises and never accepts injected whit
     expect ppm to be "P3\n1 1\n255\n1 2 3\n"
     expect text.contains(ppm, "999") to be no
     expect text.contains(ppm, "\nP3\n1 1") to be no
-    M.clear_buffers()
 end

@@ -11,7 +11,6 @@
 
 test "hardening gaps: new_buffer rejects over-cap dimensions and products without consuming ids"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1)
     set too_wide to no
     try
@@ -33,7 +32,6 @@ test "hardening gaps: new_buffer rejects over-cap dimensions and products withou
     expect text.contains(message, "1000000 pixels") to be yes
     set second to M.new_buffer(1, 1)
     expect second.id to be first.id + 1
-    M.clear_buffers()
 end
 test "hardening gaps: set_pixel accepts trimmed mixed-case short hex and rejects a five-channel list atomically"
     import media_ppm_raster to M
@@ -166,15 +164,15 @@ test "hardening gaps: delete_buffer rejects a numeric handle and leaves the regi
 end
 test "hardening gaps: clear_buffers rejects a forged record to a released handle and keeps ids monotonic"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set first to M.new_buffer(1, 1)
+    set owner to M.new_owner()
+    set first to M.new_buffer(1, 1, nothing, owner)
     set old_handle to first.handle
-    M.clear_buffers()
-    M.clear_buffers()
+    M.clear_buffers(owner)
+    M.clear_buffers(owner)
     set rejected to no
     set message to ""
     try
-        M.set_pixel({id: first.id, handle: old_handle, width: 1, height: 1, pixels: [0, 0, 0], background: [0, 0, 0]}, 0, 0, [1, 2, 3])
+        M.set_pixel({id: first.id, handle: old_handle, width: 1, height: 1, pixels: [0, 0, 0], background: [0, 0, 0]}, 0, 0, [1, 2, 3], owner)
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)
@@ -185,5 +183,4 @@ test "hardening gaps: clear_buffers rejects a forged record to a released handle
     set fresh to M.new_buffer(1, 1)
     expect fresh.id to be first.id + 1
     expect fresh.handle is not old_handle to be yes
-    M.clear_buffers()
 end

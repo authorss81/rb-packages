@@ -3,7 +3,6 @@
 
 test "slice12: direct _mpr_retire rejects non-live/foreign-owner targets with strict errors"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner_a to M.new_owner()
     set owner_b to M.new_owner()
     set a to M.new_buffer(1, 1, [1, 2, 3], owner_a)
@@ -72,7 +71,6 @@ end
 
 test "slice12: direct _mpr_set_buffer_at requires lifecycle capability and keeps live state intact"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1, [9, 8, 7])
     set handle to canvas.handle
 
@@ -100,12 +98,10 @@ test "slice12: direct _mpr_set_buffer_at requires lifecycle capability and keeps
     expect M.get_pixel(canvas, 0, 0).g to be 8
     expect M.get_pixel(canvas, 0, 0).b to be 7
     expect M.to_ppm(canvas) to be "P3\n1 1\n255\n9 8 7\n"
-    M.clear_buffers()
 end
 
 test "slice12: per-owner tombstone quota does not block other owners and owner can continue allocating"
     import media_ppm_raster to M
-    M.clear_buffers()
     set cap_owner to M.new_owner()
     set first_handle to ""
     set last_handle to ""
@@ -147,7 +143,6 @@ end
 
 test "slice12: owner-scope tombstone rotation evicts oldest scope only and stays bounded"
     import media_ppm_raster to M
-    M.clear_buffers()
     set handles to []
     set owners to []
     set i to 0
@@ -186,7 +181,6 @@ end
 
 test "slice12: bucket-collision and prefix probes reject unknown handles with strict errors"
     import media_ppm_raster to M
-    M.clear_buffers()
     // Force same bucket coords (first 3 hex chars) with different handles.
     set a to "abc000-0000-0000-0000-000000000001"
     set b to "abcfff-ffff-ffff-ffff-ffffffffffff"
@@ -211,13 +205,11 @@ test "slice12: bucket-collision and prefix probes reject unknown handles with st
 
     // Real handle still works.
     expect M.get_pixel(canvas, 1, 0).r to be 1
-    M.clear_buffers()
 end
 
 
 test "slice12: retirement quota and scope rotation stay non-blocking and bounded"
     import media_ppm_raster to M
-    M.clear_buffers()
     // Exhaust one owner past its per-owner tombstone quota and prove another
     // owner is never blocked and the exhausted owner can still allocate.
     set owner_a to M.new_owner()
@@ -272,5 +264,4 @@ test "slice12: retirement quota and scope rotation stay non-blocking and bounded
     for each cleanup_scope_owner in scope_owners
         M.clear_buffers(cleanup_scope_owner)
     end
-    M.clear_buffers()
 end

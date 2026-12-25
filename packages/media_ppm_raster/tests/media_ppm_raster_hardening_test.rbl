@@ -477,7 +477,7 @@ test "hardening: buffer lifecycle keeps ids monotonic and isolates released stor
     expect text.contains(message, "media_ppm_raster:") to be yes
     set fourth to M.new_buffer(1, 1, [4, 4, 4])
     expect third.id < fourth.id to be yes
-    M.clear_buffers()
+    M.delete_buffer(fourth)
     set rejected to no
     try
         M.get_pixel(fourth, 0, 0)
@@ -491,16 +491,17 @@ test "hardening: buffer lifecycle keeps ids monotonic and isolates released stor
     expect fourth.id < fifth.id to be yes
     expect M.get_pixel(fifth, 0, 0).r to be 5
 end
-test "hardening: clearing an empty registry is safe and leaves buffers usable"
+test "hardening: clearing an empty authenticated registry is safe and leaves buffers usable"
     import media_ppm_raster to M
-    M.clear_buffers()
-    M.clear_buffers()
-    set canvas to M.new_buffer(2, 1, [1, 2, 3])
-    expect M.get_pixel(canvas, 1, 0).b to be 3
-    M.delete_buffer(canvas)
-    M.clear_buffers()
-    set fresh to M.new_buffer(1, 1, [9, 8, 7])
-    expect M.get_pixel(fresh, 0, 0).g to be 8
+    set owner to M.new_owner()
+    expect M.clear_buffers(owner) to be nothing
+    expect M.clear_buffers(owner) to be nothing
+    set canvas to M.new_buffer(2, 1, [1, 2, 3], owner)
+    expect M.get_pixel(canvas, 1, 0, owner).b to be 3
+    M.delete_buffer(canvas, owner)
+    M.clear_buffers(owner)
+    set fresh to M.new_buffer(1, 1, [9, 8, 7], owner)
+    expect M.get_pixel(fresh, 0, 0, owner).g to be 8
 end
 test "hardening: internal repeat helper covers zero, odd, and even counts"
     import media_ppm_raster to M

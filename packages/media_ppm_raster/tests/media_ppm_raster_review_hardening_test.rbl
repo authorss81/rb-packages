@@ -4,7 +4,6 @@
 
 test "review: returned buffer fields and pixel lists cannot mutate the registry"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set expected to "P3\n2 1\n255\n1 2 3 1 2 3\n"
     set raw to canvas.pixels
@@ -27,12 +26,10 @@ test "review: returned buffer fields and pixel lists cannot mutate the registry"
     expect M.get_pixel(canvas, 1, 0).b to be 30
     expect M.to_ppm(canvas) to be "P3\n2 1\n255\n1 2 3 10 20 30\n"
     expect length(M._mpr_plot_many(canvas, [], [0, 0, 0]).pixels) to be 6
-    M.clear_buffers()
 end
 
 test "review: _mpr_store_trusted re-validates shape and channels and copies input"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set expected to "P3\n2 1\n255\n1 2 3 1 2 3\n"
     set bad_canvases to [
@@ -68,12 +65,10 @@ test "review: _mpr_store_trusted re-validates shape and channels and copies inpu
     expect length(M._mpr_plot_many(canvas, [], [0, 0, 0]).pixels) to be 6
     expect M.get_pixel(canvas, 0, 0).r to be 7
     expect M.get_pixel(canvas, 1, 0).b to be 6
-    M.clear_buffers()
 end
 
 test "review: _mpr_plot_many validates indexes and color and returns a defensive copy"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     for each bad_indexes in [[2], [0 - 1], [0.5], ["0"], [nothing], "0", [0, 5]]
         set rejected to no
@@ -103,12 +98,10 @@ test "review: _mpr_plot_many validates indexes and color and returns a defensive
     append("plotted_raw", 77)
     expect M.to_ppm(canvas) to be "P3\n2 1\n255\n9 8 7 9 8 7\n"
     expect length(M._mpr_plot_many(canvas, [], [0, 0, 0]).pixels) to be 6
-    M.clear_buffers()
 end
 
 test "review: delete_buffer releases pixels from the validated stored record"
     import media_ppm_raster to M
-    M.clear_buffers()
     expect M._mpr_release_pixels({handle: "h", width: 4, height: 3, pixels: M._mpr_repeat_values([0, 0, 0], 12)}) to be 12
     for each bad in [
         {handle: "h", width: 0, height: 3, pixels: []},
@@ -147,12 +140,10 @@ test "review: delete_buffer releases pixels from the validated stored record"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end
 
 test "review: channel validator bounds and alpha bounds are unified"
     import media_ppm_raster to M
-    M.clear_buffers()
     expect M._mpr_channel_valid(0) to be yes
     expect M._mpr_channel_valid(255) to be yes
     expect M._mpr_channel_valid(1.5) to be no
@@ -178,7 +169,6 @@ test "review: channel validator bounds and alpha bounds are unified"
     end
     set ppm to M.to_ppm(M.new_buffer(2, 1, [0, 0, 0]))
     expect text.contains(ppm, "-0") to be no
-    M.clear_buffers()
 end
 
 test "review: repeat boundaries cover non-powers of two and exact cap"
@@ -223,7 +213,6 @@ end
 
 test "review: package errors remain catchable through the non-assert primitive"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1, [1, 2, 3])
     set rejected to no
     set message to ""
@@ -245,5 +234,4 @@ test "review: package errors remain catchable through the non-assert primitive"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end

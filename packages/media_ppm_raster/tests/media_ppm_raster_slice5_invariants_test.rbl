@@ -3,7 +3,6 @@
 
 test "slice5: pixel entry lists must be exactly [x, y, color]"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set before to M.to_ppm(canvas)
     set bad_entries to [
@@ -32,12 +31,10 @@ test "slice5: pixel entry lists must be exactly [x, y, color]"
     expect M.get_pixel(canvas, 1, 0).r to be 4
     expect M.get_pixel(canvas, 1, 0).g to be 5
     expect M.get_pixel(canvas, 1, 0).b to be 6
-    M.clear_buffers()
 end
 
 test "slice5: unicode and multibyte hex colors are rejected without misparse"
     import media_ppm_raster to M
-    M.clear_buffers()
     set bad_colors to [
         "#😀",
         "#😀a",
@@ -74,12 +71,10 @@ test "slice5: unicode and multibyte hex colors are rejected without misparse"
     expect M.get_pixel(ok_six, 0, 0).r to be 171
     expect M.get_pixel(ok_six, 0, 0).g to be 205
     expect M.get_pixel(ok_six, 0, 0).b to be 239
-    M.clear_buffers()
 end
 
 test "slice5: internal _mpr_plot validates colors before mutating"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set before to M.to_ppm(canvas)
     set bad_colors to [
@@ -110,12 +105,10 @@ test "slice5: internal _mpr_plot validates colors before mutating"
     expect M.to_ppm(canvas) to be before
     M._mpr_plot(canvas, 5, 0, [9, 9, 9])
     expect M.to_ppm(canvas) to be before
-    M.clear_buffers()
 end
 
 test "slice5: tampered canvas invariants fail closed in store and save paths"
     import media_ppm_raster to M
-    M.clear_buffers()
     set tampered to [
         [1, 2, 999, 4, 5, 6],
         [1, 2.5, 3, 4, 5, 6],
@@ -150,7 +143,7 @@ test "slice5: tampered canvas invariants fail closed in store and save paths"
         expect M.get_pixel(canvas, 0, 0).r to be 1
         expect M.get_pixel(canvas, 1, 0).b to be 3
         expect M.to_ppm(canvas) to be "P3\n2 1\n255\n1 2 3 1 2 3\n"
-        M.clear_buffers()
+        M.delete_buffer(canvas)
     end
     set shape_bad to [
         {handle: "unknown", width: 1, height: 1, pixels: [1, 2, 3]},
@@ -188,5 +181,4 @@ test "slice5: tampered canvas invariants fail closed in store and save paths"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end

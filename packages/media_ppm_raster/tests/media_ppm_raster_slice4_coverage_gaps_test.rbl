@@ -10,7 +10,6 @@
 
 test "gaps: new_buffer failure at the registry boundary leaks no slot"
     import media_ppm_raster to M
-    M.clear_buffers()
     set index to 0
     while index < 4095
         M.new_buffer(1, 1)
@@ -40,7 +39,6 @@ test "gaps: new_buffer failure at the registry boundary leaks no slot"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end
 test "gaps: set_pixel rejects a short RGB list at the last pixel without mutation"
     import media_ppm_raster to M
@@ -118,7 +116,6 @@ test "gaps: draw_line rasterizes a huge anti-diagonal crossing the whole canvas"
 end
 test "gaps: to_ppm exports exact samples and rejects a handle deleted afterwards"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     M.set_pixel(canvas, 1, 0, {r: 4, g: 5, b: 6})
     expect M.to_ppm(canvas) to be "P3\n2 1\n255\n1 2 3 4 5 6\n"
@@ -201,7 +198,6 @@ test "gaps: buffer_height rejects malformed buffers and accepts a borrowed handl
 end
 test "gaps: delete_buffer returns nothing and never reuses the deleted handle"
     import media_ppm_raster to M
-    M.clear_buffers()
     set kept to M.new_buffer(1, 1, [7, 7, 7])
     set doomed to M.new_buffer(1, 1, [8, 8, 8])
     set doomed_handle to doomed.handle
@@ -223,14 +219,12 @@ test "gaps: delete_buffer returns nothing and never reuses the deleted handle"
     expect fresh.id > doomed_id to be yes
     expect fresh.handle is not doomed_handle to be yes
     expect M.get_pixel(fresh, 0, 0).r to be 9
-    M.clear_buffers()
 end
-test "gaps: clear_buffers invalidates every public entry point at once"
+test "gaps: deleting a buffer invalidates every public entry point at once"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set before to M.to_ppm(canvas)
-    M.clear_buffers()
+    M.delete_buffer(canvas)
     set rejected_count to 0
     set probes to ["set_pixel", "set_pixels", "fill_rect", "draw_line", "to_ppm", "get_pixel", "buffer_width", "buffer_height", "delete_buffer"]
     for each probe in probes
@@ -269,5 +263,4 @@ test "gaps: clear_buffers invalidates every public entry point at once"
     expect before to be "P3\n2 2\n255\n1 2 3 1 2 3\n1 2 3 1 2 3\n"
     set fresh to M.new_buffer(2, 2, [4, 5, 6])
     expect M.get_pixel(fresh, 1, 1).b to be 6
-    M.clear_buffers()
 end

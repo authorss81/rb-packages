@@ -4,7 +4,6 @@
 
 test "slice11: hostile direct retire and set_buffer_at calls fail closed"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1, [1, 2, 3])
     set handle to canvas.handle
     set bad_calls to [
@@ -69,7 +68,6 @@ end
 
 test "slice11: bounded fixed-work comparator and owner-isolated lookups behave correctly"
     import media_ppm_raster to M
-    M.clear_buffers()
     expect M._mpr_handle_equal("", "") to be yes
     expect M._mpr_handle_equal("a", "a") to be yes
     expect M._mpr_handle_equal("a", "b") to be no
@@ -99,6 +97,46 @@ test "slice11: bounded fixed-work comparator and owner-isolated lookups behave c
     expect M._mpr_handle_equal(text.slice(long_a, 0, 255) + "y", long_b) to be no
     expect M._mpr_handle_equal(long_a + "x", long_b + "x") to be no
     expect M._mpr_handle_equal(long_a + "x", long_a) to be no
+    // Adversarial precision/collision probes: the comparator must use exact
+    // byte XOR accumulation, not float-squared word-delta sums. These pairs
+    // exercise wide deltas, sign-symmetric swaps, multi-byte UTF-8, padding
+    // boundaries, and mismatches hidden after a long equal prefix.
+    // A squared-delta comparator gives identical sums to sign-symmetric word
+    // swaps; exact byte comparison must always distinguish them.
+    expect M._mpr_handle_equal("aaaabbbb", "bbbbaaaa") to be no
+    expect M._mpr_handle_equal("bbbbaaaa", "aaaabbbb") to be no
+    expect M._mpr_handle_equal("zzzz0000", "0000zzzz") to be no
+    expect M._mpr_handle_equal("aaaabbbb" + text.slice(long_a, 8, 248), "bbbbaaaa" + text.slice(long_a, 8, 248)) to be no
+    set wide_a to "zzzz" + text.slice(long_a, 4, 252)
+    set wide_b to "aaaa" + text.slice(long_b, 4, 252)
+    expect M._mpr_handle_equal(wide_a, wide_b) to be no
+    expect M._mpr_handle_equal(wide_b, wide_a) to be no
+    expect M._mpr_handle_equal(wide_a, wide_a) to be yes
+    set unicode_parts_a to []
+    set unicode_parts_b to []
+    set unicode_a to ""
+    set unicode_b to ""
+    set u_index to 0
+    while u_index < 256
+        append("unicode_parts_a", "é")
+        append("unicode_parts_b", "é")
+        set u_index to u_index + 1
+    end
+    set unicode_a to join(unicode_parts_a, "")
+    set unicode_b to join(unicode_parts_b, "")
+    expect length(unicode_a) to be 256
+    expect M._mpr_handle_equal(unicode_a, unicode_b) to be yes
+    set unicode_c to text.slice(unicode_a, 0, 127) + "ê" + text.slice(unicode_a, 128, 128)
+    expect M._mpr_handle_equal(unicode_a, unicode_c) to be no
+    expect M._mpr_handle_equal(unicode_c, unicode_a) to be no
+    set unicode_tail to text.slice(unicode_a, 0, 255) + "è"
+    expect M._mpr_handle_equal(unicode_a, unicode_tail) to be no
+    expect M._mpr_handle_equal(unicode_tail, unicode_a) to be no
+    for each width in [1, 2, 3, 4, 7, 15, 16, 31, 32, 63, 64, 127, 128, 255]
+        set prefix to text.slice(unicode_a, 0, width)
+        expect M._mpr_handle_equal(prefix, unicode_a) to be no
+        expect M._mpr_handle_equal(unicode_a, prefix) to be no
+    end
     // Live lookup behavior for boundary/length probes and owner scopes.
     set owner_a to M.new_owner()
     set owner_b to M.new_owner()
@@ -183,12 +221,10 @@ test "slice11: bucket collisions and prefix probes never match other handles"
         end
     end
     expect M.to_ppm(live) to be "P3\n2 1\n255\n4 5 6 4 5 6\n"
-    M.clear_buffers()
 end
 
 test "slice11: per-owner retirement quota falls back safely without blocking others"
     import media_ppm_raster to M
-    M.clear_buffers()
     set cap_owner to M.new_owner()
     set handles to []
     set i to 0
@@ -243,7 +279,6 @@ end
 
 test "slice11: strict package errors on forged public and internal calls"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [1, 2, 3])
     set bad_calls to [
         ["new_buffer-width", "buffer width must be a whole number"],
@@ -306,5 +341,4 @@ test "slice11: strict package errors on forged public and internal calls"
         expect text.contains(message, bad[1]) to be yes
     end
     expect M.to_ppm(canvas) to be "P3\n2 2\n255\n1 2 3 1 2 3\n1 2 3 1 2 3\n"
-    M.clear_buffers()
 end

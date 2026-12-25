@@ -202,11 +202,11 @@ test "novel: delete_buffer rejects a whitespace handle without removing anything
 end
 test "novel: clear_buffers after deletion keeps identity fresh and ids monotonic"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set first to M.new_buffer(1, 1, [1, 2, 3])
-    set second to M.new_buffer(1, 1, [4, 5, 6])
-    M.delete_buffer(first)
-    set returned to M.clear_buffers()
+    set owner to M.new_owner()
+    set first to M.new_buffer(1, 1, [1, 2, 3], owner)
+    set second to M.new_buffer(1, 1, [4, 5, 6], owner)
+    M.delete_buffer(first, owner)
+    set returned to M.clear_buffers(owner)
     expect returned to be nothing
     set rejected to no
     try

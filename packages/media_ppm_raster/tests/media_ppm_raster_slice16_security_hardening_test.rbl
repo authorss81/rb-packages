@@ -4,7 +4,6 @@
 
 test "slice16: oversized color text is rejected before trim"
     import media_ppm_raster to M
-    M.clear_buffers()
     set huge to " #fff"
     while length(huge) < 100000
         set huge to huge + huge
@@ -51,12 +50,10 @@ test "slice16: oversized color text is rejected before trim"
     set padded_64 to "#fff" + spaces64
     expect length(padded_64) to be 64
     expect M._mpr_color(padded_64, "color") to be [255, 255, 255]
-    M.clear_buffers()
 end
 
 test "slice16: NaN, infinities, and negative zero are rejected or canonicalised"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [1, 2, 3])
     set rejected_count to 0
     try
@@ -104,12 +101,10 @@ test "slice16: NaN, infinities, and negative zero are rejected or canonicalised"
     M._mpr_plot_colors(canvas, [{index: 1, order: negative_zero, color: [negative_zero, 6, 7]}])
     expect M.get_pixel(canvas, 1, 0).g to be 6
     expect text.contains(M.to_ppm(canvas), "-0") to be no
-    M.clear_buffers()
 end
 
 test "slice16: update order is bounded at the safe integer maximum"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 1, [0, 0, 0])
     set rejected to no
     set message to ""
@@ -135,7 +130,6 @@ test "slice16: update order is bounded at the safe integer maximum"
     expect M.get_pixel(canvas, 0, 0).r to be 8
     expect M.get_pixel(canvas, 0, 0).g to be 7
     expect M.get_pixel(canvas, 0, 0).b to be 6
-    M.clear_buffers()
 end
 
 test "slice16: deterministic failure aborts without looping"
@@ -154,11 +148,20 @@ end
 
 test "slice16: owner HMAC forgery and mutation attempts fail closed"
     import media_ppm_raster to M
-    M.clear_buffers()
+    to mpr_owner_valid(token)
+        try
+            M.get_pixel({handle: "00000000-0000-0000-0000-000000000000"}, 0, 0, token)
+        catch error of Runtime
+            if text.contains(to_text(error), "unknown buffer") then
+                give back yes
+            end
+            give back no
+        end
+    end
     set owner to M.new_owner()
     set other to M.new_owner()
-    expect M._mpr_owner_capability_valid(owner) to be yes
-    expect M._mpr_owner_capability_valid(other) to be yes
+    expect mpr_owner_valid(owner) to be yes
+    expect mpr_owner_valid(other) to be yes
     expect owner is not other to be yes
 
     set head_digit to text.slice(owner, 0, 1)
@@ -191,7 +194,7 @@ test "slice16: owner HMAC forgery and mutation attempts fail closed"
     set spliced to text.slice(owner, 0, 8) + "-" + text.slice(other, 9, 4) + "-" + text.slice(owner, 14, 4) + "-" + text.slice(owner, 19, 4) + "-" + text.slice(owner, 24, 12)
     append("bad_tokens", spliced)
     for each bad in bad_tokens
-        expect M._mpr_owner_capability_valid(bad) to be no
+        expect mpr_owner_valid(bad) to be no
     end
     set bad_caps to [
         text.uppercase(owner),
@@ -228,12 +231,10 @@ test "slice16: owner HMAC forgery and mutation attempts fail closed"
     set canvas to M.new_buffer(1, 1, [4, 5, 6], owner)
     expect M.get_pixel(canvas, 0, 0, owner).b to be 6
     M.clear_buffers(owner)
-    M.clear_buffers()
 end
 
 test "slice16: revoked owner capabilities are rejected for reads and writes"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set survivor to M.new_owner()
     set canvas to M.new_buffer(2, 1, [11, 22, 33], owner)
@@ -282,12 +283,10 @@ test "slice16: revoked owner capabilities are rejected for reads and writes"
     expect rejected to be yes
     expect text.contains(message, "owner capability is invalid") to be yes
     M.clear_buffers(survivor)
-    M.clear_buffers()
 end
 
 test "slice16: many authenticated owner scopes index and isolate without quadratic scans"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owners to []
     set handles to []
     set i to 0
@@ -320,5 +319,4 @@ test "slice16: many authenticated owner scopes index and isolate without quadrat
         expect M._mpr_owner_index_of(owners[i]) to be 0 - 1
         set i to i + 1
     end
-    M.clear_buffers()
 end

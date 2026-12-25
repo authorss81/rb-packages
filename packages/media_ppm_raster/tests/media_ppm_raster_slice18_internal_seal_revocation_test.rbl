@@ -5,7 +5,6 @@
 
 test "slice18: reachable internal helpers never expose mutable live state"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner to M.new_owner()
     set canvas to M.new_buffer(2, 1, [11, 22, 33], owner)
     set handle to canvas.handle
@@ -99,11 +98,23 @@ end
 
 test "slice18: raw-state helpers and internal mutators reject forged capabilities"
     import media_ppm_raster to M
-    M.clear_buffers()
+    to mpr_owner_valid(token)
+        try
+            M.get_pixel({handle: "00000000-0000-0000-0000-000000000000"}, 0, 0, token)
+        catch error of Runtime
+            if text.contains(to_text(error), "unknown buffer") then
+                give back yes
+            end
+            give back no
+        end
+    end
     set owner to M.new_owner()
     set canvas to M.new_buffer(2, 1, [13, 14, 15], owner)
     set handle to canvas.handle
     set victim to M.new_owner()
+    set doomed to M.new_buffer(1, 1, [1, 2, 3], victim)
+    set doomed_handle to doomed.handle
+    M.delete_buffer(doomed, victim)
 
     set raw_calls to [
         "raw-index",
@@ -111,7 +122,8 @@ test "slice18: raw-state helpers and internal mutators reject forged capabilitie
         "raw-live-entry",
         "raw-live-buffer",
         "revoked-add",
-        "clear-scope"
+        "clear-scope",
+        "collect-idle"
     ]
     for each mode in raw_calls
         set rejected to no
@@ -127,8 +139,10 @@ test "slice18: raw-state helpers and internal mutators reject forged capabilitie
                 M._mpr_raw_live_buffer(canvas, owner, "forged")
             else if mode is "revoked-add" then
                 M._mpr_revoked_owner_add(victim, "forged")
-            else
+            else if mode is "clear-scope" then
                 M._mpr_clear_owner_scope(owner, "forged")
+            else
+                M._mpr_collect_idle_owners(999999999, victim, "forged")
             end
         catch error of Runtime
             set rejected to yes
@@ -163,16 +177,41 @@ test "slice18: raw-state helpers and internal mutators reject forged capabilitie
     if text.slice(owner, 34, 1) is "0" then
         set tampered to text.slice(owner, 0, 34) + "1"
     end
-    expect M._mpr_owner_capability_valid(owner) to be yes
-    expect M._mpr_owner_capability_valid(forged) to be no
-    expect M._mpr_owner_capability_valid(tampered) to be no
+    expect mpr_owner_valid(owner) to be yes
+    expect mpr_owner_valid(forged) to be no
+    expect mpr_owner_valid(tampered) to be no
+    expect M._mpr_retired_lookup(doomed_handle) to be yes
+    expect M._mpr_retired_lookup(canvas.handle) to be no
+    expect M._mpr_retired_lookup("attacker-missing") to be no
+    expect M._mpr_retired_lookup(nothing) to be no
+    set idle_rejected to no
+    set idle_message to ""
+    try
+        M._mpr_collect_idle_owners(999999999, victim, "forged")
+    catch error of Runtime
+        set idle_rejected to yes
+        set idle_message to to_text(error)
+    end
+    expect idle_rejected to be yes
+    expect text.contains(idle_message, "media_ppm_raster:") to be yes
+    expect text.contains(idle_message, "capability is invalid") to be yes
+    expect text.contains(idle_message, owner) to be no
     M.clear_buffers(owner)
     M.clear_buffers(victim)
 end
 
 test "slice18: sparse paged revocation resists cross-tenant capacity exhaustion"
     import media_ppm_raster to M
-    M.clear_buffers()
+    to mpr_owner_valid(token)
+        try
+            M.get_pixel({handle: "00000000-0000-0000-0000-000000000000"}, 0, 0, token)
+        catch error of Runtime
+            if text.contains(to_text(error), "unknown buffer") then
+                give back yes
+            end
+            give back no
+        end
+    end
     // Bystander and implicit default scopes must survive any revocation work.
     set bystander to M.new_owner()
     set bystander_canvas to M.new_buffer(2, 1, [61, 62, 63], bystander)
@@ -198,12 +237,12 @@ test "slice18: sparse paged revocation resists cross-tenant capacity exhaustion"
     set target to M.new_owner()
     set target_canvas to M.new_buffer(2, 1, [31, 32, 33], target)
     M.revoke_owner(target)
-    expect M._mpr_owner_capability_valid(target) to be no
-    expect M._mpr_owner_capability_valid(bystander) to be yes
-    expect M._mpr_owner_capability_valid(revoked_tokens[0]) to be no
-    expect M._mpr_owner_capability_valid(revoked_tokens[1023]) to be no
-    expect M._mpr_owner_capability_valid(live_gap_tokens[0]) to be yes
-    expect M._mpr_owner_capability_valid(live_gap_tokens[1023]) to be yes
+    expect mpr_owner_valid(target) to be no
+    expect mpr_owner_valid(bystander) to be yes
+    expect mpr_owner_valid(revoked_tokens[0]) to be no
+    expect mpr_owner_valid(revoked_tokens[1023]) to be no
+    expect mpr_owner_valid(live_gap_tokens[0]) to be yes
+    expect mpr_owner_valid(live_gap_tokens[1023]) to be yes
     set target_rejected to no
     set target_message to ""
     try
@@ -222,7 +261,7 @@ test "slice18: sparse paged revocation resists cross-tenant capacity exhaustion"
     set live_canvas to M.new_buffer(2, 1, [41, 42, 43], live_gap_tokens[512])
     expect M.get_pixel(live_canvas, 1, 0, live_gap_tokens[512]).b to be 43
     M.revoke_owner(live_gap_tokens[512])
-    expect M._mpr_owner_capability_valid(live_gap_tokens[512]) to be no
+    expect mpr_owner_valid(live_gap_tokens[512]) to be no
     M.revoke_owner(target)
     M.revoke_owner(revoked_tokens[0])
     set live_rejected to no
@@ -247,7 +286,7 @@ test "slice18: sparse paged revocation resists cross-tenant capacity exhaustion"
     expect alloc_rejected to be yes
     expect text.contains(alloc_message, "owner capability is revoked") to be yes
     M.clear_buffers(bystander)
-    M.clear_buffers()
+    M.delete_buffer(default_canvas)
     set default_gone to no
     try
         M.get_pixel(default_canvas, 0, 0)

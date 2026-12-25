@@ -3,7 +3,6 @@
 
 test "adversarial: _mpr_save rejects forged handles and tampered records"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(1, 1, [1, 2, 3])
     set forged to {handle: "not-a-real-handle", width: 1, height: 1, pixels: [9, 9, 9], background: [1, 2, 3]}
     set rejected to no
@@ -78,11 +77,9 @@ test "adversarial: _mpr_save rejects forged handles and tampered records"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be "P3\n1 1\n255\n1 2 3\n"
-    M.clear_buffers()
 end
 test "adversarial: _mpr_plot_many rejects hostile index lists"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [0, 0, 0])
     set hostile to [[0 - 1], [4], [1000000000], [0.5], ["0"], [nothing], [yes], [-0.5]]
     for each indexes in hostile
@@ -133,11 +130,9 @@ test "adversarial: _mpr_plot_many rejects hostile index lists"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.to_ppm(canvas) to be "P3\n2 2\n255\n0 0 0 0 0 0\n0 0 0 0 0 0\n"
-    M.clear_buffers()
 end
 test "adversarial: _mpr_plot_colors rejects hostile update records"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [0, 0, 0])
     set hostile to [
         [0],
@@ -184,11 +179,9 @@ test "adversarial: _mpr_plot_colors rejects hostile update records"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect M.get_pixel(unknown, 0, 0).r to be 0
-    M.clear_buffers()
 end
 test "adversarial: absolute batch entry caps reject oversized lists"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(10, 10, [0, 0, 0])
     set huge_indexes to chain(M._mpr_repeat_values([0], 1000000), [0])
     expect length(huge_indexes) to be 1000001
@@ -226,7 +219,6 @@ test "adversarial: absolute batch entry caps reject oversized lists"
     expect text.contains(message, "media_ppm_raster:") to be yes
     expect text.contains(message, "1000000") to be yes
     expect M.get_pixel(canvas, 0, 0).r to be 0
-    M.clear_buffers()
 end
 test "adversarial: alpha garbage and 0x three-digit forms are rejected"
     import media_ppm_raster to M
@@ -242,12 +234,10 @@ test "adversarial: alpha garbage and 0x three-digit forms are rejected"
         expect rejected to be yes
         expect text.contains(message, "media_ppm_raster:") to be yes
     end
-    M.clear_buffers()
     set ok_canvas to M.new_buffer(1, 1, "#123")
     expect M.get_pixel(ok_canvas, 0, 0).r to be 17
     expect M.get_pixel(ok_canvas, 0, 0).g to be 34
     expect M.get_pixel(ok_canvas, 0, 0).b to be 51
     set alpha_canvas to M.new_buffer(1, 1, [4, 5, 6, 255])
     expect M.get_pixel(alpha_canvas, 0, 0).b to be 6
-    M.clear_buffers()
 end

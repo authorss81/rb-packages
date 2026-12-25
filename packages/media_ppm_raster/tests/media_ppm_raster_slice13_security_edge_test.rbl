@@ -5,7 +5,6 @@
 
 test "slice13: forged resolved_index cannot read or overwrite another owner buffer"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owner_a to M.new_owner()
     set owner_b to M.new_owner()
     set a to M.new_buffer(2, 1, [10, 20, 30], owner_a)
@@ -90,7 +89,6 @@ end
 
 test "slice13: every state-mutating underscore helper rejects missing or forged capability"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1, 1, [11, 22, 33])
     set second to M.new_buffer(1, 1, [44, 55, 66])
     set first_handle to first.handle
@@ -152,7 +150,7 @@ test "slice13: every state-mutating underscore helper rejects missing or forged 
     M.delete_buffer(first)
     expect M._mpr_handle_is_retired(first_handle) to be yes
     expect M._mpr_retired_owner_count("default") to be 1
-    M.clear_buffers()
+    M.delete_buffer(second)
     expect M._mpr_handle_is_retired(second_handle) to be yes
     set fresh to M.new_buffer(1, 1, [7, 8, 9])
     set fresh_handle to fresh.handle
@@ -160,5 +158,4 @@ test "slice13: every state-mutating underscore helper rejects missing or forged 
     M.delete_buffer(fresh)
     expect M._mpr_handle_is_retired(fresh_handle) to be yes
     expect M._mpr_retired_owner_count("default") to be 3
-    M.clear_buffers()
 end

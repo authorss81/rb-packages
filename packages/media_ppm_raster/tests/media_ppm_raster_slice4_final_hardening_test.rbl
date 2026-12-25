@@ -5,7 +5,6 @@
 
 test "slice13: new_owner token issuance has no buffer registry or id side effect"
     import media_ppm_raster to M
-    M.clear_buffers()
     set before to M.new_buffer(1, 1, [1, 2, 3])
     set before_id to before.id
     set before_handle to before.handle
@@ -28,13 +27,11 @@ test "slice13: new_owner token issuance has no buffer registry or id side effect
     end
     expect rejected to be yes
     M.delete_buffer(after)
-    M.clear_buffers()
     M.clear_buffers(token)
 end
 
 test "slice13: new_buffer rejects an empty background list without consuming an id"
     import media_ppm_raster to M
-    M.clear_buffers()
     set baseline to M.new_buffer(1, 1, [1, 2, 3])
     set base_id to baseline.id
     set rejected to no
@@ -53,7 +50,6 @@ test "slice13: new_buffer rejects an empty background list without consuming an 
     expect M.get_pixel(after, 0, 0).r to be 9
     expect M.get_pixel(after, 0, 0).g to be 8
     expect M.get_pixel(after, 0, 0).b to be 7
-    M.clear_buffers()
 end
 
 test "slice13: set_pixel canonicalises negative-zero and whole-float coordinates"
@@ -78,7 +74,6 @@ test "slice13: set_pixel canonicalises negative-zero and whole-float coordinates
     expect rejected to be yes
     expect text.contains(message, "pixel x must be a whole number") to be yes
     expect M.get_pixel(canvas, 0, 0).r to be 7
-    M.clear_buffers()
 end
 
 test "slice13: set_pixels rejects an out-of-range alpha in a record entry atomically"
@@ -100,7 +95,6 @@ test "slice13: set_pixels rejects an out-of-range alpha in a record entry atomic
     expect returned.handle to be canvas.handle
     expect length(returned.pixels) to be 6
     expect M.to_ppm(canvas) to be before
-    M.clear_buffers()
 end
 
 test "slice13: fill_rect validates color even for a zero-sized rectangle"
@@ -121,7 +115,6 @@ test "slice13: fill_rect validates color even for a zero-sized rectangle"
     set returned to M.fill_rect(canvas, 0, 0, 0, 1, [9, 9, 9])
     expect returned.handle to be canvas.handle
     expect M.to_ppm(canvas) to be before
-    M.clear_buffers()
 end
 
 test "slice13: draw_line rejects invalid alpha atomically and accepts alpha zero"
@@ -147,12 +140,10 @@ test "slice13: draw_line rejects invalid alpha atomically and accepts alpha zero
         expect M.get_pixel(canvas, x, 0).b to be 30
         set x to x + 1
     end
-    M.clear_buffers()
 end
 
 test "slice13: to_ppm rejects an oversized forged handle and exports exact 2x2 output"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(2, 2, [255, 255, 255])
     set huge to "x"
     while length(huge) < 512
@@ -170,7 +161,6 @@ test "slice13: to_ppm rejects an oversized forged handle and exports exact 2x2 o
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster: unknown buffer") to be yes
     expect M.to_ppm(canvas) to be "P3\n2 2\n255\n255 255 255 255 255 255\n255 255 255 255 255 255\n"
-    M.clear_buffers()
 end
 
 test "slice13: get_pixel reads with negative-zero/whole-float coordinates and rejects huge handles"
@@ -205,12 +195,10 @@ test "slice13: get_pixel reads with negative-zero/whole-float coordinates and re
     end
     expect rejected to be yes
     expect text.contains(message, "pixel x must be a whole number") to be yes
-    M.clear_buffers()
 end
 
 test "slice13: buffer_width rejects an oversized forged handle"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(3, 2)
     set huge to "z"
     while length(huge) < 512
@@ -227,12 +215,10 @@ test "slice13: buffer_width rejects an oversized forged handle"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster: unknown buffer") to be yes
     expect M.buffer_width(canvas) to be 3
-    M.clear_buffers()
 end
 
 test "slice13: buffer_height rejects an oversized forged handle"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(3, 2)
     set huge to "w"
     while length(huge) < 512
@@ -249,12 +235,10 @@ test "slice13: buffer_height rejects an oversized forged handle"
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster: unknown buffer") to be yes
     expect M.buffer_height(canvas) to be 2
-    M.clear_buffers()
 end
 
 test "slice13: delete_buffer rejects an oversized forged handle without touching live buffers"
     import media_ppm_raster to M
-    M.clear_buffers()
     set kept to M.new_buffer(1, 1, [1, 2, 3])
     set doomed to M.new_buffer(1, 1, [4, 5, 6])
     set doomed_handle to doomed.handle
@@ -277,12 +261,10 @@ test "slice13: delete_buffer rejects an oversized forged handle without touching
     expect M.delete_buffer(doomed) to be nothing
     expect M._mpr_handle_is_retired(doomed_handle) to be yes
     expect M.get_pixel(kept, 0, 0).r to be 1
-    M.clear_buffers()
 end
 
 test "slice13: clear_buffers releases a live authenticated owner scope for a seventeenth owner"
     import media_ppm_raster to M
-    M.clear_buffers()
     set owners to []
     set index to 0
     while index < 16
@@ -309,5 +291,4 @@ test "slice13: clear_buffers releases a live authenticated owner scope for a sev
         M.clear_buffers(owners[index])
         set index to index + 1
     end
-    M.clear_buffers()
 end

@@ -8,7 +8,6 @@
 
 test "remaining edges: new_buffer accepts a product just below the pixel cap"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(999, 1001, "#010203")
     expect M.buffer_width(canvas) to be 999
     expect M.buffer_height(canvas) to be 1001
@@ -16,7 +15,6 @@ test "remaining edges: new_buffer accepts a product just below the pixel cap"
     expect corner.r to be 1
     expect corner.g to be 2
     expect corner.b to be 3
-    M.clear_buffers()
 end
 test "remaining edges: set_pixel accepts record and four-channel color forms"
     import media_ppm_raster to M
@@ -132,7 +130,6 @@ test "remaining edges: get_pixel reads through a borrowed handle and rejects neg
 end
 test "remaining edges: buffer dimensions fail after delete_buffer"
     import media_ppm_raster to M
-    M.clear_buffers()
     set canvas to M.new_buffer(5, 2)
     expect M.buffer_width(canvas) to be 5
     expect M.buffer_height(canvas) to be 2
@@ -160,7 +157,6 @@ test "remaining edges: buffer dimensions fail after delete_buffer"
 end
 test "remaining edges: delete_buffer rejects malformed handles without disturbing others"
     import media_ppm_raster to M
-    M.clear_buffers()
     set kept to M.new_buffer(1, 1, [9, 8, 7])
     set bad_buffers to [nothing, 5, "x", {}, {handle: 5}, {handle: ""}]
     for each bad in bad_buffers
@@ -179,18 +175,17 @@ test "remaining edges: delete_buffer rejects malformed handles without disturbin
     expect M.get_pixel(kept, 0, 0).r to be 9
     expect M.get_pixel(kept, 0, 0).g to be 8
     expect M.get_pixel(kept, 0, 0).b to be 7
-    M.clear_buffers()
 end
 test "remaining edges: clear_buffers returns nothing and invalidates PPM export"
     import media_ppm_raster to M
-    M.clear_buffers()
-    set canvas to M.new_buffer(1, 1, [1, 2, 3])
-    expect M.clear_buffers() to be nothing
-    expect M.clear_buffers() to be nothing
+    set owner to M.new_owner()
+    set canvas to M.new_buffer(1, 1, [1, 2, 3], owner)
+    expect M.clear_buffers(owner) to be nothing
+    expect M.clear_buffers(owner) to be nothing
     set rejected to no
     set message to ""
     try
-        M.to_ppm(canvas)
+        M.to_ppm(canvas, owner)
     catch error of Runtime
         set rejected to yes
         set message to to_text(error)

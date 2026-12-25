@@ -6,7 +6,6 @@
 
 test "budget: aggregate live pixel cap rejects new buffers without overspending"
     import media_ppm_raster to M
-    M.clear_buffers()
     set held to []
     set index to 0
     while index < 4
@@ -36,14 +35,15 @@ test "budget: aggregate live pixel cap rejects new buffers without overspending"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
+    M.delete_buffer(held[1])
+    M.delete_buffer(held[2])
+    M.delete_buffer(held[3])
+    M.delete_buffer(replacement)
     set fresh to M.new_buffer(1000, 1000, [1, 2, 3])
     expect M.get_pixel(fresh, 0, 0).b to be 3
-    M.clear_buffers()
 end
 test "budget: repeated create and delete cycles release aggregate pixels"
     import media_ppm_raster to M
-    M.clear_buffers()
     set index to 0
     while index < 8
         set canvas to M.new_buffer(1000, 1000)
@@ -51,27 +51,25 @@ test "budget: repeated create and delete cycles release aggregate pixels"
         M.delete_buffer(canvas)
         set index to index + 1
     end
-    M.clear_buffers()
 end
 test "budget: clear_buffers releases the aggregate pixel budget"
     import media_ppm_raster to M
-    M.clear_buffers()
+    set owner to M.new_owner()
     set index to 0
     while index < 4
-        M.new_buffer(1000, 1000)
+        M.new_buffer(1000, 1000, nothing, owner)
         set index to index + 1
     end
-    M.clear_buffers()
+    M.clear_buffers(owner)
     set index to 0
     while index < 4
-        M.new_buffer(1000, 1000)
+        M.new_buffer(1000, 1000, nothing, owner)
         set index to index + 1
     end
-    M.clear_buffers()
+    M.clear_buffers(owner)
 end
 test "budget: failed oversized allocation does not consume aggregate budget"
     import media_ppm_raster to M
-    M.clear_buffers()
     set first to M.new_buffer(1000, 1000)
     set second to M.new_buffer(1000, 1000)
     set rejected to no
@@ -89,11 +87,9 @@ test "budget: failed oversized allocation does not consume aggregate budget"
     expect M.buffer_width(first) to be 1000
     expect M.buffer_width(second) to be 1000
     expect M.buffer_width(third) to be 1000
-    M.clear_buffers()
 end
 test "budget: set_pixels batch entry cap is tied to buffer pixel count"
     import media_ppm_raster to M
-    M.clear_buffers()
     set tiny to M.new_buffer(1, 1, [0, 0, 0])
     set small_entries to []
     set index to 0
@@ -135,5 +131,4 @@ test "budget: set_pixels batch entry cap is tied to buffer pixel count"
     end
     expect rejected to be yes
     expect text.contains(message, "media_ppm_raster:") to be yes
-    M.clear_buffers()
 end

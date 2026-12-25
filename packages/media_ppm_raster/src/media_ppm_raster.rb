@@ -23,11 +23,17 @@ module media_ppm_raster
     constant MAX_OWNER_SCOPES to 4096
     constant MAX_REVOKED_PAGE_BITS to 4096
     constant MAX_REVOKED_PAGE_WORDS to 128
-    // Revocation pages are capped tightly; when a genuinely new sequence
-    // page would exceed this cap, revoke_owner fails closed atomically with
-    // a package-prefixed error, preserving every live scope and capability.
-    // Per-owner isolation is never traded for a global epoch wipe.
-    constant MAX_REVOKED_PAGES to 6
+    // Revocation pages are exact and never pruned, so a revoked capability
+    // can never be resurrected. The distinct page set is globally capped and
+    // every insertion is planned before mutation: exhausting the cap fails
+    // closed atomically instead of allowing unbounded O(P^2) page growth.
+    // Issuing owner tokens never ages out older capabilities.
+    constant MAX_OWNER_SEQUENCE_AGE to 65536
+    constant MAX_OWNER_SEQUENCE to 281474976710655
+    constant MAX_REVOKED_PAGES to 80
+    constant MAX_REVOKED_PAGE_NUMBER to 68719476735
+    constant MAX_REVOKED_WORD_VALUE to 4294967295
+    constant MAX_LINE_SPAN to 33554432
     constant MAX_COLOR_TEXT_LENGTH to 64
     constant MAX_SAFE_INTEGER to 9007199254740991
     constant MAX_GLOBAL_BUFFERS to 16384
@@ -43,10 +49,11 @@ module media_ppm_raster
     // an unprivileged caller from reclaiming actively used scopes.
     constant MIN_RECLAIM_IDLE_MILLISECONDS to 1000
     constant MAX_OWNER_IDLE_MILLISECONDS to 300000
-    // The host exposes only wall-clock time. Reject oversized forward wall
-    // jumps and hold steady across backward jumps so NTP or manual clock
-    // changes cannot mass-expire idle tenants or keep stale ones alive.
+    // The host exposes only wall-clock time. Small forward/backward jumps are
+    // clamped, but cumulative drift is bounded; exceeding the budget raises
+    // an explicit stale-clock error instead of silently freezing idle time.
     constant MAX_CLOCK_STEP_MILLISECONDS to 10000
+    constant MAX_CLOCK_DRIFT_MILLISECONDS to 60000
     // Every legitimate token (handles and owner names) is at most 256
     // characters; longer probes are rejected before any scan so a caller
     // cannot force unbounded comparison work.
@@ -89,7 +96,7 @@ module media_ppm_raster
     // with a module-private CSPRNG secret, so minting never grows a global
     // table. Revocation is tracked in a bucketed bounded tombstone index.
     set _mpr_next_owner_seq to 0
-    set _mpr_next_owner_hex to "00000000"
+    set _mpr_next_owner_hex to "000000000000"
     // Exact sparse paged bitmap of revoked owner capability sequence
     // numbers. Each page is a 4096-bit exact bitmap; pages are capped and new
     // revocations fail closed once the cap is reached so revocation can never
@@ -102,6 +109,7 @@ module media_ppm_raster
     set _mpr_clock_initialized to no
     set _mpr_clock_last_raw_ms to 0
     set _mpr_clock_monotonic_ms to 0
+    set _mpr_clock_drift_ms to 0
     set _mpr_owner_hmac_ipad to []
     set _mpr_owner_hmac_opad to []
     // Documented CSPRNG source: the explicitly imported runtime uuid module.
@@ -128,11 +136,16 @@ module media_ppm_raster
     // Private lifecycle capability required by internal state mutators so
     // direct calls to underscore helpers cannot forge tombstones or records.
     set _mpr_lifecycle_secret to hash.sha256("media_ppm_raster|v1|domain|lifecycle-capability|" + mpr_init_seed)
+    // Non-zero only while a public API call is executing its trusted
+    // internal call graph. Direct calls to underscore helpers always run at
+    // depth zero and must pass the constant-time lifecycle capability guard.
+    set _mpr_trusted_depth to 0
     // Dedicated HMAC key for self-authenticating owner capabilities. It is
     // domain-separated from _mpr_lifecycle_secret.
     set _mpr_owner_hmac_key to hash.sha256("media_ppm_raster|v1|domain|owner-capability-hmac|" + mpr_init_seed)
     set mpr_init_entropy to ""
     set mpr_init_seed to ""
+    _mpr_owner_hmac_prepare_internal(_mpr_lifecycle_secret)
     to _mpr_fail(reason)
         assert(no, "media_ppm_raster: " + reason)
         // Defense in depth: if a host compiles out or disables assertion
@@ -206,6 +219,13 @@ module media_ppm_raster
             _mpr_fail(label + " must be at most " + to_text(MAX_COORDINATE))
         end
         give back mpr_value + 0
+    end
+    to _mpr_line_extent(value, label)
+        set mpr_le_value to _mpr_int(value, label)
+        if mpr_le_value < 0 or mpr_le_value > MAX_LINE_SPAN then
+            _mpr_fail(label + " must be between 0 and " + to_text(MAX_LINE_SPAN))
+        end
+        give back mpr_le_value
     end
     to _mpr_dimension(value, label)
         set mpr_value to _mpr_positive_int(value, label)
@@ -340,59 +360,85 @@ module media_ppm_raster
         give back [0, 0, 0]
     end
     to _mpr_handle_equal(left, right)
-        // Bounded token equality, NOT a constant-time primitive for
-        // variable-length secrets: non-text/oversized inputs are rejected
-        // before conversion, length mismatch is branched on, and scan work is
-        // proportional to the permitted token length. The early checks exist
-        // to bound hostile probes before allocation or comparison work; padded
-        // word comparison below only avoids content-dependent early exit once
-        // both operands are bounded, in-range text tokens.
+        // Bounded token equality: non-text or oversized probes are rejected
+        // before any allocation or comparison work. Both operands are limited
+        // to MAX_HANDLE_LENGTH characters, and exact string equality is used
+        // so comparison cost stays linear in the bounded token length.
         if not is_text(left) or not is_text(right) then
             give back no
         end
-        set mpr_he_left_length to length(left)
-        set mpr_he_right_length to length(right)
-        if mpr_he_left_length > MAX_HANDLE_LENGTH or mpr_he_right_length > MAX_HANDLE_LENGTH then
+        if length(left) > MAX_HANDLE_LENGTH or length(right) > MAX_HANDLE_LENGTH then
             give back no
         end
-        set mpr_he_left_bytes to bytes.from_text(left)
-        set mpr_he_right_bytes to bytes.from_text(right)
-        set mpr_he_left_byte_length to length(mpr_he_left_bytes)
-        set mpr_he_right_byte_length to length(mpr_he_right_bytes)
-        set mpr_he_mismatch to 0
-        if mpr_he_left_length is not mpr_he_right_length then
-            set mpr_he_mismatch to mpr_he_mismatch + 1
+        give back left is right
+    end
+    to _mpr_lifecycle_key_valid(key)
+        // Lifecycle capability guard. While a public API call is executing
+        // its own synchronous internal call graph, every internal caller is
+        // module code passing the module-private lifecycle capability, so the
+        // redundant guard is skipped. Direct calls to underscore helpers run
+        // at trusted depth zero and always perform the full fixed-length
+        // constant-time byte comparison; no externally supplied probe is ever
+        // admitted without it.
+        if _mpr_trusted_depth > 0 then
+            give back yes
         end
-        set mpr_he_scan_length to mpr_he_left_byte_length
-        if mpr_he_right_byte_length > mpr_he_scan_length then
-            set mpr_he_scan_length to mpr_he_right_byte_length
-        end
-        // Defensive bound: at most 4 UTF-8 bytes per permitted character.
-        if mpr_he_left_byte_length > MAX_HANDLE_LENGTH * 4 or mpr_he_right_byte_length > MAX_HANDLE_LENGTH * 4 then
+        if not is_text(key) then
             give back no
         end
-        // Round the scan up to a 4-byte word boundary and zero-pad both
-        // operands to that fixed length. The inner loop then scans every word
-        // and accumulates squared 32-bit word deltas with no content branch.
-        set mpr_he_remainder to mpr_he_scan_length % 4
-        if mpr_he_remainder is not 0 then
-            set mpr_he_scan_length to mpr_he_scan_length + (4 - mpr_he_remainder)
+        if length(key) > MAX_HANDLE_LENGTH then
+            give back no
         end
-        if mpr_he_left_byte_length < mpr_he_scan_length then
-            set mpr_he_left_bytes to chain(mpr_he_left_bytes, bytes.create(mpr_he_scan_length - mpr_he_left_byte_length))
+        give back _mpr_secret_equal(key, _mpr_lifecycle_secret)
+    end
+    to _mpr_secret_equal(left, right)
+        // Fixed-length constant-time comparison for lifecycle capabilities
+        // and HMAC tags. Inputs are bounded before byte conversion, then
+        // every byte position up to the longer operand is folded into an
+        // accumulated difference without early exits on content.
+        if not is_text(left) or not is_text(right) then
+            give back no
         end
-        if mpr_he_right_byte_length < mpr_he_scan_length then
-            set mpr_he_right_bytes to chain(mpr_he_right_bytes, bytes.create(mpr_he_scan_length - mpr_he_right_byte_length))
+        if length(left) > MAX_HANDLE_LENGTH or length(right) > MAX_HANDLE_LENGTH then
+            give back no
         end
-        set mpr_he_index to 0
-        while mpr_he_index < mpr_he_scan_length
-            set mpr_he_left_word to bytes.read_u32_le(mpr_he_left_bytes, mpr_he_index)
-            set mpr_he_right_word to bytes.read_u32_le(mpr_he_right_bytes, mpr_he_index)
-            set mpr_he_delta to mpr_he_left_word - mpr_he_right_word
-            set mpr_he_mismatch to mpr_he_mismatch + mpr_he_delta * mpr_he_delta
-            set mpr_he_index to mpr_he_index + 4
+        set mpr_se_left to bytes.from_text(left)
+        set mpr_se_right to bytes.from_text(right)
+        set mpr_se_left_len to length(mpr_se_left)
+        set mpr_se_right_len to length(mpr_se_right)
+        set mpr_se_i to 0
+        set mpr_se_difference to 0
+        if mpr_se_left_len is mpr_se_right_len then
+            while mpr_se_i < mpr_se_left_len
+                set mpr_se_delta to mpr_se_left[mpr_se_i] - mpr_se_right[mpr_se_i]
+                set mpr_se_difference to mpr_se_difference + mpr_se_delta * mpr_se_delta
+                set mpr_se_i to mpr_se_i + 1
+            end
+            give back mpr_se_difference is 0
         end
-        give back mpr_he_mismatch is 0
+        set mpr_se_length_delta to mpr_se_left_len - mpr_se_right_len
+        set mpr_se_difference to mpr_se_length_delta * mpr_se_length_delta
+        set mpr_se_longest to mpr_se_left_len
+        if mpr_se_right_len > mpr_se_longest then
+            set mpr_se_longest to mpr_se_right_len
+        end
+        while mpr_se_i < mpr_se_longest
+            set mpr_se_a to 0
+            set mpr_se_b to 0
+            if mpr_se_i < mpr_se_left_len then
+                set mpr_se_a to mpr_se_left[mpr_se_i]
+            end
+            if mpr_se_i < mpr_se_right_len then
+                set mpr_se_b to mpr_se_right[mpr_se_i]
+            end
+            set mpr_se_delta to mpr_se_a - mpr_se_b
+            set mpr_se_difference to mpr_se_difference + mpr_se_delta * mpr_se_delta
+            set mpr_se_i to mpr_se_i + 1
+        end
+        if mpr_se_difference is 0 then
+            give back yes
+        end
+        give back no
     end
     to _mpr_empty_bucket_tree()
         // Only 48 list appends: untouched subtrees can share immutable empty
@@ -483,7 +529,7 @@ module media_ppm_raster
         give back _mpr_tree_set_c(tree, mpr_coords, mpr_kept)
     end
     to _mpr_index_ensure(key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
         if length(_mpr_buckets) is 0 then
@@ -492,7 +538,7 @@ module media_ppm_raster
         give back nothing
     end
     to _mpr_retired_ensure(key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer retirement capability is invalid")
         end
         if length(_mpr_retired) is 0 then
@@ -535,7 +581,7 @@ module media_ppm_raster
     to _mpr_raw_index_entry(handle, key)
         // Trusted raw-state reader: authenticated with the module-private
         // lifecycle capability so no external caller can obtain a live entry.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
         if not is_text(handle) or length(handle) is 0 then
@@ -544,11 +590,32 @@ module media_ppm_raster
         if length(handle) > MAX_HANDLE_LENGTH then
             give back nothing
         end
-        _mpr_index_ensure(_mpr_lifecycle_secret)
+        if length(_mpr_buckets) is 0 then
+            give back nothing
+        end
         set mpr_bucket to _mpr_tree_entries(_mpr_buckets, handle)
         for each item in mpr_bucket
             if _mpr_handle_equal(item.handle, handle) then
                 give back item
+            end
+        end
+        give back nothing
+    end
+    to _mpr_index_entry_in(handle, tree, key)
+        // Pure state-aware raw index lookup for transactional plans.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer mutation capability is invalid")
+        end
+        if not is_text(handle) or length(handle) is 0 or length(handle) > MAX_HANDLE_LENGTH then
+            give back nothing
+        end
+        if not is_list(tree) or length(tree) is 0 then
+            give back nothing
+        end
+        set mpr_iei_bucket to _mpr_tree_entries(tree, handle)
+        for each mpr_iei_item in mpr_iei_bucket
+            if _mpr_handle_equal(mpr_iei_item.handle, handle) then
+                give back mpr_iei_item
             end
         end
         give back nothing
@@ -560,9 +627,14 @@ module media_ppm_raster
         _mpr_fail("buffer index capability is invalid")
         give back nothing
     end
-    to _mpr_retired_lookup(handle)
-        // Fast boolean-only tombstone lookup for internal existence checks.
-        if not is_text(handle) or length(handle) is 0 then
+    to _mpr_retired_record_sealed(handle, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer retirement capability is invalid")
+        end
+        if not is_text(handle) then
+            give back nothing
+        end
+        if length(handle) is 0 then
             give back nothing
         end
         if length(handle) > MAX_HANDLE_LENGTH then
@@ -579,14 +651,19 @@ module media_ppm_raster
         end
         give back nothing
     end
+    to _mpr_retired_lookup(handle)
+        // Boolean-only tombstone lookup. Never returns the retired record or
+        // its owner bearer capability to a bare handle probe.
+        give back _mpr_retired_record_sealed(handle, _mpr_lifecycle_secret) is not nothing
+    end
     to _mpr_raw_retired_entry(handle, key)
         // Authenticated raw tombstone reader for lifecycle internals; the
         // returned record exposes the tombstoned owner capability and is only
         // reachable with the module lifecycle secret.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer retirement capability is invalid")
         end
-        give back _mpr_retired_lookup(handle)
+        give back _mpr_retired_record_sealed(handle, key)
     end
     to _mpr_retired_entry(handle)
         // Sealed handle-only tombstone reader: never disclose the retired
@@ -601,7 +678,7 @@ module media_ppm_raster
     to _mpr_handle_is_retired(handle)
         // Boolean-only probe preserved for compatibility: never returns the
         // retired owner capability or any buffer/pixel state.
-        give back _mpr_retired_lookup(handle) is not nothing
+        give back _mpr_retired_lookup(handle)
     end
     to _mpr_handle_is_available(handle)
         if not is_text(handle) or length(handle) is 0 then
@@ -636,7 +713,7 @@ module media_ppm_raster
         give back _mpr_retired_owners[mpr_ri].count
     end
     to _mpr_retired_owner_add(owner, key, handle)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer retirement capability is invalid")
         end
         if not is_text(handle) or length(handle) is 0 or length(handle) > MAX_HANDLE_LENGTH then
@@ -656,7 +733,7 @@ module media_ppm_raster
         give back nothing
     end
     to _mpr_retired_owner_sub(owner, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer retirement capability is invalid")
         end
         set mpr_ri to _mpr_retired_owner_index(owner)
@@ -680,7 +757,7 @@ module media_ppm_raster
         give back nothing
     end
     to _mpr_retired_purge_owner(owner, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer retirement capability is invalid")
         end
         // Purge only this owner's recorded tombstone handles. Cost is O(k) in
@@ -709,14 +786,273 @@ module media_ppm_raster
         set _mpr_retired_owners to chain(take(_mpr_retired_owners, mpr_owner_idx), skip(_mpr_retired_owners, mpr_owner_idx + 1))
         give back nothing
     end
+    to _mpr_retired_owner_index_in(owners, owner)
+        set mpr_roii to 0
+        while mpr_roii < length(owners)
+            if _mpr_handle_equal(owners[mpr_roii].owner, owner) then
+                give back mpr_roii
+            end
+            set mpr_roii to mpr_roii + 1
+        end
+        give back 0 - 1
+    end
+    to _mpr_retired_state_purge(state, owner, key)
+        // Pure tombstone purge used by transactional retirement planning.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer retirement capability is invalid")
+        end
+        set mpr_rsp_idx to _mpr_retired_owner_index_in(state.owners, owner)
+        if mpr_rsp_idx < 0 then
+            give back state
+        end
+        set mpr_rsp_rec to state.owners[mpr_rsp_idx]
+        if mpr_rsp_rec.count is not length(mpr_rsp_rec.handles) then
+            _mpr_fail("buffer retirement ledger is inconsistent")
+        end
+        set mpr_rsp_retired to state.retired
+        for each mpr_rsp_handle in mpr_rsp_rec.handles
+            if length(mpr_rsp_retired) > 0 then
+                set mpr_rsp_retired to _mpr_tree_remove(mpr_rsp_retired, mpr_rsp_handle)
+            end
+        end
+        set mpr_rsp_count to state.count - mpr_rsp_rec.count
+        if mpr_rsp_count < 0 then
+            _mpr_fail("buffer retirement ledger is inconsistent")
+        end
+        set mpr_rsp_owners to chain(take(state.owners, mpr_rsp_idx), skip(state.owners, mpr_rsp_idx + 1))
+        give back {retired: mpr_rsp_retired, count: mpr_rsp_count, owners: mpr_rsp_owners}
+    end
+    to _mpr_retire_plan_many(state, entries, key)
+        // Validate and compute the complete retirement ledger transition
+        // before any module state is mutated. A failure at any entry leaves
+        // the live registry and tombstone ledger untouched. Quota purges are
+        // applied only to pre-existing tombstone records before this batch is
+        // inserted, so a handle retired by the current batch can never lose
+        // its tombstone mid-plan and be resurrected later.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer retirement capability is invalid")
+        end
+        if not is_list(entries) then
+            _mpr_fail("buffer retirement target is invalid")
+        end
+        if not is_record(state) then
+            _mpr_fail("buffer retirement ledger is inconsistent")
+        end
+        if not ("buckets" is in keys(state)) or not ("retired" is in keys(state)) or not ("count" is in keys(state)) or not ("owners" is in keys(state)) then
+            _mpr_fail("buffer retirement ledger is inconsistent")
+        end
+        set mpr_rpm_retired to state.retired
+        set mpr_rpm_count to state.count
+        set mpr_rpm_owners to state.owners
+        if not _mpr_is_whole(mpr_rpm_count) or mpr_rpm_count < 0 or mpr_rpm_count > MAX_RETIRED_HANDLES then
+            _mpr_fail("buffer retirement ledger is inconsistent")
+        end
+        if not is_list(mpr_rpm_owners) or length(mpr_rpm_owners) > MAX_RETIRED_OWNER_SCOPES then
+            _mpr_fail("buffer retirement ledger is inconsistent")
+        end
+        if length(mpr_rpm_retired) is 0 then
+            if mpr_rpm_count is not 0 then
+                _mpr_fail("buffer retirement ledger is inconsistent")
+            end
+            set mpr_rpm_retired to _mpr_empty_bucket_tree()
+        end
+        // Single-entry fast path (delete_buffer hot loop): there is no
+        // mid-batch state to protect, so retain the compact transactional
+        // plan while still validating every field before mutation.
+        if length(entries) is 1 then
+            set mpr_rpm_entry to entries[0]
+            if not is_record(mpr_rpm_entry) or not ("handle" is in keys(mpr_rpm_entry)) or not ("owner" is in keys(mpr_rpm_entry)) then
+                _mpr_fail("buffer retirement target is invalid")
+            end
+            set mpr_rpm_handle to mpr_rpm_entry.handle
+            set mpr_rpm_owner to mpr_rpm_entry.owner
+            if not is_text(mpr_rpm_handle) or length(mpr_rpm_handle) is 0 or length(mpr_rpm_handle) > MAX_HANDLE_LENGTH then
+                _mpr_fail("buffer retirement target is invalid")
+            end
+            if not is_text(mpr_rpm_owner) or length(mpr_rpm_owner) is 0 or length(mpr_rpm_owner) > MAX_OWNER_LENGTH then
+                _mpr_fail("owner capability is invalid")
+            end
+            set mpr_rpm_live to _mpr_index_entry_in(mpr_rpm_handle, state.buckets, _mpr_lifecycle_secret)
+            if mpr_rpm_live is nothing then
+                _mpr_fail("buffer retirement target is not live")
+            end
+            if not _mpr_handle_equal(mpr_rpm_live.owner, mpr_rpm_owner) then
+                _mpr_fail("buffer retirement target is not live")
+            end
+            set mpr_rpm_bucket to _mpr_tree_entries(mpr_rpm_retired, mpr_rpm_handle)
+            for each mpr_rpm_existing in mpr_rpm_bucket
+                if _mpr_handle_equal(mpr_rpm_existing.handle, mpr_rpm_handle) then
+                    _mpr_fail("buffer retirement ledger is inconsistent")
+                end
+            end
+            set mpr_rpm_idx to _mpr_retired_owner_index_in(mpr_rpm_owners, mpr_rpm_owner)
+            if mpr_rpm_idx < 0 and length(mpr_rpm_owners) >= MAX_RETIRED_OWNER_SCOPES then
+                set mpr_rpm_state to _mpr_retired_state_purge({retired: mpr_rpm_retired, count: mpr_rpm_count, owners: mpr_rpm_owners}, mpr_rpm_owners[0].owner, key)
+                set mpr_rpm_retired to mpr_rpm_state.retired
+                set mpr_rpm_count to mpr_rpm_state.count
+                set mpr_rpm_owners to mpr_rpm_state.owners
+                set mpr_rpm_idx to _mpr_retired_owner_index_in(mpr_rpm_owners, mpr_rpm_owner)
+            end
+            if mpr_rpm_idx >= 0 then
+                if mpr_rpm_owners[mpr_rpm_idx].count >= MAX_RETIRED_PER_OWNER then
+                    set mpr_rpm_state to _mpr_retired_state_purge({retired: mpr_rpm_retired, count: mpr_rpm_count, owners: mpr_rpm_owners}, mpr_rpm_owner, key)
+                    set mpr_rpm_retired to mpr_rpm_state.retired
+                    set mpr_rpm_count to mpr_rpm_state.count
+                    set mpr_rpm_owners to mpr_rpm_state.owners
+                    set mpr_rpm_idx to 0 - 1
+                end
+            end
+            if mpr_rpm_count >= MAX_RETIRED_HANDLES then
+                if length(mpr_rpm_owners) is 0 then
+                    _mpr_fail("buffer retirement ledger is inconsistent")
+                end
+                set mpr_rpm_state to _mpr_retired_state_purge({retired: mpr_rpm_retired, count: mpr_rpm_count, owners: mpr_rpm_owners}, mpr_rpm_owners[0].owner, key)
+                set mpr_rpm_retired to mpr_rpm_state.retired
+                set mpr_rpm_count to mpr_rpm_state.count
+                set mpr_rpm_owners to mpr_rpm_state.owners
+            end
+            set mpr_rpm_retired to _mpr_tree_put(mpr_rpm_retired, mpr_rpm_handle, {handle: mpr_rpm_handle, owner: mpr_rpm_owner})
+            set mpr_rpm_count to mpr_rpm_count + 1
+            set mpr_rpm_idx to _mpr_retired_owner_index_in(mpr_rpm_owners, mpr_rpm_owner)
+            if mpr_rpm_idx < 0 then
+                append("mpr_rpm_owners", {owner: mpr_rpm_owner, count: 1, handles: [mpr_rpm_handle]})
+            else
+                set mpr_rpm_old to mpr_rpm_owners[mpr_rpm_idx]
+                if not _mpr_is_whole(mpr_rpm_old.count) or mpr_rpm_old.count < 0 or mpr_rpm_old.count is not length(mpr_rpm_old.handles) then
+                    _mpr_fail("buffer retirement ledger is inconsistent")
+                end
+                set mpr_rpm_new to {owner: mpr_rpm_old.owner, count: mpr_rpm_old.count + 1, handles: chain(mpr_rpm_old.handles, [mpr_rpm_handle])}
+                set mpr_rpm_owners to chain(take(mpr_rpm_owners, mpr_rpm_idx), [mpr_rpm_new], skip(mpr_rpm_owners, mpr_rpm_idx + 1))
+            end
+            give back {retired: mpr_rpm_retired, count: mpr_rpm_count, owners: mpr_rpm_owners}
+        end
+        // Validate every entry and group new retirements by owner before any
+        // capacity purge runs. Duplicate targets (including within this
+        // batch) fail closed while the plan is still pure.
+        set mpr_rpm_prepared to []
+        set mpr_rpm_touched to []
+        set mpr_rpm_seen to mpr_rpm_retired
+        for each mpr_rpm_entry in entries
+            if not is_record(mpr_rpm_entry) or not ("handle" is in keys(mpr_rpm_entry)) or not ("owner" is in keys(mpr_rpm_entry)) then
+                _mpr_fail("buffer retirement target is invalid")
+            end
+            set mpr_rpm_handle to mpr_rpm_entry.handle
+            set mpr_rpm_owner to mpr_rpm_entry.owner
+            if not is_text(mpr_rpm_handle) or length(mpr_rpm_handle) is 0 or length(mpr_rpm_handle) > MAX_HANDLE_LENGTH then
+                _mpr_fail("buffer retirement target is invalid")
+            end
+            if not is_text(mpr_rpm_owner) or length(mpr_rpm_owner) is 0 or length(mpr_rpm_owner) > MAX_OWNER_LENGTH then
+                _mpr_fail("owner capability is invalid")
+            end
+            set mpr_rpm_live to _mpr_index_entry_in(mpr_rpm_handle, state.buckets, _mpr_lifecycle_secret)
+            if mpr_rpm_live is nothing then
+                _mpr_fail("buffer retirement target is not live")
+            end
+            if not _mpr_handle_equal(mpr_rpm_live.owner, mpr_rpm_owner) then
+                _mpr_fail("buffer retirement target is not live")
+            end
+            set mpr_rpm_bucket to _mpr_tree_entries(mpr_rpm_seen, mpr_rpm_handle)
+            for each mpr_rpm_existing in mpr_rpm_bucket
+                if _mpr_handle_equal(mpr_rpm_existing.handle, mpr_rpm_handle) then
+                    _mpr_fail("buffer retirement ledger is inconsistent")
+                end
+            end
+            set mpr_rpm_seen to _mpr_tree_put(mpr_rpm_seen, mpr_rpm_handle, {handle: mpr_rpm_handle, owner: mpr_rpm_owner})
+            append("mpr_rpm_prepared", {handle: mpr_rpm_handle, owner: mpr_rpm_owner})
+            set mpr_rpm_tidx to _mpr_retired_owner_index_in(mpr_rpm_touched, mpr_rpm_owner)
+            if mpr_rpm_tidx < 0 then
+                append("mpr_rpm_touched", {owner: mpr_rpm_owner, count: 1, handles: []})
+            else
+                set mpr_rpm_told to mpr_rpm_touched[mpr_rpm_tidx]
+                set mpr_rpm_tnew to {owner: mpr_rpm_told.owner, count: mpr_rpm_told.count + 1, handles: []}
+                set mpr_rpm_touched to chain(take(mpr_rpm_touched, mpr_rpm_tidx), [mpr_rpm_tnew], skip(mpr_rpm_touched, mpr_rpm_tidx + 1))
+            end
+        end
+        if length(mpr_rpm_touched) > MAX_RETIRED_OWNER_SCOPES then
+            _mpr_fail("buffer retirement ledger is inconsistent")
+        end
+        for each mpr_rpm_trec in mpr_rpm_touched
+            if not _mpr_is_whole(mpr_rpm_trec.count) or mpr_rpm_trec.count < 1 or mpr_rpm_trec.count > MAX_RETIRED_PER_OWNER then
+                _mpr_fail("buffer retirement ledger is inconsistent")
+            end
+        end
+        // Reserve one owner-scope ledger slot per touched owner, evicting
+        // only pre-existing owner records when the global scope cap is full.
+        for each mpr_rpm_trec in mpr_rpm_touched
+            if _mpr_retired_owner_index_in(mpr_rpm_owners, mpr_rpm_trec.owner) < 0 then
+                if length(mpr_rpm_owners) >= MAX_RETIRED_OWNER_SCOPES then
+                    if length(mpr_rpm_owners) is 0 then
+                        _mpr_fail("buffer retirement ledger is inconsistent")
+                    end
+                    set mpr_rpm_state to _mpr_retired_state_purge({retired: mpr_rpm_retired, count: mpr_rpm_count, owners: mpr_rpm_owners}, mpr_rpm_owners[0].owner, key)
+                    set mpr_rpm_retired to mpr_rpm_state.retired
+                    set mpr_rpm_count to mpr_rpm_state.count
+                    set mpr_rpm_owners to mpr_rpm_state.owners
+                end
+                append("mpr_rpm_owners", {owner: mpr_rpm_trec.owner, count: 0, handles: []})
+            end
+        end
+        // Per-owner quota: purge only the owner's pre-existing tombstones when
+        // the incoming batch would overflow its cap, then the whole batch fits.
+        for each mpr_rpm_trec in mpr_rpm_touched
+            set mpr_rpm_idx to _mpr_retired_owner_index_in(mpr_rpm_owners, mpr_rpm_trec.owner)
+            if mpr_rpm_idx < 0 then
+                _mpr_fail("buffer retirement ledger is inconsistent")
+            end
+            if not _mpr_is_whole(mpr_rpm_owners[mpr_rpm_idx].count) or mpr_rpm_owners[mpr_rpm_idx].count < 0 then
+                _mpr_fail("buffer retirement ledger is inconsistent")
+            end
+            if mpr_rpm_owners[mpr_rpm_idx].count + mpr_rpm_trec.count > MAX_RETIRED_PER_OWNER then
+                set mpr_rpm_state to _mpr_retired_state_purge({retired: mpr_rpm_retired, count: mpr_rpm_count, owners: mpr_rpm_owners}, mpr_rpm_trec.owner, key)
+                set mpr_rpm_retired to mpr_rpm_state.retired
+                set mpr_rpm_count to mpr_rpm_state.count
+                set mpr_rpm_owners to mpr_rpm_state.owners
+            end
+        end
+        // Global quota: purge pre-existing owner records until the new batch
+        // fits within MAX_RETIRED_HANDLES. The batch itself is never purged.
+        while mpr_rpm_count + length(mpr_rpm_prepared) > MAX_RETIRED_HANDLES
+            if length(mpr_rpm_owners) is 0 then
+                _mpr_fail("buffer retirement ledger is inconsistent")
+            end
+            set mpr_rpm_state to _mpr_retired_state_purge({retired: mpr_rpm_retired, count: mpr_rpm_count, owners: mpr_rpm_owners}, mpr_rpm_owners[0].owner, key)
+            set mpr_rpm_retired to mpr_rpm_state.retired
+            set mpr_rpm_count to mpr_rpm_state.count
+            set mpr_rpm_owners to mpr_rpm_state.owners
+        end
+        // All capacity preconditions hold: insert the complete batch and
+        // update its per-owner ledgers without further purges.
+        for each mpr_rpm_item in mpr_rpm_prepared
+            set mpr_rpm_handle to mpr_rpm_item.handle
+            set mpr_rpm_owner to mpr_rpm_item.owner
+            set mpr_rpm_retired to _mpr_tree_put(mpr_rpm_retired, mpr_rpm_handle, {handle: mpr_rpm_handle, owner: mpr_rpm_owner})
+            set mpr_rpm_count to mpr_rpm_count + 1
+            set mpr_rpm_idx to _mpr_retired_owner_index_in(mpr_rpm_owners, mpr_rpm_owner)
+            if mpr_rpm_idx < 0 then
+                append("mpr_rpm_owners", {owner: mpr_rpm_owner, count: 1, handles: [mpr_rpm_handle]})
+            else
+                set mpr_rpm_old to mpr_rpm_owners[mpr_rpm_idx]
+                if not _mpr_is_whole(mpr_rpm_old.count) or mpr_rpm_old.count < 0 or mpr_rpm_old.count is not length(mpr_rpm_old.handles) then
+                    _mpr_fail("buffer retirement ledger is inconsistent")
+                end
+                set mpr_rpm_new to {owner: mpr_rpm_old.owner, count: mpr_rpm_old.count + 1, handles: chain(mpr_rpm_old.handles, [mpr_rpm_handle])}
+                set mpr_rpm_owners to chain(take(mpr_rpm_owners, mpr_rpm_idx), [mpr_rpm_new], skip(mpr_rpm_owners, mpr_rpm_idx + 1))
+            end
+        end
+        give back {retired: mpr_rpm_retired, count: mpr_rpm_count, owners: mpr_rpm_owners}
+    end
     to _mpr_retire(handle, key, owner)
         // Tombstone mutation is a lifecycle-only capability. A direct call to
         // this underscore helper without the private capability, or targeting
-        // a non-live handle/other owner, must fail closed.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        // a non-live handle/other owner, must fail closed. The complete
+        // retirement plan is validated before the ledger is committed.
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer retirement capability is invalid")
         end
         if not is_text(handle) or length(handle) is 0 then
+            _mpr_fail("buffer retirement target is invalid")
+        end
+        if length(handle) > MAX_HANDLE_LENGTH then
             _mpr_fail("buffer retirement target is invalid")
         end
         if owner is nothing or owner is "default" then
@@ -725,46 +1061,18 @@ module media_ppm_raster
             if not is_text(owner) then
                 _mpr_fail("owner capability is invalid")
             end
-            if length(owner) is 0 or length(owner) > MAX_OWNER_LENGTH or not _mpr_is_uuid_shaped(owner) then
+            if length(owner) is 0 or length(owner) > MAX_OWNER_LENGTH then
+                _mpr_fail("owner capability is invalid")
+            end
+            if not _mpr_is_uuid_shaped(owner) then
                 _mpr_fail("owner capability is invalid")
             end
             set mpr_owner_value to owner
         end
-        // Validate the live capability record before touching the tombstone
-        // ledger. Lifecycle callers retire before committing live removal, so
-        // the target must still be live and owned by the caller.
-        set mpr_live_entry to _mpr_raw_index_entry(handle, _mpr_lifecycle_secret)
-        if mpr_live_entry is nothing then
-            _mpr_fail("buffer retirement target is not live")
-        end
-        if not _mpr_handle_equal(mpr_live_entry.owner, mpr_owner_value) then
-            _mpr_fail("buffer retirement target is not live")
-        end
-        if _mpr_handle_is_retired(handle) then
-            _mpr_fail("buffer retirement ledger is inconsistent")
-        end
-        _mpr_retired_ensure(_mpr_lifecycle_secret)
-        set mpr_owner_idx to _mpr_retired_owner_index(mpr_owner_value)
-        if mpr_owner_idx < 0 and length(_mpr_retired_owners) >= MAX_RETIRED_OWNER_SCOPES then
-            set mpr_scope_owner to _mpr_retired_owners[0].owner
-            _mpr_retired_purge_owner(mpr_scope_owner, _mpr_lifecycle_secret)
-            set mpr_owner_idx to _mpr_retired_owner_index(mpr_owner_value)
-        end
-        if mpr_owner_idx >= 0 then
-            if _mpr_retired_owners[mpr_owner_idx].count >= MAX_RETIRED_PER_OWNER then
-                _mpr_retired_purge_owner(mpr_owner_value, _mpr_lifecycle_secret)
-                set mpr_owner_idx to 0 - 1
-            end
-        end
-        if _mpr_retired_count >= MAX_RETIRED_HANDLES then
-            if length(_mpr_retired_owners) is 0 then
-                _mpr_fail("buffer retirement ledger is inconsistent")
-            end
-            _mpr_retired_purge_owner(_mpr_retired_owners[0].owner, _mpr_lifecycle_secret)
-        end
-        set _mpr_retired to _mpr_tree_put(_mpr_retired, handle, {handle: handle, owner: mpr_owner_value})
-        set _mpr_retired_count to _mpr_retired_count + 1
-        _mpr_retired_owner_add(mpr_owner_value, _mpr_lifecycle_secret, handle)
+        set mpr_retire_state to _mpr_retire_plan_many({buckets: _mpr_buckets, retired: _mpr_retired, count: _mpr_retired_count, owners: _mpr_retired_owners}, [{handle: handle, owner: mpr_owner_value}], _mpr_lifecycle_secret)
+        set _mpr_retired to mpr_retire_state.retired
+        set _mpr_retired_count to mpr_retire_state.count
+        set _mpr_retired_owners to mpr_retire_state.owners
         give back nothing
     end
     to _mpr_next_seq_hex()
@@ -786,8 +1094,8 @@ module media_ppm_raster
         _mpr_fail("buffer handle namespace exhausted")
         give back ""
     end
-    to _mpr_new_handle(key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+    to _mpr_plan_new_handle(key)
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer handle capability is invalid")
         end
         set mpr_attempt to 0
@@ -808,14 +1116,18 @@ module media_ppm_raster
             end
             set mpr_candidate to text.slice(mpr_raw_uuid, 0, 24) + mpr_seq_hex
             if _mpr_handle_is_available(mpr_candidate) then
-                set _mpr_next_handle_seq to mpr_seq
-                set _mpr_next_handle_hex to mpr_seq_hex
-                give back mpr_candidate
+                give back {handle: mpr_candidate, next_handle_seq: mpr_seq, next_handle_hex: mpr_seq_hex}
             end
             set mpr_attempt to mpr_attempt + 1
         end
         _mpr_fail("could not allocate a unique buffer handle")
-        give back ""
+        give back {handle: "", next_handle_seq: 0, next_handle_hex: "000000000000"}
+    end
+    to _mpr_new_handle(key)
+        set mpr_new_handle_plan to _mpr_plan_new_handle(key)
+        set _mpr_next_handle_seq to mpr_new_handle_plan.next_handle_seq
+        set _mpr_next_handle_hex to mpr_new_handle_plan.next_handle_hex
+        give back mpr_new_handle_plan.handle
     end
     to _mpr_is_uuid_shaped(value)
         if not is_text(value) then
@@ -860,44 +1172,85 @@ module media_ppm_raster
     to _mpr_owner_hmac_prepare(key)
         // Reachable helper: require the lifecycle capability so external
         // callers cannot drive key-pad preparation directly.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner capability digest capability is invalid")
         end
         _mpr_owner_hmac_prepare_internal(key)
         give back nothing
     end
     to _mpr_owner_hmac_prepare_internal(key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner capability digest capability is invalid")
         end
         if length(_mpr_owner_hmac_ipad) is 64 then
             give back nothing
         end
-        set mpr_key_bytes to hex.decode(_mpr_owner_hmac_key)
-        if length(mpr_key_bytes) is not 32 then
+        set mpr_hp_pads to _mpr_hmac_pads_for_hex(_mpr_owner_hmac_key)
+        set _mpr_owner_hmac_ipad to mpr_hp_pads.ipad
+        set _mpr_owner_hmac_opad to mpr_hp_pads.opad
+        give back nothing
+    end
+    to _mpr_hmac_pads_for_hex(key_hex)
+        // Pure HMAC-SHA256 key-pad derivation for a 32-byte (64-hex) key.
+        // RFC 2104 pads the key to the 64-byte SHA-256 block unconditionally;
+        // the earlier always-true <64 conditional is intentionally gone.
+        if not is_text(key_hex) or length(key_hex) is not 64 then
             _mpr_fail("owner capability digest is invalid")
         end
-        if length(mpr_key_bytes) < 64 then
-            set mpr_key_bytes to chain(mpr_key_bytes, bytes.create(64 - length(mpr_key_bytes)))
+        set mpr_hp_key_bytes to hex.decode(key_hex)
+        if length(mpr_hp_key_bytes) is not 32 then
+            _mpr_fail("owner capability digest is invalid")
         end
-        set mpr_ipad to []
-        set mpr_opad to []
-        set mpr_pad_i to 0
-        while mpr_pad_i < 64
-            set mpr_pad_byte to mpr_key_bytes[mpr_pad_i]
-            append("mpr_ipad", _mpr_xor_byte(mpr_pad_byte, 54))
-            append("mpr_opad", _mpr_xor_byte(mpr_pad_byte, 92))
-            set mpr_pad_i to mpr_pad_i + 1
+        set mpr_hp_key_bytes to chain(mpr_hp_key_bytes, bytes.create(32))
+        set mpr_hp_ipad to []
+        set mpr_hp_opad to []
+        set mpr_hp_i to 0
+        while mpr_hp_i < 64
+            set mpr_hp_byte to mpr_hp_key_bytes[mpr_hp_i]
+            append("mpr_hp_ipad", _mpr_xor_byte(mpr_hp_byte, 54))
+            append("mpr_hp_opad", _mpr_xor_byte(mpr_hp_byte, 92))
+            set mpr_hp_i to mpr_hp_i + 1
         end
-        set _mpr_owner_hmac_ipad to mpr_ipad
-        set _mpr_owner_hmac_opad to mpr_opad
-        give back nothing
+        give back {ipad: mpr_hp_ipad, opad: mpr_hp_opad}
+    end
+    to _mpr_mint_owner_token(epoch_text, seq_hex, ipad, opad)
+        // Pure token derivation used both by new_owner and by atomic epoch
+        // recovery pre-planning. Validates every input before any work so a
+        // recovery commit can never fail after wiping live state.
+        if not is_text(epoch_text) or length(epoch_text) is 0 or length(epoch_text) > 32 then
+            _mpr_fail("owner capability digest is invalid")
+        end
+        if not is_text(seq_hex) or length(seq_hex) is not 12 then
+            _mpr_fail("owner capability digest is invalid")
+        end
+        if not is_list(ipad) or not is_list(opad) or length(ipad) is not 64 or length(opad) is not 64 then
+            _mpr_fail("owner capability digest is invalid")
+        end
+        set mpr_mt_message to "mpr-owner-v3|" + epoch_text + "|" + seq_hex
+        set mpr_mt_inner to chain(ipad, bytes.from_text(mpr_mt_message))
+        set mpr_mt_inner_hex to hash.sha256(mpr_mt_inner)
+        if not is_text(mpr_mt_inner_hex) or length(mpr_mt_inner_hex) is not 64 then
+            _mpr_fail("owner capability digest is invalid")
+        end
+        set mpr_mt_outer to chain(opad, hex.decode(mpr_mt_inner_hex))
+        set mpr_mt_outer_hex to hash.sha256(mpr_mt_outer)
+        if not is_text(mpr_mt_outer_hex) or length(mpr_mt_outer_hex) is not 64 then
+            _mpr_fail("owner capability digest is invalid")
+        end
+        set mpr_mt_tag to text.slice(mpr_mt_outer_hex, 0, 20)
+        set mpr_mt_seq_low to text.slice(seq_hex, 4, 8)
+        set mpr_mt_seq_high to text.slice(seq_hex, 0, 4)
+        set mpr_mt_token to mpr_mt_seq_low + "-" + text.slice(mpr_mt_tag, 0, 4) + "-" + text.slice(mpr_mt_tag, 4, 4) + "-" + text.slice(mpr_mt_tag, 8, 4) + "-" + text.slice(mpr_mt_tag, 12, 8) + mpr_mt_seq_high
+        if mpr_mt_token is "default" then
+            _mpr_fail("owner capability digest is invalid")
+        end
+        give back mpr_mt_token
     end
     to _mpr_owner_hmac_hex(message, key)
         // Real HMAC-SHA256 (RFC 2104) over the module-private CSPRNG secret.
         // Reachable helper: require the lifecycle capability before hashing so
         // direct callers cannot use it as an unauthenticated MAC oracle.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner capability digest capability is invalid")
         end
         give back _mpr_owner_hmac_hex_internal(message, key)
@@ -905,7 +1258,7 @@ module media_ppm_raster
     to _mpr_owner_hmac_hex_internal(message, key)
         // Internal MAC path: sealed with the lifecycle capability so direct
         // external calls cannot use it as an unauthenticated MAC oracle.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner capability digest capability is invalid")
         end
         // Reject malformed or oversized messages before any digest work so
@@ -935,7 +1288,7 @@ module media_ppm_raster
         // The 24 hex characters fit the UUID-shaped 36-character token while
         // replacing the old homegrown 48-bit MAC. Requires the lifecycle
         // capability so the tag can never be obtained through a public oracle.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner capability digest capability is invalid")
         end
         give back _mpr_owner_mac_hex_internal(prefix, key)
@@ -943,13 +1296,24 @@ module media_ppm_raster
     to _mpr_owner_mac_hex_internal(prefix, key)
         // Sealed internal tag derivation; includes the authenticated epoch so
         // rotating the epoch invalidates every previously issued capability.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner capability digest capability is invalid")
         end
         if not is_text(prefix) or length(prefix) is 0 or length(prefix) > MAX_OWNER_LENGTH then
             _mpr_fail("owner capability digest is invalid")
         end
         give back text.slice(_mpr_owner_hmac_hex_internal("mpr-owner-v2|" + _mpr_owner_epoch_text + "|" + prefix, key), 0, 24)
+    end
+    to _mpr_owner_mac_hex_extended_internal(full_prefix, key)
+        // 80-bit tag over the 48-bit owner sequence split across the UUID
+        // prefix and trailing tag group. Requires the lifecycle capability.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner capability digest capability is invalid")
+        end
+        if not is_text(full_prefix) or length(full_prefix) is not 12 then
+            _mpr_fail("owner capability digest is invalid")
+        end
+        give back text.slice(_mpr_owner_hmac_hex_internal("mpr-owner-v3|" + _mpr_owner_epoch_text + "|" + full_prefix, key), 0, 20)
     end
     to _mpr_allocation_for(handle)
         set mpr_entry to _mpr_raw_index_entry(handle, _mpr_lifecycle_secret)
@@ -964,18 +1328,31 @@ module media_ppm_raster
         end
         give back mpr_entry.pixels + 0
     end
+    to _mpr_owner_touched(entry)
+        if not is_record(entry) then
+            _mpr_fail("buffer owner ledger is inconsistent")
+        end
+        if not ("touched" is in keys(entry)) then
+            _mpr_fail("buffer owner ledger is inconsistent")
+        end
+        set mpr_ot_value to entry.touched
+        if not _mpr_is_whole(mpr_ot_value) then
+            _mpr_fail("buffer owner ledger is inconsistent")
+        end
+        if mpr_ot_value < 0 or mpr_ot_value > MAX_SAFE_INTEGER then
+            _mpr_fail("buffer owner ledger is inconsistent")
+        end
+        give back mpr_ot_value + 0
+    end
     to _mpr_copy_owner_entry(entry)
         if not is_record(entry) then
             _mpr_fail("buffer owner ledger is inconsistent")
         end
-        set mpr_copy_touched to 0
-        if "touched" is in keys(entry) and is_number(entry.touched) then
-            set mpr_copy_touched to entry.touched
-        end
+        set mpr_copy_touched to _mpr_owner_touched(entry)
         give back {handle: entry.handle, owner: entry.owner, pixels: entry.pixels, buffers: entry.buffers, handles: _mpr_copy_values(entry.handles), touched: mpr_copy_touched}
     end
     to _mpr_raw_owner_entry(owner, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
         // Validate the shape and length before any owner hashing so direct
@@ -1001,19 +1378,55 @@ module media_ppm_raster
                 if not is_list(mpr_oe_entry.handles) or length(mpr_oe_entry.handles) is not mpr_oe_entry.buffers then
                     _mpr_fail("buffer owner ledger is inconsistent")
                 end
+                _mpr_owner_touched(mpr_oe_entry)
                 give back mpr_oe_entry
             end
         end
         give back nothing
     end
-    to _mpr_clear_owner_scope(mpr_owner_value, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+    to _mpr_raw_owner_entry_in(owner, tree, key)
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
-        set mpr_owner_rec to _mpr_raw_owner_entry(mpr_owner_value, _mpr_lifecycle_secret)
-        if mpr_owner_rec is nothing then
+        if not is_text(owner) or length(owner) is 0 or length(owner) > MAX_OWNER_LENGTH then
             give back nothing
         end
+        if not is_list(tree) or length(tree) is 0 then
+            give back nothing
+        end
+        set mpr_oei_bucket to _mpr_owner_tree_entries(tree, owner)
+        for each mpr_oei_entry in mpr_oei_bucket
+            if _mpr_handle_equal(mpr_oei_entry.handle, owner) then
+                if not _mpr_handle_equal(mpr_oei_entry.owner, owner) then
+                    _mpr_fail("owner index is inconsistent")
+                end
+                if not _mpr_is_whole(mpr_oei_entry.pixels) or mpr_oei_entry.pixels < 0 then
+                    _mpr_fail("buffer owner ledger is inconsistent")
+                end
+                if not _mpr_is_whole(mpr_oei_entry.buffers) or mpr_oei_entry.buffers < 0 then
+                    _mpr_fail("buffer owner ledger is inconsistent")
+                end
+                if not is_list(mpr_oei_entry.handles) or length(mpr_oei_entry.handles) is not mpr_oei_entry.buffers then
+                    _mpr_fail("buffer owner ledger is inconsistent")
+                end
+                _mpr_owner_touched(mpr_oei_entry)
+                give back mpr_oei_entry
+            end
+        end
+        give back nothing
+    end
+    to _mpr_clear_owner_scope_state(mpr_owner_value, key, state)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer mutation capability is invalid")
+        end
+        set mpr_owner_rec to _mpr_raw_owner_entry_in(mpr_owner_value, state.owner_buckets, _mpr_lifecycle_secret)
+        if mpr_owner_rec is nothing then
+            give back state
+        end
+        // Validate the owner-local ledger timestamp strictly: a missing or
+        // malformed touched field fails closed instead of looking infinitely
+        // idle at every reclamation cutoff.
+        _mpr_owner_touched(mpr_owner_rec)
         if length(mpr_owner_rec.handles) is not mpr_owner_rec.buffers then
             _mpr_fail("buffer owner ledger is inconsistent")
         end
@@ -1021,7 +1434,7 @@ module media_ppm_raster
         set mpr_released to 0
         // Validate the complete owner-local ledger before mutating anything.
         for each mpr_handle_value in mpr_owner_rec.handles
-            set mpr_item_entry to _mpr_raw_index_entry(mpr_handle_value, _mpr_lifecycle_secret)
+            set mpr_item_entry to _mpr_index_entry_in(mpr_handle_value, state.buckets, _mpr_lifecycle_secret)
             if mpr_item_entry is nothing then
                 _mpr_fail("buffer allocation ledger is inconsistent")
             end
@@ -1034,7 +1447,10 @@ module media_ppm_raster
             if not _mpr_handle_equal(mpr_item_entry.buffer.handle, mpr_handle_value) then
                 _mpr_fail("buffer allocation ledger is inconsistent")
             end
-            set mpr_pix to _mpr_allocation_for(mpr_handle_value)
+            if not _mpr_is_whole(mpr_item_entry.pixels) or mpr_item_entry.pixels < 0 or mpr_item_entry.pixels > MAX_PIXELS then
+                _mpr_fail("buffer allocation ledger is inconsistent")
+            end
+            set mpr_pix to mpr_item_entry.pixels + 0
             if mpr_item_entry.pixels is not mpr_pix then
                 _mpr_fail("buffer allocation ledger is inconsistent")
             end
@@ -1047,31 +1463,102 @@ module media_ppm_raster
         if mpr_released is not mpr_owner_rec.pixels then
             _mpr_fail("buffer owner ledger is inconsistent")
         end
-        if _mpr_live_buffers < mpr_owner_rec.buffers then
+        if state.live_buffers < mpr_owner_rec.buffers then
             _mpr_fail("buffer allocation ledger is inconsistent")
         end
-        set mpr_total_next to _mpr_total_pixels - mpr_released
+        set mpr_total_next to state.total_pixels - mpr_released
         if mpr_total_next < 0 then
             _mpr_fail("buffer allocation ledger is inconsistent")
         end
-        // Retire all capability handles while they are still live, then
-        // remove only this owner's entries from the handle buckets. Cost is
-        // proportional to this owner's buffers, never all live state.
-        set mpr_clear_buffers_count to length(mpr_retire_handles)
-        set mpr_clear_owner_name to mpr_owner_value
+        set mpr_retire_entries to []
         for each mpr_handle_value in mpr_retire_handles
-            _mpr_retire(mpr_handle_value, _mpr_lifecycle_secret, mpr_clear_owner_name)
+            append("mpr_retire_entries", {handle: mpr_handle_value, owner: mpr_owner_value})
         end
+        // Plan every retirement and index removal before committing state.
+        set mpr_retire_next to _mpr_retire_plan_many({buckets: state.buckets, retired: state.retired, count: state.retired_count, owners: state.retired_owners}, mpr_retire_entries, _mpr_lifecycle_secret)
+        set mpr_new_buckets to state.buckets
         for each mpr_handle_value in mpr_retire_handles
-            set _mpr_buckets to _mpr_tree_remove(_mpr_buckets, mpr_handle_value)
+            if length(mpr_new_buckets) > 0 then
+                set mpr_new_buckets to _mpr_tree_remove(mpr_new_buckets, mpr_handle_value)
+            else
+                _mpr_fail("buffer allocation ledger is inconsistent")
+            end
         end
-        set _mpr_owner_buckets to _mpr_owner_tree_remove(_mpr_owner_buckets, mpr_clear_owner_name)
-        set _mpr_total_pixels to mpr_total_next
-        set _mpr_live_buffers to _mpr_live_buffers - mpr_clear_buffers_count
-        set _mpr_live_owner_scopes to _mpr_live_owner_scopes - 1
-        if not _mpr_is_uuid_shaped(mpr_clear_owner_name) then
-            set _mpr_legacy_owner_scopes to _mpr_legacy_owner_scopes - 1
+        set mpr_new_owner_buckets to state.owner_buckets
+        if length(mpr_new_owner_buckets) > 0 then
+            set mpr_new_owner_buckets to _mpr_owner_tree_remove(mpr_new_owner_buckets, mpr_owner_value)
+        else
+            _mpr_fail("buffer owner ledger is inconsistent")
         end
+        set mpr_next_scopes to state.live_owner_scopes - 1
+        if mpr_next_scopes < 0 then
+            _mpr_fail("buffer owner ledger is inconsistent")
+        end
+        set mpr_next_legacy to state.legacy_owner_scopes
+        if not _mpr_is_uuid_shaped(mpr_owner_value) then
+            set mpr_next_legacy to state.legacy_owner_scopes - 1
+            if mpr_next_legacy < 0 then
+                _mpr_fail("buffer owner ledger is inconsistent")
+            end
+        end
+        give back {buckets: mpr_new_buckets, owner_buckets: mpr_new_owner_buckets, total_pixels: mpr_total_next, live_buffers: state.live_buffers - length(mpr_retire_handles), live_owner_scopes: mpr_next_scopes, legacy_owner_scopes: mpr_next_legacy, retired: mpr_retire_next.retired, retired_count: mpr_retire_next.count, retired_owners: mpr_retire_next.owners, cleared_owner: mpr_owner_value, cleared_buffers: length(mpr_retire_handles)}
+    end
+    to _mpr_commit_state(state, key)
+        // Sealed atomic global-state commit. Validate both the lifecycle
+        // capability and the complete ledger shape before touching any global.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer mutation capability is invalid")
+        end
+        if not is_record(state) then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        for each mpr_cs_key in ["buckets", "owner_buckets", "total_pixels", "live_buffers", "live_owner_scopes", "legacy_owner_scopes", "retired", "retired_count", "retired_owners"]
+            if not (mpr_cs_key is in keys(state)) then
+                _mpr_fail("buffer ledger state is invalid")
+            end
+        end
+        if not is_list(state.buckets) or not is_list(state.owner_buckets) then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        if not _mpr_is_whole(state.total_pixels) or state.total_pixels < 0 or state.total_pixels > MAX_GLOBAL_PIXELS then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        if not _mpr_is_whole(state.live_buffers) or state.live_buffers < 0 or state.live_buffers > MAX_GLOBAL_BUFFERS then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        if not _mpr_is_whole(state.live_owner_scopes) or state.live_owner_scopes < 0 or state.live_owner_scopes > MAX_OWNER_SCOPES then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        if not _mpr_is_whole(state.legacy_owner_scopes) or state.legacy_owner_scopes < 0 or state.legacy_owner_scopes > state.live_owner_scopes then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        if not is_list(state.retired) or not is_list(state.retired_owners) then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        if not _mpr_is_whole(state.retired_count) or state.retired_count < 0 or state.retired_count > MAX_RETIRED_HANDLES then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        if length(state.retired_owners) > MAX_RETIRED_OWNER_SCOPES then
+            _mpr_fail("buffer ledger state is invalid")
+        end
+        set _mpr_buckets to state.buckets
+        set _mpr_owner_buckets to state.owner_buckets
+        set _mpr_total_pixels to state.total_pixels
+        set _mpr_live_buffers to state.live_buffers
+        set _mpr_live_owner_scopes to state.live_owner_scopes
+        set _mpr_legacy_owner_scopes to state.legacy_owner_scopes
+        set _mpr_retired to state.retired
+        set _mpr_retired_count to state.retired_count
+        set _mpr_retired_owners to state.retired_owners
+        give back nothing
+    end
+    to _mpr_clear_owner_scope(mpr_owner_value, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer mutation capability is invalid")
+        end
+        set mpr_clear_state to {buckets: _mpr_buckets, owner_buckets: _mpr_owner_buckets, total_pixels: _mpr_total_pixels, live_buffers: _mpr_live_buffers, live_owner_scopes: _mpr_live_owner_scopes, legacy_owner_scopes: _mpr_legacy_owner_scopes, retired: _mpr_retired, retired_count: _mpr_retired_count, retired_owners: _mpr_retired_owners}
+        set mpr_clear_next to _mpr_clear_owner_scope_state(mpr_owner_value, key, mpr_clear_state)
+        _mpr_commit_state(mpr_clear_next, key)
         give back nothing
     end
     to _mpr_require_owner_epoch_capacity()
@@ -1082,40 +1569,43 @@ module media_ppm_raster
         end
         give back nothing
     end
-    to _mpr_rotate_owner_epoch(key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+    to _mpr_epoch_rotation_plan(key, mint)
+        // Pure preflight for key/epoch rotation and optional fresh capability
+        // minting. No module global is touched, so callers can validate the
+        // entire epoch transition before clearing live scopes.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation capability is invalid")
+        end
+        if mint is not yes and mint is not no then
             _mpr_fail("owner revocation capability is invalid")
         end
         _mpr_require_owner_epoch_capacity()
-        set mpr_next_epoch to _mpr_owner_epoch + 1
-        // Rotate the HMAC key and epoch together. Old capabilities can no
-        // longer authenticate, so revocation state need not grow without
-        // bound and an unprivileged caller cannot globally pin revocation.
-        set mpr_next_key to hash.sha256("media_ppm_raster|v1|domain|owner-capability-hmac-epoch|" + to_text(mpr_next_epoch) + "|" + _mpr_owner_hmac_key)
-        if not is_text(mpr_next_key) or length(mpr_next_key) is not 64 then
+        set mpr_ep_next_epoch to _mpr_owner_epoch + 1
+        set mpr_ep_next_key to hash.sha256("media_ppm_raster|v1|domain|owner-capability-hmac-epoch|" + to_text(mpr_ep_next_epoch) + "|" + _mpr_owner_hmac_key)
+        if not is_text(mpr_ep_next_key) or length(mpr_ep_next_key) is not 64 then
             _mpr_fail("owner capability digest is invalid")
         end
-        set _mpr_owner_hmac_key to mpr_next_key
-        set _mpr_owner_hmac_ipad to []
-        set _mpr_owner_hmac_opad to []
-        set _mpr_owner_epoch to mpr_next_epoch
-        set _mpr_owner_epoch_text to to_text(mpr_next_epoch)
-        set _mpr_next_owner_seq to 0
-        set _mpr_next_owner_hex to "00000000"
-        set _mpr_revoked_owners to []
-        set _mpr_revoked_owner_count to 0
-        give back nothing
+        set mpr_ep_pads to _mpr_hmac_pads_for_hex(mpr_ep_next_key)
+        set mpr_ep_token to ""
+        set mpr_ep_next_seq to 0
+        set mpr_ep_next_hex to "000000000000"
+        if mint is yes then
+            set mpr_ep_mint_hex to "000000000001"
+            set mpr_ep_token to _mpr_mint_owner_token(to_text(mpr_ep_next_epoch), mpr_ep_mint_hex, mpr_ep_pads.ipad, mpr_ep_pads.opad)
+            set mpr_ep_next_seq to 1
+            set mpr_ep_next_hex to mpr_ep_mint_hex
+        end
+        give back {key: mpr_ep_next_key, epoch: mpr_ep_next_epoch, epoch_text: to_text(mpr_ep_next_epoch), ipad: mpr_ep_pads.ipad, opad: mpr_ep_pads.opad, token: mpr_ep_token, next_seq: mpr_ep_next_seq, next_hex: mpr_ep_next_hex}
     end
-    to _mpr_reset_owner_epoch(key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+    to _mpr_plan_owner_epoch_reset(key)
+        // Pure preflight for clearing every owner scope: computes the complete
+        // post-reset ledger state (including handle retirement) without
+        // mutating any global, so any failure leaves tenants untouched.
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner revocation capability is invalid")
         end
-        // Preflight the epoch ceiling before collecting or clearing any live
-        // scope. A failing reset must leave every buffer, handle, bucket, and
-        // quota exactly as it was before the call.
         _mpr_require_owner_epoch_capacity()
-        // Collect live owner scopes before mutating buckets, then clear them
-        // so no buffers are orphaned when their capabilities are invalidated.
+        set mpr_pr_state to {buckets: _mpr_buckets, owner_buckets: _mpr_owner_buckets, total_pixels: _mpr_total_pixels, live_buffers: _mpr_live_buffers, live_owner_scopes: _mpr_live_owner_scopes, legacy_owner_scopes: _mpr_legacy_owner_scopes, retired: _mpr_retired, retired_count: _mpr_retired_count, retired_owners: _mpr_retired_owners}
         set mpr_reset_owners to []
         if length(_mpr_owner_buckets) > 0 then
             set mpr_reset_i to 0
@@ -1136,12 +1626,78 @@ module media_ppm_raster
             end
         end
         for each mpr_reset_owner in mpr_reset_owners
-            _mpr_clear_owner_scope(mpr_reset_owner, _mpr_lifecycle_secret)
+            set mpr_pr_state to _mpr_clear_owner_scope_state(mpr_reset_owner, key, mpr_pr_state)
         end
-        _mpr_rotate_owner_epoch(key)
+        give back mpr_pr_state
+    end
+    to _mpr_apply_epoch_plan(plan, key)
+        // Commit epoch globals only after every fallible plan step succeeded.
+        // Plain assignments cannot fail, so the transition is all-or-nothing
+        // relative to the validated pre-plan. The lifecycle key guard keeps
+        // this low-level commit sealed from direct external callers.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation capability is invalid")
+        end
+        if not is_record(plan) or not ("key" is in keys(plan)) then
+            _mpr_fail("owner revocation capability is invalid")
+        end
+        set _mpr_owner_hmac_key to plan.key
+        set _mpr_owner_hmac_ipad to plan.ipad
+        set _mpr_owner_hmac_opad to plan.opad
+        set _mpr_owner_epoch to plan.epoch
+        set _mpr_owner_epoch_text to plan.epoch_text
+        set _mpr_next_owner_seq to plan.next_seq
+        set _mpr_next_owner_hex to plan.next_hex
+        set _mpr_revoked_owners to []
+        set _mpr_revoked_owner_count to 0
         give back nothing
     end
+    to _mpr_rotate_owner_epoch(key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation capability is invalid")
+        end
+        set mpr_rot_plan to _mpr_epoch_rotation_plan(key, no)
+        _mpr_apply_epoch_plan(mpr_rot_plan, key)
+        give back nothing
+    end
+    to _mpr_reset_owner_epoch(key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation capability is invalid")
+        end
+        // Plan both the full scope clear and the epoch rotation before any
+        // mutation; either failing leaves all live state exactly as it was.
+        set mpr_reset_final_state to _mpr_plan_owner_epoch_reset(key)
+        set mpr_reset_epoch_plan to _mpr_epoch_rotation_plan(key, no)
+        _mpr_commit_state(mpr_reset_final_state, key)
+        _mpr_apply_epoch_plan(mpr_reset_epoch_plan, key)
+        give back nothing
+    end
+    to _mpr_owner_full_seq_of(token)
+        if not is_text(token) or length(token) < 36 then
+            _mpr_fail("owner capability is invalid")
+        end
+        set mpr_ofs_seq to 0
+        set mpr_ofs_hex to text.slice(token, 32, 4) + text.slice(token, 0, 8)
+        set mpr_ofs_i to 0
+        while mpr_ofs_i < 12
+            set mpr_ofs_d to text.index_of(HEX_DIGITS, text.slice(mpr_ofs_hex, mpr_ofs_i, 1))
+            if mpr_ofs_d is nothing then
+                _mpr_fail("owner capability is invalid")
+            end
+            set mpr_ofs_seq to mpr_ofs_seq * 16 + mpr_ofs_d
+            set mpr_ofs_i to mpr_ofs_i + 1
+        end
+        give back mpr_ofs_seq
+    end
     to _mpr_owner_signature_valid(value)
+        // Sealed legacy entry point retained at its original arity: direct
+        // external callers cannot use verification as a MAC oracle.
+        _mpr_fail("owner capability verification capability is invalid")
+    end
+    to _mpr_owner_signature_valid_sealed(value, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner capability verification capability is invalid")
+        end
         if not is_text(value) then
             give back no
         end
@@ -1165,8 +1721,13 @@ module media_ppm_raster
             set mpr_cv_i to mpr_cv_i + 1
         end
         set mpr_cv_prefix to text.slice(value, 0, 8)
-        set mpr_cv_tag to text.slice(value, 9, 4) + text.slice(value, 14, 4) + text.slice(value, 19, 4) + text.slice(value, 24, 12)
-        give back _mpr_handle_equal(mpr_cv_tag, _mpr_owner_mac_hex_internal(mpr_cv_prefix, _mpr_lifecycle_secret))
+        set mpr_cv_high to text.slice(value, 32, 4)
+        set mpr_cv_tag to text.slice(value, 9, 4) + text.slice(value, 14, 4) + text.slice(value, 19, 4) + text.slice(value, 24, 8)
+        set mpr_cv_seq to _mpr_owner_full_seq_of(value)
+        if mpr_cv_seq < 1 or mpr_cv_seq > _mpr_next_owner_seq then
+            give back no
+        end
+        give back _mpr_secret_equal(mpr_cv_tag, _mpr_owner_mac_hex_extended_internal(mpr_cv_high + mpr_cv_prefix, key))
     end
     to _mpr_minted_owner_issued(token)
         if length(_mpr_minted_owner_buckets) is 0 then
@@ -1184,7 +1745,7 @@ module media_ppm_raster
         // Legacy compatibility registry kept strictly internal and bounded.
         // Direct callers cannot mutate it without the lifecycle capability,
         // and malformed or duplicate tokens are rejected before any mutation.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner capability registration capability is invalid")
         end
         if not is_text(token) or length(token) is not 36 or not _mpr_is_uuid_shaped(token) then
@@ -1285,7 +1846,7 @@ module media_ppm_raster
         give back mpr_roi_tree
     end
     to _mpr_owner_seq_of(token)
-        // Parse the authenticated 8-hex-digit issuance sequence prefix.
+        // Parse the low 32 bits of the 48-bit issuance sequence prefix.
         if not is_text(token) or length(token) < 8 then
             _mpr_fail("owner capability is invalid")
         end
@@ -1301,7 +1862,44 @@ module media_ppm_raster
         end
         give back mpr_os_seq
     end
+    to _mpr_revoked_validate_words(words)
+        if not is_list(words) or length(words) > MAX_REVOKED_PAGE_WORDS then
+            _mpr_fail("owner revocation index is inconsistent")
+        end
+        for each mpr_rvw_rec in words
+            if not is_record(mpr_rvw_rec) or not ("word" is in keys(mpr_rvw_rec)) or not ("value" is in keys(mpr_rvw_rec)) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if not _mpr_is_whole(mpr_rvw_rec.word) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if mpr_rvw_rec.word < 0 or mpr_rvw_rec.word >= MAX_REVOKED_PAGE_WORDS then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if not _mpr_is_whole(mpr_rvw_rec.value) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if mpr_rvw_rec.value < 0 or mpr_rvw_rec.value > MAX_REVOKED_WORD_VALUE then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+        end
+        give back yes
+    end
     to _mpr_revoked_page_find(page_number)
+        // Sealed legacy entry point retained at its original arity: direct
+        // callers cannot probe pagination metadata.
+        _mpr_fail("owner revocation state capability is invalid")
+    end
+    to _mpr_revoked_page_find_sealed(page_number, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation state capability is invalid")
+        end
+        if not _mpr_is_whole(page_number) then
+            _mpr_fail("owner revocation page is invalid")
+        end
+        if page_number < 0 or page_number > MAX_REVOKED_PAGE_NUMBER then
+            _mpr_fail("owner revocation page is invalid")
+        end
         // Sorted sparse page index. Each page is an exact 4096-bit bitmap
         // covering a contiguous 4096-sequence window, stored as a bounded
         // sorted list of non-zero 32-bit words. Interleaved revocations by one
@@ -1315,6 +1913,15 @@ module media_ppm_raster
             if not is_record(mpr_rpf_rec) or not ("page" is in keys(mpr_rpf_rec)) or not ("words" is in keys(mpr_rpf_rec)) then
                 _mpr_fail("owner revocation index is inconsistent")
             end
+            if not _mpr_is_whole(mpr_rpf_rec.page) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if mpr_rpf_rec.page < 0 or mpr_rpf_rec.page > MAX_REVOKED_PAGE_NUMBER then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if not is_list(mpr_rpf_rec.words) or length(mpr_rpf_rec.words) > MAX_REVOKED_PAGE_WORDS then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
             if page_number < mpr_rpf_rec.page then
                 set mpr_rpf_hi to mpr_rpf_mid - 1
             else if page_number > mpr_rpf_rec.page then
@@ -1326,6 +1933,19 @@ module media_ppm_raster
         give back {found: no, position: mpr_rpf_lo}
     end
     to _mpr_revoked_sparse_word_find(words, word_index)
+        // Sealed legacy entry point retained at its original arity.
+        _mpr_fail("owner revocation state capability is invalid")
+    end
+    to _mpr_revoked_sparse_word_find_sealed(words, word_index, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation state capability is invalid")
+        end
+        if not _mpr_is_whole(word_index) then
+            _mpr_fail("owner revocation word index is invalid")
+        end
+        if word_index < 0 or word_index >= MAX_REVOKED_PAGE_WORDS then
+            _mpr_fail("owner revocation word index is invalid")
+        end
         if not is_list(words) or length(words) > MAX_REVOKED_PAGE_WORDS then
             _mpr_fail("owner revocation index is inconsistent")
         end
@@ -1337,7 +1957,16 @@ module media_ppm_raster
             if not is_record(mpr_rsw_rec) or not ("word" is in keys(mpr_rsw_rec)) or not ("value" is in keys(mpr_rsw_rec)) then
                 _mpr_fail("owner revocation index is inconsistent")
             end
-            if not _mpr_is_whole(mpr_rsw_rec.word) or mpr_rsw_rec.word < 0 or mpr_rsw_rec.word >= MAX_REVOKED_PAGE_WORDS then
+            if not _mpr_is_whole(mpr_rsw_rec.word) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if mpr_rsw_rec.word < 0 or mpr_rsw_rec.word >= MAX_REVOKED_PAGE_WORDS then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if not _mpr_is_whole(mpr_rsw_rec.value) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if mpr_rsw_rec.value < 0 or mpr_rsw_rec.value > MAX_REVOKED_WORD_VALUE then
                 _mpr_fail("owner revocation index is inconsistent")
             end
             if word_index < mpr_rsw_rec.word then
@@ -1351,7 +1980,26 @@ module media_ppm_raster
         give back {found: no, position: mpr_rsw_lo}
     end
     to _mpr_revoked_sparse_word_put(words, word_index, value)
-        set mpr_rswp_find to _mpr_revoked_sparse_word_find(words, word_index)
+        // Sealed legacy entry point retained at its original arity.
+        _mpr_fail("owner revocation state capability is invalid")
+    end
+    to _mpr_revoked_sparse_word_put_sealed(words, word_index, value, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation state capability is invalid")
+        end
+        if not _mpr_is_whole(word_index) then
+            _mpr_fail("owner revocation word index is invalid")
+        end
+        if word_index < 0 or word_index >= MAX_REVOKED_PAGE_WORDS then
+            _mpr_fail("owner revocation word index is invalid")
+        end
+        if not _mpr_is_whole(value) then
+            _mpr_fail("owner revocation word value is invalid")
+        end
+        if value < 0 or value > MAX_REVOKED_WORD_VALUE then
+            _mpr_fail("owner revocation word value is invalid")
+        end
+        set mpr_rswp_find to _mpr_revoked_sparse_word_find_sealed(words, word_index, key)
         set mpr_rswp_new to {word: word_index, value: value}
         set mpr_rswp_pos to mpr_rswp_find.position
         if mpr_rswp_find.found then
@@ -1363,6 +2011,12 @@ module media_ppm_raster
         give back chain(take(words, mpr_rswp_pos), [mpr_rswp_new], skip(words, mpr_rswp_pos))
     end
     to _mpr_revoked_bit_value(bit_index)
+        if not _mpr_is_whole(bit_index) then
+            _mpr_fail("revocation bit index is invalid")
+        end
+        if bit_index < 0 or bit_index > 31 then
+            _mpr_fail("revocation bit index is invalid")
+        end
         set mpr_rbv_value to 1
         set mpr_rbv_i to 0
         while mpr_rbv_i < bit_index
@@ -1372,108 +2026,246 @@ module media_ppm_raster
         give back mpr_rbv_value
     end
     to _mpr_revoked_word_has_bit(word, bit_index)
+        if not _mpr_is_whole(word) then
+            _mpr_fail("revocation word is invalid")
+        end
+        if word < 0 or word > MAX_REVOKED_WORD_VALUE then
+            _mpr_fail("revocation word is invalid")
+        end
         set mpr_rwh_value to _mpr_revoked_bit_value(bit_index)
         give back math.floor(word / mpr_rwh_value) % 2 is 1
     end
     to _mpr_revoked_word_set_bit(word, bit_index)
+        if not _mpr_is_whole(word) then
+            _mpr_fail("revocation word is invalid")
+        end
+        if word < 0 or word > MAX_REVOKED_WORD_VALUE then
+            _mpr_fail("revocation word is invalid")
+        end
         if _mpr_revoked_word_has_bit(word, bit_index) then
             give back word
         end
-        give back word + _mpr_revoked_bit_value(bit_index)
+        set mpr_rwsb_result to word + _mpr_revoked_bit_value(bit_index)
+        if not _mpr_is_whole(mpr_rwsb_result) or mpr_rwsb_result < 0 or mpr_rwsb_result > MAX_REVOKED_WORD_VALUE then
+            _mpr_fail("revocation word overflow")
+        end
+        give back mpr_rwsb_result
     end
     to _mpr_revoked_owner_find(seq)
-        if not _mpr_is_whole(seq) or seq < 0 then
-            give back {found: no, position: 0}
+        // Sealed legacy entry point retained at its original arity.
+        _mpr_fail("owner revocation state capability is invalid")
+    end
+    to _mpr_revoked_owner_find_sealed(seq, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation state capability is invalid")
+        end
+        if not _mpr_is_whole(seq) then
+            _mpr_fail("owner revocation sequence is invalid")
+        end
+        if seq < 0 or seq > MAX_OWNER_SEQUENCE then
+            _mpr_fail("owner revocation sequence is invalid")
         end
         if length(_mpr_revoked_owners) is 0 then
             give back {found: no, position: 0}
         end
         set mpr_rof_page to math.floor(seq / MAX_REVOKED_PAGE_BITS)
         set mpr_rof_offset to seq % MAX_REVOKED_PAGE_BITS
-        set mpr_rof_page_find to _mpr_revoked_page_find(mpr_rof_page)
+        set mpr_rof_page_find to _mpr_revoked_page_find_sealed(mpr_rof_page, key)
         if not mpr_rof_page_find.found then
             give back {found: no, position: mpr_rof_page_find.position}
         end
         set mpr_rof_rec to _mpr_revoked_owners[mpr_rof_page_find.position]
         set mpr_rof_word_index to math.floor(mpr_rof_offset / 32)
         set mpr_rof_bit_index to mpr_rof_offset % 32
-        set mpr_rof_word_find to _mpr_revoked_sparse_word_find(mpr_rof_rec.words, mpr_rof_word_index)
+        set mpr_rof_word_find to _mpr_revoked_sparse_word_find_sealed(mpr_rof_rec.words, mpr_rof_word_index, key)
         if not mpr_rof_word_find.found then
             give back {found: no, position: mpr_rof_page_find.position}
         end
         set mpr_rof_word_rec to mpr_rof_rec.words[mpr_rof_word_find.position]
-        if not _mpr_is_whole(mpr_rof_word_rec.value) or mpr_rof_word_rec.value < 0 then
-            _mpr_fail("owner revocation index is inconsistent")
-        end
         give back {found: _mpr_revoked_word_has_bit(mpr_rof_word_rec.value, mpr_rof_bit_index), position: mpr_rof_page_find.position}
     end
     to _mpr_revoked_owner_issued(token)
-        if not is_text(token) or length(token) is not 36 or not _mpr_is_uuid_shaped(token) then
+        // Sealed legacy entry point retained at its original arity.
+        _mpr_fail("owner revocation state capability is invalid")
+    end
+    to _mpr_revoked_owner_issued_sealed(token, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation state capability is invalid")
+        end
+        // Bounded boolean probe over validated, currently issued capability
+        // tokens only; arbitrary sequence-shaped probes cannot query state.
+        if not is_text(token) then
+            give back no
+        end
+        if length(token) is not 36 then
+            give back no
+        end
+        if not _mpr_is_uuid_shaped(token) then
             give back no
         end
         if length(_mpr_revoked_owners) is 0 then
             give back no
         end
-        set mpr_rv_seq to _mpr_owner_seq_of(token)
-        give back _mpr_revoked_owner_find(mpr_rv_seq).found
-    end
-    to _mpr_owner_capability_valid(value)
-        if not _mpr_owner_signature_valid(value) then
+        if not _mpr_owner_signature_valid_sealed(token, key) then
             give back no
         end
-        give back not _mpr_revoked_owner_issued(value)
+        set mpr_rv_seq to _mpr_owner_full_seq_of(token)
+        give back _mpr_revoked_owner_find_sealed(mpr_rv_seq, key).found
+    end
+    to _mpr_revoked_prune(cutoff_seq)
+        // Sealed legacy entry point retained at its original arity.
+        _mpr_fail("owner revocation state capability is invalid")
+    end
+    to _mpr_revoked_prune_sealed(cutoff_seq, key)
+        // Pure prune of revocation bits below a sequence cutoff. Never used
+        // by live revocation paths because capability issuance is non-aging;
+        // retained sealed for defensive internal diagnostics only.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation state capability is invalid")
+        end
+        if not _mpr_is_whole(cutoff_seq) then
+            _mpr_fail("owner revocation cutoff is invalid")
+        end
+        if cutoff_seq < 0 or cutoff_seq > MAX_OWNER_SEQUENCE + 1 then
+            _mpr_fail("owner revocation cutoff is invalid")
+        end
+        set mpr_prune_pages to []
+        set mpr_prune_page_i to 0
+        while mpr_prune_page_i < length(_mpr_revoked_owners)
+            set mpr_prune_rec to _mpr_revoked_owners[mpr_prune_page_i]
+            if not is_record(mpr_prune_rec) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if not ("page" is in keys(mpr_prune_rec)) or not ("words" is in keys(mpr_prune_rec)) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if not _mpr_is_whole(mpr_prune_rec.page) then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            if mpr_prune_rec.page < 0 or mpr_prune_rec.page > MAX_REVOKED_PAGE_NUMBER then
+                _mpr_fail("owner revocation index is inconsistent")
+            end
+            _mpr_revoked_validate_words(mpr_prune_rec.words)
+            set mpr_prune_words to []
+            for each mpr_prune_word in mpr_prune_rec.words
+                set mpr_prune_word_start to mpr_prune_rec.page * MAX_REVOKED_PAGE_BITS + mpr_prune_word.word * 32
+                if mpr_prune_word_start + 31 >= cutoff_seq then
+                    set mpr_prune_value to mpr_prune_word.value
+                    set mpr_prune_bit to 0
+                    while mpr_prune_bit < 32
+                        if mpr_prune_word_start + mpr_prune_bit < cutoff_seq then
+                            if _mpr_revoked_word_has_bit(mpr_prune_value, mpr_prune_bit) then
+                                set mpr_prune_value to mpr_prune_value - _mpr_revoked_bit_value(mpr_prune_bit)
+                            end
+                        end
+                        set mpr_prune_bit to mpr_prune_bit + 1
+                    end
+                    if mpr_prune_value > 0 then
+                        append("mpr_prune_words", {word: mpr_prune_word.word, value: mpr_prune_value})
+                    end
+                end
+            end
+            if length(mpr_prune_words) > 0 then
+                append("mpr_prune_pages", {page: mpr_prune_rec.page, words: mpr_prune_words})
+            end
+            set mpr_prune_page_i to mpr_prune_page_i + 1
+        end
+        give back mpr_prune_pages
+    end
+    to _mpr_owner_capability_valid(value)
+        // Sealed legacy entry point retained at its original arity.
+        _mpr_fail("owner capability verification capability is invalid")
+    end
+    to _mpr_owner_capability_valid_sealed(value, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner capability verification capability is invalid")
+        end
+        if not _mpr_owner_signature_valid_sealed(value, key) then
+            give back no
+        end
+        give back not _mpr_revoked_owner_issued_sealed(value, key)
     end
     to _mpr_revoked_owner_plan(token)
+        // Sealed legacy entry point retained at its original arity.
+        _mpr_fail("owner revocation state capability is invalid")
+    end
+    to _mpr_revoked_owner_plan_sealed(token, key)
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("owner revocation state capability is invalid")
+        end
+        if not is_text(token) then
+            _mpr_fail("owner capability is invalid")
+        end
+        if length(token) is not 36 then
+            _mpr_fail("owner capability is invalid")
+        end
+        if not _mpr_is_uuid_shaped(token) then
+            _mpr_fail("owner capability is invalid")
+        end
         // Pure preflight for revocation: validate capacity and compute the
         // complete replacement page list before any state changes. The exact
         // sparse bitmap never splits adjacent or interleaved revocations into
-        // unrelated quota slots, and only genuinely new 4096-sequence pages
-        // consume bounded global page capacity.
-        set mpr_plan_seq to _mpr_owner_seq_of(token)
-        if not _mpr_is_whole(mpr_plan_seq) or mpr_plan_seq < 0 or mpr_plan_seq > 4294967295 then
+        // unrelated quota slots; the distinct page set is capped so unbounded
+        // discontiguous issuance cannot turn revocation insertion into a
+        // quadratic denial of service.
+        set mpr_plan_seq to _mpr_owner_full_seq_of(token)
+        if not _mpr_is_whole(mpr_plan_seq) then
+            _mpr_fail("owner capability is invalid")
+        end
+        if mpr_plan_seq < 0 or mpr_plan_seq > MAX_OWNER_SEQUENCE then
             _mpr_fail("owner capability is invalid")
         end
         set mpr_plan_page to math.floor(mpr_plan_seq / MAX_REVOKED_PAGE_BITS)
         set mpr_plan_offset to mpr_plan_seq % MAX_REVOKED_PAGE_BITS
         set mpr_plan_word_index to math.floor(mpr_plan_offset / 32)
         set mpr_plan_bit_index to mpr_plan_offset % 32
-        set mpr_plan_page_find to _mpr_revoked_page_find(mpr_plan_page)
+        set mpr_plan_page_find to _mpr_revoked_page_find_sealed(mpr_plan_page, key)
         if mpr_plan_page_find.found then
             set mpr_plan_rec to _mpr_revoked_owners[mpr_plan_page_find.position]
-            set mpr_plan_word_find to _mpr_revoked_sparse_word_find(mpr_plan_rec.words, mpr_plan_word_index)
+            set mpr_plan_word_find to _mpr_revoked_sparse_word_find_sealed(mpr_plan_rec.words, mpr_plan_word_index, key)
             set mpr_plan_word_value to 0
             if mpr_plan_word_find.found then
                 set mpr_plan_word_value to mpr_plan_rec.words[mpr_plan_word_find.position].value
-                if not _mpr_is_whole(mpr_plan_word_value) or mpr_plan_word_value < 0 then
-                    _mpr_fail("owner revocation index is inconsistent")
-                end
                 if _mpr_revoked_word_has_bit(mpr_plan_word_value, mpr_plan_bit_index) then
                     give back {found: yes, overflow: no, next: _mpr_revoked_owners}
                 end
             end
             set mpr_plan_new_value to _mpr_revoked_word_set_bit(mpr_plan_word_value, mpr_plan_bit_index)
-            set mpr_plan_new_words to _mpr_revoked_sparse_word_put(mpr_plan_rec.words, mpr_plan_word_index, mpr_plan_new_value)
+            set mpr_plan_new_words to _mpr_revoked_sparse_word_put_sealed(mpr_plan_rec.words, mpr_plan_word_index, mpr_plan_new_value, key)
             set mpr_plan_new to {page: mpr_plan_page, words: mpr_plan_new_words}
             set mpr_plan_next to chain(take(_mpr_revoked_owners, mpr_plan_page_find.position), [mpr_plan_new], skip(_mpr_revoked_owners, mpr_plan_page_find.position + 1))
             give back {found: no, overflow: no, next: mpr_plan_next}
         end
+        // Revocation pages are capped globally; when a genuinely new
+        // sequence page would exceed MAX_REVOKED_PAGES, fail closed before
+        // any mutation so live scopes and capabilities stay intact.
         if length(_mpr_revoked_owners) >= MAX_REVOKED_PAGES then
             give back {found: no, overflow: yes, next: _mpr_revoked_owners}
         end
         set mpr_plan_new_value to _mpr_revoked_word_set_bit(0, mpr_plan_bit_index)
         set mpr_plan_new_words to [{word: mpr_plan_word_index, value: mpr_plan_new_value}]
         set mpr_plan_new to {page: mpr_plan_page, words: mpr_plan_new_words}
-        set mpr_plan_next to chain(take(_mpr_revoked_owners, mpr_plan_page_find.position), [mpr_plan_new], skip(_mpr_revoked_owners, mpr_plan_page_find.position))
+        set mpr_plan_pages to _mpr_revoked_owners
+        set mpr_plan_insert to 0
+        set mpr_plan_scanning to yes
+        while mpr_plan_scanning is yes and mpr_plan_insert < length(mpr_plan_pages)
+            if mpr_plan_pages[mpr_plan_insert].page < mpr_plan_page then
+                set mpr_plan_insert to mpr_plan_insert + 1
+            else
+                set mpr_plan_scanning to no
+            end
+        end
+        set mpr_plan_next to chain(take(mpr_plan_pages, mpr_plan_insert), [mpr_plan_new], skip(mpr_plan_pages, mpr_plan_insert))
         give back {found: no, overflow: no, next: mpr_plan_next}
     end
     to _mpr_revoked_owner_add(token, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("owner revocation capability is invalid")
         end
         if not is_text(token) or length(token) is not 36 or not _mpr_is_uuid_shaped(token) then
             _mpr_fail("owner capability is invalid")
         end
-        set mpr_ra_plan to _mpr_revoked_owner_plan(token)
+        set mpr_ra_plan to _mpr_revoked_owner_plan_sealed(token, key)
         if mpr_ra_plan.found then
             give back nothing
         end
@@ -1484,45 +2276,157 @@ module media_ppm_raster
         set _mpr_revoked_owner_count to _mpr_revoked_owner_count + 1
         give back nothing
     end
-    to _mpr_now_ms()
-        // time.now() is the only host clock exposed, so derive a clamped
-        // monotonic millisecond baseline from wall samples: backward jumps
-        // hold the previous timestamp, and oversized forward jumps are
-        // ignored (while rebasing the raw sample) instead of making every
-        // tenant appear stale at once.
-        set mpr_now_record to time.now()
-        set mpr_raw_ms to mpr_now_record.seconds * 1000 + math.floor(mpr_now_record.nanoseconds / 1000000)
-        if not _mpr_is_whole(mpr_raw_ms) or mpr_raw_ms < 0 then
+    to _mpr_clock_advance(state, raw_ms)
+        // Pure clock-transition primitive used by _mpr_now_ms and direct
+        // diagnostics. Backward and oversized forward jumps are clamped only
+        // within a bounded cumulative drift budget; beyond that the clock is
+        // stale and every caller fails closed with an explicit error.
+        if not is_record(state) then
+            _mpr_fail("clock state is invalid")
+        end
+        for each mpr_ca_key in ["initialized", "last_raw_ms", "monotonic_ms", "drift_ms"]
+            if not (mpr_ca_key is in keys(state)) then
+                _mpr_fail("clock state is invalid")
+            end
+        end
+        if not _mpr_is_whole(raw_ms) then
             _mpr_fail("clock reading is invalid")
         end
-        if _mpr_clock_initialized is no then
-            set _mpr_clock_initialized to yes
-            set _mpr_clock_last_raw_ms to mpr_raw_ms
-            set _mpr_clock_monotonic_ms to mpr_raw_ms
-            give back _mpr_clock_monotonic_ms
+        if raw_ms < 0 or raw_ms > MAX_SAFE_INTEGER then
+            _mpr_fail("clock reading is invalid")
         end
-        set mpr_clock_elapsed to mpr_raw_ms - _mpr_clock_last_raw_ms
-        if mpr_clock_elapsed < 0 then
-            give back _mpr_clock_monotonic_ms
+        if state.initialized is no then
+            give back {initialized: yes, last_raw_ms: raw_ms + 0, monotonic_ms: raw_ms + 0, drift_ms: 0}
         end
-        if mpr_clock_elapsed > MAX_CLOCK_STEP_MILLISECONDS then
-            set _mpr_clock_last_raw_ms to mpr_raw_ms
-            give back _mpr_clock_monotonic_ms
+        if state.initialized is not yes then
+            _mpr_fail("clock state is invalid")
         end
-        set _mpr_clock_last_raw_ms to mpr_raw_ms
-        set _mpr_clock_monotonic_ms to _mpr_clock_monotonic_ms + mpr_clock_elapsed
+        if not _mpr_is_whole(state.last_raw_ms) then
+            _mpr_fail("clock state is invalid")
+        end
+        if state.last_raw_ms < 0 or state.last_raw_ms > MAX_SAFE_INTEGER then
+            _mpr_fail("clock state is invalid")
+        end
+        if not _mpr_is_whole(state.monotonic_ms) then
+            _mpr_fail("clock state is invalid")
+        end
+        if state.monotonic_ms < 0 or state.monotonic_ms > MAX_SAFE_INTEGER then
+            _mpr_fail("clock state is invalid")
+        end
+        if not _mpr_is_whole(state.drift_ms) then
+            _mpr_fail("clock state is invalid")
+        end
+        if state.drift_ms < 0 or state.drift_ms > MAX_SAFE_INTEGER then
+            _mpr_fail("clock state is invalid")
+        end
+        if state.drift_ms > MAX_CLOCK_DRIFT_MILLISECONDS then
+            _mpr_fail("clock drift exceeds stale-clock tolerance")
+        end
+        set mpr_ca_elapsed to raw_ms - state.last_raw_ms
+        if mpr_ca_elapsed < 0 then
+            set mpr_ca_backward to 0 - mpr_ca_elapsed
+            if mpr_ca_backward > MAX_CLOCK_DRIFT_MILLISECONDS - state.drift_ms then
+                _mpr_fail("clock drift exceeds stale-clock tolerance")
+            end
+            give back {initialized: yes, last_raw_ms: raw_ms + 0, monotonic_ms: state.monotonic_ms + 0, drift_ms: state.drift_ms + mpr_ca_backward}
+        end
+        if mpr_ca_elapsed > MAX_CLOCK_STEP_MILLISECONDS then
+            set mpr_ca_excess to mpr_ca_elapsed - MAX_CLOCK_STEP_MILLISECONDS
+            if mpr_ca_excess > MAX_CLOCK_DRIFT_MILLISECONDS - state.drift_ms then
+                _mpr_fail("clock drift exceeds stale-clock tolerance")
+            end
+            set mpr_ca_next_mono to state.monotonic_ms + MAX_CLOCK_STEP_MILLISECONDS
+            if mpr_ca_next_mono < 0 or mpr_ca_next_mono > MAX_SAFE_INTEGER then
+                _mpr_fail("clock reading is invalid")
+            end
+            give back {initialized: yes, last_raw_ms: raw_ms + 0, monotonic_ms: mpr_ca_next_mono, drift_ms: state.drift_ms + mpr_ca_excess}
+        end
+        set mpr_ca_next_mono to state.monotonic_ms + mpr_ca_elapsed
+        if mpr_ca_next_mono < 0 or mpr_ca_next_mono > MAX_SAFE_INTEGER then
+            _mpr_fail("clock reading is invalid")
+        end
+        give back {initialized: yes, last_raw_ms: raw_ms + 0, monotonic_ms: mpr_ca_next_mono, drift_ms: state.drift_ms + 0}
+    end
+    to _mpr_clock_sample()
+        // Pure host-clock sample: validates the wall-clock reading and
+        // computes the clamped monotonic next state without committing any
+        // module state. Stale clocks fail closed before callers mutate state.
+        set mpr_now_record to time.now()
+        if not is_record(mpr_now_record) or not ("seconds" is in keys(mpr_now_record)) or not ("nanoseconds" is in keys(mpr_now_record)) then
+            _mpr_fail("clock reading is invalid")
+        end
+        if not _mpr_is_whole(mpr_now_record.seconds) or not _mpr_is_whole(mpr_now_record.nanoseconds) then
+            _mpr_fail("clock reading is invalid")
+        end
+        if mpr_now_record.nanoseconds < 0 or mpr_now_record.nanoseconds >= 1000000000 then
+            _mpr_fail("clock reading is invalid")
+        end
+        set mpr_raw_ms to mpr_now_record.seconds * 1000 + math.floor(mpr_now_record.nanoseconds / 1000000)
+        if not _mpr_is_whole(mpr_raw_ms) or mpr_raw_ms < 0 or mpr_raw_ms > MAX_SAFE_INTEGER then
+            _mpr_fail("clock reading is invalid")
+        end
+        set mpr_clock_state to {initialized: _mpr_clock_initialized, last_raw_ms: _mpr_clock_last_raw_ms, monotonic_ms: _mpr_clock_monotonic_ms, drift_ms: _mpr_clock_drift_ms}
+        set mpr_clock_next to _mpr_clock_advance(mpr_clock_state, mpr_raw_ms)
+        give back {next: mpr_clock_next, now_ms: mpr_clock_next.monotonic_ms}
+    end
+    to _mpr_commit_clock(sample, key)
+        // Sealed clock commit: require the lifecycle capability and validate
+        // every monotonic/drift field before rewriting global clock state.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("clock capability is invalid")
+        end
+        if not is_record(sample) or not ("next" is in keys(sample)) then
+            _mpr_fail("clock state is invalid")
+        end
+        set mpr_cc_next to sample.next
+        if not is_record(mpr_cc_next) then
+            _mpr_fail("clock state is invalid")
+        end
+        for each mpr_cc_key in ["initialized", "last_raw_ms", "monotonic_ms", "drift_ms"]
+            if not (mpr_cc_key is in keys(mpr_cc_next)) then
+                _mpr_fail("clock state is invalid")
+            end
+        end
+        if mpr_cc_next.initialized is not yes then
+            _mpr_fail("clock state is invalid")
+        end
+        if not _mpr_is_whole(mpr_cc_next.last_raw_ms) or mpr_cc_next.last_raw_ms < 0 or mpr_cc_next.last_raw_ms > MAX_SAFE_INTEGER then
+            _mpr_fail("clock state is invalid")
+        end
+        if not _mpr_is_whole(mpr_cc_next.monotonic_ms) or mpr_cc_next.monotonic_ms < 0 or mpr_cc_next.monotonic_ms > MAX_SAFE_INTEGER then
+            _mpr_fail("clock state is invalid")
+        end
+        if not _mpr_is_whole(mpr_cc_next.drift_ms) or mpr_cc_next.drift_ms < 0 or mpr_cc_next.drift_ms > MAX_CLOCK_DRIFT_MILLISECONDS then
+            _mpr_fail("clock state is invalid")
+        end
+        set _mpr_clock_initialized to mpr_cc_next.initialized
+        set _mpr_clock_last_raw_ms to mpr_cc_next.last_raw_ms
+        set _mpr_clock_monotonic_ms to mpr_cc_next.monotonic_ms
+        set _mpr_clock_drift_ms to mpr_cc_next.drift_ms
+        give back nothing
+    end
+    to _mpr_now_ms()
+        set mpr_now_sample to _mpr_clock_sample()
+        _mpr_commit_clock(mpr_now_sample, _mpr_lifecycle_secret)
         give back _mpr_clock_monotonic_ms
     end
-    to _mpr_touch_owner(owner)
+    to _mpr_touch_owner(owner, key)
         // Refresh the idle timestamp of an existing owner scope without
-        // creating a scope or changing any quota. Missing timestamps are
-        // treated as stale so legacy records remain reclaimable.
+        // creating a scope or changing any quota. Sealed with the lifecycle
+        // capability so direct callers cannot keep stale scopes alive.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer mutation capability is invalid")
+        end
+        if not is_text(owner) or length(owner) is 0 or length(owner) > MAX_OWNER_LENGTH then
+            _mpr_fail("owner is invalid")
+        end
         if length(_mpr_owner_buckets) is 0 then
             give back nothing
         end
         set mpr_touch_bucket to _mpr_owner_tree_entries(_mpr_owner_buckets, owner)
         for each mpr_touch_entry in mpr_touch_bucket
             if _mpr_handle_equal(mpr_touch_entry.handle, owner) then
+                _mpr_owner_touched(mpr_touch_entry)
                 set mpr_touch_now to _mpr_now_ms()
                 set mpr_touch_updated to {handle: mpr_touch_entry.handle, owner: mpr_touch_entry.owner, pixels: mpr_touch_entry.pixels, buffers: mpr_touch_entry.buffers, handles: mpr_touch_entry.handles, touched: mpr_touch_now}
                 set _mpr_owner_buckets to _mpr_owner_tree_put(_mpr_owner_buckets, owner, mpr_touch_updated)
@@ -1534,8 +2438,10 @@ module media_ppm_raster
     to _mpr_owner_name(owner)
         if owner is nothing then
             // Omitted owner selects the implicit module-private "default"
-            // scope. Passing the text "default" explicitly is NOT accepted as
-            // an unauthenticated label alias.
+            // scope. It is an ephemeral, process-local, unauthenticated
+            // convenience scope: callers that need isolation from other
+            // callers must pass explicit new_owner() capabilities, and no
+            // explicit label (including "default") can alias into it.
             give back "default"
         end
         if not is_text(owner) then
@@ -1551,13 +2457,20 @@ module media_ppm_raster
         if not _mpr_is_uuid_shaped(owner) then
             _mpr_fail("owner capability is invalid")
         end
-        if not _mpr_owner_signature_valid(owner) then
+        if not _mpr_owner_signature_valid_sealed(owner, _mpr_lifecycle_secret) then
             _mpr_fail("owner capability is invalid")
         end
-        if _mpr_revoked_owner_issued(owner) then
+        if _mpr_revoked_owner_issued_sealed(owner, _mpr_lifecycle_secret) then
             _mpr_fail("owner capability is revoked")
         end
         give back owner
+    end
+    to _mpr_owner_for_buffer(buffer, owner)
+        // Handles remain bearer capabilities for non-destructive operations on
+        // implicitly owned ("default") buffers. Destructive/reclamation entry
+        // points separately require an authenticated explicit capability and
+        // never accept an omitted owner as authority to clear the default scope.
+        give back _mpr_owner_name(owner)
     end
     to _mpr_internal_owner_name(owner)
         // Reachable helper must never accept literal "default", omitted
@@ -1613,7 +2526,18 @@ module media_ppm_raster
         end
         give back mpr_or_entry
     end
-    to _mpr_collect_idle_owners(cutoff_ms, excluded_owner)
+    to _mpr_collect_idle_owners(cutoff_ms, excluded_owner, key)
+        // Sealed tenant-idle collector: only lifecycle-authorized internal
+        // callers can enumerate owner capability handles.
+        if not _mpr_lifecycle_key_valid(key) then
+            _mpr_fail("buffer mutation capability is invalid")
+        end
+        if not _mpr_is_whole(cutoff_ms) then
+            _mpr_fail("idle cutoff is invalid")
+        end
+        if cutoff_ms < 0 then
+            _mpr_fail("idle cutoff is invalid")
+        end
         set mpr_collect_owners to []
         if length(_mpr_owner_buckets) is 0 then
             give back mpr_collect_owners
@@ -1626,10 +2550,13 @@ module media_ppm_raster
                 while mpr_collect_k < 16
                     set mpr_collect_bucket to _mpr_owner_buckets[mpr_collect_i][mpr_collect_j][mpr_collect_k]
                     for each mpr_collect_entry in mpr_collect_bucket
-                        set mpr_collect_touched to 0
-                        if "touched" is in keys(mpr_collect_entry) and is_number(mpr_collect_entry.touched) then
-                            set mpr_collect_touched to mpr_collect_entry.touched
+                        if not is_record(mpr_collect_entry) or not ("handle" is in keys(mpr_collect_entry)) then
+                            _mpr_fail("buffer owner ledger is inconsistent")
                         end
+                        if not is_text(mpr_collect_entry.handle) then
+                            _mpr_fail("buffer owner ledger is inconsistent")
+                        end
+                        set mpr_collect_touched to _mpr_owner_touched(mpr_collect_entry)
                         if mpr_collect_touched <= cutoff_ms then
                             set mpr_collect_allowed to yes
                             if excluded_owner is not nothing then
@@ -1651,23 +2578,29 @@ module media_ppm_raster
         give back mpr_collect_owners
     end
     to _mpr_reclaim_idle_owners(cutoff_ms, excluded_owner, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
         if not _mpr_is_whole(cutoff_ms) then
             _mpr_fail("idle cutoff is invalid")
         end
-        set mpr_reclaim_owners to _mpr_collect_idle_owners(cutoff_ms, excluded_owner)
+        if cutoff_ms < 0 then
+            _mpr_fail("idle cutoff is invalid")
+        end
+        set mpr_reclaim_owners to _mpr_collect_idle_owners(cutoff_ms, excluded_owner, key)
         for each mpr_reclaim_owner in mpr_reclaim_owners
             _mpr_clear_owner_scope(mpr_reclaim_owner, _mpr_lifecycle_secret)
         end
         give back length(mpr_reclaim_owners)
     end
     to _mpr_reclaim_idle_owner(cutoff_ms, target_owner, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
         if not _mpr_is_whole(cutoff_ms) then
+            _mpr_fail("idle cutoff is invalid")
+        end
+        if cutoff_ms < 0 then
             _mpr_fail("idle cutoff is invalid")
         end
         if not is_text(target_owner) or length(target_owner) is 0 then
@@ -1677,33 +2610,72 @@ module media_ppm_raster
         if mpr_target_rec is nothing then
             give back 0
         end
-        set mpr_target_touched to 0
-        if "touched" is in keys(mpr_target_rec) and is_number(mpr_target_rec.touched) then
-            set mpr_target_touched to mpr_target_rec.touched
-        end
+        set mpr_target_touched to _mpr_owner_touched(mpr_target_rec)
         if mpr_target_touched > cutoff_ms then
             give back 0
         end
         _mpr_clear_owner_scope(target_owner, _mpr_lifecycle_secret)
         give back 1
     end
+    to _mpr_reclaim_cutoff(now_ms, timeout_ms)
+        // Pure cutoff arithmetic: a clock younger than the timeout has no
+        // idle candidates, rather than clamping the cutoff to zero and
+        // reclaiming freshly touched scopes on early-epoch clocks.
+        set mpr_rc_now to _mpr_nonnegative_int(now_ms, "clock milliseconds")
+        set mpr_rc_timeout to _mpr_nonnegative_int(timeout_ms, "idle timeout milliseconds")
+        if mpr_rc_timeout > MAX_OWNER_IDLE_MILLISECONDS then
+            _mpr_fail("idle timeout milliseconds must be at most " + to_text(MAX_OWNER_IDLE_MILLISECONDS))
+        end
+        if mpr_rc_now < mpr_rc_timeout then
+            give back nothing
+        end
+        give back mpr_rc_now - mpr_rc_timeout
+    end
     to reclaim_idle_buffers(max_idle_milliseconds, owner)
-        set mpr_reclaim_idle to _mpr_nonnegative_int(max_idle_milliseconds, "idle timeout milliseconds")
-        if mpr_reclaim_idle < MIN_RECLAIM_IDLE_MILLISECONDS then
-            _mpr_fail("idle timeout milliseconds must be at least " + to_text(MIN_RECLAIM_IDLE_MILLISECONDS))
-        end
-        // Reclaim only one tenant scope: omitted owner targets the implicit
-        // default scope, while an explicit scope requires a valid capability
-        // token. This entry point can never sweep unrelated live tenants.
-        set mpr_reclaim_target to "default"
-        if owner is not nothing then
+        set mpr_td_reclaim_idle_buffers to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_reclaim_idle_buffers + 1
+        try
+            set mpr_reclaim_idle to _mpr_nonnegative_int(max_idle_milliseconds, "idle timeout milliseconds")
+            if mpr_reclaim_idle < MIN_RECLAIM_IDLE_MILLISECONDS then
+                _mpr_fail("idle timeout milliseconds must be at least " + to_text(MIN_RECLAIM_IDLE_MILLISECONDS))
+            end
+            if mpr_reclaim_idle > MAX_OWNER_IDLE_MILLISECONDS then
+                _mpr_fail("idle timeout milliseconds must be at most " + to_text(MAX_OWNER_IDLE_MILLISECONDS))
+            end
+            // Reclaim only one authenticated tenant scope. Reclamation is a
+            // destructive operation, so an omitted owner is rejected rather than
+            // treated as unauthenticated authority over the shared default scope.
+            if owner is nothing then
+                _mpr_fail("owner capability is invalid")
+            end
             set mpr_reclaim_target to _mpr_owner_name(owner)
+            set mpr_reclaim_clock to _mpr_clock_sample()
+            set mpr_reclaim_cutoff to _mpr_reclaim_cutoff(mpr_reclaim_clock.now_ms, mpr_reclaim_idle)
+            if mpr_reclaim_cutoff is nothing then
+                _mpr_commit_clock(mpr_reclaim_clock, _mpr_lifecycle_secret)
+                give back 0
+            end
+            set mpr_target_rec to _mpr_raw_owner_entry(mpr_reclaim_target, _mpr_lifecycle_secret)
+            if mpr_target_rec is nothing then
+                _mpr_commit_clock(mpr_reclaim_clock, _mpr_lifecycle_secret)
+                give back 0
+            end
+            set mpr_target_touched to _mpr_owner_touched(mpr_target_rec)
+            if mpr_target_touched > mpr_reclaim_cutoff then
+                _mpr_commit_clock(mpr_reclaim_clock, _mpr_lifecycle_secret)
+                give back 0
+            end
+            set mpr_reclaim_state to {buckets: _mpr_buckets, owner_buckets: _mpr_owner_buckets, total_pixels: _mpr_total_pixels, live_buffers: _mpr_live_buffers, live_owner_scopes: _mpr_live_owner_scopes, legacy_owner_scopes: _mpr_legacy_owner_scopes, retired: _mpr_retired, retired_count: _mpr_retired_count, retired_owners: _mpr_retired_owners}
+            set mpr_reclaim_next to _mpr_clear_owner_scope_state(mpr_reclaim_target, _mpr_lifecycle_secret, mpr_reclaim_state)
+            _mpr_commit_state(mpr_reclaim_next, _mpr_lifecycle_secret)
+            _mpr_commit_clock(mpr_reclaim_clock, _mpr_lifecycle_secret)
+            give back 1
+        finally
+            set _mpr_trusted_depth to mpr_td_reclaim_idle_buffers
         end
-        set mpr_reclaim_cutoff to _mpr_now_ms() - mpr_reclaim_idle
-        give back _mpr_reclaim_idle_owner(mpr_reclaim_cutoff, mpr_reclaim_target, _mpr_lifecycle_secret)
     end
     to _mpr_next_owner_seq_hex()
-        set mpr_pos to 7
+        set mpr_pos to 11
         while mpr_pos >= 0
             set mpr_char to text.slice(_mpr_next_owner_hex, mpr_pos, 1)
             set mpr_digit to text.index_of(HEX_DIGITS, mpr_char)
@@ -1712,8 +2684,8 @@ module media_ppm_raster
             end
             if mpr_digit < 15 then
                 set mpr_prefix to text.slice(_mpr_next_owner_hex, 0, mpr_pos)
-                set mpr_suffix_len to 7 - mpr_pos
-                set mpr_suffix to text.slice("00000000", 0, mpr_suffix_len)
+                set mpr_suffix_len to 11 - mpr_pos
+                set mpr_suffix to text.slice("000000000000", 0, mpr_suffix_len)
                 give back mpr_prefix + text.slice(HEX_DIGITS, mpr_digit + 1, 1) + mpr_suffix
             end
             set mpr_pos to mpr_pos - 1
@@ -1722,30 +2694,49 @@ module media_ppm_raster
         give back ""
     end
     to new_owner()
-        // Self-authenticating HMAC-SHA256 capability: no global minted table
-        // is touched, so repeated calls never consume an irreversible global
-        // budget. The 32 hex digits encode an 8-digit monotonic sequence plus
-        // a 24-digit (96-bit) keyed HMAC tag in UUID-shaped 8-4-4-4-12 form.
-        set mpr_attempt to 0
-        while mpr_attempt < MAX_HANDLE_ATTEMPTS
-            set mpr_seq to _mpr_next_owner_seq + 1
-            if not _mpr_is_whole(mpr_seq) or mpr_seq < 1 or mpr_seq > 4294967295 then
-                _mpr_fail("owner capability namespace exhausted")
+        set mpr_td_new_owner to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_new_owner + 1
+        try
+            // Self-authenticating HMAC-SHA256 capability: no global minted table
+            // is touched. A 48-bit monotonic sequence is split between the 8-hex
+            // UUID prefix (low 32 bits) and the trailing 4 hex (high 16 bits),
+            // leaving an 80-bit keyed HMAC tag across the middle groups. This
+            // keeps sequential prefix behavior while giving an effectively
+            // inexhaustible issuance namespace.
+            set mpr_attempt to 0
+            while mpr_attempt < MAX_HANDLE_ATTEMPTS
+                set mpr_seq to _mpr_next_owner_seq + 1
+                if not _mpr_is_whole(mpr_seq) or mpr_seq < 1 or mpr_seq > 281474976710655 then
+                    _mpr_fail("owner capability namespace exhausted")
+                end
+                set mpr_seq_hex to _mpr_next_owner_seq_hex()
+                set mpr_seq_low to text.slice(mpr_seq_hex, 4, 8)
+                set mpr_seq_high to text.slice(mpr_seq_hex, 0, 4)
+                // Derive the tag directly from module-private HMAC state so the
+                // hot minting path does not invoke any externally reachable
+                // derivation helper (and therefore never needs a per-call secret
+                // comparison). The pads were prepared at module initialization.
+                if length(_mpr_owner_hmac_ipad) is not 64 or length(_mpr_owner_hmac_opad) is not 64 then
+                    _mpr_owner_hmac_prepare_internal(_mpr_lifecycle_secret)
+                end
+                if length(_mpr_owner_hmac_ipad) is not 64 or length(_mpr_owner_hmac_opad) is not 64 then
+                    _mpr_fail("owner capability digest is invalid")
+                end
+                set mpr_owner_token to _mpr_mint_owner_token(_mpr_owner_epoch_text, mpr_seq_hex, _mpr_owner_hmac_ipad, _mpr_owner_hmac_opad)
+                // The token is constructed directly from the authenticated tag, so
+                // no second full MAC verification is needed on this hot path.
+                if mpr_owner_token is not "default" then
+                    set _mpr_next_owner_seq to mpr_seq
+                    set _mpr_next_owner_hex to mpr_seq_hex
+                    give back mpr_owner_token
+                end
+                set mpr_attempt to mpr_attempt + 1
             end
-            set mpr_seq_hex to _mpr_next_owner_seq_hex()
-            set mpr_owner_tag to _mpr_owner_mac_hex_internal(mpr_seq_hex, _mpr_lifecycle_secret)
-            set mpr_owner_token to mpr_seq_hex + "-" + text.slice(mpr_owner_tag, 0, 4) + "-" + text.slice(mpr_owner_tag, 4, 4) + "-" + text.slice(mpr_owner_tag, 8, 4) + "-" + text.slice(mpr_owner_tag, 12, 12)
-            // The token is constructed directly from the authenticated tag, so
-            // no second full MAC verification is needed on this hot path.
-            if not _mpr_handle_equal(mpr_owner_token, "default") then
-                set _mpr_next_owner_seq to mpr_seq
-                set _mpr_next_owner_hex to mpr_seq_hex
-                give back mpr_owner_token
-            end
-            set mpr_attempt to mpr_attempt + 1
+            _mpr_fail("could not allocate a unique owner token")
+            give back ""
+        finally
+            set _mpr_trusted_depth to mpr_td_new_owner
         end
-        _mpr_fail("could not allocate a unique owner token")
-        give back ""
     end
     to _mpr_merge_segments(segments)
         // Balance the merge tree. Repeatedly chaining a growing accumulator
@@ -1780,6 +2771,56 @@ module media_ppm_raster
         end
         give back take(mpr_pending[0], length(mpr_pending[0]))
     end
+    to _mpr_fill_band_rows(band, rows, row_length, left_length, fill_row, right_offset, tail_length)
+        // Replace only the horizontal spans of the touched row band. The band
+        // is split iteratively into row chunks with balanced native slices,
+        // then rebuilt with balanced chain merges, avoiding per-column canvas
+        // scans and recursion-depth/state hazards.
+        if rows <= 0 then
+            give back []
+        end
+        set mpr_fb_stack to [{band: band, rows: rows}]
+        set mpr_fb_new_rows to []
+        while length(mpr_fb_stack) > 0
+            set mpr_fb_stack_len to length(mpr_fb_stack)
+            set mpr_fb_node to mpr_fb_stack[mpr_fb_stack_len - 1]
+            set mpr_fb_stack to take(mpr_fb_stack, mpr_fb_stack_len - 1)
+            if mpr_fb_node.rows <= 1 then
+                set mpr_fb_row to mpr_fb_node.band
+                if left_length is 0 and tail_length is 0 then
+                    append("mpr_fb_new_rows", fill_row)
+                else if left_length is 0 then
+                    append("mpr_fb_new_rows", chain(fill_row, skip(mpr_fb_row, right_offset)))
+                else if tail_length is 0 then
+                    append("mpr_fb_new_rows", chain(take(mpr_fb_row, left_length), fill_row))
+                else
+                    append("mpr_fb_new_rows", chain(take(mpr_fb_row, left_length), fill_row, skip(mpr_fb_row, right_offset)))
+                end
+            else
+                set mpr_fb_half to math.floor(mpr_fb_node.rows / 2)
+                set mpr_fb_split to mpr_fb_half * row_length
+                set mpr_fb_top to take(mpr_fb_node.band, mpr_fb_split)
+                set mpr_fb_bottom to skip(mpr_fb_node.band, mpr_fb_split)
+                append("mpr_fb_stack", {band: mpr_fb_bottom, rows: mpr_fb_node.rows - mpr_fb_half})
+                append("mpr_fb_stack", {band: mpr_fb_top, rows: mpr_fb_half})
+            end
+        end
+        while length(mpr_fb_new_rows) > 1
+            set mpr_fb_next to []
+            set mpr_fb_index to 0
+            set mpr_fb_count to length(mpr_fb_new_rows)
+            while mpr_fb_index < mpr_fb_count
+                if mpr_fb_index + 1 < mpr_fb_count then
+                    append("mpr_fb_next", chain(mpr_fb_new_rows[mpr_fb_index], mpr_fb_new_rows[mpr_fb_index + 1]))
+                else
+                    append("mpr_fb_next", mpr_fb_new_rows[mpr_fb_index])
+                end
+                set mpr_fb_index to mpr_fb_index + 2
+            end
+            set mpr_fb_new_rows to mpr_fb_next
+        end
+        give back mpr_fb_new_rows[0]
+    end
     to _mpr_copy_canonical_values(values)
         set mpr_canonical_copy to []
         for each mpr_raw_value in values
@@ -1804,7 +2845,7 @@ module media_ppm_raster
     end
     to _mpr_find(buffer, owner)
         _mpr_validate_buffer_handle(buffer)
-        set mpr_owner to _mpr_owner_name(owner)
+        set mpr_owner to _mpr_owner_for_buffer(buffer, owner)
         set mpr_entry to _mpr_raw_index_entry(buffer.handle, _mpr_lifecycle_secret)
         if mpr_entry is nothing then
             _mpr_fail("unknown buffer")
@@ -1826,11 +2867,11 @@ module media_ppm_raster
         give back _mpr_copy_buffer(mpr_item)
     end
     to _mpr_raw_live_entry(buffer, owner, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
         _mpr_validate_buffer_handle(buffer)
-        set mpr_le_owner to _mpr_helper_owner_name(owner)
+        set mpr_le_owner to _mpr_owner_for_buffer(buffer, owner)
         set mpr_le_entry to _mpr_raw_index_entry(buffer.handle, _mpr_lifecycle_secret)
         if mpr_le_entry is nothing then
             _mpr_fail("unknown buffer")
@@ -1847,7 +2888,7 @@ module media_ppm_raster
         give back mpr_le_entry
     end
     to _mpr_raw_live_buffer(buffer, owner, key)
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
         give back _mpr_raw_live_entry(buffer, owner, _mpr_lifecycle_secret).buffer
@@ -1872,7 +2913,7 @@ module media_ppm_raster
     to _mpr_set_buffer_at(index, record, key)
         // Internal state mutation requires the private lifecycle capability;
         // direct calls to this underscore helper fail closed.
-        if not _mpr_handle_equal(key, _mpr_lifecycle_secret) then
+        if not _mpr_lifecycle_key_valid(key) then
             _mpr_fail("buffer mutation capability is invalid")
         end
         if not _mpr_is_whole(index) or index < 0 then
@@ -1991,7 +3032,7 @@ module media_ppm_raster
             end
             append("mpr_stored_pixels", mpr_raw_value + 0)
         end
-        set mpr_owner to _mpr_helper_owner_name(owner)
+        set mpr_owner to _mpr_owner_for_buffer(buffer, owner)
         set mpr_index_buf to _mpr_find_index(buffer, owner)
         set mpr_item to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
         if mpr_item.width is not buffer.width or mpr_item.height is not buffer.height then
@@ -2207,6 +3248,16 @@ module media_ppm_raster
         set mpr_color_value to _mpr_canonical_triplet(color)
         _mpr_assert_canvas_shape(mpr_buffer)
         set mpr_pixel_count to mpr_buffer.width * mpr_buffer.height
+        set mpr_batch_limit to mpr_pixel_count * MAX_BATCH_OVERDRAW
+        if mpr_batch_limit < MAX_BATCH_MIN_ENTRIES then
+            set mpr_batch_limit to MAX_BATCH_MIN_ENTRIES
+        end
+        if mpr_batch_limit > MAX_BATCH_ENTRIES then
+            set mpr_batch_limit to MAX_BATCH_ENTRIES
+        end
+        if length(indexes) > mpr_batch_limit then
+            _mpr_fail("indexes may contain at most " + to_text(mpr_batch_limit) + " entries for this buffer")
+        end
         for each mpr_index in indexes
             if not _mpr_valid_pixel_index(mpr_index, mpr_pixel_count) then
                 _mpr_fail("pixel index is outside the buffer")
@@ -2291,6 +3342,16 @@ module media_ppm_raster
         end
         _mpr_assert_canvas_shape(mpr_buffer)
         set mpr_pixel_count to mpr_buffer.width * mpr_buffer.height
+        set mpr_batch_limit to mpr_pixel_count * MAX_BATCH_OVERDRAW
+        if mpr_batch_limit < MAX_BATCH_MIN_ENTRIES then
+            set mpr_batch_limit to MAX_BATCH_MIN_ENTRIES
+        end
+        if mpr_batch_limit > MAX_BATCH_ENTRIES then
+            set mpr_batch_limit to MAX_BATCH_ENTRIES
+        end
+        if length(updates) > mpr_batch_limit then
+            _mpr_fail("updates may contain at most " + to_text(mpr_batch_limit) + " entries for this buffer")
+        end
         for each mpr_update_entry in updates
             if not is_record(mpr_update_entry) then
                 _mpr_fail("pixel update must be a record")
@@ -2386,300 +3447,395 @@ module media_ppm_raster
         give back {x: 0, y: 0, color: [0, 0, 0]}
     end
     to new_buffer(width, height, background, owner)
-        // Validate every caller input and both owner capability and background
-        // before any quota recovery or registry mutation can occur.
-        set mpr_width to _mpr_dimension(width, "buffer width")
-        set mpr_height to _mpr_dimension(height, "buffer height")
-        if mpr_width > math.floor(MAX_PIXELS / mpr_height) then
-            _mpr_fail("buffer may contain at most " + to_text(MAX_PIXELS) + " pixels")
-        end
-        set mpr_owner_name_value to _mpr_owner_name(owner)
-        set mpr_pixel_count to mpr_width * mpr_height
-        set mpr_fill to [0, 0, 0]
-        if background is not nothing then
-            set mpr_fill to _mpr_color(background, "background color")
-        end
-        set mpr_owner_existing to _mpr_raw_owner_entry(mpr_owner_name_value, _mpr_lifecycle_secret)
-        set mpr_owner_is_new to no
-        if mpr_owner_existing is nothing then
-            set mpr_owner_is_new to yes
-        end
-        // Per-owner limits cannot be relieved by reclaiming other tenants, so
-        // reject them before any reclamation preflight or handle reservation.
-        if mpr_owner_is_new is no then
-            if mpr_owner_existing.buffers >= MAX_BUFFERS then
-                _mpr_fail("at most " + to_text(MAX_BUFFERS) + " live buffers are allowed for this owner")
+        set mpr_td_new_buffer to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_new_buffer + 1
+        try
+            // Validate every caller input and both owner capability and background
+            // before any quota recovery or registry mutation can occur.
+            set mpr_width to _mpr_dimension(width, "buffer width")
+            set mpr_height to _mpr_dimension(height, "buffer height")
+            if mpr_width > math.floor(MAX_PIXELS / mpr_height) then
+                _mpr_fail("buffer may contain at most " + to_text(MAX_PIXELS) + " pixels")
             end
-            if mpr_pixel_count > MAX_TOTAL_PIXELS - mpr_owner_existing.pixels then
+            set mpr_owner_name_value to _mpr_owner_name(owner)
+            set mpr_owner_existing to _mpr_raw_owner_entry(mpr_owner_name_value, _mpr_lifecycle_secret)
+            set mpr_owner_is_new to yes
+            if mpr_owner_existing is not nothing then
+                set mpr_owner_is_new to no
+            end
+            set mpr_pixel_count to mpr_width * mpr_height
+            set mpr_fill to [0, 0, 0]
+            if background is not nothing then
+                set mpr_fill to _mpr_color(background, "background color")
+            end
+            // Per-owner limits cannot be relieved by reclaiming other tenants, so
+            // reject them before any reclamation preflight, clock sample, or
+            // handle reservation.
+            if mpr_owner_is_new is no then
+                if mpr_owner_existing.buffers >= MAX_BUFFERS then
+                    _mpr_fail("at most " + to_text(MAX_BUFFERS) + " live buffers are allowed for this owner")
+                end
+                if mpr_pixel_count > MAX_TOTAL_PIXELS - mpr_owner_existing.pixels then
+                    _mpr_fail("total live pixels for this owner may not exceed " + to_text(MAX_TOTAL_PIXELS))
+                end
+            end
+            // Sample and validate the clock before any state mutation; a stale
+            // clock must fail closed without reclaiming scopes or consuming a
+            // handle sequence number. The sampled clock commits only with the
+            // final atomic buffer commit.
+            set mpr_clock_sample to _mpr_clock_sample()
+            set mpr_now_value to mpr_clock_sample.now_ms
+            // Under global quota pressure, collect idle candidate scopes excluding
+            // the requesting owner and verify they release enough capacity before
+            // any state changes or handle reservation.
+            set mpr_need_scope to no
+            if mpr_owner_is_new is yes and _mpr_live_owner_scopes >= MAX_OWNER_SCOPES then
+                set mpr_need_scope to yes
+            end
+            set mpr_need_buffer to no
+            if _mpr_live_buffers >= MAX_GLOBAL_BUFFERS then
+                set mpr_need_buffer to yes
+            end
+            set mpr_need_pixels to 0
+            if _mpr_total_pixels > MAX_GLOBAL_PIXELS then
+                _mpr_fail("buffer allocation ledger is inconsistent")
+            end
+            set mpr_global_remaining to MAX_GLOBAL_PIXELS - _mpr_total_pixels
+            if mpr_pixel_count > mpr_global_remaining then
+                set mpr_need_pixels to mpr_pixel_count - mpr_global_remaining
+            end
+            set mpr_reclaim_handles to []
+            if mpr_need_scope is yes or mpr_need_buffer is yes or mpr_need_pixels > 0 then
+                set mpr_reclaim_cutoff to _mpr_reclaim_cutoff(mpr_now_value, MAX_OWNER_IDLE_MILLISECONDS)
+                set mpr_reclaim_candidates to []
+                if mpr_reclaim_cutoff is not nothing then
+                    set mpr_reclaim_candidates to _mpr_collect_idle_owners(mpr_reclaim_cutoff, mpr_owner_name_value, _mpr_lifecycle_secret)
+                end
+                set mpr_freed_pixels to 0
+                set mpr_freed_buffers to 0
+                set mpr_freed_scopes to 0
+                for each mpr_reclaim_candidate in mpr_reclaim_candidates
+                    set mpr_candidate_rec to _mpr_raw_owner_entry(mpr_reclaim_candidate, _mpr_lifecycle_secret)
+                    if mpr_candidate_rec is not nothing then
+                        set mpr_freed_pixels to mpr_freed_pixels + mpr_candidate_rec.pixels
+                        set mpr_freed_buffers to mpr_freed_buffers + mpr_candidate_rec.buffers
+                        set mpr_freed_scopes to mpr_freed_scopes + 1
+                        append("mpr_reclaim_handles", mpr_reclaim_candidate)
+                    end
+                end
+                set mpr_reclaim_ok to yes
+                if mpr_need_scope is yes and mpr_freed_scopes < 1 then
+                    set mpr_reclaim_ok to no
+                end
+                if mpr_need_buffer is yes and mpr_freed_buffers < 1 then
+                    set mpr_reclaim_ok to no
+                end
+                if mpr_freed_pixels < mpr_need_pixels then
+                    set mpr_reclaim_ok to no
+                end
+                if mpr_reclaim_ok is no then
+                    if mpr_need_scope is yes and mpr_freed_scopes < 1 then
+                        _mpr_fail("at most " + to_text(MAX_OWNER_SCOPES) + " owner scopes are allowed")
+                    else if mpr_need_buffer is yes and mpr_freed_buffers < 1 then
+                        _mpr_fail("at most " + to_text(MAX_GLOBAL_BUFFERS) + " live buffers are allowed in total")
+                    else
+                        _mpr_fail("total live pixels across owners may not exceed " + to_text(MAX_GLOBAL_PIXELS))
+                    end
+                end
+            end
+            // Build a complete transactional state plan: reclaim clears, handle
+            // reservation, ledger counters, clock baseline, and index updates are
+            // all computed and validated before any global is touched.
+            set mpr_plan_state to {buckets: _mpr_buckets, owner_buckets: _mpr_owner_buckets, total_pixels: _mpr_total_pixels, live_buffers: _mpr_live_buffers, live_owner_scopes: _mpr_live_owner_scopes, legacy_owner_scopes: _mpr_legacy_owner_scopes, retired: _mpr_retired, retired_count: _mpr_retired_count, retired_owners: _mpr_retired_owners}
+            for each mpr_reclaim_owner in mpr_reclaim_handles
+                set mpr_plan_state to _mpr_clear_owner_scope_state(mpr_reclaim_owner, _mpr_lifecycle_secret, mpr_plan_state)
+            end
+            if mpr_owner_is_new is yes and mpr_plan_state.live_owner_scopes >= MAX_OWNER_SCOPES then
+                _mpr_fail("at most " + to_text(MAX_OWNER_SCOPES) + " owner scopes are allowed")
+            end
+            if mpr_plan_state.live_buffers >= MAX_GLOBAL_BUFFERS then
+                _mpr_fail("at most " + to_text(MAX_GLOBAL_BUFFERS) + " live buffers are allowed in total")
+            end
+            if mpr_pixel_count > MAX_GLOBAL_PIXELS - mpr_plan_state.total_pixels then
+                _mpr_fail("total live pixels across owners may not exceed " + to_text(MAX_GLOBAL_PIXELS))
+            end
+            set mpr_handle_plan to _mpr_plan_new_handle(_mpr_lifecycle_secret)
+            set mpr_handle to mpr_handle_plan.handle
+            if mpr_owner_is_new is yes then
+                set mpr_owner_record to {handle: mpr_owner_name_value, owner: mpr_owner_name_value, pixels: 0, buffers: 0, handles: [], touched: mpr_now_value}
+            else
+                set mpr_owner_record to {handle: mpr_owner_existing.handle, owner: mpr_owner_existing.owner, pixels: mpr_owner_existing.pixels, buffers: mpr_owner_existing.buffers, handles: mpr_owner_existing.handles, touched: mpr_owner_existing.touched}
+            end
+            set mpr_pixels to _mpr_repeat_values(mpr_fill, mpr_pixel_count)
+            set mpr_next_id_value to _mpr_next_id + 1
+            if not _mpr_is_whole(mpr_next_id_value) or mpr_next_id_value < 1 then
+                _mpr_fail("buffer id counter is invalid")
+            end
+            if mpr_next_id_value > 9007199254740991 then
+                _mpr_fail("buffer id counter exhausted")
+            end
+            set mpr_buffer to {id: _mpr_next_id, handle: mpr_handle, width: mpr_width, height: mpr_height, pixels: mpr_pixels, background: mpr_fill, owner: mpr_owner_name_value}
+            set mpr_total_next to mpr_plan_state.total_pixels + mpr_pixel_count
+            if mpr_total_next < 0 or mpr_total_next > MAX_GLOBAL_PIXELS then
+                _mpr_fail("total live pixels across owners may not exceed " + to_text(MAX_GLOBAL_PIXELS))
+            end
+            set mpr_owner_next_handles to chain(mpr_owner_record.handles, [mpr_handle])
+            set mpr_owner_next to {handle: mpr_owner_name_value, owner: mpr_owner_name_value, pixels: mpr_owner_record.pixels + mpr_pixel_count, buffers: mpr_owner_record.buffers + 1, handles: mpr_owner_next_handles, touched: mpr_now_value}
+            if mpr_owner_next.pixels < 0 or mpr_owner_next.pixels > MAX_TOTAL_PIXELS then
                 _mpr_fail("total live pixels for this owner may not exceed " + to_text(MAX_TOTAL_PIXELS))
             end
-        end
-        // Under global quota pressure, collect idle candidate scopes excluding
-        // the requesting owner and verify they release enough capacity before
-        // any state changes or handle reservation.
-        set mpr_need_scope to no
-        if mpr_owner_is_new is yes and _mpr_live_owner_scopes >= MAX_OWNER_SCOPES then
-            set mpr_need_scope to yes
-        end
-        set mpr_need_buffer to no
-        if _mpr_live_buffers >= MAX_GLOBAL_BUFFERS then
-            set mpr_need_buffer to yes
-        end
-        set mpr_need_pixels to 0
-        if _mpr_total_pixels > MAX_GLOBAL_PIXELS then
-            _mpr_fail("buffer allocation ledger is inconsistent")
-        end
-        set mpr_global_remaining to MAX_GLOBAL_PIXELS - _mpr_total_pixels
-        if mpr_pixel_count > mpr_global_remaining then
-            set mpr_need_pixels to mpr_pixel_count - mpr_global_remaining
-        end
-        set mpr_reclaim_handles to []
-        if mpr_need_scope is yes or mpr_need_buffer is yes or mpr_need_pixels > 0 then
-            set mpr_reclaim_cutoff to _mpr_now_ms() - MAX_OWNER_IDLE_MILLISECONDS
-            set mpr_reclaim_candidates to _mpr_collect_idle_owners(mpr_reclaim_cutoff, mpr_owner_name_value)
-            set mpr_freed_pixels to 0
-            set mpr_freed_buffers to 0
-            set mpr_freed_scopes to 0
-            for each mpr_reclaim_candidate in mpr_reclaim_candidates
-                set mpr_candidate_rec to _mpr_raw_owner_entry(mpr_reclaim_candidate, _mpr_lifecycle_secret)
-                if mpr_candidate_rec is not nothing then
-                    set mpr_freed_pixels to mpr_freed_pixels + mpr_candidate_rec.pixels
-                    set mpr_freed_buffers to mpr_freed_buffers + mpr_candidate_rec.buffers
-                    set mpr_freed_scopes to mpr_freed_scopes + 1
-                    append("mpr_reclaim_handles", mpr_reclaim_candidate)
+            if mpr_owner_next.buffers < 1 or mpr_owner_next.buffers > MAX_BUFFERS then
+                _mpr_fail("live buffer count for this owner is inconsistent")
+            end
+            if length(mpr_owner_next.handles) is not mpr_owner_next.buffers then
+                _mpr_fail("buffer owner ledger is inconsistent")
+            end
+            // Prepare all index and ledger updates before committing atomically.
+            set mpr_new_index to mpr_buffer.id
+            set mpr_new_entry to {handle: mpr_handle, index: mpr_new_index, pixels: mpr_pixel_count, owner: mpr_owner_name_value, buffer: mpr_buffer}
+            set mpr_base_buckets to mpr_plan_state.buckets
+            if length(mpr_base_buckets) is 0 then
+                set mpr_base_buckets to _mpr_empty_bucket_tree()
+            end
+            set mpr_new_buckets to _mpr_tree_put(mpr_base_buckets, mpr_handle, mpr_new_entry)
+            set mpr_base_owner_buckets to mpr_plan_state.owner_buckets
+            if length(mpr_base_owner_buckets) is 0 then
+                set mpr_base_owner_buckets to _mpr_empty_bucket_tree()
+            end
+            set mpr_new_owner_buckets to _mpr_owner_tree_put(mpr_base_owner_buckets, mpr_owner_name_value, mpr_owner_next)
+            // Commit every state transition together; no failure path remains.
+            set mpr_next_live_scopes to mpr_plan_state.live_owner_scopes
+            set mpr_next_legacy_scopes to mpr_plan_state.legacy_owner_scopes
+            if mpr_owner_is_new is yes then
+                set mpr_next_live_scopes to mpr_next_live_scopes + 1
+                if not _mpr_is_uuid_shaped(mpr_owner_name_value) then
+                    set mpr_next_legacy_scopes to mpr_next_legacy_scopes + 1
                 end
             end
-            set mpr_reclaim_ok to yes
-            if mpr_need_scope is yes and mpr_freed_scopes < 1 then
-                set mpr_reclaim_ok to no
-            end
-            if mpr_need_buffer is yes and mpr_freed_buffers < 1 then
-                set mpr_reclaim_ok to no
-            end
-            if mpr_freed_pixels < mpr_need_pixels then
-                set mpr_reclaim_ok to no
-            end
-            if mpr_reclaim_ok is no then
-                if mpr_need_scope is yes and mpr_freed_scopes < 1 then
-                    _mpr_fail("at most " + to_text(MAX_OWNER_SCOPES) + " owner scopes are allowed")
-                else if mpr_need_buffer is yes and mpr_freed_buffers < 1 then
-                    _mpr_fail("at most " + to_text(MAX_GLOBAL_BUFFERS) + " live buffers are allowed in total")
-                else
-                    _mpr_fail("total live pixels across owners may not exceed " + to_text(MAX_GLOBAL_PIXELS))
-                end
-            end
+            set mpr_final_state to {buckets: mpr_new_buckets, owner_buckets: mpr_new_owner_buckets, total_pixels: mpr_total_next, live_buffers: mpr_plan_state.live_buffers + 1, live_owner_scopes: mpr_next_live_scopes, legacy_owner_scopes: mpr_next_legacy_scopes, retired: mpr_plan_state.retired, retired_count: mpr_plan_state.retired_count, retired_owners: mpr_plan_state.retired_owners}
+            _mpr_commit_state(mpr_final_state, _mpr_lifecycle_secret)
+            set _mpr_next_id to mpr_next_id_value
+            set _mpr_next_handle_seq to mpr_handle_plan.next_handle_seq
+            set _mpr_next_handle_hex to mpr_handle_plan.next_handle_hex
+            _mpr_commit_clock(mpr_clock_sample, _mpr_lifecycle_secret)
+            give back _mpr_copy_buffer(mpr_buffer)
+        finally
+            set _mpr_trusted_depth to mpr_td_new_buffer
         end
-        // Reserve the opaque handle after every input and capacity preflight
-        // passed, then reclaim only the verified idle candidates.
-        set mpr_handle to _mpr_new_handle(_mpr_lifecycle_secret)
-        for each mpr_reclaim_owner in mpr_reclaim_handles
-            _mpr_clear_owner_scope(mpr_reclaim_owner, _mpr_lifecycle_secret)
-        end
-        if mpr_owner_is_new is yes then
-            set mpr_owner_record to {handle: mpr_owner_name_value, owner: mpr_owner_name_value, pixels: 0, buffers: 0, handles: [], touched: _mpr_now_ms()}
-        else
-            set mpr_owner_record to mpr_owner_existing
-        end
-        if mpr_owner_record.buffers >= MAX_BUFFERS then
-            _mpr_fail("at most " + to_text(MAX_BUFFERS) + " live buffers are allowed for this owner")
-        end
-        if _mpr_live_buffers >= MAX_GLOBAL_BUFFERS then
-            _mpr_fail("at most " + to_text(MAX_GLOBAL_BUFFERS) + " live buffers are allowed in total")
-        end
-        if mpr_pixel_count > MAX_TOTAL_PIXELS - mpr_owner_record.pixels then
-            _mpr_fail("total live pixels for this owner may not exceed " + to_text(MAX_TOTAL_PIXELS))
-        end
-        if mpr_pixel_count > MAX_GLOBAL_PIXELS - _mpr_total_pixels then
-            _mpr_fail("total live pixels across owners may not exceed " + to_text(MAX_GLOBAL_PIXELS))
-        end
-        set mpr_pixels to _mpr_repeat_values(mpr_fill, mpr_pixel_count)
-        set mpr_next_id_value to _mpr_next_id + 1
-        if not _mpr_is_whole(mpr_next_id_value) or mpr_next_id_value < 1 then
-            _mpr_fail("buffer id counter is invalid")
-        end
-        // Monotonic ids are only metadata; keep them within safe integer range.
-        if mpr_next_id_value > 9007199254740991 then
-            _mpr_fail("buffer id counter exhausted")
-        end
-        set mpr_buffer to {id: _mpr_next_id, handle: mpr_handle, width: mpr_width, height: mpr_height, pixels: mpr_pixels, background: mpr_fill, owner: mpr_owner_name_value}
-        set mpr_total_next to _mpr_total_pixels + mpr_pixel_count
-        if mpr_total_next < 0 or mpr_total_next > MAX_GLOBAL_PIXELS then
-            _mpr_fail("total live pixels across owners may not exceed " + to_text(MAX_GLOBAL_PIXELS))
-        end
-        set mpr_owner_next_handles to chain(mpr_owner_record.handles, [mpr_handle])
-        set mpr_owner_next to {handle: mpr_owner_name_value, owner: mpr_owner_name_value, pixels: mpr_owner_record.pixels + mpr_pixel_count, buffers: mpr_owner_record.buffers + 1, handles: mpr_owner_next_handles, touched: _mpr_now_ms()}
-        if mpr_owner_next.pixels < 0 or mpr_owner_next.pixels > MAX_TOTAL_PIXELS then
-            _mpr_fail("total live pixels for this owner may not exceed " + to_text(MAX_TOTAL_PIXELS))
-        end
-        if mpr_owner_next.buffers < 1 or mpr_owner_next.buffers > MAX_BUFFERS then
-            _mpr_fail("live buffer count for this owner is inconsistent")
-        end
-        if length(mpr_owner_next.handles) is not mpr_owner_next.buffers then
-            _mpr_fail("buffer owner ledger is inconsistent")
-        end
-        // Prepare all index and ledger updates before committing atomically.
-        _mpr_index_ensure(_mpr_lifecycle_secret)
-        set mpr_new_index to mpr_buffer.id
-        set mpr_new_entry to {handle: mpr_handle, index: mpr_new_index, pixels: mpr_pixel_count, owner: mpr_owner_name_value, buffer: mpr_buffer}
-        set mpr_new_buckets to _mpr_tree_put(_mpr_buckets, mpr_handle, mpr_new_entry)
-        set mpr_new_owner_buckets to _mpr_owner_buckets
-        if length(mpr_new_owner_buckets) is 0 then
-            set mpr_new_owner_buckets to _mpr_empty_bucket_tree()
-        end
-        set mpr_new_owner_buckets to _mpr_owner_tree_put(mpr_new_owner_buckets, mpr_owner_name_value, mpr_owner_next)
-        set _mpr_buckets to mpr_new_buckets
-        set _mpr_owner_buckets to mpr_new_owner_buckets
-        set _mpr_next_id to mpr_next_id_value
-        set _mpr_total_pixels to mpr_total_next
-        set _mpr_live_buffers to _mpr_live_buffers + 1
-        if mpr_owner_is_new is yes then
-            set _mpr_live_owner_scopes to _mpr_live_owner_scopes + 1
-            if not _mpr_is_uuid_shaped(mpr_owner_name_value) then
-                set _mpr_legacy_owner_scopes to _mpr_legacy_owner_scopes + 1
-            end
-        end
-        give back _mpr_copy_buffer(mpr_buffer)
     end
     to set_pixel(buffer, x, y, color, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_touch_owner(mpr_owner_value)
-        set mpr_index_buf to _mpr_find_index(buffer, owner)
-        set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
-        set mpr_x to _mpr_coord(x, "pixel x")
-        set mpr_y to _mpr_coord(y, "pixel y")
-        set mpr_color_value to _mpr_color(color, "pixel color")
-        if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
-            _mpr_fail("pixel coordinate is outside the buffer")
-        end
-        give back _mpr_plot(mpr_buffer, mpr_x, mpr_y, mpr_color_value, mpr_index_buf, owner)
-    end
-    to set_pixels(buffer, entries, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_touch_owner(mpr_owner_value)
-        set mpr_index_buf to _mpr_find_index(buffer, owner)
-        set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
-        if not is_list(entries) then
-            _mpr_fail("pixels must be a list of [x, y, color] entries")
-        end
-        if length(entries) > MAX_BATCH_ENTRIES then
-            _mpr_fail("pixels may contain at most " + to_text(MAX_BATCH_ENTRIES) + " entries")
-        end
-        set mpr_pixel_count to mpr_buffer.width * mpr_buffer.height
-        set mpr_batch_limit to mpr_pixel_count * MAX_BATCH_OVERDRAW
-        if mpr_batch_limit < MAX_BATCH_MIN_ENTRIES then
-            set mpr_batch_limit to MAX_BATCH_MIN_ENTRIES
-        end
-        if mpr_batch_limit > MAX_BATCH_ENTRIES then
-            set mpr_batch_limit to MAX_BATCH_ENTRIES
-        end
-        if length(entries) > mpr_batch_limit then
-            _mpr_fail("pixels may contain at most " + to_text(mpr_batch_limit) + " entries for this buffer")
-        end
-        set mpr_updates to []
-        for each mpr_entry in entries
-            set mpr_parsed to _mpr_pixel_entry(mpr_entry)
-            set mpr_x to _mpr_coord(mpr_parsed.x, "pixel x")
-            set mpr_y to _mpr_coord(mpr_parsed.y, "pixel y")
-            set mpr_color_value to _mpr_color(mpr_parsed.color, "pixel color")
+        set mpr_td_set_pixel to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_set_pixel + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_index_buf to _mpr_find_index(buffer, owner)
+            set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
+            set mpr_x to _mpr_coord(x, "pixel x")
+            set mpr_y to _mpr_coord(y, "pixel y")
+            set mpr_color_value to _mpr_color(color, "pixel color")
             if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
                 _mpr_fail("pixel coordinate is outside the buffer")
             end
-            append("mpr_updates", {index: mpr_y * mpr_buffer.width + mpr_x, order: length(mpr_updates), color: mpr_color_value})
+            _mpr_touch_owner(mpr_owner_value, _mpr_lifecycle_secret)
+            give back _mpr_plot(mpr_buffer, mpr_x, mpr_y, mpr_color_value, mpr_index_buf, owner)
+        finally
+            set _mpr_trusted_depth to mpr_td_set_pixel
         end
-        give back _mpr_plot_colors(mpr_buffer, mpr_updates, mpr_index_buf, owner)
+    end
+    to set_pixels(buffer, entries, owner)
+        set mpr_td_set_pixels to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_set_pixels + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_index_buf to _mpr_find_index(buffer, owner)
+            set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
+            if not is_list(entries) then
+                _mpr_fail("pixels must be a list of [x, y, color] entries")
+            end
+            if length(entries) > MAX_BATCH_ENTRIES then
+                _mpr_fail("pixels may contain at most " + to_text(MAX_BATCH_ENTRIES) + " entries")
+            end
+            set mpr_pixel_count to mpr_buffer.width * mpr_buffer.height
+            set mpr_batch_limit to mpr_pixel_count * MAX_BATCH_OVERDRAW
+            if mpr_batch_limit < MAX_BATCH_MIN_ENTRIES then
+                set mpr_batch_limit to MAX_BATCH_MIN_ENTRIES
+            end
+            if mpr_batch_limit > MAX_BATCH_ENTRIES then
+                set mpr_batch_limit to MAX_BATCH_ENTRIES
+            end
+            if length(entries) > mpr_batch_limit then
+                _mpr_fail("pixels may contain at most " + to_text(mpr_batch_limit) + " entries for this buffer")
+            end
+            set mpr_updates to []
+            for each mpr_entry in entries
+                set mpr_parsed to _mpr_pixel_entry(mpr_entry)
+                set mpr_x to _mpr_coord(mpr_parsed.x, "pixel x")
+                set mpr_y to _mpr_coord(mpr_parsed.y, "pixel y")
+                set mpr_color_value to _mpr_color(mpr_parsed.color, "pixel color")
+                if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
+                    _mpr_fail("pixel coordinate is outside the buffer")
+                end
+                append("mpr_updates", {index: mpr_y * mpr_buffer.width + mpr_x, order: length(mpr_updates), color: mpr_color_value})
+            end
+            _mpr_touch_owner(mpr_owner_value, _mpr_lifecycle_secret)
+            give back _mpr_plot_colors(mpr_buffer, mpr_updates, mpr_index_buf, owner)
+        finally
+            set _mpr_trusted_depth to mpr_td_set_pixels
+        end
     end
     to fill_rect(buffer, x, y, width, height, color, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_touch_owner(mpr_owner_value)
-        set mpr_index_buf to _mpr_find_index(buffer, owner)
-        set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
-        _mpr_assert_canvas_shape(mpr_buffer)
-        set mpr_x to _mpr_coord(x, "rect x")
-        set mpr_y to _mpr_coord(y, "rect y")
-        set mpr_width to _mpr_extent(width, "rect width")
-        set mpr_height to _mpr_extent(height, "rect height")
-        set mpr_color_value to _mpr_color(color, "fill color")
-        if mpr_width is 0 or mpr_height is 0 then
-            give back _mpr_copy_buffer(mpr_buffer)
-        end
-        set mpr_left to mpr_x
-        if mpr_left < 0 then
-            set mpr_left to 0
-        end
-        set mpr_top to mpr_y
-        if mpr_top < 0 then
-            set mpr_top to 0
-        end
-        set mpr_right to mpr_x + mpr_width
-        if mpr_right > mpr_buffer.width then
-            set mpr_right to mpr_buffer.width
-        end
-        set mpr_bottom to mpr_y + mpr_height
-        if mpr_bottom > mpr_buffer.height then
-            set mpr_bottom to mpr_buffer.height
-        end
-        if mpr_left >= mpr_right or mpr_top >= mpr_bottom then
-            give back _mpr_copy_buffer(mpr_buffer)
-        end
-        set mpr_row_length to mpr_buffer.width * 3
-        set mpr_prefix to take(mpr_buffer.pixels, mpr_top * mpr_row_length)
-        set mpr_suffix to skip(mpr_buffer.pixels, mpr_bottom * mpr_row_length)
-        if mpr_left is 0 and mpr_right is mpr_buffer.width then
-            set mpr_fill_row to _mpr_repeat_values(mpr_color_value, mpr_buffer.width)
-            set mpr_band to _mpr_repeat_values(mpr_fill_row, mpr_bottom - mpr_top)
-            set mpr_new_pixels to _mpr_compact_values(chain(mpr_prefix, mpr_band, mpr_suffix))
+        set mpr_td_fill_rect to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_fill_rect + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_index_buf to _mpr_find_index(buffer, owner)
+            set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
+            _mpr_assert_canvas_shape(mpr_buffer)
+            set mpr_x to _mpr_coord(x, "rect x")
+            set mpr_y to _mpr_coord(y, "rect y")
+            set mpr_width to _mpr_extent(width, "rect width")
+            set mpr_height to _mpr_extent(height, "rect height")
+            set mpr_color_value to _mpr_color(color, "fill color")
+            _mpr_touch_owner(mpr_owner_value, _mpr_lifecycle_secret)
+            if mpr_width is 0 or mpr_height is 0 then
+                give back _mpr_copy_buffer(mpr_buffer)
+            end
+            set mpr_left to mpr_x
+            if mpr_left < 0 then
+                set mpr_left to 0
+            end
+            set mpr_top to mpr_y
+            if mpr_top < 0 then
+                set mpr_top to 0
+            end
+            set mpr_right to mpr_x + mpr_width
+            if mpr_right > mpr_buffer.width then
+                set mpr_right to mpr_buffer.width
+            end
+            set mpr_bottom to mpr_y + mpr_height
+            if mpr_bottom > mpr_buffer.height then
+                set mpr_bottom to mpr_buffer.height
+            end
+            if mpr_left >= mpr_right or mpr_top >= mpr_bottom then
+                give back _mpr_copy_buffer(mpr_buffer)
+            end
+            set mpr_row_length to mpr_buffer.width * 3
+            set mpr_prefix_end to mpr_top * mpr_row_length
+            set mpr_suffix_start to mpr_bottom * mpr_row_length
+            set mpr_band_height to mpr_bottom - mpr_top
+            set mpr_band_length to mpr_band_height * mpr_row_length
+            set mpr_suffix_length to length(mpr_buffer.pixels) - mpr_suffix_start
+            set mpr_fill_span to _mpr_repeat_values(mpr_color_value, mpr_right - mpr_left)
+            if mpr_left is 0 and mpr_right is mpr_buffer.width then
+                set mpr_prefix to []
+                if mpr_prefix_end > 0 then
+                    set mpr_prefix to take(mpr_buffer.pixels, mpr_prefix_end)
+                end
+                set mpr_suffix to []
+                if mpr_suffix_length > 0 then
+                    set mpr_suffix to skip(mpr_buffer.pixels, mpr_suffix_start)
+                end
+                set mpr_band to _mpr_repeat_values(mpr_fill_span, mpr_band_height)
+                if mpr_prefix_end is 0 then
+                    if mpr_suffix_length is 0 then
+                        set mpr_new_pixels to mpr_band
+                    else
+                        set mpr_new_pixels to chain(mpr_band, mpr_suffix)
+                    end
+                else if mpr_suffix_length is 0 then
+                    set mpr_new_pixels to chain(mpr_prefix, mpr_band)
+                else
+                    set mpr_new_pixels to chain(mpr_prefix, mpr_band, mpr_suffix)
+                end
+            else
+                // Preserve untouched outer rows as prefix/suffix slices and
+                // rebuild only the touched row band. Each touched row replaces
+                // just its horizontal fill span; canvas columns are never
+                // scanned in Redblue-level loops.
+                set mpr_prefix to []
+                if mpr_prefix_end > 0 then
+                    set mpr_prefix to take(mpr_buffer.pixels, mpr_prefix_end)
+                end
+                set mpr_suffix to []
+                if mpr_suffix_length > 0 then
+                    set mpr_suffix to skip(mpr_buffer.pixels, mpr_suffix_start)
+                end
+                if mpr_prefix_end is 0 and mpr_suffix_length is 0 then
+                    set mpr_band to mpr_buffer.pixels
+                else if mpr_prefix_end is 0 then
+                    set mpr_band to take(mpr_buffer.pixels, mpr_band_length)
+                else if mpr_suffix_length is 0 then
+                    set mpr_band to skip(mpr_buffer.pixels, mpr_prefix_end)
+                else if mpr_suffix_length <= mpr_prefix_end then
+                    set mpr_band_source to skip(mpr_buffer.pixels, mpr_prefix_end)
+                    set mpr_band to take(mpr_band_source, mpr_band_length)
+                else
+                    set mpr_band_source to take(mpr_buffer.pixels, mpr_suffix_start)
+                    set mpr_band to skip(mpr_band_source, mpr_prefix_end)
+                end
+                set mpr_left_len to mpr_left * 3
+                set mpr_right_offset to mpr_right * 3
+                set mpr_tail_len to (mpr_buffer.width - mpr_right) * 3
+                set mpr_fill_row to _mpr_repeat_values(mpr_fill_span, 1)
+                set mpr_new_band to _mpr_fill_band_rows(mpr_band, mpr_band_height, mpr_row_length, mpr_left_len, mpr_fill_row, mpr_right_offset, mpr_tail_len)
+                if mpr_prefix_end is 0 then
+                    if mpr_suffix_length is 0 then
+                        set mpr_new_pixels to mpr_new_band
+                    else
+                        set mpr_new_pixels to chain(mpr_new_band, mpr_suffix)
+                    end
+                else if mpr_suffix_length is 0 then
+                    set mpr_new_pixels to chain(mpr_prefix, mpr_new_band)
+                else
+                    set mpr_new_pixels to chain(mpr_prefix, mpr_new_band, mpr_suffix)
+                end
+            end
             if length(mpr_new_pixels) is not length(mpr_buffer.pixels) then
                 _mpr_fail("buffer pixel count changed unexpectedly")
             end
             set mpr_stored to {id: mpr_buffer.id, handle: mpr_buffer.handle, width: mpr_buffer.width, height: mpr_buffer.height, pixels: mpr_new_pixels, background: _mpr_copy_values(mpr_buffer.background), owner: mpr_buffer.owner}
             _mpr_set_buffer_at(mpr_index_buf, mpr_stored, _mpr_lifecycle_secret)
             give back _mpr_copy_buffer(mpr_stored)
+        finally
+            set _mpr_trusted_depth to mpr_td_fill_rect
         end
-        set mpr_out to mpr_prefix
-        set mpr_row to mpr_top
-        while mpr_row < mpr_bottom
-            set mpr_row_start to mpr_row * mpr_row_length
-            set mpr_col to 0
-            while mpr_col < mpr_buffer.width
-                if mpr_col >= mpr_left and mpr_col < mpr_right then
-                    append("mpr_out", mpr_color_value[0])
-                    append("mpr_out", mpr_color_value[1])
-                    append("mpr_out", mpr_color_value[2])
-                else
-                    set mpr_base to mpr_row_start + mpr_col * 3
-                    append("mpr_out", mpr_buffer.pixels[mpr_base])
-                    append("mpr_out", mpr_buffer.pixels[mpr_base + 1])
-                    append("mpr_out", mpr_buffer.pixels[mpr_base + 2])
-                end
-                set mpr_col to mpr_col + 1
-            end
-            set mpr_row to mpr_row + 1
-        end
-        set mpr_new_pixels to _mpr_compact_values(chain(mpr_out, mpr_suffix))
-        if length(mpr_new_pixels) is not length(mpr_buffer.pixels) then
-            _mpr_fail("buffer pixel count changed unexpectedly")
-        end
-        set mpr_stored to {id: mpr_buffer.id, handle: mpr_buffer.handle, width: mpr_buffer.width, height: mpr_buffer.height, pixels: mpr_new_pixels, background: _mpr_copy_values(mpr_buffer.background), owner: mpr_buffer.owner}
-        _mpr_set_buffer_at(mpr_index_buf, mpr_stored, _mpr_lifecycle_secret)
-        give back _mpr_copy_buffer(mpr_stored)
     end
     to _mpr_line_point(x0, y0, dx, dy, sx, sy, x_major, step)
+        set mpr_lp_x0 to _mpr_coord(x0, "line x0")
+        set mpr_lp_y0 to _mpr_coord(y0, "line y0")
+        set mpr_lp_dx to _mpr_line_extent(dx, "line dx")
+        set mpr_lp_dy to _mpr_line_extent(dy, "line dy")
+        set mpr_lp_sx to _mpr_int(sx, "line step x")
+        if mpr_lp_sx < -1 or mpr_lp_sx > 1 then
+            _mpr_fail("line step x is invalid")
+        end
+        set mpr_lp_sy to _mpr_int(sy, "line step y")
+        if mpr_lp_sy < -1 or mpr_lp_sy > 1 then
+            _mpr_fail("line step y is invalid")
+        end
+        if x_major is not yes and x_major is not no then
+            _mpr_fail("line major axis flag is invalid")
+        end
+        set mpr_lp_step to _mpr_line_extent(step, "line step")
         if x_major is yes then
-            set mpr_px to x0 + sx * step
-            set mpr_py to y0
-            if dx > 0 then
-                set mpr_py to y0 + sy * math.floor((2 * dy * step + dx - 1) / (2 * dx))
+            set mpr_px to mpr_lp_x0 + mpr_lp_sx * mpr_lp_step
+            set mpr_py to mpr_lp_y0
+            if mpr_lp_dx > 0 then
+                set mpr_py to mpr_lp_y0 + mpr_lp_sy * math.floor((2 * mpr_lp_dy * mpr_lp_step + mpr_lp_dx - 1) / (2 * mpr_lp_dx))
             end
             give back {x: mpr_px, y: mpr_py}
         end
-        set mpr_py to y0 + sy * step
-        set mpr_px to x0
-        if dy > 0 then
-            set mpr_px to x0 + sx * math.floor((2 * dx * step + dy - 1) / (2 * dy))
+        set mpr_py to mpr_lp_y0 + mpr_lp_sy * mpr_lp_step
+        set mpr_px to mpr_lp_x0
+        if mpr_lp_dy > 0 then
+            set mpr_px to mpr_lp_x0 + mpr_lp_sx * math.floor((2 * mpr_lp_dx * mpr_lp_step + mpr_lp_dy - 1) / (2 * mpr_lp_dy))
         end
         give back {x: mpr_px, y: mpr_py}
     end
     to _mpr_line_coord(x0, y0, dx, dy, sx, sy, x_major, step, axis)
+        if axis is not "x" and axis is not "y" then
+            _mpr_fail("line axis is invalid")
+        end
         set mpr_point to _mpr_line_point(x0, y0, dx, dy, sx, sy, x_major, step)
         if axis is "x" then
             give back mpr_point.x
@@ -2687,24 +3843,45 @@ module media_ppm_raster
         give back mpr_point.y
     end
     to _mpr_axis_span(x0, y0, dx, dy, sx, sy, x_major, steps, axis, low, high)
-        set mpr_first_coord to _mpr_line_coord(x0, y0, dx, dy, sx, sy, x_major, 0, axis)
-        set mpr_last_coord to _mpr_line_coord(x0, y0, dx, dy, sx, sy, x_major, steps, axis)
+        set mpr_as_x0 to _mpr_coord(x0, "line x0")
+        set mpr_as_y0 to _mpr_coord(y0, "line y0")
+        set mpr_as_dx to _mpr_line_extent(dx, "line dx")
+        set mpr_as_dy to _mpr_line_extent(dy, "line dy")
+        set mpr_as_sx to _mpr_int(sx, "line step x")
+        if mpr_as_sx < -1 or mpr_as_sx > 1 then
+            _mpr_fail("line step x is invalid")
+        end
+        set mpr_as_sy to _mpr_int(sy, "line step y")
+        if mpr_as_sy < -1 or mpr_as_sy > 1 then
+            _mpr_fail("line step y is invalid")
+        end
+        if x_major is not yes and x_major is not no then
+            _mpr_fail("line major axis flag is invalid")
+        end
+        set mpr_as_steps to _mpr_line_extent(steps, "line steps")
+        if axis is not "x" and axis is not "y" then
+            _mpr_fail("line axis is invalid")
+        end
+        set mpr_as_low to _mpr_coord(low, "line span low")
+        set mpr_as_high to _mpr_coord(high, "line span high")
+        set mpr_first_coord to _mpr_line_coord(mpr_as_x0, mpr_as_y0, mpr_as_dx, mpr_as_dy, mpr_as_sx, mpr_as_sy, x_major, 0, axis)
+        set mpr_last_coord to _mpr_line_coord(mpr_as_x0, mpr_as_y0, mpr_as_dx, mpr_as_dy, mpr_as_sx, mpr_as_sy, x_major, mpr_as_steps, axis)
         set mpr_rising to yes
         if mpr_first_coord > mpr_last_coord then
             set mpr_rising to no
         end
-        set mpr_low_target to low
-        set mpr_high_target to high
+        set mpr_low_target to mpr_as_low
+        set mpr_high_target to mpr_as_high
         if mpr_rising is no then
-            set mpr_low_target to 0 - high
-            set mpr_high_target to 0 - low
+            set mpr_low_target to 0 - mpr_as_high
+            set mpr_high_target to 0 - mpr_as_low
         end
         set mpr_lo to 0
-        set mpr_hi to steps
-        set mpr_first to steps + 1
+        set mpr_hi to mpr_as_steps
+        set mpr_first to mpr_as_steps + 1
         while mpr_lo <= mpr_hi
             set mpr_mid to math.floor((mpr_lo + mpr_hi) / 2)
-            set mpr_value to _mpr_line_coord(x0, y0, dx, dy, sx, sy, x_major, mpr_mid, axis)
+            set mpr_value to _mpr_line_coord(mpr_as_x0, mpr_as_y0, mpr_as_dx, mpr_as_dy, mpr_as_sx, mpr_as_sy, x_major, mpr_mid, axis)
             if mpr_rising is no then
                 set mpr_value to 0 - mpr_value
             end
@@ -2716,11 +3893,11 @@ module media_ppm_raster
             end
         end
         set mpr_lo to 0
-        set mpr_hi to steps
+        set mpr_hi to mpr_as_steps
         set mpr_last to -1
         while mpr_lo <= mpr_hi
             set mpr_mid to math.floor((mpr_lo + mpr_hi) / 2)
-            set mpr_value to _mpr_line_coord(x0, y0, dx, dy, sx, sy, x_major, mpr_mid, axis)
+            set mpr_value to _mpr_line_coord(mpr_as_x0, mpr_as_y0, mpr_as_dx, mpr_as_dy, mpr_as_sx, mpr_as_sy, x_major, mpr_mid, axis)
             if mpr_rising is no then
                 set mpr_value to 0 - mpr_value
             end
@@ -2734,113 +3911,137 @@ module media_ppm_raster
         give back {first: mpr_first, last: mpr_last}
     end
     to draw_line(buffer, x0, y0, x1, y1, color, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_touch_owner(mpr_owner_value)
-        set mpr_index_buf to _mpr_find_index(buffer, owner)
-        set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
-        _mpr_assert_canvas_shape(mpr_buffer)
-        set mpr_start_x to _mpr_coord(x0, "line x0")
-        set mpr_start_y to _mpr_coord(y0, "line y0")
-        set mpr_end_x to _mpr_coord(x1, "line x1")
-        set mpr_end_y to _mpr_coord(y1, "line y1")
-        set mpr_color_value to _mpr_color(color, "line color")
-        set mpr_dx to math.abs(mpr_end_x - mpr_start_x)
-        set mpr_dy to math.abs(mpr_end_y - mpr_start_y)
-        set mpr_step_x to 1
-        if mpr_start_x > mpr_end_x then
-            set mpr_step_x to -1
-        end
-        set mpr_step_y to 1
-        if mpr_start_y > mpr_end_y then
-            set mpr_step_y to -1
-        end
-        set mpr_steps to mpr_dx
-        if mpr_dy > mpr_steps then
-            set mpr_steps to mpr_dy
-        end
-        set mpr_x_major to no
-        if mpr_dx >= mpr_dy then
-            set mpr_x_major to yes
-        end
-        set mpr_x_span to _mpr_axis_span(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_steps, "x", 0, mpr_buffer.width - 1)
-        set mpr_y_span to _mpr_axis_span(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_steps, "y", 0, mpr_buffer.height - 1)
-        set mpr_first to mpr_x_span.first
-        if mpr_y_span.first > mpr_first then
-            set mpr_first to mpr_y_span.first
-        end
-        set mpr_last to mpr_x_span.last
-        if mpr_y_span.last < mpr_last then
-            set mpr_last to mpr_y_span.last
-        end
-        if mpr_first > mpr_last then
-            give back _mpr_copy_buffer(mpr_buffer)
-        end
-        // Axis-aligned lines cover a contiguous row-major span (horizontal on
-        // any canvas, vertical on a one-pixel-wide canvas). Rasterize that
-        // span directly so maximum 1,000,000-pixel edges stay O(pixels) and
-        // never allocate per-pixel point or segment lists.
-        if mpr_start_y is mpr_end_y then
-            set mpr_h_first to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_first)
-            set mpr_h_last to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_last)
-            set mpr_h_lo to mpr_h_first.x
-            set mpr_h_hi to mpr_h_last.x
-            if mpr_h_lo > mpr_h_hi then
-                set mpr_h_swap to mpr_h_lo
-                set mpr_h_lo to mpr_h_hi
-                set mpr_h_hi to mpr_h_swap
+        set mpr_td_draw_line to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_draw_line + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_index_buf to _mpr_find_index(buffer, owner)
+            set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
+            _mpr_assert_canvas_shape(mpr_buffer)
+            set mpr_start_x to _mpr_coord(x0, "line x0")
+            set mpr_start_y to _mpr_coord(y0, "line y0")
+            set mpr_end_x to _mpr_coord(x1, "line x1")
+            set mpr_end_y to _mpr_coord(y1, "line y1")
+            set mpr_color_value to _mpr_color(color, "line color")
+            _mpr_touch_owner(mpr_owner_value, _mpr_lifecycle_secret)
+            set mpr_dx to math.abs(mpr_end_x - mpr_start_x)
+            set mpr_dy to math.abs(mpr_end_y - mpr_start_y)
+            set mpr_step_x to 1
+            if mpr_start_x > mpr_end_x then
+                set mpr_step_x to -1
             end
-            give back _mpr_plot_run(mpr_buffer, mpr_start_y * mpr_buffer.width + mpr_h_lo, mpr_h_hi - mpr_h_lo + 1, mpr_color_value, mpr_index_buf, owner)
-        end
-        if mpr_buffer.width is 1 and mpr_start_x is mpr_end_x and mpr_start_x is 0 then
-            set mpr_v_first to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_first)
-            set mpr_v_last to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_last)
-            set mpr_v_lo to mpr_v_first.y
-            set mpr_v_hi to mpr_v_last.y
-            if mpr_v_lo > mpr_v_hi then
-                set mpr_v_swap to mpr_v_lo
-                set mpr_v_lo to mpr_v_hi
-                set mpr_v_hi to mpr_v_swap
+            set mpr_step_y to 1
+            if mpr_start_y > mpr_end_y then
+                set mpr_step_y to -1
             end
-            give back _mpr_plot_run(mpr_buffer, mpr_v_lo, mpr_v_hi - mpr_v_lo + 1, mpr_color_value, mpr_index_buf, owner)
+            set mpr_steps to mpr_dx
+            if mpr_dy > mpr_steps then
+                set mpr_steps to mpr_dy
+            end
+            set mpr_x_major to no
+            if mpr_dx >= mpr_dy then
+                set mpr_x_major to yes
+            end
+            set mpr_x_span to _mpr_axis_span(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_steps, "x", 0, mpr_buffer.width - 1)
+            set mpr_y_span to _mpr_axis_span(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_steps, "y", 0, mpr_buffer.height - 1)
+            set mpr_first to mpr_x_span.first
+            if mpr_y_span.first > mpr_first then
+                set mpr_first to mpr_y_span.first
+            end
+            set mpr_last to mpr_x_span.last
+            if mpr_y_span.last < mpr_last then
+                set mpr_last to mpr_y_span.last
+            end
+            if mpr_first > mpr_last then
+                give back _mpr_copy_buffer(mpr_buffer)
+            end
+            // Axis-aligned lines cover a contiguous row-major span (horizontal on
+            // any canvas, vertical on a one-pixel-wide canvas). Rasterize that
+            // span directly so maximum 1,000,000-pixel edges stay O(pixels) and
+            // never allocate per-pixel point or segment lists.
+            if mpr_start_y is mpr_end_y then
+                set mpr_h_first to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_first)
+                set mpr_h_last to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_last)
+                set mpr_h_lo to mpr_h_first.x
+                set mpr_h_hi to mpr_h_last.x
+                if mpr_h_lo > mpr_h_hi then
+                    set mpr_h_swap to mpr_h_lo
+                    set mpr_h_lo to mpr_h_hi
+                    set mpr_h_hi to mpr_h_swap
+                end
+                give back _mpr_plot_run(mpr_buffer, mpr_start_y * mpr_buffer.width + mpr_h_lo, mpr_h_hi - mpr_h_lo + 1, mpr_color_value, mpr_index_buf, owner)
+            end
+            if mpr_buffer.width is 1 and mpr_start_x is mpr_end_x and mpr_start_x is 0 then
+                set mpr_v_first to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_first)
+                set mpr_v_last to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_last)
+                set mpr_v_lo to mpr_v_first.y
+                set mpr_v_hi to mpr_v_last.y
+                if mpr_v_lo > mpr_v_hi then
+                    set mpr_v_swap to mpr_v_lo
+                    set mpr_v_lo to mpr_v_hi
+                    set mpr_v_hi to mpr_v_swap
+                end
+                give back _mpr_plot_run(mpr_buffer, mpr_v_lo, mpr_v_hi - mpr_v_lo + 1, mpr_color_value, mpr_index_buf, owner)
+            end
+            set mpr_points to []
+            set mpr_step to mpr_first
+            while mpr_step <= mpr_last
+                set mpr_point to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_step)
+                append("mpr_points", mpr_point.y * mpr_buffer.width + mpr_point.x)
+                set mpr_step to mpr_step + 1
+            end
+            give back _mpr_plot_many(mpr_buffer, mpr_points, mpr_color_value, mpr_index_buf, owner)
+        finally
+            set _mpr_trusted_depth to mpr_td_draw_line
         end
-        set mpr_points to []
-        set mpr_step to mpr_first
-        while mpr_step <= mpr_last
-            set mpr_point to _mpr_line_point(mpr_start_x, mpr_start_y, mpr_dx, mpr_dy, mpr_step_x, mpr_step_y, mpr_x_major, mpr_step)
-            append("mpr_points", mpr_point.y * mpr_buffer.width + mpr_point.x)
-            set mpr_step to mpr_step + 1
-        end
-        give back _mpr_plot_many(mpr_buffer, mpr_points, mpr_color_value, mpr_index_buf, owner)
     end
     to get_pixel(buffer, x, y, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_touch_owner(mpr_owner_value)
-        set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
-        _mpr_assert_canvas_shape(mpr_buffer)
-        set mpr_x to _mpr_coord(x, "pixel x")
-        set mpr_y to _mpr_coord(y, "pixel y")
-        if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
-            _mpr_fail("pixel coordinate is outside the buffer")
+        set mpr_td_get_pixel to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_get_pixel + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
+            _mpr_assert_canvas_shape(mpr_buffer)
+            set mpr_x to _mpr_coord(x, "pixel x")
+            set mpr_y to _mpr_coord(y, "pixel y")
+            if not _mpr_inside(mpr_buffer, mpr_x, mpr_y) then
+                _mpr_fail("pixel coordinate is outside the buffer")
+            end
+            set mpr_base to (mpr_y * mpr_buffer.width + mpr_x) * 3
+            set mpr_red to _mpr_assert_channel(mpr_buffer.pixels[mpr_base])
+            set mpr_green to _mpr_assert_channel(mpr_buffer.pixels[mpr_base + 1])
+            set mpr_blue to _mpr_assert_channel(mpr_buffer.pixels[mpr_base + 2])
+            _mpr_touch_owner(mpr_owner_value, _mpr_lifecycle_secret)
+            give back {r: mpr_red, g: mpr_green, b: mpr_blue}
+        finally
+            set _mpr_trusted_depth to mpr_td_get_pixel
         end
-        set mpr_base to (mpr_y * mpr_buffer.width + mpr_x) * 3
-        set mpr_red to _mpr_assert_channel(mpr_buffer.pixels[mpr_base])
-        set mpr_green to _mpr_assert_channel(mpr_buffer.pixels[mpr_base + 1])
-        set mpr_blue to _mpr_assert_channel(mpr_buffer.pixels[mpr_base + 2])
-        give back {r: mpr_red, g: mpr_green, b: mpr_blue}
     end
     to buffer_width(buffer, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_touch_owner(mpr_owner_value)
-        set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
-        _mpr_assert_canvas_shape(mpr_buffer)
-        give back mpr_buffer.width
+        set mpr_td_buffer_width to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_buffer_width + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
+            _mpr_assert_canvas_shape(mpr_buffer)
+            _mpr_touch_owner(mpr_owner_value, _mpr_lifecycle_secret)
+            give back mpr_buffer.width
+        finally
+            set _mpr_trusted_depth to mpr_td_buffer_width
+        end
     end
     to buffer_height(buffer, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_touch_owner(mpr_owner_value)
-        set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
-        _mpr_assert_canvas_shape(mpr_buffer)
-        give back mpr_buffer.height
+        set mpr_td_buffer_height to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_buffer_height + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
+            _mpr_assert_canvas_shape(mpr_buffer)
+            _mpr_touch_owner(mpr_owner_value, _mpr_lifecycle_secret)
+            give back mpr_buffer.height
+        finally
+            set _mpr_trusted_depth to mpr_td_buffer_height
+        end
     end
     to _mpr_ppm_export(mpr_buffer)
         // Revalidate the full canvas shape and every channel on every export,
@@ -2919,10 +4120,17 @@ module media_ppm_raster
         give back join(mpr_chunks, "\n") + "\n"
     end
     to to_ppm(buffer, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_touch_owner(mpr_owner_value)
-        set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
-        give back _mpr_ppm_export(mpr_buffer)
+        set mpr_td_to_ppm to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_to_ppm + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_buffer to _mpr_raw_live_buffer(buffer, owner, _mpr_lifecycle_secret)
+            set mpr_exported to _mpr_ppm_export(mpr_buffer)
+            _mpr_touch_owner(mpr_owner_value, _mpr_lifecycle_secret)
+            give back mpr_exported
+        finally
+            set _mpr_trusted_depth to mpr_td_to_ppm
+        end
     end
     to _mpr_release_pixels(buffer)
         // Pure validation helper kept for direct callers/tests. delete_buffer()
@@ -2969,111 +4177,187 @@ module media_ppm_raster
         give back mpr_tree
     end
     to delete_buffer(buffer, owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        set mpr_entry to _mpr_raw_live_entry(buffer, owner, _mpr_lifecycle_secret)
-        set mpr_buffer to mpr_entry.buffer
-        // Defensive: registry entries must be valid canvases; fail closed if not.
-        _mpr_assert_canvas_shape(mpr_buffer)
-        set mpr_released to _mpr_allocation_for(mpr_buffer.handle)
-        if mpr_entry.pixels is not mpr_released then
-            _mpr_fail("buffer allocation ledger is inconsistent")
-        end
-        set mpr_owner_rec to _mpr_raw_owner_entry(mpr_owner_value, _mpr_lifecycle_secret)
-        if mpr_owner_rec is nothing then
-            _mpr_fail("buffer owner ledger is inconsistent")
-        end
-        if mpr_owner_rec.buffers < 1 or length(mpr_owner_rec.handles) is not mpr_owner_rec.buffers then
-            _mpr_fail("buffer owner ledger is inconsistent")
-        end
-        set mpr_owner_pixels_next to mpr_owner_rec.pixels - mpr_released
-        set mpr_owner_buffers_next to mpr_owner_rec.buffers - 1
-        if mpr_owner_pixels_next < 0 or mpr_owner_buffers_next < 0 then
-            _mpr_fail("buffer owner ledger is inconsistent")
-        end
-        set mpr_total_next to _mpr_total_pixels - mpr_released
-        if mpr_total_next < 0 then
-            _mpr_fail("buffer allocation ledger is inconsistent")
-        end
-        if _mpr_live_buffers < 1 then
-            _mpr_fail("buffer allocation ledger is inconsistent")
-        end
-        set mpr_owner_new_handles to []
-        set mpr_owner_handle_found to no
-        for each mpr_owned_handle in mpr_owner_rec.handles
-            if _mpr_handle_equal(mpr_owned_handle, mpr_buffer.handle) then
-                set mpr_owner_handle_found to yes
-            else
-                append("mpr_owner_new_handles", mpr_owned_handle)
+        set mpr_td_delete_buffer to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_delete_buffer + 1
+        try
+            set mpr_owner_value to _mpr_owner_for_buffer(buffer, owner)
+            set mpr_entry to _mpr_raw_live_entry(buffer, owner, _mpr_lifecycle_secret)
+            set mpr_buffer to mpr_entry.buffer
+            // Defensive: registry entries must be valid canvases; fail closed if not.
+            _mpr_assert_canvas_shape(mpr_buffer)
+            set mpr_released to _mpr_allocation_for(mpr_buffer.handle)
+            if mpr_entry.pixels is not mpr_released then
+                _mpr_fail("buffer allocation ledger is inconsistent")
             end
-        end
-        if mpr_owner_handle_found is no then
-            _mpr_fail("buffer owner ledger is inconsistent")
-        end
-        if length(mpr_owner_new_handles) is not mpr_owner_buffers_next then
-            _mpr_fail("buffer owner ledger is inconsistent")
-        end
-        set mpr_new_owner_buckets to _mpr_owner_buckets
-        if mpr_owner_buffers_next is 0 then
-            if mpr_owner_pixels_next is not 0 then
+            set mpr_owner_rec to _mpr_raw_owner_entry(mpr_owner_value, _mpr_lifecycle_secret)
+            if mpr_owner_rec is nothing then
                 _mpr_fail("buffer owner ledger is inconsistent")
             end
-            set mpr_new_owner_buckets to _mpr_owner_tree_remove(mpr_new_owner_buckets, mpr_owner_value)
-        else
-            set mpr_owner_next to {handle: mpr_owner_value, owner: mpr_owner_value, pixels: mpr_owner_pixels_next, buffers: mpr_owner_buffers_next, handles: mpr_owner_new_handles, touched: mpr_owner_rec.touched}
-            set mpr_new_owner_buckets to _mpr_owner_tree_put(mpr_new_owner_buckets, mpr_owner_value, mpr_owner_next)
-        end
-        set mpr_new_buckets to _mpr_tree_remove(_mpr_buckets, mpr_buffer.handle)
-        // All checks passed: retire the still-live capability handle first
-        // (the retirement target must be live), then commit every ledger
-        // update atomically.
-        _mpr_retire(mpr_buffer.handle, _mpr_lifecycle_secret, mpr_owner_value)
-        set _mpr_buckets to mpr_new_buckets
-        set _mpr_owner_buckets to mpr_new_owner_buckets
-        set _mpr_total_pixels to mpr_total_next
-        set _mpr_live_buffers to _mpr_live_buffers - 1
-        if mpr_owner_buffers_next is 0 then
-            set _mpr_live_owner_scopes to _mpr_live_owner_scopes - 1
-            if not _mpr_is_uuid_shaped(mpr_owner_value) then
-                set _mpr_legacy_owner_scopes to _mpr_legacy_owner_scopes - 1
+            if mpr_owner_rec.buffers < 1 or length(mpr_owner_rec.handles) is not mpr_owner_rec.buffers then
+                _mpr_fail("buffer owner ledger is inconsistent")
             end
+            set mpr_owner_pixels_next to mpr_owner_rec.pixels - mpr_released
+            set mpr_owner_buffers_next to mpr_owner_rec.buffers - 1
+            if mpr_owner_pixels_next < 0 or mpr_owner_buffers_next < 0 then
+                _mpr_fail("buffer owner ledger is inconsistent")
+            end
+            set mpr_total_next to _mpr_total_pixels - mpr_released
+            if mpr_total_next < 0 then
+                _mpr_fail("buffer allocation ledger is inconsistent")
+            end
+            if _mpr_live_buffers < 1 then
+                _mpr_fail("buffer allocation ledger is inconsistent")
+            end
+            set mpr_owner_new_handles to []
+            set mpr_owner_handle_found to no
+            for each mpr_owned_handle in mpr_owner_rec.handles
+                if _mpr_handle_equal(mpr_owned_handle, mpr_buffer.handle) then
+                    set mpr_owner_handle_found to yes
+                else
+                    append("mpr_owner_new_handles", mpr_owned_handle)
+                end
+            end
+            if mpr_owner_handle_found is no then
+                _mpr_fail("buffer owner ledger is inconsistent")
+            end
+            if length(mpr_owner_new_handles) is not mpr_owner_buffers_next then
+                _mpr_fail("buffer owner ledger is inconsistent")
+            end
+            set mpr_new_owner_buckets to _mpr_owner_buckets
+            if mpr_owner_buffers_next is 0 then
+                if mpr_owner_pixels_next is not 0 then
+                    _mpr_fail("buffer owner ledger is inconsistent")
+                end
+                set mpr_new_owner_buckets to _mpr_owner_tree_remove(mpr_new_owner_buckets, mpr_owner_value)
+            else
+                set mpr_owner_next to {handle: mpr_owner_value, owner: mpr_owner_value, pixels: mpr_owner_pixels_next, buffers: mpr_owner_buffers_next, handles: mpr_owner_new_handles, touched: mpr_owner_rec.touched}
+                set mpr_new_owner_buckets to _mpr_owner_tree_put(mpr_new_owner_buckets, mpr_owner_value, mpr_owner_next)
+            end
+            set mpr_new_buckets to _mpr_tree_remove(_mpr_buckets, mpr_buffer.handle)
+            // Build the complete retirement + ledger transition as one pure
+            // plan before mutating any global, matching new_buffer's atomic
+            // commit discipline and guarding every scope counter.
+            set mpr_retire_plan to _mpr_retire_plan_many({buckets: _mpr_buckets, retired: _mpr_retired, count: _mpr_retired_count, owners: _mpr_retired_owners}, [{handle: mpr_buffer.handle, owner: mpr_owner_value}], _mpr_lifecycle_secret)
+            set mpr_live_buffers_next to _mpr_live_buffers - 1
+            if mpr_live_buffers_next < 0 then
+                _mpr_fail("buffer allocation ledger is inconsistent")
+            end
+            set mpr_live_scopes_next to _mpr_live_owner_scopes
+            set mpr_legacy_scopes_next to _mpr_legacy_owner_scopes
+            if mpr_owner_buffers_next is 0 then
+                set mpr_live_scopes_next to _mpr_live_owner_scopes - 1
+                if mpr_live_scopes_next < 0 then
+                    _mpr_fail("buffer owner ledger is inconsistent")
+                end
+                if not _mpr_is_uuid_shaped(mpr_owner_value) then
+                    set mpr_legacy_scopes_next to _mpr_legacy_owner_scopes - 1
+                    if mpr_legacy_scopes_next < 0 then
+                        _mpr_fail("buffer owner ledger is inconsistent")
+                    end
+                end
+            end
+            set mpr_final_state to {buckets: mpr_new_buckets, owner_buckets: mpr_new_owner_buckets, total_pixels: mpr_total_next, live_buffers: mpr_live_buffers_next, live_owner_scopes: mpr_live_scopes_next, legacy_owner_scopes: mpr_legacy_scopes_next, retired: mpr_retire_plan.retired, retired_count: mpr_retire_plan.count, retired_owners: mpr_retire_plan.owners}
+            _mpr_commit_state(mpr_final_state, _mpr_lifecycle_secret)
+            give back nothing
+        finally
+            set _mpr_trusted_depth to mpr_td_delete_buffer
         end
-        give back nothing
     end
     to clear_buffers(owner)
-        set mpr_owner_value to _mpr_owner_name(owner)
-        _mpr_clear_owner_scope(mpr_owner_value, _mpr_lifecycle_secret)
-        give back nothing
+        set mpr_td_clear_buffers to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_clear_buffers + 1
+        try
+            // Destruction always requires an authenticated explicit owner
+            // capability. Omitted owners cannot wipe the shared implicit default
+            // scope, and literal labels such as "default" never authenticate.
+            if owner is nothing then
+                _mpr_fail("owner capability is invalid")
+            end
+            set mpr_owner_value to _mpr_owner_name(owner)
+            _mpr_clear_owner_scope(mpr_owner_value, _mpr_lifecycle_secret)
+            give back nothing
+        finally
+            set _mpr_trusted_depth to mpr_td_clear_buffers
+        end
     end
     to revoke_owner(owner)
-        if not is_text(owner) then
-            _mpr_fail("owner must be non-empty text")
-        end
-        if length(owner) is 0 or length(owner) > MAX_OWNER_LENGTH then
-            _mpr_fail("owner must be between 1 and " + to_text(MAX_OWNER_LENGTH) + " characters")
-        end
-        // Revocation preflight verifies the signature only so a repeated
-        // revocation of an already-revoked capability remains an idempotent
-        // no-op instead of being misclassified as a forged token.
-        if not _mpr_is_uuid_shaped(owner) or not _mpr_owner_signature_valid(owner) then
-            _mpr_fail("owner capability is invalid")
-        end
-        // Plan before touching buffers so idempotent revocations are a no-op
-        // and a capacity failure is atomic: buffers/capability stay intact.
-        set mpr_revoke_plan to _mpr_revoked_owner_plan(owner)
-        if mpr_revoke_plan.found then
+        set mpr_td_revoke_owner to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_revoke_owner + 1
+        try
+            if not is_text(owner) then
+                _mpr_fail("owner must be non-empty text")
+            end
+            if length(owner) is 0 or length(owner) > MAX_OWNER_LENGTH then
+                _mpr_fail("owner must be between 1 and " + to_text(MAX_OWNER_LENGTH) + " characters")
+            end
+            // Revocation preflight verifies the signature (which already enforces
+            // exact UUID shape) so a repeated revocation of an already-revoked
+            // capability remains an idempotent no-op instead of being
+            // misclassified as a forged token.
+            if not _mpr_owner_signature_valid_sealed(owner, _mpr_lifecycle_secret) then
+                _mpr_fail("owner capability is invalid")
+            end
+            // Plan before touching buffers so repeated revocation is an exact
+            // idempotent no-op and all mutations remain atomic.
+            set mpr_revoke_plan to _mpr_revoked_owner_plan_sealed(owner, _mpr_lifecycle_secret)
+            if mpr_revoke_plan.found then
+                give back nothing
+            end
+            if mpr_revoke_plan.overflow then
+                _mpr_fail("owner revocation capacity exhausted")
+            end
+            _mpr_clear_owner_scope(owner, _mpr_lifecycle_secret)
+            set _mpr_revoked_owners to mpr_revoke_plan.next
+            set _mpr_revoked_owner_count to _mpr_revoked_owner_count + 1
             give back nothing
+        finally
+            set _mpr_trusted_depth to mpr_td_revoke_owner
         end
-        if mpr_revoke_plan.overflow then
-            // Revocation capacity is bounded and fail-closed per capability
-            // epoch: exhausting new pages must never wipe other tenants or
-            // globally invalidate unrelated live owner capabilities. The plan
-            // is pure, so this rejection leaves every live scope intact.
-            _mpr_fail("owner revocation capacity exhausted")
-        end
-        _mpr_clear_owner_scope(owner, _mpr_lifecycle_secret)
-        set _mpr_revoked_owners to mpr_revoke_plan.next
-        set _mpr_revoked_owner_count to _mpr_revoked_owner_count + 1
-        give back nothing
     end
-    export new_owner, new_buffer, set_pixel, set_pixels, fill_rect, draw_line, to_ppm, get_pixel, buffer_width, buffer_height, delete_buffer, clear_buffers, revoke_owner, reclaim_idle_buffers
+    to recover_owner_epoch(owner)
+        set mpr_td_recover_owner_epoch to _mpr_trusted_depth
+        set _mpr_trusted_depth to mpr_td_recover_owner_epoch + 1
+        try
+            // Authenticated capacity-pressure recovery. The caller must present a
+            // currently valid, unrevoked owner capability (forged, empty, omitted,
+            // or revoked tokens fail closed). Recovery is only available while a
+            // bounded global quota is exhausted, so it cannot be used for
+            // arbitrary token invalidation during normal operation. It clears all
+            // owner scopes and rotates the HMAC epoch/key together so old revoked
+            // and unrevoked capabilities are permanently invalid, revocation page
+            // capacity is fresh, and a new capability is returned.
+            if owner is nothing then
+                _mpr_fail("owner capability is invalid")
+            end
+            _mpr_owner_name(owner)
+            set mpr_recover_pressure to no
+            if length(_mpr_revoked_owners) >= MAX_REVOKED_PAGES then
+                set mpr_recover_pressure to yes
+            end
+            if _mpr_live_owner_scopes >= MAX_OWNER_SCOPES then
+                set mpr_recover_pressure to yes
+            end
+            if _mpr_live_buffers >= MAX_GLOBAL_BUFFERS then
+                set mpr_recover_pressure to yes
+            end
+            if _mpr_total_pixels >= MAX_GLOBAL_PIXELS then
+                set mpr_recover_pressure to yes
+            end
+            if mpr_recover_pressure is no then
+                _mpr_fail("owner epoch recovery requires capacity pressure")
+            end
+            // Precompute the complete scope clear, epoch rotation, new key
+            // pads, and fresh capability before committing anything. Any
+            // failure in planning leaves every live tenant and old epoch
+            // capability intact, and the commit cannot fail midway.
+            set mpr_recover_state to _mpr_plan_owner_epoch_reset(_mpr_lifecycle_secret)
+            set mpr_recover_plan to _mpr_epoch_rotation_plan(_mpr_lifecycle_secret, yes)
+            _mpr_commit_state(mpr_recover_state, _mpr_lifecycle_secret)
+            _mpr_apply_epoch_plan(mpr_recover_plan, _mpr_lifecycle_secret)
+            give back mpr_recover_plan.token
+        finally
+            set _mpr_trusted_depth to mpr_td_recover_owner_epoch
+        end
+    end
+    export new_owner, new_buffer, set_pixel, set_pixels, fill_rect, draw_line, to_ppm, get_pixel, buffer_width, buffer_height, delete_buffer, clear_buffers, revoke_owner, reclaim_idle_buffers, recover_owner_epoch
 end
