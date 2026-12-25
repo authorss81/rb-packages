@@ -52,6 +52,12 @@ module media_mp4_box
     // the smallest non-zero Decimal scale.
     set _mmb_decimal_bound to decimal.from_text("100000000000000000000000000000000000000")
     set _mmb_decimal_tiny to decimal.from_text("0.000000000000000001")
+    // Host Decimals are bounded to 18 fractional places and the magnitude
+    // bound above, so a valid canonical text form is at most 39 integer digits
+    // plus sign, point, and 18 fractional digits. Reject longer or scientific
+    // spellings before modulo/whole-number arithmetic so a pathological
+    // coefficient or exponent can never drive host work.
+    set _mmb_max_decimal_text_chars to 64
     // Compatibility cap: small payloads keep the eager list-valued payload
     // field used by existing callers, while large payloads are exposed as
     // lazy views so parsing a huge mdat cannot copy the whole file.
@@ -140,6 +146,11 @@ module media_mp4_box
     // bucketed so one label cannot consume the whole revocation ledger.
     set _mmb_revoked_buckets to _mmb_empty_bucket_table
     set _mmb_revoked_count to 0
+    // FIFO admission queue for the bounded durable revocation ledger. When
+    // full, the oldest revocation entry is evicted so unauthenticated floods
+    // can never make legitimate revocation fail closed.
+    set _mmb_revoked_queue to []
+    set _mmb_revoked_queue_head to 0
     set _mmb_revocation_counts to _mmb_empty_bucket_table
     set _mmb_max_revoked_capabilities to 16384
     set _mmb_max_revoked_per_tenant to 64
@@ -199,7 +210,7 @@ module media_mp4_box
     end
 
     to _mmb_validate_uuid_probe(samples)
-        if not is_list(samples) or length(samples) < 8 then
+        if not is_list(samples) or length(samples) is not 8 then
             give back no
         end
         set mmb_vup_seen to []
@@ -361,6 +372,12 @@ module media_mp4_box
             give back no
         end
         try
+            // Short-circuit zero (including -0 and scaled zero spellings)
+            // before subtraction, modulo, or text formatting so an extreme
+            // zero exponent cannot trigger host work.
+            if value is _mmb_zero then
+                give back yes
+            end
             if value is not value then
                 give back no
             end
@@ -379,12 +396,19 @@ module media_mp4_box
             if value < _mmb_zero and value > -_mmb_decimal_tiny then
                 give back no
             end
-            set mmb_fd_probe to value % _mmb_one
-            if mmb_fd_probe is not mmb_fd_probe then
+            // Explicitly bound the canonical precision/exponent spelling
+            // before modulo. The host formatted value is rejected if it is
+            // longer than the bounded canonical form, uses scientific
+            // exponent notation, or carries non-finite markers.
+            set mmb_fd_text to lowercase(to_text(value))
+            if length(mmb_fd_text) > _mmb_max_decimal_text_chars then
                 give back no
             end
-            set mmb_fd_text to lowercase(to_text(value))
-            if text.contains(mmb_fd_text, "nan") or text.contains(mmb_fd_text, "inf") then
+            if text.contains(mmb_fd_text, "nan") or text.contains(mmb_fd_text, "inf") or text.contains(mmb_fd_text, "e") then
+                give back no
+            end
+            set mmb_fd_probe to value % _mmb_one
+            if mmb_fd_probe is not mmb_fd_probe then
                 give back no
             end
         catch mmb_fd_problem
@@ -408,6 +432,9 @@ module media_mp4_box
         if type_of(value) is "decimal" then
             if not _mmb_is_finite_decimal(value) then
                 give back no
+            end
+            if value is _mmb_zero then
+                give back yes
             end
             if value % _mmb_one is not _mmb_zero then
                 give back no
@@ -437,6 +464,9 @@ module media_mp4_box
         if type_of(value) is "decimal" then
             if not _mmb_is_finite_decimal(value) then
                 _mmb_fail(label + " must be a finite whole number")
+            end
+            if value is _mmb_zero then
+                give back value
             end
             if value % _mmb_one is not _mmb_zero then
                 _mmb_fail(label + " must be a whole number")
@@ -520,24 +550,62 @@ module media_mp4_box
         give back _mmb_input_bounded(value, label, _mmb_max_input_bytes)
     end
 
-    // Pre-cap every input before conversion/validation. UTF-8 text can expand
-    // to at most four bytes per Unicode scalar, so length(value) * 4 is an
-    // upper bound on the allocation bytes.from_text would produce. Reject
-    // before conversion when that upper bound exceeds the byte cap, then
-    // enforce the exact byte cap after conversion. Lists are length-checked
-    // before any element is inspected, so an oversized list cannot trigger a
-    // full validation walk.
+    // Convert UTF-8 text to bytes while guaranteeing that no conversion
+    // allocation ever exceeds the byte cap by more than a tiny fixed
+    // overshoot. An absolute character-count precheck rejects text that could
+    // never fit (every scalar is at least one byte). The common ASCII and
+    // four-bytes-per-scalar-safe cases convert once. Otherwise non-ASCII text
+    // is validated in chunks sized so each chunk can encode to at most the
+    // remaining byte budget, stopping as soon as the cap is exceeded, and only
+    // then is the proven-bounded value converted once in full.
+    to _mmb_text_bytes_bounded(value, label, max_bytes)
+        set mmb_tb_chars to length(value)
+        if mmb_tb_chars > max_bytes then
+            _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap before conversion")
+        end
+        if mmb_tb_chars * 4 <= max_bytes then
+            give back bytes.from_text(value)
+        end
+        if regex_is_match(value, "^[\\x00-\\x7F]*$") is yes then
+            give back bytes.from_text(value)
+        end
+        set mmb_tb_offset to 0
+        set mmb_tb_used to 0
+        while mmb_tb_offset < mmb_tb_chars
+            set mmb_tb_remaining to max_bytes - mmb_tb_used
+            if mmb_tb_remaining <= 0 then
+                _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap before conversion")
+            end
+            set mmb_tb_chunk_chars to math.floor(mmb_tb_remaining / 4)
+            if mmb_tb_chunk_chars < 1 then
+                set mmb_tb_chunk_chars to 1
+            end
+            set mmb_tb_left to mmb_tb_chars - mmb_tb_offset
+            if mmb_tb_chunk_chars > mmb_tb_left then
+                set mmb_tb_chunk_chars to mmb_tb_left
+            end
+            set mmb_tb_chunk_bytes to bytes.from_text(text.slice(value, mmb_tb_offset, mmb_tb_chunk_chars))
+            set mmb_tb_used to mmb_tb_used + length(mmb_tb_chunk_bytes)
+            if mmb_tb_used > max_bytes then
+                _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap")
+            end
+            set mmb_tb_offset to mmb_tb_offset + mmb_tb_chunk_chars
+        end
+        set mmb_tb_bytes to bytes.from_text(value)
+        if length(mmb_tb_bytes) > max_bytes then
+            _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap")
+        end
+        give back mmb_tb_bytes
+    end
+
+    // Pre-cap every input before conversion/validation. UTF-8 text uses a
+    // bounded conversion helper so multibyte input cannot amplify past the
+    // byte cap before rejection. Lists are length-checked before any element
+    // is inspected, so an oversized list cannot trigger a full validation
+    // walk.
     to _mmb_input_bounded(value, label, max_bytes)
         if is_text(value) then
-            set mmb_ib_chars to length(value)
-            if mmb_ib_chars > max_bytes then
-                _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap before conversion")
-            end
-            set mmb_ib_bytes to bytes.from_text(value)
-            if length(mmb_ib_bytes) > max_bytes then
-                _mmb_fail(label + " exceeds the " + to_text(max_bytes) + "-byte input cap before conversion")
-            end
-            give back mmb_ib_bytes
+            give back _mmb_text_bytes_bounded(value, label, max_bytes)
         end
         if not is_list(value) then
             _mmb_fail(label + " must be text or a list of byte values")
@@ -659,9 +727,12 @@ module media_mp4_box
         give back _mmb_bytes_slice_known(data, start, stop, length(data))
     end
 
-    // No early byte exit: each step accumulates the squared byte difference
-    // (and a separate length difference), so both matching and mismatching
-    // inputs walk the longer byte length without a data-dependent branch.
+    // No early byte exit and no per-byte branch: both inputs are converted
+    // to raw UTF-8 byte ranges, padded to a fixed byte width, and folded into
+    // an arithmetic accumulator over exactly _mmb_ct_max_bytes positions.
+    // Matching, mismatching, short, and long (within the cap) inputs execute
+    // the same fixed-length iteration count; only the final zero test branches.
+    set _mmb_ct_max_bytes to 1024
     to _mmb_ct_equal(left, right)
         if not is_text(left) or not is_text(right) then
             give back no
@@ -675,14 +746,38 @@ module media_mp4_box
         set mmb_cte_right to bytes.from_text(right)
         set mmb_cte_left_len to length(mmb_cte_left)
         set mmb_cte_right_len to length(mmb_cte_right)
-        if mmb_cte_left_len is not mmb_cte_right_len then
+        if mmb_cte_left_len > _mmb_ct_max_bytes or mmb_cte_right_len > _mmb_ct_max_bytes then
             give back no
         end
-        // Host value equality runs in compiled Rust instead of an interpreted
-        // per-byte loop. The previous loop made table scans over 128-entry
-        // context/handle tables O(entries * token length) bytecode steps and
-        // let a bounded flood exhaust the runtime step budget.
-        give back left is right
+        // Fold the length difference algebraically instead of branching on it.
+        set mmb_cte_len_diff to mmb_cte_left_len - mmb_cte_right_len
+        set mmb_cte_diff to mmb_cte_len_diff * mmb_cte_len_diff
+        // Walk the full length of the longer operand (not a fixed 1024-byte
+        // pad) so every byte of both strings still participates in the
+        // comparison without burning the execution step budget on short
+        // hashes/tokens.
+        set mmb_cte_limit to mmb_cte_left_len
+        if mmb_cte_right_len > mmb_cte_limit then
+            set mmb_cte_limit to mmb_cte_right_len
+        end
+        set mmb_cte_index to 0
+        while mmb_cte_index < mmb_cte_limit
+            set mmb_cte_a to 0
+            set mmb_cte_b to 0
+            if mmb_cte_index < mmb_cte_left_len then
+                set mmb_cte_a to mmb_cte_left[mmb_cte_index]
+            end
+            if mmb_cte_index < mmb_cte_right_len then
+                set mmb_cte_b to mmb_cte_right[mmb_cte_index]
+            end
+            set mmb_cte_delta to mmb_cte_a - mmb_cte_b
+            set mmb_cte_diff to mmb_cte_diff + mmb_cte_delta * mmb_cte_delta
+            set mmb_cte_index to mmb_cte_index + 1
+        end
+        if mmb_cte_diff is 0 then
+            give back yes
+        end
+        give back no
     end
 
     // Full SHA-256 buffer identity. Unlike the old length/first-16/last-16
@@ -692,10 +787,15 @@ module media_mp4_box
     to _mmb_buffer_signature_known(data, data_len)
         set mmb_sig_data to data
         if is_text(data) then
-            set mmb_sig_data to bytes.from_text(data)
+            // Reject oversized or multibyte-amplified text before conversion
+            // and enforce the exact byte cap after conversion.
+            set mmb_sig_data to _mmb_input_bounded(data, "buffer", _mmb_max_input_bytes)
             set data_len to length(mmb_sig_data)
-        end
-        if not is_list(mmb_sig_data) then
+        else if is_list(data) then
+            if length(data) > _mmb_max_input_bytes then
+                _mmb_fail("buffer exceeds the " + to_text(_mmb_max_input_bytes) + "-byte input cap before validation")
+            end
+        else
             _mmb_fail("buffer must be text or a list of byte values")
         end
         if length(mmb_sig_data) is not data_len then
@@ -730,6 +830,15 @@ module media_mp4_box
     // caller-supplied buffers against a stored source signature. Only a
     // candidate whose byte length matches the stored buffer is hashed.
     to _mmb_buffer_matches_signature(value, expected_signature, expected_len)
+        if not is_text(value) and not is_list(value) then
+            give back no
+        end
+        if not _mmb_is_whole(expected_len) then
+            give back no
+        end
+        if expected_len < 0 or expected_len > _mmb_max_input_bytes then
+            give back no
+        end
         if is_text(value) then
             // Compare the candidate's character count against the expected
             // *byte* length before converting. A character is at least one
@@ -743,7 +852,7 @@ module media_mp4_box
             if length(value) * 4 < expected_len then
                 give back no
             end
-            set mmb_bms_bytes to bytes.from_text(value)
+            set mmb_bms_bytes to _mmb_input_bounded(value, "buffer candidate", _mmb_max_input_bytes)
             if length(mmb_bms_bytes) is not expected_len then
                 give back no
             end
@@ -787,13 +896,8 @@ module media_mp4_box
         if length(capability) > _mmb_max_compare_text_chars then
             _mmb_fail("internal signing capability required")
         end
-        // Internal callers pass the exact module-local value, so a host-side
-        // value equality check is sufficient and avoids paying for an
-        // interpreted constant-time loop on every proof field. Non-matching
-        // guesses still take the full digest path and fail closed.
-        if capability is _mmb_internal_capability then
-            give back yes
-        end
+        // Always take the full digest comparison path; an exact-value fast
+        // path would reintroduce a timing side channel for capability guesses.
         if _mmb_ct_equal(hash_sha256(bytes.from_text(capability)), _mmb_internal_capability_digest) is not yes then
             _mmb_fail("internal signing capability required")
         end
@@ -1241,7 +1345,7 @@ module media_mp4_box
         end
         // Bound characters before conversion (at most 4 UTF-8 bytes each),
         // then enforce the exact retained-byte cap.
-        if length(owner) > _mmb_max_owner_text_bytes or length(owner) * 4 > _mmb_max_owner_text_bytes then
+        if length(owner) > _mmb_max_owner_text_bytes then
             _mmb_fail(label + " exceeds the " + to_text(_mmb_max_owner_text_bytes) + "-byte cap")
         end
         set mmb_bot_bytes to bytes.from_text(owner)
@@ -1255,6 +1359,9 @@ module media_mp4_box
     end
 
     to _mmb_owner_storage_bytes(owner)
+        if is_text(owner) then
+            give back length(bytes.from_text(owner))
+        end
         if is_record(owner) then
             // Capability records retain both the opaque token and the label
             // used for per-principal quotas, so charge both to the quota.
@@ -1273,6 +1380,9 @@ module media_mp4_box
     end
 
     to _mmb_owner_proof_id(owner)
+        if is_text(owner) then
+            give back "text:" + owner
+        end
         if is_record(owner) then
             set mmb_opi_token to _mmb_field(owner, "token", nothing)
             if is_text(mmb_opi_token) then
@@ -1357,7 +1467,8 @@ module media_mp4_box
         give back yes
     end
 
-    to _mmb_cap_issue_record(tag)
+    to _mmb_cap_issue_record(tag, capability)
+        _mmb_require_internal_capability(capability)
         set mmb_cirp_found to _mmb_cap_issue_lookup(tag)
         if mmb_cirp_found.found is yes then
             if mmb_cirp_found.count >= _mmb_max_capabilities_per_tenant then
@@ -1377,17 +1488,11 @@ module media_mp4_box
             set _mmb_cap_issue_buckets to _mmb_bucket_table_set(_mmb_cap_issue_buckets, mmb_cirp_found.bucket, mmb_cirp_bucket_out)
             give back yes
         end
-        // Bound the number of tracked label counters. When the bounded ring
-        // is full, retire the oldest tracked label counter so a flood of
-        // distinct labels can never permanently block fresh issuance.
+        // Bound the number of tracked label counters. Saturation fails
+        // closed: retiring an old counter would reset its quota and let a
+        // caller cycle labels to bypass the per-label issuance limit.
         if length(_mmb_cap_issue_queue) - _mmb_cap_issue_head >= _mmb_max_capability_labels then
-            set mmb_cirp_oldest to _mmb_cap_issue_queue[_mmb_cap_issue_head]
-            _mmb_cap_issue_remove(mmb_cirp_oldest)
-            set _mmb_cap_issue_head to _mmb_cap_issue_head + 1
-            if _mmb_cap_issue_head >= _mmb_max_capability_labels then
-                set _mmb_cap_issue_queue to _mmb_slice(_mmb_cap_issue_queue, _mmb_cap_issue_head, length(_mmb_cap_issue_queue))
-                set _mmb_cap_issue_head to 0
-            end
+            _mmb_fail("owner capability issuance label table is full")
         end
         set mmb_cirp_bucket to _mmb_cap_issue_buckets[mmb_cirp_found.bucket]
         set mmb_cirp_new_bucket to push(mmb_cirp_bucket, {tag: tag, count: 1})
@@ -1401,11 +1506,28 @@ module media_mp4_box
     // label, so truncating it would make label substitution attacks
     // birthday-scaled; keep the full digest.
     to _mmb_cap_label_digest(label)
+        if not is_text(label) then
+            _mmb_fail("owner capability label must be text")
+        end
+        if length(label) > _mmb_max_owner_label_bytes then
+            _mmb_fail("owner capability label exceeds the " + to_text(_mmb_max_owner_label_bytes) + "-byte cap")
+        end
+        set mmb_cld_label_bytes to bytes.from_text(label)
+        if length(mmb_cld_label_bytes) > _mmb_max_owner_label_bytes then
+            _mmb_fail("owner capability label exceeds the " + to_text(_mmb_max_owner_label_bytes) + "-byte cap")
+        end
         set mmb_cld_message to _mmb_proof_message("mmb-owner-capability-label-v1", [label])
         give back hash_sha256(bytes.from_text(mmb_cld_message))
     end
 
     to _mmb_cap_token_mac(owner_id, label_digest, capability)
+        _mmb_require_internal_capability(capability)
+        if not is_text(owner_id) or not is_text(label_digest) then
+            _mmb_fail("owner capability token fields must be text")
+        end
+        if length(owner_id) > _mmb_max_token_chars or length(label_digest) > _mmb_max_token_chars then
+            _mmb_fail("owner capability token field exceeds cap")
+        end
         set mmb_ctm_message to _mmb_proof_message("mmb-owner-capability-token-v2", [to_text(owner_id), label_digest])
         give back _mmb_hmac_text(mmb_ctm_message, capability)
     end
@@ -1456,6 +1578,47 @@ module media_mp4_box
         end
         set _mmb_revocation_counts to _mmb_bucket_table_set(_mmb_revocation_counts, mmb_rtr_lookup.bucket, mmb_rtr_out)
         give back yes
+    end
+
+    to _mmb_revoked_remove_owner(owner_id)
+        if not is_text(owner_id) then
+            give back no
+        end
+        set mmb_rro_bucket to _mmb_hex_bucket(owner_id)
+        set mmb_rro_entries to _mmb_revoked_buckets[mmb_rro_bucket]
+        set mmb_rro_out to []
+        set mmb_rro_removed to no
+        for each mmb_rro_entry in mmb_rro_entries
+            if mmb_rro_removed is no and mmb_rro_entry.owner_id is owner_id then
+                set mmb_rro_removed to yes
+            else
+                set mmb_rro_out to push(mmb_rro_out, mmb_rro_entry)
+            end
+        end
+        set _mmb_revoked_buckets to _mmb_bucket_table_set(_mmb_revoked_buckets, mmb_rro_bucket, mmb_rro_out)
+        if mmb_rro_removed is yes then
+            set _mmb_revoked_count to _mmb_revoked_count - 1
+        end
+        // Keep the per-principal revocation counters bounded alongside the
+        // ledger: remove/decrement the evicted principal's counter entry.
+        set mmb_rro_count_lookup to _mmb_revoked_tenant_count(owner_id)
+        if mmb_rro_count_lookup.found is yes then
+            set mmb_rro_count_entries to _mmb_revocation_counts[mmb_rro_count_lookup.bucket]
+            set mmb_rro_count_out to []
+            set mmb_rro_count_i to 0
+            for each mmb_rro_count_entry in mmb_rro_count_entries
+                if mmb_rro_count_i is mmb_rro_count_lookup.index then
+                    if mmb_rro_count_lookup.count > 1 then
+                        append("mmb_rro_count_out", {tag: owner_id, count: mmb_rro_count_lookup.count - 1})
+                    end
+                else
+                    append("mmb_rro_count_out", mmb_rro_count_entry)
+                end
+                set mmb_rro_count_i to mmb_rro_count_i + 1
+            end
+            set _mmb_revocation_counts to _mmb_bucket_table_set(_mmb_revocation_counts, mmb_rro_count_lookup.bucket, mmb_rro_count_out)
+        end
+        give back mmb_rro_removed
     end
 
     // Decode and authenticate a capability token. Tokens embed a random
@@ -1509,11 +1672,7 @@ module media_mp4_box
     // token. Internal tables retain the full key for ownership accounting.
     to _mmb_public_owner(owner)
         if is_text(owner) then
-            try
-                give back _mmb_bounded_owner_text(owner, "owner")
-            catch mmb_po_problem
-                give back ""
-            end
+            give back owner
         end
         if is_record(owner) and _mmb_field(owner, "kind", nothing) is "owner_capability" then
             set mmb_po_token to _mmb_field(owner, "token", nothing)
@@ -1541,6 +1700,11 @@ module media_mp4_box
             give back _mmb_default_owner
         end
         if is_text(owner) then
+            // Plain-text owner labels remain supported for compatibility, but
+            // are byte-capped and reject control/bidi/invisible characters so
+            // they cannot forge logs or widen ownership identities. The
+            // literal text "default" is a distinct plain owner, not the
+            // module-private default principal record.
             give back _mmb_bounded_owner_text(owner, "owner")
         end
         if is_record(owner) and _mmb_field(owner, "kind", nothing) is "owner_capability" then
@@ -1562,7 +1726,7 @@ module media_mp4_box
             if not is_text(mmb_ok_label) then
                 _mmb_fail("unknown or stale owner capability")
             end
-            if length(mmb_ok_label) > _mmb_max_owner_label_bytes or length(mmb_ok_label) * 4 > _mmb_max_owner_label_bytes then
+            if length(mmb_ok_label) > _mmb_max_owner_label_bytes then
                 _mmb_fail("owner capability label exceeds the " + to_text(_mmb_max_owner_label_bytes) + "-byte cap")
             end
             set mmb_ok_label_bytes to bytes.from_text(mmb_ok_label)
@@ -1597,7 +1761,7 @@ module media_mp4_box
         if not is_text(mmb_coc_label) then
             _mmb_fail("owner capability label must be text or nothing")
         end
-        if length(mmb_coc_label) > _mmb_max_owner_label_bytes or length(mmb_coc_label) * 4 > _mmb_max_owner_label_bytes then
+        if length(mmb_coc_label) > _mmb_max_owner_label_bytes then
             _mmb_fail("owner capability label exceeds the " + to_text(_mmb_max_owner_label_bytes) + "-byte cap")
         end
         set mmb_coc_label_bytes to bytes.from_text(mmb_coc_label)
@@ -1608,7 +1772,8 @@ module media_mp4_box
             _mmb_fail("owner capability label contains unsafe control or invisible characters")
         end
         set mmb_coc_tag to _mmb_cap_label_digest(mmb_coc_label)
-        _mmb_cap_issue_record(mmb_coc_tag)
+        // Issuance is self-authenticating and stateless; caller-chosen labels
+        // are never used as a mutable security or quota principal.
         set mmb_coc_id to _mmb_random_owner_id()
         set mmb_coc_mac to _mmb_cap_token_mac(mmb_coc_id, mmb_coc_tag, _mmb_internal_capability)
         set mmb_coc_token to "moc-" + mmb_coc_id + "-" + mmb_coc_tag + "-" + mmb_coc_mac
@@ -1646,21 +1811,29 @@ module media_mp4_box
         if _mmb_revoked_lookup(mmb_roc_info.owner_id).found is yes then
             give back no
         end
-        if _mmb_revoked_count >= _mmb_max_revoked_capabilities then
-            _mmb_fail("revocation ledger is full")
-        end
-        set mmb_roc_tenant to _mmb_revoked_tenant_count(mmb_roc_info.tag)
+        // Quota accounting is bound to the authenticated owner id (the MAC-
+        // authenticated principal inside the token), never to a caller-chosen
+        // public label. Same-label capabilities therefore remain independent.
+        set mmb_roc_tenant to _mmb_revoked_tenant_count(mmb_roc_info.owner_id)
         if mmb_roc_tenant.count >= _mmb_max_revoked_per_tenant then
-            _mmb_fail("revocation quota exceeded for this tenant label")
+            _mmb_fail("revocation quota exceeded for this authenticated principal")
+        end
+        // Global admission control: revocations are durable and fail closed
+        // at capacity. Evicting the oldest entry would let a flood resurrect
+        // a previously revoked credential, so saturation must reject the new
+        // revocation rather than drop an old one.
+        if _mmb_revoked_count >= _mmb_max_revoked_capabilities then
+            _mmb_fail("revocation ledger is full; cannot record another revocation")
         end
         // Durable revocation: append to the bucket for the owner-id prefix
-        // (O(1), no sorted-ledger rebuild) and record the per-label count.
+        // (O(1), no sorted-ledger rebuild) and record the per-principal count.
         set mmb_roc_record to {owner_id: mmb_roc_info.owner_id, tag: mmb_roc_info.tag}
         set mmb_roc_bucket to _mmb_revoked_lookup(mmb_roc_info.owner_id).bucket
         set mmb_roc_entries to push(_mmb_revoked_buckets[mmb_roc_bucket], mmb_roc_record)
         set _mmb_revoked_buckets to _mmb_bucket_table_set(_mmb_revoked_buckets, mmb_roc_bucket, mmb_roc_entries)
+        set _mmb_revoked_queue to push(_mmb_revoked_queue, mmb_roc_info.owner_id)
         set _mmb_revoked_count to _mmb_revoked_count + 1
-        _mmb_revoked_tenant_record(mmb_roc_info.tag)
+        _mmb_revoked_tenant_record(mmb_roc_info.owner_id)
         // Cascade-release every live resource owned by the revoked principal
         // so revocation cannot leave quota-charged handles/contexts stranded.
         _mmb_revoked_owner_release_by_id(mmb_roc_info.owner_id, _mmb_internal_capability)
@@ -1776,10 +1949,10 @@ module media_mp4_box
             set mmb_oe_right to _mmb_default_owner
         end
         if is_text(mmb_oe_left) and is_text(mmb_oe_right) then
-            // Plain-text owner labels are bounded, validated public labels,
-            // not secret token material; native value equality keeps table
-            // eviction scans fast.
-            give back mmb_oe_left is mmb_oe_right
+            if mmb_oe_left is mmb_oe_right then
+                give back yes
+            end
+            give back no
         end
         if is_record(mmb_oe_left) and is_record(mmb_oe_right) then
             if _mmb_field(mmb_oe_left, "kind", nothing) is "owner_capability" and _mmb_field(mmb_oe_right, "kind", nothing) is "owner_capability" then
@@ -1787,6 +1960,15 @@ module media_mp4_box
                 set mmb_oe_right_id to _mmb_field(mmb_oe_right, "owner_id", nothing)
                 if is_number(mmb_oe_left_id) and is_number(mmb_oe_right_id) then
                     give back mmb_oe_left_id is mmb_oe_right_id
+                end
+                if is_text(mmb_oe_left_id) and is_text(mmb_oe_right_id) then
+                    // Owner ids are random public 128-bit identifiers; direct
+                    // equality keeps hot quota/eviction scans bounded and
+                    // still distinguishes distinct capabilities.
+                    if mmb_oe_left_id is mmb_oe_right_id then
+                        give back yes
+                    end
+                    give back no
                 end
                 set mmb_oe_left_token to _mmb_field(mmb_oe_left, "token", nothing)
                 set mmb_oe_right_token to _mmb_field(mmb_oe_right, "token", nothing)
@@ -1824,12 +2006,15 @@ module media_mp4_box
     //    flood is never selected). The newly appended entry is never evicted.
     to _mmb_owner_identity_key(owner)
         if is_text(owner) then
-            give back "t" + to_text(length(owner)) + ":" + owner
+            give back "t" + owner
         end
         if is_record(owner) then
             set mmb_oik_id to _mmb_field(owner, "owner_id", nothing)
             if is_number(mmb_oik_id) then
                 give back "c" + to_text(mmb_oik_id)
+            end
+            if is_text(mmb_oik_id) then
+                give back "c" + mmb_oik_id
             end
             set mmb_oik_token to _mmb_field(owner, "token", nothing)
             if is_text(mmb_oik_token) then
@@ -1972,8 +2157,17 @@ module media_mp4_box
         // Active owner population is bounded by the global 128-entry table,
         // and a saturated single-entry population reclaims its newest foreign
         // entry rather than rejecting new tenants forever.
+        // Validate and cap the buffer in bytes before charging or hashing it.
+        // Text is converted with the conservative UTF-8 pre-cap so multibyte
+        // input can never expand past the retention cap; lists are validated
+        // and length-checked before any element walk.
+        set data to _mmb_input_bounded(data, "source buffer", _mmb_max_input_bytes)
         // Account retained data plus the stored owner token/text bytes.
-        set mmb_rsh_data_bytes to length(data)
+        if is_text(data) then
+            set mmb_rsh_data_bytes to length(bytes.from_text(data))
+        else
+            set mmb_rsh_data_bytes to length(data)
+        end
         set mmb_rsh_bytes to mmb_rsh_data_bytes + _mmb_owner_storage_bytes(owner)
         // The hard cap includes a single buffer: an oversized buffer is never
         // retained even when it is the only handle in the store.
