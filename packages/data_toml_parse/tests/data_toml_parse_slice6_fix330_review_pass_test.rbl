@@ -109,6 +109,7 @@ end
 
 test "slice6 fix330 leading-zero based integers and wrappers are bounded and fast"
     import data_toml_parse as T
+    import decimal
     import time
     to slice6_repeat(chunk, count)
         set repeat_parts to []
@@ -130,11 +131,13 @@ test "slice6 fix330 leading-zero based integers and wrappers are bounded and fas
     expect elapsed is less than 4 to be yes
 
     set wrapper_keys to ["__dtp_wrapper__", "kind", "value", "raw"]
-    // Real parser-produced wrapper records carry private signed tags.
-    set long_wrapper to collections.field(parsed, "x")
+    // Public parse output is a plain number, not an internal wrapper record.
+    set long_value to collections.field(parsed, "x")
+    expect long_value to be 1
+    expect is_record(long_value) to be no
     set started to time.now()
-    expect T.toml_get({a: long_wrapper}, "a") to be 1
-    expect T.toml_stringify({a: long_wrapper}) to be "a = 1"
+    expect T.toml_get({a: long_value}, "a") to be 1
+    expect T.toml_stringify({a: long_value}) to be "a = 1"
     set finished to time.now()
     set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
     expect elapsed is less than 4 to be yes
@@ -165,7 +168,8 @@ test "slice6 fix330 leading-zero based integers and wrappers are bounded and fas
     end
     expect rejected_stringify_long to be yes
 
-    set shared_long to long_wrapper
+    // Shared public typed values still charge validation work and stay bounded.
+    set shared_long to collections.deque(["integer", decimal.from_text("1"), "0x" + zeros + "1"])
     set dag to [shared_long]
     set level to 0
     while level < 7

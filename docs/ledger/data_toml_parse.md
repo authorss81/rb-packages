@@ -328,3 +328,70 @@ or public API changes were made.
 - All delta suites: 3330/3330 passing.
 - Differential fuzz against CPython `tomllib` over 2,823 mutated inputs:
   0 acceptance mismatches.
+
+# data_toml_parse — Fix330 Resumed Hardening and BOM/Performance Remediation
+
+Package: `packages/data_toml_parse`
+
+## Changes
+
+- Preserved the UTF-8 BOM stripping fix at document start (only one leading
+  BOM accepted; BOM elsewhere remains rejected) so `_diff_full_test.rbl`
+  cases 2226–2228 pass with original first-line column offsets preserved.
+- Completed the resumable-harden pass: public parse results expose plain or
+  public typed values with no private wrapper/builder marker leakage, and
+  parser state/snapshot copies are iterative, depth/size bounded, and
+  cycle-safe.
+- Added an explicit structural-mirror node budget (`DTP_MAX_MIRROR_NODES`)
+  so shared-DAG amplification is rejected quickly with the existing
+  "TOML value traversal exceeds maximum supported size" diagnostic while
+  valid large arrays up to the supported corpus sizes still validate.
+- Moved `_dtp_derive_hash_salts` after module-private capability
+  initialization so `rb lint` resolves all module globals cleanly.
+- Preserved all existing tests and added slice 21–24 regression/hardening
+  coverage.
+
+## Verification
+
+- `rb test` passes for every tests/ file, including `_diff_full_test.rbl`
+  (2229/2229), `_value_full_test.rbl` (266/266), and
+  `_corpus_full_test.rbl` (708/708).
+- `rb lint src/data_toml_parse.rb` exits 0.
+- `ops-core/verify.sh data_toml_parse` exits 0.
+
+# data_toml_parse — Fix330 Review Round 3 Hardening
+
+Package: `packages/data_toml_parse`
+
+## Changes
+
+- Charged every builder linked-list step in `_dtp_field` through the parse work
+  budget so wide-table repeated lookups cannot hide quadratic CPU outside
+  `DTP_MAX_PARSE_WORK`.
+- Converted mirror, state-copy, composite-equality, and snapshot-validation
+  traversals to reservation-based node accounting that checks budgets before
+  pushing child tasks/keys.
+- Bounded decimal integer conversion to 39 digits, wrapped `decimal.from_text`
+  failures through `_dtp_fail` for state cleanup, and bounded
+  `_dtp_integer_exact_text` via `_dtp_decimal_to_text_bounded`.
+- Hardened `_dtp_hash_text`, `_dtp_map_slot`, and `_dtp_key_part_hash` to reject
+  non-text keys (no `to_text` coercion/type aliasing), enforce UTF-8 byte limits,
+  and require an active authenticated call context.
+- Added active-context guards to internal map/set/record/builder mutators;
+  gated `_dtp_ensure_secret` with a module-private bootstrap capability;
+  guarded `_dtp_derive_hash_salts` and `_dtp_wrapper_digest`; and replaced
+  `_dtp_const_eq_text` with fixed-size SHA-256 digest comparison under a
+  documented public input-length cap.
+- Enforced `_dtp_byte_len` through bounded UTF-8 byte counting before any full
+  byte allocation.
+- Updated direct internal helper tests to the fail-closed contract and added
+  `data_toml_parse_slice26_fix330_adversarial_test.rbl` for wide builder lookup,
+  39–64 digit decimal cleanup, huge record/list stringify expansion,
+  unauthenticated secret/salt/digest calls, and multibyte path length
+  amplification.
+
+## Verification
+
+- `rb test` passes for all slice suites including slice 23–26.
+- `ops-core/verify.sh data_toml_parse` exited 0:
+  `[PASS] Package 'data_toml_parse' passed delta verification (57 test file(s))`.

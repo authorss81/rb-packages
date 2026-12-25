@@ -31,12 +31,18 @@ test "slice16 fix330 exact 64-bit integers stay exact end to end"
     expect decimal.to_text(T.toml_get_exact(doc, "safe")) to be "9007199254740991"
     // Distinct values around 2^53 must not collapse to the same float.
     expect decimal.to_text(T.toml_get_exact(T.parse_toml("n = 9007199254740992\n"), "n")) to be "9007199254740992"
-    // Internal integer wrapper values are exact decimals, never rounded floats.
-    set wrapper to collections.field(doc, "max")
-    set marker to keys(wrapper)[0]
-    expect type_of(collections.field(wrapper, "value")) to be "decimal"
-    expect decimal.to_text(collections.field(wrapper, "value")) to be "9223372036854775807"
-    expect type_of(marker) to be "text"
+    // Public parse output exposes no wrapper records or private marker fields.
+    set public_max to collections.field(doc, "max")
+    expect is_record(public_max) to be no
+    expect decimal.to_text(public_max) to be "9223372036854775807"
+    set public_safe to collections.field(doc, "safe")
+    expect is_record(public_safe) to be no
+    expect public_safe to be 9007199254740991
+    for each key in keys(doc)
+        expect starts_with(key, "dtpw_") to be no
+        expect starts_with(key, "dtpb_") to be no
+        expect starts_with(key, "dtpa_") to be no
+    end
     set rendered to T.toml_stringify(doc)
     expect contains(rendered, "max = 9223372036854775807") to be yes
     expect contains(rendered, "min = -9223372036854775808") to be yes
@@ -112,9 +118,9 @@ test "slice16 fix330 wrapper capability minting is unforgeable outside parse"
     import data_toml_parse as T
     import decimal
     set docs to T.parse_toml("v = 0x10\n")
-    set wrapper to collections.field(docs, "v")
-    set marker to keys(wrapper)[0]
-    set tag to collections.field(wrapper, marker)
+    set public_value to collections.field(docs, "v")
+    expect public_value to be 16
+    expect is_record(public_value) to be no
     // Every internal mint/sign helper must refuse calls outside an active parse
     // and must never accept a guessed or leaked capability.
     set wrap_rejected to no
@@ -140,7 +146,7 @@ test "slice16 fix330 wrapper capability minting is unforgeable outside parse"
     expect tag_value_rejected to be yes
     set digest_rejected to no
     try
-        T._dtp_wrapper_digest("integer", decimal.from_text("16"), "0x10", tag)
+        T._dtp_wrapper_digest("integer", decimal.from_text("16"), "0x10", "w2:forged")
     catch problem
         set digest_rejected to yes
     end
@@ -181,21 +187,20 @@ test "slice16 fix330 wrapper capability minting is unforgeable outside parse"
         set secret_rejected to yes
     end
     expect secret_rejected to be yes
-    // Captured tags cannot authenticate altered content, including decimal
-    // values, other kinds, altered raw text, or a single flipped digest digit.
-    set flipped_tag to text.slice(tag, 0, length(tag) - 1) + "0"
-    if flipped_tag is tag then
-        set flipped_tag to text.slice(tag, 0, length(tag) - 1) + "1"
-    end
+    // Forged records with reserved marker namespaces fail closed on all public
+    // APIs regardless of guessed tags, values, or altered shapes.
+    set marker to "__dtp_wrapper__"
+    set tag to nothing
     set forged_list to [
-        collections.namedtuple([marker, "kind", "value", "raw"], ["w2:forged", "integer", decimal.from_text("16"), "0x10"]),
-        collections.namedtuple([marker, "kind", "value", "raw"], [flipped_tag, "integer", decimal.from_text("16"), "0x10"]),
+        collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", decimal.from_text("16"), "0x10"]),
         collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", decimal.from_text("17"), "0x10"]),
         collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", 16, "0x10"]),
         collections.namedtuple([marker, "kind", "value", "raw"], [tag, "float", decimal.from_text("16"), "0x10"]),
         collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", decimal.from_text("16"), "0x11"]),
         collections.namedtuple([marker, "kind", "value"], [tag, "integer", decimal.from_text("16")]),
-        collections.namedtuple([marker, "child"], [tag, 1])
+        collections.namedtuple([marker, "child"], [tag, 1]),
+        collections.namedtuple([marker, "head", "map"], [tag, 1, 2]),
+        collections.namedtuple([marker, "tail", "count"], [tag, 1, 2])
     ]
     for each forged in forged_list
         set get_rejected to no
@@ -221,66 +226,44 @@ test "slice16 fix330 wrapper capability minting is unforgeable outside parse"
         expect keys_rejected to be yes
         expect T._dtp_is_wrapper(forged) to be no
     end
-    // Genuine wrappers continue to work after all forgery attempts.
+    // Genuine public values continue to work after all forgery attempts.
     expect T.toml_get(docs, "v") to be 16
-    expect T.toml_stringify({a: wrapper}) to be "a = 16"
-    expect T.toml_get({a: wrapper}, "a") to be 16
+    expect T.toml_stringify({a: public_value}) to be "a = 16"
+    expect T.toml_get({a: public_value}, "a") to be 16
 end
 
 test "slice16 fix330 dynamic marker collisions stay ordinary data"
     import data_toml_parse as T
+    import decimal
     set seed_doc to T.parse_toml("v = 0x10\n")
-    set seed_wrapper to collections.field(seed_doc, "v")
-    set marker to keys(seed_wrapper)[0]
-    set tag to collections.field(seed_wrapper, marker)
-    // A forged table using the discovered private marker field must fail
-    // closed on lookup and serialization instead of being trusted or leaking
-    // the marker into output.
-    set collision_record to collections.namedtuple([marker, "kind", "value", "raw"], ["w2:forged", "integer", decimal.from_text("16"), "0x10"])
-    set collision_rejected to no
-    try
-        T.toml_get({a: collision_record}, "a.kind")
-    catch problem
-        set collision_rejected to yes
+    set seed_value to collections.field(seed_doc, "v")
+    expect seed_value to be 16
+    expect is_record(seed_value) to be no
+    // Prefix-sharing keys are ordinary TOML data and never collide with
+    // process-private randomized marker fields.
+    set reserved_prefixes to ["dtpw_", "dtpb_", "dtpa_"]
+    for each prefix in reserved_prefixes
+        set marker to prefix + "config"
+        set collision_record to collections.namedtuple([marker, "kind", "value", "raw"], ["w2:forged", "integer", decimal.from_text("16"), "0x10"])
+        expect T._dtp_is_wrapper(collision_record) to be no
+        expect T.toml_get({a: collision_record}, "a.kind") to be "integer"
+        set rendered_collision to T.toml_stringify({a: collision_record})
+        expect contains(rendered_collision, marker + " = \"w2:forged\"") to be yes
+        // Parsing a TOML document using the lookalike key preserves it.
+        set collision_source to "\"" + marker + "\" = \"caller\"\nkind = \"integer\"\nvalue = 16\nraw = \"0x10\"\n"
+        set parsed_collision to T.parse_toml(collision_source)
+        expect T.toml_get(parsed_collision, marker) to be "caller"
+        expect T.toml_get(parsed_collision, "kind") to be "integer"
+        // A lookalike marker placed in a plain table traverses normally.
+        set collision_extra to collections.namedtuple([marker, "kind", "value", "raw", "extra"], ["tag", "integer", 16, "0x10", 7])
+        expect T.toml_get({a: collision_extra}, "a.extra") to be 7
+        set marker_only to collections.namedtuple([marker, "child"], ["tag", 1])
+        expect T.toml_get({a: marker_only}, "a.child") to be 1
     end
-    expect collision_rejected to be yes
-    set collision_stringify_rejected to no
-    try
-        T.toml_stringify({a: collision_record})
-    catch problem
-        set collision_stringify_rejected to yes
-    end
-    expect collision_stringify_rejected to be yes
-    // A TOML document with the same key is rejected on public access rather
-    // than being mistaken for a wrapper, and ordinary data still works.
-    set collision_source to "\"" + marker + "\" = \"caller\"\nkind = \"integer\"\nvalue = 16\nraw = \"0x10\"\n"
-    set collision_doc to T.parse_toml(collision_source)
-    set doc_rejected to no
-    try
-        T.toml_get(collision_doc, [marker])
-    catch problem
-        set doc_rejected to yes
-    end
-    expect doc_rejected to be yes
-    // A copied valid tag placed in a plain table with additional fields must
-    // fail closed rather than traverse arbitrary payload fields.
-    set collision_record to collections.namedtuple([marker, "kind", "value", "raw", "extra"], [tag, "integer", 16, "0x10", 7])
-    set rejected_extra to no
-    try
-        T.toml_get({a: collision_record}, "a.extra")
-    catch problem
-        set rejected_extra to yes
-    end
-    expect rejected_extra to be yes
-    // Marker collisions not present in the authentic parse output still fail.
-    set copied_marker_only to collections.namedtuple([marker, "child"], [tag, 1])
-    set rejected_marker_only to no
-    try
-        T.toml_get({a: copied_marker_only}, "a.child")
-    catch problem
-        set rejected_marker_only to yes
-    end
-    expect rejected_marker_only to be yes
+    // Ordinary lookalike tables with plain kind/value/raw fields remain data.
+    set ordinary to collections.namedtuple(["kind", "value", "raw"], ["integer", 16, "0x10"])
+    expect T.toml_get({a: ordinary}, "a.kind") to be "integer"
+    expect T.toml_stringify({a: ordinary}) to be "[a]\nkind = \"integer\"\nvalue = 16\nraw = \"0x10\""
     expect T.toml_get({plain: {child: 2}}, "plain.child") to be 2
 end
 
@@ -288,9 +271,9 @@ test "slice16 fix330 stateless wrappers survive many parses and failures"
     import data_toml_parse as T
     import decimal
     set first_doc to T.parse_toml("v = 9223372036854775807\ns = \"caf\\u00e9\"\n")
-    set first_wrapper to collections.field(first_doc, "v")
-    set first_marker to keys(first_wrapper)[0]
-    set first_tag to collections.field(first_wrapper, first_marker)
+    set first_value to collections.field(first_doc, "v")
+    expect is_record(first_value) to be no
+    expect decimal.to_text(first_value) to be "9223372036854775807"
     set cycle to 0
     while cycle < 360
         if cycle % 3 is 0 then
@@ -316,11 +299,11 @@ test "slice16 fix330 stateless wrappers survive many parses and failures"
         expect T.toml_get(fresh, "f") to be 1.5
         set cycle to cycle + 1
     end
-    // The earliest wrapper remains authenticated without any cross-parse
-    // registry entry, and altered copies are still rejected.
-    expect decimal.to_text(T.toml_get({a: first_wrapper}, "a")) to be "9223372036854775807"
-    expect T.toml_stringify({a: first_wrapper}) to be "a = 9223372036854775807"
-    set stale_copy to collections.namedtuple([first_marker, "kind", "value", "raw"], [first_tag, "integer", decimal.from_text("9223372036854775806"), "9223372036854775807"])
+    // The earliest public value remains usable without cross-parse state, and
+    // forged reserved-marker copies are still rejected.
+    expect decimal.to_text(T.toml_get({a: first_value}, "a")) to be "9223372036854775807"
+    expect T.toml_stringify({a: first_value}) to be "a = 9223372036854775807"
+    set stale_copy to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", decimal.from_text("9223372036854775806"), "9223372036854775807"])
     set stale_rejected to no
     try
         T.toml_get({a: stale_copy}, "a")
@@ -331,7 +314,7 @@ test "slice16 fix330 stateless wrappers survive many parses and failures"
     // Old documents remain isolated from later parses and wrapper use.
     set old_s to T.toml_get(first_doc, "s")
     expect old_s to be "caf\u00e9"
-    expect T.toml_stringify(first_doc) to be "v = 9223372036854775807\ns = \"café\""
+    expect T.toml_stringify(first_doc) to be "v = 9223372036854775807\ns = \"caf\u00e9\""
 end
 
 test "slice16 fix330 list paths reject non-index segments and strict types"
@@ -393,9 +376,8 @@ test "slice16 fix330 reentrant parser sequences keep state isolated"
     import data_toml_parse as T
     import decimal
     set first to T.parse_toml("a = 9007199254740993\narr = [1, 2, 3]\n")
-    set first_wrapper to collections.field(first, "a")
-    set first_marker to keys(first_wrapper)[0]
-    set first_tag to collections.field(first_wrapper, first_marker)
+    set first_value to collections.field(first, "a")
+    expect is_record(first_value) to be no
     set second to T.parse_toml("a = 1.5\nb = 0x10\nc = -0\n")
     set failed_count to 0
     set loop to 0
@@ -418,7 +400,7 @@ test "slice16 fix330 reentrant parser sequences keep state isolated"
         expect decimal.to_text(T.toml_get(first, "a")) to be "9007199254740993"
         expect T.toml_get(first, "arr.2") to be 3
         expect T.toml_get(second, "b") to be 16
-        expect T.toml_stringify({w: first_wrapper}) to be "w = 9007199254740993"
+        expect T.toml_stringify({w: first_value}) to be "w = 9007199254740993"
         set loop to loop + 1
     end
     expect failed_count to be 40
@@ -436,8 +418,8 @@ test "slice16 fix330 reentrant parser sequences keep state isolated"
         end
         expect mint_rejected to be yes
     end
-    // Copying the genuine tag to altered content fails even across parses.
-    set stale to collections.namedtuple([first_marker, "kind", "value", "raw"], [first_tag, "integer", decimal.from_text("9007199254740994"), "9223372036854775807"])
+    // Forged reserved-marker records with copied-looking content fail closed.
+    set stale to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", decimal.from_text("9007199254740994"), "9223372036854775807"])
     set stale_rejected to no
     try
         T.toml_get({x: stale}, "x")

@@ -172,72 +172,57 @@ end
 test "parse_toml refuses duplicate keys"
     import data_toml_parse as T
     set caught to no
+    set caught_message to ""
     try
         T.parse_toml("a = 1\na = 2\n")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
+        set caught_message to failure.message
     end
     expect caught to be yes
+    expect contains(caught_message, "duplicate TOML key") to be yes
 
     set duplicate_table to no
+    set table_message to ""
     try
         T.parse_toml("[a]\nx = 1\n[a]\ny = 2\n")
-    catch problem
+    catch error of Runtime failure
         set duplicate_table to yes
+        set table_message to failure.message
     end
     expect duplicate_table to be yes
+    expect contains(table_message, "table is defined more than once") to be yes
+    // Failed parses release all parser state for the next public call.
+    expect T.toml_get(T.parse_toml("ok = 7\n"), "ok") to be 7
+    expect T.toml_stringify({ok: 7}) to be "ok = 7"
 end
 
 test "parse_toml refuses malformed documents"
     import data_toml_parse as T
-    set unclosed_string to no
-    try
-        T.parse_toml("a = \"unterminated")
-    catch problem
-        set unclosed_string to yes
+    set cases to [
+        ["a = \"unterminated", "unterminated basic string"],
+        ["a = \"bad\\q\"", "invalid escape sequence"],
+        ["a = 0x\n", "based integer needs at least one digit"],
+        ["a =\n", "a TOML key needs a value"],
+        ["a = [1, 2\n", "unterminated array"],
+        [42, "parse_toml expects text"]
+    ]
+    for each case_pair in cases
+        set rejected to no
+        set message to ""
+        try
+            T.parse_toml(case_pair[0])
+        catch error of Runtime failure
+            set rejected to yes
+            set message to failure.message
+        end
+        expect rejected to be yes
+        expect contains(message, "data_toml_parse:") to be yes
+        expect contains(message, case_pair[1]) to be yes
+        // Every malformed parse leaves the public API usable.
+        expect T.toml_get(T.parse_toml("ok = 1\n"), "ok") to be 1
+        expect T.toml_stringify({ok: 1}) to be "ok = 1"
     end
-
-    set bad_escape to no
-    try
-        T.parse_toml("a = \"bad\\q\"")
-    catch problem
-        set bad_escape to yes
-    end
-
-    set bad_number to no
-    try
-        T.parse_toml("a = 0x\n")
-    catch problem
-        set bad_number to yes
-    end
-
-    set missing_value to no
-    try
-        T.parse_toml("a =\n")
-    catch problem
-        set missing_value to yes
-    end
-
-    set unclosed_array to no
-    try
-        T.parse_toml("a = [1, 2\n")
-    catch problem
-        set unclosed_array to yes
-    end
-
-    set non_text to no
-    try
-        T.parse_toml(42)
-    catch problem
-        set non_text to yes
-    end
-
-    expect unclosed_string to be yes
-    expect bad_escape to be yes
-    expect bad_number to be yes
-    expect missing_value to be yes
-    expect unclosed_array to be yes
-    expect non_text to be yes
 end
 
 test "parse_toml rejects array tables that extend static arrays"
@@ -248,16 +233,19 @@ test "parse_toml rejects array tables that extend static arrays"
     set all_rejected to yes
     for each source in invalid_sources
         set rejected to no
+        set message to ""
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
+            set message to failure.message
         end
-        if rejected is no then
+        if rejected is no or not contains(message, "data_toml_parse:") then
             set all_rejected to no
         end
     end
     expect all_rejected to be yes
+    expect T.toml_get(T.parse_toml("ok = 3\n"), "ok") to be 3
     set valid to T.parse_toml("[[a]]\nx = 1\n[[a]]\nx = 2\n")
     expect T.toml_get(valid, "a.1.x") to be 2
 end
@@ -268,14 +256,16 @@ test "parse_toml validates date, time and offset ranges"
     set all_rejected to yes
     for each source in invalid_sources
         set rejected to no
+        set message to ""
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
+            set message to failure.message
         end
-        if rejected is no then
-            set all_rejected to no
-        end
+        expect rejected to be yes
+        expect contains(message, "data_toml_parse:") to be yes
+        expect length(message) is greater than 0 to be yes
     end
     expect all_rejected to be yes
     set valid to T.parse_toml("leap = 2000-02-29\nleap2 = 2024-02-29\noffset = 1979-05-27T07:32:00-07:00\nfrac = 07:32:00.123456\nlower = 1979-05-27t07:32:00z\n")
@@ -283,6 +273,7 @@ test "parse_toml validates date, time and offset ranges"
     expect T.toml_get(valid, "offset") to be "1979-05-27T07:32:00-07:00"
     expect T.toml_get(valid, "frac") to be "07:32:00.123456"
     expect T.toml_get(valid, "lower") to be "1979-05-27t07:32:00z"
+    expect T.toml_get(T.parse_toml("ok = 2\n"), "ok") to be 2
 end
 
 test "parse_toml rejects redeclaring dotted and inline namespaces"
@@ -295,16 +286,19 @@ test "parse_toml rejects redeclaring dotted and inline namespaces"
     set all_rejected to yes
     for each source in invalid_sources
         set rejected to no
+        set message to ""
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
+            set message to failure.message
         end
-        if rejected is no then
+        if rejected is no or not contains(message, "data_toml_parse:") then
             set all_rejected to no
         end
     end
     expect all_rejected to be yes
+    expect T.toml_get(T.parse_toml("ok = 4\n"), "ok") to be 4
     set valid to T.parse_toml("[fruit]\napple.color = \"red\"\n[fruit.apple.texture]\nsmooth = true\n")
     expect T.toml_get(valid, "fruit.apple.color") to be "red"
     expect T.toml_get(valid, "fruit.apple.texture.smooth") to be yes
@@ -326,7 +320,7 @@ test "parse_toml enforces single-line inline table grammar"
         set rejected to no
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         if rejected is no then
@@ -346,7 +340,7 @@ test "parse_toml enforces based integer prefixes and special float serialization
         set rejected to no
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         if rejected is no then
@@ -373,7 +367,7 @@ test "parse_toml rejects raw control characters in strings"
         set rejected to no
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         if rejected is no then
@@ -405,7 +399,7 @@ test "parse_toml handles empty strings, bad unicode, bad headers and lone CR"
         set rejected to no
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         if rejected is no then
@@ -418,12 +412,17 @@ end
 test "toml_stringify rejects non-record values"
     import data_toml_parse as T
     set rejected to no
+    set message to ""
     try
         T.toml_stringify([1, 2])
-    catch problem
+    catch error of Runtime failure
         set rejected to yes
+        set message to failure.message
     end
     expect rejected to be yes
+    expect contains(message, "toml_stringify expects a table record") to be yes
+    expect T.toml_stringify({ok: 2}) to be "ok = 2"
+    expect T.toml_get(T.parse_toml("ok = 2\n"), "ok") to be 2
 end
 
 test "parse_toml enforces comment character rules"
@@ -437,16 +436,19 @@ test "parse_toml enforces comment character rules"
     set all_rejected to yes
     for each source in invalid_sources
         set rejected to no
+        set message to ""
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
+            set message to failure.message
         end
-        if rejected is no then
+        if rejected is no or not contains(message, "a comment cannot contain a raw control character") then
             set all_rejected to no
         end
     end
     expect all_rejected to be yes
+    expect T.toml_get(T.parse_toml("ok = 5\n"), "ok") to be 5
 end
 
 test "parse_toml handles multiline line continuations and CRLF normalization"
@@ -466,7 +468,7 @@ test "parse_toml handles multiline line continuations and CRLF normalization"
         set rejected to no
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         if rejected is no then
@@ -539,7 +541,7 @@ test "parse_toml rejects static array extension and array-descending dotted keys
         set rejected to no
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         if rejected is no then
@@ -570,7 +572,7 @@ test "parse_toml rejects raw control characters in bare value tokens"
         set rejected to no
         try
             T.parse_toml(source)
-        catch problem
+        catch error of Runtime failure
             set rejected to yes
         end
         if rejected is no then

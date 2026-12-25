@@ -22,16 +22,19 @@ test "slice17 fix330 wrapper HMAC matches RFC 4231 vectors and rejects bad input
     expect T._dtp_const_eq_text("abc", "abd") to be no
     expect T._dtp_const_eq_text("abc", "abcd") to be no
     expect T._dtp_const_eq_text(1, "1") to be no
-    // Parsed wrappers remain tagged with the authenticated prefix and length.
+    // Parsed values remain usable and expose no wrapper marker metadata.
     set doc to T.parse_toml("v = 0x2a\n")
-    set wrapper to collections.field(doc, "v")
-    set marker to keys(wrapper)[0]
-    set tag to collections.field(wrapper, marker)
-    expect starts_with(tag, "w2:") to be yes
-    expect length(tag) to be 67
+    set parsed_value to collections.field(doc, "v")
+    expect parsed_value to be 42
+    expect is_record(parsed_value) to be no
     expect T.toml_get(doc, "v") to be 42
+    expect T.toml_stringify(doc) to be "v = 42"
+    for each key in T.toml_table_keys(doc)
+        expect starts_with(key, "dtpw_") to be no
+        expect starts_with(key, "dtpb_") to be no
+        expect starts_with(key, "dtpa_") to be no
+    end
 end
-
 test "slice17 fix330 exhaustive unicode Cf format-control escaping"
     import data_toml_parse as T
     to cf_encode(codepoint)
@@ -207,15 +210,14 @@ test "slice17 fix330 interleaved public calls keep parser state isolated"
     import data_toml_parse as T
     import decimal
     set doc_a to T.parse_toml("big = 9007199254740993\narr = [1, 2]\n")
-    set wrapper to collections.field(doc_a, "big")
-    set marker to keys(wrapper)[0]
-    set tag to collections.field(wrapper, marker)
+    set big_value to collections.field(doc_a, "big")
+    expect is_record(big_value) to be no
     set round to 0
     while round < 40
         set doc_b to T.parse_toml("s = \"v" + to_text(round) + "\"\n[t]\nx = " + to_text(round) + "\n")
         expect T.toml_stringify(doc_a) to be "big = 9007199254740993\narr = [1, 2]"
         expect T.toml_get(doc_b, "t.x") to be round
-        expect decimal.to_text(T.toml_get({w: wrapper}, "w")) to be "9007199254740993"
+        expect decimal.to_text(T.toml_get({w: big_value}, "w")) to be "9007199254740993"
         set failed to no
         try
             T.parse_toml("bad = [1, " + to_text(round) + "\n")
@@ -227,7 +229,7 @@ test "slice17 fix330 interleaved public calls keep parser state isolated"
         expect T.toml_stringify(doc_b) to be "s = \"v" + to_text(round) + "\"\n\n[t]\nx = " + to_text(round)
         set round to round + 1
     end
-    set stale to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", decimal.from_text("9007199254740992"), "9007199254740993"])
+    set stale to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", decimal.from_text("9007199254740992"), "9007199254740993"])
     set stale_rejected to no
     try
         T.toml_get({a: stale}, "a")
@@ -236,7 +238,6 @@ test "slice17 fix330 interleaved public calls keep parser state isolated"
     end
     expect stale_rejected to be yes
 end
-
 test "slice17 fix330 decimal integral serialization canonicalizes leading zeros"
     import data_toml_parse as T
     import decimal

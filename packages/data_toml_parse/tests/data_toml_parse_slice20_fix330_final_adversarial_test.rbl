@@ -2,17 +2,17 @@ test "slice20 fix330 HMAC helpers refuse external oracle calls"
     import data_toml_parse as T
     import decimal
     set doc to T.parse_toml("v = 0x10\n")
-    set wrapper to collections.field(doc, "v")
-    set marker to keys(wrapper)[0]
-    set tag to collections.field(wrapper, marker)
+    // Public parse output contains no wrapper record or marker tag to leak.
+    set public_value to collections.field(doc, "v")
+    expect public_value to be 16
+    expect is_record(public_value) to be no
     // The secret-keyed helper is not a signing oracle: a one-argument call,
-    // empty capability, guessed capability, and intercepted wrapper tag all
-    // yield no MAC.
+    // empty capability, guessed capability, and forged-looking tag all yield no MAC.
     expect T._dtp_hmac_secret_hex("payload") to be nothing
     expect T._dtp_hmac_secret_hex("payload", "") to be nothing
     expect T._dtp_hmac_secret_hex("payload", "guess") to be nothing
-    expect T._dtp_hmac_secret_hex("payload", tag) to be nothing
-    expect T._dtp_hmac_secret_hex(marker, "guess") to be nothing
+    expect T._dtp_hmac_secret_hex("payload", "w2:forged") to be nothing
+    expect T._dtp_hmac_secret_hex("dtpw_guess", "guess") to be nothing
     // The keyed metadata digest helper rejects guessed capabilities with an
     // exact diagnostic rather than returning a usable MAC.
     set rejected to no
@@ -35,9 +35,8 @@ test "slice20 fix330 HMAC helpers refuse external oracle calls"
     end
     expect nothing_rejected to be yes
     expect contains(nothing_message, "invalid internal wrapper capability") to be yes
-    // Intercepted metadata plus a guessed MAC can never authenticate.
-    set forged_tag to "w2:" + to_text(T._dtp_hmac_secret_hex("meta", "guess"))
-    set forged to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", decimal.from_text("17"), "0x10"])
+    // Forged marker records can never authenticate.
+    set forged to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", decimal.from_text("17"), "0x10"])
     set forged_rejected to no
     set forged_message to ""
     try
@@ -48,11 +47,10 @@ test "slice20 fix330 HMAC helpers refuse external oracle calls"
     end
     expect forged_rejected to be yes
     expect contains(forged_message, "invalid internal TOML wrapper") to be yes
-    // Genuine wrappers still work after failed oracle attempts.
+    // Genuine public parse output still works after failed oracle attempts.
     expect T.toml_get(doc, "v") to be 16
-    expect T.toml_stringify({a: wrapper}) to be "a = 16"
+    expect T.toml_stringify({a: public_value}) to be "a = 16"
 end
-
 test "slice20 fix330 internal call frame requires unforgeable capability"
     import data_toml_parse as T
     set doc to T.parse_toml("ok = 7\n")
@@ -127,14 +125,29 @@ test "slice20 fix330 comparison and auth helpers reject oversized inputs fast"
     end
     expect digest_rejected to be yes
     expect contains(digest_message, "invalid internal wrapper capability") to be yes
-    // Oversized HMAC messages also fail closed without allocation.
-    set huge_list to []
+    // Oversized HMAC messages also fail closed before UTF-8 allocation. A
+    // multi-byte message under the character cap but over the byte cap must be
+    // rejected by the bounded UTF-8 scan, and a genuinely over-cap message is
+    // rejected too, while a small message still computes correctly.
+    set emoji_chunk_parts to []
     set i to 0
-    while i < 2000
-        append("huge_list", 1)
+    while i < 1000
+        append("emoji_chunk_parts", "😀")
         set i to i + 1
     end
-    expect T._dtp_hmac_secret_hex(huge, "guess") to be nothing
+    set emoji_chunk to text.join(emoji_chunk_parts, "")
+    set huge_list to []
+    set i to 0
+    while i < 525
+        append("huge_list", emoji_chunk)
+        set i to i + 1
+    end
+    set huge_utf8_message to text.join(huge_list, "")
+    expect length(huge_utf8_message) is less than 2097152 to be yes
+    expect T._dtp_hmac_sha256_hex([1, 2, 3], huge_utf8_message) to be nothing
+    expect T._dtp_hmac_secret_hex(huge_utf8_message, "guess") to be nothing
+    expect T._dtp_hmac_sha256_hex("not-bytes", "m") to be nothing
+    expect length(T._dtp_hmac_sha256_hex([1, 2, 3], "payload")) is 64 to be yes
     // Public APIs still work after all rejected oversized helper calls.
     expect T.toml_get(T.parse_toml("ok = 5\n"), "ok") to be 5
     expect T.toml_stringify({a: 2}) to be "a = 2"
@@ -161,14 +174,33 @@ test "slice20 fix330 composite ancestor cycle detection covers tables and lists"
     import data_toml_parse as T
     set cyclic_table to {kind: "node"}
     set cyclic_table.self to cyclic_table
-    expect T._dtp_value_in_ancestors([cyclic_table], cyclic_table) to be yes
     set cyclic_list to [1]
     append("cyclic_list", cyclic_list)
-    expect T._dtp_value_in_ancestors([cyclic_list], cyclic_list) to be yes
-    // Distinct sibling composites do not masquerade as cycles.
-    expect T._dtp_value_in_ancestors([{kind: "node"}], {kind: "leaf"}) to be no
-    expect T._dtp_value_in_ancestors([[1]], [2]) to be no
-    expect T._dtp_value_in_ancestors(nothing, cyclic_table) to be no
+    // Direct heavy traversal helpers require an active capability-guarded
+    // parser call and fail closed without touching global state.
+    set ancestor_calls to [to
+        T._dtp_value_in_ancestors([cyclic_table], cyclic_table)
+    end, to
+        T._dtp_value_in_ancestors([cyclic_list], cyclic_list)
+    end, to
+        T._dtp_value_in_ancestors([{kind: "node"}], {kind: "leaf"})
+    end, to
+        T._dtp_value_in_ancestors([[1]], [2])
+    end, to
+        T._dtp_value_in_ancestors(nothing, cyclic_table)
+    end]
+    for each ancestor_call in ancestor_calls
+        set ancestor_rejected to no
+        set ancestor_message to ""
+        try
+            set ignored_ancestor to ancestor_call()
+        catch error of Runtime failure
+            set ancestor_rejected to yes
+            set ancestor_message to failure.message
+        end
+        expect ancestor_rejected to be yes
+        expect contains(ancestor_message, "invalid internal TOML capability") to be yes
+    end
     // Traversal validation and serialization still accept genuine nested data.
     set nested to T.parse_toml("[a]\nx = 1\n[a.b]\ny = 2\n")
     expect T.toml_get(nested, "a.b.y") to be 2
@@ -187,9 +219,8 @@ end
 test "slice20 fix330 oversized float wrapper raw capped before parsing"
     import data_toml_parse as T
     set doc to T.parse_toml("v = 1.5\n")
-    set wrapper to collections.field(doc, "v")
-    set marker to keys(wrapper)[0]
-    set tag to collections.field(wrapper, marker)
+    set public_value to collections.field(doc, "v")
+    expect is_record(public_value) to be no
     set parts to []
     set i to 0
     while i < 2000
@@ -197,11 +228,11 @@ test "slice20 fix330 oversized float wrapper raw capped before parsing"
         set i to i + 1
     end
     set huge_raw to text.join(parts, "")
-    set forged to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "float", 1.5, huge_raw])
+    set forged to collections.deque(["float", 1.5, huge_raw])
     set rejected to no
     set message to ""
     try
-        T._dtp_validate_wrapper_known(forged, keys(forged), 0, 1)
+        T.toml_get({v: forged}, "v")
     catch error of Runtime failure
         set rejected to yes
         set message to failure.message
@@ -211,22 +242,17 @@ test "slice20 fix330 oversized float wrapper raw capped before parsing"
     // The raw float validator also refuses oversized text without scanning it.
     expect T._dtp_valid_float_raw(huge_raw) to be no
     expect T._dtp_is_wrapper(forged) to be no
-    set lookup_rejected to no
-    set lookup_message to ""
+    set stringify_rejected to no
     try
-        T.toml_get({v: forged}, "v")
+        T.toml_stringify({v: forged})
     catch error of Runtime failure
-        set lookup_rejected to yes
-        set lookup_message to failure.message
+        set stringify_rejected to yes
     end
-    expect lookup_rejected to be yes
-    expect contains(lookup_message, "invalid internal TOML wrapper") to be yes
-    // Genuine float wrapper validation and serialization remain unaffected.
-    T._dtp_validate_wrapper_known(wrapper, keys(wrapper), 0, 1)
+    expect stringify_rejected to be yes
+    // Genuine parsed float validation and serialization remain unaffected.
     expect T.toml_get(doc, "v") to be 1.5
-    expect T.toml_stringify({v: wrapper}) to be "v = 1.5"
+    expect T.toml_stringify({v: public_value}) to be "v = 1.5"
 end
-
 test "slice20 fix330 huge decimal serialization bounded and recovers"
     import data_toml_parse as T
     import decimal
@@ -308,22 +334,22 @@ test "slice20 fix330 special floats retain type through stringify"
     expect T.toml_get(doc, "b") to be "inf"
     expect T.toml_get(doc, "c") to be "-inf"
     expect T.toml_get(doc, "d") to be "nan"
-    // Parsed wrappers keep the distinct special_float kind/raw metadata, and
-    // serialization preserves both the TOML type and original spelling.
-    set a_wrapper to collections.field(doc, "a")
-    expect collections.field(a_wrapper, "kind") to be "special_float"
-    expect collections.field(a_wrapper, "raw") to be "inf"
+    // Parsed special floats are opaque public typed values, not wrapper
+    // records with private marker fields, and serialization preserves spelling.
+    set a_value to collections.field(doc, "a")
+    expect is_record(a_value) to be no
+    expect type_of(a_value) to be "object"
     expect is_text(collections.field(doc, "b")) to be yes
     set rendered to T.toml_stringify(doc)
     expect rendered to be "a = inf\nb = \"inf\"\nc = -inf\nd = nan\ne = +nan"
-    expect T.toml_stringify({v: a_wrapper}) to be "v = inf"
+    expect T.toml_stringify({v: a_value}) to be "v = inf"
     expect T.toml_stringify({v: "inf"}) to be "v = \"inf\""
     // Round-trip keeps special floats distinct from ordinary strings.
     set again to T.parse_toml(rendered)
     expect T.toml_stringify(again) to be rendered
     expect T.toml_get(again, "b") to be "inf"
+    expect T.toml_table_keys(doc, "a") to be []
 end
-
 test "slice20 fix330 map updates charge scan work and recover"
     import data_toml_parse as T
     import time
@@ -366,4 +392,58 @@ test "slice20 fix330 map updates charge scan work and recover"
     set finished to time.now()
     set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
     expect elapsed is less than 5 to be yes
+end
+
+test "slice20 fix330 zero-padded exponent scan and cycle budget stay bounded"
+    import data_toml_parse as T
+    to slice20_repeat(piece, count)
+        set parts to []
+        set i to 0
+        while i < count
+            append("parts", piece)
+            set i to i + 1
+        end
+        give back text.join(parts, "")
+    end
+    // Valid leading-zero exponents inside the independent scan bound work.
+    set accepted to T.parse_toml("value = 1e" + slice20_repeat("0", 40) + "1\n")
+    expect T.toml_get(accepted, "value") to be 10
+    // A pathological long zero-padded exponent rejects with the normal
+    // invalid-number diagnostic instead of reaching numeric conversion.
+    set rejected to no
+    set message to ""
+    try
+        T.parse_toml("value = 1e" + slice20_repeat("0", 65) + "2\n")
+    catch error of Runtime failure
+        set rejected to yes
+        set message to failure.message
+    end
+    expect rejected to be yes
+    expect contains(message, "invalid TOML number or date") to be yes
+    // Direct cycle-budget helpers and validation calls cannot poison globals.
+    set cyclic to {kind: "node"}
+    set cyclic.self to cyclic
+    for each cycle_call in [to
+        T._dtp_value_in_ancestors_traversal([cyclic], cyclic)
+    end, to
+        T._dtp_value_in_ancestors([cyclic], cyclic)
+    end, to
+        T._dtp_cycle_budget_reset()
+    end]
+        set cycle_rejected to no
+        set cycle_message to ""
+        try
+            set ignored_cycle to cycle_call()
+        catch error of Runtime failure
+            set cycle_rejected to yes
+            set cycle_message to failure.message
+        end
+        expect cycle_rejected to be yes
+        expect contains(cycle_message, "invalid internal TOML capability") to be yes
+    end
+    T._dtp_reset_state()
+    expect T.toml_get(cyclic, ["self", "kind"], "fb") to be "node"
+    expect T.toml_table_keys(cyclic) to be ["kind", "self"]
+    expect T.toml_get(T.parse_toml("recover = 9\n"), "recover") to be 9
+    expect T.toml_stringify({recover: 9}) to be "recover = 9"
 end

@@ -1,9 +1,9 @@
 test "slice15 fix330 wrapper capability cache is bounded and recoverable"
     import data_toml_parse as T
-    // Repeated parses fill the bounded fast-path cache; wrappers beyond it
-    // must keep working via the keyed content digest without any global quota.
     set first_doc to T.parse_toml("v = 0x10\n")
-    set first_wrapper to collections.field(first_doc, "v")
+    set first_value to collections.field(first_doc, "v")
+    expect first_value to be 16
+    expect is_record(first_value) to be no
     set cycle to 0
     while cycle < 320
         set summed to T.parse_toml("v = 0x10\nf = 1.5\nd = 1979-05-27T07:32:00Z\ns = \"caf\\u00e9\"\n")
@@ -11,21 +11,16 @@ test "slice15 fix330 wrapper capability cache is bounded and recoverable"
         expect T.toml_stringify(summed) to be "v = 16\nf = 1.5\nd = 1979-05-27T07:32:00Z\ns = \"caf\u00e9\""
         set cycle to cycle + 1
     end
-    // The earliest cached wrapper and freshly issued uncached wrappers both
-    // remain fully authenticated after the cache fills.
-    expect T.toml_get({a: first_wrapper}, "a") to be 16
-    expect T.toml_stringify({a: first_wrapper}) to be "a = 16"
+    // Early and late parsed values remain usable after repeated parses.
+    expect T.toml_get({a: first_value}, "a") to be 16
+    expect T.toml_stringify({a: first_value}) to be "a = 16"
     set late_doc to T.parse_toml("v = 0x2a\n")
-    set late_wrapper to collections.field(late_doc, "v")
-    expect T.toml_get({a: late_wrapper}, "a") to be 42
-    expect T.toml_stringify({a: late_wrapper}) to be "a = 42"
-    set marker to keys(late_wrapper)[0]
-    set tag to collections.field(late_wrapper, marker)
+    set late_value to collections.field(late_doc, "v")
+    expect late_value to be 42
+    expect T.toml_get({a: late_value}, "a") to be 42
+    expect T.toml_stringify({a: late_value}) to be "a = 42"
     set bad_list to [
-        collections.namedtuple([marker, "kind", "value", "raw"], ["w1:999999:12345", "integer", 42, "0x2a"]),
-        collections.namedtuple([marker, "kind", "value", "raw"], [tag, "float", 42, "0x2a"]),
-        collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", 43, "0x2a"]),
-        collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", 42, "0x2b"])
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 42, "0x2a"])
     ]
     for each bad in bad_list
         set rejected to no
@@ -43,11 +38,10 @@ test "slice15 fix330 wrapper capability cache is bounded and recoverable"
         end
         expect get_rejected to be yes
     end
-    // Rejections in the digest path leave the parser fully usable.
+    // Rejections leave the parser fully usable.
     expect T.toml_get(T.parse_toml("ok = 1\n"), "ok") to be 1
     expect T.toml_stringify(T.parse_toml("x = 0x10\n")) to be "x = 16"
 end
-
 test "slice15 fix330 error excerpts escape unicode controls and bidi"
     import data_toml_parse as T
     set c1_csi to bytes.text([194, 155])
@@ -100,11 +94,9 @@ end
 test "slice15 fix330 forged wrapper markers are rejected during traversal"
     import data_toml_parse as T
     set parsed to T.parse_toml("v = 0x10\n")
-    set wrapper to collections.field(parsed, "v")
-    set marker to keys(wrapper)[0]
-    set tag to collections.field(wrapper, marker)
-    set forged_ancestor to collections.namedtuple([marker, "child"], ["w1:forged", 1])
-    // Root-level and ancestor forged markers must fail, not traverse through.
+    set parsed_value to collections.field(parsed, "v")
+    set forged_ancestor to collections.namedtuple(["__dtp_wrapper__", "child"], [nothing, 1])
+    // Legacy null-tagged markers must fail, not traverse through.
     set root_rejected to no
     try
         T.toml_get(forged_ancestor, "child")
@@ -143,7 +135,7 @@ test "slice15 fix330 forged wrapper markers are rejected during traversal"
         set keys_rejected to yes
     end
     expect keys_rejected to be yes
-    // Forged markers are rejected by the array-text path probe as well.
+    // The array-text path probe rejects legacy markers as well.
     set hits_rejected to no
     try
         T._dtp_path_hits_array_text({outer: forged_ancestor}, ["outer", "child"])
@@ -151,31 +143,14 @@ test "slice15 fix330 forged wrapper markers are rejected during traversal"
         set hits_rejected to yes
     end
     expect hits_rejected to be yes
-    set shape_forged to collections.namedtuple([marker, "kind", "value", "raw", "child"], [tag, "integer", 16, "0x10", 1])
-    set shape_rejected to no
-    try
-        T.toml_get({outer: shape_forged}, "outer.child")
-    catch error of Runtime failure
-        set shape_rejected to yes
-    end
-    expect shape_rejected to be yes
-    set tags_rejected to no
-    try
-        T.toml_get({outer: collections.namedtuple([marker, "child"], [tag, 1])}, "outer.child")
-    catch error of Runtime failure
-        set tags_rejected to yes
-    end
-    expect tags_rejected to be yes
-    // A valid wrapper is still rejected as a traversal target, and plain data
-    // with no private markers traverses normally.
-    set valid_rejected to no
-    try
-        T.toml_get({outer: wrapper}, "outer.kind")
-    catch error of Runtime failure
-        set valid_rejected to yes
-    end
-    expect valid_rejected to be yes
+    // Prefix-sharing ordinary keys are not reserved markers and traverse.
+    set lookalike to collections.namedtuple(["dtpw_config", "child"], ["tag", 1])
+    expect T.toml_get({outer: lookalike}, "outer.child") to be 1
+    expect T.toml_get({outer: lookalike}, "outer.dtpw_config") to be "tag"
+    expect contains(T.toml_stringify({outer: lookalike}), "dtpw_config") to be yes
+    expect T._dtp_path_hits_array_text({outer: lookalike}, ["outer", "child"]) to be no
+    expect T.toml_get({outer: parsed_value}, "outer") to be 16
+    expect T.toml_stringify({outer: parsed_value}) to be "outer = 16"
     expect T.toml_get({outer: {child: 1}}, "outer.child") to be 1
-    expect T._dtp_path_hits_array_text({outer: {child: 1}}, ["outer", "child"]) to be no
     expect T.toml_get({outer: 2}, "outer") to be 2
 end

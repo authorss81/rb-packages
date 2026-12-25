@@ -49,12 +49,10 @@ end
 test "slice13 fix330 tampered wrapper values and forged tags are rejected"
     import data_toml_parse as T
     set parsed_int to T.parse_toml("v = 0x10\n")
-    set int_wrapper to collections.field(parsed_int, "v")
-    set marker to keys(int_wrapper)[0]
-    set tag to collections.field(int_wrapper, marker)
+    set marker to "__dtp_wrapper__"
     set tampered_values to [17, "16", nothing]
     for each bad_value in tampered_values
-        set bad to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", bad_value, "0x10"])
+        set bad to collections.namedtuple([marker, "kind", "value", "raw"], [nothing, "integer", bad_value, "0x10"])
         set bad_doc to {a: bad}
         set rejected to no
         try
@@ -78,11 +76,12 @@ test "slice13 fix330 tampered wrapper values and forged tags are rejected"
         end
         expect keys_rejected to be yes
     end
-    // Forged signatures and copied signatures for altered kind/raw are rejected.
+    // Legacy null-tagged records and forged reserved-namespace records are
+    // rejected even with copied-looking tags or altered kind/raw payloads.
     set forged_list to [
-        collections.namedtuple([marker, "kind", "value", "raw"], ["w1:1:2", "integer", 16, "0x10"]),
-        collections.namedtuple([marker, "kind", "value", "raw"], [tag, "float", 16, "0x10"]),
-        collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", 16, "0x11"])
+        collections.namedtuple([marker, "kind", "value", "raw"], [nothing, "integer", 16, "0x10"]),
+        collections.namedtuple([marker, "kind", "value", "raw"], [nothing, "float", 16, "0x10"]),
+        collections.namedtuple([marker, "kind", "value", "raw"], [nothing, "integer", 16, "0x11"])
     ]
     for each forged in forged_list
         set rejected to no
@@ -92,19 +91,22 @@ test "slice13 fix330 tampered wrapper values and forged tags are rejected"
             set rejected to yes
         end
         expect rejected to be yes
+        set get_rejected to no
+        try
+            T.toml_get({a: forged}, "a")
+        catch error of Runtime failure
+            set get_rejected to yes
+        end
+        expect get_rejected to be yes
     end
-    // Genuine wrappers still work after rejected tampering attempts.
+    // Genuine public parse output remains usable after rejected tampering.
     expect T.toml_get(parsed_int, "v") to be 16
     expect T.toml_stringify(parsed_int) to be "v = 16"
     expect T.toml_get(T.parse_toml("ok = 3\n"), "ok") to be 3
 end
-
 test "slice13 fix330 huge wrapper raw and value payloads are bounded before hashing"
     import data_toml_parse as T
     set parsed to T.parse_toml("v = 0x10\n")
-    set wrapper to collections.field(parsed, "v")
-    set marker to keys(wrapper)[0]
-    set tag to collections.field(wrapper, marker)
     set huge_parts to []
     set i to 0
     while i < 11000
@@ -113,7 +115,7 @@ test "slice13 fix330 huge wrapper raw and value payloads are bounded before hash
     end
     set huge_text to text.join(huge_parts, "")
     expect length(huge_text) is greater than 1048576 to be yes
-    set huge_raw_wrapper to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", 16, huge_text])
+    set huge_raw_wrapper to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 16, huge_text])
     set rejected_raw to no
     try
         T.toml_stringify({a: huge_raw_wrapper})
@@ -121,7 +123,7 @@ test "slice13 fix330 huge wrapper raw and value payloads are bounded before hash
         set rejected_raw to yes
     end
     expect rejected_raw to be yes
-    set huge_value_wrapper to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "special_float", huge_text, "inf"])
+    set huge_value_wrapper to collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "special_float", huge_text, "inf"])
     set rejected_value to no
     try
         T.toml_get({a: huge_value_wrapper}, "a")
@@ -132,7 +134,6 @@ test "slice13 fix330 huge wrapper raw and value payloads are bounded before hash
     expect T.toml_stringify({b: T.toml_get(parsed, "v")}) to be "b = 16"
     expect T.toml_get(T.parse_toml("ok = 4\n"), "ok") to be 4
 end
-
 test "slice13 fix330 interleaved parser calls preserve snapshot isolation and exact keys"
     import data_toml_parse as T
     set docs to []

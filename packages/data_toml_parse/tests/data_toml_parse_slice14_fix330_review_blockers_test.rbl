@@ -22,54 +22,47 @@ end
 
 test "slice14 fix330 root wrappers are rejected and private markers never serialize"
     import data_toml_parse as T
-    set parsed to T.parse_toml("v = 0x10\n")
-    set wrapper to collections.field(parsed, "v")
-    set marker to keys(wrapper)[0]
+    set parsed to T.parse_toml("v = 0x10\nf = 1.0\nd = 1979-05-27T07:32:00Z\ns = inf\n")
+    expect T.toml_get(parsed, "v") to be 16
+    expect T.toml_stringify(parsed) to be "v = 16\nf = 1.0\nd = 1979-05-27T07:32:00Z\ns = inf"
+    set seen_keys to T.toml_table_keys(parsed)
+    expect seen_keys to be ["v", "f", "d", "s"]
+    for each key in seen_keys
+        expect starts_with(key, "dtpw_") to be no
+        expect starts_with(key, "dtpb_") to be no
+        expect starts_with(key, "dtpa_") to be no
+    end
+    // Legacy null-tagged roots and runtime reserved-prefix roots are rejected.
+    set legacy_root to {__dtp_wrapper__: nothing, kind: "integer", value: 16, raw: "0x10"}
     set rejected_root to no
     try
-        T.toml_stringify(wrapper)
+        T.toml_stringify(legacy_root)
     catch error of Runtime failure
         set rejected_root to yes
     end
     expect rejected_root to be yes
-    expect T.toml_stringify(parsed) to be "v = 16"
-    expect T.toml_stringify({a: wrapper}) to be "a = 16"
-    set rendered to T.toml_stringify({a: wrapper})
-    expect contains(rendered, marker) to be no
-    // A table carrying the discovered private marker field but not a valid
-    // wrapper must not serialize that field.
-    set copied_marker_table to collections.namedtuple([marker, "x"], ["w1:forged", 1])
-    set rejected_marker to no
-    try
-        T.toml_stringify(copied_marker_table)
-    catch error of Runtime failure
-        set rejected_marker to yes
-    end
-    expect rejected_marker to be yes
+    set reserved_root to collections.namedtuple(["dtpw_config", "x"], ["w1:forged", 1])
+    set rendered_reserved to T.toml_stringify(reserved_root)
+    expect contains(rendered_reserved, "dtpw_config = \"w1:forged\"") to be yes
+    expect T.toml_get(T.parse_toml("\"dtpw_config\" = 7\n"), "dtpw_config") to be 7
+    set parsed_f_value to collections.field(parsed, "f")
+    set rendered to T.toml_stringify({a: parsed_f_value})
+    expect rendered to be "a = 1.0"
+    expect contains(rendered, "dtpw_") to be no
+    expect contains(rendered, "dtpb_") to be no
+    expect contains(rendered, "dtpa_") to be no
     expect T.toml_stringify({ok: 1}) to be "ok = 1"
 end
-
 test "slice14 fix330 wrapper capabilities reject tampering and unknown tags"
     import data_toml_parse as T
     set parsed to T.parse_toml("v = 0x10\n")
-    set wrapper to collections.field(parsed, "v")
-    set marker to keys(wrapper)[0]
-    set tag to collections.field(wrapper, marker)
-    set forged_tag to collections.namedtuple([marker, "kind", "value", "raw"], ["w1:999999:12345", "integer", 16, "0x10"])
-    set forged_tag2 to collections.namedtuple([marker, "kind", "value", "raw"], ["w1:1:" + tag, "integer", 16, "0x10"])
-    set tampered_kind to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "float", 16, "0x10"])
-    set tampered_value to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", 17, "0x10"])
-    set tampered_raw to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", 16, "0x11"])
-    set tampered_type to collections.namedtuple([marker, "kind", "value", "raw"], [tag, "integer", "16", "0x10"])
-    set long_tag_tail to ""
-    set tag_i to 0
-    while tag_i < 200
-        set long_tag_tail to long_tag_tail + "x"
-        set tag_i to tag_i + 1
-    end
-    set huge_tag to collections.namedtuple([marker, "kind", "value", "raw"], ["w1:" + long_tag_tail, "integer", 16, "0x10"])
-    set bad_list to [forged_tag, forged_tag2, tampered_kind, tampered_value, tampered_raw, tampered_type, huge_tag]
-    for each bad in bad_list
+    set forged_list to [
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 16, "0x10"]),
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "float", 16, "0x10"]),
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 17, "0x10"]),
+        collections.namedtuple(["__dtp_wrapper__", "kind", "value", "raw"], [nothing, "integer", 16, "0x11"])
+    ]
+    for each bad in forged_list
         set rejected to no
         try
             T.toml_stringify({a: bad})
@@ -84,12 +77,18 @@ test "slice14 fix330 wrapper capabilities reject tampering and unknown tags"
             set get_rejected to yes
         end
         expect get_rejected to be yes
+        set keys_rejected to no
+        try
+            T.toml_table_keys({a: bad})
+        catch error of Runtime failure
+            set keys_rejected to yes
+        end
+        expect keys_rejected to be yes
     end
-    // A genuine wrapper still validates and round-trips after rejections.
+    // Genuine public parse output still validates and round-trips after rejections.
     expect T.toml_get(parsed, "v") to be 16
-    expect T.toml_stringify({a: wrapper}) to be "a = 16"
+    expect T.toml_stringify({a: T.toml_get(parsed, "v")}) to be "a = 16"
 end
-
 test "slice14 fix330 pre-allocation length bounds reject oversized text"
     import data_toml_parse as T
     set parts to []
