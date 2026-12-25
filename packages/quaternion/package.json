@@ -4,6 +4,6 @@
   "description": "Pure Redblue Hamiltonian quaternion arithmetic and normalized 3D rotation helpers with construction, conjugation, multiplication, norm, normalization, inversion, axis-angle conversion, and vector rotation.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/quaternion.rb",
+  "main": "src/quaternion.rbl",
   "concept_id": "math.linear_algebra.quaternion"
 }
