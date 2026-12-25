@@ -87,7 +87,7 @@ test "slice3 gap: numeric predicates and duplicate projections"
     expect C.has_column(table, [1]) to be no
     expect C.select_col(C.from_rows([], {header: ["a", "b"]}), "b") to be []
     expect C.column_values(table, 1.0) to be ["2", ""]
-    set duplicate to C.select_columns(table, ["b", "b", "a"])
+    set duplicate to C.select_columns(table, ["b", "b", "a"], {allow_duplicate_headers: yes})
     expect duplicate.header to be ["b", "b", "a"]
     expect duplicate.rows to be [["2", "2", "1"], ["", "", "3"]]
     set empty_projection to C.select_columns(table, [])

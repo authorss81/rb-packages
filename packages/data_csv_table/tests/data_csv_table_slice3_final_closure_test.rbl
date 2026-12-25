@@ -99,7 +99,7 @@ test "slice3 closure: selectors and projections with case-insensitive headers"
     expect C.has_column(t, "nope") to be no
     expect C.select_col(t, "VaL") to be ["1", "2"]
     expect C.column_values(t, 1.0) to be ["1", "2"]
-    set projected to C.select_columns(t, ["VAL", "name", 1])
+    set projected to C.select_columns(t, ["VAL", "name", 1], {allow_duplicate_headers: yes})
     expect projected.header to be ["val", "Name", "val"]
     expect projected.rows to be [["1", "a", "1"], ["2", "b", "2"]]
     expect C.has_column(t, []) to be no

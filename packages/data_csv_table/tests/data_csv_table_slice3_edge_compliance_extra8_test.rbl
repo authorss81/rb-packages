@@ -137,7 +137,7 @@ test "slice3 extra8: column selectors resolve numeric names and duplicates"
     expect C.has_column(t, "missing") to be no
     expect C.select_col(t, "0") to be ["x", "z"]
     expect C.column_values(t, 1.0) to be ["y", "y"]
-    set projected to C.select_columns(t, [1, 1])
+    set projected to C.select_columns(t, [1, 1], {allow_duplicate_headers: yes})
     expect projected.header to be ["1", "1"]
     expect projected.rows to be [["y", "y"], ["y", "y"]]
     expect dct8_raises(to

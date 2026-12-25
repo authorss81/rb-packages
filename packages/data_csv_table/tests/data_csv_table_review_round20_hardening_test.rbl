@@ -15,15 +15,17 @@ test "review20: group_count folds values when case_sensitive is no"
     expect C.value_counts(table, "g") to be [{value: "A", count: 1}, {value: "a", count: 2}, {value: "B", count: 1}]
 end
 
-test "review20: group_count folds Unicode keys and charges folded output length"
+test "review20: group_count folds Unicode keys and charges emitted label length"
     import data_csv_table to C
     set table to C.from_rows([["g"], ["İ"], ["i̇"]])
     set folded to C.group_count(table, "g", {case_sensitive: no})
     expect keys(folded) to be ["İ"]
     expect values(folded) to be [2]
+    // The emitted label "İ" has length 1 and count "2" length 1: total 2.
+    expect keys(C.group_count(table, "g", {case_sensitive: no, max_output_chars: 2})) to be ["İ"]
     set rejected to no
     try
-        C.group_count(table, "g", {case_sensitive: no, max_output_chars: 2})
+        C.group_count(table, "g", {case_sensitive: no, max_output_chars: 1})
     catch error of Runtime failure
         expect contains(failure.message, "data_csv_table:") to be yes
         set rejected to yes

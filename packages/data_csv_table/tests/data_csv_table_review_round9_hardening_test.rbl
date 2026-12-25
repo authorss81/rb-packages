@@ -151,14 +151,22 @@ test "review9: raw-list writers align explicit header and include_header behavio
     end, "max_total_cells") to be yes
 end
 
-test "review9: select_columns only relaxes duplicate option when duplicates are selected"
+test "review9: select_columns requires explicit duplicate option when duplicates are selected"
     import data_csv_table to C
     set table to C.from_rows([["a", "b"], ["1", "2"]])
     set unique to C.select_columns(table, ["b"])
     expect unique.options.allow_duplicate_headers to be no
     expect unique.header to be ["b"]
     expect collections.field(C.to_records(unique)[0], "b") to be "2"
-    set duplicate to C.select_columns(table, ["a", "a"])
+    set rejected to no
+    try
+        C.select_columns(table, ["a", "a"])
+    catch error of Runtime failure
+        expect contains(failure.message, "duplicate header") to be yes
+        set rejected to yes
+    end
+    expect rejected to be yes
+    set duplicate to C.select_columns(table, ["a", "a"], {allow_duplicate_headers: yes})
     expect duplicate.header to be ["a", "a"]
     expect duplicate.rows to be [["1", "1"]]
     expect duplicate.options.allow_duplicate_headers to be yes

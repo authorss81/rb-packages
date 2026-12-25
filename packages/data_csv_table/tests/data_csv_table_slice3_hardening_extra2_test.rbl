@@ -69,8 +69,9 @@ end
 test "slice3 extra2: select_columns preserves order and supports index/name mix duplicates"
     import data_csv_table to C
     set table to C.from_rows([["a", "b", "c"], ["1", "2", "3"]])
-    expect C.select_columns(table, ["c", 0, "b", 2]).header to be ["c", "a", "b", "c"]
-    expect C.select_columns(table, ["c", 0, "b", 2]).rows to be [["3", "1", "2", "3"]]
+    set reordered to C.select_columns(table, ["c", 0, "b", 2], {allow_duplicate_headers: yes})
+    expect reordered.header to be ["c", "a", "b", "c"]
+    expect reordered.rows to be [["3", "1", "2", "3"]]
     expect C.select_columns(table, [0.0, 1.0]).rows to be [["1", "2"]]
 end
 

@@ -54,7 +54,7 @@ test "final review: introspection and selection reject missing columns and bad s
     expect dctfr_raises(to
         C.select_columns(t, [0, "missing"])
     end) to be yes
-    expect C.select_columns(t, [1, 1]).rows to be [["2", "2"], ["4", "4"]]
+    expect C.select_columns(t, [1, 1], {allow_duplicate_headers: yes}).rows to be [["2", "2"], ["4", "4"]]
     expect C.column_count(C.from_rows([], {has_header: no, header: []})) to be 0
 end
 

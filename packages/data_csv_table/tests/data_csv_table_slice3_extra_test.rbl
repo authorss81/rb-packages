@@ -122,7 +122,7 @@ test "slice3 extra: select_columns supports numeric indexes, duplicates, and emp
     set mixed to C.select_columns(table, [2, "name", 1])
     expect mixed.header to be ["city", "name", "age"]
     expect mixed.rows to be [["London", "Ada", "36"], ["Paris", "Bob", "40"]]
-    set dup to C.select_columns(table, ["name", "name"])
+    set dup to C.select_columns(table, ["name", "name"], {allow_duplicate_headers: yes})
     expect dup.header to be ["name", "name"]
     expect dup.rows to be [["Ada", "Ada"], ["Bob", "Bob"]]
     set empty to C.select_columns(table, [])

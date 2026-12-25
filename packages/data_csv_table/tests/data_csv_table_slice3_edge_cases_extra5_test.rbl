@@ -49,7 +49,7 @@ test "slice3 extra5: integral indexes and mutation immutability"
     expect added.rows to be [["1", "2"], ["3", "4"], ["5", ""]]
     expect table.rows to be [["1", "2"], ["3", "4"]]
     expect C.get_cell(table, 1.0, "b") to be "4"
-    set selected to C.select_columns(table, [1.0, 0.0, "a"])
+    set selected to C.select_columns(table, [1.0, 0.0, "a"], {allow_duplicate_headers: yes})
     expect selected.header to be ["b", "a", "a"]
     expect selected.rows to be [["2", "1", "1"], ["4", "3", "3"]]
 end

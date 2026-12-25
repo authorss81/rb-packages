@@ -61,7 +61,7 @@ test "review: duplicate header invariant is enforced by the table constructor"
     set allowed to C.from_rows([["a", "a"], ["1", "2"]], {allow_duplicate_headers: yes})
     expect allowed.header to be ["a", "a"]
     expect allowed.rows to be [["1", "2"]]
-    set projected to C.select_columns(C.from_rows([["a", "b"], ["1", "2"]]), ["b", "b"])
+    set projected to C.select_columns(C.from_rows([["a", "b"], ["1", "2"]]), ["b", "b"], {allow_duplicate_headers: yes})
     expect projected.header to be ["b", "b"]
 end
 

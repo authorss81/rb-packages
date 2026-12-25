@@ -361,10 +361,16 @@ test "security: error tokens escape every control family including ANSI and bidi
     expect contains(unknown_msg, "\u0000") to be no
     expect contains(unknown_msg, "\u0085") to be no
     expect contains(unknown_msg, "\u202e") to be no
+    set hostile_dup to "\u001b[31mred\u0000"
+    set hostile_base to C.from_rows([[hostile_dup], ["1"]])
     set duplicate_msg to err_text(to ()
-        C.add_column(base, "a", [], "")
+        C.add_column(hostile_base, hostile_dup, [], "")
     end)
-    expect contains(duplicate_msg, "\\x00") to be no
+    expect contains(duplicate_msg, "already exists") to be yes
+    expect contains(duplicate_msg, "\\x1b[31mred") to be yes
+    expect contains(duplicate_msg, "\\x00") to be yes
+    expect contains(duplicate_msg, "\u001b") to be no
+    expect contains(duplicate_msg, "\u0000") to be no
     set ctrl_message to "\u0001\u0002\u0007\u000b\u000c\u007f"
     set ctrl_msg to err_text(to ()
         C.select_col(base, ctrl_message)

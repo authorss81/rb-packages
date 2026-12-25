@@ -173,7 +173,7 @@ test "slice3 extra7: select_columns empty, duplicate, and strict projections"
         C.to_csv(empty_projection, {line_ending: "lf"})
     end) to be yes
     expect C.to_csv(empty_projection, {line_ending: "lf", zero_width_rows: yes}) to be "\"\"\n"
-    set duplicate to C.select_columns(table, [1, 1])
+    set duplicate to C.select_columns(table, [1, 1], {allow_duplicate_headers: yes})
     expect duplicate.header to be ["b", "b"]
     expect duplicate.rows to be [["2", "2"]]
     set strict to C.from_rows([["a", "b"], ["1", "2"]], {strict_width: yes})

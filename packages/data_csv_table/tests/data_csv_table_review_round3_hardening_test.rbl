@@ -17,7 +17,7 @@ test "review3: select_columns rejects oversized projections before building rows
     expect raises(to ()
         C.select_columns(table, ["a", "a", "a"])
     end) to be yes
-    expect C.select_columns(table, ["a", "a"]).rows to be [["1", "1"], ["2", "2"]]
+    expect C.select_columns(table, ["a", "a"], {allow_duplicate_headers: yes}).rows to be [["1", "1"], ["2", "2"]]
     set single to C.from_rows([["a"], ["1"]], {max_columns: 1})
     expect raises(to ()
         C.select_columns(single, ["a", "a"])

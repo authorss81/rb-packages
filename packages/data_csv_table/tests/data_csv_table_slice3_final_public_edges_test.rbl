@@ -165,7 +165,7 @@ test "final public edges: select_columns empty and duplicate selectors"
     set empty to C.select_columns(table, [])
     expect empty.header to be []
     expect empty.rows to be [[], []]
-    set repeated to C.select_columns(table, [1.0, "a", 1])
+    set repeated to C.select_columns(table, [1.0, "a", 1], {allow_duplicate_headers: yes})
     expect repeated.header to be ["b", "a", "b"]
     expect repeated.rows to be [["2", "1", "2"], ["4", "3", "4"]]
     expect raises(to ()

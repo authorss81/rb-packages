@@ -3,21 +3,21 @@
 
 test "review21: full Unicode casefold closes duplicate header aliases"
     import data_csv_table to C
-    to raises(action)
+    to raises_duplicate(action)
         try
             action()
         catch error of Runtime failure
-            expect contains(failure.message, "data_csv_table:") to be yes
+            expect contains(failure.message, "duplicate header") to be yes
             give back yes
         end
         give back no
     end
     set pairs to [["Σ", "ς"], ["ß", "SS"], ["ﬃ", "FFI"], ["ς", "σ"], ["İ", "i̇"]]
     for each pair in pairs
-        expect raises(to ()
+        expect raises_duplicate(to ()
             C.from_rows([pair, ["1", "2"]], {case_sensitive: no})
         end) to be yes
-        expect raises(to ()
+        expect raises_duplicate(to ()
             C.to_csv([["1", "2"]], {header: pair, case_sensitive: no, line_ending: "lf"})
         end) to be yes
     end
@@ -49,7 +49,7 @@ test "review21: full Unicode casefold drives equality, contains, grouping, and r
     try
         C.from_records([collections.namedtuple(["SS", "ß"], ["1", "2"])], {case_sensitive: no})
     catch error of Runtime failure
-        expect contains(failure.message, "data_csv_table:") to be yes
+        expect contains(failure.message, "record keys collide after normalization") to be yes
         set rejected to yes
     end
     expect rejected to be yes
@@ -102,7 +102,7 @@ test "review21: Unicode default-ignorable fillers cannot bypass formula neutrali
         try
             C.to_csv(C.from_rows([["h"], ["x"]]), {formula_prefix: bad_prefix})
         catch error of Runtime failure
-            expect contains(failure.message, "data_csv_table:") to be yes
+            expect contains(failure.message, "formula_prefix must not contain") to be yes
             set rejected to yes
         end
         expect rejected to be yes
@@ -122,4 +122,55 @@ test "review21: exhaustive control and filler classifier covers edge characters"
     end
     // Ordinary embedded ASCII spaces remain unquoted.
     expect C.to_csv(C.from_rows([["h"], ["a b"]]), {line_ending: "lf", neutralize_formulas: no}) to be "h\na b\n"
+end
+
+test "review21: select_columns requires explicit duplicate header permission"
+    import data_csv_table to C
+    to raises_duplicate(action)
+        try
+            action()
+        catch error of Runtime failure
+            expect contains(failure.message, "duplicate header") to be yes
+            give back yes
+        end
+        give back no
+    end
+    set table to C.from_rows([["a", "b"], ["1", "2"]])
+    expect raises_duplicate(to ()
+        C.select_columns(table, ["a", "a"])
+    end) to be yes
+    expect raises_duplicate(to ()
+        C.select_columns(table, [0, 0])
+    end) to be yes
+    expect raises_duplicate(to ()
+        C.select_columns(table, ["a", "a"], {allow_duplicate_headers: no})
+    end) to be yes
+    set allowed to C.select_columns(table, ["a", "a"], {allow_duplicate_headers: yes})
+    expect allowed.header to be ["a", "a"]
+    expect allowed.rows to be [["1", "1"]]
+    expect allowed.options.allow_duplicate_headers to be yes
+    expect C.select_columns(table, ["b"]).header to be ["b"]
+end
+
+test "review21: writer scans large ASCII and Unicode fields without per-char byte allocation"
+    import data_csv_table to C
+    to dct21_repeat(piece, count)
+        set dct21_parts to []
+        set dct21_i to 0
+        while dct21_i < count
+            set dct21_parts to push(dct21_parts, piece)
+            set dct21_i to dct21_i + 1
+        end
+        give back text.join(dct21_parts, "")
+    end
+    set ascii_payload to dct21_repeat("a", 20000)
+    set table to C.from_rows([["h"], [ascii_payload], ["x," + ascii_payload]])
+    set rendered to C.to_csv(table, {line_ending: "lf", neutralize_formulas: no})
+    expect C.parse_csv(rendered, {line_ending: "lf"}).rows to be [[ascii_payload], ["x," + ascii_payload]]
+    set unicode_payload to dct21_repeat("é", 5000)
+    set unicode_rendered to C.to_csv(C.from_rows([["h"], [unicode_payload]]), {line_ending: "lf", neutralize_formulas: no})
+    expect unicode_rendered to be "h\n" + unicode_payload + "\n"
+    set mixed_control to "ok" + "\u2028" + "x"
+    set control_rendered to C.to_csv(C.from_rows([["h"], [mixed_control]]), {line_ending: "lf", neutralize_formulas: no})
+    expect control_rendered to be "h\n\"" + mixed_control + "\"\n"
 end

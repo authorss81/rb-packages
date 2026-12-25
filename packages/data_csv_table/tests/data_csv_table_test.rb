@@ -1056,7 +1056,7 @@ test "column selection accepts names and indexes consistently"
     set subset to C.select_columns(table, [2, 0])
     expect subset.header to be ["city", "name"]
     expect subset.rows to be [["London", "Ada"], ["Paris", "Bob"]]
-    set duplicated to C.select_columns(table, [0, 0])
+    set duplicated to C.select_columns(table, [0, 0], {allow_duplicate_headers: yes})
     expect duplicated.header to be ["name", "name"]
     expect duplicated.rows to be [["Ada", "Ada"], ["Bob", "Bob"]]
     set empty_subset to C.select_columns(table, [])
