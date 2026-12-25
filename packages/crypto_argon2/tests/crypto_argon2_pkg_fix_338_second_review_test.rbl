@@ -136,7 +136,7 @@ end
 test "machine-readable non-production export inventory exactly matches module exports"
     import crypto_argon2 to F
     set isolation to F.argon2_api_isolation_policy()
-    set source to files.read("src/crypto_argon2_non_production.rbl")
+    set source to files.read("tests/support/crypto_argon2_non_production.rbl")
     set exported to []
     for each raw_line in text.split(source, "\n")
         set trimmed_line to trim(raw_line)
@@ -147,7 +147,7 @@ test "machine-readable non-production export inventory exactly matches module ex
             end
         end
     end
-    expect length(exported) to be 29
+    expect length(exported) to be 30
     expect length(isolation.non_production_module_exports) to be length(exported)
     expect length(isolation.non_production_entry_points) to be length(exported)
     for each expected_name in isolation.non_production_module_exports
@@ -169,7 +169,7 @@ test "machine-readable non-production export inventory exactly matches module ex
         expect found to be yes
     end
     // Exclusive + shared partitions cover the full inventory without overlap.
-    expect length(isolation.non_production_exclusive_entry_points) + length(isolation.non_production_shared_entry_points) to be 29
+    expect length(isolation.non_production_exclusive_entry_points) + length(isolation.non_production_shared_entry_points) to be 30
     for each name in isolation.non_production_entry_points
         set in_exclusive to no
         set in_shared to no

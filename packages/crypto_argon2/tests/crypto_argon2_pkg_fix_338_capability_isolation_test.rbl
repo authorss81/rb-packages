@@ -1,4 +1,7 @@
-test "capability token isolates independent consumers and rejects forged handles"
+// The opt-in value is an accidental-use marker, not an unforgeable capability.
+// It has no ambient/global state and malformed handles are rejected, but an
+// exact public marker record is intentionally reconstructible by any caller.
+test "opt-in marker gates calls per consumer without ambient state and rejects malformed handles"
     import crypto_argon2_non_production to A
     set scope to "non-production-test-vector-only"
     // A consumer obtains its own explicit per-call capability token.
@@ -64,7 +67,7 @@ test "capability token isolates independent consumers and rejects forged handles
     set consumer_b_capability to A.argon2_non_production_opt_in(scope)
     expect consumer_b_capability.ok to be yes
     expect A.argon2_is_finite_number(1, consumer_b_capability) to be yes
-    // Wrong/forged handle shapes are rejected instead of falling back to any
+    // Malformed handle shapes are rejected instead of falling back to any
     // ambient state: plain strings, empty records, wrong version, wrong scope,
     // and records missing non-production explicit markers all fail closed.
     set forged to [
@@ -91,4 +94,49 @@ test "capability token isolates independent consumers and rejects forged handles
         set forged_count to forged_count + 1
     end
     expect forged_count to be length(forged)
+end
+
+// Documents the deliberate security limitation: an exact valid marker record
+// can be reconstructed from the public field values and is accepted. This test
+// deliberately proves that the marker is NOT an unforgeable per-consumer
+// capability/security boundary; it is only an accidental-use gate.
+test "exact reconstructed non-production marker is accepted by design and is not a security boundary"
+    import crypto_argon2_non_production to A
+    set scope to "non-production-test-vector-only"
+    set marker to A.argon2_non_production_opt_in(scope)
+    expect marker.ok to be yes
+    expect marker.security_boundary to be no
+    expect marker.unforgeable to be no
+    expect marker.boundary_class to be "accidental-use-marker-not-security-isolation"
+    // Reconstruct the complete valid marker shape without calling opt-in.
+    set reconstructed to {
+        ok: yes,
+        kind: marker.kind,
+        version: marker.version,
+        scope: scope,
+        opted_in: yes,
+        explicit_non_production_opt_in: yes,
+        per_call_capability: yes,
+        process_global: no,
+        production_api: no,
+        production_ready: no,
+        security_boundary: no,
+        unforgeable: no,
+        boundary_class: "accidental-use-marker-not-security-isolation"
+    }
+    expect reconstructed.ok to be yes
+    expect A.argon2_non_production_opt_in_status(reconstructed).opted_in to be yes
+    expect A.argon2_non_production_opt_in_status(reconstructed).copied_or_reconstructed_markers_accepted_by_design to be yes
+    expect A.argon2_is_finite_number(1, reconstructed) to be yes
+    expect A.argon2_constant_eq_probe([1, 2], [1, 2], reconstructed) to be yes
+    // Even a reconstructed marker cannot unlock production guards: the
+    // production gate remains fail-closed independently of marker shape.
+    set raised to 0
+    try
+        set ignored to A.argon2_require_production_safe()
+    catch error of Runtime problem
+        expect contains(problem.message, "crypto_argon2: non_production:") to be yes
+        set raised to raised + 1
+    end
+    expect raised to be 1
 end

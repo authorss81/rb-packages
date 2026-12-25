@@ -10,6 +10,7 @@ test "production facade isolates pure-VM API and fails closed"
     expect status.production_backend_available to be no
     expect status.scope to be "non-production-test-vector-only"
     expect status.pure_vm_api_isolated to be yes
+    expect status.pure_vm_module_deployed to be no
     expect status.compatibility_guard_entry_points to be ["argon2_production_hash", "argon2_production_verify"]
 
     set isolation to A.argon2_api_isolation_policy()
@@ -21,6 +22,10 @@ test "production facade isolates pure-VM API and fails closed"
     expect isolation.production_api to be no
     expect isolation.pure_vm_exports_isolated to be yes
     expect isolation.pure_vm_exports_in_production_module to be no
+    expect isolation.pure_vm_module_deployed to be no
+    expect isolation.pure_vm_module_shipping_scope to be "test-support-only-not-in-package-modules"
+    expect isolation.deployable_module to be "crypto_argon2"
+    expect isolation.deployable_module_surface to be "facade-only"
     expect isolation.production_entry_points_fail_closed to be yes
     expect contains(text.join(isolation.non_production_entry_points, ","), "argon2_verify") to be yes
     expect contains(text.join(isolation.non_production_entry_points, ","), "argon2_hash") to be yes
@@ -54,6 +59,9 @@ test "production facade isolates pure-VM API and fails closed"
     expect profile.hardened_backend_available to be no
     expect profile.pure_vm_module to be "crypto_argon2_non_production"
     expect profile.pure_vm_api_isolated to be yes
+    expect profile.pure_vm_module_deployed to be no
+    expect profile.constant_time_guarantee to be no
+    expect profile.tag_comparison_constant_time_guarantee to be no
     expect contains(profile.zeroization_guidance, "cannot be securely wiped") to be yes
 
     set policy to A.argon2_verify_policy()
@@ -63,6 +71,9 @@ test "production facade isolates pure-VM API and fails closed"
     expect policy.production_ready to be no
     expect policy.pure_vm_module to be "crypto_argon2_non_production"
     expect policy.pure_vm_api_isolated to be yes
+    expect policy.pure_vm_module_deployed to be no
+    expect policy.constant_time_guarantee to be no
+    expect policy.tag_comparison_constant_time_guarantee to be no
 
     set legacy to A.argon2_legacy_tag_policy()
     expect legacy.scope to be "decode-only-inspection"
@@ -126,11 +137,11 @@ test "production facade export surface matches policy and pure-VM names are unre
     // facade export surface and fail at runtime lookup. The full
     // non-production module inventory is checked separately for exact export
     // parity (including shared/guard exports).
-    expect length(isolation.non_production_entry_points) to be 29
-    expect length(isolation.non_production_module_exports) to be 29
-    expect length(isolation.non_production_exclusive_entry_points) to be 17
+    expect length(isolation.non_production_entry_points) to be 30
+    expect length(isolation.non_production_module_exports) to be 30
+    expect length(isolation.non_production_exclusive_entry_points) to be 18
     set non_prod_names to isolation.non_production_exclusive_entry_points
-    expect length(non_prod_names) to be 17
+    expect length(non_prod_names) to be 18
     for each forbidden in non_prod_names
         set forbidden_found to no
         for each actual_name in exported

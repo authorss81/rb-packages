@@ -1,9 +1,12 @@
 # crypto_argon2
 
-Argon2d, Argon2i, and Argon2id password hashing written in pure Redblue.
+Argon2d, Argon2i, and Argon2id password hashing with a non-production pure
+Redblue test-vector implementation and a host-native FFI libargon2 production
+backend binding when the Redblue host supports native FFI invocation.
 
 > **Security scope (non-production pure-VM limits):** This package is a
-> pure-Redblue implementation whose default and maximum costs are intentionally
+> pure-Redblue implementation whose pure-VM code is confined to tests/support
+> and is NOT shipped in the deployable package surface whose default and maximum costs are intentionally
 > capped at **32 KiB / 2 iterations (defaults)** and **64 KiB / 12 iterations
 > (hard ceilings)** so tests and untrusted PHC inputs stay within interpreter
 > step and memory budgets. These ceilings and defaults are **not suitable for
@@ -18,44 +21,47 @@ Argon2d, Argon2i, and Argon2id password hashing written in pure Redblue.
 > `scope: "non-production-test-vector-only"`, and `constant_time_guarantee: no`
 > so callers can assert the scope explicitly.
 >
-> **Demoted from production API / fail-closed facade:** this package does NOT
-> provide a production Argon2 API because no audited platform-native
-> constant-time/zeroizing backend is bound. The `crypto_argon2` facade is
-> explicitly non-production: `argon2_facade_status()` reports
-> `production_api: no`, `facade_production_api: no`, and
-> `facade_demoted_from_production: yes`. It exports only policy descriptors,
-> non-erasure hygiene helpers, and deprecated fail-closed compatibility guards
-> (`argon2_production_hash(...)` / `argon2_production_verify(...)`) retained so
-> legacy callers fail closed through `argon2_require_production_safe()` with a
-> structured `non_production` error before inspecting any credential; it does
-> **not** export the pure-VM hashing, verification, PHC encode/decode, or
-> parameter-validation API. The pure-VM API lives behind the explicitly
-> non-production namespace `crypto_argon2_non_production`
-> (`import crypto_argon2_non_production to A`).
-> `argon2_hardened_backend_available()` returns `no`,
-> `argon2_production_secret_use_allowed()` returns `no`.
-> `argon2_api_isolation_policy()` publishes the module/export isolation
-> contract machine-readably, including the exact export inventories of both
-> modules and explicit `capability_boundary_is_security_boundary: no`
-> disclosure. The non-production opt-in marker below is an accidental-use
-> guard, **not** a security capability or per-consumer isolation boundary.
+> **Production backend binding and fail-closed fallback:** the deployable
+> `crypto_argon2` facade binds the host's `libargon2` (`argon2_hash`,
+> `argon2_verify`, `argon2_error_message`) through the constrained FFI bridge,
+> using fixed canonicalized system library paths and `libcrypto`
+> (`OPENSSL_hexstr2buf`, `OPENSSL_buf2hexstr`, `CRYPTO_malloc`, `CRYPTO_free`,
+> `OPENSSL_cleanse`) for native buffer exchange and explicit cleansing before
+> free. It probes the binding at runtime and reports
+> `production_ready: yes` / `production_api: yes` / `production_api_demoted:
+> no` only when native symbol invocation actually succeeds. If the host FFI
+> build can only validate declarations/symbols without a native invocation
+> stage, or the libraries cannot be resolved, the backend is reported
+> unavailable (`production_api: no`, `facade_production_api: no`,
+> `facade_demoted_from_production: yes`) and `argon2_production_hash(...)` /
+> `argon2_production_verify(...)` fail closed through
+> `argon2_require_production_safe()` with a structured `non_production` error
+> before inspecting any credential. Policy descriptors and export isolation
+> remain machine-readable through `argon2_facade_status()`,
+> `argon2_api_isolation_policy()`, `argon2_security_profile()`, and
+> `argon2_hardened_backend_requirement()`. The facade never exports the
+> pure-VM hashing, verification, PHC encode/decode, or parameter-validation
+> API; those live only behind the explicitly non-production namespace
+> `crypto_argon2_non_production` (`import crypto_argon2_non_production to A`).
+> The non-production opt-in marker below is an accidental-use guard, **not** a
+> security capability or per-consumer isolation boundary.
 > `argon2_hardened_backend_requirement()` publishes the external backend
 > contract and production KDF policy (Argon2id, >= 19456 KiB memory, >= 2
 > iterations, >= 16-byte tag; 64 MiB / 3 passes recommended per RFC 9106 /
 > OWASP guidance), intentionally distinct from this package's pure-VM 64 KiB
-> test-vector ceilings. `argon2_security_profile()` reports
-> `production_ready: no`, `memory_zeroization_guarantee: no`, and the exact
-> secret-material retention boundary.
+> test-vector ceilings.
 >
-> **Secret-material retention and zeroization:** converted password, secret,
-> and associated-data byte lists, the materialized H0 input, and derived
-> tags/verification intermediates live in ordinary immutable Redblue values and
-> runtime-managed memory. Pure Redblue cannot wipe them in place, and heap
-> copies, GC arenas, snapshots, or crash dumps may retain them.
-> `argon2_zeroization_supported()` returns `no`; `argon2_wipe(values)` only
-> returns a fresh zero-filled list as non-erasure hygiene and never mutates or
-> scrubs the original input. Production deployments must use a native backend
-> with a host-backed secret-buffer lifecycle and documented zeroization.
+> **Secret-material retention and zeroization:** on the native backend path,
+> temporary allocated password, salt, and tag buffers live in native memory,
+> are cleansed with `OPENSSL_cleanse`, and are freed in `finally` cleanup even
+> on failure. Immutable Redblue input and returned byte-list values remain
+> runtime-managed copies and cannot be wiped in place; heap copies, GC arenas,
+> snapshots, or crash dumps may retain them. On the pure-VM test-support path,
+> converted password/secret/associated-data byte lists, materialized H0 input,
+> and derived tags/verification intermediates are ordinary immutable Redblue
+> values and `argon2_zeroization_supported()` remains `no`;
+> `argon2_wipe(values)` only returns a fresh zero-filled list as non-erasure
+> hygiene and never mutates or scrubs the original input.
 
 The implementation follows RFC 9106 and the public Argon2 reference
 implementation for block filling, indexing, compression, and PHC encoding. It
@@ -65,10 +71,18 @@ Redblue's exact integer range.
 
 ## Install and import
 
-The demoted, explicitly non-production facade is `src/crypto_argon2.rbl`; the
-isolated pure-VM test-vector implementation is
-`src/crypto_argon2_non_production.rbl`. Both are exposed through package-local
-and repository-level `modules/` symlinks.
+The deployable facade is `src/crypto_argon2.rbl`, and it is the only deployed
+module (the only entry in `modules/`). It exposes production hashing and
+verification when the host FFI native invocation stage is available and fails
+closed otherwise. The isolated pure-VM non-production test-vector
+implementation lives at `tests/support/crypto_argon2_non_production.rbl` and is
+resolved for package tests through `tests/modules/`; it is deliberately absent
+from `src/` and from the package `modules/` directory so callers of a deployed
+package cannot import the pure-VM Argon2 implementation. Policy descriptors
+publish `pure_vm_module_deployed: no`, `pure_vm_module_shipping_scope:
+"test-support-only-not-in-package-modules"`, and a deployable module surface
+of `"facade-only"` while the native backend is unavailable or
+`"facade-plus-native-ffi-backend"` when it is available.
 
 ```redblue
 // Demoted non-production facade: policy helpers and fail-closed guards only.
@@ -191,14 +205,17 @@ H0 buffer chain assembly, and the fixed-budget tag compare.
 
 ### Production gate and zeroization helpers
 
-- `argon2_production_hash(...)` and `argon2_production_verify(...)` are
-  deprecated compatibility guards for the removed production API and always
-  fail closed with `crypto_argon2: non_production: ...`.
-- `argon2_facade_status()` publishes the machine-readable demotion record
-  (`production_api: no`, `facade_demoted_from_production: yes`).
+- `argon2_production_hash(...)` and `argon2_production_verify(...)` use the
+  host-native FFI libargon2 backend when its runtime probe succeeds; otherwise
+  they fail closed with `crypto_argon2: non_production: ...` before touching
+  any credential.
+- `argon2_facade_status()` publishes the machine-readable readiness or demotion
+  record (`production_api`, `facade_production_api`,
+  `facade_demoted_from_production`, and `demotion_reason`).
 - `argon2_require_production_safe()`, `argon2_production_secret_use_allowed()`,
   `argon2_hardened_backend_available()`, and `argon2_zeroization_supported()`
-  return/report the non-production boundary (`no` for availability/use/erasure).
+  reflect the same runtime backend probe (`yes` when native invocation is
+  available, otherwise `no`).
 - `argon2_hardened_backend_requirement()` returns the required backend class
   and the production KDF policy (Argon2id, 19456 KiB minimum / 65536 KiB
   recommended memory, 2 minimum / 3 recommended passes, 1+ lanes, 16+ byte

@@ -1,5 +1,7 @@
-// crypto_argon2_non_production - isolated pure Redblue Argon2d, Argon2i, and
-// Argon2id (RFC 9106) test-vector namespace.
+// crypto_argon2_non_production - test-support-only pure Redblue Argon2d,
+// Argon2i, and Argon2id (RFC 9106) test-vector namespace. This file lives under
+// tests/support and is deliberately NOT part of the deployable package surface
+// (no src/ or modules/ exposure).
 //
 // IMPORTANT API ISOLATION: this pure-VM implementation is intentionally NOT
 // exported from the production-facing `crypto_argon2` module. Import it only
@@ -3519,10 +3521,40 @@ module crypto_argon2_non_production
         // comparison that avoids early exit and value-dependent loop bounds.
         // It is NOT side-channel-safe in the same sense as a native
         // constant-time primitive: red-blue table indexing and numeric ops
-        // can still leak timing. Tamper tests only check correctness, not
-        // side-channel resistance; production auth must use a native backend.
+        // can still leak timing, and the post-loop early return on a nonzero
+        // difference is correctness-only. Policy metadata must therefore keep
+        // constant_time_guarantee: no and tag_comparison_constant_time_guarantee:
+        // no; production auth must use a native backend.
+        if not is_list(first) or not is_list(second) then
+            give back no
+        end
         set a2_ce_first_len to length(first)
         set a2_ce_second_len to length(second)
+        // Bounded admission: fail closed if either operand exceeds the fixed
+        // comparison budget. Without this, two over-cap operands that match
+        // in their first _a2_max_hash_length bytes would compare equal.
+        if a2_ce_first_len > _a2_max_hash_length or a2_ce_second_len > _a2_max_hash_length then
+            give back no
+        end
+        // Defensive operand validation: every element must be a byte (0..255)
+        // before any table indexing or arithmetic. Public callers raise a
+        // structured bad_type before reaching this helper; internal callers
+        // get an ordinary fail-closed mismatch instead of an unstructured
+        // host error or out-of-range table index.
+        set a2_ce_validate_i to 0
+        while a2_ce_validate_i < a2_ce_first_len
+            if not _a2_is_byte(first[a2_ce_validate_i]) then
+                give back no
+            end
+            set a2_ce_validate_i to a2_ce_validate_i + 1
+        end
+        set a2_ce_validate_i to 0
+        while a2_ce_validate_i < a2_ce_second_len
+            if not _a2_is_byte(second[a2_ce_validate_i]) then
+                give back no
+            end
+            set a2_ce_validate_i to a2_ce_validate_i + 1
+        end
         set a2_ce_length_mismatch to 0
         if a2_ce_first_len is not a2_ce_second_len then
             set a2_ce_length_mismatch to 1
@@ -3533,10 +3565,10 @@ module crypto_argon2_non_production
             set a2_ce_left to 0
             set a2_ce_right to 0
             if a2_ce_i < a2_ce_first_len then
-                set a2_ce_left to first[a2_ce_i]
+                set a2_ce_left to math.floor(first[a2_ce_i])
             end
             if a2_ce_i < a2_ce_second_len then
-                set a2_ce_right to second[a2_ce_i]
+                set a2_ce_right to math.floor(second[a2_ce_i])
             end
             set a2_ce_xor to _a2_xor4_table_cache[(a2_ce_left % 16) * 16 + a2_ce_right % 16] + _a2_xor4_table_cache[((a2_ce_left - a2_ce_left % 16) / 16) * 16 + ((a2_ce_right - a2_ce_right % 16) / 16)] * 16
             // Bounded OR-accumulator: any nonzero byte XOR makes difference nonzero.
@@ -3548,6 +3580,41 @@ module crypto_argon2_non_production
         end
         give back a2_ce_length_mismatch is 0
     end
+    to argon2_constant_eq_probe(first, second, capability)
+        set a2_guard_dummy to _a2_require_non_production_opt_in(capability)
+        if _a2_guard_ok(a2_guard_dummy) is not yes then
+            give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
+        end
+        // Test-support-only behavioral probe for the bounded fixed-budget
+        // comparison helper. Oversized operands fail closed before the fixed
+        // loop instead of silently comparing only a prefix.
+        if not is_list(first) or not is_list(second) then
+            give back _a2_fail("bad_type", "comparison operands must be byte lists")
+        end
+        if length(first) > _a2_max_hash_length or length(second) > _a2_max_hash_length then
+            give back no
+        end
+        // Validate every element as a byte before comparison so non-numeric,
+        // negative, fractional, or >255 entries fail closed with a structured
+        // bad_type rather than leaking raw runtime errors or indexing outside
+        // the XOR table.
+        set a2_cep_i to 0
+        while a2_cep_i < length(first)
+            if not _a2_is_byte(first[a2_cep_i]) then
+                give back _a2_fail("bad_type", "comparison operands must contain only byte values 0..255")
+            end
+            set a2_cep_i to a2_cep_i + 1
+        end
+        set a2_cep_i to 0
+        while a2_cep_i < length(second)
+            if not _a2_is_byte(second[a2_cep_i]) then
+                give back _a2_fail("bad_type", "comparison operands must contain only byte values 0..255")
+            end
+            set a2_cep_i to a2_cep_i + 1
+        end
+        give back _a2_constant_eq(first, second)
+    end
+
     to argon2_wipe(values)
         // Non-erasure hygiene helper: Redblue lists are immutable values, so
         // this returns a fresh zero-filled list of the same length and does
@@ -3644,7 +3711,7 @@ module crypto_argon2_non_production
                 "argon2_production_verify"
             ],
             pure_vm_module: "crypto_argon2_non_production",
-            pure_vm_api_isolated: yes,
+            pure_vm_api_isolated: yes, pure_vm_module_deployed: no, pure_vm_module_shipping_scope: "test-support-only-not-in-package-modules", tag_comparison_constant_time_guarantee: no,
             non_production_opt_in_required: yes,
             non_production_capability_required: yes,
             per_call_capability_required: yes,
@@ -3675,7 +3742,7 @@ module crypto_argon2_non_production
             hardened_backend_requirement: "platform-native-constant-time-argon2-with-secret-zeroization",
             production_entry_points_fail_closed: yes,
             pure_vm_module: "crypto_argon2_non_production",
-            pure_vm_api_isolated: yes,
+            pure_vm_api_isolated: yes, pure_vm_module_deployed: no, pure_vm_module_shipping_scope: "test-support-only-not-in-package-modules", tag_comparison_constant_time_guarantee: no,
             non_production_capability_required: yes,
             per_call_capability_required: yes,
             process_global_opt_in_state: no,
@@ -3736,7 +3803,7 @@ module crypto_argon2_non_production
         if _a2_guard_ok(a2_guard_dummy) is not yes then
             give back _a2_fail("non_production_opt_in_required", "crypto_argon2_non_production conventional pure-VM API is gated: obtain a per-call capability token with argon2_non_production_opt_in(\"non-production-test-vector-only\") and pass it on every call; this implementation is never for production secrets")
         end
-        give back {ok: yes, production_api_demoted: yes, facade_production_api: no, production_grade: no, production_ready: no, production_secret_use_allowed: no, scope: "non-production-test-vector-only", constant_time_guarantee: no, memory_zeroization_guarantee: no, hardened_backend_available: no, pure_vm_module: "crypto_argon2_non_production", pure_vm_api_isolated: yes, non_production_capability_required: yes, per_call_capability_required: yes, process_global_opt_in_state: no, capability_boundary_is_security_boundary: no, capability_marker_class: "accidental-use-marker-not-security-isolation", min_memory_kib: _a2_min_verify_memory_kib, min_time_cost: _a2_min_verify_time_cost, min_tag_length: _a2_min_verify_tag_length, max_memory_kib: _a2_max_verify_memory_kib, max_time_cost: _a2_max_verify_time_cost, max_parallelism: _a2_max_parallelism, default_memory_kib: _a2_default_memory_kib, default_time_cost: _a2_default_time_cost, default_parallelism: _a2_default_parallelism, default_hash_length: _a2_default_hash_length, default_type: "argon2id", max_work_units: _a2_max_work_units, max_total_work_units: _a2_max_total_work_units, blake2b_compression_units: _a2_blake2b_compression_units, fill_block_work_units: _a2_fill_block_work_units, hprime_1024_compressions: _a2_hprime_1024_compressions, address_generation_fill_blocks_per_lane_pass: _a2_address_generation_fill_blocks_per_lane_pass, block_alloc_cost: _a2_block_alloc_cost, parallelism_work_cost: _a2_parallelism_work_cost, work_budget_scope: "primitive-hashing-and-memory-operations-only", input_conversion_copy_and_compare_costs_charged: no, work_budget_excludes: ["text_to_utf8_conversion", "byte_sequence_copy", "h0_buffer_chain_assembly", "fixed_budget_tag_compare"], excluded_costs_bounded_by_hard_input_caps: yes, production_min_memory_kib: _a2_production_min_memory_kib, production_min_time_cost: _a2_production_min_time_cost, production_min_tag_length: _a2_production_min_tag_length, production_recommended_memory_kib: _a2_production_recommended_memory_kib, production_recommended_time_cost: _a2_production_recommended_time_cost, production_recommended_parallelism: _a2_production_recommended_parallelism}
+        give back {ok: yes, production_api_demoted: yes, facade_production_api: no, production_grade: no, production_ready: no, production_secret_use_allowed: no, scope: "non-production-test-vector-only", constant_time_guarantee: no, memory_zeroization_guarantee: no, hardened_backend_available: no, pure_vm_module: "crypto_argon2_non_production", pure_vm_api_isolated: yes, pure_vm_module_deployed: no, pure_vm_module_shipping_scope: "test-support-only-not-in-package-modules", tag_comparison_constant_time_guarantee: no, non_production_capability_required: yes, per_call_capability_required: yes, process_global_opt_in_state: no, capability_boundary_is_security_boundary: no, capability_marker_class: "accidental-use-marker-not-security-isolation", min_memory_kib: _a2_min_verify_memory_kib, min_time_cost: _a2_min_verify_time_cost, min_tag_length: _a2_min_verify_tag_length, max_memory_kib: _a2_max_verify_memory_kib, max_time_cost: _a2_max_verify_time_cost, max_parallelism: _a2_max_parallelism, default_memory_kib: _a2_default_memory_kib, default_time_cost: _a2_default_time_cost, default_parallelism: _a2_default_parallelism, default_hash_length: _a2_default_hash_length, default_type: "argon2id", max_work_units: _a2_max_work_units, max_total_work_units: _a2_max_total_work_units, blake2b_compression_units: _a2_blake2b_compression_units, fill_block_work_units: _a2_fill_block_work_units, hprime_1024_compressions: _a2_hprime_1024_compressions, address_generation_fill_blocks_per_lane_pass: _a2_address_generation_fill_blocks_per_lane_pass, block_alloc_cost: _a2_block_alloc_cost, parallelism_work_cost: _a2_parallelism_work_cost, work_budget_scope: "primitive-hashing-and-memory-operations-only", input_conversion_copy_and_compare_costs_charged: no, work_budget_excludes: ["text_to_utf8_conversion", "byte_sequence_copy", "h0_buffer_chain_assembly", "fixed_budget_tag_compare"], excluded_costs_bounded_by_hard_input_caps: yes, production_min_memory_kib: _a2_production_min_memory_kib, production_min_time_cost: _a2_production_min_time_cost, production_min_tag_length: _a2_production_min_tag_length, production_recommended_memory_kib: _a2_production_recommended_memory_kib, production_recommended_time_cost: _a2_production_recommended_time_cost, production_recommended_parallelism: _a2_production_recommended_parallelism}
     end
 
     to argon2_verify(password, encoded, secret, associated_data, max_m_cost, max_t_cost, min_m_cost, min_t_cost, min_tag_length, expected_type, max_parallelism, capability)
@@ -3993,7 +4060,7 @@ module crypto_argon2_non_production
     end
 
     export argon2_non_production_opt_in, argon2_non_production_opt_in_status
-    export argon2_hash, argon2_hash_raw, argon2_hash_record, argon2id_hash, argon2id_hash_raw, argon2i_hash, argon2i_hash_raw, argon2d_hash, argon2d_hash_raw, argon2_verify, argon2_verify_policy, argon2_decode, argon2_decode_inspect, argon2_legacy_tag_policy, argon2_encode, argon2_params_validate, argon2_is_finite_number
+    export argon2_hash, argon2_hash_raw, argon2_hash_record, argon2id_hash, argon2id_hash_raw, argon2i_hash, argon2i_hash_raw, argon2d_hash, argon2d_hash_raw, argon2_verify, argon2_verify_policy, argon2_decode, argon2_decode_inspect, argon2_legacy_tag_policy, argon2_encode, argon2_params_validate, argon2_is_finite_number, argon2_constant_eq_probe
     export argon2_wipe, argon2_zeroization_supported
     export argon2_require_production_safe, argon2_hardened_backend_available, argon2_hardened_backend_requirement, argon2_production_secret_use_allowed, argon2_security_profile
     export argon2_production_hash, argon2_production_verify, argon2_facade_status
