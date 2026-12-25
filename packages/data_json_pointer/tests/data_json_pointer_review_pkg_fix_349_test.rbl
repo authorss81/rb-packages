@@ -1,0 +1,288 @@
+// Review fixes for pkg-fix-349: complete Unicode diagnostic sanitization,
+// assertion-independent fail-closed refusal guards, bounded parsing, and
+// refusal (never sentinel) for out-of-range array helper calls.
+
+test "refusal previews sanitize Unicode controls line separators bidi format and quotes"
+    import data_json_pointer as pointer
+    set unsafe_scalars to [
+        "\u0000",
+        "\u001f",
+        "\u007f",
+        "\u0080",
+        "\u0085",
+        "\u009f",
+        "\u00ad",
+        "\u034f",
+        "\u061c",
+        "\u115f",
+        "\u180e",
+        "\u200b",
+        "\u200e",
+        "\u2028",
+        "\u2029",
+        "\u202a",
+        "\u202e",
+        "\u2066",
+        "\u2069",
+        "\u3164",
+        "\ufe0f",
+        "\ufeff",
+        "\uffa9",
+        "\ufff9",
+        "'",
+        "\"",
+        bytes.text([243, 160, 128, 129])
+    ]
+    set hostile_token to ""
+    set index to 0
+    while index is less than length(unsafe_scalars)
+        set hostile_token to hostile_token + unsafe_scalars[index]
+        set index to index + 1
+    end
+    expect length(hostile_token) is less than 48 to be yes
+
+    set probes to [
+        to pointer.parse_json_pointer("/a" + hostile_token + "~2") end,
+        to pointer.resolve_json_pointer({}, "/" + hostile_token) end,
+        to pointer.resolve_json_pointer([1], "/" + hostile_token) end,
+        to pointer.resolve_json_pointer(1, "/" + hostile_token) end,
+        to pointer._djp_refuse(hostile_token) end
+    ]
+    set position to 0
+    while position is less than length(probes)
+        set caught to no
+        set message to ""
+        set probe to probes[position]
+        try
+            probe()
+        catch error of Runtime problem
+            set caught to yes
+            set message to to_text(problem.message)
+        end
+        expect caught to be yes
+        expect contains(message, "data_json_pointer:") to be yes
+        expect length(message) is less than 220 to be yes
+        expect contains(message, hostile_token) to be no
+        set forbidden_index to 0
+        while forbidden_index is less than length(unsafe_scalars)
+            set scalar to unsafe_scalars[forbidden_index]
+            if scalar is not "'" and scalar is not "\"" then
+                expect contains(message, scalar) to be no
+            end
+            set forbidden_index to forbidden_index + 1
+        end
+        set position to position + 1
+    end
+
+    set direct_preview to pointer._djp_token_preview(hostile_token)
+    set forbidden_index to 0
+    while forbidden_index is less than length(unsafe_scalars)
+        expect contains(direct_preview, unsafe_scalars[forbidden_index]) to be no
+        set forbidden_index to forbidden_index + 1
+    end
+    // Derived diagnostics retain only their fixed framing quotes, never the
+    // attacker's quote characters.
+    set quote_token to "a'\"b~2"
+    set quote_message to ""
+    try
+        pointer.parse_json_pointer("/" + quote_token)
+    catch error of Runtime problem
+        set quote_message to to_text(problem.message)
+    end
+    expect contains(quote_message, "a'") to be no
+    expect contains(quote_message, "\"b") to be no
+end
+
+test "refusal helper chains assertion-independent failures and direct array helper refuses out of range"
+    import data_json_pointer as pointer
+    import files as F
+
+    set source to ""
+    try
+        set source to F.read("src/data_json_pointer.rbl")
+    catch problem
+        set source to F.read("packages/data_json_pointer/src/data_json_pointer.rbl")
+    end
+    expect contains(source, "assert(no, djp_refuse_message)") to be yes
+    expect contains(source, "to_number(djp_refuse_message)") to be yes
+    expect contains(source, "collections.field({}, djp_refuse_message)") to be yes
+    expect contains(source, "math.floor(djp_refuse_message)") to be yes
+    expect contains(source, "text.slice(nothing, 0, 1)") to be yes
+    expect contains(source, "djp_refuse_empty[0]") to be yes
+    expect contains(source, "1 / djp_refuse_zero") to be yes
+
+    set caught to no
+    set message to ""
+    try
+        pointer._djp_refuse("probe\u0000\n\u202e'")
+    catch error of Runtime problem
+        set caught to yes
+        set message to to_text(problem.message)
+    end
+    expect caught to be yes
+    expect contains(message, "data_json_pointer:") to be yes
+    expect contains(message, "probe") to be yes
+    expect contains(message, "\u0000") to be no
+    expect contains(message, "\n") to be no
+    expect contains(message, "\u202e") to be no
+    expect contains(message, "'") to be no
+
+    expect pointer._djp_parse_array_index("0", 1) to be 0
+    expect pointer._djp_parse_array_index("9", 10) to be 9
+    expect pointer._djp_parse_array_index("24", 25.0) to be 24
+    expect pointer._djp_parse_array_index("4095", 4096) to be 4095
+
+    set out_of_range to [
+        ["10", 10],
+        ["11", 10],
+        ["25", 25.0],
+        ["0", 0],
+        ["0", 0.0],
+        ["99", 10],
+        ["1", 1],
+        ["4096", 4096],
+        ["999999999999999999999999", 10],
+        ["9007199254740993", 9007199254740994]
+    ]
+    set position to 0
+    while position is less than length(out_of_range)
+        set pair to out_of_range[position]
+        set refused to no
+        set refused_message to ""
+        try
+            set sentinel to pointer._djp_parse_array_index(pair[0], pair[1])
+        catch error of Runtime problem
+            set refused to yes
+            set refused_message to to_text(problem.message)
+        end
+        expect refused to be yes
+        expect contains(refused_message, "data_json_pointer:") to be yes
+        set position to position + 1
+    end
+end
+
+test "pointer token and token-list size caps reject oversized attacker input"
+    import data_json_pointer as pointer
+    to djp_repeat(chunk, count)
+        set out to ""
+        set remaining to count
+        set unit to chunk
+        while remaining > 0
+            if remaining % 2 is 1 then
+                set out to out + unit
+            end
+            set remaining to floor(remaining / 2)
+            if remaining > 0 then
+                set unit to unit + unit
+            end
+        end
+        give back out
+    end
+
+    set max_token to djp_repeat("a", 4096)
+    expect length(max_token) to be 4096
+    expect pointer.parse_json_pointer("/" + max_token) to be [max_token]
+    expect pointer.escape_pointer_token(max_token) to be max_token
+    expect pointer._djp_valid_escape(max_token) to be yes
+    expect pointer._djp_decode_token(max_token) to be max_token
+    expect pointer._djp_is_array_index(djp_repeat("9", 4096)) to be yes
+    set boundary_resolved to no
+    set boundary_message to ""
+    try
+        pointer._djp_resolve_tokens({}, [max_token])
+    catch error of Runtime problem
+        set boundary_resolved to yes
+        set boundary_message to to_text(problem.message)
+    end
+    expect boundary_resolved to be yes
+    expect contains(boundary_message, "record has no key") to be yes
+    expect contains(boundary_message, "maximum length") to be no
+
+    set over_token to max_token + "a"
+    expect length(over_token) to be 4097
+    set token_probes to [
+        to pointer.parse_json_pointer("/" + over_token) end,
+        to pointer._djp_decode_token(over_token) end,
+        to pointer.escape_pointer_token(over_token) end,
+        to pointer._djp_parse_array_index(over_token, 10) end,
+        to pointer._djp_resolve_tokens({}, [over_token]) end
+    ]
+    set position to 0
+    while position is less than length(token_probes)
+        set caught to no
+        set message to ""
+        set probe to token_probes[position]
+        try
+            probe()
+        catch error of Runtime problem
+            set caught to yes
+            set message to to_text(problem.message)
+        end
+        expect caught to be yes
+        expect contains(message, "data_json_pointer:") to be yes
+        set position to position + 1
+    end
+    expect pointer._djp_valid_escape(over_token) to be no
+    expect pointer._djp_is_array_index(over_token) to be no
+
+    // Pointer cap: 16 tokens of 4095 chars plus separators = 65536 chars.
+    set unit_token to djp_repeat("b", 4095)
+    set max_pointer_parts to []
+    set index to 0
+    while index < 16
+        set max_pointer_parts to push(max_pointer_parts, unit_token)
+        set index to index + 1
+    end
+    set max_pointer to "/" + text.join(max_pointer_parts, "/")
+    expect length(max_pointer) to be 65536
+    set parsed to pointer.parse_json_pointer(max_pointer)
+    expect length(parsed) to be 16
+    set over_pointer to max_pointer + "/"
+    expect length(over_pointer) to be 65537
+    set caught to no
+    set message to ""
+    try
+        pointer.parse_json_pointer(over_pointer)
+    catch error of Runtime problem
+        set caught to yes
+        set message to to_text(problem.message)
+    end
+    expect caught to be yes
+    expect contains(message, "data_json_pointer:") to be yes
+    expect contains(message, "maximum length") to be yes
+
+    // Token count cap: 4096 empty tokens parse; 4097 are refused.
+    set cap_pointer to djp_repeat("/", 4096)
+    set cap_tokens to pointer.parse_json_pointer(cap_pointer)
+    expect length(cap_tokens) to be 4096
+    set over_pointer_tokens to djp_repeat("/", 4097)
+    set caught to no
+    set message to ""
+    try
+        pointer.parse_json_pointer(over_pointer_tokens)
+    catch error of Runtime problem
+        set caught to yes
+        set message to to_text(problem.message)
+    end
+    expect caught to be yes
+    expect contains(message, "data_json_pointer:") to be yes
+    expect contains(message, "maximum") to be yes
+
+    set many_tokens to []
+    set index to 0
+    while index < 4097
+        set many_tokens to push(many_tokens, "")
+        set index to index + 1
+    end
+    set caught to no
+    set message to ""
+    try
+        pointer._djp_resolve_tokens({}, many_tokens)
+    catch error of Runtime problem
+        set caught to yes
+        set message to to_text(problem.message)
+    end
+    expect caught to be yes
+    expect contains(message, "data_json_pointer:") to be yes
+    expect contains(message, "4096") to be yes
+end
