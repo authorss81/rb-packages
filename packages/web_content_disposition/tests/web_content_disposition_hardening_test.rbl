@@ -19,6 +19,58 @@ test "rejections carry module-prefixed diagnostics"
     expect contains(limit_message, "web_content_disposition") to be yes
 end
 
+test "rejection helper aborts every public caller instead of returning"
+    import web_content_disposition as C
+    set parse_returned to no
+    try
+        set parse_bad to C.parse_content_disposition(42)
+        set parse_returned to yes
+    catch error of Runtime problem
+        expect contains(to_text(problem.message), "web_content_disposition") to be yes
+    end
+    expect parse_returned to be no
+    set encode_returned to no
+    try
+        set encode_bad to C.encode_filename(42)
+        set encode_returned to yes
+    catch error of Runtime problem
+        expect contains(to_text(problem.message), "web_content_disposition") to be yes
+    end
+    expect encode_returned to be no
+    set decode_returned to no
+    try
+        set decode_bad to C.decode_filename(42)
+        set decode_returned to yes
+    catch error of Runtime problem
+        expect contains(to_text(problem.message), "web_content_disposition") to be yes
+    end
+    expect decode_returned to be no
+    set format_returned to no
+    try
+        set format_bad to C.format_content_disposition({filename: 42})
+        set format_returned to yes
+    catch error of Runtime problem
+        expect contains(to_text(problem.message), "web_content_disposition") to be yes
+    end
+    expect format_returned to be no
+    set lookup_returned to no
+    try
+        set lookup_bad to C.get_filename({filename: 42})
+        set lookup_returned to yes
+    catch error of Runtime problem
+        expect contains(to_text(problem.message), "web_content_disposition") to be yes
+    end
+    expect lookup_returned to be no
+    set reserved_returned to no
+    try
+        set reserved_bad to C.parse_content_disposition("attachment; __proto__=1")
+        set reserved_returned to yes
+    catch error of Runtime problem
+        expect contains(to_text(problem.message), "web_content_disposition") to be yes
+    end
+    expect reserved_returned to be no
+end
+
 test "all C0 DEL C1 bidi and invisible controls are rejected"
     import web_content_disposition as C
     set bad_chars to []
@@ -450,9 +502,8 @@ end
 
 test "parameter names such as _x and keywords are validated before record construction"
     import web_content_disposition as C
-    set parsed to C.parse_content_disposition("attachment; _x=1; class=2; filename=\"a.txt\"")
+    set parsed to C.parse_content_disposition("attachment; class=2; filename=\"a.txt\"")
     expect parsed.filename to be "a.txt"
-    expect collections.field(parsed.parameters, "_x") to be "1"
     expect collections.field(parsed.parameters, "class") to be "2"
     set bad_names to [
         ["bad name", "invalid parameter name"],
@@ -470,6 +521,24 @@ test "parameter names such as _x and keywords are validated before record constr
             end
         end
         expect rejected to be yes
+    end
+    set reserved_names to [
+        "__proto__", "__PROTO__", "constructor", "Constructor", "prototype",
+        "__class__", "__dict__", "__init__", "keys", "values", "fields",
+        "field", "namedtuple", "length", "toString", "hasOwnProperty",
+        "_x", "_fields", "_asdict", "_replace", "_make", "_source",
+        "_tuplegetter", "_private"
+    ]
+    for each reserved in reserved_names
+        set reserved_rejected to no
+        try
+            C.parse_content_disposition("attachment; " + reserved + "=1; filename=\"a.txt\"")
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "reserved parameter name") and contains(to_text(problem.message), "web_content_disposition") then
+                set reserved_rejected to yes
+            end
+        end
+        expect reserved_rejected to be yes
     end
     expect C.parse_content_disposition("attachment; filename*=UTF-8''old.txt; filename*=UTF-8''new.txt").filename to be "new.txt"
 end
@@ -623,20 +692,22 @@ test "encoded length invariant holds for non-ASCII maximum boundary filenames"
 end
 
 
-test "raw filename percent-encoded traversal is sanitized to a fixed point"
+test "raw filename percent-encoded traversal is sanitized once while literal escapes round trip"
     import web_content_disposition as C
     expect C.parse_content_disposition("attachment; filename=\"..%2F..%2Fetc%2Fpasswd\"").filename to be "passwd"
     expect C.parse_content_disposition("attachment; filename=\"..%5C..%5Cwin.ini\"").filename to be "win.ini"
     expect C.parse_content_disposition("attachment; filename=\"..\\%5Csecret\"").filename to be "secret"
     expect C.parse_content_disposition("attachment; filename=\"..\\%2Fetc%2Fpasswd\"").filename to be "passwd"
     expect C.parse_content_disposition("attachment; filename=\"100%.txt\"").filename to be "100%.txt"
+    // A single wire pass consumes %25 and leaves the literal %2F filename data.
     set doubled to C.parse_content_disposition("attachment; filename=\"100%252Fsecret.txt\"")
-    expect doubled.filename to be "secret.txt"
-    expect contains(lowercase(doubled.filename), "%2f") to be no
-    expect C.parse_content_disposition("attachment; filename=\"..%252Fprivate\"").filename to be "private"
-    expect C.parse_content_disposition("attachment; filename=\"%252e%252e%252f%252e%252e%252fetc%252fpasswd\"").filename to be "passwd"
-    expect C.encode_filename("100%2Fsecret.txt") to be "UTF-8''secret.txt"
-    expect C.decode_filename(C.encode_filename("100%2Fsecret.txt")) to be "secret.txt"
+    expect doubled.filename to be "100%2Fsecret.txt"
+    expect contains(doubled.filename, "%2F") to be yes
+    expect C.parse_content_disposition("attachment; filename=\"..%252Fprivate\"").filename to be "..%2Fprivate"
+    expect C.parse_content_disposition("attachment; filename=\"%252e%252e%252f%252e%252e%252fetc%252fpasswd\"").filename to be "%2e%2e%2f%2e%2e%2fetc%2fpasswd"
+    expect C.encode_filename("100%2Fsecret.txt") to be "UTF-8''100%252Fsecret.txt"
+    expect C.encode_filename("100%2Fsecret.txt") is not C.encode_filename("secret.txt") to be yes
+    expect C.decode_filename(C.encode_filename("100%2Fsecret.txt")) to be "100%2Fsecret.txt"
     set null_rejected to no
     try
         C.parse_content_disposition("attachment; filename=\"a%00b.txt\"")
@@ -646,34 +717,27 @@ test "raw filename percent-encoded traversal is sanitized to a fixed point"
         end
     end
     expect null_rejected to be yes
-    set double_null_rejected to no
-    try
-        C.parse_content_disposition("attachment; filename=\"a%2500b.txt\"")
-    catch error of Runtime problem
-        if contains(to_text(problem.message), "web_content_disposition") then
-            set double_null_rejected to yes
-        end
-    end
-    expect double_null_rejected to be yes
+    // One wire decode yields literal "%00" text, not a NUL byte.
+    expect C.parse_content_disposition("attachment; filename=\"a%2500b.txt\"").filename to be "a%00b.txt"
 end
 
-test "extended filename* double encoding is sanitized to a fixed point everywhere"
+test "extended filename* decodes wire escapes once while preserving literal percent data"
     import web_content_disposition as C
     set star to "UTF-8''..%252F..%252Fsecret.txt"
-    set clean_star to "UTF-8''secret.txt"
+    set clean_star to "UTF-8''..%252F..%252Fsecret.txt"
     set parsed to C.parse_content_disposition("attachment; filename*=UTF-8''..%252F..%252Fsecret.txt")
-    expect parsed.filename to be "secret.txt"
-    expect parsed.filename_extended to be "secret.txt"
+    expect parsed.filename to be "..%2F..%2Fsecret.txt"
+    expect parsed.filename_extended to be "..%2F..%2Fsecret.txt"
     expect parsed.filename_star to be clean_star
     expect collections.field(parsed.parameters, "filename*") to be clean_star
-    expect contains(lowercase(parsed.filename_star), "%2f") to be no
-    expect C.get_filename(parsed) to be "secret.txt"
-    expect C.decode_filename(star) to be "secret.txt"
-    expect C.get_filename({filename_star: star}) to be "secret.txt"
+    expect contains(parsed.filename_star, "%252F") to be yes
+    expect C.get_filename(parsed) to be "..%2F..%2Fsecret.txt"
+    expect C.decode_filename(star) to be "..%2F..%2Fsecret.txt"
+    expect C.get_filename({filename_star: star}) to be "..%2F..%2Fsecret.txt"
     set star_params to collections.namedtuple(["filename*"], [star])
-    expect C.get_filename({parameters: star_params}) to be "secret.txt"
-    expect C.parse_content_disposition("attachment; filename*=UTF-8''%252e%252e%252f%252e%252e%252fetc%252fpasswd").filename to be "passwd"
-    expect C.decode_filename("UTF-8''%252e%252e%252f%252e%252e%252fetc%252fpasswd") to be "passwd"
+    expect C.get_filename({parameters: star_params}) to be "..%2F..%2Fsecret.txt"
+    expect C.parse_content_disposition("attachment; filename*=UTF-8''%252e%252e%252f%252e%252e%252fetc%252fpasswd").filename to be "%2e%2e%2f%2e%2e%2fetc%2fpasswd"
+    expect C.decode_filename("UTF-8''%252e%252e%252f%252e%252e%252fetc%252fpasswd") to be "%2e%2e%2f%2e%2e%2fetc%2fpasswd"
     set latin_parsed to C.parse_content_disposition("attachment; filename*=ISO-8859-1'en'..%2F..%2Fcaf%E9.txt")
     expect latin_parsed.filename to be "café.txt"
     expect latin_parsed.filename_star to be "UTF-8''caf%C3%A9.txt"
@@ -682,33 +746,9 @@ test "extended filename* double encoding is sanitized to a fixed point everywher
     expect empty_ext_parsed.filename to be ""
     expect empty_ext_parsed.filename_star to be "UTF-8''"
     expect collections.field(empty_ext_parsed.parameters, "filename*") to be "UTF-8''"
-    set nested_null_rejected to no
-    try
-        C.parse_content_disposition("attachment; filename*=UTF-8''a%2500b.txt")
-    catch error of Runtime problem
-        if contains(to_text(problem.message), "web_content_disposition") then
-            set nested_null_rejected to yes
-        end
-    end
-    expect nested_null_rejected to be yes
-    set star_null_rejected to no
-    try
-        C.get_filename({filename_star: "UTF-8''a%2500b.txt"})
-    catch error of Runtime problem
-        if contains(to_text(problem.message), "web_content_disposition") then
-            set star_null_rejected to yes
-        end
-    end
-    expect star_null_rejected to be yes
-    set param_null_rejected to no
-    try
-        C.get_filename({parameters: collections.namedtuple(["filename*"], ["UTF-8''a%2500b.txt"])})
-    catch error of Runtime problem
-        if contains(to_text(problem.message), "web_content_disposition") then
-            set param_null_rejected to yes
-        end
-    end
-    expect param_null_rejected to be yes
+    expect C.parse_content_disposition("attachment; filename*=UTF-8''a%2500b.txt").filename to be "a%00b.txt"
+    expect C.get_filename({filename_star: "UTF-8''a%2500b.txt"}) to be "a%00b.txt"
+    expect C.get_filename({parameters: collections.namedtuple(["filename*"], ["UTF-8''a%2500b.txt"])}) to be "a%00b.txt"
 end
 
 test "Windows reserved name mangling enforces filename length after prefixing"
@@ -1035,13 +1075,16 @@ test "encode_filename strips traversal and Windows reserved names"
     expect C.decode_filename(C.encode_filename("../secret.txt")) to be "secret.txt"
 end
 
-test "get_filename percent-decodes record and fallback paths before traversal sanitization"
+test "get_filename preserves literal record escapes and sanitizes fallback paths"
     import web_content_disposition as C
-    expect C.get_filename({filename: "..%2F..%2Fsecret.txt"}) to be "secret.txt"
-    expect C.get_filename({filename: "", parameters: {filename: "..%5C..%5Cwin.ini"}}) to be "win.ini"
-    expect C.get_filename({filename: "..%2Fprivate", parameters: {filename: "nested%2Fa.txt"}}) to be "private"
-    expect C.get_filename("inline", "..%2F..%2Fsecret.txt") to be "secret.txt"
-    expect C.get_filename("inline", "..%5C..%5Cwin.ini") to be "win.ini"
+    expect C.get_filename({filename: "..%2F..%2Fsecret.txt"}) to be "..%2F..%2Fsecret.txt"
+    expect C.get_filename({filename: "", parameters: {filename: "..%5C..%5Cwin.ini"}}) to be "..%5C..%5Cwin.ini"
+    expect C.get_filename({filename: "..%2Fprivate", parameters: {filename: "nested%2Fa.txt"}}) to be "..%2Fprivate"
+    expect C.get_filename({filename: "100%2Fsecret.txt"}) to be "100%2Fsecret.txt"
+    expect C.get_filename("inline", "..%2F..%2Fsecret.txt") to be "..%2F..%2Fsecret.txt"
+    expect C.get_filename("inline", "..%5C..%5Cwin.ini") to be "..%5C..%5Cwin.ini"
+    expect C.get_filename("inline", "../../etc/passwd") to be "passwd"
+    expect C.get_filename("inline", "..\\..\\win.ini") to be "win.ini"
 end
 
 test "Windows superscript reserved device names are mangled"
@@ -1058,14 +1101,19 @@ end
 test "formatted quoted filenames percent-escape percent signs for round trips"
     import web_content_disposition as C
     set header to C.format_content_disposition("attachment", "100%2Fsecret.txt")
-    expect header to be "attachment; filename=\"secret.txt\""
-    expect C.parse_content_disposition(header).filename to be "secret.txt"
+    expect header to be "attachment; filename=\"100%252Fsecret.txt\""
+    expect C.parse_content_disposition(header).filename to be "100%2Fsecret.txt"
+    expect C.get_filename(header) to be "100%2Fsecret.txt"
     set stated to C.format_content_disposition("attachment", "100% rendered.pdf")
     expect stated to be "attachment; filename=\"100%25 rendered.pdf\""
     expect C.parse_content_disposition(stated).filename to be "100% rendered.pdf"
-    expect C.format_content_disposition("attachment", "€100%25.txt") to be "attachment; filename=\"?100%25.txt\"; filename*=UTF-8''%E2%82%AC100%25.txt"
+    expect C.format_content_disposition("attachment", "€100%25.txt") to be "attachment; filename=\"?100%2525.txt\"; filename*=UTF-8''%E2%82%AC100%2525.txt"
     set euro_header to C.format_content_disposition("attachment", "€100%25.txt")
-    expect C.parse_content_disposition(euro_header).filename to be "€100%.txt"
+    expect C.parse_content_disposition(euro_header).filename to be "€100%25.txt"
+    set ext_header to C.format_content_disposition("attachment", "€100%2F.txt")
+    expect ext_header to be "attachment; filename=\"?100%252F.txt\"; filename*=UTF-8''%E2%82%AC100%252F.txt"
+    expect C.parse_content_disposition(ext_header).filename to be "€100%2F.txt"
+    expect C.get_filename(ext_header) to be "€100%2F.txt"
 end
 
 test "decode_filename rejects unsupported charset-like prefixes with invalid language tags"
@@ -1239,153 +1287,83 @@ test "non-text and NaN public inputs are rejected directly"
     expect is_attachment_rejected to be yes
     expect C.is_attachment({type: nothing, disposition: "attachment"}) to be yes
 
-    // A NaN must never enter as valid text. Current runtimes refuse to
-    // materialize NaN from to_number; if a runtime does materialize one, every
-    // public validator must still reject it with a module-prefixed error.
-    set nan_value to nothing
-    set nan_materialized to no
-    set nan_construct_message to ""
+    // Runtime contract on this platform: non-finite numeric values cannot be
+    // materialized; NaN construction and overflow to infinity both trap with a
+    // catchable Runtime problem. Public validators always reject every finite
+    // numeric non-text value directly.
+    set nan_value to "unset"
+    set nan_rejected to no
+    set nan_message to ""
     try
         set nan_value to to_number("NaN")
-        set nan_materialized to yes
     catch error of Runtime problem
-        set nan_construct_message to lowercase(to_text(problem.message))
+        set nan_rejected to yes
+        set nan_message to lowercase(to_text(problem.message))
     end
-    if nan_materialized then
-        expect is_text(nan_value) to be no
-        expect is_number(nan_value) to be yes
-        expect nan_value is nan_value to be no
-        set nan_parse_rejected to no
-        try
-            C.parse_content_disposition(nan_value)
-        catch error of Runtime problem
-            if contains(to_text(problem.message), "web_content_disposition") then
-                set nan_parse_rejected to yes
-            end
-        end
-        expect nan_parse_rejected to be yes
-        set nan_encode_rejected to no
-        try
-            C.encode_filename(nan_value)
-        catch error of Runtime problem
-            if contains(to_text(problem.message), "web_content_disposition") then
-                set nan_encode_rejected to yes
-            end
-        end
-        expect nan_encode_rejected to be yes
-        set nan_decode_rejected to no
-        try
-            C.decode_filename(nan_value)
-        catch error of Runtime problem
-            if contains(to_text(problem.message), "web_content_disposition") then
-                set nan_decode_rejected to yes
-            end
-        end
-        expect nan_decode_rejected to be yes
-        set nan_format_rejected to no
-        try
-            C.format_content_disposition({filename: nan_value})
-        catch error of Runtime problem
-            if contains(to_text(problem.message), "web_content_disposition") then
-                set nan_format_rejected to yes
-            end
-        end
-        expect nan_format_rejected to be yes
-        set nan_record_rejected to no
-        try
-            C.get_filename({filename: nan_value})
-        catch error of Runtime problem
-            if contains(to_text(problem.message), "web_content_disposition") then
-                set nan_record_rejected to yes
-            end
-        end
-        expect nan_record_rejected to be yes
-    else
-        expect nan_value to be nothing
-        expect contains(nan_construct_message, "nan") to be yes
-        // Even when the runtime traps NaN construction, every non-text numeric
-        // representation must be rejected directly by every public API.
-        set finite_bad to [0, -1, 1e308, -1e308]
-        for each bad in finite_bad
-            set direct_parse_rejected to no
-            try
-                C.parse_content_disposition(bad)
-            catch error of Runtime problem
-                if contains(to_text(problem.message), "web_content_disposition") then
-                    set direct_parse_rejected to yes
-                end
-            end
-            expect direct_parse_rejected to be yes
-            set direct_encode_rejected to no
-            try
-                C.encode_filename(bad)
-            catch error of Runtime problem
-                if contains(to_text(problem.message), "web_content_disposition") then
-                    set direct_encode_rejected to yes
-                end
-            end
-            expect direct_encode_rejected to be yes
-            set direct_decode_rejected to no
-            try
-                C.decode_filename(bad)
-            catch error of Runtime problem
-                if contains(to_text(problem.message), "web_content_disposition") then
-                    set direct_decode_rejected to yes
-                end
-            end
-            expect direct_decode_rejected to be yes
-            set direct_format_rejected to no
-            try
-                C.format_content_disposition({filename: bad})
-            catch error of Runtime problem
-                if contains(to_text(problem.message), "web_content_disposition") then
-                    set direct_format_rejected to yes
-                end
-            end
-            expect direct_format_rejected to be yes
-            set direct_record_rejected to no
-            try
-                C.get_filename({filename: bad})
-            catch error of Runtime problem
-                if contains(to_text(problem.message), "web_content_disposition") then
-                    set direct_record_rejected to yes
-                end
-            end
-            expect direct_record_rejected to be yes
-        end
-    end
+    expect nan_rejected to be yes
+    expect nan_value to be "unset"
+    expect contains(nan_message, "finite number") to be yes
 
-    // Infinite arithmetic values are rejected if a runtime materializes them.
-    set inf_value to nothing
-    set inf_materialized to no
+    set inf_value to "unset"
+    set inf_rejected to no
+    set inf_message to ""
     try
         set inf_value to 1e308 * 10
-        set inf_materialized to yes
     catch error of Runtime problem
-        set inf_materialized to no
+        set inf_rejected to yes
+        set inf_message to lowercase(to_text(problem.message))
     end
-    if inf_materialized then
-        expect is_text(inf_value) to be no
-        set inf_encode_rejected to no
+    expect inf_rejected to be yes
+    expect inf_value to be "unset"
+    expect contains(inf_message, "finite number") to be yes
+
+    set finite_bad to [0, -1, 1, 1.5, 1e308, -1e308]
+    for each bad in finite_bad
+        set direct_parse_rejected to no
         try
-            C.encode_filename(inf_value)
+            C.parse_content_disposition(bad)
         catch error of Runtime problem
             if contains(to_text(problem.message), "web_content_disposition") then
-                set inf_encode_rejected to yes
+                set direct_parse_rejected to yes
             end
         end
-        expect inf_encode_rejected to be yes
-        set inf_parse_rejected to no
+        expect direct_parse_rejected to be yes
+        set direct_encode_rejected to no
         try
-            C.parse_content_disposition(inf_value)
+            C.encode_filename(bad)
         catch error of Runtime problem
             if contains(to_text(problem.message), "web_content_disposition") then
-                set inf_parse_rejected to yes
+                set direct_encode_rejected to yes
             end
         end
-        expect inf_parse_rejected to be yes
-    else
-        expect inf_value to be nothing
+        expect direct_encode_rejected to be yes
+        set direct_decode_rejected to no
+        try
+            C.decode_filename(bad)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                set direct_decode_rejected to yes
+            end
+        end
+        expect direct_decode_rejected to be yes
+        set direct_format_rejected to no
+        try
+            C.format_content_disposition({filename: bad})
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                set direct_format_rejected to yes
+            end
+        end
+        expect direct_format_rejected to be yes
+        set direct_record_rejected to no
+        try
+            C.get_filename({filename: bad})
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "web_content_disposition") then
+                set direct_record_rejected to yes
+            end
+        end
+        expect direct_record_rejected to be yes
     end
 end
 
@@ -1444,10 +1422,17 @@ test "get_filename honors filename* precedence and fallback sanitization across 
     expect C.get_filename({filename: "fallback.txt", filename_star: "UTF-8''%E2%82%AC.txt"}) to be "€.txt"
     expect C.get_filename({filename: "fallback.txt", filename_extended: "€.txt"}) to be "€.txt"
     expect C.get_filename({filename: "raw.txt", filename_star: "UTF-8''"}) to be "raw.txt"
-    expect C.get_filename({filename: "outer%2Fname.txt"}) to be "name.txt"
-    expect C.format_content_disposition("attachment", "€.txt", "..%2F..%2Fetc%2Fpasswd") to be "attachment; filename=\"passwd\"; filename*=UTF-8''%E2%82%AC.txt"
-    expect C.format_content_disposition({filename: "€.txt", fallback: "..%2F..%2Fetc%2Fpasswd"}) to be "attachment; filename=\"passwd\"; filename*=UTF-8''%E2%82%AC.txt"
-    expect C.get_filename("inline", "..%2F..%2Fetc%2Fpasswd") to be "passwd"
+    expect C.get_filename({filename: "outer%2Fname.txt"}) to be "outer%2Fname.txt"
+    expect C.get_filename({filename_raw: "raw.txt", filename: "safe.txt"}) to be "raw.txt"
+    expect C.get_filename({filename_raw: "", filename: "safe.txt"}) to be "safe.txt"
+    expect C.get_filename({filename_raw: "../", filename: "safe.txt"}) to be "safe.txt"
+    expect C.get_filename({filename_raw: "100%2Fsecret.txt", filename: "safe.txt"}) to be "100%2Fsecret.txt"
+    expect C.get_filename({filename_raw: "", filename: "", parameters: {filename: "param.txt"}}) to be "param.txt"
+    expect C.format_content_disposition("attachment", "€.txt", "../etc/passwd") to be "attachment; filename=\"passwd\"; filename*=UTF-8''%E2%82%AC.txt"
+    expect C.format_content_disposition({filename: "€.txt", fallback: "../etc/passwd"}) to be "attachment; filename=\"passwd\"; filename*=UTF-8''%E2%82%AC.txt"
+    expect C.format_content_disposition("attachment", "€.txt", "100%2F.txt") to be "attachment; filename=\"100%252F.txt\"; filename*=UTF-8''%E2%82%AC.txt"
+    expect C.get_filename("inline", "../etc/passwd") to be "passwd"
+    expect C.get_filename("inline", "100%2Fsecret.txt") to be "100%2Fsecret.txt"
 end
 
 test "Unicode NFKC and confusable path characters are rejected before downstream normalization"
@@ -1565,6 +1550,68 @@ test "Unicode NFKC and confusable path characters are rejected before downstream
         end
     end
     expect encoded_fullwidth_rejected to be yes
+
+    // Fullwidth/CJK compatibility and mathematical alphanumeric characters
+    // must not bypass Windows reserved device-name checks after downstream
+    // NFKC normalization.
+    set compat_alnum_codes to [65315, 65327, 65334, 65325, 65313, 65297, 119810, 119822, 119821, 8473, 8544, 9372, 127274]
+    for each code in compat_alnum_codes
+        set ac_ch to bytes.text(wcd_test_utf8_bytes(code))
+        set ac_escaped to wcd_test_percent_utf8(code)
+        expect wcd_test_reject_confusable(".." + ac_ch + ".." + ac_ch + "etc" + ac_ch + "passwd", "forbidden control") to be yes
+        expect wcd_test_reject_confusable("CON" + ac_ch + ".txt", "forbidden control") to be yes
+        set ac_parse_ext_rejected to no
+        try
+            C.parse_content_disposition("attachment; filename*=UTF-8''CON" + ac_escaped + ".txt")
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "forbidden control") and contains(to_text(problem.message), "web_content_disposition") then
+                set ac_parse_ext_rejected to yes
+            end
+        end
+        expect ac_parse_ext_rejected to be yes
+        set ac_decode_rejected to no
+        try
+            C.decode_filename("UTF-8''CON" + ac_escaped + ".txt")
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "forbidden control") then
+                set ac_decode_rejected to yes
+            end
+        end
+        expect ac_decode_rejected to be yes
+        set ac_encode_rejected to no
+        try
+            C.encode_filename("CON" + ac_ch + ".txt")
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "forbidden control") then
+                set ac_encode_rejected to yes
+            end
+        end
+        expect ac_encode_rejected to be yes
+        set ac_format_rejected to no
+        try
+            C.format_content_disposition("attachment", "CON" + ac_ch + ".txt")
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "forbidden control") then
+                set ac_format_rejected to yes
+            end
+        end
+        expect ac_format_rejected to be yes
+        set ac_lookup_rejected to no
+        try
+            C.get_filename("inline", "CON" + ac_ch + ".txt")
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "forbidden control") then
+                set ac_lookup_rejected to yes
+            end
+        end
+        expect ac_lookup_rejected to be yes
+    end
+    set fullwidth_con to bytes.text(wcd_test_utf8_bytes(65315)) + bytes.text(wcd_test_utf8_bytes(65327)) + bytes.text(wcd_test_utf8_bytes(65334)) + ".txt"
+    set fullwidth_com1 to bytes.text(wcd_test_utf8_bytes(65315)) + bytes.text(wcd_test_utf8_bytes(65327)) + bytes.text(wcd_test_utf8_bytes(65325)) + bytes.text(wcd_test_utf8_bytes(65297)) + ".txt"
+    set math_bold_con to bytes.text(wcd_test_utf8_bytes(119810)) + bytes.text(wcd_test_utf8_bytes(119822)) + bytes.text(wcd_test_utf8_bytes(119821)) + ".txt"
+    expect wcd_test_reject_confusable(fullwidth_con, "forbidden control") to be yes
+    expect wcd_test_reject_confusable(fullwidth_com1, "forbidden control") to be yes
+    expect wcd_test_reject_confusable(math_bold_con, "forbidden control") to be yes
 end
 
 test "NFKC compatibility spaces are rejected across parse decode encode format and lookup"
@@ -1675,4 +1722,428 @@ test "decode_filename accepts bare apostrophes in ordinary filenames"
         end
         expect rejected to be yes
     end
+end
+
+test "NFKC compatibility dollar signs cannot hide Windows reserved devices"
+    import web_content_disposition as C
+    to wcd_test_dollar_utf8(code)
+        set out to []
+        if code < 2048 then
+            append("out", 192 + math.floor(code / 64))
+            append("out", 128 + (code % 64))
+        else
+            append("out", 224 + math.floor(code / 4096))
+            append("out", 128 + math.floor((code % 4096) / 64))
+            append("out", 128 + (code % 64))
+        end
+        give back out
+    end
+    to wcd_test_dollar_percent(code)
+        set parts to []
+        for each b in wcd_test_dollar_utf8(code)
+            append("parts", "%" + uppercase(hex.encode([b])))
+        end
+        give back text.join(parts, "")
+    end
+    set dollar_codes to [65129, 65284]
+    set stems to ["CLOCK", "CONIN", "CONOUT"]
+    for each code in dollar_codes
+        set ch to bytes.text(wcd_test_dollar_utf8(code))
+        set pct to wcd_test_dollar_percent(code)
+        for each stem in stems
+            set name to stem + ch
+            set parse_rejected to no
+            try
+                C.parse_content_disposition("attachment; filename=\"" + name + "\"")
+            catch error of Runtime problem
+                if contains(to_text(problem.message), "forbidden control") and contains(to_text(problem.message), "web_content_disposition") then
+                    set parse_rejected to yes
+                end
+            end
+            expect parse_rejected to be yes
+            set ext_rejected to no
+            try
+                C.parse_content_disposition("attachment; filename*=UTF-8''" + stem + pct)
+            catch error of Runtime problem
+                if contains(to_text(problem.message), "forbidden control") and contains(to_text(problem.message), "web_content_disposition") then
+                    set ext_rejected to yes
+                end
+            end
+            expect ext_rejected to be yes
+            set decode_rejected to no
+            try
+                C.decode_filename("UTF-8''" + stem + pct)
+            catch error of Runtime problem
+                if contains(to_text(problem.message), "forbidden control") and contains(to_text(problem.message), "web_content_disposition") then
+                    set decode_rejected to yes
+                end
+            end
+            expect decode_rejected to be yes
+            set encode_rejected to no
+            try
+                C.encode_filename(name)
+            catch error of Runtime problem
+                if contains(to_text(problem.message), "forbidden control") and contains(to_text(problem.message), "web_content_disposition") then
+                    set encode_rejected to yes
+                end
+            end
+            expect encode_rejected to be yes
+            set format_rejected to no
+            try
+                C.format_content_disposition("attachment", name)
+            catch error of Runtime problem
+                if contains(to_text(problem.message), "forbidden control") and contains(to_text(problem.message), "web_content_disposition") then
+                    set format_rejected to yes
+                end
+            end
+            expect format_rejected to be yes
+            set lookup_rejected to no
+            try
+                C.get_filename("inline", name)
+            catch error of Runtime problem
+                if contains(to_text(problem.message), "forbidden control") and contains(to_text(problem.message), "web_content_disposition") then
+                    set lookup_rejected to yes
+                end
+            end
+            expect lookup_rejected to be yes
+        end
+    end
+end
+
+test "length caps precede token scans on every public and overload path"
+    import web_content_disposition as C
+    set chunk to []
+    set index to 0
+    while index < 1024
+        append("chunk", "a")
+        set index to index + 1
+    end
+    set chunk_text to text.join(chunk, "")
+    set huge_chars to []
+    set index to 0
+    while index < 70
+        append("huge_chars", chunk_text)
+        set index to index + 1
+    end
+    set huge_token to text.join(huge_chars, "")
+    expect length(huge_token) to be 71680
+    set mid_chars to []
+    set index to 0
+    while index < 32
+        append("mid_chars", chunk_text)
+        set index to index + 1
+    end
+    set mid_token to text.join(mid_chars, "")
+    expect length(mid_token) to be 32768
+
+    set parse_type_rejected to no
+    try
+        C.parse_content_disposition(mid_token + "; filename=\"a.txt\"")
+    catch error of Runtime problem
+        if contains(to_text(problem.message), "disposition type is too long") and contains(to_text(problem.message), "web_content_disposition") then
+            set parse_type_rejected to yes
+        end
+    end
+    expect parse_type_rejected to be yes
+
+    set parse_name_rejected to no
+    try
+        C.parse_content_disposition("attachment; " + mid_token + "=v")
+    catch error of Runtime problem
+        if contains(to_text(problem.message), "parameter name is too long") and contains(to_text(problem.message), "web_content_disposition") then
+            set parse_name_rejected to yes
+        end
+    end
+    expect parse_name_rejected to be yes
+
+    set format_type_rejected to no
+    try
+        C.format_content_disposition(huge_token, "a.txt")
+    catch error of Runtime problem
+        if contains(to_text(problem.message), "disposition type is too long") and contains(to_text(problem.message), "web_content_disposition") then
+            set format_type_rejected to yes
+        end
+    end
+    expect format_type_rejected to be yes
+
+    set format_options_type_rejected to no
+    try
+        C.format_content_disposition(huge_token, {filename: "a.txt"})
+    catch error of Runtime problem
+        if contains(to_text(problem.message), "disposition type is too long") and contains(to_text(problem.message), "web_content_disposition") then
+            set format_options_type_rejected to yes
+        end
+    end
+    expect format_options_type_rejected to be yes
+
+    set record_type_rejected to no
+    try
+        C.format_content_disposition({type: huge_token, filename: "a.txt"})
+    catch error of Runtime problem
+        if contains(to_text(problem.message), "disposition type is too long") and contains(to_text(problem.message), "web_content_disposition") then
+            set record_type_rejected to yes
+        end
+    end
+    expect record_type_rejected to be yes
+
+    set attach_type_rejected to no
+    try
+        C.is_attachment({type: huge_token})
+    catch error of Runtime problem
+        if contains(to_text(problem.message), "disposition type is too long") and contains(to_text(problem.message), "web_content_disposition") then
+            set attach_type_rejected to yes
+        end
+    end
+    expect attach_type_rejected to be yes
+end
+
+test "decode_filename and parse_content_disposition agree on double-apostrophe ext-values"
+    import web_content_disposition as C
+    set parity_cases to [
+        "bogus''hello world",
+        "bogus''%41",
+        "bogus''abc",
+        "bogus''",
+        "utf16''x.txt"
+    ]
+    for each bad in parity_cases
+        set decode_rejected to no
+        try
+            C.decode_filename(bad)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "charset") and contains(to_text(problem.message), "web_content_disposition") then
+                set decode_rejected to yes
+            end
+        end
+        expect decode_rejected to be yes
+        set parse_rejected to no
+        try
+            C.parse_content_disposition("attachment; filename*=" + bad)
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "charset") and contains(to_text(problem.message), "web_content_disposition") then
+                set parse_rejected to yes
+            end
+        end
+        expect parse_rejected to be yes
+    end
+    expect C.decode_filename("it's John's.txt") to be "it's John's.txt"
+    expect C.decode_filename("a'b'c.txt") to be "a'b'c.txt"
+end
+
+test "NFKC compatibility percent signs cannot compose with percent decoding across APIs"
+    import web_content_disposition as C
+    to wcd_test_np_utf8_bytes(code)
+        set out to []
+        if code < 128 then
+            append("out", code)
+        else if code < 2048 then
+            append("out", 192 + math.floor(code / 64))
+            append("out", 128 + (code % 64))
+        else
+            append("out", 224 + math.floor(code / 4096))
+            append("out", 128 + math.floor((code % 4096) / 64))
+            append("out", 128 + (code % 64))
+        end
+        give back out
+    end
+    to wcd_test_np_percent(code)
+        set parts to []
+        for each b in wcd_test_np_utf8_bytes(code)
+            append("parts", "%" + uppercase(hex.encode([b])))
+        end
+        give back text.join(parts, "")
+    end
+    to wcd_test_np_rejected(call_kind, value)
+        try
+            if call_kind is "parse_header" then
+                C.parse_content_disposition("attachment; filename=\"" + value + "\"")
+            else if call_kind is "parse_ext" then
+                C.parse_content_disposition("attachment; filename*=UTF-8''" + value)
+            else if call_kind is "decode" then
+                C.decode_filename("UTF-8''" + value)
+            else if call_kind is "encode" then
+                C.encode_filename(value)
+            else if call_kind is "format" then
+                C.format_content_disposition("attachment", value)
+            else if call_kind is "get_header" then
+                C.get_filename("attachment; filename=\"" + value + "\"")
+            else if call_kind is "get_fallback" then
+                C.get_filename("inline", value)
+            else if call_kind is "get_record" then
+                C.get_filename({filename: value})
+            end
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "forbidden control") and contains(to_text(problem.message), "web_content_disposition") then
+                give back yes
+            end
+        end
+        give back no
+    end
+    set compat_percents to [65285, 65130]
+    for each code in compat_percents
+        set ch to bytes.text(wcd_test_np_utf8_bytes(code))
+        set pct to wcd_test_np_percent(code)
+        set traversal to ".." + ch + "2F.." + ch + "2Fetc" + ch + "2Fpasswd"
+        set injection to "a" + ch + "0D" + ch + "0A b.txt"
+        set ext_traversal to ".." + pct + "2F.." + pct + "2Fetc" + pct + "2Fpasswd"
+        expect wcd_test_np_rejected("parse_header", traversal) to be yes
+        expect wcd_test_np_rejected("parse_header", injection) to be yes
+        expect wcd_test_np_rejected("parse_ext", ext_traversal) to be yes
+        expect wcd_test_np_rejected("decode", ext_traversal) to be yes
+        expect wcd_test_np_rejected("encode", traversal) to be yes
+        expect wcd_test_np_rejected("format", traversal) to be yes
+        expect wcd_test_np_rejected("get_header", traversal) to be yes
+        expect wcd_test_np_rejected("get_fallback", traversal) to be yes
+        expect wcd_test_np_rejected("get_record", traversal) to be yes
+        expect wcd_test_np_rejected("encode", injection) to be yes
+    end
+end
+
+test "NFKC modifier-letter capitals are rejected across public entry points"
+    import web_content_disposition as C
+    to wcd_test_mc_utf8_bytes(code)
+        set out to []
+        if code < 2048 then
+            append("out", 192 + math.floor(code / 64))
+            append("out", 128 + (code % 64))
+        else
+            append("out", 224 + math.floor(code / 4096))
+            append("out", 128 + math.floor((code % 4096) / 64))
+            append("out", 128 + (code % 64))
+        end
+        give back out
+    end
+    to wcd_test_mc_percent(code)
+        set parts to []
+        for each b in wcd_test_mc_utf8_bytes(code)
+            append("parts", "%" + uppercase(hex.encode([b])))
+        end
+        give back text.join(parts, "")
+    end
+    to wcd_test_mc_rejected(value, pct)
+        try
+            C.parse_content_disposition("attachment; filename=\"" + value + "\"")
+        catch error of Runtime problem
+            if not contains(to_text(problem.message), "forbidden control") then
+                give back no
+            end
+        end
+        try
+            C.parse_content_disposition("attachment; filename*=UTF-8''" + pct)
+        catch error of Runtime problem
+            if not contains(to_text(problem.message), "forbidden control") then
+                give back no
+            end
+        end
+        try
+            C.decode_filename("UTF-8''" + pct)
+        catch error of Runtime problem
+            if not contains(to_text(problem.message), "forbidden control") then
+                give back no
+            end
+        end
+        try
+            C.encode_filename(value)
+        catch error of Runtime problem
+            if not contains(to_text(problem.message), "forbidden control") then
+                give back no
+            end
+        end
+        try
+            C.format_content_disposition("attachment", value)
+        catch error of Runtime problem
+            if not contains(to_text(problem.message), "forbidden control") then
+                give back no
+            end
+        end
+        try
+            C.get_filename("inline", value)
+        catch error of Runtime problem
+            if not contains(to_text(problem.message), "forbidden control") then
+                give back no
+            end
+        end
+        try
+            C.get_filename({filename: value})
+        catch error of Runtime problem
+            if not contains(to_text(problem.message), "forbidden control") then
+                give back no
+            end
+        end
+        give back yes
+    end
+    set modifier_caps to [42994, 42995, 42996]
+    for each code in modifier_caps
+        set ch to bytes.text(wcd_test_mc_utf8_bytes(code))
+        set pct to wcd_test_mc_percent(code)
+        expect wcd_test_mc_rejected(ch + "ON.txt", pct + "ON.txt") to be yes
+        expect wcd_test_mc_rejected(ch + "OM1.txt", pct + "OM1.txt") to be yes
+        expect wcd_test_mc_rejected(ch + "LOCK$", pct + "LOCK$") to be yes
+    end
+end
+
+test "BCP 47 numeric and extended language subtags are accepted while malformed tags fail"
+    import web_content_disposition as C
+    set valid_tags to [
+        "es-419",
+        "de-1996",
+        "zh-Hant-TW",
+        "en-US-u-ca-gregory",
+        "sl-rozaj-biske-1994",
+        "x-private",
+        "i-klingon",
+        "en-GB-oed"
+    ]
+    for each tag in valid_tags
+        expect C.decode_filename("UTF-8'" + tag + "'%E2%82%AC.txt") to be "€.txt"
+        set parsed to C.parse_content_disposition("attachment; filename*=UTF-8'" + tag + "'%E2%82%AC.txt")
+        expect parsed.filename to be "€.txt"
+        expect parsed.filename_star to be "UTF-8''%E2%82%AC.txt"
+    end
+    set invalid_tags to ["es-41", "de-19", "en-US-u", "en-x", "123", "en-1a2"]
+    for each tag in invalid_tags
+        set decode_rejected to no
+        try
+            C.decode_filename("UTF-8'" + tag + "'%E2%82%AC.txt")
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "language tag") and contains(to_text(problem.message), "web_content_disposition") then
+                set decode_rejected to yes
+            end
+        end
+        expect decode_rejected to be yes
+        set parse_rejected to no
+        try
+            C.parse_content_disposition("attachment; filename*=UTF-8'" + tag + "'%E2%82%AC.txt")
+        catch error of Runtime problem
+            if contains(to_text(problem.message), "language tag") then
+                set parse_rejected to yes
+            end
+        end
+        expect parse_rejected to be yes
+    end
+end
+
+test "literal percent-encoded filenames round trip distinctly through every API"
+    import web_content_disposition as C
+    set literal_name to "100%2Fsecret.txt"
+    set encoded to C.encode_filename(literal_name)
+    expect encoded to be "UTF-8''100%252Fsecret.txt"
+    expect encoded is not C.encode_filename("secret.txt") to be yes
+    expect C.decode_filename(encoded) to be literal_name
+    expect C.decode_filename("UTF-8''100%252Fsecret.txt") to be literal_name
+    set parsed_ext to C.parse_content_disposition("attachment; filename*=UTF-8''100%252Fsecret.txt")
+    expect parsed_ext.filename to be literal_name
+    expect parsed_ext.filename_star to be "UTF-8''100%252Fsecret.txt"
+    expect C.get_filename(parsed_ext) to be literal_name
+    set header to C.format_content_disposition("attachment", literal_name)
+    expect header to be "attachment; filename=\"100%252Fsecret.txt\""
+    set parsed_header to C.parse_content_disposition(header)
+    expect parsed_header.filename to be literal_name
+    expect C.get_filename(header) to be literal_name
+    expect C.get_filename(parsed_header) to be literal_name
+    set unicode_name to "€100%2F.txt"
+    set unicode_header to C.format_content_disposition("attachment", unicode_name)
+    expect unicode_header to be "attachment; filename=\"?100%252F.txt\"; filename*=UTF-8''%E2%82%AC100%252F.txt"
+    expect C.parse_content_disposition(unicode_header).filename to be unicode_name
+    expect C.get_filename(unicode_header) to be unicode_name
 end
