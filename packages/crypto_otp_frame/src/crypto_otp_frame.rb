@@ -8,6 +8,8 @@ module crypto_otp_frame
     set _of_max_secret_characters to 4096
     set _of_max_label_characters to 1024
     set _of_max_uri_component_characters to 4096
+    set _of_max_uri_characters to 16384
+    set _of_max_byte_list_length to 4096
     set _of_max_batch_code_length to 10
 
     to _of_fail(reason)
@@ -49,6 +51,47 @@ module crypto_otp_frame
             _of_fail(label + " exceeds the safe integer range supported by Redblue")
         end
         give back of_rc_value
+    end
+
+    to _of_parse_decimal_integer(value, label)
+        if not is_text(value) then
+            _of_fail(label + " must be a decimal integer")
+        end
+        if length(value) > _of_max_period_digits then
+            _of_fail(label + " must not exceed " + to_text(_of_max_period_digits) + " digits")
+        end
+        if length(value) is 0 then
+            _of_fail(label + " must not be empty")
+        end
+        set of_pdi_index to 0
+        while of_pdi_index < length(value)
+            if text.index_of("0123456789", text.slice(value, of_pdi_index, 1)) is nothing then
+                _of_fail(label + " must contain only decimal digits")
+            end
+            set of_pdi_index to of_pdi_index + 1
+        end
+        give back to_number(value)
+    end
+
+    to _of_parse_counter_text(value, label)
+        set of_pct_value to _of_parse_decimal_integer(trim(value), label)
+        give back _of_require_counter(of_pct_value, label)
+    end
+
+    to _of_require_timestamp(value, label)
+        if not is_number(value) then
+            _of_fail(label + " must be a number")
+        end
+        if not _of_is_finite_number(value) then
+            _of_fail(label + " must be finite")
+        end
+        if value < 0 then
+            _of_fail(label + " must not be negative")
+        end
+        if value > 9007199254740991 then
+            _of_fail(label + " exceeds the safe integer range supported by Redblue")
+        end
+        give back value
     end
 
     to _of_require_digits(value)
@@ -110,6 +153,9 @@ module crypto_otp_frame
         end
         if not is_list(value) then
             _of_fail("data must be text or a list of byte values")
+        end
+        if length(value) > _of_max_byte_list_length then
+            _of_fail("byte list must not exceed " + to_text(_of_max_byte_list_length) + " elements")
         end
         set of_tb_bytes to []
         set of_tb_index to 0
@@ -581,6 +627,9 @@ module crypto_otp_frame
 
     to _of_secret_bytes(value)
         if is_list(value) then
+            if length(value) > _of_max_secret_characters then
+                _of_fail("secret must not exceed " + to_text(_of_max_secret_characters) + " bytes")
+            end
             give back _of_to_bytes(value)
         end
         if not is_text(value) then
@@ -722,6 +771,9 @@ module crypto_otp_frame
         if length(value) is 0 then
             give back no
         end
+        if length(value) > _of_max_byte_list_length then
+            give back no
+        end
         set of_ibl_index to 0
         while of_ibl_index < length(value)
             if not _of_is_byte(value[of_ibl_index]) then
@@ -825,19 +877,15 @@ module crypto_otp_frame
             set of_cs_t0 to 0
         end
         if is_text(of_cs_timestamp) then
-            set of_cs_timestamp to to_number(trim(of_cs_timestamp))
+            set of_cs_timestamp to _of_parse_decimal_integer(trim(of_cs_timestamp), "timestamp")
         end
-        if not is_number(of_cs_timestamp) then
-            _of_fail("timestamp must be a number")
-        end
-        if not _of_is_finite_number(of_cs_timestamp) then
-            _of_fail("timestamp must be finite")
-        end
+        set of_cs_timestamp to _of_require_timestamp(of_cs_timestamp, "timestamp")
         set of_cs_period to _of_require_period(of_cs_period)
         set of_cs_t0 to _of_require_counter(of_cs_t0, "t0")
-        if of_cs_period is not 0 then
-            give back _of_require_counter(math.floor((of_cs_timestamp - of_cs_t0) / of_cs_period), "counter")
+        if of_cs_timestamp < of_cs_t0 then
+            _of_fail("timestamp must not be earlier than t0")
         end
+        give back _of_require_counter(math.floor((of_cs_timestamp - of_cs_t0) / of_cs_period), "counter")
     end
 
     to hotp(secret, counter, digits, algorithm)
@@ -989,12 +1037,13 @@ module crypto_otp_frame
         set of_vwc_index to 0
         while of_vwc_index < length(expected)
             set of_vwc_entry to expected[of_vwc_index]
-            if is_text(of_vwc_entry) or is_number(of_vwc_entry) then
-                set of_vwc_expected to _of_verification_code(of_vwc_entry, digits)
-                if of_vwc_expected is not nothing then
-                    if _of_constant_time_equal(of_vwc_code, of_vwc_expected) then
-                        give back yes
-                    end
+            if not (is_text(of_vwc_entry) or is_number(of_vwc_entry)) then
+                _of_fail("batch codes must contain only numbers or digit strings")
+            end
+            set of_vwc_expected to _of_verification_code(of_vwc_entry, digits)
+            if of_vwc_expected is not nothing then
+                if _of_constant_time_equal(of_vwc_code, of_vwc_expected) then
+                    give back yes
                 end
             end
             set of_vwc_index to of_vwc_index + 1
@@ -1047,33 +1096,42 @@ module crypto_otp_frame
             end
         end
         if is_text(of_rc_counter) then
-            set of_rc_counter to to_number(trim(of_rc_counter))
+            set of_rc_counter to _of_parse_decimal_integer(trim(of_rc_counter), "counter")
         end
         give back _of_require_counter(of_rc_counter, "counter")
     end
 
+    to _of_normalize_verify_args(secret, code)
+        set of_nva_secret to secret
+        set of_nva_code to code
+        set of_nva_reversed to no
+        if is_record(of_nva_code) then
+            if "secret" is in keys(of_nva_code) then
+                set of_nva_code to of_nva_code.secret
+                set of_nva_reversed to yes
+            else if "codes" is in keys(of_nva_code) then
+                set of_nva_code to of_nva_code.codes
+            else if "expected" is in keys(of_nva_code) then
+                set of_nva_code to of_nva_code.expected
+            end
+        end
+        if not of_nva_reversed and (is_number(of_nva_secret) or is_text(of_nva_secret)) and _of_is_byte_list(of_nva_code) then
+            if length(of_nva_code) > _of_max_batch_code_length then
+                set of_nva_reversed to yes
+            end
+        end
+        if of_nva_reversed and (is_number(of_nva_secret) or is_text(of_nva_secret)) then
+            set of_nva_swap to of_nva_secret
+            set of_nva_secret to of_nva_code
+            set of_nva_code to of_nva_swap
+        end
+        give back {secret: of_nva_secret, code: of_nva_code}
+    end
+
     to verify_window(secret, code, counter, window, digits, algorithm)
-        set of_vw_reversed to no
-        if is_record(code) then
-            if "secret" is in keys(code) then
-                set code to code.secret
-                set of_vw_reversed to yes
-            else if "codes" is in keys(code) then
-                set code to code.codes
-            else if "expected" is in keys(code) then
-                set code to code.expected
-            end
-        end
-        if not of_vw_reversed and (is_number(secret) or is_text(secret)) and _of_is_byte_list(code) then
-            if length(code) > _of_max_batch_code_length then
-                set of_vw_reversed to yes
-            end
-        end
-        if of_vw_reversed and (is_number(secret) or is_text(secret)) then
-            set of_vw_swap_secret to secret
-            set secret to code
-            set code to of_vw_swap_secret
-        end
+        set of_vw_args to _of_normalize_verify_args(secret, code)
+        set secret to of_vw_args.secret
+        set code to of_vw_args.code
         if is_number(secret) and is_number(code) and is_number(counter) then
             if window is not nothing or digits is not nothing or algorithm is not nothing then
                 _of_fail("numeric counter verification does not support window, digits, or algorithm arguments")
@@ -1087,6 +1145,9 @@ module crypto_otp_frame
             give back no
         end
         if (is_text(secret) or is_number(secret)) and is_list(code) then
+            if length(code) > _of_max_batch_code_length then
+                _of_fail("batch code list must not exceed " + to_text(_of_max_batch_code_length) + " codes")
+            end
             set of_vw_is_code_list to yes
             if length(code) > 0 then
                 if not (is_text(code[0]) or is_number(code[0])) then
@@ -1188,6 +1249,9 @@ module crypto_otp_frame
     end
 
     to verify_window_detail(secret, code, counter, window, digits, algorithm)
+        set of_vwd_args to _of_normalize_verify_args(secret, code)
+        set secret to of_vwd_args.secret
+        set code to of_vwd_args.code
         set of_vwd_window to 1
         set of_vwd_digits to 6
         set of_vwd_algorithm to "SHA1"
@@ -1294,6 +1358,9 @@ module crypto_otp_frame
         if not is_text(value) then
             _of_fail("URI component must be text")
         end
+        if length(value) > _of_max_uri_characters then
+            _of_fail("URI component must not exceed " + to_text(_of_max_uri_characters) + " characters")
+        end
         set of_udb_bytes to []
         set of_udb_index to 0
         while of_udb_index < length(value)
@@ -1346,6 +1413,9 @@ module crypto_otp_frame
     end
 
     to _of_clean_query(value)
+        if length(value) > _of_max_uri_characters then
+            _of_fail("URI query must not exceed " + to_text(_of_max_uri_characters) + " characters")
+        end
         set of_cq_text to trim(value)
         if starts_with(of_cq_text, "?") then
             set of_cq_text to text.slice(of_cq_text, 1, length(of_cq_text) - 1)
@@ -1371,6 +1441,9 @@ module crypto_otp_frame
     end
 
     to _of_query_period(query)
+        if length(query) > _of_max_uri_characters then
+            _of_fail("URI query must not exceed " + to_text(_of_max_uri_characters) + " characters")
+        end
         set of_qp_pairs to split(query, "&")
         set of_qp_index to 0
         while of_qp_index < length(of_qp_pairs)
@@ -1390,39 +1463,51 @@ module crypto_otp_frame
     end
 
     to _of_period_from_text(value, default_period)
+        if length(value) > _of_max_uri_characters then
+            _of_fail("period URI must not exceed " + to_text(_of_max_uri_characters) + " characters")
+        end
         set of_pft_text to trim(value)
         if length(of_pft_text) is 0 then
             _of_fail("period input must not be empty")
         end
-        if text.index_of(of_pft_text, "?") is not nothing then
-            set of_pft_query to text.slice(of_pft_text, text.index_of(of_pft_text, "?") + 1, length(of_pft_text) - text.index_of(of_pft_text, "?") - 1)
-            set of_pft_period to _of_query_period(_of_clean_query(of_pft_query))
+        set of_pft_effective to of_pft_text
+        set of_pft_hash to text.index_of(of_pft_text, "#")
+        if of_pft_hash is not nothing then
+            set of_pft_effective to text.slice(of_pft_text, 0, of_pft_hash)
+        end
+        set of_pft_question to text.index_of(of_pft_effective, "?")
+        if of_pft_question is not nothing then
+            set of_pft_query to text.slice(of_pft_effective, of_pft_question + 1, length(of_pft_effective) - of_pft_question - 1)
+            set of_pft_period to _of_query_period(of_pft_query)
             if of_pft_period is nothing then
                 give back default_period
             end
             give back of_pft_period
         end
-        if text.index_of(of_pft_text, "=") is not nothing then
-            set of_pft_period to _of_query_period(_of_clean_query(of_pft_text))
-            if of_pft_period is nothing then
-                give back default_period
-            end
-            give back of_pft_period
-        end
-        if text.index_of(of_pft_text, "://") is not nothing then
+        if text.index_of(of_pft_effective, "://") is not nothing then
             give back default_period
         end
-        if length(of_pft_text) > _of_max_period_digits then
+        if text.index_of(of_pft_effective, "=") is not nothing then
+            set of_pft_period to _of_query_period(of_pft_effective)
+            if of_pft_period is nothing then
+                give back default_period
+            end
+            give back of_pft_period
+        end
+        if length(of_pft_effective) is 0 then
+            _of_fail("period input must not be empty")
+        end
+        if length(of_pft_effective) > _of_max_period_digits then
             _of_fail("period must not exceed " + to_text(_of_max_period_digits) + " digits")
         end
         set of_pft_index to 0
-        while of_pft_index < length(of_pft_text)
-            if text.index_of("0123456789", text.slice(of_pft_text, of_pft_index, 1)) is nothing then
+        while of_pft_index < length(of_pft_effective)
+            if text.index_of("0123456789", text.slice(of_pft_effective, of_pft_index, 1)) is nothing then
                 _of_fail("period must be a whole number of seconds or an otpauth URI")
             end
             set of_pft_index to of_pft_index + 1
         end
-        give back to_number(of_pft_text)
+        give back to_number(of_pft_effective)
     end
 
     to parse_period(uri, default_period)
@@ -1457,6 +1542,9 @@ module crypto_otp_frame
         end
         if not is_text(of_pp_input) then
             _of_fail("period input must be text, a number, or a record")
+        end
+        if length(of_pp_input) > _of_max_uri_characters then
+            _of_fail("period URI must not exceed " + to_text(_of_max_uri_characters) + " characters")
         end
         if length(trim(of_pp_input)) is 0 then
             _of_fail("period input must not be empty")
