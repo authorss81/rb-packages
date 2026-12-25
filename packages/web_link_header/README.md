@@ -31,16 +31,24 @@ set links to L.parse_link_header("<https://a/x>; rel=\"next\", </b>; rel=prev")
 // links[1].uri  => "/b"
 ```
 
-Malformed angle brackets, unterminated quotes, invalid percent escapes, and
-CR/LF/NUL header injection raise a catchable Redblue runtime error.
+Malformed angle brackets, unterminated quotes, invalid percent escapes,
+double-encoded traversal escapes, dot segments carrying matrix parameters
+(`.;x`, `..;x`, including `%3b` forms), dangerous URI schemes (`javascript:`,
+`data:`, `file:`, `blob:`, `vbscript:`, and similar script/document schemes),
+and CR/LF/NUL header injection raise a catchable Redblue runtime error. RFC-valid
+literal `%25` escapes are accepted and preserved.
 
 ### `format_link_header(links, base)`
 
 Serializes one link record or a list of link records. Values are emitted as
 tokens when safe and quoted with backslash escaping otherwise. An optional base
 URL resolves relative URIs before writing; `nothing` or an empty string base
-means no resolution. Injection characters and invalid percent escapes are
-rejected.
+means no resolution. Injection characters, invalid percent escapes, matrix-parameter
+dot segments, and dangerous URI schemes are rejected. A record carrying only
+`rels` (or `rels` alongside `rel`) formats its relation list losslessly;
+inconsistent `rel`/`rels` pairs are rejected. Bare parameters (`bare: yes`)
+must not carry a non-empty value. A non-empty base URL is syntax-validated even
+when formatting an empty or `nothing` link list.
 
 ```redblue
 L.format_link_header(links)
@@ -60,7 +68,8 @@ Returns `yes` when any link carries the relation, otherwise `no`.
 
 Reads one parameter from a link record (or the first link of a header string).
 Parameter names are matched case-insensitively. The optional fallback is
-returned when the parameter is absent.
+returned when the parameter is absent; an explicitly present empty `rel`,
+`title`, or `type` field returns the empty string.
 
 ### `resolve_link_url(link, base)`
 

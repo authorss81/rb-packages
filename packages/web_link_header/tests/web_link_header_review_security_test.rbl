@@ -163,8 +163,8 @@ test "web_link_header: encoded traversal normalizes and encoded controls are rej
         end
         expect rejected to be yes
     end
-    set still_ok to L.parse_link_header("<https://a/%41%C3%A9%2F>; rel=next")
-    expect still_ok[0].uri to be "https://a/%41%C3%A9%2F"
+    set still_ok to L.parse_link_header("<https://a/%41%C3%A9>; rel=next")
+    expect still_ok[0].uri to be "https://a/%41%C3%A9"
 end
 
 test "web_link_header: relation lookups enforce caps and has_link_rel short-circuits"
@@ -172,7 +172,7 @@ test "web_link_header: relation lookups enforce caps and has_link_rel short-circ
     set too_many_links to []
     set i to 0
     while i < 1025
-        set too_many_links to push(too_many_links, {uri: "https://a/x", rel: "next"})
+        append("too_many_links", {uri: "https://a/x", rel: "next"})
         set i to i + 1
     end
     set rejected to no
@@ -196,7 +196,7 @@ test "web_link_header: relation lookups enforce caps and has_link_rel short-circ
     set many_rels to []
     set i to 0
     while i < 1025
-        set many_rels to push(many_rels, "next")
+        append("many_rels", "next")
         set i to i + 1
     end
     set heavy_link to {uri: "https://a/x", rels: many_rels}
@@ -244,7 +244,8 @@ test "web_link_header: rejects empty hosts and malformed IP literals"
         "https://[1::2::3]/",
         "https://[1:2:3:4:5:6:1.2.3.256]/",
         "https://[1:2:3:4:5:6:01.2.3.4]/",
-        "https://[v1.foo]/"
+        "https://[v1.]/",
+        "https://[v1.foo%41]/"
     ]
     for each bad in bad_uris
         set parse_rejected to no
@@ -279,7 +280,10 @@ test "web_link_header: rejects empty hosts and malformed IP literals"
         "https://[1:2:3:4:5:6:7:8]/x",
         "https://[::ffff:192.0.2.1]/x",
         "https://[1:2:3:4:5:6:1.2.3.4]/x",
-        "https://[v1.fe80::a]/x"
+        "https://[v1.fe80::a]/x",
+        "https://[v1.foo]/x",
+        "https://[v1.a-b_c~d.e!$&'()*+,;=:]/x",
+        "https://[V1.Foo]/x"
     ]
     for each good in good_uris
         set links to L.parse_link_header("<" + good + ">; rel=next")
@@ -292,14 +296,57 @@ test "web_link_header: rejects // path-to-authority injection and encoded path s
     import web_link_header as L
     set base to "https://base.example/a/b"
     set injected to "http:/a/..//evil.example/x"
-    set rejected to no
-    try
-        L.resolve_link_url(injected, base)
-    catch error of Runtime problem
-        set rejected to yes
-        expect contains(to_text(problem.message), "web_link_header") to be yes
+    set bad_injected to [
+        injected,
+        injected + "?q=1",
+        injected + "#frag",
+        "/a/..//evil.example/x",
+        "a/..//evil.example/x",
+        "/./a/..//evil.example/x",
+        "/a/b/../../..//evil.example/x"
+    ]
+    for each bad in bad_injected
+        set rejected to no
+        try
+            L.resolve_link_url(bad, base)
+        catch error of Runtime problem
+            set rejected to yes
+            expect contains(to_text(problem.message), "web_link_header") to be yes
+        end
+        expect rejected to be yes
+
+        set rejected to no
+        try
+            L.parse_link_header("<" + bad + ">; rel=next")
+        catch error of Runtime problem
+            set rejected to yes
+            expect contains(to_text(problem.message), "web_link_header") to be yes
+        end
+        expect rejected to be yes
+
+        set rejected to no
+        try
+            L.format_link_header([{uri: bad, rel: "next"}])
+        catch error of Runtime problem
+            set rejected to yes
+            expect contains(to_text(problem.message), "web_link_header") to be yes
+        end
+        expect rejected to be yes
     end
-    expect rejected to be yes
+    // Parse -> format parity: accepted references remain stable and rejected
+    // references are rejected on both sides of the boundary.
+    set safe_links to L.parse_link_header("<https://a/./x>; rel=next")
+    expect length(safe_links) to be 1
+    expect L.format_link_header(safe_links) to be "<https://a/./x>; rel=next"
+    set parsed_injected to nothing
+    set parse_failed to no
+    try
+        set parsed_injected to L.parse_link_header("<" + injected + ">; rel=next")
+    catch error of Runtime problem
+        set parse_failed to yes
+    end
+    expect parse_failed to be yes
+    expect parsed_injected to be nothing
 
     set bad_paths to [
         "/%2f..%2fsecret",
@@ -449,6 +496,42 @@ test "web_link_header: rejects percent-encoded authority and host delimiters"
         expect resolve_rejected to be yes
     end
     expect L.format_link_header([{uri: "https://a/%40/x", rel: "next"}]) to be "<https://a/%40/x>; rel=next"
+
+    set encoded_host_uris to [
+        "https://evil%2ecom/",
+        "https://evil%2Ecom/",
+        "https://evil%2e%2ecom/",
+        "https://%65vil.com/",
+        "https://evil%2dhost.com/",
+        "https://evil%41host.com/path",
+        "https://user@evil%2ecom:443/path"
+    ]
+    for each bad in encoded_host_uris
+        set parse_rejected to no
+        try
+            L.parse_link_header("<" + bad + ">; rel=next")
+        catch error of Runtime problem
+            set parse_rejected to yes
+            expect contains(to_text(problem.message), "web_link_header") to be yes
+        end
+        expect parse_rejected to be yes
+
+        set format_rejected to no
+        try
+            L.format_link_header([{uri: bad, rel: "next"}])
+        catch error of Runtime problem
+            set format_rejected to yes
+        end
+        expect format_rejected to be yes
+
+        set resolve_rejected to no
+        try
+            L.resolve_link_url(bad, "https://example.com/")
+        catch error of Runtime problem
+            set resolve_rejected to yes
+        end
+        expect resolve_rejected to be yes
+    end
 end
 
 test "web_link_header: relation token caps apply across parse, format, and direct lookup"
@@ -456,7 +539,7 @@ test "web_link_header: relation token caps apply across parse, format, and direc
     set tokens to []
     set i to 0
     while i < 1025
-        set tokens to push(tokens, "next")
+        append("tokens", "next")
         set i to i + 1
     end
     set huge_rel to text.join(tokens, " ")
@@ -511,7 +594,7 @@ test "web_link_header: get_link_param enforces parameter count and value bounds"
     set many_params to []
     set i to 0
     while i < 129
-        set many_params to push(many_params, {name: "p" + to_text(i), value: "v"})
+        append("many_params", {name: "p" + to_text(i), value: "v"})
         set i to i + 1
     end
     set rejected to no
@@ -545,4 +628,224 @@ test "web_link_header: nil link formatting still validates the base argument"
 
     expect L.format_link_header(nothing, nothing) to be ""
     expect L.format_link_header(nothing, "") to be ""
+end
+
+test "web_link_header: formatter enforces aggregate relation token cap across duplicate rel params"
+    import web_link_header as L
+    set tokens to []
+    set i to 0
+    while i < 600
+        append("tokens", "next")
+        set i to i + 1
+    end
+    set rel_a to text.join(tokens, " ")
+    set tokens to []
+    set i to 0
+    while i < 600
+        append("tokens", "prev")
+        set i to i + 1
+    end
+    set rel_b to text.join(tokens, " ")
+    set rejected to no
+    try
+        L.format_link_header([{uri: "https://a/x", params: [{name: "rel", value: rel_a, bare: no}, {name: "rel", value: rel_b, bare: no}]}])
+    catch error of Runtime problem
+        set rejected to yes
+        expect contains(to_text(problem.message), "too many relation values") to be yes
+    end
+    expect rejected to be yes
+
+    set tokens to []
+    set i to 0
+    while i < 513
+        append("tokens", "next")
+        set i to i + 1
+    end
+    set rel_c to text.join(tokens, " ")
+    set tokens to []
+    set i to 0
+    while i < 512
+        append("tokens", "prev")
+        set i to i + 1
+    end
+    set rel_d to text.join(tokens, " ")
+    set rejected to no
+    try
+        L.format_link_header([{uri: "https://a/x", params: [{name: "rel", value: rel_c, bare: no}, {name: "rel", value: rel_d, bare: no}]}])
+    catch error of Runtime problem
+        set rejected to yes
+        expect contains(to_text(problem.message), "too many relation values") to be yes
+    end
+    expect rejected to be yes
+
+    set tokens to []
+    set i to 0
+    while i < 512
+        append("tokens", "next")
+        set i to i + 1
+    end
+    set rel_e to text.join(tokens, " ")
+    set formatted to L.format_link_header([{uri: "https://a/x", params: [{name: "rel", value: rel_e, bare: no}, {name: "rel", value: rel_d, bare: no}]}])
+    set parsed to L.parse_link_header(formatted)
+    expect length(parsed) to be 1
+    expect length(parsed[0].rels) to be 1024
+end
+
+test "web_link_header: base URL dot segments are normalized and encoded separators rejected"
+    import web_link_header as L
+    set encoded_base to "https://example.com/a/%2e%2e/secret"
+    expect L.resolve_link_url("#x", encoded_base) to be "https://example.com/secret#x"
+    expect L.resolve_link_url("", encoded_base) to be "https://example.com/secret"
+    expect L.resolve_link_url("?q=1", encoded_base) to be "https://example.com/secret?q=1"
+    expect L.format_link_header([{uri: "", rel: "next"}], encoded_base) to be "<https://example.com/secret>; rel=next"
+    set literal_base to "https://example.com/a/../secret"
+    expect L.resolve_link_url("#x", literal_base) to be "https://example.com/secret#x"
+    expect L.format_link_header([{uri: "?q=1", rel: "next"}], literal_base) to be "<https://example.com/secret?q=1>; rel=next"
+    set bad_bases to [
+        "https://example.com/a%2f..%2fsecret",
+        "https://example.com/a%5c..%5csecret",
+        "https://example.com/a/%2e%2e/secret?ok=1"
+    ]
+    for each bad_base in bad_bases
+        if contains(bad_base, "%2f") or contains(bad_base, "%5c") then
+            set rejected to no
+            try
+                L.resolve_link_url("#x", bad_base)
+            catch error of Runtime problem
+                set rejected to yes
+                expect contains(to_text(problem.message), "percent-encoded separator") to be yes
+            end
+            expect rejected to be yes
+            set rejected to no
+            try
+                L.format_link_header([{uri: "", rel: "next"}], bad_base)
+            catch error of Runtime problem
+                set rejected to yes
+                expect contains(to_text(problem.message), "percent-encoded separator") to be yes
+            end
+            expect rejected to be yes
+        else
+            // Percent-encoded dot segments in the base path normalize away
+            // even when the base carries a query string.
+            expect L.resolve_link_url("#x", bad_base) to be "https://example.com/secret?ok=1#x"
+        end
+    end
+end
+
+test "web_link_header: parse rejects encoded traversal consistently with format and resolve"
+    import web_link_header as L
+    set base to "https://example.com/a/b/index.html"
+    set bad_paths to [
+        "/%2e%2e/%2fsecret",
+        "/a/%2e%2e/b",
+        "/%2e/secret",
+        "/x%2f..%2fsecret",
+        "/x%5c..%5csecret",
+        "/a/%2E%2e/b"
+    ]
+    for each bad in bad_paths
+        set parse_rejected to no
+        try
+            L.parse_link_header("<" + bad + ">; rel=next")
+        catch error of Runtime problem
+            set parse_rejected to yes
+            expect contains(to_text(problem.message), "web_link_header") to be yes
+        end
+        expect parse_rejected to be yes
+
+        set format_rejected to no
+        try
+            L.format_link_header([{uri: bad, rel: "next"}])
+        catch error of Runtime problem
+            set format_rejected to yes
+        end
+        expect format_rejected to be yes
+    end
+    expect L.parse_link_header("<https://a/%41%C3%A9>; rel=next")[0].uri to be "https://a/%41%C3%A9"
+    expect L.parse_link_header("<https://a/%E2%82%AC>; rel=next")[0].uri to be "https://a/%E2%82%AC"
+    expect L.parse_link_header("<https://a/%F0%9F%98%80>; rel=next")[0].uri to be "https://a/%F0%9F%98%80"
+end
+
+test "web_link_header: overlong, malformed, and double-encoded UTF-8 percent escapes are rejected"
+    import web_link_header as L
+    set base to "https://example.com/a/b"
+    set overlong_uris to [
+        "/%C0%AF",
+        "/%C0%AE",
+        "/%C1%9C",
+        "/%E0%80%AE",
+        "/%F0%80%80%AE"
+    ]
+    for each bad in overlong_uris
+        set parse_rejected to no
+        try
+            L.parse_link_header("<" + bad + ">; rel=next")
+        catch error of Runtime problem
+            set parse_rejected to yes
+            expect contains(to_text(problem.message), "overlong") to be yes
+        end
+        expect parse_rejected to be yes
+
+        set format_rejected to no
+        try
+            L.format_link_header([{uri: bad, rel: "next"}])
+        catch error of Runtime problem
+            set format_rejected to yes
+            expect contains(to_text(problem.message), "overlong") to be yes
+        end
+        expect format_rejected to be yes
+
+        set resolve_rejected to no
+        try
+            L.resolve_link_url(bad, base)
+        catch error of Runtime problem
+            set resolve_rejected to yes
+            expect contains(to_text(problem.message), "overlong") to be yes
+        end
+        expect resolve_rejected to be yes
+    end
+    set double_uris to [
+        "/%252e%252e/secret",
+        "/%252f..%252fsecret",
+        "/%255c..%255csecret",
+        "/%25%32%65%25%32%65/secret"
+    ]
+    for each bad in double_uris
+        set parse_rejected to no
+        try
+            L.parse_link_header("<" + bad + ">; rel=next")
+        catch error of Runtime problem
+            set parse_rejected to yes
+            expect contains(to_text(problem.message), "double-encoded") to be yes
+        end
+        expect parse_rejected to be yes
+
+        set format_rejected to no
+        try
+            L.format_link_header([{uri: bad, rel: "next"}])
+        catch error of Runtime problem
+            set format_rejected to yes
+            expect contains(to_text(problem.message), "double-encoded") to be yes
+        end
+        expect format_rejected to be yes
+
+        set resolve_rejected to no
+        try
+            L.resolve_link_url(bad, base)
+        catch error of Runtime problem
+            set resolve_rejected to yes
+            expect contains(to_text(problem.message), "double-encoded") to be yes
+        end
+        expect resolve_rejected to be yes
+    end
+    set malformed to ["/%C3", "/%C3%28", "/%80", "/%FF", "/%ED%A0%80"]
+    for each bad in malformed
+        set parse_rejected to no
+        try
+            L.parse_link_header("<" + bad + ">; rel=next")
+        catch error of Runtime problem
+            set parse_rejected to yes
+        end
+        expect parse_rejected to be yes
+    end
 end

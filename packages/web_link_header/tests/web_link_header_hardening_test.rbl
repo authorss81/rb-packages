@@ -57,8 +57,8 @@ end
 
 test "web_link_header: percent boundary and non-ASCII percent encoding handling"
     import web_link_header as L
-    set good to L.parse_link_header("<https://a/%41%C3%A9%2F>; rel=next")
-    expect good[0].uri to be "https://a/%41%C3%A9%2F"
+    set good to L.parse_link_header("<https://a/%41%C3%A9>; rel=next")
+    expect good[0].uri to be "https://a/%41%C3%A9"
     set bad_uris to ["https://a/%", "https://a/%2", "https://a/%G0", "https://a/%2G", "https://a/café/%41"]
     for each bad in bad_uris
         set rejected to no
@@ -87,7 +87,7 @@ test "web_link_header: parse and format enforce byte-length header caps includin
     set chunks to []
     set i to 0
     while i < 66
-        set chunks to push(chunks, chunk)
+        append("chunks", chunk)
         set i to i + 1
     end
     set big to text.join(chunks, "")
@@ -118,7 +118,7 @@ test "web_link_header: parse and format enforce byte-length header caps includin
     set u_chunks to []
     set i to 0
     while i < 33
-        set u_chunks to push(u_chunks, u_chunk)
+        append("u_chunks", u_chunk)
         set i to i + 1
     end
     set unicode_pad to text.join(u_chunks, "")
@@ -146,7 +146,7 @@ test "web_link_header: parse and format enforce link and parameter count caps"
     set links to []
     set i to 0
     while i < 1025
-        set links to push(links, "<https://a/x>; rel=next")
+        append("links", "<https://a/x>; rel=next")
         set i to i + 1
     end
     set big_header to text.join(links, ", ")
@@ -162,7 +162,7 @@ test "web_link_header: parse and format enforce link and parameter count caps"
     set records to []
     set i to 0
     while i < 1025
-        set records to push(records, {uri: "https://a/x", rel: "next"})
+        append("records", {uri: "https://a/x", rel: "next"})
         set i to i + 1
     end
     set rejected to no
@@ -192,7 +192,7 @@ test "web_link_header: parse and format enforce link and parameter count caps"
     set params_list to []
     set i to 0
     while i < 129
-        set params_list to push(params_list, {name: "p" + to_text(i), value: "v", bare: no})
+        append("params_list", {name: "p" + to_text(i), value: "v", bare: no})
         set i to i + 1
     end
     set rejected to no
@@ -216,7 +216,7 @@ test "web_link_header: resolve and format enforce URI byte caps and resolved out
     set long_chunks to []
     set i to 0
     while i < 65
-        set long_chunks to push(long_chunks, long_chunk)
+        append("long_chunks", long_chunk)
         set i to i + 1
     end
     set long_ref to text.join(long_chunks, "")

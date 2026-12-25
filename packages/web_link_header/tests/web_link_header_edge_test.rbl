@@ -245,24 +245,64 @@ test "web_link_header: raw edge whitespace and controls are rejected before trim
     expect rejected to be yes
 end
 
-test "web_link_header: long dot-segment and repeated-slash paths normalize linearly"
+test "web_link_header: max-size dot-segment and repeated-slash paths normalize linearly"
     import web_link_header as L
-    set chunks to []
+    import time
+    set long_segment to text.join([], "")
+    set segment_chars to []
     set i to 0
-    while i < 3000
-        set chunks to push(chunks, "a/../")
+    while i < 100
+        append("segment_chars", "a")
         set i to i + 1
     end
-    set dotted to "/" + text.join(chunks, "")
-    expect L.resolve_link_url(dotted, "https://example.com/root/file") to be "https://example.com/"
+    set long_segment to text.join(segment_chars, "")
+    set chunks to []
+    set i to 0
+    while i < 630
+        append("chunks", long_segment + "/../")
+        set i to i + 1
+    end
+    set tail_chars to []
+    set i to 0
+    while i < 15
+        append("tail_chars", "b")
+        set i to i + 1
+    end
+    set dotted_tail to text.join(tail_chars, "")
+    set dotted to "/" + text.join(chunks, "") + dotted_tail
+    expect length(dotted) to be 65536
+    set started to time.now()
+    expect L.resolve_link_url(dotted, "https://example.com/root/file") to be "https://example.com/" + dotted_tail
 
     set slash_chunks to []
     set i to 0
-    while i < 3000
-        set slash_chunks to push(slash_chunks, "a/")
+    while i < 30000
+        append("slash_chunks", "a/")
         set i to i + 1
     end
     set plain to "/" + text.join(slash_chunks, "")
+    expect length(plain) to be 60001
     expect L.resolve_link_url(plain, "https://example.com/root/file") to be "https://example.com" + plain
+    set finished to time.now()
+    set elapsed to (finished.seconds - started.seconds) + (finished.nanoseconds - started.nanoseconds) / 1000000000
+    expect elapsed < 10 to be yes
     expect L.resolve_link_url("/a/../a/./b/", "https://example.com/x/y") to be "https://example.com/a/b/"
+
+    set cap_tail_chunks to []
+    set i to 0
+    while i < 32763
+        append("cap_tail_chunks", "a/")
+        set i to i + 1
+    end
+    set cap_uri to "https://a/" + text.join(cap_tail_chunks, "")
+    expect length(cap_uri) to be 65536
+    expect L.resolve_link_url(cap_uri, "https://example.com/") to be cap_uri
+    set rejected to no
+    try
+        L.resolve_link_url(cap_uri + "a", "https://example.com/")
+    catch error of Runtime problem
+        set rejected to yes
+        expect contains(to_text(problem.message), "link URI is too long") to be yes
+    end
+    expect rejected to be yes
 end
