@@ -1,0 +1,93 @@
+// Hardening and boundary tests for net_http_status.
+//
+// These cover the complete registry table, fractional/overflow/large-integer
+// inputs, invalid Redblue value types, class boundaries, and repeated calls
+// to ensure lookup never leaks mutable state between invocations.
+
+test "net_http_status: all registered phrases resolve including rare codes"
+    import net_http_status to N
+    expect N.status_reason_phrase(103) to be "Early Hints"
+    expect N.status_reason_phrase(208) to be "Already Reported"
+    expect N.status_reason_phrase(226) to be "IM Used"
+    expect N.status_reason_phrase(305) to be "Use Proxy"
+    expect N.status_reason_phrase(308) to be "Permanent Redirect"
+    expect N.status_reason_phrase(413) to be "Content Too Large"
+    expect N.status_reason_phrase(418) to be "I'm a Teapot"
+    expect N.status_reason_phrase(422) to be "Unprocessable Content"
+    expect N.status_reason_phrase(425) to be "Too Early"
+    expect N.status_reason_phrase(451) to be "Unavailable For Legal Reasons"
+    expect N.status_reason_phrase(508) to be "Loop Detected"
+    expect N.status_reason_phrase(511) to be "Network Authentication Required"
+end
+
+test "net_http_status: boundaries and unassigned codes"
+    import net_http_status to N
+    expect N.is_status_code(99) to be no
+    expect N.is_status_code(100) to be yes
+    expect N.is_status_code(599) to be yes
+    expect N.is_status_code(600) to be no
+    expect N.status_reason_phrase(599) to be nothing
+    expect N.status_reason_phrase(306) to be nothing
+    expect N.status_reason_phrase(209) to be nothing
+    expect N.status_reason_phrase(418.0) to be "I'm a Teapot"
+    expect N.status_reason_phrase(100.0) to be "Continue"
+end
+
+test "net_http_status: fractional and near-boundary inputs are rejected"
+    import net_http_status to N
+    expect N.is_status_code(100.1) to be no
+    expect N.is_status_code(200.00000000000003) to be no
+    expect N.is_status_code(599.9999999999999) to be no
+    expect N.is_status_code(-0.0) to be no
+    expect N.status_reason_phrase(200.00000000000003) to be nothing
+    expect N.is_success_status(200.00000000000003) to be no
+    expect N.is_redirect_status(300.5) to be no
+    expect N.is_error_status(499.9) to be no
+end
+
+test "net_http_status: huge and invalid values fail closed without raising"
+    import net_http_status to N
+    expect N.is_status_code(100000000000000000000000000000000000000) to be no
+    expect N.status_reason_phrase(100000000000000000000000000000000000000) to be nothing
+    expect N.is_status_code("200") to be no
+    expect N.is_status_code("") to be no
+    expect N.is_status_code(yes) to be no
+    expect N.is_status_code(no) to be no
+    expect N.is_status_code(nothing) to be no
+    expect N.is_status_code([]) to be no
+    expect N.is_status_code({}) to be no
+    expect N.status_reason_phrase({ code: 200 }) to be nothing
+end
+
+test "net_http_status: class checks stay consistent at every boundary"
+    import net_http_status to N
+    set probes to [99, 100, 199, 200, 299, 300, 399, 400, 499, 500, 599, 600]
+    set successes to [no, no, no, yes, yes, no, no, no, no, no, no, no]
+    set redirects to [no, no, no, no, no, yes, yes, no, no, no, no, no]
+    set errors to [no, no, no, no, no, no, no, yes, yes, yes, yes, no]
+    set index to 0
+    while index < length(probes)
+        set probe to probes[index]
+        expect N.is_success_status(probe) to be successes[index]
+        expect N.is_redirect_status(probe) to be redirects[index]
+        expect N.is_error_status(probe) to be errors[index]
+        expect N.is_status_code(probe) to be (probe >= 100 and probe <= 599)
+        set index to index + 1
+    end
+end
+
+test "net_http_status: repeated lookups do not alias or mutate state"
+    import net_http_status to N
+    set input to [200]
+    expect N.is_success_status(input) to be no
+    expect length(input) to be 1
+    expect input[0] to be 200
+    expect N.status_reason_phrase(200) to be "OK"
+    expect N.status_reason_phrase(200) to be "OK"
+    expect N.status_reason_phrase(404) to be "Not Found"
+    expect N.status_reason_phrase(200) to be "OK"
+    set record to { code: 200, phrase: "OK" }
+    expect N.status_reason_phrase(record) to be nothing
+    expect record.code to be 200
+    expect record.phrase to be "OK"
+end

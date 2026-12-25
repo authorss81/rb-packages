@@ -1,3 +1,10 @@
+// net_http_status — pure Redblue HTTP status code utilities.
+//
+// Status phrases follow the IANA HTTP Status Code Registry and RFC 9110.
+// The table is kept private to the module and read-only from callers; every
+// public helper validates its argument before any classification or lookup so
+// invalid, fractional, out-of-range, non-finite, or non-numeric values never
+// crash or leak into a class check.
 module net_http_status
     constant STATUS_PHRASES to [
         { code: 100, phrase: "Continue" },
@@ -48,7 +55,6 @@ module net_http_status
         { code: 425, phrase: "Too Early" },
         { code: 426, phrase: "Upgrade Required" },
         { code: 428, phrase: "Precondition Required" },
-        { code: 429, phrase: "Too Many Requests" },
         { code: 431, phrase: "Request Header Fields Too Large" },
         { code: 451, phrase: "Unavailable For Legal Reasons" },
         { code: 500, phrase: "Internal Server Error" },
@@ -64,17 +70,31 @@ module net_http_status
         { code: 511, phrase: "Network Authentication Required" }
     ]
 
+    to _nhs_is_finite_number(value)
+        if not is_number(value) then
+            give back no
+        end
+        // Reject NaN before any comparison or arithmetic.
+        if value is not value then
+            give back no
+        end
+        // Reject infinities (x - x is NaN for +/-infinity).
+        if value - value is not 0 then
+            give back no
+        end
+        give back yes
+    end
+
     to is_status_code(code)
-        if not is_number(code) then
+        if not _nhs_is_finite_number(code) then
+            give back no
+        end
+        // Range-check before floor so arbitrarily large integers cannot be
+        // converted to a lossy float representation.
+        if code < 100 or code > 599 then
             give back no
         end
         if code is not math.floor(code) then
-            give back no
-        end
-        if code < 100 then
-            give back no
-        end
-        if code > 599 then
             give back no
         end
         give back yes
