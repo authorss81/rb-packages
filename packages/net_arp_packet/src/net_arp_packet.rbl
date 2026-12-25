@@ -29,7 +29,7 @@ module net_arp_packet
     constant NPA_HTYPE_ETHERNET to 1
     constant NPA_MAX_ADDRESS_LENGTH to 64
     constant NPA_WHITESPACE to " \t\n\r"
-    constant NPA_SAFE_ERROR_TEXT to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.,:;/()[]{}<> "
+    constant NPA_SAFE_ERROR_TEXT to "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.,:()[]{} "
     constant NPA_MAX_RAW_TEXT to 256
     constant NPA_MAX_TEXT to 64
     constant NPA_MAX_FRAME_LENGTH to 65535
@@ -190,6 +190,7 @@ module net_arp_packet
             end
             if not npa_et_ok or not is_text(npa_et_char) or length(npa_et_char) is not 1 then
                 set npa_et_out to npa_et_out + "?"
+                set npa_et_index to npa_et_index + 1
             else
                 set npa_et_index_of to nothing
                 set npa_et_index_ok to yes
@@ -203,8 +204,8 @@ module net_arp_packet
                 else
                     set npa_et_out to npa_et_out + npa_et_char
                 end
+                set npa_et_index to npa_et_index + 1
             end
-            set npa_et_index to npa_et_index + 1
         end
         if length(value) > npa_et_limit then
             set npa_et_out to npa_et_out + "..."
@@ -212,16 +213,24 @@ module net_arp_packet
         give back npa_et_out
     end
 
+    to _npa_fail_fixed(message)
+        // Internal fixed/sanitized diagnostics: callers must only pass static
+        // protocol messages or values already produced by _npa_error_text.
+        // This keeps genuine non-text sentinels (and fixed format guidance)
+        // representable without reopening attacker-controlled sentinel forgery.
+        set npa_fail_message to "net_arp_packet: " + message
+        set npa_fail_field to collections.field({}, npa_fail_message)
+        give back npa_fail_field
+    end
+
     to _npa_fail(reason)
         // Every failure path serializes its diagnostic through the sanitizer
         // and length cap, so no caller can inject CR/LF/control characters
-        // into logs or build unbounded error strings.
-        assert(no, "net_arp_packet: " + _npa_error_text(reason))
-        // Defense in depth: even if a host strips assertion checks, raise an
-        // unconditional runtime error instead of returning a usable value.
-        // Indexing an empty list aborts in every runtime configuration.
-        set npa_fail_impossible to [][0]
-        give back npa_fail_impossible
+        // into logs or build unbounded error strings. Use an unconditional
+        // runtime failure primitive (missing record field) instead of an
+        // assert plus out-of-bounds list indexing, preserving a catchable
+        // Runtime carrying the net_arp_packet diagnostic.
+        give back _npa_fail_fixed(_npa_error_text(reason))
     end
 
     to _npa_is_byte(value)
@@ -548,22 +557,24 @@ module net_arp_packet
 
     to _npa_byte_list_ok(value)
         // Bounded read-only canonical byte-list validator. Enforces the frame
-        // length cap and whole 0..255 canonical-octet rules without relying on
-        // runtime-dependent bytes.text coercion.
+        // length cap and whole 0..255 canonical-octet rules. The native
+        // hex.encode path is pinned by regression tests across every invalid
+        // element class (bools, text, fractions, non-finite, negative, >255);
+        // the explicit element loop below is the strict fallback for runtimes
+        // whose native encoder rejects canonical integral floats or accepts
+        // inputs it cannot losslessly round-trip.
         if not is_list(value) then
             give back no
         end
         if length(value) > NPA_MAX_FRAME_LENGTH then
             give back no
         end
-        // Native fast path: hex.encode accepts exactly canonical byte values
-        // (whole numbers in 0..255, including integral floats) and rejects
-        // bools, text, fractions, non-finite values, wrong types and
-        // out-of-range numbers in native code.
         set npa_blo_native to no
         try
-            set npa_blo_decoded to hex.encode(value)
-            set npa_blo_native to yes
+            set npa_blo_encoded to hex.encode(value)
+            if is_text(npa_blo_encoded) and length(npa_blo_encoded) is length(value) * 2 then
+                set npa_blo_native to yes
+            end
         catch npa_blo_native_error
             set npa_blo_native to no
         end
@@ -579,6 +590,7 @@ module net_arp_packet
             if not is_number(npa_blo_item) then
                 give back no
             end
+            // Reject NaN and infinities before flooring.
             if not (npa_blo_item >= -1.0e308) or not (npa_blo_item <= 1.0e308) then
                 give back no
             end
@@ -610,26 +622,24 @@ module net_arp_packet
         if length(value) > NPA_MAX_FRAME_LENGTH then
             give back _npa_fail(label + " exceeds the maximum of " + to_text(NPA_MAX_FRAME_LENGTH) + " bytes")
         end
-        // Validate each byte in a single read-only pass, then copy with the
-        // runtime's native list concatenation. Building the result with a
-        // per-element append loop is quadratic on large frames. The native
-        // bytes.text fast path avoids interpreting per-byte steps for ordinary
-        // ASCII/zero frames; the indexed loop below still produces the exact
-        // diagnostic for hostile elements.
+        // Native conversion fast path: regression tests pin that hex.encode
+        // rejects booleans, text, fractions, non-finite values, negative and
+        // out-of-range values on every runtime; canonical integral floats and
+        // negative zero round-trip to canonical byte lists.
         set npa_b_encoded to nothing
         set npa_b_native to no
         try
             set npa_b_encoded to hex.encode(value)
-            set npa_b_native to yes
+            if is_text(npa_b_encoded) and length(npa_b_encoded) is length(value) * 2 then
+                set npa_b_native to yes
+            end
         catch npa_b_native_error
             set npa_b_native to no
         end
         if npa_b_native then
-            // Native hex round-trip validates and canonicalizes every byte
-            // (including integral floats and negative zero) in linear native
-            // time without interpreting per-element map work.
             give back hex.decode(npa_b_encoded)
         end
+        // Explicit canonical fallback validation of every element.
         set npa_b_index to 0
         for each npa_b_item in value
             if npa_b_item is yes or npa_b_item is no then
@@ -668,6 +678,27 @@ module net_arp_packet
         give back no
     end
 
+    to _npa_oversize_payload_budget(value, budget)
+        // Budget-aware form of _npa_oversize_payload_c. Text encodings are
+        // charged to the caller's shared budget so repeated alias probes
+        // cannot rescan large payloads for free.
+        if budget.exceeded then
+            give back {oversize: no, budget: budget}
+        end
+        if is_list(value) then
+            give back {oversize: length(value) > NPA_MAX_FRAME_LENGTH, budget: budget}
+        end
+        if is_text(value) then
+            set budget to _npa_budget_spend(budget, _npa_byte_work_cost(length(value)) + 4)
+            if budget.exceeded then
+                give back {oversize: no, budget: budget}
+            end
+            set npa_opb_encoded to _npa_text_bytes_c(value, NPA_MAX_FRAME_LENGTH)
+            give back {oversize: npa_opb_encoded.status is "too_long", budget: budget}
+        end
+        give back {oversize: no, budget: budget}
+    end
+
     to _npa_try_bytes(value, label)
         if is_text(value) then
             set npa_tb_text to _npa_text_bytes_c(value, NPA_MAX_FRAME_LENGTH)
@@ -680,7 +711,9 @@ module net_arp_packet
             give back nothing
         end
         // Enforce the frame cap before any native encode/decode copy so a
-        // hostile multi-million-element list fails closed without allocating.
+        // hostile oversized list fails closed without allocating. The native
+        // fast path is pinned by strict regression tests for every invalid
+        // element class; failures fall through to canonical element checks.
         if length(value) > NPA_MAX_FRAME_LENGTH then
             give back nothing
         end
@@ -688,7 +721,9 @@ module net_arp_packet
         set npa_tb_native to no
         try
             set npa_tb_encoded to hex.encode(value)
-            set npa_tb_native to yes
+            if is_text(npa_tb_encoded) and length(npa_tb_encoded) is length(value) * 2 then
+                set npa_tb_native to yes
+            end
         catch npa_tb_native_error
             set npa_tb_native to no
         end
@@ -886,17 +921,17 @@ module net_arp_packet
         give back npa_hp_high * 16 + npa_hp_low
     end
 
-    to _npa_hex_text_bytes(hex)
-        if not is_text(hex) then
+    to _npa_hex_text_bytes(hex_text)
+        if not is_text(hex_text) then
             give back nothing
         end
-        if length(hex) % 2 is not 0 then
+        if length(hex_text) % 2 is not 0 then
             give back nothing
         end
         set npa_htb_out to []
         set npa_htb_index to 0
-        while npa_htb_index < length(hex)
-            set npa_htb_value to _npa_hex_pair(text.slice(hex, npa_htb_index, 2))
+        while npa_htb_index < length(hex_text)
+            set npa_htb_value to _npa_hex_pair(text.slice(hex_text, npa_htb_index, 2))
             if npa_htb_value is nothing then
                 give back nothing
             end
@@ -1048,6 +1083,34 @@ module net_arp_packet
             give back {value: nothing, budget: budget}
         end
         give back {value: _npa_try_mac(value), budget: budget}
+    end
+
+    to _npa_parse_mac_budget(value, label, budget)
+        // Shared-budget MAC parsing: charge the bounded parse work before
+        // delegating to the canonical validator/prescriber so diagnostics
+        // stay unchanged while aggregate work stays capped.
+        if budget.exceeded then
+            give back _npa_fail(label + " exceeds the work budget")
+        end
+        if is_list(value) then
+            if length(value) is 6 then
+                set budget to _npa_budget_spend(budget, 12)
+            else
+                set budget to _npa_budget_spend(budget, 1)
+            end
+        else if is_text(value) then
+            set npa_pmb_len to length(value)
+            if npa_pmb_len > NPA_MAX_RAW_TEXT then
+                set npa_pmb_len to NPA_MAX_RAW_TEXT
+            end
+            set budget to _npa_budget_spend(budget, _npa_text_work_cost(npa_pmb_len) + 4)
+        else
+            set budget to _npa_budget_spend(budget, 1)
+        end
+        if budget.exceeded then
+            give back _npa_fail(label + " exceeds the work budget")
+        end
+        give back {value: _npa_parse_mac(value, label), budget: budget}
     end
 
     to _npa_ip_octet(part)
@@ -1293,28 +1356,48 @@ module net_arp_packet
         give back contains(names, name)
     end
 
-    to _npa_probe_shape_fields(record, shape)
+    to _npa_probe_shape_fields_budget(record, shape, budget)
         // Probe one small common record shape and confirm native record
         // identity so no unprobed extra field can hide in a matching shell.
-        set npa_psf_names to []
-        set npa_psf_values to []
-        for each npa_psf_name in shape
-            set npa_psf_one to _npa_probe_one_field(record, npa_psf_name)
-            if npa_psf_one.found then
-                set npa_psf_names to push(npa_psf_names, npa_psf_name)
-                set npa_psf_values to push(npa_psf_values, npa_psf_one.value)
+        // Every individual field probe is charged to the caller's shared
+        // admission/probe budget; returning the updated budget lets callers
+        // thread one aggregate cap across all candidate shapes.
+        set npa_psfb_names to []
+        set npa_psfb_values to []
+        for each npa_psfb_name in shape
+            set budget to _npa_budget_spend(budget, 1)
+            if budget.exceeded then
+                give back {matched: no, names: [], values: [], budget: budget}
+            end
+            set npa_psfb_one to _npa_probe_one_field(record, npa_psfb_name)
+            if npa_psfb_one.found then
+                set npa_psfb_names to push(npa_psfb_names, npa_psfb_name)
+                set npa_psfb_values to push(npa_psfb_values, npa_psfb_one.value)
             end
         end
-        if length(npa_psf_names) is 0 then
+        set budget to _npa_budget_spend(budget, 1)
+        if budget.exceeded then
+            give back {matched: no, names: [], values: [], budget: budget}
+        end
+        if length(npa_psfb_names) is 0 then
             if record is not {} then
-                give back {matched: no, names: [], values: []}
+                give back {matched: no, names: [], values: [], budget: budget}
             end
         else
-            if record is not collections.namedtuple(npa_psf_names, npa_psf_values) then
-                give back {matched: no, names: [], values: []}
+            if record is not collections.namedtuple(npa_psfb_names, npa_psfb_values) then
+                give back {matched: no, names: [], values: [], budget: budget}
             end
         end
-        give back {matched: yes, names: npa_psf_names, values: npa_psf_values}
+        give back {matched: yes, names: npa_psfb_names, values: npa_psfb_values, budget: budget}
+    end
+
+    to _npa_probe_shape_fields(record, shape)
+        // Compatibility wrapper over the shared-budget probe helper.
+        set npa_psf_state to _npa_probe_shape_fields_budget(record, shape, _npa_field_budget_new())
+        if npa_psf_state.budget.exceeded then
+            give back {matched: no, names: [], values: []}
+        end
+        give back {matched: npa_psf_state.matched, names: npa_psf_state.names, values: npa_psf_state.values}
     end
 
     to _npa_probe_record_fields(record, budget)
@@ -1332,96 +1415,154 @@ module net_arp_packet
         if not is_record(record) then
             give back {ok: no, names: [], values: [], budget: budget}
         end
-        set budget to _npa_budget_spend(budget, length(NPA_KNOWN_RECORD_FIELDS) + NPA_MAX_RECORD_FIELDS * 3)
+        set budget to _npa_budget_spend(budget, 1)
         if budget.exceeded then
             give back {ok: no, names: [], values: [], budget: budget}
         end
-        set npa_prf_fast to _npa_probe_shape_fields(record, ["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip"])
+        set npa_prf_fast to _npa_probe_shape_fields_budget(record, ["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip"], budget)
+        set budget to npa_prf_fast.budget
+        if budget.exceeded then
+            give back {ok: no, names: [], values: [], budget: budget}
+        end
         if npa_prf_fast.matched then
             give back {ok: yes, names: npa_prf_fast.names, values: npa_prf_fast.values, budget: budget}
         end
-        set npa_prf_fast to _npa_probe_shape_fields(record, ["destination_mac", "source_mac", "ethertype", "payload"])
+        set npa_prf_fast to _npa_probe_shape_fields_budget(record, ["destination_mac", "source_mac", "ethertype", "payload"], budget)
+        set budget to npa_prf_fast.budget
+        if budget.exceeded then
+            give back {ok: no, names: [], values: [], budget: budget}
+        end
         if npa_prf_fast.matched then
             give back {ok: yes, names: npa_prf_fast.names, values: npa_prf_fast.values, budget: budget}
         end
-        set npa_prf_fast to _npa_probe_shape_fields(record, ["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip", "raw"])
+        set npa_prf_fast to _npa_probe_shape_fields_budget(record, ["opcode", "sender_mac", "sender_ip", "target_mac", "target_ip", "raw"], budget)
+        set budget to npa_prf_fast.budget
+        if budget.exceeded then
+            give back {ok: no, names: [], values: [], budget: budget}
+        end
         if npa_prf_fast.matched then
             give back {ok: yes, names: npa_prf_fast.names, values: npa_prf_fast.values, budget: budget}
         end
-        set npa_prf_fast to _npa_probe_shape_fields(record, ["destination_mac", "source_mac", "ethertype", "payload", "raw"])
+        set npa_prf_fast to _npa_probe_shape_fields_budget(record, ["destination_mac", "source_mac", "ethertype", "payload", "raw"], budget)
+        set budget to npa_prf_fast.budget
+        if budget.exceeded then
+            give back {ok: no, names: [], values: [], budget: budget}
+        end
         if npa_prf_fast.matched then
             give back {ok: yes, names: npa_prf_fast.names, values: npa_prf_fast.values, budget: budget}
         end
-        set npa_prf_fast to _npa_probe_shape_fields(record, ["destination_mac", "source_mac", "ethertype", "payload", "min_length"])
+        set npa_prf_fast to _npa_probe_shape_fields_budget(record, ["destination_mac", "source_mac", "ethertype", "payload", "min_length"], budget)
+        set budget to npa_prf_fast.budget
+        if budget.exceeded then
+            give back {ok: no, names: [], values: [], budget: budget}
+        end
         if npa_prf_fast.matched then
             give back {ok: yes, names: npa_prf_fast.names, values: npa_prf_fast.values, budget: budget}
         end
-        set npa_prf_fast to _npa_probe_shape_fields(record, ["destination_mac", "source_mac", "ethertype", "payload", "min_length", "allow_malformed"])
+        set npa_prf_fast to _npa_probe_shape_fields_budget(record, ["destination_mac", "source_mac", "ethertype", "payload", "min_length", "allow_malformed"], budget)
+        set budget to npa_prf_fast.budget
+        if budget.exceeded then
+            give back {ok: no, names: [], values: [], budget: budget}
+        end
         if npa_prf_fast.matched then
             give back {ok: yes, names: npa_prf_fast.names, values: npa_prf_fast.values, budget: budget}
         end
-        set npa_prf_fast to _npa_probe_shape_fields(record, NPA_ARP_RECORD_SHAPE)
+        set npa_prf_fast to _npa_probe_shape_fields_budget(record, NPA_ARP_RECORD_SHAPE, budget)
+        set budget to npa_prf_fast.budget
+        if budget.exceeded then
+            give back {ok: no, names: [], values: [], budget: budget}
+        end
         if npa_prf_fast.matched then
             give back {ok: yes, names: npa_prf_fast.names, values: npa_prf_fast.values, budget: budget}
         end
-        set npa_prf_fast to _npa_probe_shape_fields(record, NPA_ETH_RECORD_SHAPE)
+        set npa_prf_fast to _npa_probe_shape_fields_budget(record, NPA_ETH_RECORD_SHAPE, budget)
+        set budget to npa_prf_fast.budget
+        if budget.exceeded then
+            give back {ok: no, names: [], values: [], budget: budget}
+        end
         if npa_prf_fast.matched then
             give back {ok: yes, names: npa_prf_fast.names, values: npa_prf_fast.values, budget: budget}
         end
         set npa_prf_names to []
         set npa_prf_values to []
+        set npa_prf_too_many to no
         for each npa_prf_known in NPA_KNOWN_RECORD_FIELDS
+            set budget to _npa_budget_spend(budget, 1)
+            if budget.exceeded then
+                give back {ok: no, names: [], values: [], budget: budget}
+            end
             set npa_prf_one to _npa_probe_one_field(record, npa_prf_known)
             if npa_prf_one.found then
                 if length(npa_prf_names) >= NPA_MAX_RECORD_FIELDS then
-                    give back {ok: no, names: [], values: [], budget: budget}
+                    set npa_prf_too_many to yes
+                else
+                    set npa_prf_names to push(npa_prf_names, npa_prf_known)
+                    set npa_prf_values to push(npa_prf_values, npa_prf_one.value)
                 end
-                set npa_prf_names to push(npa_prf_names, npa_prf_known)
-                set npa_prf_values to push(npa_prf_values, npa_prf_one.value)
             end
         end
-        if not _npa_key_bytes_ok(npa_prf_names) then
-            give back {ok: no, names: [], values: [], budget: budget}
-        end
-        if length(npa_prf_names) is 0 then
-            if record is {} then
-                give back {ok: yes, names: npa_prf_names, values: npa_prf_values, budget: budget}
+        if not npa_prf_too_many then
+            if not _npa_key_bytes_ok(npa_prf_names) then
+                give back {ok: no, names: [], values: [], budget: budget}
             end
-        else
-            if record is collections.namedtuple(npa_prf_names, npa_prf_values) then
-                give back {ok: yes, names: npa_prf_names, values: npa_prf_values, budget: budget}
+            if length(npa_prf_names) is 0 then
+                if record is {} then
+                    give back {ok: yes, names: npa_prf_names, values: npa_prf_values, budget: budget}
+                end
+            else
+                if record is collections.namedtuple(npa_prf_names, npa_prf_values) then
+                    give back {ok: yes, names: npa_prf_names, values: npa_prf_values, budget: budget}
+                end
             end
         end
         set npa_prf_index to 0
         while npa_prf_index < NPA_MAX_RECORD_FIELDS
             set npa_prf_family to "f" + to_text(npa_prf_index)
+            set budget to _npa_budget_spend(budget, 1)
+            if budget.exceeded then
+                give back {ok: no, names: [], values: [], budget: budget}
+            end
             set npa_prf_one to _npa_probe_one_field(record, npa_prf_family)
             if npa_prf_one.found then
                 if length(npa_prf_names) >= NPA_MAX_RECORD_FIELDS then
-                    give back {ok: no, names: [], values: [], budget: budget}
+                    set npa_prf_too_many to yes
+                else
+                    set npa_prf_names to push(npa_prf_names, npa_prf_family)
+                    set npa_prf_values to push(npa_prf_values, npa_prf_one.value)
                 end
-                set npa_prf_names to push(npa_prf_names, npa_prf_family)
-                set npa_prf_values to push(npa_prf_values, npa_prf_one.value)
             end
             set npa_prf_family to "a" + to_text(npa_prf_index)
+            set budget to _npa_budget_spend(budget, 1)
+            if budget.exceeded then
+                give back {ok: no, names: [], values: [], budget: budget}
+            end
             set npa_prf_one to _npa_probe_one_field(record, npa_prf_family)
             if npa_prf_one.found then
                 if length(npa_prf_names) >= NPA_MAX_RECORD_FIELDS then
-                    give back {ok: no, names: [], values: [], budget: budget}
+                    set npa_prf_too_many to yes
+                else
+                    set npa_prf_names to push(npa_prf_names, npa_prf_family)
+                    set npa_prf_values to push(npa_prf_values, npa_prf_one.value)
                 end
-                set npa_prf_names to push(npa_prf_names, npa_prf_family)
-                set npa_prf_values to push(npa_prf_values, npa_prf_one.value)
             end
             set npa_prf_family to "extra_" + to_text(npa_prf_index)
+            set budget to _npa_budget_spend(budget, 1)
+            if budget.exceeded then
+                give back {ok: no, names: [], values: [], budget: budget}
+            end
             set npa_prf_one to _npa_probe_one_field(record, npa_prf_family)
             if npa_prf_one.found then
                 if length(npa_prf_names) >= NPA_MAX_RECORD_FIELDS then
-                    give back {ok: no, names: [], values: [], budget: budget}
+                    set npa_prf_too_many to yes
+                else
+                    set npa_prf_names to push(npa_prf_names, npa_prf_family)
+                    set npa_prf_values to push(npa_prf_values, npa_prf_one.value)
                 end
-                set npa_prf_names to push(npa_prf_names, npa_prf_family)
-                set npa_prf_values to push(npa_prf_values, npa_prf_one.value)
             end
             set npa_prf_index to npa_prf_index + 1
+        end
+        if npa_prf_too_many then
+            give back {ok: no, names: [], values: [], budget: budget}
         end
         if not _npa_key_bytes_ok(npa_prf_names) then
             give back {ok: no, names: [], values: [], budget: budget}
@@ -1719,6 +1860,19 @@ module net_arp_packet
         give back _npa_view_field(npa_f_view, name, fallback)
     end
 
+    to _npa_field_budget_c(record, cached_names, name, fallback, budget)
+        if budget.exceeded then
+            give back {value: fallback, budget: budget}
+        end
+        set npa_fb_view_state to _npa_live_view_budget_c(record, cached_names, budget)
+        set budget to npa_fb_view_state.budget
+        if budget.exceeded or npa_fb_view_state.view is nothing then
+            give back {value: fallback, budget: budget}
+        end
+        set npa_fb_lookup to _npa_view_lookup_budget(npa_fb_view_state.view, name, fallback, budget)
+        give back {value: npa_fb_lookup.value, budget: npa_fb_lookup.budget}
+    end
+
     to _npa_field(record, name, fallback)
         give back _npa_field_c(record, _npa_capped_keys(record), name, fallback)
     end
@@ -1731,6 +1885,19 @@ module net_arp_packet
             give back no
         end
         give back _npa_view_has_field(npa_hf_view, name)
+    end
+
+    to _npa_has_field_budget_c(record, cached_names, name, budget)
+        if budget.exceeded then
+            give back {present: no, budget: budget}
+        end
+        set npa_hfb_view_state to _npa_live_view_budget_c(record, cached_names, budget)
+        set budget to npa_hfb_view_state.budget
+        if budget.exceeded or npa_hfb_view_state.view is nothing then
+            give back {present: no, budget: budget}
+        end
+        set npa_hfb_state to _npa_view_has_field_budget(npa_hfb_view_state.view, name, budget)
+        give back {present: npa_hfb_state.present, budget: npa_hfb_state.budget}
     end
 
     to _npa_has_field(record, name)
@@ -1924,12 +2091,14 @@ module net_arp_packet
                     set npa_sv_blo_right to _npa_byte_list_ok_budget(right, budget)
                     set budget to npa_sv_blo_right.budget
                     if not budget.exceeded and npa_sv_blo_right.ok then
-                        // Native equality scans both canonical byte lists. Charge
-                        // a full octet span plus half again so repeated full-frame
-                        // aliases exhaust a shared field budget quickly, while a
-                        // single 65535-byte identity still fits its value-node
-                        // budget exactly.
-                        set budget to _npa_budget_spend(budget, length(left) + math.floor(length(left) / 2) + 1)
+                        // Validation already charged one scan per canonical
+                        // byte list above. Charge the remaining native equality
+                        // span (one half-octet unit per byte) so a full-frame
+                        // comparison costs one linear span total: repeated
+                        // large aliases still exhaust shared budgets, while a
+                        // valid maximum-size record with its parser-exposed
+                        // payload/padding aliases still fits the field budget.
+                        set budget to _npa_budget_spend(budget, math.floor(length(left) / 2) + 1)
                         if budget.exceeded then
                             give back {same: no, budget: budget}
                         end
@@ -2140,6 +2309,10 @@ module net_arp_packet
         give back npa_sv_state.same
     end
 
+    to _npa_same_value_budget(left, right, budget)
+        give back _npa_same_value_depth(left, right, 0, budget)
+    end
+
     to _npa_field_any_view_budget_c(view, names, fallback, label, budget)
         // Shared alias resolution over one verified live key/value view and a
         // shared work budget threaded explicitly through the return record.
@@ -2154,6 +2327,7 @@ module net_arp_packet
         set npa_fab_field_count to length(npa_fab_names)
         set npa_fab_value to nothing
         set npa_fab_seen to no
+        set npa_fab_compare_count to 0
         set npa_fab_index to 0
         while npa_fab_index < length(names)
             set npa_fab_lookup_cost to 2 + npa_fab_field_count
@@ -2191,11 +2365,14 @@ module net_arp_packet
                     // over both operands on top of the recursive value budget,
                     // so charge the repeated alias scan to the shared budget.
                     if is_list(npa_fab_value) then
-                        if length(npa_fab_value) <= NPA_MAX_FRAME_LENGTH then
-                            set npa_fab_budget to _npa_budget_spend(npa_fab_budget, length(npa_fab_value) * 3)
-                            if npa_fab_budget.exceeded then
-                                give back _npa_fail("aliased field comparison exceeded the work budget")
-                            end
+                        set npa_fab_compare_count to npa_fab_compare_count + 1
+                        // Large alias groups are bounded by the compare cap;
+                        // per-comparison validation and scan work is charged by
+                        // _npa_same_value_depth below without double-charging
+                        // the same full-list scan.
+                        if length(npa_fab_value) > 4096 and npa_fab_compare_count > 2 then
+                            set npa_fab_budget.exceeded to yes
+                            give back _npa_fail("aliased field comparison exceeded the work budget")
                         end
                     end
                     set npa_fab_state to _npa_same_value_depth(npa_fab_value, npa_fab_candidate, 0, npa_fab_budget)
@@ -2328,6 +2505,28 @@ module net_arp_packet
         give back _npa_field_any_view_c(npa_sfa_view, names, fallback, nothing)
     end
 
+    to _npa_strict_field_any_budget_c(record, cached_names, names, fallback, budget)
+        if budget.exceeded then
+            give back {value: fallback, budget: budget}
+        end
+        if cached_names is nothing then
+            give back _npa_fail("supplied field record exceeds the field count limit")
+        end
+        if not is_list(names) then
+            give back {value: fallback, budget: budget}
+        end
+        if length(names) > NPA_MAX_FIELD_ALIASES then
+            give back {value: fallback, budget: budget}
+        end
+        set npa_sfab_view_state to _npa_live_view_budget_c(record, cached_names, budget)
+        set budget to npa_sfab_view_state.budget
+        if budget.exceeded or npa_sfab_view_state.view is nothing then
+            give back {value: fallback, budget: budget}
+        end
+        set npa_sfab_state to _npa_field_any_view_budget_c(npa_sfab_view_state.view, names, fallback, nothing, budget)
+        give back {value: npa_sfab_state.value, budget: npa_sfab_state.budget}
+    end
+
     to _npa_bc_names()
         give back ["bytes", "raw", "wire", "data", "payload", "body", "packet", "arp", "arp_packet", "decoded_arp", "decoded_payload"]
     end
@@ -2350,6 +2549,22 @@ module net_arp_packet
             give back no
         end
         give back _npa_view_has_any_safe(npa_ha_view, names)
+    end
+
+    to _npa_has_any_budget_c(record, cached_names, names, budget)
+        if budget.exceeded or cached_names is nothing then
+            give back {value: no, budget: budget}
+        end
+        if not is_list(names) or length(names) > NPA_MAX_FIELD_ALIASES then
+            give back {value: no, budget: budget}
+        end
+        set npa_hab_view_state to _npa_live_view_budget_c(record, cached_names, budget)
+        set budget to npa_hab_view_state.budget
+        if budget.exceeded or npa_hab_view_state.view is nothing then
+            give back {value: no, budget: budget}
+        end
+        set npa_hab_state to _npa_view_has_any_budget(npa_hab_view_state.view, names, budget)
+        give back {value: npa_hab_state.present, budget: npa_hab_state.budget}
     end
 
     to _npa_has_any(record, names)
@@ -2515,6 +2730,38 @@ module net_arp_packet
         give back no
     end
 
+    to _npa_view_looks_arp_record_budget(view, budget)
+        if budget.exceeded or not is_record(view) then
+            give back {value: no, budget: budget}
+        end
+        set npa_vlarb_sender to _npa_view_has_any_budget(view, _npa_sender_ip_names(), budget)
+        set budget to npa_vlarb_sender.budget
+        if budget.exceeded then
+            give back {value: no, budget: budget}
+        end
+        if npa_vlarb_sender.present then
+            give back {value: yes, budget: budget}
+        end
+        set npa_vlarb_target to _npa_view_has_any_budget(view, _npa_target_ip_names(), budget)
+        set budget to npa_vlarb_target.budget
+        if budget.exceeded then
+            give back {value: no, budget: budget}
+        end
+        give back {value: npa_vlarb_target.present, budget: budget}
+    end
+
+    to _npa_looks_arp_record_budget_c(record, cached_names, budget)
+        if budget.exceeded or not is_record(record) or cached_names is nothing then
+            give back {value: no, budget: budget}
+        end
+        set npa_larb_view_state to _npa_live_view_budget_c(record, cached_names, budget)
+        set budget to npa_larb_view_state.budget
+        if budget.exceeded or npa_larb_view_state.view is nothing then
+            give back {value: no, budget: budget}
+        end
+        give back _npa_view_looks_arp_record_budget(npa_larb_view_state.view, budget)
+    end
+
     to _npa_view_looks_arp_record(view)
         if _npa_view_has_any(view, _npa_sender_ip_names()) then
             give back yes
@@ -2530,6 +2777,18 @@ module net_arp_packet
             give back no
         end
         give back _npa_looks_arp_record_c(record, _npa_capped_keys(record))
+    end
+
+    to _npa_looks_arp_record_budget(record, budget)
+        if budget.exceeded or not is_record(record) then
+            give back {value: no, budget: budget}
+        end
+        set npa_larb_admit to _npa_admit_record_budget(record, budget)
+        set budget to npa_larb_admit.budget
+        if budget.exceeded or npa_larb_admit.view is nothing then
+            give back {value: no, budget: budget}
+        end
+        give back _npa_view_looks_arp_record_budget(npa_larb_admit.view, budget)
     end
 
     to _npa_opcode_name(value)
@@ -2598,6 +2857,12 @@ module net_arp_packet
         if length(data) > NPA_MAX_FRAME_LENGTH then
             give back no
         end
+        // Canonical byte-list validation before any native equality scan:
+        // booleans, non-numbers, non-integral floats and out-of-range values
+        // can never be accepted as zero padding or canonical octets.
+        if not _npa_byte_list_ok(data) then
+            give back no
+        end
         // Validate the caller-supplied offset before any comparison/flooring:
         // non-numbers (including NaN) or fractional values fail closed.
         if start is yes or start is no then
@@ -2659,6 +2924,58 @@ module net_arp_packet
             give back {ok: no, value: nothing, budget: budget}
         end
         give back {ok: yes, value: npa_tbb_decoded, budget: budget}
+    end
+
+    to _npa_bytes_budget(value, label, budget)
+        // Shared-budget byte conversion preserving _npa_bytes diagnostics.
+        if budget.exceeded then
+            give back _npa_fail(label + " exceeds the work budget")
+        end
+        if is_text(value) then
+            if length(value) > NPA_MAX_FRAME_LENGTH then
+                set budget to _npa_budget_spend(budget, 1)
+            else
+                set budget to _npa_budget_spend(budget, _npa_text_work_cost(length(value)) + 4)
+            end
+        else if is_list(value) then
+            if length(value) > NPA_MAX_FRAME_LENGTH then
+                set budget to _npa_budget_spend(budget, 1)
+            else
+                set budget to _npa_budget_spend(budget, _npa_byte_work_cost(length(value)) + 4)
+            end
+        else
+            set budget to _npa_budget_spend(budget, 1)
+        end
+        if budget.exceeded then
+            give back _npa_fail(label + " exceeds the work budget")
+        end
+        give back {value: _npa_bytes(value, label), budget: budget}
+    end
+
+    to _npa_extend_zeros_budget(values, target_length, budget)
+        // Shared-budget frame padding allocation/clone.
+        if budget.exceeded then
+            give back {value: nothing, budget: budget}
+        end
+        if is_list(values) then
+            if length(values) > NPA_MAX_FRAME_LENGTH then
+                set budget to _npa_budget_spend(budget, 1)
+            else
+                set npa_ezb_cost to _npa_byte_work_cost(length(values)) + 4
+                if is_number(target_length) and _npa_whole(target_length) then
+                    if target_length >= 0 and target_length <= NPA_MAX_FRAME_LENGTH then
+                        set npa_ezb_cost to npa_ezb_cost + _npa_byte_work_cost(math.floor(target_length))
+                    else
+                        set npa_ezb_cost to npa_ezb_cost + 1
+                    end
+                end
+                set budget to _npa_budget_spend(budget, npa_ezb_cost)
+            end
+        end
+        if budget.exceeded then
+            give back {value: nothing, budget: budget}
+        end
+        give back {value: _npa_extend_zeros(values, target_length), budget: budget}
     end
 
     to _npa_list_equal_budget(left, right, budget)
@@ -3200,6 +3517,27 @@ module net_arp_packet
         give back _npa_arp_checksum_valid(payload)
     end
 
+    to _npa_arp_payload_matches_ethertype_budget(ethertype, payload, budget)
+        // Charge the bounded ARP structural validation (including checksum
+        // parse and zero-tail scan) to the caller's shared builder budget.
+        if budget.exceeded then
+            give back {value: no, budget: budget}
+        end
+        if is_list(payload) then
+            if length(payload) > NPA_MAX_FRAME_LENGTH then
+                set budget to _npa_budget_spend(budget, 1)
+            else
+                set budget to _npa_budget_spend(budget, _npa_byte_work_cost(length(payload)) * 2 + 16)
+            end
+        else
+            set budget to _npa_budget_spend(budget, 1)
+        end
+        if budget.exceeded then
+            give back {value: no, budget: budget}
+        end
+        give back {value: _npa_arp_payload_matches_ethertype(ethertype, payload), budget: budget}
+    end
+
     to _npa_eth_payload_plausible(data, ethertype)
         // Structural check for a complete Ethernet payload of a known
         // EtherType. Used only for buffers shorter than a full Ethernet+ARP
@@ -3347,7 +3685,10 @@ module net_arp_packet
             set npa_pa_format to "auto"
         end
         if npa_pa_format is not "auto" and npa_pa_format is not "bare" and npa_pa_format is not "arp" and npa_pa_format is not "raw" and npa_pa_format is not "ethernet" and npa_pa_format is not "frame" then
-            give back _npa_fail("unsupported ARP parse format " + _npa_error_text(npa_pa_format))
+            if not is_text(npa_pa_format) then
+                give back _npa_fail_fixed("unsupported ARP parse format " + _npa_error_text(npa_pa_format))
+            end
+            give back _npa_fail("unsupported ARP parse format " + npa_pa_format)
         end
         if npa_pa_format is "ethernet" or npa_pa_format is "frame" then
             give back _npa_fail("Ethernet-framed bytes must be parsed with parse_ethernet")
@@ -3357,7 +3698,11 @@ module net_arp_packet
             // rejection before the framing-format diagnostic, matching every
             // other byte entry point and avoiding allocating a full buffer.
             if is_text(value) then
-                if length(value) > NPA_MAX_FRAME_LENGTH then
+                // Reject on encoded UTF-8 byte length, not character count:
+                // a text of <=65535 multibyte characters may exceed the
+                // 65535-byte frame cap, while an unencodable text must also
+                // route through the byte encoder's controlled failure.
+                if _npa_utf8_len_capped(value, NPA_MAX_FRAME_LENGTH) < 0 then
                     set npa_pa_direct to _npa_bytes(value, "ARP packet")
                 end
             else if is_list(value) then
@@ -3369,7 +3714,7 @@ module net_arp_packet
             // and bare IPv4 collide in bytes 12-13. Reject the format before
             // any byte encoding/allocation so the caller's framing intent is
             // always required up front.
-            give back _npa_fail("use explicit bare/arp/raw or parse_ethernet")
+            give back _npa_fail_fixed("use explicit bare/arp/raw or parse_ethernet")
         end
         set npa_pa_direct to _npa_bytes(value, "ARP packet")
         // Explicit "bare"/"arp"/"raw" mode disables content sniffing and
@@ -3395,6 +3740,34 @@ module net_arp_packet
             give back _npa_fail(label + " must be exactly " + to_text(width) + " octets")
         end
         give back npa_pa_raw
+    end
+
+    to _npa_parse_address_budget(value, width, label, is_mac, budget)
+        // Shared-budget address parsing for builder paths. Size-aware work is
+        // charged before the canonical parser; malformed values still throw
+        // their exact validation diagnostic.
+        if budget.exceeded then
+            give back _npa_fail(label + " exceeds the work budget")
+        end
+        if is_list(value) then
+            if length(value) > NPA_MAX_FRAME_LENGTH then
+                set budget to _npa_budget_spend(budget, 1)
+            else
+                set budget to _npa_budget_spend(budget, _npa_byte_work_cost(length(value)) + 4)
+            end
+        else if is_text(value) then
+            set npa_pab_len to length(value)
+            if npa_pab_len > NPA_MAX_RAW_TEXT then
+                set npa_pab_len to NPA_MAX_RAW_TEXT
+            end
+            set budget to _npa_budget_spend(budget, _npa_text_work_cost(npa_pab_len) + 4)
+        else
+            set budget to _npa_budget_spend(budget, 4)
+        end
+        if budget.exceeded then
+            give back _npa_fail(label + " exceeds the work budget")
+        end
+        give back {value: _npa_parse_address(value, width, label, is_mac), budget: budget}
     end
 
     to _npa_address_ok(value, width, label, is_mac)
@@ -3875,7 +4248,12 @@ module net_arp_packet
         set budget to npa_wavv_dst_state.budget
         set npa_wavv_dst to npa_wavv_dst_state.value
         if not (npa_wavv_dst is nothing) then
-            set npa_wavv_dst_bytes to _npa_try_mac(npa_wavv_dst)
+            set npa_wavv_dst_tm to _npa_try_mac_budget(npa_wavv_dst, budget)
+            set budget to npa_wavv_dst_tm.budget
+            if budget.exceeded then
+                give back {ok: no, budget: budget}
+            end
+            set npa_wavv_dst_bytes to npa_wavv_dst_tm.value
             if npa_wavv_dst_bytes is nothing then
                 give back {ok: no, budget: budget}
             end
@@ -3887,7 +4265,12 @@ module net_arp_packet
         set budget to npa_wavv_src_state.budget
         set npa_wavv_src to npa_wavv_src_state.value
         if not (npa_wavv_src is nothing) then
-            set npa_wavv_src_bytes to _npa_try_mac(npa_wavv_src)
+            set npa_wavv_src_tm to _npa_try_mac_budget(npa_wavv_src, budget)
+            set budget to npa_wavv_src_tm.budget
+            if budget.exceeded then
+                give back {ok: no, budget: budget}
+            end
+            set npa_wavv_src_bytes to npa_wavv_src_tm.value
             if npa_wavv_src_bytes is nothing then
                 give back {ok: no, budget: budget}
             end
@@ -3908,6 +4291,19 @@ module net_arp_packet
         end
         set npa_wav_out to _npa_wrapper_alias_values_ok_view_budget(npa_wav_state.view, npa_wav_state.budget)
         give back npa_wav_out.ok
+    end
+
+    to _npa_wrapper_alias_values_ok_budget_c(record, cached_names, budget)
+        if budget.exceeded or not is_record(record) or cached_names is nothing then
+            give back {ok: no, budget: budget}
+        end
+        set npa_wavb_state to _npa_live_view_budget_c(record, cached_names, budget)
+        set budget to npa_wavb_state.budget
+        if budget.exceeded or npa_wavb_state.view is nothing then
+            give back {ok: no, budget: budget}
+        end
+        set npa_wavb_out to _npa_wrapper_alias_values_ok_view_budget(npa_wavb_state.view, budget)
+        give back {ok: npa_wavb_out.ok, budget: npa_wavb_out.budget}
     end
 
     to _npa_alias_ok_view_budget(record, view, budget)
@@ -3996,6 +4392,53 @@ module net_arp_packet
             give back no
         end
         give back _npa_view_is_eth_rec(npa_ier_view)
+    end
+
+    to _npa_view_is_eth_rec_budget(view, budget)
+        if budget.exceeded or not is_record(view) then
+            give back {value: no, budget: budget}
+        end
+        set npa_vier_dst to _npa_view_has_any_budget(view, _npa_eth_dst_mac_names(), budget)
+        set budget to npa_vier_dst.budget
+        if budget.exceeded or not npa_vier_dst.present then
+            give back {value: no, budget: budget}
+        end
+        set npa_vier_src to _npa_view_has_any_budget(view, _npa_eth_src_mac_names(), budget)
+        set budget to npa_vier_src.budget
+        if budget.exceeded or not npa_vier_src.present then
+            give back {value: no, budget: budget}
+        end
+        set npa_vier_type to _npa_view_has_any_budget(view, ["ethertype", "ether_type", "eth_type", "type"], budget)
+        set budget to npa_vier_type.budget
+        if budget.exceeded then
+            give back {value: no, budget: budget}
+        end
+        if npa_vier_type.present then
+            give back {value: yes, budget: budget}
+        end
+        set npa_vier_proto to _npa_view_has_any_budget(view, ["protocol"], budget)
+        set budget to npa_vier_proto.budget
+        if budget.exceeded or not npa_vier_proto.present then
+            give back {value: no, budget: budget}
+        end
+        set npa_vier_arp to _npa_view_looks_arp_record_budget(view, budget)
+        set budget to npa_vier_arp.budget
+        if budget.exceeded then
+            give back {value: no, budget: budget}
+        end
+        give back {value: not npa_vier_arp.value, budget: budget}
+    end
+
+    to _npa_is_eth_rec_budget_c(record, cached_names, budget)
+        if budget.exceeded or not is_record(record) or cached_names is nothing then
+            give back {value: no, budget: budget}
+        end
+        set npa_ierb_view_state to _npa_live_view_budget_c(record, cached_names, budget)
+        set budget to npa_ierb_view_state.budget
+        if budget.exceeded or npa_ierb_view_state.view is nothing then
+            give back {value: no, budget: budget}
+        end
+        give back _npa_view_is_eth_rec_budget(npa_ierb_view_state.view, budget)
     end
 
     to _npa_is_eth_rec(record)
@@ -5092,7 +5535,7 @@ module net_arp_packet
         // metadata scan cost plus any padding-list scan/allocation cost is
         // charged against the caller's budget so repeated alias/record
         // validation cannot reset work.
-        set npa_amob_budget to _npa_budget_spend(budget, 64 + length(view.names) * 2 + length(canonical))
+        set npa_amob_budget to _npa_budget_spend(budget, 64 + length(view.names) * 140 + _npa_byte_work_cost(length(canonical)) * 4)
         if npa_amob_budget.exceeded then
             give back {ok: no, budget: npa_amob_budget}
         end
@@ -5115,7 +5558,7 @@ module net_arp_packet
                 if length(npa_amob_pad) > NPA_MAX_FRAME_LENGTH then
                     give back {ok: no, budget: npa_amob_budget}
                 end
-                set npa_amob_budget to _npa_budget_spend(npa_amob_budget, _npa_text_work_cost(length(npa_amob_pad)) + _npa_byte_work_cost(length(npa_amob_pad)) * 2)
+                set npa_amob_budget to _npa_budget_spend(npa_amob_budget, _npa_text_work_cost(length(npa_amob_pad)) * 2 + _npa_byte_work_cost(length(npa_amob_pad)) * 4)
                 if npa_amob_budget.exceeded then
                     give back {ok: no, budget: npa_amob_budget}
                 end
@@ -5154,7 +5597,12 @@ module net_arp_packet
             if not (ptype is nothing) or not (hlen is nothing) or not (plen is nothing) or not (opcode is nothing) or not (sender_mac is nothing) or not (sender_ip is nothing) or not (target_mac is nothing) or not (target_ip is nothing) then
                 give back _npa_fail("record-form build_arp accepts no positional ARP arguments")
             end
-            if not _npa_record_within_cap(htype) then
+            set npa_ba_htype_admit to _npa_admit_record_budget(htype, budget)
+            set budget to npa_ba_htype_admit.budget
+            if budget.exceeded then
+                give back {value: nothing, budget: budget}
+            end
+            if npa_ba_htype_admit.view is nothing then
                 give back _npa_fail("ARP record exceeds the field count limit")
             end
             set npa_ba_spec to htype
@@ -5183,7 +5631,17 @@ module net_arp_packet
             give back _npa_fail("ARP record exceeds the field count limit")
         end
         if is_record(htype) then
-            if _npa_view_looks_arp_record(npa_ba_cache) and _npa_view_is_eth_rec(npa_ba_cache) then
+            set npa_ba_looks_state to _npa_view_looks_arp_record_budget(npa_ba_cache, budget)
+            set budget to npa_ba_looks_state.budget
+            if budget.exceeded then
+                give back {value: nothing, budget: budget}
+            end
+            set npa_ba_eth_state to _npa_view_is_eth_rec_budget(npa_ba_cache, budget)
+            set budget to npa_ba_eth_state.budget
+            if budget.exceeded then
+                give back {value: nothing, budget: budget}
+            end
+            if npa_ba_looks_state.value and npa_ba_eth_state.value then
                 give back _npa_fail("ambiguous record mixes ARP and Ethernet framing fields")
             end
             set npa_ba_alias_state to _npa_alias_ok_view_budget(htype, npa_ba_cache, budget)
@@ -5244,7 +5702,12 @@ module net_arp_packet
         end
         set npa_ba_parsed to no
         if is_record(htype) then
-            if _npa_view_has_any_safe(npa_ba_cache, _npa_bc_names()) then
+            set npa_ba_bc_state to _npa_view_has_any_budget(npa_ba_cache, _npa_bc_names(), budget)
+            set budget to npa_ba_bc_state.budget
+            if budget.exceeded then
+                give back {value: nothing, budget: budget}
+            end
+            if npa_ba_bc_state.present then
                 set npa_ba_parsed to yes
             end
         end
@@ -5272,41 +5735,45 @@ module net_arp_packet
         if budget.exceeded then
             give back {value: nothing, budget: budget}
         end
-        set budget to _npa_budget_spend(budget, 8)
+        set npa_ba_sender_mac_state to _npa_parse_address_budget(npa_ba_fsha.value, npa_ba_hlen, "sender MAC", yes, budget)
+        set budget to npa_ba_sender_mac_state.budget
         if budget.exceeded then
             give back {value: nothing, budget: budget}
         end
-        set npa_ba_sha to _npa_parse_address(npa_ba_fsha.value, npa_ba_hlen, "sender MAC", yes)
+        set npa_ba_sha to npa_ba_sender_mac_state.value
         set npa_ba_fspa to _npa_field_any_view_budget_c(npa_ba_cache, _npa_sender_ip_names(), nothing, "sender IP", budget)
         set budget to npa_ba_fspa.budget
         if budget.exceeded then
             give back {value: nothing, budget: budget}
         end
-        set budget to _npa_budget_spend(budget, 8)
+        set npa_ba_sender_ip_state to _npa_parse_address_budget(npa_ba_fspa.value, npa_ba_plen, "sender IPv4", no, budget)
+        set budget to npa_ba_sender_ip_state.budget
         if budget.exceeded then
             give back {value: nothing, budget: budget}
         end
-        set npa_ba_spa to _npa_parse_address(npa_ba_fspa.value, npa_ba_plen, "sender IPv4", no)
+        set npa_ba_spa to npa_ba_sender_ip_state.value
         set npa_ba_ftha to _npa_field_any_view_budget_c(npa_ba_cache, _npa_target_mac_names(), nothing, "target MAC", budget)
         set budget to npa_ba_ftha.budget
         if budget.exceeded then
             give back {value: nothing, budget: budget}
         end
-        set budget to _npa_budget_spend(budget, 8)
+        set npa_ba_target_mac_state to _npa_parse_address_budget(npa_ba_ftha.value, npa_ba_hlen, "target MAC", yes, budget)
+        set budget to npa_ba_target_mac_state.budget
         if budget.exceeded then
             give back {value: nothing, budget: budget}
         end
-        set npa_ba_tha to _npa_parse_address(npa_ba_ftha.value, npa_ba_hlen, "target MAC", yes)
+        set npa_ba_tha to npa_ba_target_mac_state.value
         set npa_ba_ftpa to _npa_field_any_view_budget_c(npa_ba_cache, _npa_target_ip_names(), nothing, "target IP", budget)
         set budget to npa_ba_ftpa.budget
         if budget.exceeded then
             give back {value: nothing, budget: budget}
         end
-        set budget to _npa_budget_spend(budget, 8)
+        set npa_ba_target_ip_state to _npa_parse_address_budget(npa_ba_ftpa.value, npa_ba_plen, "target IPv4", no, budget)
+        set budget to npa_ba_target_ip_state.budget
         if budget.exceeded then
             give back {value: nothing, budget: budget}
         end
-        set npa_ba_tpa to _npa_parse_address(npa_ba_ftpa.value, npa_ba_plen, "target IPv4", no)
+        set npa_ba_tpa to npa_ba_target_ip_state.value
         set npa_ba_out to []
         append("npa_ba_out", math.floor(npa_ba_htype / 256))
         append("npa_ba_out", math.floor(npa_ba_htype % 256))
@@ -5356,8 +5823,18 @@ module net_arp_packet
                 if budget.exceeded then
                     give back {value: nothing, budget: budget}
                 end
-                if _npa_view_has_field(npa_ba_cache, npa_ba_pad_names[npa_ba_pad_index]) then
-                    set npa_ba_pad_candidate to _npa_view_field(npa_ba_cache, npa_ba_pad_names[npa_ba_pad_index], nothing)
+                set npa_ba_pad_has to _npa_view_has_field_budget(npa_ba_cache, npa_ba_pad_names[npa_ba_pad_index], budget)
+                set budget to npa_ba_pad_has.budget
+                if budget.exceeded then
+                    give back {value: nothing, budget: budget}
+                end
+                if npa_ba_pad_has.present then
+                    set npa_ba_pad_field to _npa_view_field_budget(npa_ba_cache, npa_ba_pad_names[npa_ba_pad_index], nothing, budget)
+                    set budget to npa_ba_pad_field.budget
+                    if budget.exceeded then
+                        give back {value: nothing, budget: budget}
+                    end
+                    set npa_ba_pad_candidate to npa_ba_pad_field.value
                     set npa_ba_pad_decoded to nothing
                     if is_list(npa_ba_pad_candidate) then
                         if length(npa_ba_pad_candidate) > NPA_MAX_FRAME_LENGTH then
@@ -5405,8 +5882,22 @@ module net_arp_packet
                 end
                 set npa_ba_pad_index to npa_ba_pad_index + 1
             end
-            if npa_ba_padding is nothing and _npa_view_has_field(npa_ba_cache, "padding_length") then
-                set npa_ba_pad_len to _npa_view_field(npa_ba_cache, "padding_length", nothing)
+            set npa_ba_padlen_has to no
+            if npa_ba_padding is nothing then
+                set npa_ba_padlen_has_state to _npa_view_has_field_budget(npa_ba_cache, "padding_length", budget)
+                set budget to npa_ba_padlen_has_state.budget
+                if budget.exceeded then
+                    give back {value: nothing, budget: budget}
+                end
+                set npa_ba_padlen_has to npa_ba_padlen_has_state.present
+            end
+            if npa_ba_padlen_has then
+                set npa_ba_padlen_field to _npa_view_field_budget(npa_ba_cache, "padding_length", nothing, budget)
+                set budget to npa_ba_padlen_field.budget
+                if budget.exceeded then
+                    give back {value: nothing, budget: budget}
+                end
+                set npa_ba_pad_len to npa_ba_padlen_field.value
                 if not _npa_whole(npa_ba_pad_len) then
                     give back _npa_fail("declared ARP padding length is invalid")
                 end
@@ -5561,9 +6052,9 @@ module net_arp_packet
             give back {ok: no, budget: budget}
         end
         if budget.exceeded then
-            give back {ok: no, budget: budget}
+            give back {ok: no, bytes: nothing, budget: budget}
         end
-        give back {ok: yes, budget: budget}
+        give back {ok: yes, bytes: npa_arvv_canonical_core, budget: budget}
     end
 
     to _npa_arp_record_valid_budget(record, budget)
@@ -5591,6 +6082,24 @@ module net_arp_packet
         end
         set npa_arv_out to _npa_arp_record_valid_view_budget(record, npa_arv_state.view, npa_arv_state.budget)
         give back npa_arv_out.ok
+    end
+
+    to _npa_arp_record_valid_budget_c(record, cached_names, budget)
+        // Shared-budget cached-name validation for record-form checksum_valid:
+        // admits the live view once and returns the already-built canonical
+        // ARP bytes so callers never revalidate or rebuild the same record.
+        if budget.exceeded then
+            give back {ok: no, bytes: nothing, budget: budget}
+        end
+        if not is_record(record) or cached_names is nothing then
+            give back {ok: no, bytes: nothing, budget: budget}
+        end
+        set npa_arvbc_state to _npa_live_view_budget_c(record, cached_names, budget)
+        set budget to npa_arvbc_state.budget
+        if budget.exceeded or npa_arvbc_state.view is nothing then
+            give back {ok: no, bytes: nothing, budget: budget}
+        end
+        give back _npa_arp_record_valid_view_budget(record, npa_arvbc_state.view, budget)
     end
 
     to _npa_arp_record_valid(record)
@@ -5685,7 +6194,10 @@ module net_arp_packet
             set npa_pe_format to "auto"
         end
         if npa_pe_format is not "auto" and npa_pe_format is not "ethernet" and npa_pe_format is not "frame" then
-            give back _npa_fail("unsupported Ethernet parse format " + _npa_error_text(npa_pe_format))
+            if not is_text(npa_pe_format) then
+                give back _npa_fail_fixed("unsupported Ethernet parse format " + _npa_error_text(npa_pe_format))
+            end
+            give back _npa_fail("unsupported Ethernet parse format " + npa_pe_format)
         end
         set npa_pe_data to _npa_bytes(value, "Ethernet frame")
         set npa_pe_total to length(npa_pe_data)
@@ -5966,6 +6478,62 @@ module net_arp_packet
         give back _npa_field_any_view_c(npa_eaa_view, ["arp", "arp_packet", "decoded_arp", "decoded_payload"], nothing, nothing)
     end
 
+    to _npa_eth_arp_alias_budget_c(record, cached_names, budget)
+        if budget.exceeded or not is_record(record) or cached_names is nothing then
+            give back {value: nothing, budget: budget}
+        end
+        set npa_eab_caught to no
+        set npa_eab_result to {value: nothing, budget: budget}
+        try
+            set npa_eab_view_state to _npa_live_view_budget_c(record, cached_names, budget)
+            set budget to npa_eab_view_state.budget
+            if budget.exceeded or npa_eab_view_state.view is nothing then
+                give back {value: nothing, budget: budget}
+            end
+            set npa_eab_view to npa_eab_view_state.view
+            set npa_eab_da to _npa_view_has_field_budget(npa_eab_view, "decoded_arp", budget)
+            set budget to npa_eab_da.budget
+            if budget.exceeded then
+                give back {value: nothing, budget: budget}
+            end
+            if not npa_eab_da.present then
+                set npa_eab_arp to _npa_view_has_field_budget(npa_eab_view, "arp", budget)
+                set budget to npa_eab_arp.budget
+                if budget.exceeded then
+                    give back {value: nothing, budget: budget}
+                end
+                if npa_eab_arp.present then
+                    set npa_eab_ap to _npa_view_has_field_budget(npa_eab_view, "arp_packet", budget)
+                    set budget to npa_eab_ap.budget
+                    set npa_eab_dp to _npa_view_has_field_budget(npa_eab_view, "decoded_payload", budget)
+                    set budget to npa_eab_dp.budget
+                    if not budget.exceeded and npa_eab_ap.present and npa_eab_dp.present then
+                        set npa_eab_arpv to _npa_view_lookup_budget(npa_eab_view, "arp", nothing, budget)
+                        set budget to npa_eab_arpv.budget
+                        set npa_eab_apv to _npa_view_lookup_budget(npa_eab_view, "arp_packet", nothing, budget)
+                        set budget to npa_eab_apv.budget
+                        set npa_eab_dpv to _npa_view_lookup_budget(npa_eab_view, "decoded_payload", nothing, budget)
+                        set budget to npa_eab_dpv.budget
+                        if not budget.exceeded and npa_eab_arpv.value is nothing and npa_eab_apv.value is nothing and npa_eab_dpv.value is nothing then
+                            give back {value: nothing, budget: budget}
+                        end
+                    end
+                end
+            end
+            if budget.exceeded then
+                give back {value: nothing, budget: budget}
+            end
+            set npa_eab_state to _npa_field_any_view_budget_c(npa_eab_view, ["arp", "arp_packet", "decoded_arp", "decoded_payload"], nothing, nothing, budget)
+            set npa_eab_result to {value: npa_eab_state.value, budget: npa_eab_state.budget}
+        catch npa_eab_error
+            set npa_eab_caught to yes
+        end
+        if npa_eab_caught then
+            give back {value: nothing, budget: npa_eab_result.budget}
+        end
+        give back npa_eab_result
+    end
+
     to _npa_bytes_to_arp(data)
         if not is_list(data) then
             give back nothing
@@ -6092,7 +6660,12 @@ module net_arp_packet
                 give back {found: yes, budget: budget, visited: visited}
             end
             set visited to push(visited, value)
-            if _npa_view_looks_arp_record(npa_prab_view) then
+            set npa_prab_looks_state to _npa_view_looks_arp_record_budget(npa_prab_view, budget)
+            set budget to npa_prab_looks_state.budget
+            if budget.exceeded then
+                give back {found: yes, budget: budget, visited: visited}
+            end
+            if npa_prab_looks_state.value then
                 give back {found: yes, budget: budget, visited: visited}
             end
             set npa_prab_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "raw", "wire", "bytes", "data", "payload", "body", "packet"]
@@ -6109,8 +6682,20 @@ module net_arp_packet
                 end
                 set npa_prab_name to npa_prab_names[npa_prab_index]
                 set npa_prab_index to npa_prab_index + 1
-                if _npa_view_has_field(npa_prab_view, npa_prab_name) then
-                    set npa_prab_candidate to _npa_view_field(npa_prab_view, npa_prab_name, nothing)
+                set npa_prab_has_state to _npa_view_has_field_budget(npa_prab_view, npa_prab_name, budget)
+                set budget to npa_prab_has_state.budget
+                if budget.exceeded then
+                    set budget.exceeded to yes
+                    give back {found: yes, budget: budget, visited: visited}
+                end
+                if npa_prab_has_state.present then
+                    set npa_prab_field_state to _npa_view_field_budget(npa_prab_view, npa_prab_name, nothing, budget)
+                    set budget to npa_prab_field_state.budget
+                    if budget.exceeded then
+                        set budget.exceeded to yes
+                        give back {found: yes, budget: budget, visited: visited}
+                    end
+                    set npa_prab_candidate to npa_prab_field_state.value
                     if not (npa_prab_candidate is nothing) then
                         if is_record(npa_prab_candidate) then
                             set npa_prab_state to _npa_payload_record_arp_bearing_state(npa_prab_candidate, depth + 1, budget, visited)
@@ -6235,7 +6820,12 @@ module net_arp_packet
                 give back {opcode: nothing, budget: budget, visited: visited}
             end
             set visited to push(visited, value)
-            if _npa_view_looks_arp_record(npa_pvoc_view) then
+            set npa_pvoc_looks_state to _npa_view_looks_arp_record_budget(npa_pvoc_view, budget)
+            set budget to npa_pvoc_looks_state.budget
+            if budget.exceeded then
+                give back {opcode: nothing, budget: budget, visited: visited}
+            end
+            if npa_pvoc_looks_state.value then
                 set npa_pvoc_alias to _npa_arp_alias_opcode_view_budget(npa_pvoc_view, budget)
                 set budget to npa_pvoc_alias.budget
                 give back {opcode: npa_pvoc_alias.opcode, budget: budget, visited: visited}
@@ -6254,8 +6844,20 @@ module net_arp_packet
                 end
                 set npa_pvoc_name to npa_pvoc_names[npa_pvoc_index]
                 set npa_pvoc_index to npa_pvoc_index + 1
-                if _npa_view_has_field(npa_pvoc_view, npa_pvoc_name) then
-                    set npa_pvoc_candidate to _npa_view_field(npa_pvoc_view, npa_pvoc_name, nothing)
+                set npa_pvoc_has_state to _npa_view_has_field_budget(npa_pvoc_view, npa_pvoc_name, budget)
+                set budget to npa_pvoc_has_state.budget
+                if budget.exceeded then
+                    set budget.exceeded to yes
+                    give back {opcode: nothing, budget: budget, visited: visited}
+                end
+                if npa_pvoc_has_state.present then
+                    set npa_pvoc_field_state to _npa_view_field_budget(npa_pvoc_view, npa_pvoc_name, nothing, budget)
+                    set budget to npa_pvoc_field_state.budget
+                    if budget.exceeded then
+                        set budget.exceeded to yes
+                        give back {opcode: nothing, budget: budget, visited: visited}
+                    end
+                    set npa_pvoc_candidate to npa_pvoc_field_state.value
                     if not (npa_pvoc_candidate is nothing) then
                         if is_record(npa_pvoc_candidate) then
                             set npa_pvoc_state to _npa_payload_value_opcode_state(npa_pvoc_candidate, depth + 1, budget, visited)
@@ -6439,6 +7041,7 @@ module net_arp_packet
         set npa_eav_payload_state to _npa_field_any_view_budget_c(npa_eav_view, _npa_eth_payload_names(), nothing, nothing, budget)
         set budget to npa_eav_payload_state.budget
         set npa_eav_payload to npa_eav_payload_state.value
+        set npa_eav_payload_found to npa_eav_payload_state.found
         set npa_eav_arp_present to not (npa_eav_arp is nothing)
         set npa_eav_payload_present to not (npa_eav_payload is nothing)
         set npa_eav_arp_bearing to no
@@ -6448,11 +7051,19 @@ module net_arp_packet
         end
         if npa_eav_payload_present then
             if is_record(npa_eav_payload) then
-                if _npa_looks_arp_record(npa_eav_payload) then
+                set npa_eav_looks_state to _npa_looks_arp_record_budget(npa_eav_payload, budget)
+                set budget to npa_eav_looks_state.budget
+                if budget.exceeded then
+                    give back {ok: no, budget: budget}
+                end
+                if npa_eav_looks_state.value then
                     set npa_eav_arp_bearing to yes
                 else
                     set npa_eav_bearing_state to _npa_payload_record_arp_bearing_budget(npa_eav_payload, 0, budget)
                     set budget to npa_eav_bearing_state.budget
+                    if budget.exceeded then
+                        give back {ok: no, budget: budget}
+                    end
                     if npa_eav_bearing_state.found then
                         set npa_eav_arp_bearing to yes
                     end
@@ -6493,8 +7104,18 @@ module net_arp_packet
                 set npa_eav_raw_names to ["raw", "wire", "bytes"]
                 set npa_eav_raw_index to 0
                 while npa_eav_raw_index < length(npa_eav_raw_names)
-                    if _npa_view_has_field(npa_eav_view, npa_eav_raw_names[npa_eav_raw_index]) then
-                        set npa_eav_raw_candidate to _npa_view_field(npa_eav_view, npa_eav_raw_names[npa_eav_raw_index], nothing)
+                    set npa_eav_raw_has_state to _npa_view_has_field_budget(npa_eav_view, npa_eav_raw_names[npa_eav_raw_index], budget)
+                    set budget to npa_eav_raw_has_state.budget
+                    if budget.exceeded then
+                        give back {ok: no, budget: budget}
+                    end
+                    if npa_eav_raw_has_state.present then
+                        set npa_eav_raw_field_state to _npa_view_field_budget(npa_eav_view, npa_eav_raw_names[npa_eav_raw_index], nothing, budget)
+                        set budget to npa_eav_raw_field_state.budget
+                        if budget.exceeded then
+                            give back {ok: no, budget: budget}
+                        end
+                        set npa_eav_raw_candidate to npa_eav_raw_field_state.value
                         if not (npa_eav_raw_candidate is nothing) then
                             set npa_eav_raw_tb to _npa_try_bytes_budget(npa_eav_raw_candidate, budget)
                             set budget to npa_eav_raw_tb.budget
@@ -6549,7 +7170,12 @@ module net_arp_packet
             end
             if npa_eav_inner_opcode is nothing and npa_eav_payload_present then
                 if is_record(npa_eav_payload) then
-                    if _npa_looks_arp_record(npa_eav_payload) then
+                    set npa_eav_looks2_state to _npa_looks_arp_record_budget(npa_eav_payload, budget)
+                    set budget to npa_eav_looks2_state.budget
+                    if budget.exceeded then
+                        give back {ok: no, budget: budget}
+                    end
+                    if npa_eav_looks2_state.value then
                         set npa_eav_aa_state to _npa_arp_alias_opcode_budget(npa_eav_payload, budget)
                         set budget to npa_eav_aa_state.budget
                         set npa_eav_inner_opcode to npa_eav_aa_state.opcode
@@ -6582,25 +7208,26 @@ module net_arp_packet
                     if budget.exceeded or not npa_eav_arv1_state.ok then
                         give back {ok: no, budget: budget}
                     end
-                    set npa_eav_bs_state to _npa_build_arp_budget(npa_eav_arp, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, budget)
-                    set budget to npa_eav_bs_state.budget
-                    if budget.exceeded or npa_eav_bs_state.value is nothing then
+                else
+                    set npa_eav_arp_os_state to _npa_oversize_payload_budget(npa_eav_arp, budget)
+                    set budget to npa_eav_arp_os_state.budget
+                    if budget.exceeded then
                         give back {ok: no, budget: budget}
                     end
-                    set npa_eav_canonical to npa_eav_bs_state.value
-                else if not _npa_oversize_payload_c(npa_eav_arp) then
-                    set npa_eav_arp_tb to _npa_try_bytes_budget(npa_eav_arp, budget)
-                    set budget to npa_eav_arp_tb.budget
-                    if budget.exceeded or not npa_eav_arp_tb.ok then
-                        give back {ok: no, budget: budget}
-                    end
-                    // Single non-record byte aliases must satisfy the same
-                    // canonical bare-ARP structure and zero-padding contract
-                    // as the mixed record/bytes branch.
-                    set npa_eav_arp_can to _npa_arp_bare_canonical_budget(npa_eav_arp_tb.value, budget)
-                    set budget to npa_eav_arp_can.budget
-                    if budget.exceeded or not npa_eav_arp_can.ok then
-                        give back {ok: no, budget: budget}
+                    if not npa_eav_arp_os_state.oversize then
+                        set npa_eav_arp_tb to _npa_try_bytes_budget(npa_eav_arp, budget)
+                        set budget to npa_eav_arp_tb.budget
+                        if budget.exceeded or not npa_eav_arp_tb.ok then
+                            give back {ok: no, budget: budget}
+                        end
+                        // Single non-record byte aliases must satisfy the same
+                        // canonical bare-ARP structure and zero-padding contract
+                        // as the mixed record/bytes branch.
+                        set npa_eav_arp_can to _npa_arp_bare_canonical_budget(npa_eav_arp_tb.value, budget)
+                        set budget to npa_eav_arp_can.budget
+                        if budget.exceeded or not npa_eav_arp_can.ok then
+                            give back {ok: no, budget: budget}
+                        end
                     end
                 end
             end
@@ -6611,32 +7238,33 @@ module net_arp_packet
                     if budget.exceeded or not npa_eav_arv2_state.ok then
                         give back {ok: no, budget: budget}
                     end
-                    set npa_eav_bs_state to _npa_build_arp_budget(npa_eav_payload, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, budget)
-                    set budget to npa_eav_bs_state.budget
-                    if budget.exceeded or npa_eav_bs_state.value is nothing then
+                else
+                    set npa_eav_payload_os_state to _npa_oversize_payload_budget(npa_eav_payload, budget)
+                    set budget to npa_eav_payload_os_state.budget
+                    if budget.exceeded then
                         give back {ok: no, budget: budget}
                     end
-                    set npa_eav_canonical to npa_eav_bs_state.value
-                else if not _npa_oversize_payload_c(npa_eav_payload) then
-                    set npa_eav_payload_tb to _npa_try_bytes_budget(npa_eav_payload, budget)
-                    set budget to npa_eav_payload_tb.budget
-                    if budget.exceeded or not npa_eav_payload_tb.ok then
-                        give back {ok: no, budget: budget}
-                    end
-                    // Only ARP-bearing payloads (no declared EtherType, or
-                    // explicit ARP/RARP) must parse as canonical bare ARP.
-                    // Opaque payload bytes under other EtherTypes are governed
-                    // by the EtherType-specific framing rules.
-                    if npa_eav_type is NPA_ETHERTYPE_ARP or npa_eav_type is NPA_ETHERTYPE_RARP or (npa_eav_type is nothing and _npa_is_arp_structure(npa_eav_payload_tb.value)) then
-                        set npa_eav_payload_can to _npa_arp_bare_canonical_budget(npa_eav_payload_tb.value, budget)
-                        set budget to npa_eav_payload_can.budget
-                        if budget.exceeded or not npa_eav_payload_can.ok then
+                    if not npa_eav_payload_os_state.oversize then
+                        set npa_eav_payload_tb to _npa_try_bytes_budget(npa_eav_payload, budget)
+                        set budget to npa_eav_payload_tb.budget
+                        if budget.exceeded or not npa_eav_payload_tb.ok then
                             give back {ok: no, budget: budget}
+                        end
+                        // Only ARP-bearing payloads (no declared EtherType, or
+                        // explicit ARP/RARP) must parse as canonical bare ARP.
+                        // Opaque payload bytes under other EtherTypes are governed
+                        // by the EtherType-specific framing rules.
+                        if npa_eav_type is NPA_ETHERTYPE_ARP or npa_eav_type is NPA_ETHERTYPE_RARP or (npa_eav_type is nothing and _npa_is_arp_structure(npa_eav_payload_tb.value)) then
+                            set npa_eav_payload_can to _npa_arp_bare_canonical_budget(npa_eav_payload_tb.value, budget)
+                            set budget to npa_eav_payload_can.budget
+                            if budget.exceeded or not npa_eav_payload_can.ok then
+                                give back {ok: no, budget: budget}
+                            end
                         end
                     end
                 end
             end
-            give back {ok: yes, budget: budget}
+            give back {ok: yes, budget: budget, payload: npa_eav_payload, payload_found: npa_eav_payload_found, payload_bytes: npa_eav_payload_raw_bytes, arp: npa_eav_arp}
         end
         if is_record(npa_eav_arp) or is_record(npa_eav_payload) then
             if not is_record(npa_eav_arp) or not is_record(npa_eav_payload) then
@@ -6655,7 +7283,14 @@ module net_arp_packet
                 end
                 set npa_eav_arv3_state to _npa_arp_record_valid_budget(npa_eav_mixed_record, budget)
                 set budget to npa_eav_arv3_state.budget
-                if not npa_eav_arv3_state.ok then
+                if budget.exceeded or not npa_eav_arv3_state.ok then
+                    give back {ok: no, budget: budget}
+                end
+                // _npa_arp_record_valid_budget already built and budget-charged
+                // the canonical ARP core for this record; reuse it instead of
+                // rebuilding the same record a second time.
+                set npa_eav_canonical to npa_eav_arv3_state.bytes
+                if not is_list(npa_eav_canonical) then
                     give back {ok: no, budget: budget}
                 end
                 // Reuse already budget-validated raw payload bytes when the
@@ -6671,12 +7306,6 @@ module net_arp_packet
                     end
                     set npa_eav_mbytes to npa_eav_mixed_tb.value
                 end
-                set npa_eav_bs_state to _npa_build_arp_budget(npa_eav_mixed_record, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, budget)
-                set budget to npa_eav_bs_state.budget
-                if budget.exceeded or npa_eav_bs_state.value is nothing then
-                    give back {ok: no, budget: budget}
-                end
-                set npa_eav_canonical to npa_eav_bs_state.value
                 if length(npa_eav_mbytes) < length(npa_eav_canonical) then
                     give back {ok: no, budget: budget}
                 end
@@ -6695,36 +7324,24 @@ module net_arp_packet
                 if budget.exceeded or not npa_eav_mzero.ok then
                     give back {ok: no, budget: budget}
                 end
-                give back {ok: yes, budget: budget}
+                give back {ok: yes, budget: budget, payload: npa_eav_payload, payload_found: npa_eav_payload_found, payload_bytes: npa_eav_payload_raw_bytes, arp: npa_eav_arp}
             end
             set npa_eav_arv4_state to _npa_arp_record_valid_budget(npa_eav_arp, budget)
             set budget to npa_eav_arv4_state.budget
-            if not npa_eav_arv4_state.ok then
+            if budget.exceeded or not npa_eav_arv4_state.ok then
                 give back {ok: no, budget: budget}
             end
             set npa_eav_arv5_state to _npa_arp_record_valid_budget(npa_eav_payload, budget)
             set budget to npa_eav_arv5_state.budget
-            if not npa_eav_arv5_state.ok then
+            if budget.exceeded or not npa_eav_arv5_state.ok then
                 give back {ok: no, budget: budget}
             end
-            set npa_eav_bs_state to _npa_build_arp_budget(npa_eav_arp, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, budget)
-            set budget to npa_eav_bs_state.budget
-            if budget.exceeded or npa_eav_bs_state.value is nothing then
-                give back {ok: no, budget: budget}
-            end
-            set npa_eav_canonical to npa_eav_bs_state.value
-            set npa_eav_bs_state to _npa_build_arp_budget(npa_eav_payload, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, budget)
-            set budget to npa_eav_bs_state.budget
-            if budget.exceeded or npa_eav_bs_state.value is nothing then
-                give back {ok: no, budget: budget}
-            end
-            set npa_eav_canonical to npa_eav_bs_state.value
             set npa_eav_eqstate to _npa_same_value_depth(npa_eav_arp, npa_eav_payload, 0, budget)
             set budget to npa_eav_eqstate.budget
             if budget.exceeded or not npa_eav_eqstate.same then
                 give back {ok: no, budget: budget}
             end
-            give back {ok: yes, budget: budget}
+            give back {ok: yes, budget: budget, payload: npa_eav_payload, payload_found: npa_eav_payload_found, payload_bytes: npa_eav_payload_raw_bytes, arp: npa_eav_arp}
         end
         // Neither alias is a record: they must also agree as raw byte lists
         // (optionally with only zero padding after the ARP payload).
@@ -6761,7 +7378,7 @@ module net_arp_packet
             give back {ok: no, budget: budget}
         end
         if npa_eav_raw_eq.same then
-            give back {ok: yes, budget: budget}
+            give back {ok: yes, budget: budget, payload: npa_eav_payload, payload_found: npa_eav_payload_found, payload_bytes: npa_eav_payload_raw_bytes, arp: npa_eav_arp}
         end
         if length(npa_eav_pbytes_list) < length(npa_eav_abytes) then
             give back {ok: no, budget: budget}
@@ -6781,7 +7398,7 @@ module net_arp_packet
         if budget.exceeded or not npa_eav_pzero.ok then
             give back {ok: no, budget: budget}
         end
-        give back {ok: yes, budget: budget}
+        give back {ok: yes, budget: budget, payload: npa_eav_payload, payload_found: npa_eav_payload_found, payload_bytes: npa_eav_payload_raw_bytes, arp: npa_eav_arp}
     end
 
     to _npa_eth_alias_values_ok_budget(record, budget)
@@ -7799,7 +8416,7 @@ module net_arp_packet
         give back {ok: yes, budget: budget}
     end
 
-    to _npa_eth_built_metadata_ok_budget_c(record, cached_names, raw_data, budget)
+    to _npa_eth_built_metadata_ok_impl_budget(record, cached_names, raw_data, budget, dedupe_aliases)
         // Validate every caller-supplied Ethernet metadata field against the
         // frame the builder actually produced. Unlike the raw-wrapper check
         // this does not require canonical.valid to be yes: builders may emit
@@ -7844,12 +8461,31 @@ module net_arp_packet
         end
         set npa_ebmb_view to npa_ebmb_view_state.view
         set npa_ebmb_names to ["is_arp", "is_rarp", "valid", "protocol_valid", "payload_valid", "truncated", "ethertype_name", "type_name", "undersized", "has_padding", "padding_length", "frame_length", "length", "header_length", "payload_length", "payload", "data", "body", "ethertype", "ether_type", "eth_type", "type", "destination", "dst", "destination_mac", "dst_mac", "destination_mac_text", "dst_mac_text", "source", "src", "source_mac", "src_mac", "sender_mac", "source_mac_text", "src_mac_text"]
+        set npa_ebmb_payload_alias_seen to no
         set npa_ebmb_index to 0
         while npa_ebmb_index < length(npa_ebmb_names)
-            set npa_ebmb_meta_state to _npa_eth_meta_value_ok_view_budget(npa_ebmb_view, npa_ebmb_can_view, npa_ebmb_names[npa_ebmb_index], budget)
-            set budget to npa_ebmb_meta_state.budget
-            if budget.exceeded or not npa_ebmb_meta_state.ok then
-                give back {ok: no, budget: budget}
+            set npa_ebmb_name to npa_ebmb_names[npa_ebmb_index]
+            set npa_ebmb_skip_name to no
+            if dedupe_aliases and (npa_ebmb_name is "payload" or npa_ebmb_name is "data" or npa_ebmb_name is "body" or npa_ebmb_name is "packet") then
+                set npa_ebmb_has_alias to _npa_view_has_field_budget(npa_ebmb_view, npa_ebmb_name, budget)
+                set budget to npa_ebmb_has_alias.budget
+                if budget.exceeded then
+                    give back {ok: no, budget: budget}
+                end
+                if not npa_ebmb_has_alias.present then
+                    set npa_ebmb_skip_name to yes
+                else if npa_ebmb_payload_alias_seen then
+                    set npa_ebmb_skip_name to yes
+                else
+                    set npa_ebmb_payload_alias_seen to yes
+                end
+            end
+            if not npa_ebmb_skip_name then
+                set npa_ebmb_meta_state to _npa_eth_meta_value_ok_view_budget(npa_ebmb_view, npa_ebmb_can_view, npa_ebmb_name, budget)
+                set budget to npa_ebmb_meta_state.budget
+                if budget.exceeded or not npa_ebmb_meta_state.ok then
+                    give back {ok: no, budget: budget}
+                end
             end
             set npa_ebmb_index to npa_ebmb_index + 1
         end
@@ -7858,6 +8494,7 @@ module net_arp_packet
         // every EtherType, including non-padding-modeled protocols where
         // declared padding is validated as a payload suffix.
         set npa_ebmb_pad_names to ["padding", "pad_bytes", "trailing"]
+        set npa_ebmb_pad_alias_seen to no
         set npa_ebmb_pad_index to 0
         while npa_ebmb_pad_index < length(npa_ebmb_pad_names)
             set npa_ebmb_pad_name to npa_ebmb_pad_names[npa_ebmb_pad_index]
@@ -7867,13 +8504,22 @@ module net_arp_packet
                 give back {ok: no, budget: budget}
             end
             if npa_ebmb_pad_has.present then
-                set npa_ebmb_meta_state to _npa_eth_meta_value_ok_view_budget(npa_ebmb_view, npa_ebmb_can_view, npa_ebmb_pad_name, budget)
-                set budget to npa_ebmb_meta_state.budget
-                if budget.exceeded or not npa_ebmb_meta_state.ok then
-                    give back {ok: no, budget: budget}
+                if dedupe_aliases and npa_ebmb_pad_alias_seen then
+                    set npa_ebmb_pad_index to npa_ebmb_pad_index + 1
+                else
+                    if dedupe_aliases then
+                        set npa_ebmb_pad_alias_seen to yes
+                    end
+                    set npa_ebmb_meta_state to _npa_eth_meta_value_ok_view_budget(npa_ebmb_view, npa_ebmb_can_view, npa_ebmb_pad_name, budget)
+                    set budget to npa_ebmb_meta_state.budget
+                    if budget.exceeded or not npa_ebmb_meta_state.ok then
+                        give back {ok: no, budget: budget}
+                    end
+                    set npa_ebmb_pad_index to npa_ebmb_pad_index + 1
                 end
+            else
+                set npa_ebmb_pad_index to npa_ebmb_pad_index + 1
             end
-            set npa_ebmb_pad_index to npa_ebmb_pad_index + 1
         end
         set npa_ebmb_ctrl_state to _npa_eth_control_metadata_ok_budget_c(record, cached_names, npa_ebmb_canonical, npa_ebmb_can_view, budget)
         set budget to npa_ebmb_ctrl_state.budget
@@ -7933,6 +8579,18 @@ module net_arp_packet
             end
         end
         give back {ok: yes, budget: budget}
+    end
+
+    to _npa_eth_built_metadata_ok_budget_c(record, cached_names, raw_data, budget)
+        give back _npa_eth_built_metadata_ok_impl_budget(record, cached_names, raw_data, budget, no)
+    end
+
+    to _npa_eth_built_metadata_ok_dedup_budget_c(record, cached_names, raw_data, budget)
+        // Builder path: alias agreement across every parser-exposed payload
+        // and padding alias was already validated against the shared budget,
+        // so only the first present representative of each large alias group
+        // needs comparison with the canonical parse in this metadata pass.
+        give back _npa_eth_built_metadata_ok_impl_budget(record, cached_names, raw_data, budget, yes)
     end
 
     to _npa_eth_built_metadata_ok_c(record, cached_names, raw_data)
@@ -8033,24 +8691,24 @@ module net_arp_packet
         give back _npa_eth_metadata_ok_c(record, _npa_capped_keys(record), raw_data)
     end
 
-    to _npa_eth_raw_ok_c(record, cached_names, raw_data)
+    to _npa_eth_raw_ok_budget_c(record, cached_names, raw_data, budget)
         set npa_erc_wrap_caught to no
-        set npa_erc_wrap_out to no
+        set npa_erc_wrap_out to {ok: no, budget: budget}
         try
-            set npa_erc_wrap_out to _npa_eth_raw_ok_c_impl(record, cached_names, raw_data)
+            set npa_erc_wrap_out to _npa_eth_raw_ok_impl_budget(record, cached_names, raw_data, budget)
         catch npa_erc_wrap_error
             set npa_erc_wrap_caught to yes
         end
         if npa_erc_wrap_caught then
-            give back no
+            give back {ok: no, budget: npa_erc_wrap_out.budget}
         end
         give back npa_erc_wrap_out
     end
 
-    to _npa_eth_raw_ok_c_impl(record, cached_names, raw_data)
-        set npa_erc_budget to _npa_field_budget_new()
-        if not is_list(raw_data) then
-            give back no
+    to _npa_eth_raw_ok_impl_budget(record, cached_names, raw_data, budget)
+        set npa_erc_budget to budget
+        if npa_erc_budget.exceeded or not is_list(raw_data) then
+            give back {ok: no, budget: npa_erc_budget}
         end
         // Reject malformed control metadata (including allow_malformed) before
         // expensive alias/payload resolution so every validator path fails
@@ -8058,118 +8716,216 @@ module net_arp_packet
         set npa_erc_ctrl_state to _npa_ra_controls_ok_budget_c(record, cached_names, npa_erc_budget)
         set npa_erc_budget to npa_erc_ctrl_state.budget
         if npa_erc_budget.exceeded or not npa_erc_ctrl_state.ok then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
         set npa_erc_alias_state to _npa_eth_alias_values_ok_budget(record, npa_erc_budget)
         set npa_erc_budget to npa_erc_alias_state.budget
         if npa_erc_budget.exceeded or not npa_erc_alias_state.ok then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
         if length(raw_data) < NPA_ETH_HEADER_SIZE then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
-        set npa_erc_dst to _npa_strict_field_any_c(record, cached_names, _npa_eth_dst_mac_names(), nothing)
-        set npa_erc_src to _npa_strict_field_any_c(record, cached_names, _npa_eth_src_mac_names(), nothing)
-        set npa_erc_type to _npa_strict_field_any_c(record, cached_names, _npa_eth_type_names(), nothing)
+        set npa_erc_dst_state to _npa_strict_field_any_budget_c(record, cached_names, _npa_eth_dst_mac_names(), nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_dst_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_dst to npa_erc_dst_state.value
+        set npa_erc_src_state to _npa_strict_field_any_budget_c(record, cached_names, _npa_eth_src_mac_names(), nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_src_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_src to npa_erc_src_state.value
+        set npa_erc_type_state to _npa_strict_field_any_budget_c(record, cached_names, _npa_eth_type_names(), nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_type_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_type to npa_erc_type_state.value
         if npa_erc_dst is nothing or npa_erc_src is nothing or npa_erc_type is nothing then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
-        set npa_erc_dst_bytes to _npa_try_mac(npa_erc_dst)
-        set npa_erc_src_bytes to _npa_try_mac(npa_erc_src)
+        set npa_erc_dst_mac_state to _npa_try_mac_budget(npa_erc_dst, npa_erc_budget)
+        set npa_erc_budget to npa_erc_dst_mac_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_dst_bytes to npa_erc_dst_mac_state.value
+        set npa_erc_src_mac_state to _npa_try_mac_budget(npa_erc_src, npa_erc_budget)
+        set npa_erc_budget to npa_erc_src_mac_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_src_bytes to npa_erc_src_mac_state.value
         if npa_erc_dst_bytes is nothing or npa_erc_src_bytes is nothing then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
         if length(npa_erc_dst_bytes) is not 6 or length(npa_erc_src_bytes) is not 6 then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
         if not _npa_whole(npa_erc_type) then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
         if npa_erc_type < 0 or npa_erc_type > 65535 then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
-        set npa_erc_payload to _npa_strict_field_any_c(record, cached_names, _npa_eth_payload_names(), nothing)
+        set npa_erc_payload_state0 to _npa_strict_field_any_budget_c(record, cached_names, _npa_eth_payload_names(), nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_payload_state0.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_payload to npa_erc_payload_state0.value
         if npa_erc_payload is nothing then
             // Mirror build_ethernet/record resolution: a raw Ethernet record
             // may declare its ARP payload through a nested arp/arp_packet
             // alias rather than payload/data/body/packet.
-            set npa_erc_payload to _npa_eth_arp_alias_c(record, cached_names)
+            set npa_erc_alias_state2 to _npa_eth_arp_alias_budget_c(record, cached_names, npa_erc_budget)
+            set npa_erc_budget to npa_erc_alias_state2.budget
+            if npa_erc_budget.exceeded then
+                give back {ok: no, budget: npa_erc_budget}
+            end
+            set npa_erc_payload to npa_erc_alias_state2.value
         end
         if npa_erc_payload is nothing then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
         set npa_erc_payload_cache to nothing
         if is_record(npa_erc_payload) then
-            set npa_erc_payload_cache to _npa_capped_keys(npa_erc_payload)
-            if npa_erc_payload_cache is nothing then
-                give back no
+            set npa_erc_payload_admit to _npa_admit_record_budget(npa_erc_payload, npa_erc_budget)
+            set npa_erc_budget to npa_erc_payload_admit.budget
+            set npa_erc_payload_cache to npa_erc_payload_admit.view
+            if npa_erc_budget.exceeded or npa_erc_payload_cache is nothing then
+                give back {ok: no, budget: npa_erc_budget}
             end
         end
         set npa_erc_payload_state to _npa_payload_bytes_budget_c(npa_erc_payload, npa_erc_payload_cache, "Ethernet payload", npa_erc_budget)
         set npa_erc_budget to npa_erc_payload_state.budget
         set npa_erc_payload_bytes to npa_erc_payload_state.value
-        if not _npa_list_equal(_npa_slice(raw_data, 0, 6), npa_erc_dst_bytes) then
-            give back no
+        if npa_erc_budget.exceeded or npa_erc_payload_bytes is nothing then
+            give back {ok: no, budget: npa_erc_budget}
         end
-        if not _npa_list_equal(_npa_slice(raw_data, 6, 6), npa_erc_src_bytes) then
-            give back no
+        set npa_erc_sl0 to _npa_slice_budget(raw_data, 0, 6, npa_erc_budget)
+        set npa_erc_budget to npa_erc_sl0.budget
+        if npa_erc_budget.exceeded or not npa_erc_sl0.ok then
+            give back {ok: no, budget: npa_erc_budget}
         end
-        if not _npa_list_equal(_npa_slice(raw_data, 12, 2), [math.floor(npa_erc_type / 256), math.floor(npa_erc_type % 256)]) then
-            give back no
+        set npa_erc_eq0 to _npa_list_equal_budget(npa_erc_sl0.value, npa_erc_dst_bytes, npa_erc_budget)
+        set npa_erc_budget to npa_erc_eq0.budget
+        if npa_erc_budget.exceeded or not npa_erc_eq0.same then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_sl1 to _npa_slice_budget(raw_data, 6, 6, npa_erc_budget)
+        set npa_erc_budget to npa_erc_sl1.budget
+        if npa_erc_budget.exceeded or not npa_erc_sl1.ok then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_eq1 to _npa_list_equal_budget(npa_erc_sl1.value, npa_erc_src_bytes, npa_erc_budget)
+        set npa_erc_budget to npa_erc_eq1.budget
+        if npa_erc_budget.exceeded or not npa_erc_eq1.same then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_sl2 to _npa_slice_budget(raw_data, 12, 2, npa_erc_budget)
+        set npa_erc_budget to npa_erc_sl2.budget
+        if npa_erc_budget.exceeded or not npa_erc_sl2.ok then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_eq2 to _npa_list_equal_budget(npa_erc_sl2.value, [math.floor(npa_erc_type / 256), math.floor(npa_erc_type % 256)], npa_erc_budget)
+        set npa_erc_budget to npa_erc_eq2.budget
+        if npa_erc_budget.exceeded or not npa_erc_eq2.same then
+            give back {ok: no, budget: npa_erc_budget}
         end
         // Convert payload-beyond-raw bounds failures into a clean `no`
         // instead of letting _npa_slice abort through _npa_fail.
         if length(npa_erc_payload_bytes) > length(raw_data) - NPA_ETH_HEADER_SIZE then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
-        if not _npa_list_equal(_npa_slice(raw_data, NPA_ETH_HEADER_SIZE, length(npa_erc_payload_bytes)), npa_erc_payload_bytes) then
-            give back no
+        set npa_erc_sl3 to _npa_slice_budget(raw_data, NPA_ETH_HEADER_SIZE, length(npa_erc_payload_bytes), npa_erc_budget)
+        set npa_erc_budget to npa_erc_sl3.budget
+        if npa_erc_budget.exceeded or not npa_erc_sl3.ok then
+            give back {ok: no, budget: npa_erc_budget}
         end
-        set npa_erc_frame_len to _npa_field_c(record, cached_names, "frame_length", nothing)
+        set npa_erc_eq3 to _npa_list_equal_budget(npa_erc_sl3.value, npa_erc_payload_bytes, npa_erc_budget)
+        set npa_erc_budget to npa_erc_eq3.budget
+        if npa_erc_budget.exceeded or not npa_erc_eq3.same then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_frame_state to _npa_field_budget_c(record, cached_names, "frame_length", nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_frame_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_frame_len to npa_erc_frame_state.value
         if not (npa_erc_frame_len is nothing) then
             if not _npa_whole(npa_erc_frame_len) then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
             if math.floor(npa_erc_frame_len) is not length(raw_data) then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
         end
-        set npa_erc_len to _npa_field_c(record, cached_names, "length", nothing)
+        set npa_erc_len_state to _npa_field_budget_c(record, cached_names, "length", nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_len_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_len to npa_erc_len_state.value
         if not (npa_erc_len is nothing) then
             if not _npa_whole(npa_erc_len) then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
             if math.floor(npa_erc_len) is not length(raw_data) then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
         end
-        set npa_erc_plen to _npa_strict_field_any_c(record, cached_names, ["payload_length"], nothing)
+        set npa_erc_plen_state to _npa_strict_field_any_budget_c(record, cached_names, ["payload_length"], nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_plen_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_plen to npa_erc_plen_state.value
         if not (npa_erc_plen is nothing) then
             if not _npa_whole(npa_erc_plen) then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
             if npa_erc_plen < 0 or npa_erc_plen > 65535 then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
             if math.floor(npa_erc_plen) is not length(npa_erc_payload_bytes) then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
         end
-        set npa_erc_hlen to _npa_strict_field_any_c(record, cached_names, ["header_length"], nothing)
+        set npa_erc_hlen_state to _npa_strict_field_any_budget_c(record, cached_names, ["header_length"], nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_hlen_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_hlen to npa_erc_hlen_state.value
         if not (npa_erc_hlen is nothing) then
             if not _npa_whole(npa_erc_hlen) then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
             if math.floor(npa_erc_hlen) is not NPA_ETH_HEADER_SIZE then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
         end
         set npa_erc_raw_extra to length(raw_data) - (NPA_ETH_HEADER_SIZE + length(npa_erc_payload_bytes))
         if npa_erc_raw_extra < 0 then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
-        set npa_erc_pad to _npa_strict_field_any_c(record, cached_names, ["padding", "pad_bytes", "trailing"], nothing)
-        set npa_erc_padlen to _npa_strict_field_any_c(record, cached_names, ["padding_length"], nothing)
+        set npa_erc_pad_state to _npa_strict_field_any_budget_c(record, cached_names, ["padding", "pad_bytes", "trailing"], nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_pad_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_pad to npa_erc_pad_state.value
+        set npa_erc_padlen_state to _npa_strict_field_any_budget_c(record, cached_names, ["padding_length"], nothing, npa_erc_budget)
+        set npa_erc_budget to npa_erc_padlen_state.budget
+        if npa_erc_budget.exceeded then
+            give back {ok: no, budget: npa_erc_budget}
+        end
+        set npa_erc_padlen to npa_erc_padlen_state.value
         set npa_erc_pad_bytes to nothing
         set npa_erc_pad_count to nothing
         set npa_erc_pad_declared to no
@@ -8179,50 +8935,70 @@ module net_arp_packet
                 // Numeric padding is a count of canonical zero padding bytes,
                 // matching build_ethernet and _npa_eth_built_metadata_ok_c.
                 if not _npa_whole(npa_erc_pad) then
-                    give back no
+                    give back {ok: no, budget: npa_erc_budget}
                 end
                 if npa_erc_pad < 0 or npa_erc_pad > 65535 then
-                    give back no
+                    give back {ok: no, budget: npa_erc_budget}
                 end
                 set npa_erc_pad_count to math.floor(npa_erc_pad)
                 if npa_erc_raw_extra > 0 then
                     // Base payload plus separately declared padding appended
                     // to the raw frame, matching build_ethernet's raw shape.
                     if npa_erc_pad_count is not npa_erc_raw_extra then
-                        give back no
+                        give back {ok: no, budget: npa_erc_budget}
                     end
-                    if not _npa_all_zero_range(raw_data, NPA_ETH_HEADER_SIZE + length(npa_erc_payload_bytes)) then
-                        give back no
+                    set npa_erc_zr0 to _npa_all_zero_range_budget(raw_data, NPA_ETH_HEADER_SIZE + length(npa_erc_payload_bytes), npa_erc_budget)
+                    set npa_erc_budget to npa_erc_zr0.budget
+                    if npa_erc_budget.exceeded or not npa_erc_zr0.ok then
+                        give back {ok: no, budget: npa_erc_budget}
                     end
                 else
                     if npa_erc_pad_count > length(npa_erc_payload_bytes) then
-                        give back no
+                        give back {ok: no, budget: npa_erc_budget}
                     end
-                    if not _npa_all_zero_range(npa_erc_payload_bytes, length(npa_erc_payload_bytes) - npa_erc_pad_count) then
-                        give back no
+                    set npa_erc_zr1 to _npa_all_zero_range_budget(npa_erc_payload_bytes, length(npa_erc_payload_bytes) - npa_erc_pad_count, npa_erc_budget)
+                    set npa_erc_budget to npa_erc_zr1.budget
+                    if npa_erc_budget.exceeded or not npa_erc_zr1.ok then
+                        give back {ok: no, budget: npa_erc_budget}
                     end
                 end
             else
-                set npa_erc_pad_bytes to _npa_try_bytes(npa_erc_pad, "Ethernet padding")
-                if npa_erc_pad_bytes is nothing then
-                    give back no
+                set npa_erc_pad_tb to _npa_try_bytes_budget(npa_erc_pad, npa_erc_budget)
+                set npa_erc_budget to npa_erc_pad_tb.budget
+                if npa_erc_budget.exceeded or not npa_erc_pad_tb.ok then
+                    give back {ok: no, budget: npa_erc_budget}
                 end
+                set npa_erc_pad_bytes to npa_erc_pad_tb.value
                 if length(npa_erc_pad_bytes) > 65535 then
-                    give back no
+                    give back {ok: no, budget: npa_erc_budget}
                 end
                 if npa_erc_raw_extra > 0 then
                     if length(npa_erc_pad_bytes) is not npa_erc_raw_extra then
-                        give back no
+                        give back {ok: no, budget: npa_erc_budget}
                     end
-                    if not _npa_list_equal(npa_erc_pad_bytes, _npa_slice(raw_data, NPA_ETH_HEADER_SIZE + length(npa_erc_payload_bytes), npa_erc_raw_extra)) then
-                        give back no
+                    set npa_erc_slp0 to _npa_slice_budget(raw_data, NPA_ETH_HEADER_SIZE + length(npa_erc_payload_bytes), npa_erc_raw_extra, npa_erc_budget)
+                    set npa_erc_budget to npa_erc_slp0.budget
+                    if npa_erc_budget.exceeded or not npa_erc_slp0.ok then
+                        give back {ok: no, budget: npa_erc_budget}
+                    end
+                    set npa_erc_eqp0 to _npa_list_equal_budget(npa_erc_pad_bytes, npa_erc_slp0.value, npa_erc_budget)
+                    set npa_erc_budget to npa_erc_eqp0.budget
+                    if npa_erc_budget.exceeded or not npa_erc_eqp0.same then
+                        give back {ok: no, budget: npa_erc_budget}
                     end
                 else
                     if length(npa_erc_pad_bytes) > length(npa_erc_payload_bytes) then
-                        give back no
+                        give back {ok: no, budget: npa_erc_budget}
                     end
-                    if not _npa_list_equal(npa_erc_pad_bytes, _npa_slice(npa_erc_payload_bytes, length(npa_erc_payload_bytes) - length(npa_erc_pad_bytes), length(npa_erc_pad_bytes))) then
-                        give back no
+                    set npa_erc_slp1 to _npa_slice_budget(npa_erc_payload_bytes, length(npa_erc_payload_bytes) - length(npa_erc_pad_bytes), length(npa_erc_pad_bytes), npa_erc_budget)
+                    set npa_erc_budget to npa_erc_slp1.budget
+                    if npa_erc_budget.exceeded or not npa_erc_slp1.ok then
+                        give back {ok: no, budget: npa_erc_budget}
+                    end
+                    set npa_erc_eqp1 to _npa_list_equal_budget(npa_erc_pad_bytes, npa_erc_slp1.value, npa_erc_budget)
+                    set npa_erc_budget to npa_erc_eqp1.budget
+                    if npa_erc_budget.exceeded or not npa_erc_eqp1.same then
+                        give back {ok: no, budget: npa_erc_budget}
                     end
                 end
             end
@@ -8234,31 +9010,36 @@ module net_arp_packet
         // the complete raw frame structure.
         if not (npa_erc_padlen is nothing) then
             if not _npa_whole(npa_erc_padlen) then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
             if npa_erc_padlen < 0 or npa_erc_padlen > 65535 then
-                give back no
+                give back {ok: no, budget: npa_erc_budget}
             end
             if not (npa_erc_pad_bytes is nothing) then
                 if math.floor(npa_erc_padlen) is not length(npa_erc_pad_bytes) then
-                    give back no
+                    give back {ok: no, budget: npa_erc_budget}
                 end
             else if not (npa_erc_pad_count is nothing) then
                 if math.floor(npa_erc_padlen) is not npa_erc_pad_count then
-                    give back no
+                    give back {ok: no, budget: npa_erc_budget}
                 end
             else
                 if math.floor(npa_erc_padlen) is not 0 then
-                    give back no
+                    give back {ok: no, budget: npa_erc_budget}
                 end
             end
         end
         set npa_erc_meta_state to _npa_eth_metadata_ok_budget_c(record, cached_names, raw_data, npa_erc_budget)
         set npa_erc_budget to npa_erc_meta_state.budget
         if npa_erc_budget.exceeded or not npa_erc_meta_state.ok then
-            give back no
+            give back {ok: no, budget: npa_erc_budget}
         end
-        give back yes
+        give back {ok: yes, budget: npa_erc_budget}
+    end
+
+    to _npa_eth_raw_ok_c(record, cached_names, raw_data)
+        set npa_erc_wrap_out to _npa_eth_raw_ok_budget_c(record, cached_names, raw_data, _npa_field_budget_new())
+        give back npa_erc_wrap_out.ok
     end
 
     to _npa_eth_raw_ok(record, raw_data)
@@ -8268,8 +9049,8 @@ module net_arp_packet
         give back _npa_eth_raw_ok_c(record, _npa_capped_keys(record), raw_data)
     end
 
-    to build_ethernet(dst, src, ethertype, payload)
-        set npa_be_budget to _npa_field_budget_new()
+    to _npa_build_ethernet_budget(dst, src, ethertype, payload, budget)
+        set npa_be_budget to budget
         set npa_be_dst to nothing
         set npa_be_src to nothing
         set npa_be_ethertype to nothing
@@ -8280,49 +9061,85 @@ module net_arp_packet
         set npa_be_raw to nothing
         set npa_be_prepadded to no
         set npa_be_allow_malformed to no
+        set npa_be_payload_alias_bytes to nothing
         if is_record(dst) then
             if not (src is nothing) or not (ethertype is nothing) or not (payload is nothing) then
                 give back _npa_fail("record-form build_ethernet accepts no positional src, ethertype, or payload arguments")
             end
-            if not _npa_record_within_cap(dst) then
+            set npa_be_admit to _npa_admit_record_budget(dst, npa_be_budget)
+            set npa_be_budget to npa_be_admit.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if npa_be_admit.view is nothing then
                 give back _npa_fail("Ethernet record exceeds the field count limit")
             end
             set npa_be_record to dst
-            set npa_be_cache to _npa_capped_keys(npa_be_record)
-            if npa_be_cache is nothing then
-                give back _npa_fail("Ethernet record exceeds the field count limit")
+            set npa_be_cache to npa_be_admit.view
+            set npa_be_looks_state to _npa_view_looks_arp_record_budget(npa_be_cache, npa_be_budget)
+            set npa_be_budget to npa_be_looks_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
             end
-            set npa_be_arp_like to _npa_looks_arp_record_c(npa_be_record, npa_be_cache)
-            if npa_be_arp_like and _npa_is_eth_rec_c(npa_be_record, npa_be_cache) then
+            set npa_be_arp_like to npa_be_looks_state.value
+            set npa_be_eth0_state to _npa_view_is_eth_rec_budget(npa_be_cache, npa_be_budget)
+            set npa_be_budget to npa_be_eth0_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if npa_be_arp_like and npa_be_eth0_state.value then
                 give back _npa_fail("ambiguous record mixes ARP and Ethernet framing fields")
             end
-            set npa_be_raw to _npa_strict_field_any_c(npa_be_record, npa_be_cache, ["raw", "wire", "bytes"], nothing)
-            set npa_be_dst to _npa_req_field_any_c(npa_be_record, npa_be_cache, _npa_eth_dst_mac_names(), "destination MAC")
-            set npa_be_src to _npa_req_field_any_c(npa_be_record, npa_be_cache, _npa_eth_src_mac_names(), "source MAC")
+            set npa_be_raw_state to _npa_field_any_view_budget_c(npa_be_cache, ["raw", "wire", "bytes"], nothing, nothing, npa_be_budget)
+            set npa_be_budget to npa_be_raw_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            set npa_be_raw to npa_be_raw_state.value
+            set npa_be_dst_state to _npa_field_any_view_budget_c(npa_be_cache, _npa_eth_dst_mac_names(), nothing, "destination MAC", npa_be_budget)
+            set npa_be_budget to npa_be_dst_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            set npa_be_dst to npa_be_dst_state.value
+            set npa_be_src_state to _npa_field_any_view_budget_c(npa_be_cache, _npa_eth_src_mac_names(), nothing, "source MAC", npa_be_budget)
+            set npa_be_budget to npa_be_src_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            set npa_be_src to npa_be_src_state.value
             // `protocol` is an Ethernet EtherType alias for frame records, but
             // on an ARP-like record it is the ARP protocol_type (normally
             // 0x0800). Never reinterpret it as Ethernet framing here, or an
             // ARP record would be serialized as an IPv4 frame with ARP bytes.
             if npa_be_arp_like then
-                set npa_be_ethertype to _npa_req_field_any_c(npa_be_record, npa_be_cache, ["ethertype", "ether_type", "eth_type", "type"], "ethertype")
+                set npa_be_etype_state to _npa_field_any_view_budget_c(npa_be_cache, ["ethertype", "ether_type", "eth_type", "type"], nothing, "ethertype", npa_be_budget)
             else
-                set npa_be_ethertype to _npa_req_field_any_c(npa_be_record, npa_be_cache, _npa_eth_type_names(), "ethertype")
+                set npa_be_etype_state to _npa_field_any_view_budget_c(npa_be_cache, _npa_eth_type_names(), nothing, "ethertype", npa_be_budget)
             end
-            set npa_be_payload to _npa_req_field_any_c(npa_be_record, npa_be_cache, _npa_eth_payload_names(), "Ethernet payload")
-            set npa_be_arp_alias to _npa_eth_arp_alias_c(npa_be_record, npa_be_cache)
-            if not (npa_be_arp_alias is nothing) then
-                if npa_be_payload is nothing then
-                    set npa_be_payload to npa_be_arp_alias
-                end
+            set npa_be_budget to npa_be_etype_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
             end
-            set npa_be_padding to _npa_strict_field_any_c(npa_be_record, npa_be_cache, ["padding", "pad_bytes", "trailing"], nothing)
-            set npa_be_min_length to _npa_strict_field_any_c(npa_be_record, npa_be_cache, ["min_length", "minimum_length", "pad_to", "frame_length"], nothing)
+            set npa_be_ethertype to npa_be_etype_state.value
+            set npa_be_padding_state to _npa_field_any_view_budget_c(npa_be_cache, ["padding", "pad_bytes", "trailing"], nothing, nothing, npa_be_budget)
+            set npa_be_budget to npa_be_padding_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            set npa_be_padding to npa_be_padding_state.value
+            set npa_be_min_length_state to _npa_field_any_view_budget_c(npa_be_cache, ["min_length", "minimum_length", "pad_to", "frame_length"], nothing, nothing, npa_be_budget)
+            set npa_be_budget to npa_be_min_length_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            set npa_be_min_length to npa_be_min_length_state.value
             // Validate the pad control flag independently of min_length:
             // supplying a valid min_length must not let a malformed pad value
             // slip through unvalidated. Canonicalize both pad aliases to the
             // minimum frame length they request so booleans and numbers
             // cannot be confused or silently override each other.
-            set npa_be_pad_ctrl to _npa_pad_control_c(npa_be_record, npa_be_cache, npa_be_budget)
+            set npa_be_pad_ctrl to _npa_pad_control_view_budget(npa_be_cache, npa_be_budget)
             set npa_be_budget to npa_be_pad_ctrl.budget
             if npa_be_budget.exceeded then
                 give back _npa_fail("Ethernet record field work budget exceeded")
@@ -8339,8 +9156,18 @@ module net_arp_packet
             // IPv4/IPv6 header diagnostics at or above the minimum sizes
             // remain a documented carve-out. Callers requesting other
             // non-ARP padding/framing negative fixtures opt in explicitly.
-            if _npa_has_field_c(npa_be_record, npa_be_cache, "allow_malformed") then
-                set npa_be_allow_value to _npa_field_c(npa_be_record, npa_be_cache, "allow_malformed", nothing)
+            set npa_be_allow_has_state to _npa_view_has_field_budget(npa_be_cache, "allow_malformed", npa_be_budget)
+            set npa_be_budget to npa_be_allow_has_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if npa_be_allow_has_state.present then
+                set npa_be_allow_field_state to _npa_view_field_budget(npa_be_cache, "allow_malformed", nothing, npa_be_budget)
+                set npa_be_budget to npa_be_allow_field_state.budget
+                if npa_be_budget.exceeded then
+                    give back _npa_fail("Ethernet record field work budget exceeded")
+                end
+                set npa_be_allow_value to npa_be_allow_field_state.value
                 if npa_be_allow_value is yes then
                     set npa_be_allow_malformed to yes
                 else if npa_be_allow_value is no then
@@ -8367,8 +9194,24 @@ module net_arp_packet
             if npa_be_min_length is nothing and not (npa_be_pad_min is nothing) then
                 set npa_be_min_length to npa_be_pad_min
             end
-            if not _npa_eth_alias_values_ok_c(npa_be_record, npa_be_cache) then
+            set npa_be_eav_state to _npa_eth_alias_values_ok_view_budget(npa_be_record, npa_be_cache, npa_be_budget)
+            set npa_be_budget to npa_be_eav_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_eav_state.ok then
                 give back _npa_fail("conflicting or incompatible Ethernet record aliases")
+            end
+            // Reuse the payload/ARP aliases resolved and validated by the
+            // shared-budget alias pass instead of rescanning the same large
+            // parser-exposed aliases a second time.
+            set npa_be_payload to npa_be_eav_state.payload
+            set npa_be_payload_alias_bytes to npa_be_eav_state.payload_bytes
+            set npa_be_arp_alias to npa_be_eav_state.arp
+            if not (npa_be_arp_alias is nothing) then
+                if npa_be_payload is nothing then
+                    set npa_be_payload to npa_be_arp_alias
+                end
             end
             if npa_be_payload is nothing then
                 if npa_be_arp_like then
@@ -8378,11 +9221,21 @@ module net_arp_packet
             if npa_be_ethertype is nothing then
                 set npa_be_record_arp_like to no
                 if is_record(npa_be_payload) then
-                    if _npa_looks_arp_record(npa_be_payload) then
+                    set npa_be_infer_looks_state to _npa_looks_arp_record_budget(npa_be_payload, npa_be_budget)
+                    set npa_be_budget to npa_be_infer_looks_state.budget
+                    if npa_be_budget.exceeded then
+                        give back _npa_fail("Ethernet record field work budget exceeded")
+                    end
+                    if npa_be_infer_looks_state.value then
                         set npa_be_record_arp_like to yes
                     end
                 else if is_list(npa_be_payload) or is_text(npa_be_payload) then
-                    if _npa_is_arp_structure(_npa_payload_bytes(npa_be_payload, "Ethernet payload")) then
+                    set npa_be_infer_payload_state to _npa_payload_bytes_budget_c(npa_be_payload, nothing, "Ethernet payload", npa_be_budget)
+                    set npa_be_budget to npa_be_infer_payload_state.budget
+                    if npa_be_budget.exceeded then
+                        give back _npa_fail("Ethernet record field work budget exceeded")
+                    end
+                    if _npa_is_arp_structure(npa_be_infer_payload_state.value) then
                         set npa_be_record_arp_like to yes
                     end
                 end
@@ -8410,15 +9263,30 @@ module net_arp_packet
         end
         set npa_be_payload_cache to nothing
         if is_record(npa_be_payload) then
-            set npa_be_payload_cache to _npa_capped_keys(npa_be_payload)
+            set npa_be_payload_admit to _npa_admit_record_budget(npa_be_payload, npa_be_budget)
+            set npa_be_budget to npa_be_payload_admit.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            set npa_be_payload_cache to npa_be_payload_admit.view
             if npa_be_payload_cache is nothing then
                 give back _npa_fail("Ethernet payload record exceeds the field count limit")
             end
             if npa_be_dst is nothing then
-                set npa_be_dst to _npa_field_any_c(npa_be_payload, npa_be_payload_cache, _npa_target_mac_names(), nothing)
+                set npa_be_pdst_state to _npa_field_any_view_budget_c(npa_be_payload_cache, _npa_target_mac_names(), nothing, nothing, npa_be_budget)
+                set npa_be_budget to npa_be_pdst_state.budget
+                if npa_be_budget.exceeded then
+                    give back _npa_fail("Ethernet record field work budget exceeded")
+                end
+                set npa_be_dst to npa_be_pdst_state.value
             end
             if npa_be_src is nothing then
-                set npa_be_src to _npa_field_any_c(npa_be_payload, npa_be_payload_cache, _npa_sender_mac_names(), nothing)
+                set npa_be_psrc_state to _npa_field_any_view_budget_c(npa_be_payload_cache, _npa_sender_mac_names(), nothing, nothing, npa_be_budget)
+                set npa_be_budget to npa_be_psrc_state.budget
+                if npa_be_budget.exceeded then
+                    give back _npa_fail("Ethernet record field work budget exceeded")
+                end
+                set npa_be_src to npa_be_psrc_state.value
             end
         end
         if npa_be_ethertype is nothing then
@@ -8427,15 +9295,32 @@ module net_arp_packet
         if npa_be_payload is nothing then
             set npa_be_payload to []
         end
-        set npa_be_dst_bytes to _npa_parse_mac(npa_be_dst, "destination MAC")
-        set npa_be_src_bytes to _npa_parse_mac(npa_be_src, "source MAC")
+        set npa_be_dst_mac_state to _npa_parse_mac_budget(npa_be_dst, "destination MAC", npa_be_budget)
+        set npa_be_budget to npa_be_dst_mac_state.budget
+        if npa_be_budget.exceeded then
+            give back _npa_fail("Ethernet record field work budget exceeded")
+        end
+        set npa_be_dst_bytes to npa_be_dst_mac_state.value
+        set npa_be_src_mac_state to _npa_parse_mac_budget(npa_be_src, "source MAC", npa_be_budget)
+        set npa_be_budget to npa_be_src_mac_state.budget
+        if npa_be_budget.exceeded then
+            give back _npa_fail("Ethernet record field work budget exceeded")
+        end
+        set npa_be_src_bytes to npa_be_src_mac_state.value
         set npa_be_ethertype_value to _npa_int_value(npa_be_ethertype, "ethertype", NPA_ETHERTYPE_ARP)
         if not is_number(npa_be_ethertype_value) or not _npa_whole(npa_be_ethertype_value) or npa_be_ethertype_value < 0 or npa_be_ethertype_value > 65535 then
             give back _npa_fail("Ethernet ethertype must be a whole number between 0 and 65535")
         end
-        set npa_be_payload_state to _npa_payload_bytes_budget_c(npa_be_payload, npa_be_payload_cache, "Ethernet payload", npa_be_budget)
-        set npa_be_budget to npa_be_payload_state.budget
-        set npa_be_payload_bytes_value to npa_be_payload_state.value
+        if is_record(npa_be_record) and not (npa_be_payload_alias_bytes is nothing) then
+            set npa_be_payload_bytes_value to npa_be_payload_alias_bytes
+        else
+            set npa_be_payload_state to _npa_payload_bytes_budget_c(npa_be_payload, npa_be_payload_cache, "Ethernet payload", npa_be_budget)
+            set npa_be_budget to npa_be_payload_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            set npa_be_payload_bytes_value to npa_be_payload_state.value
+        end
         // Builder contract for IPv4/IPv6 EtherTypes: only the minimum header
         // size is required here. Callers may intentionally emit malformed or
         // truncated IPv4/IPv6 payloads for diagnostics/negative fixtures;
@@ -8457,30 +9342,92 @@ module net_arp_packet
             // Builder must never emit structurally malformed ARP/RARP frames:
             // validate declared hlen/plen, required length, zero padding, and
             // EtherType/opcode consistency exactly like parse_ethernet.
-            if not _npa_arp_payload_matches_ethertype(npa_be_ethertype_value, npa_be_payload_bytes_value) then
+            set npa_be_arp_match_state to _npa_arp_payload_matches_ethertype_budget(npa_be_ethertype_value, npa_be_payload_bytes_value, npa_be_budget)
+            set npa_be_budget to npa_be_arp_match_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_arp_match_state.value then
                 give back _npa_fail("ARP/RARP Ethernet payload is structurally invalid or does not match the EtherType")
             end
         end
         set npa_be_raw_bytes_value to nothing
         if not (npa_be_raw is nothing) then
-            set npa_be_raw_bytes_value to _npa_bytes(npa_be_raw, "Ethernet raw frame")
+            set npa_be_raw_bytes_state to _npa_bytes_budget(npa_be_raw, "Ethernet raw frame", npa_be_budget)
+            set npa_be_budget to npa_be_raw_bytes_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            set npa_be_raw_bytes_value to npa_be_raw_bytes_state.value
             if length(npa_be_raw_bytes_value) < NPA_ETH_HEADER_SIZE then
                 give back _npa_fail("Ethernet raw frame is shorter than the 14-byte header")
             end
-            if not _npa_list_equal(_npa_slice(npa_be_raw_bytes_value, 0, 6), npa_be_dst_bytes) then
+            set npa_be_raw_sl0 to _npa_slice_budget(npa_be_raw_bytes_value, 0, 6, npa_be_budget)
+            set npa_be_budget to npa_be_raw_sl0.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_raw_sl0.ok then
                 give back _npa_fail("declared Ethernet raw frame does not match the destination MAC")
             end
-            if not _npa_list_equal(_npa_slice(npa_be_raw_bytes_value, 6, 6), npa_be_src_bytes) then
+            set npa_be_raw_eq0 to _npa_list_equal_budget(npa_be_raw_sl0.value, npa_be_dst_bytes, npa_be_budget)
+            set npa_be_budget to npa_be_raw_eq0.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_raw_eq0.same then
+                give back _npa_fail("declared Ethernet raw frame does not match the destination MAC")
+            end
+            set npa_be_raw_sl1 to _npa_slice_budget(npa_be_raw_bytes_value, 6, 6, npa_be_budget)
+            set npa_be_budget to npa_be_raw_sl1.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_raw_sl1.ok then
                 give back _npa_fail("declared Ethernet raw frame does not match the source MAC")
             end
-            if not _npa_list_equal(_npa_slice(npa_be_raw_bytes_value, 12, 2), [math.floor(npa_be_ethertype_value / 256), math.floor(npa_be_ethertype_value % 256)]) then
+            set npa_be_raw_eq1 to _npa_list_equal_budget(npa_be_raw_sl1.value, npa_be_src_bytes, npa_be_budget)
+            set npa_be_budget to npa_be_raw_eq1.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_raw_eq1.same then
+                give back _npa_fail("declared Ethernet raw frame does not match the source MAC")
+            end
+            set npa_be_raw_sl2 to _npa_slice_budget(npa_be_raw_bytes_value, 12, 2, npa_be_budget)
+            set npa_be_budget to npa_be_raw_sl2.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_raw_sl2.ok then
+                give back _npa_fail("declared Ethernet raw frame does not match the EtherType")
+            end
+            set npa_be_raw_eq2 to _npa_list_equal_budget(npa_be_raw_sl2.value, [math.floor(npa_be_ethertype_value / 256), math.floor(npa_be_ethertype_value % 256)], npa_be_budget)
+            set npa_be_budget to npa_be_raw_eq2.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_raw_eq2.same then
                 give back _npa_fail("declared Ethernet raw frame does not match the EtherType")
             end
             set npa_be_raw_payload_len to length(npa_be_raw_bytes_value) - NPA_ETH_HEADER_SIZE
             if npa_be_raw_payload_len < length(npa_be_payload_bytes_value) then
                 give back _npa_fail("declared Ethernet raw frame is shorter than the payload")
             end
-            if not _npa_list_equal(_npa_slice(npa_be_raw_bytes_value, NPA_ETH_HEADER_SIZE, length(npa_be_payload_bytes_value)), npa_be_payload_bytes_value) then
+            set npa_be_raw_sl3 to _npa_slice_budget(npa_be_raw_bytes_value, NPA_ETH_HEADER_SIZE, length(npa_be_payload_bytes_value), npa_be_budget)
+            set npa_be_budget to npa_be_raw_sl3.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_raw_sl3.ok then
+                give back _npa_fail("declared Ethernet raw frame does not match the payload")
+            end
+            set npa_be_raw_eq3 to _npa_list_equal_budget(npa_be_raw_sl3.value, npa_be_payload_bytes_value, npa_be_budget)
+            set npa_be_budget to npa_be_raw_eq3.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_raw_eq3.same then
                 give back _npa_fail("declared Ethernet raw frame does not match the payload")
             end
             if npa_be_raw_payload_len is length(npa_be_payload_bytes_value) then
@@ -8499,15 +9446,38 @@ module net_arp_packet
                         if npa_be_padding > length(npa_be_payload_bytes_value) then
                             give back _npa_fail("Ethernet padding count exceeds the payload length")
                         end
-                        if not _npa_all_zero_range(npa_be_payload_bytes_value, length(npa_be_payload_bytes_value) - math.floor(npa_be_padding)) then
+                        set npa_be_prepad_zero to _npa_all_zero_range_budget(npa_be_payload_bytes_value, length(npa_be_payload_bytes_value) - math.floor(npa_be_padding), npa_be_budget)
+                        set npa_be_budget to npa_be_prepad_zero.budget
+                        if npa_be_budget.exceeded then
+                            give back _npa_fail("Ethernet record field work budget exceeded")
+                        end
+                        if not npa_be_prepad_zero.ok then
                             give back _npa_fail("declared Ethernet padding does not match the payload suffix")
                         end
                     else
-                        set npa_be_prepad_declared to _npa_bytes(npa_be_padding, "Ethernet padding")
+                        set npa_be_prepad_bytes_state to _npa_bytes_budget(npa_be_padding, "Ethernet padding", npa_be_budget)
+                        set npa_be_budget to npa_be_prepad_bytes_state.budget
+                        if npa_be_budget.exceeded then
+                            give back _npa_fail("Ethernet record field work budget exceeded")
+                        end
+                        set npa_be_prepad_declared to npa_be_prepad_bytes_state.value
                         if length(npa_be_prepad_declared) > length(npa_be_payload_bytes_value) then
                             give back _npa_fail("Ethernet padding count exceeds the payload length")
                         end
-                        if not _npa_list_equal(npa_be_prepad_declared, _npa_slice(npa_be_payload_bytes_value, length(npa_be_payload_bytes_value) - length(npa_be_prepad_declared), length(npa_be_prepad_declared))) then
+                        set npa_be_prepad_sl to _npa_slice_budget(npa_be_payload_bytes_value, length(npa_be_payload_bytes_value) - length(npa_be_prepad_declared), length(npa_be_prepad_declared), npa_be_budget)
+                        set npa_be_budget to npa_be_prepad_sl.budget
+                        if npa_be_budget.exceeded then
+                            give back _npa_fail("Ethernet record field work budget exceeded")
+                        end
+                        if not npa_be_prepad_sl.ok then
+                            give back _npa_fail("declared Ethernet padding does not match the payload suffix")
+                        end
+                        set npa_be_prepad_eq to _npa_list_equal_budget(npa_be_prepad_declared, npa_be_prepad_sl.value, npa_be_budget)
+                        set npa_be_budget to npa_be_prepad_eq.budget
+                        if npa_be_budget.exceeded then
+                            give back _npa_fail("Ethernet record field work budget exceeded")
+                        end
+                        if not npa_be_prepad_eq.same then
                             give back _npa_fail("declared Ethernet padding does not match the payload suffix")
                         end
                     end
@@ -8516,9 +9486,21 @@ module net_arp_packet
                 // Bare payload plus trailing padding: when no explicit padding
                 // field is supplied, preserve the raw frame's trailing bytes.
                 if npa_be_padding is nothing then
-                    set npa_be_padding to _npa_slice(npa_be_raw_bytes_value, NPA_ETH_HEADER_SIZE + length(npa_be_payload_bytes_value), npa_be_raw_payload_len - length(npa_be_payload_bytes_value))
+                    set npa_be_raw_tail_sl to _npa_slice_budget(npa_be_raw_bytes_value, NPA_ETH_HEADER_SIZE + length(npa_be_payload_bytes_value), npa_be_raw_payload_len - length(npa_be_payload_bytes_value), npa_be_budget)
+                    set npa_be_budget to npa_be_raw_tail_sl.budget
+                    if npa_be_budget.exceeded then
+                        give back _npa_fail("Ethernet record field work budget exceeded")
+                    end
+                    if not npa_be_raw_tail_sl.ok then
+                        give back _npa_fail("Ethernet padding could not be sliced from the raw frame")
+                    end
+                    set npa_be_padding to npa_be_raw_tail_sl.value
                 end
             end
+        end
+        set npa_be_budget to _npa_budget_spend(npa_be_budget, _npa_byte_work_cost(length(npa_be_payload_bytes_value)) + 16)
+        if npa_be_budget.exceeded then
+            give back _npa_fail("Ethernet record field work budget exceeded")
         end
         set npa_be_out to chain(npa_be_dst_bytes, npa_be_src_bytes)
         set npa_be_out to chain(npa_be_out, [math.floor(npa_be_ethertype_value / 256), math.floor(npa_be_ethertype_value % 256)])
@@ -8541,9 +9523,22 @@ module net_arp_packet
                     if length(npa_be_out) + npa_be_padding > NPA_MAX_FRAME_LENGTH then
                         give back _npa_fail("Ethernet frame length exceeds the maximum of 65535 bytes")
                     end
-                    set npa_be_out to _npa_extend_zeros(npa_be_out, length(npa_be_out) + math.floor(npa_be_padding))
+                    set npa_be_extend_pad_state to _npa_extend_zeros_budget(npa_be_out, length(npa_be_out) + math.floor(npa_be_padding), npa_be_budget)
+                    set npa_be_budget to npa_be_extend_pad_state.budget
+                    if npa_be_budget.exceeded then
+                        give back _npa_fail("Ethernet record field work budget exceeded")
+                    end
+                    if npa_be_extend_pad_state.value is nothing then
+                        give back _npa_fail("Ethernet frame padding allocation failed")
+                    end
+                    set npa_be_out to npa_be_extend_pad_state.value
                 else
-                    set npa_be_pad_bytes to _npa_bytes(npa_be_padding, "Ethernet padding")
+                    set npa_be_pad_bytes_state to _npa_bytes_budget(npa_be_padding, "Ethernet padding", npa_be_budget)
+                    set npa_be_budget to npa_be_pad_bytes_state.budget
+                    if npa_be_budget.exceeded then
+                        give back _npa_fail("Ethernet record field work budget exceeded")
+                    end
+                    set npa_be_pad_bytes to npa_be_pad_bytes_state.value
                     if length(npa_be_out) + length(npa_be_pad_bytes) > NPA_MAX_FRAME_LENGTH then
                         give back _npa_fail("Ethernet frame length exceeds the maximum of 65535 bytes")
                     end
@@ -8561,14 +9556,35 @@ module net_arp_packet
             if npa_be_min_length > NPA_MAX_FRAME_LENGTH then
                 give back _npa_fail("minimum Ethernet frame length exceeds the maximum of 65535 bytes")
             end
-            set npa_be_out to _npa_extend_zeros(npa_be_out, math.floor(npa_be_min_length))
+            set npa_be_extend_min_state to _npa_extend_zeros_budget(npa_be_out, math.floor(npa_be_min_length), npa_be_budget)
+            set npa_be_budget to npa_be_extend_min_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if npa_be_extend_min_state.value is nothing then
+                give back _npa_fail("minimum Ethernet frame padding allocation failed")
+            end
+            set npa_be_out to npa_be_extend_min_state.value
         end
         if npa_be_ethertype_value is NPA_ETHERTYPE_ARP or npa_be_ethertype_value is NPA_ETHERTYPE_RARP then
             // Re-validate the final padded frame: caller-supplied padding or
             // min_length expansion must never make an ARP/RARP frame
             // structurally invalid (in particular, padding must stay zero).
-            set npa_be_final_payload to _npa_slice(npa_be_out, NPA_ETH_HEADER_SIZE, length(npa_be_out) - NPA_ETH_HEADER_SIZE)
-            if not _npa_arp_payload_matches_ethertype(npa_be_ethertype_value, npa_be_final_payload) then
+            set npa_be_final_payload_sl to _npa_slice_budget(npa_be_out, NPA_ETH_HEADER_SIZE, length(npa_be_out) - NPA_ETH_HEADER_SIZE, npa_be_budget)
+            set npa_be_budget to npa_be_final_payload_sl.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_final_payload_sl.ok then
+                give back _npa_fail("ARP/RARP Ethernet frame padding is structurally invalid")
+            end
+            set npa_be_final_payload to npa_be_final_payload_sl.value
+            set npa_be_final_match_state to _npa_arp_payload_matches_ethertype_budget(npa_be_ethertype_value, npa_be_final_payload, npa_be_budget)
+            set npa_be_budget to npa_be_final_match_state.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_final_match_state.value then
                 give back _npa_fail("ARP/RARP Ethernet frame padding is structurally invalid")
             end
         end
@@ -8579,7 +9595,15 @@ module net_arp_packet
             // header diagnostic carve-out. Callers that intentionally need
             // other non-ARP padding/framing fixtures must pass
             // allow_malformed: yes in record form.
-            set npa_be_final_payload to _npa_slice(npa_be_out, NPA_ETH_HEADER_SIZE, length(npa_be_out) - NPA_ETH_HEADER_SIZE)
+            set npa_be_final_payload_sl2 to _npa_slice_budget(npa_be_out, NPA_ETH_HEADER_SIZE, length(npa_be_out) - NPA_ETH_HEADER_SIZE, npa_be_budget)
+            set npa_be_budget to npa_be_final_payload_sl2.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_final_payload_sl2.ok then
+                give back _npa_fail("Ethernet frame payload could not be sliced")
+            end
+            set npa_be_final_payload to npa_be_final_payload_sl2.value
             if npa_be_ethertype_value is NPA_ETHERTYPE_IPV4 then
                 if length(npa_be_final_payload) >= 20 then
                     set npa_be_v4_ihl to npa_be_final_payload[0] % 16
@@ -8588,7 +9612,12 @@ module net_arp_packet
                         if npa_be_v4_hl <= length(npa_be_final_payload) then
                             set npa_be_v4_total to npa_be_final_payload[2] * 256 + npa_be_final_payload[3]
                             if npa_be_v4_total >= npa_be_v4_hl and npa_be_v4_total <= length(npa_be_final_payload) then
-                                if not _npa_all_zero_range(npa_be_final_payload, npa_be_v4_total) then
+                                set npa_be_v4_zero_state to _npa_all_zero_range_budget(npa_be_final_payload, npa_be_v4_total, npa_be_budget)
+                                set npa_be_budget to npa_be_v4_zero_state.budget
+                                if npa_be_budget.exceeded then
+                                    give back _npa_fail("Ethernet record field work budget exceeded")
+                                end
+                                if not npa_be_v4_zero_state.ok then
                                     give back _npa_fail("IPv4 Ethernet frame padding after the declared total length must be zero")
                                 end
                             end
@@ -8600,7 +9629,12 @@ module net_arp_packet
                     if math.floor(npa_be_final_payload[0] / 16) is 6 then
                         set npa_be_v6_total to 40 + npa_be_final_payload[4] * 256 + npa_be_final_payload[5]
                         if npa_be_v6_total <= length(npa_be_final_payload) then
-                            if not _npa_all_zero_range(npa_be_final_payload, npa_be_v6_total) then
+                            set npa_be_v6_zero_state to _npa_all_zero_range_budget(npa_be_final_payload, npa_be_v6_total, npa_be_budget)
+                            set npa_be_budget to npa_be_v6_zero_state.budget
+                            if npa_be_budget.exceeded then
+                                give back _npa_fail("Ethernet record field work budget exceeded")
+                            end
+                            if not npa_be_v6_zero_state.ok then
                                 give back _npa_fail("IPv6 Ethernet frame padding after the declared payload length must be zero")
                             end
                         end
@@ -8617,7 +9651,12 @@ module net_arp_packet
                     if npa_be_ethertype_value > length(npa_be_final_payload) then
                         give back _npa_fail("IEEE 802.3 declared length exceeds the Ethernet payload")
                     end
-                    if not _npa_all_zero_range(npa_be_final_payload, npa_be_ethertype_value) then
+                    set npa_be_802_zero_state to _npa_all_zero_range_budget(npa_be_final_payload, npa_be_ethertype_value, npa_be_budget)
+                    set npa_be_budget to npa_be_802_zero_state.budget
+                    if npa_be_budget.exceeded then
+                        give back _npa_fail("Ethernet record field work budget exceeded")
+                    end
+                    if not npa_be_802_zero_state.ok then
                         give back _npa_fail("IEEE 802.3 Ethernet frame padding after the declared length must be zero")
                     end
                 else if npa_be_ethertype_value < 1536 then
@@ -8632,96 +9671,160 @@ module net_arp_packet
             end
         end
         if not (npa_be_raw_bytes_value is nothing) then
-            if not _npa_list_equal(npa_be_out, npa_be_raw_bytes_value) then
+            set npa_be_final_raw_eq to _npa_list_equal_budget(npa_be_out, npa_be_raw_bytes_value, npa_be_budget)
+            set npa_be_budget to npa_be_final_raw_eq.budget
+            if npa_be_budget.exceeded then
+                give back _npa_fail("Ethernet record field work budget exceeded")
+            end
+            if not npa_be_final_raw_eq.same then
                 give back _npa_fail("declared Ethernet raw frame does not match the built frame")
             end
         end
         if is_record(npa_be_record) then
-            set npa_be_meta_state to _npa_eth_built_metadata_ok_budget_c(npa_be_record, npa_be_cache, npa_be_out, npa_be_budget)
+            set npa_be_meta_state to _npa_eth_built_metadata_ok_dedup_budget_c(npa_be_record, npa_be_cache, npa_be_out, npa_be_budget)
             set npa_be_budget to npa_be_meta_state.budget
             if npa_be_meta_state.budget.exceeded or not npa_be_meta_state.ok then
                 give back _npa_fail("declared Ethernet metadata does not match the built frame")
             end
         end
-        give back npa_be_out
+        give back {value: npa_be_out, budget: npa_be_budget}
     end
 
-    to _npa_resolve_arp(value)
+    to build_ethernet(dst, src, ethertype, payload)
+        set npa_be_public_budget to _npa_field_budget_new()
+        set npa_be_public_state to _npa_build_ethernet_budget(dst, src, ethertype, payload, npa_be_public_budget)
+        give back npa_be_public_state.value
+    end
+
+    to _npa_resolve_arp_budget(value, budget)
+        if budget.exceeded then
+            give back nothing
+        end
         if not is_record(value) then
             if not is_list(value) and not is_text(value) then
                 give back nothing
             end
-            set npa_ra_data to _npa_try_bytes(value, "ARP value")
-            if npa_ra_data is nothing then
+            set npa_rab_tb to _npa_try_bytes_budget(value, budget)
+            set budget to npa_rab_tb.budget
+            if budget.exceeded or not npa_rab_tb.ok then
                 give back nothing
             end
-            give back _npa_bytes_to_arp(npa_ra_data)
+            give back _npa_bytes_to_arp(npa_rab_tb.value)
         end
-        set npa_ra_current to value
-        set npa_ra_depth to 0
-        set npa_ra_nested_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "payload", "data", "body", "packet"]
-        while npa_ra_depth <= NPA_MAX_UNWRAP_DEPTH
-            set npa_ra_is_eth to no
-            set npa_ra_cache to _npa_capped_keys(npa_ra_current)
-            if npa_ra_cache is nothing then
+        set npa_rab_current to value
+        set npa_rab_depth to 0
+        set npa_rab_nested_names to ["arp", "arp_packet", "decoded_arp", "decoded_payload", "payload", "data", "body", "packet"]
+        while npa_rab_depth <= NPA_MAX_UNWRAP_DEPTH
+            set npa_rab_is_eth to no
+            set npa_rab_admit to _npa_admit_record_budget(npa_rab_current, budget)
+            set budget to npa_rab_admit.budget
+            set npa_rab_cache to npa_rab_admit.view
+            if budget.exceeded or npa_rab_cache is nothing then
                 give back nothing
             end
-            if _npa_looks_arp_record_c(npa_ra_current, npa_ra_cache) and _npa_is_eth_rec_c(npa_ra_current, npa_ra_cache) then
+            set npa_rab_looks_state to _npa_looks_arp_record_budget_c(npa_rab_current, npa_rab_cache, budget)
+            set budget to npa_rab_looks_state.budget
+            if budget.exceeded then
                 give back nothing
             end
-            if _npa_looks_arp_record_c(npa_ra_current, npa_ra_cache) then
-                if not _npa_wrapper_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
+            set npa_rab_looks to npa_rab_looks_state.value
+            set npa_rab_eth_state to _npa_is_eth_rec_budget_c(npa_rab_current, npa_rab_cache, budget)
+            set budget to npa_rab_eth_state.budget
+            if budget.exceeded then
+                give back nothing
+            end
+            if npa_rab_looks and npa_rab_eth_state.value then
+                give back nothing
+            end
+            if npa_rab_looks then
+                set npa_rab_wav to _npa_wrapper_alias_values_ok_budget_c(npa_rab_current, npa_rab_cache, budget)
+                set budget to npa_rab_wav.budget
+                if budget.exceeded or not npa_rab_wav.ok then
                     give back nothing
                 end
-                give back npa_ra_current
+                give back npa_rab_current
             end
             // Preserve wrapper framing across record-payload unwrapping: any
             // declared EtherType alias on a non-ARP wrapper must agree with
             // ARP/RARP framing before descending into a nested record. Without
             // this an IPv4/non-ARP wrapper around {raw: <ARP frame>} could
             // silently resolve to the inner ARP packet.
-            if _npa_has_any_c(npa_ra_current, npa_ra_cache, _npa_eth_type_names()) then
-                set npa_ra_declared_type to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, _npa_eth_type_names(), nothing)
-                if not is_number(npa_ra_declared_type) or not _npa_whole(npa_ra_declared_type) then
+            set npa_rab_etype_has to _npa_has_any_budget_c(npa_rab_current, npa_rab_cache, _npa_eth_type_names(), budget)
+            set budget to npa_rab_etype_has.budget
+            if budget.exceeded then
+                give back nothing
+            end
+            if npa_rab_etype_has.value then
+                set npa_rab_declared_type_state to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, _npa_eth_type_names(), nothing, budget)
+                set budget to npa_rab_declared_type_state.budget
+                if budget.exceeded then
                     give back nothing
                 end
-                if npa_ra_declared_type is not NPA_ETHERTYPE_ARP and npa_ra_declared_type is not NPA_ETHERTYPE_RARP then
+                set npa_rab_declared_type to npa_rab_declared_type_state.value
+                if not is_number(npa_rab_declared_type) or not _npa_whole(npa_rab_declared_type) then
+                    give back nothing
+                end
+                if npa_rab_declared_type is not NPA_ETHERTYPE_ARP and npa_rab_declared_type is not NPA_ETHERTYPE_RARP then
                     give back nothing
                 end
             end
-            if _npa_is_eth_rec_c(npa_ra_current, npa_ra_cache) then
-                set npa_ra_is_eth to yes
-                if not _npa_ra_controls_ok_c(npa_ra_current, npa_ra_cache) then
+            if npa_rab_eth_state.value then
+                set npa_rab_is_eth to yes
+                set npa_rab_ctrl to _npa_ra_controls_ok_budget_c(npa_rab_current, npa_rab_cache, budget)
+                set budget to npa_rab_ctrl.budget
+                if budget.exceeded or not npa_rab_ctrl.ok then
                     give back nothing
                 end
-                if not _npa_eth_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
+                set npa_rab_eth_alias to _npa_eth_alias_values_ok_budget(npa_rab_current, budget)
+                set budget to npa_rab_eth_alias.budget
+                if budget.exceeded or not npa_rab_eth_alias.ok then
                     give back nothing
                 end
-                if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["bytes", "raw", "wire"]) then
-                    set npa_ra_raw_names to ["bytes", "raw", "wire"]
-                    set npa_ra_raw_check to nothing
-                    set npa_ra_raw_index to 0
-                    while npa_ra_raw_index < length(npa_ra_raw_names)
-                        if _npa_has_field_c(npa_ra_current, npa_ra_cache, npa_ra_raw_names[npa_ra_raw_index]) then
-                            set npa_ra_raw_candidate to _npa_field_c(npa_ra_current, npa_ra_cache, npa_ra_raw_names[npa_ra_raw_index], nothing)
-                            set npa_ra_raw_decoded to _npa_try_bytes(npa_ra_raw_candidate, "Ethernet frame bytes")
-                            if npa_ra_raw_decoded is nothing then
+                set npa_rab_raw_has to _npa_has_any_budget_c(npa_rab_current, npa_rab_cache, ["bytes", "raw", "wire"], budget)
+                set budget to npa_rab_raw_has.budget
+                if budget.exceeded then
+                    give back nothing
+                end
+                if npa_rab_raw_has.value then
+                    set npa_rab_raw_names to ["bytes", "raw", "wire"]
+                    set npa_rab_raw_check to nothing
+                    set npa_rab_raw_index to 0
+                    while npa_rab_raw_index < length(npa_rab_raw_names)
+                        set npa_rab_raw_hf to _npa_has_field_budget_c(npa_rab_current, npa_rab_cache, npa_rab_raw_names[npa_rab_raw_index], budget)
+                        set budget to npa_rab_raw_hf.budget
+                        if budget.exceeded then
+                            give back nothing
+                        end
+                        if npa_rab_raw_hf.present then
+                            set npa_rab_raw_fv to _npa_field_budget_c(npa_rab_current, npa_rab_cache, npa_rab_raw_names[npa_rab_raw_index], nothing, budget)
+                            set budget to npa_rab_raw_fv.budget
+                            if budget.exceeded then
                                 give back nothing
                             end
-                            if npa_ra_raw_check is nothing then
-                                set npa_ra_raw_check to npa_ra_raw_decoded
+                            set npa_rab_raw_tb to _npa_try_bytes_budget(npa_rab_raw_fv.value, budget)
+                            set budget to npa_rab_raw_tb.budget
+                            if budget.exceeded or not npa_rab_raw_tb.ok then
+                                give back nothing
+                            end
+                            set npa_rab_raw_decoded to npa_rab_raw_tb.value
+                            if npa_rab_raw_check is nothing then
+                                set npa_rab_raw_check to npa_rab_raw_decoded
                             else
-                                if not _npa_list_equal(npa_ra_raw_check, npa_ra_raw_decoded) then
+                                set npa_rab_raw_eq to _npa_list_equal_budget(npa_rab_raw_check, npa_rab_raw_decoded, budget)
+                                set budget to npa_rab_raw_eq.budget
+                                if budget.exceeded or not npa_rab_raw_eq.same then
                                     give back nothing
                                 end
                             end
                         end
-                        set npa_ra_raw_index to npa_ra_raw_index + 1
+                        set npa_rab_raw_index to npa_rab_raw_index + 1
                     end
-                    if npa_ra_raw_check is nothing then
+                    if npa_rab_raw_check is nothing then
                         give back nothing
                     end
-                    if not _npa_eth_raw_ok_c(npa_ra_current, npa_ra_cache, npa_ra_raw_check) then
+                    set npa_rab_raw_ok to _npa_eth_raw_ok_budget_c(npa_rab_current, npa_rab_cache, npa_rab_raw_check, budget)
+                    set budget to npa_rab_raw_ok.budget
+                    if budget.exceeded or not npa_rab_raw_ok.ok then
                         give back nothing
                     end
                 else
@@ -8732,129 +9835,225 @@ module net_arp_packet
                     // Fast path: plain wrappers with no framing-metadata
                     // claims have nothing to forge; skip the expensive full
                     // build when only addressing/type/payload aliases exist.
-                    set npa_ra_needs_build to no
-                    if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["valid", "truncated", "length", "frame_length", "payload_length", "padding_length", "has_padding", "padding", "pad_bytes", "frame", "undersized", "ethertype_name", "is_arp", "is_rarp"]) then
-                        set npa_ra_needs_build to yes
+                    set npa_rab_meta_has to _npa_has_any_budget_c(npa_rab_current, npa_rab_cache, ["valid", "truncated", "length", "frame_length", "payload_length", "padding_length", "has_padding", "padding", "pad_bytes", "frame", "undersized", "ethertype_name", "is_arp", "is_rarp"], budget)
+                    set budget to npa_rab_meta_has.budget
+                    if budget.exceeded then
+                        give back nothing
                     end
-                    if npa_ra_needs_build then
-                        set npa_ra_build_caught to no
+                    if npa_rab_meta_has.value then
+                        set npa_rab_build_caught to no
+                        set npa_rab_build_state to nothing
                         try
-                            set npa_ra_built to build_ethernet(npa_ra_current)
-                        catch npa_ra_build_error
-                            set npa_ra_build_caught to yes
+                            set npa_rab_build_state to _npa_build_ethernet_budget(npa_rab_current, nothing, nothing, nothing, budget)
+                        catch npa_rab_build_error
+                            set npa_rab_build_caught to yes
                         end
-                        if npa_ra_build_caught or npa_ra_built is nothing then
+                        if npa_rab_build_caught or npa_rab_build_state is nothing then
+                            give back nothing
+                        end
+                        set budget to npa_rab_build_state.budget
+                        if budget.exceeded or npa_rab_build_state.value is nothing then
                             give back nothing
                         end
                     end
                 end
-                set npa_ra_nested to _npa_eth_arp_alias_c(npa_ra_current, npa_ra_cache)
-                if npa_ra_nested is nothing then
-                    set npa_ra_nested to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, _npa_eth_payload_names(), nothing)
-                    if not is_record(npa_ra_nested) then
-                        set npa_ra_nested to nothing
+                set npa_rab_alias_state to _npa_eth_arp_alias_budget_c(npa_rab_current, npa_rab_cache, budget)
+                set budget to npa_rab_alias_state.budget
+                if budget.exceeded then
+                    give back nothing
+                end
+                set npa_rab_nested to npa_rab_alias_state.value
+                if npa_rab_nested is nothing then
+                    set npa_rab_payload_state to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, _npa_eth_payload_names(), nothing, budget)
+                    set budget to npa_rab_payload_state.budget
+                    if budget.exceeded then
+                        give back nothing
+                    end
+                    set npa_rab_nested to npa_rab_payload_state.value
+                    if not is_record(npa_rab_nested) then
+                        set npa_rab_nested to nothing
                     end
                 end
-                if not is_record(npa_ra_nested) then
+                if not is_record(npa_rab_nested) then
                     // Byte payload aliases (`data`/`payload`) may only be
                     // reinterpreted as bare ARP when the wrapper declares an
                     // ARP/RARP EtherType. An unknown or non-ARP EtherType must
                     // keep its payload opaque instead of bypassing framing.
-                    set npa_ra_eth_type to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, _npa_eth_type_names(), nothing)
-                    if not is_number(npa_ra_eth_type) or (npa_ra_eth_type is not NPA_ETHERTYPE_ARP and npa_ra_eth_type is not NPA_ETHERTYPE_RARP) then
+                    set npa_rab_eth_type_state to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, _npa_eth_type_names(), nothing, budget)
+                    set budget to npa_rab_eth_type_state.budget
+                    if budget.exceeded then
+                        give back nothing
+                    end
+                    set npa_rab_eth_type to npa_rab_eth_type_state.value
+                    if not is_number(npa_rab_eth_type) or (npa_rab_eth_type is not NPA_ETHERTYPE_ARP and npa_rab_eth_type is not NPA_ETHERTYPE_RARP) then
                         give back nothing
                     end
                 end
             else
-                set npa_ra_nested to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, npa_ra_nested_names, nothing)
-                if is_record(npa_ra_nested) then
-                    if not _npa_ra_controls_ok_c(npa_ra_current, npa_ra_cache) then
+                set npa_rab_nested_field to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, npa_rab_nested_names, nothing, budget)
+                set budget to npa_rab_nested_field.budget
+                if budget.exceeded then
+                    give back nothing
+                end
+                set npa_rab_nested to npa_rab_nested_field.value
+                if is_record(npa_rab_nested) then
+                    set npa_rab_nested_ctrl to _npa_ra_controls_ok_budget_c(npa_rab_current, npa_rab_cache, budget)
+                    set budget to npa_rab_nested_ctrl.budget
+                    if budget.exceeded or not npa_rab_nested_ctrl.ok then
                         give back nothing
                     end
-                    set npa_ra_nested_cache to _npa_capped_keys(npa_ra_nested)
-                    if not (npa_ra_nested_cache is nothing) and _npa_looks_arp_record_c(npa_ra_nested, npa_ra_nested_cache) then
+                    set npa_rab_nested_admit to _npa_admit_record_budget(npa_rab_nested, budget)
+                    set budget to npa_rab_nested_admit.budget
+                    set npa_rab_nested_cache to npa_rab_nested_admit.view
+                    if budget.exceeded then
+                        give back nothing
+                    end
+                    set npa_rab_nested_looks to no
+                    if not (npa_rab_nested_cache is nothing) then
+                        set npa_rab_nested_looks_state to _npa_looks_arp_record_budget_c(npa_rab_nested, npa_rab_nested_cache, budget)
+                        set budget to npa_rab_nested_looks_state.budget
+                        if budget.exceeded then
+                            give back nothing
+                        end
+                        set npa_rab_nested_looks to npa_rab_nested_looks_state.value
+                    end
+                    if not (npa_rab_nested_cache is nothing) and npa_rab_nested_looks then
                         // Sibling raw frame aliases must agree with the
                         // nested ARP record rather than being silently
                         // ignored by the wrapper resolver.
-                        if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["bytes", "raw", "wire"]) then
-                            set npa_ra_rec_canonical to nothing
-                            set npa_ra_rec_build_caught to no
+                        set npa_rab_rec_raw_has to _npa_has_any_budget_c(npa_rab_current, npa_rab_cache, ["bytes", "raw", "wire"], budget)
+                        set budget to npa_rab_rec_raw_has.budget
+                        if budget.exceeded then
+                            give back nothing
+                        end
+                        if npa_rab_rec_raw_has.value then
+                            set npa_rab_rec_build_caught to no
+                            set npa_rab_rec_build_state to nothing
                             try
-                                set npa_ra_rec_canonical to build_arp(npa_ra_nested)
-                            catch npa_ra_rec_build_error
-                                set npa_ra_rec_build_caught to yes
+                                set npa_rab_rec_build_state to _npa_build_arp_budget(npa_rab_nested, nothing, nothing, nothing, nothing, nothing, nothing, nothing, nothing, budget)
+                            catch npa_rab_rec_build_error
+                                set npa_rab_rec_build_caught to yes
                             end
-                            if npa_ra_rec_build_caught or npa_ra_rec_canonical is nothing then
+                            if npa_rab_rec_build_caught or npa_rab_rec_build_state is nothing then
                                 give back nothing
                             end
-                            set npa_ra_rec_raw_names to ["bytes", "raw", "wire"]
-                            set npa_ra_rec_raw_index to 0
-                            while npa_ra_rec_raw_index < length(npa_ra_rec_raw_names)
-                                set npa_ra_rec_raw_name to npa_ra_rec_raw_names[npa_ra_rec_raw_index]
-                                if _npa_has_field_c(npa_ra_current, npa_ra_cache, npa_ra_rec_raw_name) then
-                                    set npa_ra_rec_raw_value to _npa_field_c(npa_ra_current, npa_ra_cache, npa_ra_rec_raw_name, nothing)
-                                    set npa_ra_rec_raw_bytes to _npa_try_bytes(npa_ra_rec_raw_value, "declared raw ARP bytes")
-                                    if npa_ra_rec_raw_bytes is nothing then
+                            set budget to npa_rab_rec_build_state.budget
+                            if budget.exceeded or npa_rab_rec_build_state.value is nothing then
+                                give back nothing
+                            end
+                            set npa_rab_rec_canonical to npa_rab_rec_build_state.value
+                            set npa_rab_rec_raw_names to ["bytes", "raw", "wire"]
+                            set npa_rab_rec_raw_index to 0
+                            while npa_rab_rec_raw_index < length(npa_rab_rec_raw_names)
+                                set npa_rab_rec_raw_name to npa_rab_rec_raw_names[npa_rab_rec_raw_index]
+                                set npa_rab_rec_raw_hf to _npa_has_field_budget_c(npa_rab_current, npa_rab_cache, npa_rab_rec_raw_name, budget)
+                                set budget to npa_rab_rec_raw_hf.budget
+                                if budget.exceeded then
+                                    give back nothing
+                                end
+                                if npa_rab_rec_raw_hf.present then
+                                    set npa_rab_rec_raw_fv to _npa_field_budget_c(npa_rab_current, npa_rab_cache, npa_rab_rec_raw_name, nothing, budget)
+                                    set budget to npa_rab_rec_raw_fv.budget
+                                    if budget.exceeded then
                                         give back nothing
                                     end
-                                    if not _npa_list_equal(npa_ra_rec_raw_bytes, npa_ra_rec_canonical) then
-                                        if length(npa_ra_rec_raw_bytes) <= length(npa_ra_rec_canonical) then
+                                    set npa_rab_rec_raw_tb to _npa_try_bytes_budget(npa_rab_rec_raw_fv.value, budget)
+                                    set budget to npa_rab_rec_raw_tb.budget
+                                    if budget.exceeded or not npa_rab_rec_raw_tb.ok then
+                                        give back nothing
+                                    end
+                                    set npa_rab_rec_raw_bytes to npa_rab_rec_raw_tb.value
+                                    set npa_rab_rec_eq to _npa_list_equal_budget(npa_rab_rec_raw_bytes, npa_rab_rec_canonical, budget)
+                                    set budget to npa_rab_rec_eq.budget
+                                    if budget.exceeded then
+                                        give back nothing
+                                    end
+                                    if not npa_rab_rec_eq.same then
+                                        if length(npa_rab_rec_raw_bytes) <= length(npa_rab_rec_canonical) then
                                             give back nothing
                                         end
-                                        if not _npa_list_equal(_npa_slice(npa_ra_rec_raw_bytes, 0, length(npa_ra_rec_canonical)), npa_ra_rec_canonical) then
+                                        set npa_rab_rec_slice to _npa_slice_budget(npa_rab_rec_raw_bytes, 0, length(npa_rab_rec_canonical), budget)
+                                        set budget to npa_rab_rec_slice.budget
+                                        if budget.exceeded or not npa_rab_rec_slice.ok then
                                             give back nothing
                                         end
-                                        if not _npa_all_zero_range(npa_ra_rec_raw_bytes, length(npa_ra_rec_canonical)) then
+                                        set npa_rab_rec_prefix_eq to _npa_list_equal_budget(npa_rab_rec_slice.value, npa_rab_rec_canonical, budget)
+                                        set budget to npa_rab_rec_prefix_eq.budget
+                                        if budget.exceeded or not npa_rab_rec_prefix_eq.same then
+                                            give back nothing
+                                        end
+                                        set npa_rab_rec_zero to _npa_all_zero_range_budget(npa_rab_rec_raw_bytes, length(npa_rab_rec_canonical), budget)
+                                        set budget to npa_rab_rec_zero.budget
+                                        if budget.exceeded or not npa_rab_rec_zero.ok then
                                             give back nothing
                                         end
                                     end
                                 end
-                                set npa_ra_rec_raw_index to npa_ra_rec_raw_index + 1
+                                set npa_rab_rec_raw_index to npa_rab_rec_raw_index + 1
                             end
                         end
-                        if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["destination", "dst", "destination_mac", "dst_mac", "dest", "dest_mac", "to", "receiver_mac", "source", "src", "source_mac", "src_mac", "from", "sender_mac", "ethertype", "ether_type", "eth_type", "type", "protocol"]) then
+                        set npa_rab_meta_framing to _npa_has_any_budget_c(npa_rab_current, npa_rab_cache, ["destination", "dst", "destination_mac", "dst_mac", "dest", "dest_mac", "to", "receiver_mac", "source", "src", "source_mac", "src_mac", "from", "sender_mac", "ethertype", "ether_type", "eth_type", "type", "protocol"], budget)
+                        set budget to npa_rab_meta_framing.budget
+                        if budget.exceeded then
+                            give back nothing
+                        end
+                        if npa_rab_meta_framing.value then
                             // Partial Ethernet framing metadata riding alongside
                             // a nested ARP record must satisfy the same MAC and
                             // EtherType alias validation as a full wrapper;
                             // otherwise malformed values (e.g. dst: "garbage")
                             // could bypass validation during unwrapping.
-                            if not _npa_wrapper_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
+                            set npa_rab_mwav to _npa_wrapper_alias_values_ok_budget_c(npa_rab_current, npa_rab_cache, budget)
+                            set budget to npa_rab_mwav.budget
+                            if budget.exceeded or not npa_rab_mwav.ok then
                                 give back nothing
                             end
-                            if not _npa_eth_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
+                            set npa_rab_meas to _npa_eth_alias_values_ok_budget(npa_rab_current, budget)
+                            set budget to npa_rab_meas.budget
+                            if budget.exceeded or not npa_rab_meas.ok then
                                 give back nothing
                             end
-                            set npa_ra_etype to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, _npa_eth_type_names(), nothing)
-                            if npa_ra_etype is nothing or (npa_ra_etype is not NPA_ETHERTYPE_ARP and npa_ra_etype is not NPA_ETHERTYPE_RARP) then
+                            set npa_rab_etype_state to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, _npa_eth_type_names(), nothing, budget)
+                            set budget to npa_rab_etype_state.budget
+                            if budget.exceeded then
                                 give back nothing
                             end
-                            set npa_ra_inner_op to _npa_strict_field_any_c(npa_ra_nested, npa_ra_nested_cache, ["opcode", "oper", "operation", "op"], nothing)
-                            set npa_ra_inner_op_num to 1
-                            if not (npa_ra_inner_op is nothing) then
-                                if not is_number(npa_ra_inner_op) then
-                                    give back nothing
-                                end
-                                if not _npa_whole(npa_ra_inner_op) then
-                                    give back nothing
-                                end
-                                if npa_ra_inner_op < 0 or npa_ra_inner_op > 65535 then
-                                    give back nothing
-                                end
-                                set npa_ra_inner_op_num to math.floor(npa_ra_inner_op)
+                            set npa_rab_etype to npa_rab_etype_state.value
+                            if npa_rab_etype is nothing or (npa_rab_etype is not NPA_ETHERTYPE_ARP and npa_rab_etype is not NPA_ETHERTYPE_RARP) then
+                                give back nothing
                             end
-                            if not _npa_arp_opcode_consistent(npa_ra_etype, npa_ra_inner_op_num) then
+                            set npa_rab_inner_op_state to _npa_strict_field_any_budget_c(npa_rab_nested, npa_rab_nested_cache, ["opcode", "oper", "operation", "op"], nothing, budget)
+                            set budget to npa_rab_inner_op_state.budget
+                            if budget.exceeded then
+                                give back nothing
+                            end
+                            set npa_rab_inner_op to npa_rab_inner_op_state.value
+                            set npa_rab_inner_op_num to 1
+                            if not (npa_rab_inner_op is nothing) then
+                                if not is_number(npa_rab_inner_op) then
+                                    give back nothing
+                                end
+                                if not _npa_whole(npa_rab_inner_op) then
+                                    give back nothing
+                                end
+                                if npa_rab_inner_op < 0 or npa_rab_inner_op > 65535 then
+                                    give back nothing
+                                end
+                                set npa_rab_inner_op_num to math.floor(npa_rab_inner_op)
+                            end
+                            if not _npa_arp_opcode_consistent(npa_rab_etype, npa_rab_inner_op_num) then
                                 give back nothing
                             end
                         end
                     end
                 end
             end
-            if is_record(npa_ra_nested) then
-                if npa_ra_depth >= NPA_MAX_UNWRAP_DEPTH then
+            if is_record(npa_rab_nested) then
+                if npa_rab_depth >= NPA_MAX_UNWRAP_DEPTH then
                     give back nothing
                 end
-                set npa_ra_current to npa_ra_nested
-                set npa_ra_depth to npa_ra_depth + 1
+                set npa_rab_current to npa_rab_nested
+                set npa_rab_depth to npa_rab_depth + 1
             else
                 // Raw ARP bytes may arrive under the parser-exposed ARP alias
                 // family or any Ethernet payload alias (`payload`, `data`,
@@ -8862,63 +10061,110 @@ module net_arp_packet
                 // validation parity. Handle the canonical arp sentinel triple
                 // without throwing so parsed non-ARP frames still fail closed
                 // cleanly.
-                if npa_ra_is_eth then
+                if npa_rab_is_eth then
                     // Complete Ethernet frames legitimately carry both a full
                     // raw frame (`raw`/`wire`/`bytes`) and a shorter ARP payload
                     // (`payload`/`data`/`body`), so prefer the validated raw
                     // frame bytes instead of treating them as conflicting
                     // aliases.
-                    set npa_ra_raw to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, ["raw", "wire", "bytes"], nothing)
-                    if npa_ra_raw is nothing then
-                        set npa_ra_raw to _npa_eth_arp_alias_c(npa_ra_current, npa_ra_cache)
-                        set npa_ra_other_raw to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, ["data", "payload", "body", "packet"], nothing)
-                        if npa_ra_raw is nothing then
-                            set npa_ra_raw to npa_ra_other_raw
-                        else if not (npa_ra_other_raw is nothing) then
-                            if not _npa_same_value(npa_ra_raw, npa_ra_other_raw) then
+                    set npa_rab_raw_state to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, ["raw", "wire", "bytes"], nothing, budget)
+                    set budget to npa_rab_raw_state.budget
+                    if budget.exceeded then
+                        give back nothing
+                    end
+                    set npa_rab_raw to npa_rab_raw_state.value
+                    if npa_rab_raw is nothing then
+                        set npa_rab_alias_state to _npa_eth_arp_alias_budget_c(npa_rab_current, npa_rab_cache, budget)
+                        set budget to npa_rab_alias_state.budget
+                        if budget.exceeded then
+                            give back nothing
+                        end
+                        set npa_rab_raw to npa_rab_alias_state.value
+                        set npa_rab_other_state to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, ["data", "payload", "body", "packet"], nothing, budget)
+                        set budget to npa_rab_other_state.budget
+                        if budget.exceeded then
+                            give back nothing
+                        end
+                        set npa_rab_other_raw to npa_rab_other_state.value
+                        if npa_rab_raw is nothing then
+                            set npa_rab_raw to npa_rab_other_raw
+                        else if not (npa_rab_other_raw is nothing) then
+                            set npa_rab_same to _npa_same_value_budget(npa_rab_raw, npa_rab_other_raw, budget)
+                            set budget to npa_rab_same.budget
+                            if budget.exceeded or not npa_rab_same.same then
                                 give back nothing
                             end
                         end
                     end
                 else
-                    set npa_ra_raw to _npa_eth_arp_alias_c(npa_ra_current, npa_ra_cache)
-                    set npa_ra_other_raw to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, ["raw", "wire", "bytes", "data", "payload", "body", "packet"], nothing)
-                    if npa_ra_raw is nothing then
-                        set npa_ra_raw to npa_ra_other_raw
-                    else if not (npa_ra_other_raw is nothing) then
-                        if not _npa_same_value(npa_ra_raw, npa_ra_other_raw) then
+                    set npa_rab_alias_state to _npa_eth_arp_alias_budget_c(npa_rab_current, npa_rab_cache, budget)
+                    set budget to npa_rab_alias_state.budget
+                    if budget.exceeded then
+                        give back nothing
+                    end
+                    set npa_rab_raw to npa_rab_alias_state.value
+                    set npa_rab_other_state to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, ["raw", "wire", "bytes", "data", "payload", "body", "packet"], nothing, budget)
+                    set budget to npa_rab_other_state.budget
+                    if budget.exceeded then
+                        give back nothing
+                    end
+                    set npa_rab_other_raw to npa_rab_other_state.value
+                    if npa_rab_raw is nothing then
+                        set npa_rab_raw to npa_rab_other_raw
+                    else if not (npa_rab_other_raw is nothing) then
+                        set npa_rab_same to _npa_same_value_budget(npa_rab_raw, npa_rab_other_raw, budget)
+                        set budget to npa_rab_same.budget
+                        if budget.exceeded or not npa_rab_same.same then
                             give back nothing
                         end
                     end
                 end
-                if not (npa_ra_raw is nothing) then
-                    if _npa_has_any_c(npa_ra_current, npa_ra_cache, ["destination", "dst", "destination_mac", "dst_mac", "dest", "dest_mac", "to", "receiver_mac", "source", "src", "source_mac", "src_mac", "from", "sender_mac", "ethertype", "ether_type", "eth_type", "type", "protocol"]) then
+                if not (npa_rab_raw is nothing) then
+                    set npa_rab_raw_frame_has to _npa_has_any_budget_c(npa_rab_current, npa_rab_cache, ["destination", "dst", "destination_mac", "dst_mac", "dest", "dest_mac", "to", "receiver_mac", "source", "src", "source_mac", "src_mac", "from", "sender_mac", "ethertype", "ether_type", "eth_type", "type", "protocol"], budget)
+                    set budget to npa_rab_raw_frame_has.budget
+                    if budget.exceeded then
+                        give back nothing
+                    end
+                    if npa_rab_raw_frame_has.value then
                         // Raw ARP bytes carried by a partial Ethernet wrapper
                         // must still validate sibling MAC and EtherType
                         // aliases before unwrapping.
-                        if not _npa_wrapper_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
+                        set npa_rab_raw_wav to _npa_wrapper_alias_values_ok_budget_c(npa_rab_current, npa_rab_cache, budget)
+                        set budget to npa_rab_raw_wav.budget
+                        if budget.exceeded or not npa_rab_raw_wav.ok then
                             give back nothing
                         end
-                        if not _npa_eth_alias_values_ok_c(npa_ra_current, npa_ra_cache) then
+                        set npa_rab_raw_eas to _npa_eth_alias_values_ok_budget(npa_rab_current, budget)
+                        set budget to npa_rab_raw_eas.budget
+                        if budget.exceeded or not npa_rab_raw_eas.ok then
                             give back nothing
                         end
                     end
                     // Any declared EtherType framing alias must agree with ARP
                     // or RARP framing; an IPv4/unknown EtherType carrying raw
                     // ARP-looking payload bytes must remain opaque.
-                    set npa_ra_raw_type to _npa_strict_field_any_c(npa_ra_current, npa_ra_cache, _npa_eth_type_names(), nothing)
-                    if not (npa_ra_raw_type is nothing) then
-                        if not _npa_whole(npa_ra_raw_type) then
+                    set npa_rab_raw_type_state to _npa_strict_field_any_budget_c(npa_rab_current, npa_rab_cache, _npa_eth_type_names(), nothing, budget)
+                    set budget to npa_rab_raw_type_state.budget
+                    if budget.exceeded then
+                        give back nothing
+                    end
+                    set npa_rab_raw_type to npa_rab_raw_type_state.value
+                    if not (npa_rab_raw_type is nothing) then
+                        if not _npa_whole(npa_rab_raw_type) then
                             give back nothing
                         end
-                        if (npa_ra_raw_type is not NPA_ETHERTYPE_ARP and npa_ra_raw_type is not NPA_ETHERTYPE_RARP) then
+                        if (npa_rab_raw_type is not NPA_ETHERTYPE_ARP and npa_rab_raw_type is not NPA_ETHERTYPE_RARP) then
                             give back nothing
                         end
                     end
-                    if is_list(npa_ra_raw) or is_text(npa_ra_raw) then
-                        set npa_ra_data to _npa_try_bytes(npa_ra_raw, "ARP value")
-                        if not (npa_ra_data is nothing) then
-                            give back _npa_bytes_to_arp(npa_ra_data)
+                    if is_list(npa_rab_raw) or is_text(npa_rab_raw) then
+                        set npa_rab_raw_tb to _npa_try_bytes_budget(npa_rab_raw, budget)
+                        set budget to npa_rab_raw_tb.budget
+                        if budget.exceeded or npa_rab_raw_tb.ok then
+                            if budget.exceeded then
+                                give back nothing
+                            end
+                            give back _npa_bytes_to_arp(npa_rab_raw_tb.value)
                         end
                     end
                 end
@@ -8926,6 +10172,21 @@ module net_arp_packet
             end
         end
         give back nothing
+    end
+
+    to _npa_resolve_arp(value)
+        set npa_ra_budget to _npa_field_budget_new()
+        set npa_ra_result to nothing
+        set npa_ra_caught to no
+        try
+            set npa_ra_result to _npa_resolve_arp_budget(value, npa_ra_budget)
+        catch npa_ra_error
+            set npa_ra_caught to yes
+        end
+        if npa_ra_caught then
+            give back nothing
+        end
+        give back npa_ra_result
     end
 
     to _npa_arp_gratuitous_valid_c(record, cached_names)
@@ -9315,11 +10576,15 @@ module net_arp_packet
                 if not (expected is nothing) then
                     give back no
                 end
-                if not _npa_arp_record_valid_c(value, npa_cv_cache) then
+                set npa_cv_arp_state to _npa_arp_record_valid_budget_c(value, npa_cv_cache, _npa_field_budget_new())
+                if npa_cv_arp_state.budget.exceeded or not npa_cv_arp_state.ok then
                     give back no
                 end
                 if npa_cv_record_bytes is nothing then
-                    set npa_cv_record_bytes to build_arp(value)
+                    set npa_cv_record_bytes to npa_cv_arp_state.bytes
+                    if npa_cv_record_bytes is nothing then
+                        give back no
+                    end
                 end
             end
             if npa_cv_found then
@@ -9333,12 +10598,9 @@ module net_arp_packet
                 end
             else
                 if npa_cv_is_arp_fields then
-                    if not (expected is nothing) then
-                        give back no
-                    end
-                    if _npa_arp_record_valid_c(value, npa_cv_cache) then
-                        give back yes
-                    end
+                    // Already validated once above with a single shared work
+                    // budget; never re-run record validation on this branch.
+                    give back yes
                 end
                 give back no
             end
