@@ -82,21 +82,56 @@ test "enforced trusted-store contract rejects forged tokens and rollback replay"
     set nonce1 to hex.decode("0102030405060708090a0b0c")
     set nonce2 to hex.decode("1112131415161718191a1b1c")
     set nonce3 to hex.decode("2122232425262728292a2b2c")
-    set contract to C.chacha20_poly1305_trusted_store_contract()
+    set legacy to C.chacha20_poly1305_trusted_store_contract()
+    expect is_record(legacy) to be yes
+    expect legacy.kind to be "chacha20_poly1305_trusted_store_contract"
+    expect legacy.version to be 2
+    expect length(legacy.mac) to be 64
+    expect legacy.adapter_bound to be no
+    expect legacy.capabilities to be ["atomic_compare_and_swap", "durable_monotonic_version", "trusted_process_bound_store"]
+    // A self-minted legacy token without a caller-supplied durable adapter
+    // contract must fail closed.
+    set tracker0 to C.chacha20_poly1305_nonce_tracker()
+    set legacy_denied to C.chacha20_poly1305_enforced_tracked_seal(tracker0, key, nonce1, "x", [], ack, legacy)
+    expect legacy_denied.ok to be no
+    expect legacy_denied.error_code to be "trusted_store_contract_required"
+    set store_state to {version: 0, entries: []}
+    set adapter to {
+        kind: "chacha20_poly1305_trusted_store_adapter",
+        version: 1,
+        store_id: "test-store-review23",
+        capabilities: legacy.capabilities,
+        identity: to ()
+            give back "test-store-review23:v1"
+        end,
+        read: to ()
+            give back {ok: yes, version: store_state.version, entries: store_state.entries}
+        end,
+        cas: to (request)
+            if request.expected_version is not store_state.version then
+                give back {ok: no, version: store_state.version, entries: store_state.entries}
+            end
+            if request.expected_entries is not store_state.entries then
+                give back {ok: no, version: store_state.version, entries: store_state.entries}
+            end
+            set store_state to {version: store_state.version + 1, entries: push(store_state.entries, request.pair)}
+            give back {ok: yes, version: store_state.version, entries: store_state.entries}
+        end
+    }
+    set contract to C.chacha20_poly1305_trusted_store_contract_with_adapter(adapter)
     expect is_record(contract) to be yes
     expect contract.kind to be "chacha20_poly1305_trusted_store_contract"
-    expect contract.version to be 1
+    expect contract.version to be 2
     expect length(contract.mac) to be 64
-    expect contract.capabilities to be ["atomic_compare_and_swap", "durable_monotonic_version", "trusted_process_bound_store"]
+    expect contract.adapter_bound to be yes
     // Missing/forged/tampered contract tokens are rejected before encryption.
-    set tracker0 to C.chacha20_poly1305_nonce_tracker()
     set denied to C.chacha20_poly1305_enforced_tracked_seal(tracker0, key, nonce1, "x", [], ack, nothing)
     expect denied.ok to be no
     expect denied.error_code to be "trusted_store_contract_required"
     expect denied.tracker to be tracker0
-    set forged_contract to {kind: contract.kind, version: contract.version, contract_id: contract.contract_id, capabilities: contract.capabilities, mac: "00"}
+    set forged_contract to {kind: contract.kind, version: contract.version, contract_id: contract.contract_id, capabilities: contract.capabilities, store_id: contract.store_id, adapter_id: contract.adapter_id, adapter: contract.adapter, adapter_bound: contract.adapter_bound, mac: "00"}
     expect C.chacha20_poly1305_enforced_tracked_encrypt(tracker0, key, nonce1, "x", [], ack, forged_contract).error_code to be "trusted_store_contract_required"
-    set tampered_caps to {kind: contract.kind, version: contract.version, contract_id: contract.contract_id, capabilities: ["atomic_compare_and_swap", "durable_monotonic_version", "weaker"], mac: contract.mac}
+    set tampered_caps to {kind: contract.kind, version: contract.version, contract_id: contract.contract_id, capabilities: ["atomic_compare_and_swap", "durable_monotonic_version", "weaker"], store_id: contract.store_id, adapter_id: contract.adapter_id, adapter: contract.adapter, adapter_bound: contract.adapter_bound, mac: contract.mac}
     expect C.chacha20_poly1305_enforced_tracked_seal(tracker0, key, nonce1, "x", [], ack, tampered_caps).error_code to be "trusted_store_contract_required"
     // Valid contract seals and records consumed key/nonce pairs.
     set first to C.chacha20_poly1305_enforced_tracked_seal(tracker0, key, nonce1, "first", [], ack, contract)
@@ -135,7 +170,10 @@ test "security profile truthfully states rollback and backend boundaries"
     expect profile.nonce_policy.tracker_rollback_resistant to be no
     expect profile.nonce_policy.trusted_store_contract_required_for_enforced_apis to be yes
     expect profile.nonce_policy.trusted_store_contract_enforced to be yes
-    expect profile.nonce_policy.enforced_apis_process_local_rollback_ledger to be yes
+    expect profile.nonce_policy.enforced_apis_process_local_rollback_ledger to be no
+    expect profile.nonce_policy.enforced_apis_adapter_backed_rollback_ledger to be yes
+    expect profile.nonce_policy.trusted_store_contract_requires_adapter to be yes
+    expect profile.nonce_policy.trusted_store_contract_without_adapter_rejected to be yes
     expect profile.nonce_policy.enforced_apis_cross_process_rollback_requires_store to be yes
     expect profile.nonce_policy.production_nonce_reuse_safe to be no
     expect profile.nonce_policy.generator_state_process_local_rollback_ledger to be no

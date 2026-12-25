@@ -59,8 +59,32 @@ test "trusted-store replay ledger binds to tracker/key state across fresh contra
     set key to hex.decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
     set nonce1 to hex.decode("0102030405060708090a0b0c")
     set nonce2 to hex.decode("1112131415161718191a1b1c")
-    set contract1 to C.chacha20_poly1305_trusted_store_contract()
-    set contract2 to C.chacha20_poly1305_trusted_store_contract()
+    set legacy_contract to C.chacha20_poly1305_trusted_store_contract()
+    set store_state to {version: 0, entries: []}
+    set adapter to {
+        kind: "chacha20_poly1305_trusted_store_adapter",
+        version: 1,
+        store_id: "test-store-review24",
+        capabilities: legacy_contract.capabilities,
+        identity: to ()
+            give back "test-store-review24:v1"
+        end,
+        read: to ()
+            give back {ok: yes, version: store_state.version, entries: store_state.entries}
+        end,
+        cas: to (request)
+            if request.expected_version is not store_state.version then
+                give back {ok: no, version: store_state.version, entries: store_state.entries}
+            end
+            if request.expected_entries is not store_state.entries then
+                give back {ok: no, version: store_state.version, entries: store_state.entries}
+            end
+            set store_state to {version: store_state.version + 1, entries: push(store_state.entries, request.pair)}
+            give back {ok: yes, version: store_state.version, entries: store_state.entries}
+        end
+    }
+    set contract1 to C.chacha20_poly1305_trusted_store_contract_with_adapter(adapter)
+    set contract2 to C.chacha20_poly1305_trusted_store_contract_with_adapter(adapter)
     expect contract1.contract_id is not contract2.contract_id to be yes
     expect contract1.mac is not contract2.mac to be yes
     set tracker0 to C.chacha20_poly1305_nonce_tracker()
@@ -81,7 +105,8 @@ test "trusted-store replay ledger binds to tracker/key state across fresh contra
     expect fresh.ok to be yes
     expect length(fresh.tracker.entries) to be 1
     set profile to C.chacha20_poly1305_security_profile()
-    expect profile.nonce_policy.enforced_apis_process_local_rollback_ledger to be yes
+    expect profile.nonce_policy.enforced_apis_process_local_rollback_ledger to be no
+    expect profile.nonce_policy.enforced_apis_adapter_backed_rollback_ledger to be yes
     expect profile.nonce_policy.enforced_apis_process_local_rollback_ledger_max to be 4096
 end
 
@@ -97,16 +122,30 @@ test "direct unchecked arithmetic and XOR seams reject malformed inputs"
     // Malformed/non-number/NaN/Infinity/out-of-range inputs fail closed with
     // typed package errors instead of raw host exceptions or NaN.
     set bad_negative to ["x", nothing, [], {}, yes, 1.5, 1099511627777, -1099511627777]
+    // Materialize host NaN/Infinity when the runtime allows it; both must fail
+    // closed through the same typed invalid_input path.
+    try
+        set nan_value to to_number("NaN")
+        if is_number(nan_value) then
+            set bad_negative to push(bad_negative, nan_value)
+        end
+    catch nan_problem
+        // Host refuses NaN construction; malformed-type cases above suffice.
+    end
+    try
+        set inf_value to to_number("Infinity")
+        if is_number(inf_value) then
+            set bad_negative to push(bad_negative, inf_value)
+        end
+    catch inf_problem
+        // Host refuses Infinity construction; malformed-type cases above suffice.
+    end
     set index to 0
     while index < length(bad_negative)
-        set upper to 0
-        while upper < 1
-            set result to C._cp_ct_negative_unchecked(bad_negative[index])
-            expect is_record(result) to be yes
-            expect result.ok to be no
-            expect result.error_code to be "invalid_input"
-            set upper to upper + 1
-        end
+        set result to C._cp_ct_negative_unchecked(bad_negative[index])
+        expect is_record(result) to be yes
+        expect result.ok to be no
+        expect result.error_code to be "invalid_input"
         set index to index + 1
     end
     set bad_xor to [
@@ -122,6 +161,24 @@ test "direct unchecked arithmetic and XOR seams reject malformed inputs"
         [0, 1.5],
         [yes, 0]
     ]
+    try
+        set nan_x to to_number("NaN")
+        if is_number(nan_x) then
+            set bad_xor to push(bad_xor, [nan_x, 0])
+            set bad_xor to push(bad_xor, [0, nan_x])
+        end
+    catch nan_x_problem
+        // Host refuses NaN construction.
+    end
+    try
+        set inf_x to to_number("Infinity")
+        if is_number(inf_x) then
+            set bad_xor to push(bad_xor, [inf_x, 0])
+            set bad_xor to push(bad_xor, [0, inf_x])
+        end
+    catch inf_x_problem
+        // Host refuses Infinity construction.
+    end
     set index to 0
     while index < length(bad_xor)
         set call to bad_xor[index]

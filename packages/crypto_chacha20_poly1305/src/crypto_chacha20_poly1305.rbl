@@ -176,13 +176,14 @@ module crypto_chacha20_poly1305
     // bootstrapped lazily by the guarded ensure helper on first use. Any host
     // exception or type anomaly is caught there and leaves ok=no / hex="".
     set _cp_runtime_secret_state to {ok: no, initialized: no, hex: "", failures: 0}
-    // Process-local bounded ledger for the enforced trusted-store contract
-    // API. It detects same-process rollback replay of a tracker snapshot even
-    // when the snapshot itself is validly authenticated. Replay identity is
-    // bound to tracker/key state (not the mintable contract MAC), and capacity
-    // accounting is per-contract so one exhausted contract cannot disable all
-    // enforced callers. Cross-process durability is delegated to the supplied
-    // trusted store.
+    // Process-local bounded ledger retained for authenticated internal
+    // mutator/planner compatibility tests. The enforced trusted-store APIs do
+    // NOT trust this process-local state as a durable replay barrier: they
+    // require an adapter-bound contract and CAS-update the caller-supplied
+    // durable store for every operation. Replay identity is key fingerprint +
+    // nonce only, independent of tracker handle/secret and contract id.
+    // Reaching any ledger capacity bound fails closed with tracker_limit;
+    // consumed identities are never evicted.
     set _cp_trusted_store_ledger to {initialized: yes, entries: [], contracts: []}
     set _cp_trusted_store_caps to ["atomic_compare_and_swap", "durable_monotonic_version", "trusted_process_bound_store"]
     set _cp_runtime_secret_uuid_pattern to "^[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-4[0-9a-f][0-9a-f][0-9a-f]-[89ab][0-9a-f][0-9a-f][0-9a-f]-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$"
@@ -2685,9 +2686,14 @@ module crypto_chacha20_poly1305
     to _cp_tag(key, nonce, aad, ciphertext, non_production_ack)
         _cp_require_non_production_ack(non_production_ack)
         // Accept both UTF-8 text and byte lists, matching the documented
-        // conversion contract. Measure framing/work before conversion so text
+        // conversion contract. Normalize nil AAD to empty exactly like the
+        // public AEAD APIs. Measure framing/work before conversion so text
         // and list inputs share the same fail-closed gates as public AEAD APIs.
-        set cp_t_aad_measure to _cp_measure_input(aad, "additional authenticated data", "invalid_data", CP_MAX_PLAINTEXT, "AEAD MAC input exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
+        set cp_t_aad_input to aad
+        if cp_t_aad_input is nothing then
+            set cp_t_aad_input to []
+        end
+        set cp_t_aad_measure to _cp_measure_input(cp_t_aad_input, "additional authenticated data", "invalid_data", CP_MAX_PLAINTEXT, "AEAD MAC input exceeds the supported 64 KiB limit", CP_MAX_WORK_BYTES, "AEAD input exceeds the bounded per-call Poly1305 work budget")
         if _cp_is_error(cp_t_aad_measure) then
             give back cp_t_aad_measure
         end
@@ -2699,7 +2705,7 @@ module crypto_chacha20_poly1305
         if _cp_is_error(cp_t_work) then
             give back cp_t_work
         end
-        set cp_t_aad to _cp_to_bytes(aad, "additional authenticated data", "invalid_data")
+        set cp_t_aad to _cp_to_bytes(cp_t_aad_input, "additional authenticated data", "invalid_data")
         if _cp_is_error(cp_t_aad) then
             give back cp_t_aad
         end
@@ -3768,35 +3774,72 @@ module crypto_chacha20_poly1305
         give back {ok: cp_rsbs_ok, initialized: yes, failures: cp_rsbs_failures}
     end
 
+    to _cp_runtime_secret_ensure_transition(state, u1, u2, u3, digest)
+        // Pure whole-state transition used by lazy bootstrap. It never reads
+        // or writes the module binding, so tests can deterministically verify
+        // failure/retry transitions. An already-valid state is preserved
+        // unchanged; a failed bootstrap yields ok=no, initialized=no, hex=""
+        // so the next call retries instead of permanently poisoning the
+        // process secret. Successful bootstrap yields a fresh canonical
+        // state record; callers only receive the derived status summary.
+        set cp_rset_state to {ok: no, initialized: no, hex: "", failures: 1}
+        set cp_rset_failures to 0
+        if is_record(state) then
+            if _cp_is_whole(state.failures) and state.failures >= 0 then
+                set cp_rset_failures to state.failures
+            end
+            if state.ok is yes and _cp_is_canonical_hex(state.hex, 64) is yes then
+                set cp_rset_state to {ok: yes, initialized: yes, hex: state.hex, failures: cp_rset_failures}
+            else
+                set cp_rset_result to _cp_runtime_secret_bootstrap_state(state, u1, u2, u3, digest)
+                if is_record(cp_rset_result) and cp_rset_result.ok is yes and _cp_is_canonical_hex(digest, 64) is yes then
+                    set cp_rset_state to {ok: yes, initialized: yes, hex: digest, failures: cp_rset_result.failures}
+                else
+                    set cp_rset_after_fail to cp_rset_failures + 1
+                    if is_record(cp_rset_result) and _cp_is_whole(cp_rset_result.failures) then
+                        set cp_rset_after_fail to cp_rset_result.failures
+                    end
+                    set cp_rset_state to {ok: no, initialized: no, hex: "", failures: cp_rset_after_fail}
+                end
+            end
+        end
+        give back {ok: cp_rset_state.ok, initialized: cp_rset_state.initialized, failures: cp_rset_state.failures, state: cp_rset_state}
+    end
+
     to _cp_runtime_secret_ensure()
         if not is_record(_cp_runtime_secret_state) then
-            give back {ok: no, initialized: yes, failures: 1}
+            // Malformed state is replaced atomically with a retryable failure
+            // record; the next call attempts guarded bootstrap again.
+            set _cp_runtime_secret_state to {ok: no, initialized: no, hex: "", failures: 1}
+            give back {ok: no, initialized: no, failures: 1}
         end
         if _cp_runtime_secret_state.ok is yes and _cp_is_canonical_hex(_cp_runtime_secret_state.hex, 64) is yes then
             give back {ok: yes, initialized: yes, failures: _cp_runtime_secret_state.failures}
-        end
-        if _cp_runtime_secret_state.initialized is yes then
-            give back {ok: no, initialized: yes, failures: _cp_runtime_secret_state.failures}
         end
         set cp_rse_u1 to _cp_runtime_secret_uuid_guard()
         set cp_rse_u2 to _cp_runtime_secret_uuid_guard()
         set cp_rse_u3 to _cp_runtime_secret_uuid_guard()
         set cp_rse_digest to _cp_runtime_secret_digest_guard(cp_rse_u1, cp_rse_u2, cp_rse_u3)
-        set cp_rse_result to _cp_runtime_secret_bootstrap_state(_cp_runtime_secret_state, cp_rse_u1, cp_rse_u2, cp_rse_u3, cp_rse_digest)
-        // Mutate the module-level state record fields directly so the process
-        // secret persists across calls (function parameters are value copies).
-        // Internal callers read _cp_runtime_secret_state directly; no exposed
-        // helper returns the secret hex.
-        if cp_rse_result.ok is yes and _cp_is_canonical_hex(cp_rse_digest, 64) is yes then
-            set _cp_runtime_secret_state.ok to yes
-            set _cp_runtime_secret_state.hex to cp_rse_digest
-        else
-            set _cp_runtime_secret_state.ok to no
-            set _cp_runtime_secret_state.hex to ""
+        set cp_rse_transition to _cp_runtime_secret_ensure_transition(_cp_runtime_secret_state, cp_rse_u1, cp_rse_u2, cp_rse_u3, cp_rse_digest)
+        if not is_record(cp_rse_transition) or not is_record(cp_rse_transition.state) then
+            set _cp_runtime_secret_state to {ok: no, initialized: no, hex: "", failures: 1}
+            give back {ok: no, initialized: no, failures: 1}
         end
-        set _cp_runtime_secret_state.initialized to yes
-        set _cp_runtime_secret_state.failures to cp_rse_result.failures
-        give back {ok: _cp_runtime_secret_state.ok, initialized: yes, failures: _cp_runtime_secret_state.failures}
+        // Re-check for an already-established secret before the single
+        // whole-record commit so a reentrant/unexpected second bootstrap can
+        // never overwrite a usable process secret. No individual field of the
+        // module binding is ever mutated; internal callers read the whole
+        // record only after the atomic binding replacement completes.
+        if _cp_runtime_secret_state.ok is yes and _cp_is_canonical_hex(_cp_runtime_secret_state.hex, 64) is yes then
+            give back {ok: yes, initialized: yes, failures: _cp_runtime_secret_state.failures}
+        end
+        set _cp_runtime_secret_state to {
+            ok: cp_rse_transition.state.ok,
+            initialized: cp_rse_transition.state.initialized,
+            hex: cp_rse_transition.state.hex,
+            failures: cp_rse_transition.state.failures
+        }
+        give back {ok: _cp_runtime_secret_state.ok, initialized: _cp_runtime_secret_state.initialized, failures: _cp_runtime_secret_state.failures}
     end
 
     to _cp_runtime_secret_prepare()
@@ -4995,11 +5038,37 @@ module crypto_chacha20_poly1305
 
 
     constant _CP_TRUSTED_STORE_CONTRACT_KIND to "chacha20_poly1305_trusted_store_contract"
-    constant _CP_TRUSTED_STORE_CONTRACT_VERSION to 1
+    constant _CP_TRUSTED_STORE_CONTRACT_VERSION to 2
+    constant _CP_TRUSTED_STORE_ADAPTER_KIND to "chacha20_poly1305_trusted_store_adapter"
+    constant _CP_TRUSTED_STORE_ADAPTER_VERSION to 1
     constant _CP_TRUSTED_STORE_LEDGER_MAX to 4096
+    constant _CP_TRUSTED_STORE_LEDGER_GLOBAL_MAX to 4096
+    constant _CP_TRUSTED_STORE_LEDGER_MAX_CONTRACTS to 64
 
     to _cp_trusted_store_contract_mac(contract_id, capabilities)
-        if not is_text(contract_id) or _cp_is_uuid_v4_text(contract_id) is not yes then
+        // Retired external process-secret MAC oracle seam. Never mint a MAC
+        // over caller-controlled contract inputs; callers must use the public
+        // contract minting API, which signs only a fresh process UUID.
+        if not is_text(contract_id) then
+            give back ""
+        end
+        if not is_list(capabilities) then
+            give back ""
+        end
+        give back ""
+    end
+
+    to _cp_trusted_store_contract_mac_with_key(secret_hex, contract_id, capabilities)
+        // Internal MAC computation with an explicit key argument. Exposed
+        // callers do not know the process secret, so this is not a process
+        // secret MAC oracle; mint/validation pass the module secret directly.
+        if _cp_is_canonical_hex(secret_hex, 64) is not yes then
+            give back ""
+        end
+        if not is_text(contract_id) then
+            give back ""
+        end
+        if _cp_is_uuid_v4_text(contract_id) is not yes then
             give back ""
         end
         if not is_list(capabilities) then
@@ -5008,68 +5077,367 @@ module crypto_chacha20_poly1305
         if length(capabilities) is not length(_cp_trusted_store_caps) then
             give back ""
         end
-        set cp_tscm_joined to ""
-        set cp_tscm_i to 0
-        while cp_tscm_i < length(capabilities)
-            set cp_tscm_cap to capabilities[cp_tscm_i]
-            if not is_text(cp_tscm_cap) or cp_tscm_cap is not _cp_trusted_store_caps[cp_tscm_i] then
+        set cp_tscmw_joined to ""
+        set cp_tscmw_i to 0
+        while cp_tscmw_i < length(capabilities)
+            set cp_tscmw_cap to capabilities[cp_tscmw_i]
+            if not is_text(cp_tscmw_cap) then
                 give back ""
             end
-            if cp_tscm_i > 0 then
-                set cp_tscm_joined to cp_tscm_joined + ","
+            if cp_tscmw_cap is not _cp_trusted_store_caps[cp_tscmw_i] then
+                give back ""
             end
-            set cp_tscm_joined to cp_tscm_joined + cp_tscm_cap
+            if cp_tscmw_i > 0 then
+                set cp_tscmw_joined to cp_tscmw_joined + ","
+            end
+            set cp_tscmw_joined to cp_tscmw_joined + cp_tscmw_cap
+            set cp_tscmw_i to cp_tscmw_i + 1
+        end
+        set cp_tscmw_key to []
+        set cp_tscmw_key_failed to no
+        try
+            set cp_tscmw_key to hex.decode(secret_hex)
+        catch cp_tscmw_key_problem
+            set cp_tscmw_key_failed to yes
+        end
+        if cp_tscmw_key_failed then
+            give back ""
+        end
+        if not is_list(cp_tscmw_key) then
+            give back ""
+        end
+        if length(cp_tscmw_key) is not 32 then
+            give back ""
+        end
+        set cp_tscmw_message to []
+        set cp_tscmw_message_failed to no
+        try
+            set cp_tscmw_message to bytes.from_text("crypto_chacha20_poly1305:trusted_store_contract:v1:" + contract_id + ":" + cp_tscmw_joined)
+        catch cp_tscmw_message_problem
+            set cp_tscmw_message_failed to yes
+        end
+        if cp_tscmw_message_failed then
+            give back ""
+        end
+        if not is_list(cp_tscmw_message) then
+            give back ""
+        end
+        set cp_tscmw_mac to _cp_hmac_sha256_hex(cp_tscmw_key, cp_tscmw_message, _CP_NON_PRODUCTION_ACK)
+        if _cp_is_canonical_hex(cp_tscmw_mac, 64) is not yes then
+            give back ""
+        end
+        give back cp_tscmw_mac
+    end
+
+    to _cp_trusted_store_internal_auth_ok(auth)
+        if _cp_runtime_secret_prepare() is not yes then
+            give back no
+        end
+        if not is_text(auth) then
+            give back no
+        end
+        if _cp_is_canonical_hex(auth, 64) is not yes then
+            give back no
+        end
+        if _cp_hex_equal_ct(auth, _cp_runtime_secret_state.hex) is not yes then
+            give back no
+        end
+        give back yes
+    end
+
+    to _cp_trusted_store_ledger_capacity_ok(entry_count, contract_count, known_contract, existing_contracts)
+        // Pure capacity predicate used by both guard and record-result paths.
+        if not _cp_is_whole(entry_count) then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger entry count is malformed"}
+        end
+        if entry_count < 0 then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger entry count is malformed"}
+        end
+        if not _cp_is_whole(contract_count) then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger contract count is malformed"}
+        end
+        if contract_count < 0 then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger contract count is malformed"}
+        end
+        if not _cp_is_whole(existing_contracts) then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger existing contract count is malformed"}
+        end
+        if existing_contracts < 0 then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger existing contract count is malformed"}
+        end
+        if entry_count >= _CP_TRUSTED_STORE_LEDGER_GLOBAL_MAX then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is globally full; extend durable storage without evicting consumed identities"}
+        end
+        if contract_count >= _CP_TRUSTED_STORE_LEDGER_MAX then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is full for this contract; extend durable storage without evicting consumed identities"}
+        end
+        if known_contract is not yes and existing_contracts >= _CP_TRUSTED_STORE_LEDGER_MAX_CONTRACTS then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger reached its contract limit; extend durable storage without evicting contracts"}
+        end
+        give back {ok: yes, error_code: "", error: ""}
+    end
+
+    to _cp_trusted_store_caps_match(capabilities)
+        if not is_list(capabilities) or length(capabilities) is not length(_cp_trusted_store_caps) then
+            give back no
+        end
+        set cp_tscm_i to 0
+        while cp_tscm_i < length(capabilities)
+            if not is_text(capabilities[cp_tscm_i]) then
+                give back no
+            end
+            if capabilities[cp_tscm_i] is not _cp_trusted_store_caps[cp_tscm_i] then
+                give back no
+            end
             set cp_tscm_i to cp_tscm_i + 1
         end
-        if _cp_runtime_secret_prepare() is not yes then
+        give back yes
+    end
+
+    to _cp_trusted_store_adapter_identity(adapter)
+        if not is_record(adapter) then
             give back ""
         end
-        set cp_tscm_secret_hex to _cp_runtime_secret_state.hex
-        if _cp_is_canonical_hex(cp_tscm_secret_hex, 64) is not yes then
+        set cp_tsai_keys to keys(adapter)
+        if not is_list(cp_tsai_keys) or length(cp_tsai_keys) is not 7 then
             give back ""
         end
-        set cp_tscm_key to []
-        set cp_tscm_key_failed to no
+        if contains(cp_tsai_keys, "kind") is not yes or contains(cp_tsai_keys, "version") is not yes or contains(cp_tsai_keys, "store_id") is not yes or contains(cp_tsai_keys, "capabilities") is not yes or contains(cp_tsai_keys, "identity") is not yes or contains(cp_tsai_keys, "read") is not yes or contains(cp_tsai_keys, "cas") is not yes then
+            give back ""
+        end
+        if adapter.kind is not _CP_TRUSTED_STORE_ADAPTER_KIND or adapter.version is not _CP_TRUSTED_STORE_ADAPTER_VERSION then
+            give back ""
+        end
+        if not is_text(adapter.store_id) or adapter.store_id is "" or length(adapter.store_id) > 128 then
+            give back ""
+        end
+        if _cp_trusted_store_caps_match(adapter.capabilities) is not yes then
+            give back ""
+        end
+        set cp_tsai_fn to adapter.identity
+        set cp_tsai_value to nothing
+        set cp_tsai_failed to no
         try
-            set cp_tscm_key to hex.decode(cp_tscm_secret_hex)
-        catch cp_tscm_key_problem
-            set cp_tscm_key_failed to yes
+            set cp_tsai_value to cp_tsai_fn()
+        catch cp_tsai_problem
+            set cp_tsai_failed to yes
         end
-        if cp_tscm_key_failed or not is_list(cp_tscm_key) or length(cp_tscm_key) is not 32 then
+        if cp_tsai_failed or not is_text(cp_tsai_value) or cp_tsai_value is "" or length(cp_tsai_value) > 128 then
             give back ""
         end
-        set cp_tscm_message to []
-        set cp_tscm_message_failed to no
+        give back cp_tsai_value
+    end
+
+    to _cp_trusted_store_adapter_state_valid(version, entries)
+        if not _cp_is_whole(version) or version < 0 then
+            give back no
+        end
+        if not is_list(entries) then
+            give back no
+        end
+        set cp_tsasv_seen to collections.defaultdict(no)
+        set cp_tsasv_i to 0
+        while cp_tsasv_i < length(entries)
+            set cp_tsasv_pair to entries[cp_tsasv_i]
+            if not is_text(cp_tsasv_pair) or cp_tsasv_pair is "" or length(cp_tsasv_pair) > 256 then
+                give back no
+            end
+            if collections.get(cp_tsasv_seen, cp_tsasv_pair).value is yes then
+                give back no
+            end
+            set cp_tsasv_seen to collections.put(cp_tsasv_seen, cp_tsasv_pair, yes)
+            set cp_tsasv_i to cp_tsasv_i + 1
+        end
+        give back yes
+    end
+
+    to _cp_trusted_store_adapter_read(adapter)
+        if _cp_trusted_store_adapter_identity(adapter) is "" then
+            give back {ok: no, version: -1, entries: [], error_code: "trusted_store_adapter_required", error: "trusted-store adapter is missing or malformed"}
+        end
+        set cp_tsar_fn to adapter.read
+        set cp_tsar_snapshot to nothing
+        set cp_tsar_failed to no
         try
-            set cp_tscm_message to bytes.from_text("crypto_chacha20_poly1305:trusted_store_contract:v1:" + contract_id + ":" + cp_tscm_joined)
-        catch cp_tscm_message_problem
-            set cp_tscm_message_failed to yes
+            set cp_tsar_snapshot to cp_tsar_fn()
+        catch cp_tsar_problem
+            set cp_tsar_failed to yes
         end
-        if cp_tscm_message_failed or not is_list(cp_tscm_message) then
+        if cp_tsar_failed or not is_record(cp_tsar_snapshot) then
+            give back {ok: no, version: -1, entries: [], error_code: "trusted_store_adapter_required", error: "trusted-store adapter read failed"}
+        end
+        set cp_tsar_keys to keys(cp_tsar_snapshot)
+        if not is_list(cp_tsar_keys) or contains(cp_tsar_keys, "ok") is not yes or contains(cp_tsar_keys, "version") is not yes or contains(cp_tsar_keys, "entries") is not yes then
+            give back {ok: no, version: -1, entries: [], error_code: "trusted_store_adapter_required", error: "trusted-store adapter read returned a malformed snapshot"}
+        end
+        if cp_tsar_snapshot.ok is not yes then
+            give back {ok: no, version: -1, entries: [], error_code: "trusted_store_adapter_required", error: "trusted-store adapter snapshot is unavailable"}
+        end
+        if _cp_trusted_store_adapter_state_valid(cp_tsar_snapshot.version, cp_tsar_snapshot.entries) is not yes then
+            give back {ok: no, version: -1, entries: [], error_code: "tracker_limit", error: "trusted-store adapter snapshot failed validation"}
+        end
+        give back {ok: yes, version: cp_tsar_snapshot.version, entries: cp_tsar_snapshot.entries, error_code: "", error: ""}
+    end
+
+    to _cp_trusted_store_adapter_cas_valid(response, expected_version, expected_entries, pair)
+        if not is_record(response) then
+            give back no
+        end
+        set cp_tsacv_keys to keys(response)
+        if not is_list(cp_tsacv_keys) or contains(cp_tsacv_keys, "ok") is not yes or contains(cp_tsacv_keys, "version") is not yes or contains(cp_tsacv_keys, "entries") is not yes then
+            give back no
+        end
+        if response.ok is not yes then
+            give back no
+        end
+        if not _cp_is_whole(response.version) or response.version is not expected_version + 1 then
+            give back no
+        end
+        if _cp_trusted_store_adapter_state_valid(response.version, response.entries) is not yes then
+            give back no
+        end
+        if length(response.entries) is not length(expected_entries) + 1 then
+            give back no
+        end
+        set cp_tsacv_i to 0
+        while cp_tsacv_i < length(expected_entries)
+            if response.entries[cp_tsacv_i] is not expected_entries[cp_tsacv_i] then
+                give back no
+            end
+            set cp_tsacv_i to cp_tsacv_i + 1
+        end
+        if response.entries[length(expected_entries)] is not pair then
+            give back no
+        end
+        give back yes
+    end
+
+    to _cp_trusted_store_adapter_cas(adapter, expected_version, expected_entries, pair, contract_id)
+        if _cp_trusted_store_adapter_identity(adapter) is "" then
+            give back {ok: no, error_code: "trusted_store_adapter_required", error: "trusted-store adapter is missing or malformed"}
+        end
+        set cp_tsac_fn to adapter.cas
+        set cp_tsac_response to nothing
+        set cp_tsac_failed to no
+        try
+            set cp_tsac_response to cp_tsac_fn({expected_version: expected_version, expected_entries: expected_entries, pair: pair, contract_id: contract_id})
+        catch cp_tsac_problem
+            set cp_tsac_failed to yes
+        end
+        if cp_tsac_failed then
+            give back {ok: no, error_code: "trusted_store_conflict", error: "trusted-store adapter CAS raised an error"}
+        end
+        if _cp_trusted_store_adapter_cas_valid(cp_tsac_response, expected_version, expected_entries, pair) is not yes then
+            give back {ok: no, error_code: "trusted_store_conflict", error: "trusted-store adapter CAS failed, returned a stale version, or altered consumed entries"}
+        end
+        give back {ok: yes, error_code: "", error: ""}
+    end
+
+    to _cp_trusted_store_adapter_valid(adapter)
+        if _cp_trusted_store_adapter_identity(adapter) is "" then
+            give back no
+        end
+        set cp_tsav_snapshot to _cp_trusted_store_adapter_read(adapter)
+        if cp_tsav_snapshot.ok is not yes then
+            give back no
+        end
+        give back yes
+    end
+
+    to _cp_trusted_store_contract_mac_bound(secret_hex, contract_id, capabilities, store_id, adapter_id)
+        if _cp_is_canonical_hex(secret_hex, 64) is not yes then
             give back ""
         end
-        set cp_tscm_mac to _cp_hmac_sha256_hex(cp_tscm_key, cp_tscm_message, _CP_NON_PRODUCTION_ACK)
-        if _cp_is_canonical_hex(cp_tscm_mac, 64) is not yes then
+        if not is_text(contract_id) or _cp_is_uuid_v4_text(contract_id) is not yes then
             give back ""
         end
-        give back cp_tscm_mac
+        if _cp_trusted_store_caps_match(capabilities) is not yes then
+            give back ""
+        end
+        if not is_text(store_id) or store_id is "" or length(store_id) > 128 then
+            give back ""
+        end
+        if not is_text(adapter_id) or adapter_id is "" or length(adapter_id) > 128 then
+            give back ""
+        end
+        set cp_tscmb_joined to ""
+        set cp_tscmb_i to 0
+        while cp_tscmb_i < length(capabilities)
+            if cp_tscmb_i > 0 then
+                set cp_tscmb_joined to cp_tscmb_joined + ","
+            end
+            set cp_tscmb_joined to cp_tscmb_joined + capabilities[cp_tscmb_i]
+            set cp_tscmb_i to cp_tscmb_i + 1
+        end
+        set cp_tscmb_key to []
+        set cp_tscmb_failed to no
+        try
+            set cp_tscmb_key to hex.decode(secret_hex)
+        catch cp_tscmb_problem
+            set cp_tscmb_failed to yes
+        end
+        if cp_tscmb_failed or not is_list(cp_tscmb_key) or length(cp_tscmb_key) is not 32 then
+            give back ""
+        end
+        set cp_tscmb_message to []
+        try
+            set cp_tscmb_message to bytes.from_text("crypto_chacha20_poly1305:trusted_store_contract_adapter:v2:" + contract_id + ":" + cp_tscmb_joined + ":" + store_id + ":" + adapter_id)
+        catch cp_tscmb_problem2
+            set cp_tscmb_failed to yes
+        end
+        if cp_tscmb_failed or not is_list(cp_tscmb_message) then
+            give back ""
+        end
+        set cp_tscmb_mac to _cp_hmac_sha256_hex(cp_tscmb_key, cp_tscmb_message, _CP_NON_PRODUCTION_ACK)
+        if _cp_is_canonical_hex(cp_tscmb_mac, 64) is not yes then
+            give back ""
+        end
+        give back cp_tscmb_mac
     end
 
     to chacha20_poly1305_trusted_store_contract()
-        // Mint a process-bound capability token stating the caller-provided
-        // store provides atomic CAS, durable monotonic versioning, and
-        // trusted process isolation. Enforced tracked APIs require this token
-        // or fail closed; the token is not a substitute for actually using
-        // such a store across processes.
+        // Legacy descriptive token without a caller-supplied store adapter.
+        // Kept for compatibility and inspectability, but enforced APIs reject
+        // it: a self-minted token proves no durable CAS/monotonic backend.
         set cp_tsc_id to _cp_runtime_secret_uuid_guard()
         if _cp_is_uuid_v4_text(cp_tsc_id) is not yes then
             give back _cp_fail("random_source_failed", "trusted-store contract id generation failed")
         end
-        set cp_tsc_mac to _cp_trusted_store_contract_mac(cp_tsc_id, _cp_trusted_store_caps)
+        if _cp_runtime_secret_prepare() is not yes then
+            give back _cp_fail("internal_error", "trusted-store contract authentication failed")
+        end
+        set cp_tsc_mac to _cp_trusted_store_contract_mac_with_key(_cp_runtime_secret_state.hex, cp_tsc_id, _cp_trusted_store_caps)
         if _cp_is_canonical_hex(cp_tsc_mac, 64) is not yes then
             give back _cp_fail("internal_error", "trusted-store contract authentication failed")
         end
-        give back {kind: _CP_TRUSTED_STORE_CONTRACT_KIND, version: _CP_TRUSTED_STORE_CONTRACT_VERSION, contract_id: cp_tsc_id, capabilities: _cp_copy_list(_cp_trusted_store_caps), mac: cp_tsc_mac}
+        give back {kind: _CP_TRUSTED_STORE_CONTRACT_KIND, version: _CP_TRUSTED_STORE_CONTRACT_VERSION, contract_id: cp_tsc_id, capabilities: _cp_copy_list(_cp_trusted_store_caps), adapter_bound: no, mac: cp_tsc_mac}
+    end
+
+    to chacha20_poly1305_trusted_store_contract_with_adapter(adapter)
+        // Bind a process capability token to a caller-supplied durable store
+        // adapter implementing the verified CAS + monotonic version interface.
+        // The package reads and CAS-updates this adapter for every enforced
+        // operation; the process-local ledger is never trusted as a durable
+        // replay barrier.
+        if _cp_trusted_store_adapter_valid(adapter) is not yes then
+            give back _cp_fail("trusted_store_adapter_required", "a caller-supplied trusted-store adapter implementing CAS and monotonic versioning is required")
+        end
+        set cp_tsca_adapter_id to _cp_trusted_store_adapter_identity(adapter)
+        if cp_tsca_adapter_id is "" then
+            give back _cp_fail("trusted_store_adapter_required", "trusted-store adapter identity is unavailable")
+        end
+        set cp_tsca_id to _cp_runtime_secret_uuid_guard()
+        if _cp_is_uuid_v4_text(cp_tsca_id) is not yes then
+            give back _cp_fail("random_source_failed", "trusted-store contract id generation failed")
+        end
+        if _cp_runtime_secret_prepare() is not yes then
+            give back _cp_fail("internal_error", "trusted-store contract authentication failed")
+        end
+        set cp_tsca_mac to _cp_trusted_store_contract_mac_bound(_cp_runtime_secret_state.hex, cp_tsca_id, _cp_trusted_store_caps, adapter.store_id, cp_tsca_adapter_id)
+        if _cp_is_canonical_hex(cp_tsca_mac, 64) is not yes then
+            give back _cp_fail("internal_error", "trusted-store contract authentication failed")
+        end
+        give back {kind: _CP_TRUSTED_STORE_CONTRACT_KIND, version: _CP_TRUSTED_STORE_CONTRACT_VERSION, contract_id: cp_tsca_id, capabilities: _cp_copy_list(_cp_trusted_store_caps), store_id: adapter.store_id, adapter_id: cp_tsca_adapter_id, adapter: adapter, adapter_bound: yes, mac: cp_tsca_mac}
     end
 
     to _cp_trusted_store_contract_valid(contract)
@@ -5077,25 +5445,49 @@ module crypto_chacha20_poly1305
             give back no
         end
         set cp_tscv_keys to keys(contract)
-        if not is_list(cp_tscv_keys) or length(cp_tscv_keys) is not 5 then
+        if not is_list(cp_tscv_keys) or length(cp_tscv_keys) is not 9 then
             give back no
         end
-        if contains(cp_tscv_keys, "kind") is not yes or contains(cp_tscv_keys, "version") is not yes or contains(cp_tscv_keys, "contract_id") is not yes or contains(cp_tscv_keys, "capabilities") is not yes or contains(cp_tscv_keys, "mac") is not yes then
+        if contains(cp_tscv_keys, "kind") is not yes or contains(cp_tscv_keys, "version") is not yes or contains(cp_tscv_keys, "contract_id") is not yes or contains(cp_tscv_keys, "capabilities") is not yes or contains(cp_tscv_keys, "store_id") is not yes or contains(cp_tscv_keys, "adapter_id") is not yes or contains(cp_tscv_keys, "adapter") is not yes or contains(cp_tscv_keys, "adapter_bound") is not yes or contains(cp_tscv_keys, "mac") is not yes then
             give back no
         end
         if contract.kind is not _CP_TRUSTED_STORE_CONTRACT_KIND or contract.version is not _CP_TRUSTED_STORE_CONTRACT_VERSION then
             give back no
         end
+        if contract.adapter_bound is not yes then
+            give back no
+        end
         if _cp_is_uuid_v4_text(contract.contract_id) is not yes then
             give back no
         end
-        if not is_list(contract.capabilities) or length(contract.capabilities) is not length(_cp_trusted_store_caps) then
+        if _cp_trusted_store_caps_match(contract.capabilities) is not yes then
+            give back no
+        end
+        if not is_text(contract.store_id) or contract.store_id is "" or length(contract.store_id) > 128 then
+            give back no
+        end
+        if not is_text(contract.adapter_id) or contract.adapter_id is "" or length(contract.adapter_id) > 128 then
+            give back no
+        end
+        if not is_record(contract.adapter) then
+            give back no
+        end
+        if contract.adapter.store_id is not contract.store_id then
+            give back no
+        end
+        if _cp_trusted_store_adapter_identity(contract.adapter) is not contract.adapter_id then
+            give back no
+        end
+        if _cp_trusted_store_adapter_valid(contract.adapter) is not yes then
             give back no
         end
         if _cp_is_canonical_hex(contract.mac, 64) is not yes then
             give back no
         end
-        set cp_tscv_expected to _cp_trusted_store_contract_mac(contract.contract_id, contract.capabilities)
+        if _cp_runtime_secret_prepare() is not yes then
+            give back no
+        end
+        set cp_tscv_expected to _cp_trusted_store_contract_mac_bound(_cp_runtime_secret_state.hex, contract.contract_id, contract.capabilities, contract.store_id, contract.adapter_id)
         if _cp_is_canonical_hex(cp_tscv_expected, 64) is not yes then
             give back no
         end
@@ -5106,36 +5498,68 @@ module crypto_chacha20_poly1305
     end
 
     to _cp_trusted_store_pair(contract, tracker, key_id, nonce_id)
-        // Replay identity is bound to tracker/key state (never to the publicly
-        // mintable contract MAC), so obtaining a fresh contract cannot bypass
-        // rollback detection for an older authenticated tracker snapshot.
+        // Replay identity is derived ONLY from key fingerprint + nonce. It is
+        // deliberately independent of tracker handles, tracker secrets, and
+        // contract ids so a freshly minted tracker or contract cannot bypass
+        // replay protection for an already-consumed key/nonce pair.
         if not is_record(contract) or not is_record(tracker) then
             give back ""
         end
-        if not is_text(tracker.secret) or not is_text(key_id) or not is_text(nonce_id) then
+        if not is_text(key_id) or not is_text(nonce_id) then
             give back ""
         end
-        if length(tracker.secret) > 64 or length(key_id) > 64 or length(nonce_id) > 24 then
+        if _cp_is_canonical_hex(key_id, 64) is not yes then
             give back ""
         end
-        give back "tracker:" + tracker.secret + ":" + key_id + ":" + nonce_id
+        if _cp_is_canonical_hex(nonce_id, CP_NONCE_BYTES * 2) is not yes then
+            give back ""
+        end
+        give back "key:" + key_id + ":" + nonce_id
     end
 
-    to _cp_trusted_store_ledger_contains(pair)
-        if not is_text(pair) or pair is "" then
-            give back yes
+    to _cp_trusted_store_ledger_entry_pair(entry)
+        if is_text(entry) then
+            give back entry
         end
-        if not is_record(_cp_trusted_store_ledger) or not is_list(_cp_trusted_store_ledger.entries) then
-            give back yes
-        end
-        set cp_tslc_i to 0
-        while cp_tslc_i < length(_cp_trusted_store_ledger.entries)
-            if _cp_trusted_store_ledger.entries[cp_tslc_i] is pair then
-                give back yes
+        if is_record(entry) then
+            if contains(keys(entry), "pair") and is_text(entry.pair) then
+                give back entry.pair
             end
-            set cp_tslc_i to cp_tslc_i + 1
         end
-        give back no
+        give back ""
+    end
+
+    to _cp_trusted_store_ledger_entry_contract(entry)
+        if is_record(entry) then
+            if contains(keys(entry), "contract_id") and is_text(entry.contract_id) then
+                give back entry.contract_id
+            end
+        end
+        give back ""
+    end
+
+    to _cp_trusted_store_contract_count_in(contracts, contract_id)
+        if not is_list(contracts) or not is_text(contract_id) then
+            give back -1
+        end
+        set cp_tscci_i to 0
+        while cp_tscci_i < length(contracts)
+            set cp_tscci_entry to contracts[cp_tscci_i]
+            if not is_record(cp_tscci_entry) then
+                give back -1
+            end
+            if not contains(keys(cp_tscci_entry), "id") or not contains(keys(cp_tscci_entry), "count") then
+                give back -1
+            end
+            if not is_text(cp_tscci_entry.id) or not _cp_is_whole(cp_tscci_entry.count) or cp_tscci_entry.count < 0 then
+                give back -1
+            end
+            if cp_tscci_entry.id is contract_id then
+                give back cp_tscci_entry.count
+            end
+            set cp_tscci_i to cp_tscci_i + 1
+        end
+        give back -1
     end
 
     to _cp_trusted_store_contract_count(contract_id)
@@ -5162,82 +5586,431 @@ module crypto_chacha20_poly1305
         give back 0
     end
 
-    to _cp_trusted_store_contract_increment(contract_id)
-        if not is_record(_cp_trusted_store_ledger) or not is_list(_cp_trusted_store_ledger.contracts) then
+    to _cp_trusted_store_ledger_state_valid(state)
+        // Structural fail-closed validator for the complete immutable ledger
+        // snapshot. Every transition validates the whole record before one
+        // atomic binding replacement; malformed state can never partially
+        // mutate or grow the window.
+        if not is_record(state) then
             give back no
         end
-        if not is_text(contract_id) then
+        set cp_tslsv_keys to keys(state)
+        if not is_list(cp_tslsv_keys) then
             give back no
         end
-        set cp_tsci_new to []
-        set cp_tsci_found to no
-        set cp_tsci_i to 0
-        while cp_tsci_i < length(_cp_trusted_store_ledger.contracts)
-            set cp_tsci_entry to _cp_trusted_store_ledger.contracts[cp_tsci_i]
-            if not is_record(cp_tsci_entry) or not is_text(cp_tsci_entry.id) or not _cp_is_whole(cp_tsci_entry.count) or cp_tsci_entry.count < 0 then
+        if contains(cp_tslsv_keys, "initialized") is not yes or contains(cp_tslsv_keys, "entries") is not yes or contains(cp_tslsv_keys, "contracts") is not yes then
+            give back no
+        end
+        if state.initialized is not yes then
+            give back no
+        end
+        if not is_list(state.entries) or not is_list(state.contracts) then
+            give back no
+        end
+        if length(state.entries) > _CP_TRUSTED_STORE_LEDGER_GLOBAL_MAX then
+            give back no
+        end
+        if length(state.contracts) > _CP_TRUSTED_STORE_LEDGER_MAX_CONTRACTS then
+            give back no
+        end
+        if contains(cp_tslsv_keys, "rotations") then
+            if not _cp_is_whole(state.rotations) or state.rotations < 0 then
                 give back no
             end
-            if cp_tsci_entry.id is contract_id then
-                if cp_tsci_found is yes or cp_tsci_entry.count >= _CP_TRUSTED_STORE_LEDGER_MAX then
+        end
+        if contains(cp_tslsv_keys, "evicted") then
+            if not _cp_is_whole(state.evicted) or state.evicted < 0 then
+                give back no
+            end
+        end
+        set cp_tslsv_i to 0
+        while cp_tslsv_i < length(state.entries)
+            set cp_tslsv_entry to state.entries[cp_tslsv_i]
+            if is_text(cp_tslsv_entry) then
+                if length(cp_tslsv_entry) < 1 or length(cp_tslsv_entry) > 256 then
                     give back no
                 end
-                set cp_tsci_found to yes
-                set cp_tsci_new to push(cp_tsci_new, {id: contract_id, count: cp_tsci_entry.count + 1})
+            else if is_record(cp_tslsv_entry) then
+                set cp_tslsv_ekeys to keys(cp_tslsv_entry)
+                if not is_list(cp_tslsv_ekeys) or length(cp_tslsv_ekeys) is not 2 then
+                    give back no
+                end
+                if contains(cp_tslsv_ekeys, "pair") is not yes or contains(cp_tslsv_ekeys, "contract_id") is not yes then
+                    give back no
+                end
+                if not is_text(cp_tslsv_entry.pair) or length(cp_tslsv_entry.pair) < 1 or length(cp_tslsv_entry.pair) > 256 then
+                    give back no
+                end
+                if not is_text(cp_tslsv_entry.contract_id) then
+                    give back no
+                end
+                if cp_tslsv_entry.contract_id is not "" and _cp_is_uuid_v4_text(cp_tslsv_entry.contract_id) is not yes then
+                    give back no
+                end
             else
-                set cp_tsci_new to push(cp_tsci_new, {id: cp_tsci_entry.id, count: cp_tsci_entry.count})
+                give back no
             end
-            set cp_tsci_i to cp_tsci_i + 1
+            set cp_tslsv_i to cp_tslsv_i + 1
         end
-        if cp_tsci_found is not yes then
-            set cp_tsci_new to push(cp_tsci_new, {id: contract_id, count: 1})
+        set cp_tslsv_i to 0
+        while cp_tslsv_i < length(state.contracts)
+            set cp_tslsv_contract to state.contracts[cp_tslsv_i]
+            if not is_record(cp_tslsv_contract) then
+                give back no
+            end
+            set cp_tslsv_ckeys to keys(cp_tslsv_contract)
+            if not is_list(cp_tslsv_ckeys) or length(cp_tslsv_ckeys) is not 2 then
+                give back no
+            end
+            if contains(cp_tslsv_ckeys, "id") is not yes or contains(cp_tslsv_ckeys, "count") is not yes then
+                give back no
+            end
+            if _cp_is_uuid_v4_text(cp_tslsv_contract.id) is not yes then
+                give back no
+            end
+            if not _cp_is_whole(cp_tslsv_contract.count) or cp_tslsv_contract.count < 0 or cp_tslsv_contract.count > _CP_TRUSTED_STORE_LEDGER_MAX then
+                give back no
+            end
+            set cp_tslsv_j to cp_tslsv_i + 1
+            while cp_tslsv_j < length(state.contracts)
+                set cp_tslsv_other to state.contracts[cp_tslsv_j]
+                if is_record(cp_tslsv_other) and contains(keys(cp_tslsv_other), "id") and cp_tslsv_other.id is cp_tslsv_contract.id then
+                    give back no
+                end
+                set cp_tslsv_j to cp_tslsv_j + 1
+            end
+            set cp_tslsv_i to cp_tslsv_i + 1
         end
-        set _cp_trusted_store_ledger.contracts to cp_tsci_new
         give back yes
     end
 
-    to _cp_trusted_store_ledger_record(pair)
+    to _cp_trusted_store_contract_increment_list(contracts, contract_id)
+        set cp_tscil_out to []
+        set cp_tscil_found to no
+        set cp_tscil_i to 0
+        while cp_tscil_i < length(contracts)
+            set cp_tscil_c to contracts[cp_tscil_i]
+            if cp_tscil_c.id is contract_id then
+                set cp_tscil_found to yes
+                set cp_tscil_out to push(cp_tscil_out, {id: cp_tscil_c.id, count: cp_tscil_c.count + 1})
+            else
+                set cp_tscil_out to push(cp_tscil_out, {id: cp_tscil_c.id, count: cp_tscil_c.count})
+            end
+            set cp_tscil_i to cp_tscil_i + 1
+        end
+        if cp_tscil_found is not yes then
+            set cp_tscil_out to push(cp_tscil_out, {id: contract_id, count: 1})
+        end
+        give back cp_tscil_out
+    end
+
+    to _cp_trusted_store_ledger_entry_contains(entries, pair)
+        set cp_tslec_i to 0
+        while cp_tslec_i < length(entries)
+            if _cp_trusted_store_ledger_entry_pair(entries[cp_tslec_i]) is pair then
+                give back yes
+            end
+            set cp_tslec_i to cp_tslec_i + 1
+        end
+        give back no
+    end
+
+    to _cp_trusted_store_ledger_insert_plan(ledger, pair, contract_id, record_contract)
+        // Pure fail-closed transition planner: validates/normalizes a complete
+        // immutable ledger snapshot, rejects duplicate pairs, and NEVER
+        // silently evicts consumed identities. Reaching a capacity bound
+        // fails closed with tracker_limit so replay protection cannot be
+        // restored by bounded operation counts or rotation.
+        if not _cp_trusted_store_ledger_state_valid(ledger) then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is unavailable", ledger: ledger}
+        end
+        if not is_text(pair) or pair is "" or length(pair) > 256 then
+            give back {ok: no, error_code: "invalid_result", error: "trusted-store replay identity is malformed", ledger: ledger}
+        end
+        if record_contract is yes and _cp_is_uuid_v4_text(contract_id) is not yes then
+            give back {ok: no, error_code: "trusted_store_contract_required", error: "trusted-store contract id is malformed", ledger: ledger}
+        end
+        set cp_tslip_entries to []
+        set cp_tslip_i to 0
+        while cp_tslip_i < length(ledger.entries)
+            set cp_tslip_entry to ledger.entries[cp_tslip_i]
+            set cp_tslip_pair to _cp_trusted_store_ledger_entry_pair(cp_tslip_entry)
+            set cp_tslip_cid to _cp_trusted_store_ledger_entry_contract(cp_tslip_entry)
+            set cp_tslip_entries to push(cp_tslip_entries, {pair: cp_tslip_pair, contract_id: cp_tslip_cid})
+            set cp_tslip_i to cp_tslip_i + 1
+        end
+        set cp_tslip_contracts to []
+        set cp_tslip_i to 0
+        while cp_tslip_i < length(ledger.contracts)
+            set cp_tslip_c to ledger.contracts[cp_tslip_i]
+            set cp_tslip_contracts to push(cp_tslip_contracts, {id: cp_tslip_c.id, count: cp_tslip_c.count})
+            set cp_tslip_i to cp_tslip_i + 1
+        end
+        set cp_tslip_rotations to 0
+        if contains(keys(ledger), "rotations") and _cp_is_whole(ledger.rotations) then
+            set cp_tslip_rotations to ledger.rotations
+        end
+        set cp_tslip_evicted to 0
+        if contains(keys(ledger), "evicted") and _cp_is_whole(ledger.evicted) then
+            set cp_tslip_evicted to ledger.evicted
+        end
+        if _cp_trusted_store_ledger_entry_contains(cp_tslip_entries, pair) is yes then
+            give back {ok: no, error_code: "nonce_reuse", error: "nonce reuse rejected: trusted-store rollback ledger already recorded this consumed nonce pair", ledger: ledger}
+        end
+        if record_contract is yes then
+            set cp_tslip_count to _cp_trusted_store_contract_count_in(cp_tslip_contracts, contract_id)
+            if cp_tslip_count < 0 and length(cp_tslip_contracts) >= _CP_TRUSTED_STORE_LEDGER_MAX_CONTRACTS then
+                give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger reached its contract limit; durable storage must be extended or rotated without evicting consumed identities", ledger: ledger}
+            end
+            if cp_tslip_count >= _CP_TRUSTED_STORE_LEDGER_MAX then
+                give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is full for this contract; consumed identities are never silently evicted", ledger: ledger}
+            end
+        end
+        if length(cp_tslip_entries) >= _CP_TRUSTED_STORE_LEDGER_GLOBAL_MAX then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is globally full; consumed identities are never silently evicted", ledger: ledger}
+        end
+        if record_contract is yes then
+            set cp_tslip_entries to push(cp_tslip_entries, {pair: pair, contract_id: contract_id})
+            set cp_tslip_contracts to _cp_trusted_store_contract_increment_list(cp_tslip_contracts, contract_id)
+        else
+            set cp_tslip_entries to push(cp_tslip_entries, {pair: pair, contract_id: ""})
+        end
+        set cp_tslip_next to {initialized: yes, entries: cp_tslip_entries, contracts: cp_tslip_contracts, rotations: cp_tslip_rotations, evicted: cp_tslip_evicted}
+        if _cp_trusted_store_ledger_state_valid(cp_tslip_next) is not yes then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger transition failed validation", ledger: ledger}
+        end
+        give back {ok: yes, error_code: "", error: "", ledger: cp_tslip_next}
+    end
+
+    to _cp_trusted_store_contract_increment_plan(ledger, contract_id)
+        if not _cp_trusted_store_ledger_state_valid(ledger) then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is unavailable", ledger: ledger}
+        end
+        if _cp_is_uuid_v4_text(contract_id) is not yes then
+            give back {ok: no, error_code: "trusted_store_contract_required", error: "trusted-store contract id is malformed", ledger: ledger}
+        end
+        set cp_tscip_contracts to []
+        set cp_tscip_i to 0
+        while cp_tscip_i < length(ledger.contracts)
+            set cp_tscip_c to ledger.contracts[cp_tscip_i]
+            set cp_tscip_contracts to push(cp_tscip_contracts, {id: cp_tscip_c.id, count: cp_tscip_c.count})
+            set cp_tscip_i to cp_tscip_i + 1
+        end
+        set cp_tscip_rotations to 0
+        if contains(keys(ledger), "rotations") and _cp_is_whole(ledger.rotations) then
+            set cp_tscip_rotations to ledger.rotations
+        end
+        set cp_tscip_evicted to 0
+        if contains(keys(ledger), "evicted") and _cp_is_whole(ledger.evicted) then
+            set cp_tscip_evicted to ledger.evicted
+        end
+        set cp_tscip_count to _cp_trusted_store_contract_count_in(cp_tscip_contracts, contract_id)
+        if cp_tscip_count < 0 and length(cp_tscip_contracts) >= _CP_TRUSTED_STORE_LEDGER_MAX_CONTRACTS then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger reached its contract limit; contracts are never silently evicted", ledger: ledger}
+        end
+        if cp_tscip_count >= _CP_TRUSTED_STORE_LEDGER_MAX then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is full for this contract; contract accounting is never silently evicted", ledger: ledger}
+        end
+        set cp_tscip_entries to []
+        set cp_tscip_i to 0
+        while cp_tscip_i < length(ledger.entries)
+            set cp_tscip_entry to ledger.entries[cp_tscip_i]
+            set cp_tscip_pair to _cp_trusted_store_ledger_entry_pair(cp_tscip_entry)
+            set cp_tscip_cid to _cp_trusted_store_ledger_entry_contract(cp_tscip_entry)
+            set cp_tscip_entries to push(cp_tscip_entries, {pair: cp_tscip_pair, contract_id: cp_tscip_cid})
+            set cp_tscip_i to cp_tscip_i + 1
+        end
+        set cp_tscip_contracts to _cp_trusted_store_contract_increment_list(cp_tscip_contracts, contract_id)
+        set cp_tscip_next to {initialized: yes, entries: cp_tscip_entries, contracts: cp_tscip_contracts, rotations: cp_tscip_rotations, evicted: cp_tscip_evicted}
+        if _cp_trusted_store_ledger_state_valid(cp_tscip_next) is not yes then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger transition failed validation", ledger: ledger}
+        end
+        give back {ok: yes, error_code: "", error: "", ledger: cp_tscip_next}
+    end
+
+    to _cp_trusted_store_ledger_apply_detail(pair, contract_id, auth, record_contract)
+        if _cp_trusted_store_internal_auth_ok(auth) is not yes then
+            give back {ok: no, error_code: "trusted_store_contract_required", error: "trusted-store rollback ledger authentication failed"}
+        end
+        set cp_tslad_snapshot to _cp_trusted_store_ledger
+        if not _cp_trusted_store_ledger_state_valid(cp_tslad_snapshot) then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is unavailable"}
+        end
+        set cp_tslad_plan to _cp_trusted_store_ledger_insert_plan(cp_tslad_snapshot, pair, contract_id, record_contract)
+        if not is_record(cp_tslad_plan) or cp_tslad_plan.ok is not yes then
+            set cp_tslad_code to "tracker_limit"
+            set cp_tslad_error to "trusted-store rollback ledger could not record consumed nonce"
+            if is_record(cp_tslad_plan) and is_text(cp_tslad_plan.error_code) and cp_tslad_plan.error_code is not "" then
+                set cp_tslad_code to cp_tslad_plan.error_code
+            end
+            if is_record(cp_tslad_plan) and is_text(cp_tslad_plan.error) and cp_tslad_plan.error is not "" then
+                set cp_tslad_error to cp_tslad_plan.error
+            end
+            give back {ok: no, error_code: cp_tslad_code, error: cp_tslad_error}
+        end
+        if _cp_trusted_store_ledger_state_valid(cp_tslad_plan.ledger) is not yes then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger transition failed validation"}
+        end
+        // Single whole-record replacement: no field-level mutation and no
+        // check-then-act gap between pair insertion and contract accounting.
+        set _cp_trusted_store_ledger to cp_tslad_plan.ledger
+        give back {ok: yes, error_code: "", error: ""}
+    end
+
+    to _cp_trusted_store_contract_apply_detail(contract_id, auth)
+        if _cp_trusted_store_internal_auth_ok(auth) is not yes then
+            give back {ok: no, error_code: "trusted_store_contract_required", error: "trusted-store rollback ledger authentication failed"}
+        end
+        set cp_tscad_snapshot to _cp_trusted_store_ledger
+        if not _cp_trusted_store_ledger_state_valid(cp_tscad_snapshot) then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger is unavailable"}
+        end
+        set cp_tscad_plan to _cp_trusted_store_contract_increment_plan(cp_tscad_snapshot, contract_id)
+        if not is_record(cp_tscad_plan) or cp_tscad_plan.ok is not yes then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger could not account consumed nonce for this contract"}
+        end
+        if _cp_trusted_store_ledger_state_valid(cp_tscad_plan.ledger) is not yes then
+            give back {ok: no, error_code: "tracker_limit", error: "trusted-store rollback ledger transition failed validation"}
+        end
+        set _cp_trusted_store_ledger to cp_tscad_plan.ledger
+        give back {ok: yes, error_code: "", error: ""}
+    end
+
+    to _cp_tracker_header_valid(tracker)
+        // Authenticate a caller-threaded tracker record by shape and header
+        // MAC before trusting/emitting it through any tracked-result seam.
+        // Header MAC is keyed by the process-local module secret, so only
+        // trackers produced by internal registration verify. Never raises.
+        set cp_thv_valid to no
+        try
+            if is_record(tracker) then
+                set cp_thv_keys to keys(tracker)
+                if is_list(cp_thv_keys) and length(cp_thv_keys) is 5 then
+                    if contains(cp_thv_keys, "kind") and contains(cp_thv_keys, "version") and contains(cp_thv_keys, "secret") and contains(cp_thv_keys, "entries") and contains(cp_thv_keys, "mac") then
+                        if tracker.kind is _CP_TRACKER_KIND and tracker.version is _CP_TRACKER_VERSION then
+                            if _cp_is_canonical_hex(tracker.secret, 64) and _cp_is_canonical_hex(tracker.mac, 64) then
+                                if is_list(tracker.entries) and length(tracker.entries) <= _CP_MAX_TRACKER_ENTRIES then
+                                    set cp_thv_kept to []
+                                    set cp_thv_i to 0
+                                    set cp_thv_entries_ok to yes
+                                    while cp_thv_i < length(tracker.entries)
+                                        set cp_thv_entry to tracker.entries[cp_thv_i]
+                                        if _cp_tracker_entry_valid(cp_thv_entry) is not yes then
+                                            set cp_thv_entries_ok to no
+                                        else
+                                            set cp_thv_kept to push(cp_thv_kept, {key_id: cp_thv_entry.key_id, nonce: cp_thv_entry.nonce, mac: cp_thv_entry.mac})
+                                        end
+                                        set cp_thv_i to cp_thv_i + 1
+                                    end
+                                    if cp_thv_entries_ok is yes then
+                                        if _cp_runtime_secret_prepare() is yes then
+                                            set cp_thv_expected to _cp_tracker_header_mac_internal(_cp_runtime_secret_state.hex, tracker.secret, cp_thv_kept)
+                                            if _cp_is_canonical_hex(cp_thv_expected, 64) is yes and _cp_hex_equal_ct(tracker.mac, cp_thv_expected) is yes then
+                                                set cp_thv_valid to yes
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        catch cp_thv_problem
+            set cp_thv_valid to no
+        end
+        give back cp_thv_valid
+    end
+
+    to _cp_trusted_store_ledger_contains(pair)
         if not is_text(pair) or pair is "" then
+            give back yes
+        end
+        if not is_record(_cp_trusted_store_ledger) or not is_list(_cp_trusted_store_ledger.entries) then
+            give back yes
+        end
+        give back _cp_trusted_store_ledger_entry_contains(_cp_trusted_store_ledger.entries, pair)
+    end
+
+    to _cp_trusted_store_contract_increment(request)
+        // Authenticated internal mutator: callers must supply the module
+        // process secret through a structured request record; direct callers
+        // cannot mutate the ledger or grow it with unbounded contract IDs.
+        if not is_record(request) then
             give back no
         end
-        if not is_record(_cp_trusted_store_ledger) or not is_list(_cp_trusted_store_ledger.entries) or not is_list(_cp_trusted_store_ledger.contracts) then
+        set cp_tsci_req_keys to keys(request)
+        if not is_list(cp_tsci_req_keys) or length(cp_tsci_req_keys) is not 2 then
             give back no
         end
-        if _cp_trusted_store_ledger_contains(pair) is yes then
+        if contains(cp_tsci_req_keys, "contract_id") is not yes or contains(cp_tsci_req_keys, "auth") is not yes then
             give back no
         end
-        set _cp_trusted_store_ledger.entries to push(_cp_trusted_store_ledger.entries, pair)
-        give back yes
+        if not is_text(request.contract_id) then
+            give back no
+        end
+        if _cp_is_uuid_v4_text(request.contract_id) is not yes then
+            give back no
+        end
+        set cp_tsci_applied to _cp_trusted_store_contract_apply_detail(request.contract_id, request.auth)
+        if is_record(cp_tsci_applied) and cp_tsci_applied.ok is yes then
+            give back yes
+        end
+        give back no
+    end
+
+    to _cp_trusted_store_ledger_record(request)
+        // Authenticated internal mutator for consumed tracker/key/nonce pairs.
+        // Accepts only an exact {pair, auth} record whose auth matches the
+        // process-local secret; malformed/forged requests fail closed.
+        if not is_record(request) then
+            give back no
+        end
+        set cp_tslr_req_keys to keys(request)
+        if not is_list(cp_tslr_req_keys) or length(cp_tslr_req_keys) is not 2 then
+            give back no
+        end
+        if contains(cp_tslr_req_keys, "pair") is not yes or contains(cp_tslr_req_keys, "auth") is not yes then
+            give back no
+        end
+        if not is_text(request.pair) then
+            give back no
+        end
+        if request.pair is "" then
+            give back no
+        end
+        if length(request.pair) > 256 then
+            give back no
+        end
+        set cp_tslr_applied to _cp_trusted_store_ledger_apply_detail(request.pair, "", request.auth, no)
+        if is_record(cp_tslr_applied) and cp_tslr_applied.ok is yes then
+            give back yes
+        end
+        give back no
     end
 
     to _cp_trusted_store_enforced_guard(tracker, key, nonce, contract, non_production_ack)
-        // Returns "" when allowed, otherwise a typed error record. Pre-checks
-        // the tracker/key-bound process ledger so a rolled-back authenticated
-        // snapshot cannot repeat a key/nonce pair, even under a fresh contract.
-        // Capacity accounting is per-contract so a full contract cannot disable
-        // unrelated enforced API callers process-wide.
+        // Returns "" when allowed, otherwise a typed error record. Validates
+        // the adapter-bound contract and checks the caller-supplied durable
+        // adapter snapshot using the tracker-independent key+nonce replay
+        // identity, so a fresh tracker or contract cannot reset replay state.
         if _cp_trusted_store_contract_valid(contract) is not yes then
-            give back _cp_error("trusted_store_contract_required", "a valid process-bound trusted-store contract token is required; supply chacha20_poly1305_trusted_store_contract() alongside a real atomic durable store")
-        end
-        if not is_record(_cp_trusted_store_ledger) or not is_list(_cp_trusted_store_ledger.entries) or not is_list(_cp_trusted_store_ledger.contracts) then
-            give back _cp_error("tracker_limit", "trusted-store rollback ledger is unavailable")
-        end
-        set cp_tseg_count to _cp_trusted_store_contract_count(contract.contract_id)
-        if cp_tseg_count < 0 then
-            give back _cp_error("tracker_limit", "trusted-store rollback ledger is unavailable")
-        end
-        if cp_tseg_count >= _CP_TRUSTED_STORE_LEDGER_MAX then
-            give back _cp_error("tracker_limit", "trusted-store rollback ledger is full for this contract; rotate contracts and start a new process")
+            give back _cp_error("trusted_store_contract_required", "a valid adapter-bound trusted-store contract token is required; supply chacha20_poly1305_trusted_store_contract_with_adapter(adapter) with a real atomic durable CAS store")
         end
         if _cp_non_production_ack_ok(non_production_ack) is not yes then
             // Let the delegated API emit its standard acknowledgment error.
             give back ""
         end
         if not is_record(tracker) then
-            give back ""
+            give back _cp_error("invalid_tracker", "trusted-store tracker must be an authenticated tracker record")
+        end
+        if _cp_tracker_header_valid(tracker) is not yes then
+            give back _cp_error("invalid_tracker", "trusted-store tracker authentication failed")
         end
         set cp_tseg_key to _cp_key(key)
         set cp_tseg_nonce to _cp_nonce(nonce)
         if _cp_is_error(cp_tseg_key) is yes or _cp_is_error(cp_tseg_nonce) is yes then
+            // Let delegated tracked APIs report their typed key/nonce error.
             give back ""
         end
         set cp_tseg_key_id to _cp_tracker_key_id(cp_tseg_key, non_production_ack)
@@ -5246,62 +6019,580 @@ module crypto_chacha20_poly1305
         end
         set cp_tseg_nonce_id to hex.encode(cp_tseg_nonce)
         set cp_tseg_pair to _cp_trusted_store_pair(contract, tracker, cp_tseg_key_id, cp_tseg_nonce_id)
-        if _cp_trusted_store_ledger_contains(cp_tseg_pair) is yes then
-            give back _cp_error("nonce_reuse", "nonce reuse rejected: trusted-store rollback ledger already observed this tracker/key/nonce state")
+        if cp_tseg_pair is "" then
+            give back _cp_error("invalid_tracker", "trusted-store replay identity could not be derived")
+        end
+        set cp_tseg_snapshot to _cp_trusted_store_adapter_read(contract.adapter)
+        if not is_record(cp_tseg_snapshot) or cp_tseg_snapshot.ok is not yes then
+            give back _cp_error("trusted_store_adapter_required", "trusted-store adapter snapshot is unavailable")
+        end
+        if _cp_trusted_store_ledger_entry_contains(cp_tseg_snapshot.entries, cp_tseg_pair) is yes then
+            give back _cp_error("nonce_reuse", "nonce reuse rejected: trusted-store rollback adapter already recorded this key/nonce pair")
         end
         give back ""
     end
 
+    to _cp_canonical_text_value(value)
+        if not is_text(value) then
+            give back ""
+        end
+        if length(value) > 65536 then
+            give back ""
+        end
+        give back to_text(length(value)) + ":" + value
+    end
+
+    to _cp_canonical_bytes_value(value, max_len)
+        if not _cp_is_byte_list(value, max_len) then
+            give back ""
+        end
+        set cp_cbv_hex to ""
+        set cp_cbv_failed to no
+        try
+            set cp_cbv_hex to hex.encode(value)
+        catch cp_cbv_problem
+            set cp_cbv_failed to yes
+        end
+        if cp_cbv_failed or not is_text(cp_cbv_hex) then
+            give back ""
+        end
+        give back "B" + to_text(length(value)) + ":" + cp_cbv_hex
+    end
+
+    to _cp_canonical_bool_value(value)
+        if value is yes then
+            give back "Y"
+        end
+        if value is no then
+            give back "N"
+        end
+        give back ""
+    end
+
+    to _cp_tracked_generator_valid(value)
+        // Generator state is either [] (no generator surfaced by the tracked
+        // seal path) or a fully authenticated five-field generator record.
+        // Result authentication binds every generator field and also checks
+        // the generator's process-secret MAC so forged embedded state fails.
+        if is_list(value) then
+            if length(value) is 0 then
+                give back yes
+            end
+            give back no
+        end
+        give back _cp_nonce_generator_state_valid(value)
+    end
+
+    to _cp_tracked_generator_canonical(value)
+        if is_list(value) then
+            if length(value) is 0 then
+                give back "G0"
+            end
+            give back ""
+        end
+        if _cp_tracked_generator_valid(value) is not yes then
+            give back ""
+        end
+        set cp_tgc_out to "G1" + _cp_canonical_text_value(value.kind) + ":" + to_text(value.version) + ":" + to_text(value.counter) + ":" + to_text(length(value.history))
+        set cp_tgc_i to 0
+        while cp_tgc_i < length(value.history)
+            set cp_tgc_out to cp_tgc_out + ":" + _cp_canonical_text_value(value.history[cp_tgc_i])
+            set cp_tgc_i to cp_tgc_i + 1
+        end
+        give back cp_tgc_out + ":" + _cp_canonical_text_value(value.mac)
+    end
+
+    to _cp_tracked_generator_copy(value)
+        if is_list(value) then
+            give back _cp_copy_list(value)
+        end
+        if _cp_tracked_generator_valid(value) is yes then
+            give back {kind: value.kind, version: value.version, counter: value.counter, history: _cp_copy_list(value.history), mac: value.mac}
+        end
+        give back []
+    end
+
+    to _cp_tracked_tracker_canonical(tracker)
+        if _cp_tracker_shape_valid(tracker) is not yes then
+            give back ""
+        end
+        set cp_ttc_out to "TRK:" + _cp_canonical_text_value(tracker.kind) + ":" + to_text(tracker.version) + ":" + _cp_canonical_text_value(tracker.secret) + ":" + _cp_canonical_text_value(tracker.mac) + ":" + to_text(length(tracker.entries))
+        set cp_ttc_i to 0
+        while cp_ttc_i < length(tracker.entries)
+            set cp_ttc_e to tracker.entries[cp_ttc_i]
+            set cp_ttc_out to cp_ttc_out + ":" + _cp_canonical_text_value(cp_ttc_e.key_id) + ":" + _cp_canonical_text_value(cp_ttc_e.nonce) + ":" + _cp_canonical_text_value(cp_ttc_e.mac)
+            set cp_ttc_i to cp_ttc_i + 1
+        end
+        give back cp_ttc_out
+    end
+
+    to _cp_tracker_shape_valid(tracker)
+        // Structural tracker validation shared by result canonicalization. The
+        // tracker header MAC itself is separately verified by
+        // _cp_tracker_header_valid before trust decisions.
+        if not is_record(tracker) then
+            give back no
+        end
+        set cp_ttsv_keys to keys(tracker)
+        if not is_list(cp_ttsv_keys) or length(cp_ttsv_keys) is not 5 then
+            give back no
+        end
+        if contains(cp_ttsv_keys, "kind") is not yes or contains(cp_ttsv_keys, "version") is not yes or contains(cp_ttsv_keys, "secret") is not yes or contains(cp_ttsv_keys, "entries") is not yes or contains(cp_ttsv_keys, "mac") is not yes then
+            give back no
+        end
+        if tracker.kind is not _CP_TRACKER_KIND or tracker.version is not _CP_TRACKER_VERSION then
+            give back no
+        end
+        if _cp_is_canonical_hex(tracker.secret, 64) is not yes or _cp_is_canonical_hex(tracker.mac, 64) is not yes then
+            give back no
+        end
+        if not is_list(tracker.entries) or length(tracker.entries) > _CP_MAX_TRACKER_ENTRIES then
+            give back no
+        end
+        set cp_ttsv_i to 0
+        while cp_ttsv_i < length(tracker.entries)
+            if _cp_tracker_entry_valid(tracker.entries[cp_ttsv_i]) is not yes then
+                give back no
+            end
+            set cp_ttsv_i to cp_ttsv_i + 1
+        end
+        give back yes
+    end
+
+    to _cp_tracker_copy_for_result(tracker)
+        if not is_record(tracker) then
+            give back tracker
+        end
+        set cp_tcfr_keys to keys(tracker)
+        if not is_list(cp_tcfr_keys) or length(cp_tcfr_keys) is not 5 then
+            give back tracker
+        end
+        if contains(cp_tcfr_keys, "kind") is not yes or contains(cp_tcfr_keys, "version") is not yes or contains(cp_tcfr_keys, "secret") is not yes or contains(cp_tcfr_keys, "entries") is not yes or contains(cp_tcfr_keys, "mac") is not yes then
+            give back tracker
+        end
+        if not is_list(tracker.entries) then
+            give back tracker
+        end
+        set cp_tcfr_entries to []
+        set cp_tcfr_i to 0
+        while cp_tcfr_i < length(tracker.entries)
+            set cp_tcfr_entry to tracker.entries[cp_tcfr_i]
+            if _cp_tracker_entry_valid(cp_tcfr_entry) is yes then
+                set cp_tcfr_entries to push(cp_tcfr_entries, {key_id: cp_tcfr_entry.key_id, nonce: cp_tcfr_entry.nonce, mac: cp_tcfr_entry.mac})
+            else
+                set cp_tcfr_entries to push(cp_tcfr_entries, cp_tcfr_entry)
+            end
+            set cp_tcfr_i to cp_tcfr_i + 1
+        end
+        give back {kind: tracker.kind, version: tracker.version, secret: tracker.secret, entries: cp_tcfr_entries, mac: tracker.mac}
+    end
+
+    to _cp_tracked_result_shape_exact(result, require_mac)
+        // Exact canonical key-set validation for each tracked result shape.
+        // Any unknown/extra field fails closed instead of surviving with an
+        // unauthenticated value alongside a valid MAC.
+        if not is_record(result) then
+            give back ""
+        end
+        set cp_trse_keys to keys(result)
+        if not is_list(cp_trse_keys) then
+            give back ""
+        end
+        set cp_trse_has_mac to no
+        if contains(cp_trse_keys, "result_mac") is yes then
+            set cp_trse_has_mac to yes
+        end
+        if require_mac is yes and cp_trse_has_mac is not yes then
+            give back ""
+        end
+        if contains(cp_trse_keys, "ok") is not yes or contains(cp_trse_keys, "tracker") is not yes or contains(cp_trse_keys, "error_code") is not yes or contains(cp_trse_keys, "error") is not yes then
+            give back ""
+        end
+        set cp_trse_expected to 6
+        if cp_trse_has_mac is yes then
+            set cp_trse_expected to cp_trse_expected + 1
+        end
+        if contains(cp_trse_keys, "nonce") is yes or contains(cp_trse_keys, "generator") is yes then
+            if length(cp_trse_keys) is not cp_trse_expected + 3 then
+                give back ""
+            end
+            if contains(cp_trse_keys, "nonce") is not yes or contains(cp_trse_keys, "sealed") is not yes or contains(cp_trse_keys, "ciphertext") is not yes or contains(cp_trse_keys, "tag") is not yes or contains(cp_trse_keys, "generator") is not yes then
+                give back ""
+            end
+            give back "unique"
+        end
+        if contains(cp_trse_keys, "sealed") is yes then
+            if length(cp_trse_keys) is not cp_trse_expected + 1 then
+                give back ""
+            end
+            if contains(cp_trse_keys, "ciphertext") is not yes or contains(cp_trse_keys, "tag") is not yes then
+                give back ""
+            end
+            give back "seal"
+        end
+        if length(cp_trse_keys) is not cp_trse_expected then
+            give back ""
+        end
+        if contains(cp_trse_keys, "ciphertext") is not yes or contains(cp_trse_keys, "tag") is not yes then
+            give back ""
+        end
+        give back "encrypt"
+    end
+
+    to _cp_tracked_result_payload_valid(result, shape)
+        if not is_record(result) then
+            give back no
+        end
+        if result.ok is not yes and result.ok is not no then
+            give back no
+        end
+        if not is_text(result.error_code) or not is_text(result.error) then
+            give back no
+        end
+        if length(result.error_code) > 4096 or length(result.error) > 4096 then
+            give back no
+        end
+        if _cp_tracker_shape_valid(result.tracker) is not yes then
+            give back no
+        end
+        if _cp_is_canonical_hex(result.result_mac, 64) is yes then
+            // result_mac is excluded from the canonical payload; its own
+            // canonical-check/constant-time compare happens at record_result.
+        end
+        if _cp_is_byte_list(result.ciphertext, CP_MAX_WORK_BYTES) is not yes then
+            give back no
+        end
+        if _cp_is_byte_list(result.tag, CP_TAG_BYTES) is not yes then
+            give back no
+        end
+        if shape is "seal" or shape is "unique" then
+            if _cp_is_byte_list(result.sealed, CP_MAX_WORK_BYTES + CP_TAG_BYTES) is not yes then
+                give back no
+            end
+        end
+        if shape is "unique" then
+            if _cp_is_byte_list(result.nonce, CP_NONCE_BYTES) is not yes then
+                give back no
+            end
+            if _cp_tracked_generator_valid(result.generator) is not yes then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _cp_tracked_result_payload_record(result, shape)
+        // Fresh canonical payload copy WITHOUT result_mac, with every included
+        // list/tracker deep-copied so signing or recording never aliases or
+        // mutates caller-supplied records/lists.
+        if shape is "encrypt" then
+            give back {
+                ok: result.ok,
+                ciphertext: _cp_copy_list(result.ciphertext),
+                tag: _cp_copy_list(result.tag),
+                tracker: _cp_tracker_copy_for_result(result.tracker),
+                error_code: result.error_code,
+                error: result.error
+            }
+        end
+        if shape is "seal" then
+            give back {
+                ok: result.ok,
+                sealed: _cp_copy_list(result.sealed),
+                ciphertext: _cp_copy_list(result.ciphertext),
+                tag: _cp_copy_list(result.tag),
+                tracker: _cp_tracker_copy_for_result(result.tracker),
+                error_code: result.error_code,
+                error: result.error
+            }
+        end
+        give back {
+            ok: result.ok,
+            nonce: _cp_copy_list(result.nonce),
+            sealed: _cp_copy_list(result.sealed),
+            ciphertext: _cp_copy_list(result.ciphertext),
+            tag: _cp_copy_list(result.tag),
+            tracker: _cp_tracker_copy_for_result(result.tracker),
+            generator: _cp_tracked_generator_copy(result.generator),
+            error_code: result.error_code,
+            error: result.error
+        }
+    end
+
+    to _cp_tracked_result_rebuild(result, shape, include_mac, mac)
+        set cp_trr_payload to _cp_tracked_result_payload_record(result, shape)
+        if shape is "encrypt" then
+            if include_mac is yes then
+                give back {ok: cp_trr_payload.ok, ciphertext: _cp_copy_list(cp_trr_payload.ciphertext), tag: _cp_copy_list(cp_trr_payload.tag), tracker: cp_trr_payload.tracker, error_code: cp_trr_payload.error_code, error: cp_trr_payload.error, result_mac: mac}
+            end
+            give back cp_trr_payload
+        end
+        if shape is "seal" then
+            if include_mac is yes then
+                give back {ok: cp_trr_payload.ok, sealed: _cp_copy_list(cp_trr_payload.sealed), ciphertext: _cp_copy_list(cp_trr_payload.ciphertext), tag: _cp_copy_list(cp_trr_payload.tag), tracker: cp_trr_payload.tracker, error_code: cp_trr_payload.error_code, error: cp_trr_payload.error, result_mac: mac}
+            end
+            give back cp_trr_payload
+        end
+        if include_mac is yes then
+            give back {ok: cp_trr_payload.ok, nonce: _cp_copy_list(cp_trr_payload.nonce), sealed: _cp_copy_list(cp_trr_payload.sealed), ciphertext: _cp_copy_list(cp_trr_payload.ciphertext), tag: _cp_copy_list(cp_trr_payload.tag), tracker: cp_trr_payload.tracker, generator: cp_trr_payload.generator, error_code: cp_trr_payload.error_code, error: cp_trr_payload.error, result_mac: mac}
+        end
+        give back cp_trr_payload
+    end
+
+    to _cp_tracked_result_canonical(result, shape)
+        // Non-recursive fixed-order canonical binding for every result field
+        // (including tracker contents, nonce, generator and all bytes/text).
+        // Exact shape validation has already excluded unknown/extra fields.
+        if not is_record(result) then
+            give back ""
+        end
+        set cp_trc_ok to _cp_canonical_bool_value(result.ok)
+        set cp_trc_code to _cp_canonical_text_value(result.error_code)
+        set cp_trc_error to _cp_canonical_text_value(result.error)
+        set cp_trc_ct to _cp_canonical_bytes_value(result.ciphertext, CP_MAX_WORK_BYTES)
+        set cp_trc_tag to _cp_canonical_bytes_value(result.tag, CP_TAG_BYTES)
+        set cp_trc_tracker to _cp_tracked_tracker_canonical(result.tracker)
+        if cp_trc_ok is "" or cp_trc_code is "" or cp_trc_error is "" or cp_trc_ct is "" or cp_trc_tag is "" or cp_trc_tracker is "" then
+            give back ""
+        end
+        if shape is "encrypt" then
+            give back "E|" + cp_trc_ok + "|" + cp_trc_ct + "|" + cp_trc_tag + "|" + cp_trc_tracker + "|" + cp_trc_code + "|" + cp_trc_error
+        end
+        set cp_trc_sealed to _cp_canonical_bytes_value(result.sealed, CP_MAX_WORK_BYTES + CP_TAG_BYTES)
+        if cp_trc_sealed is "" then
+            give back ""
+        end
+        if shape is "seal" then
+            give back "S|" + cp_trc_ok + "|" + cp_trc_sealed + "|" + cp_trc_ct + "|" + cp_trc_tag + "|" + cp_trc_tracker + "|" + cp_trc_code + "|" + cp_trc_error
+        end
+        set cp_trc_nonce to _cp_canonical_bytes_value(result.nonce, CP_NONCE_BYTES)
+        set cp_trc_gen to _cp_tracked_generator_canonical(result.generator)
+        if cp_trc_nonce is "" or cp_trc_gen is "" then
+            give back ""
+        end
+        give back "U|" + cp_trc_ok + "|" + cp_trc_nonce + "|" + cp_trc_sealed + "|" + cp_trc_ct + "|" + cp_trc_tag + "|" + cp_trc_tracker + "|" + cp_trc_gen + "|" + cp_trc_code + "|" + cp_trc_error
+    end
+
+    to _cp_tracked_result_mac_with_key(secret_hex, result)
+        // Process-secret result authenticator with explicit key argument. Used
+        // by trusted-store result recording to reject caller-forged result
+        // records; exposed callers cannot supply the process secret. The MAC
+        // covers the complete exact-schema canonical record (all fields and
+        // their values) and rejects unknown/extra fields outright.
+        if _cp_is_canonical_hex(secret_hex, 64) is not yes then
+            give back ""
+        end
+        if not is_record(result) then
+            give back ""
+        end
+        set cp_trmw_shape to _cp_tracked_result_shape_exact(result, no)
+        if cp_trmw_shape is "" then
+            give back ""
+        end
+        if _cp_tracked_result_payload_valid(result, cp_trmw_shape) is not yes then
+            give back ""
+        end
+        set cp_trmw_canonical to _cp_tracked_result_canonical(result, cp_trmw_shape)
+        if not is_text(cp_trmw_canonical) or cp_trmw_canonical is "" or length(cp_trmw_canonical) > 200000 then
+            give back ""
+        end
+        set cp_trmw_key to []
+        set cp_trmw_key_failed to no
+        try
+            set cp_trmw_key to hex.decode(secret_hex)
+        catch cp_trmw_key_problem
+            set cp_trmw_key_failed to yes
+        end
+        if cp_trmw_key_failed then
+            give back ""
+        end
+        if not is_list(cp_trmw_key) then
+            give back ""
+        end
+        if length(cp_trmw_key) is not 32 then
+            give back ""
+        end
+        set cp_trmw_message to []
+        set cp_trmw_message_failed to no
+        try
+            set cp_trmw_message to bytes.from_text("crypto_chacha20_poly1305:trusted_store:tracked_result_canonical:v2:" + cp_trmw_shape + ":" + cp_trmw_canonical)
+        catch cp_trmw_message_problem
+            set cp_trmw_message_failed to yes
+        end
+        if cp_trmw_message_failed then
+            give back ""
+        end
+        if not is_list(cp_trmw_message) then
+            give back ""
+        end
+        set cp_trmw_mac to _cp_hmac_sha256_hex(cp_trmw_key, cp_trmw_message, _CP_NON_PRODUCTION_ACK)
+        if _cp_is_canonical_hex(cp_trmw_mac, 64) is not yes then
+            give back ""
+        end
+        give back cp_trmw_mac
+    end
+
+    to _cp_tracked_result_attach_mac(result)
+        // Returns a FRESH canonical record carrying result_mac without ever
+        // mutating or writing into the caller-supplied record. Unknown/extra
+        // fields are dropped during canonical rebuild; malformed results with
+        // insufficient shape are returned untouched (no mutation, no signing).
+        if not is_record(result) then
+            give back result
+        end
+        set cp_tram_keys to keys(result)
+        if not is_list(cp_tram_keys) then
+            give back result
+        end
+        set cp_tram_shape to ""
+        if contains(cp_tram_keys, "ok") is yes and contains(cp_tram_keys, "tracker") is yes and contains(cp_tram_keys, "error_code") is yes and contains(cp_tram_keys, "error") is yes and contains(cp_tram_keys, "ciphertext") is yes and contains(cp_tram_keys, "tag") is yes then
+            if contains(cp_tram_keys, "nonce") is yes and contains(cp_tram_keys, "sealed") is yes and contains(cp_tram_keys, "generator") is yes then
+                set cp_tram_shape to "unique"
+            else if contains(cp_tram_keys, "sealed") is yes then
+                set cp_tram_shape to "seal"
+            else
+                set cp_tram_shape to "encrypt"
+            end
+        end
+        if cp_tram_shape is "" then
+            give back result
+        end
+        set cp_tram_unsigned to _cp_tracked_result_rebuild(result, cp_tram_shape, no, "")
+        set cp_tram_mac to ""
+        try
+            if _cp_runtime_secret_prepare() is yes then
+                set cp_tram_mac to _cp_tracked_result_mac_with_key(_cp_runtime_secret_state.hex, cp_tram_unsigned)
+            end
+        catch cp_tram_problem
+            set cp_tram_mac to ""
+        end
+        if _cp_is_canonical_hex(cp_tram_mac, 64) is yes then
+            give back _cp_tracked_result_rebuild(cp_tram_unsigned, cp_tram_shape, yes, cp_tram_mac)
+        end
+        give back cp_tram_unsigned
+    end
+
+    to _cp_trusted_store_result_error(code, detail, tracker)
+        give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: tracker, error_code: code, error: detail}
+    end
+
     to _cp_trusted_store_record_result(result, contract)
-        if not is_record(result) or result.ok is not yes then
-            give back result
+        // Validate contract and complete canonical result/tracker authenticity
+        // inside this seam. Malformed/unauthenticated/extra-field results fail
+        // closed without mutating the adapter and without returning aliases of
+        // caller-supplied records. Consumed entries are CAS-recorded in the
+        // caller-supplied durable adapter for both successful results and
+        // post-registration failure results so rollback replay is blocked even
+        // when the tracked API returned an error after consuming a nonce.
+        if _cp_trusted_store_contract_valid(contract) is not yes then
+            give back _cp_trusted_store_result_error("trusted_store_contract_required", "a valid adapter-bound trusted-store contract token is required", [])
         end
-        if not is_record(contract) or not is_text(contract.contract_id) then
-            give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: result.tracker, error_code: "trusted_store_contract_required", error: "a valid process-bound trusted-store contract token is required"}
+        if not is_record(result) then
+            give back _cp_trusted_store_result_error("invalid_result", "trusted-store result must be a record", [])
         end
-        if not is_record(result.tracker) or not is_list(result.tracker.entries) or length(result.tracker.entries) < 1 then
-            give back result
+        set cp_tsrr_keys to keys(result)
+        if not is_list(cp_tsrr_keys) then
+            give back _cp_trusted_store_result_error("invalid_result", "trusted-store result is missing required fields", [])
         end
-        set cp_tsrr_entry to result.tracker.entries[length(result.tracker.entries) - 1]
-        if not is_record(cp_tsrr_entry) then
-            give back result
+        set cp_tsrr_shape to _cp_tracked_result_shape_exact(result, yes)
+        if cp_tsrr_shape is "" then
+            give back _cp_trusted_store_result_error("invalid_result", "trusted-store result has malformed, extra, or missing fields", [])
+        end
+        if _cp_is_canonical_hex(result.result_mac, 64) is not yes then
+            give back _cp_trusted_store_result_error("invalid_result", "trusted-store result authentication is missing or malformed", result.tracker)
+        end
+        if _cp_runtime_secret_prepare() is not yes then
+            give back _cp_trusted_store_result_error("invalid_result", "trusted-store result authentication is unavailable", [])
+        end
+        set cp_tsrr_expected to _cp_tracked_result_mac_with_key(_cp_runtime_secret_state.hex, result)
+        if _cp_is_canonical_hex(cp_tsrr_expected, 64) is not yes then
+            give back _cp_trusted_store_result_error("invalid_result", "trusted-store result authentication failed", result.tracker)
+        end
+        if _cp_hex_equal_ct(result.result_mac, cp_tsrr_expected) is not yes then
+            give back _cp_trusted_store_result_error("invalid_result", "trusted-store result authentication failed", result.tracker)
+        end
+        if _cp_tracker_header_valid(result.tracker) is not yes then
+            give back _cp_trusted_store_result_error("invalid_tracker", "trusted-store result tracker authentication failed", [])
+        end
+        if result.ok is yes then
+            if length(result.tag) is not CP_TAG_BYTES then
+                give back _cp_trusted_store_result_error("invalid_result", "trusted-store success result has malformed ciphertext/tag", result.tracker)
+            end
+            if cp_tsrr_shape is "seal" then
+                if length(result.sealed) is not length(result.ciphertext) + CP_TAG_BYTES then
+                    give back _cp_trusted_store_result_error("invalid_result", "trusted-store seal success result has malformed sealed bytes", result.tracker)
+                end
+                if result.sealed is not chain(result.ciphertext, result.tag) then
+                    give back _cp_trusted_store_result_error("invalid_result", "trusted-store seal success result sealed bytes are inconsistent", result.tracker)
+                end
+            end
+            if cp_tsrr_shape is "unique" then
+                if length(result.nonce) is not CP_NONCE_BYTES then
+                    give back _cp_trusted_store_result_error("invalid_result", "trusted-store unique success result has malformed nonce", result.tracker)
+                end
+                if length(result.sealed) is not length(result.ciphertext) + CP_TAG_BYTES then
+                    give back _cp_trusted_store_result_error("invalid_result", "trusted-store unique success result has malformed sealed bytes", result.tracker)
+                end
+                if result.sealed is not chain(result.ciphertext, result.tag) then
+                    give back _cp_trusted_store_result_error("invalid_result", "trusted-store unique success result sealed bytes are inconsistent", result.tracker)
+                end
+            end
+        end
+        set cp_tsrr_entries to result.tracker.entries
+        if length(cp_tsrr_entries) < 1 then
+            if result.ok is yes then
+                give back _cp_trusted_store_result_error("invalid_result", "trusted-store success result carries no consumed tracker entry", result.tracker)
+            end
+            give back _cp_tracked_result_rebuild(result, cp_tsrr_shape, yes, result.result_mac)
+        end
+        set cp_tsrr_entry to cp_tsrr_entries[length(cp_tsrr_entries) - 1]
+        if _cp_tracker_entry_valid(cp_tsrr_entry) is not yes then
+            give back _cp_trusted_store_result_error("invalid_tracker", "trusted-store result tracker entry is malformed", [])
         end
         set cp_tsrr_pair to _cp_trusted_store_pair(contract, result.tracker, cp_tsrr_entry.key_id, cp_tsrr_entry.nonce)
-        if _cp_trusted_store_ledger_contains(cp_tsrr_pair) is not yes then
-            set cp_tsrr_count to _cp_trusted_store_contract_count(contract.contract_id)
-            if cp_tsrr_count < 0 or cp_tsrr_count >= _CP_TRUSTED_STORE_LEDGER_MAX then
-                give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: result.tracker, error_code: "tracker_limit", error: "trusted-store rollback ledger is full or unavailable for this contract"}
-            end
-            set cp_tsrr_recorded to _cp_trusted_store_ledger_record(cp_tsrr_pair)
-            if cp_tsrr_recorded is not yes then
-                give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: result.tracker, error_code: "tracker_limit", error: "trusted-store rollback ledger could not record consumed nonce"}
-            end
-            set cp_tsrr_counted to _cp_trusted_store_contract_increment(contract.contract_id)
-            if cp_tsrr_counted is not yes then
-                give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: result.tracker, error_code: "tracker_limit", error: "trusted-store rollback ledger could not account consumed nonce for this contract"}
-            end
+        if cp_tsrr_pair is "" then
+            give back _cp_trusted_store_result_error("invalid_tracker", "trusted-store result replay identity is malformed", [])
         end
-        give back result
+        set cp_tsrr_snapshot to _cp_trusted_store_adapter_read(contract.adapter)
+        if not is_record(cp_tsrr_snapshot) or cp_tsrr_snapshot.ok is not yes then
+            give back _cp_trusted_store_result_error("trusted_store_adapter_required", "trusted-store adapter snapshot is unavailable", result.tracker)
+        end
+        if _cp_trusted_store_ledger_entry_contains(cp_tsrr_snapshot.entries, cp_tsrr_pair) is yes then
+            give back _cp_trusted_store_result_error("nonce_reuse", "nonce reuse rejected: trusted-store rollback adapter already recorded this key/nonce pair", result.tracker)
+        end
+        set cp_tsrr_applied to _cp_trusted_store_adapter_cas(contract.adapter, cp_tsrr_snapshot.version, cp_tsrr_snapshot.entries, cp_tsrr_pair, contract.contract_id)
+        if not is_record(cp_tsrr_applied) or cp_tsrr_applied.ok is not yes then
+            set cp_tsrr_code to "tracker_limit"
+            set cp_tsrr_detail to "trusted-store adapter CAS could not record consumed nonce"
+            if is_record(cp_tsrr_applied) and is_text(cp_tsrr_applied.error_code) and cp_tsrr_applied.error_code is not "" then
+                set cp_tsrr_code to cp_tsrr_applied.error_code
+            end
+            if is_record(cp_tsrr_applied) and is_text(cp_tsrr_applied.error) and cp_tsrr_applied.error is not "" then
+                set cp_tsrr_detail to cp_tsrr_applied.error
+            end
+            give back _cp_trusted_store_result_error(cp_tsrr_code, cp_tsrr_detail, result.tracker)
+        end
+        give back _cp_tracked_result_rebuild(result, cp_tsrr_shape, yes, result.result_mac)
     end
 
     to _cp_tracked_encrypt_error(error)
-        give back {ok: no, ciphertext: [], tag: [], tracker: [], error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked encryption failed")}
+        give back _cp_tracked_result_attach_mac({ok: no, ciphertext: [], tag: [], tracker: [], error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked encryption failed")})
     end
 
     to _cp_tracked_encrypt_error_state(error, tracker)
-        give back {ok: no, ciphertext: [], tag: [], tracker: tracker, error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked encryption failed")}
+        give back _cp_tracked_result_attach_mac({ok: no, ciphertext: [], tag: [], tracker: tracker, error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked encryption failed")})
     end
 
     to _cp_tracked_seal_error(error)
-        give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: [], error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked seal failed")}
+        give back _cp_tracked_result_attach_mac({ok: no, sealed: [], ciphertext: [], tag: [], tracker: [], error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked seal failed")})
     end
 
     to _cp_tracked_seal_error_state(error, tracker)
-        give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: tracker, error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked seal failed")}
+        give back _cp_tracked_result_attach_mac({ok: no, sealed: [], ciphertext: [], tag: [], tracker: tracker, error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked seal failed")})
     end
 
     to _cp_tracked_seal_unique_error_state(error, tracker, generator)
-        give back {ok: no, nonce: [], sealed: [], ciphertext: [], tag: [], tracker: tracker, generator: generator, error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked seal failed")}
+        give back _cp_tracked_result_attach_mac({ok: no, nonce: [], sealed: [], ciphertext: [], tag: [], tracker: tracker, generator: generator, error_code: _cp_result_code(error, "invalid_input"), error: _cp_result_detail(error, "tracked seal failed")})
     end
 
     to chacha20_poly1305_tracked_encrypt(tracker, key, nonce, plaintext, aad, non_production_ack)
@@ -5362,53 +6653,7 @@ module crypto_chacha20_poly1305
             // raises unexpectedly in the tail.
             give back _cp_tracked_encrypt_error_state(_cp_error("internal_error", "tracked encryption result copy failed with an internal error"), cp_te_state)
         end
-        give back {ok: yes, ciphertext: cp_te_ciphertext, tag: cp_te_tag, tracker: cp_te_state, error_code: "", error: ""}
-    end
-
-    to _cp_tracker_header_valid(tracker)
-        // Authenticate a caller-threaded tracker record by shape and header
-        // MAC before trusting/emitting it through any tracked-result seam.
-        // Header MAC is keyed by the process-local module secret, so only
-        // trackers produced by internal registration verify. Never raises.
-        set cp_thv_valid to no
-        try
-            if is_record(tracker) then
-                set cp_thv_keys to keys(tracker)
-                if is_list(cp_thv_keys) and length(cp_thv_keys) is 5 then
-                    if contains(cp_thv_keys, "kind") and contains(cp_thv_keys, "version") and contains(cp_thv_keys, "secret") and contains(cp_thv_keys, "entries") and contains(cp_thv_keys, "mac") then
-                        if tracker.kind is _CP_TRACKER_KIND and tracker.version is _CP_TRACKER_VERSION then
-                            if _cp_is_canonical_hex(tracker.secret, 64) and _cp_is_canonical_hex(tracker.mac, 64) then
-                                if is_list(tracker.entries) and length(tracker.entries) <= _CP_MAX_TRACKER_ENTRIES then
-                                    set cp_thv_kept to []
-                                    set cp_thv_i to 0
-                                    set cp_thv_entries_ok to yes
-                                    while cp_thv_i < length(tracker.entries)
-                                        set cp_thv_entry to tracker.entries[cp_thv_i]
-                                        if _cp_tracker_entry_valid(cp_thv_entry) is not yes then
-                                            set cp_thv_entries_ok to no
-                                        else
-                                            set cp_thv_kept to push(cp_thv_kept, {key_id: cp_thv_entry.key_id, nonce: cp_thv_entry.nonce, mac: cp_thv_entry.mac})
-                                        end
-                                        set cp_thv_i to cp_thv_i + 1
-                                    end
-                                    if cp_thv_entries_ok is yes then
-                                        if _cp_runtime_secret_prepare() is yes then
-                                            set cp_thv_expected to _cp_tracker_header_mac_internal(_cp_runtime_secret_state.hex, tracker.secret, cp_thv_kept)
-                                            if _cp_is_canonical_hex(cp_thv_expected, 64) is yes and _cp_hex_equal_ct(tracker.mac, cp_thv_expected) is yes then
-                                                set cp_thv_valid to yes
-                                            end
-                                        end
-                                    end
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-        catch cp_thv_problem
-            set cp_thv_valid to no
-        end
-        give back cp_thv_valid
+        give back _cp_tracked_result_attach_mac({ok: yes, ciphertext: cp_te_ciphertext, tag: cp_te_tag, tracker: cp_te_state, error_code: "", error: ""})
     end
 
     to _cp_tracked_result_tracker(result, fallback_tracker)
@@ -5472,7 +6717,7 @@ module crypto_chacha20_poly1305
         if cp_tfs_early_error_set is yes then
             give back _cp_tracked_seal_error_state(cp_tfs_early_error, cp_tfs_state)
         end
-        give back {ok: yes, sealed: cp_tfs_sealed, ciphertext: cp_tfs_ciphertext, tag: cp_tfs_tag, tracker: cp_tfs_state, error_code: "", error: ""}
+        give back _cp_tracked_result_attach_mac({ok: yes, sealed: cp_tfs_sealed, ciphertext: cp_tfs_ciphertext, tag: cp_tfs_tag, tracker: cp_tfs_state, error_code: "", error: ""})
     end
 
     to chacha20_poly1305_tracked_seal(tracker, key, nonce, plaintext, aad, non_production_ack)
@@ -5557,7 +6802,7 @@ module crypto_chacha20_poly1305
         if cp_tef_early_error_set is yes then
             give back _cp_tracked_encrypt_error_state(cp_tef_early_error, cp_tef_state)
         end
-        give back {ok: yes, ciphertext: cp_tef_ciphertext, tag: cp_tef_tag, tracker: cp_tef_state, error_code: "", error: ""}
+        give back _cp_tracked_result_attach_mac({ok: yes, ciphertext: cp_tef_ciphertext, tag: cp_tef_tag, tracker: cp_tef_state, error_code: "", error: ""})
     end
 
     to chacha20_poly1305_tracked_encrypt_result(tracker, key, nonce, plaintext, aad, non_production_ack)
@@ -5621,9 +6866,9 @@ module crypto_chacha20_poly1305
             give back _cp_tracked_seal_unique_error_state(_cp_error("internal_error", "tracked seal failed with an internal error"), cp_tsuf_state, [])
         end
         if cp_tsuf_early_error_set is yes then
-            give back {ok: no, nonce: [], sealed: [], ciphertext: [], tag: [], tracker: cp_tsuf_state, generator: [], error_code: _cp_result_code(cp_tsuf_early_error, "invalid_input"), error: _cp_result_detail(cp_tsuf_early_error, "tracked seal failed")}
+            give back _cp_tracked_result_attach_mac({ok: no, nonce: [], sealed: [], ciphertext: [], tag: [], tracker: cp_tsuf_state, generator: [], error_code: _cp_result_code(cp_tsuf_early_error, "invalid_input"), error: _cp_result_detail(cp_tsuf_early_error, "tracked seal failed")})
         end
-        give back {ok: yes, nonce: nonce, sealed: cp_tsuf_sealed, ciphertext: cp_tsuf_ciphertext, tag: cp_tsuf_tag, tracker: cp_tsuf_state, generator: [], error_code: "", error: ""}
+        give back _cp_tracked_result_attach_mac({ok: yes, nonce: nonce, sealed: cp_tsuf_sealed, ciphertext: cp_tsuf_ciphertext, tag: cp_tsuf_tag, tracker: cp_tsuf_state, generator: [], error_code: "", error: ""})
     end
 
     to chacha20_poly1305_tracked_seal_unique(tracker, key, plaintext, aad, non_production_ack)
@@ -5690,8 +6935,9 @@ module crypto_chacha20_poly1305
 
     to chacha20_poly1305_enforced_tracked_seal(tracker, key, nonce, plaintext, aad, non_production_ack, contract)
         // Enforced trusted-store contract wrapper: requires a valid
-        // process-bound contract token and records consumed key/nonce pairs in
-        // a bounded process-local ledger so same-process rollback replay fails.
+        // adapter-bound contract token, verifies the caller-supplied durable
+        // adapter snapshot, and CAS-records the consumed key+nonce identity so
+        // replay fails closed across trackers/contracts/processes sharing it.
         set cp_etse_guard to _cp_trusted_store_enforced_guard(tracker, key, nonce, contract, non_production_ack)
         if is_record(cp_etse_guard) then
             give back {ok: no, sealed: [], ciphertext: [], tag: [], tracker: tracker, error_code: cp_etse_guard.error_code, error: cp_etse_guard.error}
@@ -5701,6 +6947,7 @@ module crypto_chacha20_poly1305
     end
 
     to chacha20_poly1305_enforced_tracked_encrypt(tracker, key, nonce, plaintext, aad, non_production_ack, contract)
+        // Adapter-bound enforced wrapper matching enforced_tracked_seal.
         set cp_etee_guard to _cp_trusted_store_enforced_guard(tracker, key, nonce, contract, non_production_ack)
         if is_record(cp_etee_guard) then
             give back {ok: no, ciphertext: [], tag: [], tracker: tracker, error_code: cp_etee_guard.error_code, error: cp_etee_guard.error}
@@ -5910,16 +7157,26 @@ module crypto_chacha20_poly1305
                 tracker_requires_canonical_hex_and_unique_entries: yes,
                 tracker_rollback_resistant: no,
                 tracker_requires_trusted_atomic_store_for_production: yes,
-                trusted_store_contract_export: "chacha20_poly1305_trusted_store_contract",
+                trusted_store_contract_export: "chacha20_poly1305_trusted_store_contract (descriptive legacy token)",
+                trusted_store_contract_with_adapter_export: "chacha20_poly1305_trusted_store_contract_with_adapter",
                 trusted_store_contract_enforced_apis_export: "chacha20_poly1305_enforced_tracked_seal, chacha20_poly1305_enforced_tracked_encrypt",
                 trusted_store_contract_required_for_enforced_apis: yes,
+                trusted_store_contract_requires_adapter: yes,
+                trusted_store_contract_without_adapter_rejected: yes,
                 trusted_store_contract_enforced: yes,
                 trusted_store_contract_process_bound: yes,
                 trusted_store_contract_capabilities: _cp_copy_list(_cp_trusted_store_caps),
-                enforced_apis_process_local_rollback_ledger: yes,
+                enforced_apis_adapter_backed_rollback_ledger: yes,
+                enforced_apis_process_local_rollback_ledger: no,
                 enforced_apis_process_local_rollback_ledger_max: _CP_TRUSTED_STORE_LEDGER_MAX,
+                enforced_apis_process_local_rollback_ledger_global_max: _CP_TRUSTED_STORE_LEDGER_GLOBAL_MAX,
+                enforced_apis_process_local_rollback_ledger_max_contracts: _CP_TRUSTED_STORE_LEDGER_MAX_CONTRACTS,
+                enforced_apis_process_local_rollback_ledger_globally_bounded: yes,
+                enforced_apis_process_local_rollback_ledger_mutators_authenticated: yes,
+                enforced_apis_process_local_rollback_ledger_contract_ids_uuid_v4_bounded: yes,
+                trusted_store_contract_mac_oracle_removed: yes,
                 enforced_apis_process_local_rollback_ledger_per_contract_accounting: yes,
-                enforced_apis_process_local_rollback_ledger_replay_identity: "tracker secret handle + key fingerprint + nonce (not contract MAC; fresh contracts share tracker/key replay state)",
+                enforced_apis_process_local_rollback_ledger_replay_identity: "key fingerprint + nonce only (independent of tracker handle, tracker secret, and contract id; fresh tracker/contract cannot bypass adapter replay state)",
                 enforced_apis_fresh_contract_does_not_bypass_rollback_ledger: yes,
                 enforced_apis_cross_process_rollback_requires_store: yes,
                 production_nonce_reuse_safe: no,
@@ -6002,6 +7259,7 @@ module crypto_chacha20_poly1305
     export chacha20_poly1305_tracked_seal, chacha20_poly1305_tracked_seal_result
     export chacha20_poly1305_tracked_seal_unique
     export chacha20_poly1305_trusted_store_contract
+    export chacha20_poly1305_trusted_store_contract_with_adapter
     export chacha20_poly1305_enforced_tracked_seal, chacha20_poly1305_enforced_tracked_encrypt
     export chacha20_poly1305_non_production_acknowledgment
     // Redblue exposes all module-level functions through the imported module

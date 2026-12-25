@@ -195,8 +195,9 @@ accepts the full 32-bit range.
 
 - Keys must be exactly 32 bytes and nonces exactly 12 bytes.
 - Tags are exactly 16 bytes.
-- Empty plaintext, empty AAD, and empty plaintext with non-empty AAD are
-  supported; the tag still authenticates the AAD and the zero length fields.
+- Empty plaintext, empty AAD, nil AAD (normalized to empty, including in
+  `_cp_tag`), and empty plaintext with non-empty AAD are supported; the tag
+  still authenticates the AAD and the zero length fields.
 - The AEAD plaintext/ciphertext/AAD validation limit is 64 KiB (`65536`
   bytes). Larger values and malformed lengths are rejected with `length_limit`
   instead of wrapping or consuming unbounded CPU/memory; values above the
@@ -346,20 +347,43 @@ mutating finalize seam:
   older tracker snapshot cannot be detected by the base tracked APIs. Those
   cases are outside this package's integrity model; production use requires a
   trusted atomic external nonce store and protection of the tracker
-  value/secret. `chacha20_poly1305_trusted_store_contract()` mints a
-  process-bound capability token describing the required external store
-  properties (atomic compare-and-swap, durable monotonic versioning, and a
-  trusted process-bound store). `chacha20_poly1305_enforced_tracked_seal()` and
-  `chacha20_poly1305_enforced_tracked_encrypt()` require a valid contract token
-  and maintain a bounded process-local high-water ledger of consumed
-  tracker/key/nonce identities (independent of the mintable contract MAC, so a
-  fresh contract cannot bypass rollback detection), with per-contract capacity
-  accounting so one full contract does not disable unrelated callers. Same-
-  process rollback replay is rejected with `nonce_reuse` even when the
-  rolled-back tracker snapshot is validly authenticated.
-  Cross-process rollback durability still depends on actually using the
-  supplied trusted atomic store; the contract token is a fail-closed policy
-  gate, not a substitute for that store.
+  value/secret.
+- **Trusted-store enforced APIs:** `chacha20_poly1305_trusted_store_contract()`
+  is retained only as a descriptive legacy token (`adapter_bound: no`) and is
+  rejected by the enforced APIs. `chacha20_poly1305_enforced_tracked_seal()`
+  and `chacha20_poly1305_enforced_tracked_encrypt()` require a contract minted
+  by `chacha20_poly1305_trusted_store_contract_with_adapter(adapter)` that
+  binds a process-MAC token to a caller-supplied durable store adapter. The
+  adapter must be a record with `kind:
+  "chacha20_poly1305_trusted_store_adapter"`, `version: 1`, a non-empty
+  `store_id`, the exact capabilities list (`atomic_compare_and_swap`,
+  `durable_monotonic_version`, `trusted_process_bound_store`), an `identity()`
+  function returning a stable non-empty text identity, a `read()` function
+  returning `{ok: yes, version: <whole monotonic version>, entries: [<unique
+  pair strings>]}`, and a `cas(request)` function that atomically compares
+  `request.expected_version`/`request.expected_entries` and appends
+  `request.pair`, returning `{ok: yes, version: expected_version + 1, entries:
+  expected_entries + [request.pair]}`. The package calls `read` before
+  encryption and verifies the `cas` response shape/version/entries (stale,
+  failing, or history-dropping adapters fail closed with
+  `trusted_store_conflict`). Replay identity is key fingerprint + nonce only,
+  independent of tracker handle, tracker secret, and contract id, so a fresh
+  tracker/contract cannot bypass replay state. The adapter is the caller's
+  durability trust anchor: across processes/restarts, security depends on the
+  adapter really persisting the monotonic version and consumed entries in an
+  atomic external store. Consumed identities are never silently evicted; any
+  adapter/package capacity bound fails closed with `tracker_limit` rather than
+  rotating out old nonces. Concurrent callers must still serialize calls into
+  this non-production package or rely on the external atomic store for real
+  thread safety. The internal process-local planner/ledger helpers are retained
+  for compatibility tests only and likewise fail closed at their caps; they
+  are not the enforcement path for these APIs.
+- Authenticated tracked results use exact canonical key-set validation and a
+  process-secret HMAC-SHA256 over every field (including tracker entries,
+  generator state, nonce, sealed/ciphertext/tag bytes, and error text).
+  Extra/unknown fields are rejected outright, and `result_mac` attachment or
+  trusted-store recording always returns a freshly rebuilt canonical record
+  without mutating or aliasing caller-supplied records.
 - `chacha20_poly1305_require_production_safe()` always fails closed with
   `non_production`, reinforcing that this package must deploy behind a
   platform-hardened constant-time backend with documented memory wiping for
@@ -368,7 +392,10 @@ mutating finalize seam:
   `nonce_reuse_guard_available: yes`, the nonce generator/tracker exports, the
   enforced trusted-store contract exports/fields (including
   `trusted_store_contract_required_for_enforced_apis: yes`,
-  `enforced_apis_process_local_rollback_ledger: yes`,
+  `trusted_store_contract_requires_adapter: yes`,
+  `trusted_store_contract_without_adapter_rejected: yes`,
+  `enforced_apis_adapter_backed_rollback_ledger: yes`,
+  `enforced_apis_process_local_rollback_ledger: no`,
   `enforced_apis_cross_process_rollback_requires_store: yes`, and
   `production_nonce_reuse_safe: no`), and a `nonce_policy` record.
   `nonce_reuse_safe` remains `no` for the raw API, which still accepts
