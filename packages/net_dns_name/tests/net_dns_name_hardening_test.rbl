@@ -152,22 +152,85 @@ test "enforces contextual and disallowed IDNA characters"
     expect net_dns_name.validate_label(bytes_text([97, 205, 181])) to be no
     set greek_keraia_ok to "α" + bytes_text([205, 181])
     expect net_dns_name.validate_label(greek_keraia_ok) to be yes
-    expect net_dns_name.to_ascii(greek_keraia_ok) is not nothing to be yes
-    expect net_dns_name.to_unicode(net_dns_name.to_ascii(greek_keraia_ok)) to be greek_keraia_ok
-    set hebrew_geresh_ok to "א" + bytes_text([204, 129, 215, 179])
-    set hebrew_gershayim_ok to "א" + bytes_text([204, 129, 215, 180])
+    expect net_dns_name.to_ascii(greek_keraia_ok) to be "xn--wva3j"
+    expect net_dns_name.to_unicode("xn--wva3j") to be greek_keraia_ok
+    set greek_keraia_leading to bytes_text([205, 181, 206, 177])
+    expect net_dns_name.validate_label(greek_keraia_leading) to be no
+    expect net_dns_name.to_ascii(greek_keraia_leading) to be nothing
+    expect net_dns_name.to_unicode(greek_keraia_leading) to be nothing
+    set greek_keraia_digit to bytes_text([49, 205, 181, 206, 177])
+    expect net_dns_name.validate_label(greek_keraia_digit) to be no
+    expect net_dns_name.to_ascii(greek_keraia_digit) to be nothing
+    set greek_keraia_latin to "a" + bytes_text([205, 181, 206, 177])
+    expect net_dns_name.validate_label(greek_keraia_latin) to be no
+    expect net_dns_name.to_ascii(greek_keraia_latin) to be nothing
+    set hebrew_geresh_ok to "א" + bytes_text([215, 179])
+    set hebrew_gershayim_ok to "א" + bytes_text([215, 180])
     set hebrew_geresh_bad to "a" + bytes_text([215, 179])
     expect net_dns_name.validate_label(hebrew_geresh_ok) to be yes
-    expect net_dns_name.to_ascii(hebrew_geresh_ok) is not nothing to be yes
-    expect net_dns_name.to_unicode(net_dns_name.to_ascii(hebrew_geresh_ok)) to be hebrew_geresh_ok
+    expect net_dns_name.to_ascii(hebrew_geresh_ok) to be "xn--4db4e"
+    expect net_dns_name.to_unicode("xn--4db4e") to be hebrew_geresh_ok
     expect net_dns_name.validate_label(hebrew_gershayim_ok) to be yes
-    expect net_dns_name.to_ascii(hebrew_gershayim_ok) is not nothing to be yes
+    expect net_dns_name.to_ascii(hebrew_gershayim_ok) to be "xn--4db6e"
+    expect net_dns_name.to_unicode("xn--4db6e") to be hebrew_gershayim_ok
     expect net_dns_name.validate_label(hebrew_geresh_bad) to be no
     expect net_dns_name.to_ascii(hebrew_geresh_bad) to be nothing
     expect net_dns_name.to_unicode(hebrew_geresh_bad) to be nothing
+    // RFC 5892 Appendix A.2 requires the immediately preceding codepoint
+    // itself to be a Hebrew letter; combining marks cannot be skipped over.
+    set hebrew_geresh_after_mark to "א" + bytes_text([204, 129, 215, 179])
+    set hebrew_gershayim_after_mark to "א" + bytes_text([204, 129, 215, 180])
+    expect net_dns_name.validate_label(hebrew_geresh_after_mark) to be no
+    expect net_dns_name.to_ascii(hebrew_geresh_after_mark) to be nothing
+    expect net_dns_name.to_unicode("xn--lsa15lbd") to be nothing
+    expect net_dns_name.validate_label(hebrew_gershayim_after_mark) to be no
+    expect net_dns_name.to_ascii(hebrew_gershayim_after_mark) to be nothing
+    expect net_dns_name.to_unicode("xn--lsa15led") to be nothing
+    set hebrew_geresh_leading to bytes_text([215, 179, 215, 144])
+    expect net_dns_name.validate_label(hebrew_geresh_leading) to be no
+    expect net_dns_name.to_ascii(hebrew_geresh_leading) to be nothing
+    set hebrew_gershayim_leading to bytes_text([215, 180, 215, 144])
+    expect net_dns_name.validate_label(hebrew_gershayim_leading) to be no
+    expect net_dns_name.to_ascii(hebrew_gershayim_leading) to be nothing
+    set hebrew_geresh_digit to bytes_text([49, 215, 179, 215, 144])
+    expect net_dns_name.validate_label(hebrew_geresh_digit) to be no
+    expect net_dns_name.to_ascii(hebrew_geresh_digit) to be nothing
+    set hebrew_gershayim_latin to "a" + bytes_text([215, 180, 215, 144])
+    expect net_dns_name.validate_label(hebrew_gershayim_latin) to be no
+    expect net_dns_name.to_ascii(hebrew_gershayim_latin) to be nothing
     expect net_dns_name.to_ascii("😀.example") to be nothing
     expect net_dns_name.to_ascii("a" + bytes_text([226, 152, 131]) + ".example") to be nothing
     expect net_dns_name.to_ascii("a" + bytes_text([239, 184, 128]) + ".example") to be nothing
+end
+
+test "enforces contextj rules for ZWNJ and ZWJ"
+    import net_dns_name
+    set zwj_valid_label to bytes_text([224, 164, 149, 224, 165, 141, 226, 128, 141, 224, 164, 149])
+    expect net_dns_name.validate_label(zwj_valid_label) to be yes
+    expect net_dns_name.to_ascii(zwj_valid_label) to be "xn--11ba1o090g"
+    expect net_dns_name.to_unicode("xn--11ba1o090g") to be zwj_valid_label
+    set zwj_leading to bytes_text([226, 128, 141, 224, 164, 149])
+    expect net_dns_name.validate_label(zwj_leading) to be no
+    expect net_dns_name.to_ascii(zwj_leading) to be nothing
+    set zwj_no_virama to bytes_text([224, 164, 149, 226, 128, 141, 224, 164, 149])
+    expect net_dns_name.validate_label(zwj_no_virama) to be no
+    expect net_dns_name.to_ascii(zwj_no_virama) to be nothing
+    set zwnj_valid_label to bytes_text([216, 168, 226, 128, 140, 216, 167])
+    expect net_dns_name.validate_label(zwnj_valid_label) to be yes
+    expect net_dns_name.to_ascii(zwnj_valid_label) to be "xn--mgbb899q"
+    expect net_dns_name.to_unicode("xn--mgbb899q") to be zwnj_valid_label
+    set zwnj_virama_label to bytes_text([224, 164, 149, 224, 165, 141, 226, 128, 140, 224, 164, 149])
+    expect net_dns_name.validate_label(zwnj_virama_label) to be yes
+    expect net_dns_name.to_ascii(zwnj_virama_label) to be "xn--11ba1ow90g"
+    set zwnj_latin to "a" + bytes_text([226, 128, 140]) + "b"
+    expect net_dns_name.validate_label(zwnj_latin) to be no
+    expect net_dns_name.to_ascii(zwnj_latin) to be nothing
+    set zwnj_leading to bytes_text([226, 128, 140, 216, 168])
+    expect net_dns_name.validate_label(zwnj_leading) to be no
+    expect net_dns_name.to_ascii(zwnj_leading) to be nothing
+    set zwnj_trailing to bytes_text([216, 168, 226, 128, 140])
+    expect net_dns_name.validate_label(zwnj_trailing) to be no
+    expect net_dns_name.to_ascii(zwnj_trailing) to be nothing
 end
 
 test "rejects noncharacters, controls, and non-text input"
@@ -224,7 +287,7 @@ test "rejects non-canonical A-labels"
     expect net_dns_name.validate_label("xn--a") to be no
 end
 
-test "applies raw label bound before normalization in all entry points"
+test "bounds raw labels before normalization and enforces normalized limits"
     import net_dns_name
     set precomposed_over to ""
     set pre_index to 0
@@ -243,9 +306,18 @@ test "applies raw label bound before normalization in all entry points"
     expect net_dns_name.validate_label(precomposed_over) to be no
     expect net_dns_name.to_ascii(precomposed_over) to be nothing
     expect net_dns_name.to_unicode(precomposed_over) to be nothing
-    expect net_dns_name.validate_label(decomposed_over) to be no
-    expect net_dns_name.to_ascii(decomposed_over) to be nothing
-    expect net_dns_name.to_unicode(decomposed_over) to be nothing
+    // 64 raw codepoints of NFD normalize to 32 precomposed characters, which
+    // fit within both the 59-codepoint U-label and 63-octet A-label limits.
+    set precomposed_32 to ""
+    set p32_index to 0
+    while p32_index < 32
+        set precomposed_32 to precomposed_32 + "é"
+        set p32_index to p32_index + 1
+    end
+    expect net_dns_name.validate_label(decomposed_over) to be yes
+    expect net_dns_name.to_ascii(decomposed_over) to be net_dns_name.to_ascii(precomposed_32)
+    expect net_dns_name.to_unicode(decomposed_over) to be precomposed_32
+    expect net_dns_name.to_unicode(precomposed_32) to be precomposed_32
     set precomposed_ok to ""
     set decomposed_ok to ""
     set ok_index to 0
@@ -506,11 +578,36 @@ test "enforces bidi rule on every label in a bidi domain"
     expect net_dns_name.normalize_name("123.مثال") to be nothing
     set extended_a to net_dns_name.to_ascii(bytes_text([219, 177, 219, 178, 219, 179]))
     expect net_dns_name.to_ascii(bytes_text([219, 177, 219, 178, 219, 179]) + ".example") to be extended_a + ".example"
+    // RFC 5893 LTR Rule 3 permits Common Separator (CS) inside an LTR label;
+    // Rule 4 still requires the label to end with L or EN (not CS).
+    set arabic_comma to bytes_text([216, 140])
+    set ltr_cs_label to "a" + arabic_comma + "b"
+    expect net_dns_name.ndn_bidi_label_enforce([97, 1548]) to be no
+    expect net_dns_name.ndn_bidi_label_enforce([97, 1548, 98]) to be yes
+    expect net_dns_name.ndn_bidi_label_enforce([1488, 1548, 1488]) to be yes
+    expect net_dns_name.ndn_bidi_domain_labels_valid(["مثال", ltr_cs_label]) to be yes
+    // U+060C is DISALLOWED under IDNA2008, so full label validation still
+    // rejects it on IDNA status independently of the RFC 5893 bidi rule.
+    expect net_dns_name.to_ascii(ltr_cs_label + ".example") to be nothing
+    expect net_dns_name.to_ascii(ltr_cs_label + "." + arabic_a) to be nothing
+    expect net_dns_name.validate_label(ltr_cs_label) to be no
 end
 
 test "embedded lookup tables satisfy sorted non-overlap and domain invariants"
     import net_dns_name
     expect net_dns_name.ndn_tables_valid() to be yes
+    expect net_dns_name.ndn_tables_coverage_valid() to be yes
+    expect net_dns_name.ndn_table_lookup_required([[768, 880, 1], [917760, 918000, 1]], [[768, 1], [917999, 1]]) to be yes
+    expect net_dns_name.ndn_table_lookup_required([[768, 880, 1], [917760, 918000, 1]], [[768, 1], [917999, 2]]) to be no
+    expect net_dns_name.ndn_table_lookup_required([[768, 880, 1]], [[768, 1], [917999, 1]]) to be no
+    expect net_dns_name.ndn_table_lookup_required("bad", [[768, 1]]) to be no
+    expect net_dns_name.ndn_table_lookup_required([[768, 880, 1]], "bad") to be no
+    expect net_dns_name.ndn_table_lookup_required([[768, 880, 1]], [[768]]) to be no
+    expect net_dns_name.ndn_compose_required_valid([[95, 768, 192], [65, 769, 193]], [[95, 768, 192], [65, 769, 193]]) to be yes
+    expect net_dns_name.ndn_compose_required_valid([[95, 768, 192], [65, 769, 193]], [[95, 768, 192], [65, 769, 194]]) to be no
+    expect net_dns_name.ndn_compose_required_valid([[95, 768, 192]], [[95, 768, 192], [65, 769, 193]]) to be no
+    expect net_dns_name.ndn_compose_required_valid([[95, 768, 192]], "bad") to be no
+    expect net_dns_name.ndn_compose_required_valid([[95, 768, 192]], [[95, 768]]) to be no
     expect net_dns_name.ndn_range_table_valid([[0, 10, 1], [10, 20, 2]]) to be yes
     expect net_dns_name.ndn_range_table_valid([[0, 10, 1], [9, 20, 2]]) to be no
     expect net_dns_name.ndn_range_table_valid([[10, 20, 1], [0, 10, 2]]) to be no
@@ -526,7 +623,11 @@ test "embedded lookup tables satisfy sorted non-overlap and domain invariants"
     expect net_dns_name.ndn_compose_table_valid([[97, 769, 225], [97, 768, 224]]) to be no
     expect net_dns_name.ndn_compose_table_valid([[1114112, 768, 224]]) to be no
     expect net_dns_name.ndn_decomp_table_valid([[160, 1, " "], [192, 0, "A" + bytes_text([204, 128])]]) to be yes
-    expect net_dns_name.ndn_decomp_table_valid([[97, 0, "a"]]) to be yes
+    expect net_dns_name.ndn_decomp_table_valid([[97, 0, "b"]]) to be yes
+    expect net_dns_name.ndn_decomp_table_valid([[97, 0, "b"], [98, 0, "c"]]) to be yes
+    expect net_dns_name.ndn_decomp_table_valid([[97, 0, "a"]]) to be no
+    expect net_dns_name.ndn_decomp_table_valid([[97, 0, "b"], [98, 0, "a"]]) to be no
+    expect net_dns_name.ndn_decomp_table_valid([[97, 1, "b"], [98, 0, "c"], [99, 0, "a"]]) to be no
     expect net_dns_name.ndn_decomp_table_valid([[160, 1, " "], [160, 0, "a"]]) to be no
     expect net_dns_name.ndn_decomp_table_valid([[192, 0, "A"], [160, 1, " "]]) to be no
     expect net_dns_name.ndn_decomp_table_valid([[-1, 0, "a"]]) to be no
@@ -711,8 +812,43 @@ test "bounds compatibility expansion bombs and canonical combining order"
     end
     expect length(near_bomb) to be 29
     expect length(bomb) to be 63
+    // Intermediate expansions above the 317-codepoint public input cap remain
+    // valid up to the documented 512 normalized-codepoint budget.
+    set expansion17 to ""
+    set expansion18 to ""
+    set expansion28 to ""
+    set boundary_build_index to 0
+    while boundary_build_index < 28
+        if boundary_build_index < 17 then
+            set expansion17 to expansion17 + expansion_char
+        end
+        if boundary_build_index < 18 then
+            set expansion18 to expansion18 + expansion_char
+        end
+        set expansion28 to expansion28 + expansion_char
+        set boundary_build_index to boundary_build_index + 1
+    end
+    set norm17 to net_dns_name.ndn_normalize_label(expansion17)
+    set norm18 to net_dns_name.ndn_normalize_label(expansion18)
+    set norm28 to net_dns_name.ndn_normalize_label(expansion28)
+    expect norm17 is not nothing to be yes
+    expect length(norm17) to be 306
+    expect norm18 is not nothing to be yes
+    expect length(norm18) to be 324
+    expect norm28 is not nothing to be yes
+    expect length(norm28) to be 504
+    // Pin the exact 512-codepoint boundary and one past it.
+    set exact512 to expansion28 + "aaaaaaaa"
+    set over513 to expansion28 + "aaaaaaaaa"
+    set norm512 to net_dns_name.ndn_normalize_label(exact512)
+    expect norm512 is not nothing to be yes
+    expect length(norm512) to be 512
+    expect net_dns_name.ndn_normalize_label(over513) to be nothing
     expect net_dns_name.ndn_normalize_label(near_bomb) to be nothing
     expect net_dns_name.ndn_normalize_label(bomb) to be nothing
+    expect net_dns_name.validate_label(expansion18) to be no
+    expect net_dns_name.validate_label(expansion28) to be no
+    expect net_dns_name.to_ascii(expansion28 + ".example") to be nothing
     expect net_dns_name.validate_label(near_bomb) to be no
     expect net_dns_name.validate_label(bomb) to be no
     expect net_dns_name.to_ascii(bomb + ".example") to be nothing
@@ -829,15 +965,21 @@ test "rejects malformed UTF-8 at host text boundary and byte-list seams"
             set trapped to trapped + 1
         end
         if constructed then
-            expect is_text(malformed_text) to be yes
-            expect net_dns_name.validate_label(malformed_text) to be no
-            expect net_dns_name.to_ascii(malformed_text) to be nothing
-            expect net_dns_name.to_unicode(malformed_text) to be nothing
-            expect net_dns_name.normalize_name(malformed_text) to be nothing
-            expect net_dns_name.is_valid_name(malformed_text) to be no
-            expect net_dns_name.ndn_decode_strict(malformed_text) to be nothing
-            expect net_dns_name.ndn_codepoints(malformed_text) to be nothing
-            expect net_dns_name.ndn_char_code(malformed_text) to be -1
+            set fail_closed to yes
+            try
+                expect is_text(malformed_text) to be yes
+                expect net_dns_name.validate_label(malformed_text) to be no
+                expect net_dns_name.to_ascii(malformed_text) to be nothing
+                expect net_dns_name.to_unicode(malformed_text) to be nothing
+                expect net_dns_name.normalize_name(malformed_text) to be nothing
+                expect net_dns_name.is_valid_name(malformed_text) to be no
+                expect net_dns_name.ndn_decode_strict(malformed_text) to be nothing
+                expect net_dns_name.ndn_codepoints(malformed_text) to be nothing
+                expect net_dns_name.ndn_char_code(malformed_text) to be -1
+            catch error of Runtime problem
+                set fail_closed to no
+            end
+            expect fail_closed to be yes
             set rejected to rejected + 1
         end
         // Byte-list paths must remain fail-closed on the same payloads.
@@ -894,4 +1036,127 @@ test "table validators reject malformed numeric and domain entries"
     expect net_dns_name.ndn_decomp_table_valid([[160, "1", "a"]]) to be no
     expect net_dns_name.ndn_decomp_table_valid([[160, 1, " "]]) to be yes
     expect net_dns_name.ndn_tables_valid() to be yes
+end
+
+test "rejects adversarial ContextO punctuation chains and non-letter bases"
+    import net_dns_name
+    set greek_alpha to "α"
+    set greek_beta to bytes_text([206, 178])
+    set greek_keraia to bytes_text([205, 181])
+    set greek_mark to bytes_text([205, 130])
+    set hebrew_alef to bytes_text([215, 144])
+    set hebrew_geresh to bytes_text([215, 179])
+    set hebrew_gershayim to bytes_text([215, 180])
+    set combining_mark to bytes_text([204, 129])
+    set hebrew_mark to bytes_text([214, 176])
+    expect net_dns_name.validate_label(greek_alpha + greek_keraia) to be yes
+    // RFC 5892 Appendix A.2 requires the codepoint immediately before Hebrew
+    // geresh/gershayim to be a Hebrew letter; intervening marks are rejected.
+    expect net_dns_name.validate_label(hebrew_alef + combining_mark + hebrew_geresh) to be no
+    expect net_dns_name.to_ascii(hebrew_alef + combining_mark + hebrew_geresh + ".example") to be nothing
+    expect net_dns_name.validate_label(hebrew_alef + hebrew_mark + hebrew_gershayim) to be no
+    expect net_dns_name.to_ascii(hebrew_alef + hebrew_mark + hebrew_gershayim + ".example") to be nothing
+    // Greek keraia requires an immediately preceding Greek Letter: combining
+    // marks (even with Script=Greek) and another keraia are not letters.
+    set greek_mark_keraia to greek_beta + greek_mark + greek_keraia
+    expect net_dns_name.validate_label(greek_mark_keraia) to be no
+    expect net_dns_name.to_ascii(greek_mark_keraia + ".example") to be nothing
+    expect net_dns_name.to_unicode(greek_mark_keraia + ".example") to be nothing
+    set keraia_chain to greek_alpha + greek_keraia + greek_keraia
+    expect net_dns_name.validate_label(keraia_chain) to be no
+    expect net_dns_name.to_ascii(keraia_chain + ".example") to be nothing
+    // Hebrew geresh/gershayim cannot be chained directly or across marks.
+    set geresh_chain to hebrew_alef + hebrew_geresh + hebrew_geresh
+    expect net_dns_name.validate_label(geresh_chain) to be no
+    expect net_dns_name.to_ascii(geresh_chain + ".example") to be nothing
+    expect net_dns_name.to_unicode(geresh_chain + ".example") to be nothing
+    set mixed_chain to hebrew_alef + hebrew_geresh + hebrew_gershayim
+    expect net_dns_name.validate_label(mixed_chain) to be no
+    expect net_dns_name.to_ascii(mixed_chain + ".example") to be nothing
+    set geresh_mark_chain to hebrew_alef + hebrew_geresh + combining_mark + hebrew_geresh
+    expect net_dns_name.validate_label(geresh_mark_chain) to be no
+    expect net_dns_name.to_ascii(geresh_mark_chain + ".example") to be nothing
+    set gershayim_mark_chain to hebrew_alef + hebrew_gershayim + hebrew_mark + hebrew_gershayim
+    expect net_dns_name.validate_label(gershayim_mark_chain) to be no
+    expect net_dns_name.to_ascii(gershayim_mark_chain + ".example") to be nothing
+end
+
+test "normalize_name trims only ASCII spaces and rejects other whitespace"
+    import net_dns_name
+    expect net_dns_name.normalize_name("  Example.COM  ") to be "example.com"
+    expect net_dns_name.normalize_name(" münchen.de ") to be "xn--mnchen-3ya.de"
+    set whitespace_seqs to [
+        [9],
+        [10],
+        [11],
+        [12],
+        [13],
+        [194, 160],
+        [226, 128, 168],
+        [226, 128, 169],
+        [227, 128, 128]
+    ]
+    for each sequence in whitespace_seqs
+        set whitespace to bytes_text(sequence)
+        set trailing_ws to "example.com" + whitespace
+        set leading_ws to whitespace + "example.com"
+        set padded_ws to " " + whitespace + "example.com "
+        expect net_dns_name.normalize_name(trailing_ws) to be nothing
+        expect net_dns_name.normalize_name(leading_ws) to be nothing
+        expect net_dns_name.normalize_name(padded_ws) to be nothing
+        expect net_dns_name.to_ascii(trailing_ws) to be nothing
+        expect net_dns_name.to_ascii(leading_ws) to be nothing
+        expect net_dns_name.is_valid_name(trailing_ws) to be no
+        expect net_dns_name.is_valid_name(leading_ws) to be no
+        set embedded_ws to "bad" + whitespace + "label"
+        expect net_dns_name.validate_label(embedded_ws) to be no
+        expect net_dns_name.to_ascii(embedded_ws + ".example") to be nothing
+        expect net_dns_name.normalize_name(embedded_ws) to be nothing
+    end
+end
+
+
+test "leaf helpers enforce Unicode codepoint and A-label byte bounds"
+    import net_dns_name
+    set valid59 to ""
+    set valid60 to ""
+    set valid64 to ""
+    set index to 0
+    while index < 64
+        if index < 59 then
+            set valid59 to valid59 + "é"
+        end
+        if index < 60 then
+            set valid60 to valid60 + "é"
+        end
+        set valid64 to valid64 + "é"
+        set index to index + 1
+    end
+    expect length(valid59) to be 59
+    expect length(valid60) to be 60
+    expect length(valid64) to be 64
+    expect net_dns_name.ndn_unicode_label_valid(valid59) to be yes
+    expect net_dns_name.ndn_unicode_label_valid(valid60) to be no
+    expect net_dns_name.ndn_unicode_label_valid(valid64) to be no
+    set encoded59 to []
+    set encoded60 to []
+    set high_varied to []
+    set index to 0
+    while index < 59
+        set encoded59 to push(encoded59, 233)
+        set high_varied to push(high_varied, 65536 + index * 1000)
+        set index to index + 1
+    end
+    set index to 0
+    while index < 60
+        set encoded60 to push(encoded60, 233)
+        set index to index + 1
+    end
+    // 59 copies encode to a 61-byte Punycode suffix (65-byte A-label), so
+    // the encoder must reject even within the 59-codepoint input bound.
+    expect net_dns_name.ndn_puny_encode(encoded59) to be nothing
+    expect net_dns_name.ndn_puny_encode(encoded60) to be nothing
+    expect net_dns_name.ndn_puny_encode(high_varied) to be nothing
+    expect net_dns_name.ndn_puny_encode([1114111]) to be "dn32g"
+    expect net_dns_name.ndn_puny_encode([233]) to be "9ca"
 end

@@ -69,9 +69,11 @@ net_dns_name.to_unicode("xn--.example")             // nothing
 ### `normalize_name(name)`
 
 Returns a canonical lowercase ASCII name for comparisons and cache keys:
-surrounding whitespace is trimmed, Unicode is converted with `to_ascii`, and one
-trailing dot is removed. The root name normalizes to `"."`. Invalid names return
-`nothing`.
+surrounding ASCII spaces (U+0020) are trimmed, Unicode is converted with
+`to_ascii`, and one trailing dot is removed. Tabs, newlines, other controls, and
+Unicode separators are not trimmed and are rejected consistently with
+`to_ascii` and `is_valid_name`. The root name normalizes to `"."`. Invalid names
+return `nothing`.
 
 ```redblue
 net_dns_name.normalize_name("  Example.COM.  ") // "example.com"
@@ -101,9 +103,10 @@ net_dns_name.is_valid_name("_sip._tcp.example")  // no
 - IDNA mapping is deliberately conservative. ASCII underscore labels such as
   SRV service prefixes are not host names and are rejected by this package; use
   a DNS wire-level validator for those records.
-- Unicode normalization (bounded NFKC/NFC expansion), full Unicode case folding
-  (Unicode 16.0), and Punycode are implemented in Redblue. No C, Rust, or other
-  FFI shim is used.
+- Unicode normalization (NFKC/NFC with a 512-codepoint intermediate expansion
+  budget, including folded intermediates that can exceed the 317-codepoint raw
+  input bound), full Unicode case folding (Unicode 16.0), and Punycode are
+  implemented in Redblue. No C, Rust, or other FFI shim is used.
 - The total ASCII name length is limited to 253 octets, excluding an optional
   trailing dot, matching RFC 1035 presentation limits.
 
