@@ -1189,3 +1189,79 @@ test "best_match handles zero-quality wildcard with positive specific range and 
     expect L.best_match("en-US", ["", "bad_tag", nothing]) to be ""
     expect L.best_match("en", ["en-US", "EN-us"]) to be "en-US"
 end
+
+test "_pad_int rejects huge values and only emits decimal digits for width>4"
+    import web_accept_language as L
+    expect L._pad_int(7, 5) to be "00007"
+    expect L._pad_int(9007199254740991, 16) to be "9007199254740991"
+    expect L._pad_int(999999999999999, 16) to be "0999999999999999"
+    expect L._pad_int(10000000000000000, 17) to be ""
+    expect L._pad_int(1.0e20, 20) to be ""
+    expect L._pad_int(1.0e300, 16) to be ""
+    expect L._pad_int(0 - 1.0, 5) to be ""
+end
+
+test "rank_languages_status preserves empty nested records and unusual field names"
+    import web_accept_language as L
+    set entries to [
+        {tag: "en", q: 1, extra: {}, _meta: 1, x1: "ok"},
+        {tag: "fr", q: 0.5, nested: {inner: {}, list: [1, {x: 2}]}}
+    ]
+    set status to L.rank_languages_status(entries)
+    expect status.ok to be yes
+    expect length(status.entries) >= 1 to be yes
+    expect status.entries[0].tag to be "en"
+    expect is_record(status.entries[0].extra) to be yes
+    expect status.entries[0]._meta to be 1
+    expect status.entries[0].x1 to be "ok"
+    set ranked to L.rank_languages(entries)
+    expect length(ranked) >= 1 to be yes
+    expect ranked[0].tag to be "en"
+    expect is_record(ranked[1].nested) to be yes
+    set best to L.best_match_status("en,fr;q=0.5", ["en", "fr"])
+    expect best.status to be "matched"
+    expect best.tag to be "en"
+end
+
+test "rank_languages_status handles empty record input entry without crashing"
+    import web_accept_language as L
+    set status to L.rank_languages_status([{}])
+    expect status.ok to be yes
+    expect is_list(status.entries) to be yes
+    expect length(status.entries) to be 0
+    set status2 to L.rank_languages_status([{tag: "en", q: 1}, {}])
+    expect status2.ok to be yes
+    expect status2.entries[0].tag to be "en"
+    set ranked2 to L.rank_languages([{tag: "en", q: 1, extra: {}}])
+    expect length(ranked2) to be 1
+    expect ranked2[0].tag to be "en"
+end
+
+test "normalize_language_tag trim bound allows max tag with max OWS padding"
+    import web_accept_language as L
+    // 64 spaces on each side is allowed with a max-length tag.
+    set long_tag to "abcdefgh"
+    while length(long_tag) < 246
+        set long_tag to long_tag + "-abcdefgh"
+    end
+    set long_tag to long_tag + "-abcdefg"
+    while length(long_tag) > 255
+        set long_tag to text.slice(long_tag, 0, length(long_tag) - 1)
+    end
+    expect length(long_tag) to be 255
+    set left to ""
+    set j to 0
+    while j < 64
+        set left to left + " "
+        set j to j + 1
+    end
+    set right to left
+    set bounded_left to left + long_tag
+    set bounded to left + long_tag + right
+    expect length(bounded_left) to be 319
+    expect length(bounded) to be 383
+    expect L.normalize_language_tag(bounded_left) to be to_text(lowercase(long_tag))
+    expect L.normalize_language_tag(bounded) to be to_text(lowercase(long_tag))
+    // One extra char beyond combined bound is rejected before trim.
+    expect L.normalize_language_tag(bounded + " ") to be ""
+end

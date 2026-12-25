@@ -160,9 +160,22 @@ module web_accept_language
         if integer_value < 0 then
             give back ""
         end
+        // Explicit magnitude bound: values above float-safe integer range or
+        // beyond fixed-width decimal capacity must not be formatted/padded.
+        if integer_value > 9007199254740991 then
+            give back ""
+        end
         set out to to_text(integer_value)
         if length(out) > whole_width then
             give back ""
+        end
+        set digit_idx to 0
+        while digit_idx < length(out)
+            set digit_ch to text.slice(out, digit_idx, 1)
+            if digit_ch is not "0" and digit_ch is not "1" and digit_ch is not "2" and digit_ch is not "3" and digit_ch is not "4" and digit_ch is not "5" and digit_ch is not "6" and digit_ch is not "7" and digit_ch is not "8" and digit_ch is not "9" then
+                give back ""
+            end
+            set digit_idx to digit_idx + 1
         end
         while length(out) < whole_width
             set out to "0" + out
@@ -210,7 +223,8 @@ module web_accept_language
             give back ""
         end
         // Bound the trim scan before touching attacker-controlled text.
-        if length(tag) > wal_max_tag_length + wal_max_ows_padding then
+        // Allow max tag length plus max OWS padding on both sides.
+        if length(tag) > wal_max_tag_length + wal_max_ows_padding + wal_max_ows_padding then
             give back ""
         end
         set raw to _trim_text(tag)
@@ -689,6 +703,11 @@ module web_accept_language
                         if wal_cp_key_scans >= wal_max_key_scans then
                             give back {ok: no, value: nothing, used: wal_cp_nodes, failed: no, key_scans: wal_cp_key_scans, key_fields: wal_cp_key_fields}
                         end
+                        // Conservative pre-scan guard: if even a minimal post-scan
+                        // reservation cannot fit, fail closed before keys().
+                        if wal_cp_nodes + wal_cp_reserved >= budget then
+                            give back {ok: no, value: nothing, used: wal_cp_nodes, failed: no, key_scans: wal_cp_key_scans, key_fields: wal_cp_key_fields}
+                        end
                         set wal_cp_key_scans to wal_cp_key_scans + 1
                         set wal_cp_names to keys(wal_cp_value)
                         set wal_cp_count to length(wal_cp_names)
@@ -742,7 +761,11 @@ module web_accept_language
                         set wal_cp_index to wal_cp_index + 1
                     end
                     set wal_cp_values to reverse(wal_cp_values)
-                    set wal_cp_results to collections.push_right(wal_cp_results, collections.namedtuple(wal_cp_names, wal_cp_values))
+                    if wal_cp_count is 0 then
+                        set wal_cp_results to collections.push_right(wal_cp_results, {})
+                    else
+                        set wal_cp_results to collections.push_right(wal_cp_results, collections.namedtuple(wal_cp_names, wal_cp_values))
+                    end
                 else if wal_cp_kind is "build_list" then
                     set wal_cp_count to wal_cp_task[1]
                     set wal_cp_values to []
