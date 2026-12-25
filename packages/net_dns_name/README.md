@@ -6,8 +6,8 @@ used by IDNA-aware resolvers:
 
 - ASCII labels use the LDH set (`A-Z`, `a-z`, `0-9`, `-`), cannot begin or end
   with a hyphen, and are limited to 63 octets.
-- Unicode labels are lowercased, checked for control and separator characters,
-  and encoded as `xn--` A-labels.
+- Unicode labels are NFKC-normalized, full-Unicode case-folded, checked for
+  control and separator characters, and encoded as `xn--` A-labels.
 - A-labels are decoded and verified, so malformed `xn--` labels are rejected.
 - Names may be relative or absolute. A single trailing dot is preserved by the
   conversion functions; interior empty labels are invalid.
@@ -40,8 +40,9 @@ net_dns_name.validate_label("bad_label")      // no
 ### `to_ascii(name)`
 
 Converts a domain name to lowercase ASCII / IDNA A-label form. Unicode labels
-are Punycode-encoded and lowercase ASCII labels are normalized. A trailing dot
-is preserved. Invalid names return `nothing`.
+are NFKC-normalized and case-folded, then Punycode-encoded; lowercase ASCII
+labels are normalized. A trailing dot is preserved. Invalid names return
+`nothing`.
 
 ```redblue
 net_dns_name.to_ascii("münchen.de")     // "xn--mnchen-3ya.de"
@@ -53,7 +54,7 @@ net_dns_name.to_ascii("bad..example")   // nothing
 
 ### `to_unicode(name)`
 
-Converts a domain name to its lowercase Unicode form. `xn--` labels are
+Converts a domain name to its case-folded Unicode form. `xn--` labels are
 Punycode-decoded; plain ASCII labels are passed through after validation. A
 trailing dot is preserved. Invalid names return `nothing`.
 
@@ -100,8 +101,9 @@ net_dns_name.is_valid_name("_sip._tcp.example")  // no
 - IDNA mapping is deliberately conservative. ASCII underscore labels such as
   SRV service prefixes are not host names and are rejected by this package; use
   a DNS wire-level validator for those records.
-- Unicode case mapping and Punycode are implemented in Redblue. No C, Rust, or
-  other FFI shim is used.
+- Unicode normalization (bounded NFKC/NFC expansion), full Unicode case folding
+  (Unicode 16.0), and Punycode are implemented in Redblue. No C, Rust, or other
+  FFI shim is used.
 - The total ASCII name length is limited to 253 octets, excluding an optional
   trailing dot, matching RFC 1035 presentation limits.
 

@@ -4,5 +4,5 @@
   "description": "DNS name validation and IDNA Punycode to_ascii/to_unicode conversion in pure Redblue.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/net_dns_name.rb"
+  "main": "src/net_dns_name.rbl"
 }
