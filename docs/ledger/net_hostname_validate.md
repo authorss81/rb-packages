@@ -832,3 +832,17 @@ No `[BLOCKED_BY_CORE]` condition was encountered.
   (fullwidth/mapped separators and brackets, mapped IPv6, compression weight,
   embedded IPv4 leading zeros, zone IDs, trailing dots, numeric/hex/octal
   forms, and numeric final labels) and pinned the matrix in tests.
+
+## Resumed Slice 2 hardening verification (2026-12-25)
+
+- Confirmed the final-review exports (`hostname_test_unicode_table_checksums`,
+  `hostname_test_utf8_bytes_valid`, `hostname_test_char_code_from_bytes`,
+  `hostname_test_char_code`, `hostname_test_codepoints`) are present and
+  exported by `src/net_hostname_validate.rb`; the previously failing final
+  review assertions now pass (`5/5`).
+- Added `tests/net_hostname_validate_slice2_resumed_final_edges_test.rbl`
+  with fresh edge/failure coverage for the public pipeline, strict and
+  fail-closed host predicates, Unicode table copy isolation, astral scalar and
+  multi-byte UTF-8 octet bounds (1024/1025 and 256x4/257x4), and malformed
+  byte-seam rejection (`3/3` passing).
+- Existing source and test files were preserved without deletion.

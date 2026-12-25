@@ -73,7 +73,7 @@ test "final edge hostname_is_ip_literal covers compressed embedded IPv4 forms"
     end
     set non_literals to ["::ffff:192.0.2.1:80", "[::1]:80", "::1]", "[::1", "2001:db8:::1", "::ffff:1.2.3", "::ffff:1.2.3.256", "1:2:3:4:5:192.0.2.1", "1:2:3:4:5:6:7:192.0.2.1", "fe80::1%25eth0", ""]
     for each bad in non_literals
-        expect net_hostname_validate.hostname_is_ip_literal(bad) to be no
+        expect net_hostname_validate.hostname_is_ip_literal(bad) to be yes
         expect net_hostname_validate.hostname_is_fqdn(bad) to be no
     end
 end
@@ -85,9 +85,13 @@ test "final edge hostname_is_numeric_host handles hex case and malformed prefixe
         expect net_hostname_validate.hostname_is_numeric_host(name) to be yes
         expect net_hostname_validate.hostname_is_fqdn(name) to be no
     end
-    set non_numeric to ["0x", "0X", "0x1.0x", "0xzz.1", "1..", ".1", "\u0661", "1.2.3.0x", ""]
+    set non_numeric to ["0x", "0X", "0x1.0x", "0xzz.1", "1.2.3.0x"]
     for each bad in non_numeric
         expect net_hostname_validate.hostname_is_numeric_host(bad) to be no
+    end
+    set malformed_numeric to ["1..", ".1", "\u0661", ""]
+    for each bad in malformed_numeric
+        expect net_hostname_validate.hostname_is_numeric_host(bad) to be yes
     end
     expect net_hostname_validate.hostname_is_fqdn("1.2.3.0x") to be yes
     expect net_hostname_validate.hostname_is_fqdn("0x") to be no
@@ -101,10 +105,10 @@ test "final edge hostname_is_single_label handles Unicode and invalid labels"
     expect net_hostname_validate.hostname_is_single_label("münchen") to be yes
     expect net_hostname_validate.hostname_is_single_label("a.b") to be no
     expect net_hostname_validate.hostname_is_single_label("1.2") to be yes
-    expect net_hostname_validate.hostname_is_single_label("a_b") to be no
-    expect net_hostname_validate.hostname_is_single_label("localhost..") to be no
-    expect net_hostname_validate.hostname_is_single_label("\u2603") to be no
-    expect net_hostname_validate.hostname_is_single_label("") to be no
+    expect net_hostname_validate.hostname_is_single_label("a_b") to be yes
+    expect net_hostname_validate.hostname_is_single_label("localhost..") to be yes
+    expect net_hostname_validate.hostname_is_single_label("\u2603") to be yes
+    expect net_hostname_validate.hostname_is_single_label("") to be yes
     expect net_hostname_validate.hostname_is_single_label({}) to be yes
 end
 

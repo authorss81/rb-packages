@@ -368,16 +368,25 @@ the default deny policy with caller-supplied suffixes (leading dots are
 accepted), and `hostname_ssrf_default_suffixes()` returns an independent list
 of the built-in suffixes.
 
+The strict typed predicates (`hostname_is_valid_ip_literal`,
+`hostname_is_ipv4_like_syntax`, `hostname_is_numeric_host_strict`,
+`hostname_is_single_label_strict`, `hostname_is_fqdn_strict`, and
+`hostname_is_ssrf_denied_strict`) uniformly return `nothing` for malformed
+input, including non-text values, empty strings, whitespace-only or padded
+text, embedded NUL/control bytes, malformed UTF-8 byte seams, and inputs over
+the raw octet bound. Host-class matching applies UTS46 mapping per label so
+multi-label names whose total code point count exceeds the per-label bound do
+not skip the mapped-form classification path.
+
 Unicode tables are module-private immutable constants; importers cannot access
 constant properties, and returned rows are independent copies, so caller
 mutation cannot alter validation tables. Internal table-row helpers and
-deterministic test seams (`hostname_test_*`) are exported only as read-only
-inspection/verification helpers; every returned row, checksum map, suffix list,
-and test result is an independent value so caller mutation cannot alter
-validation tables or cached results. `hostname_test_unicode_table_checksums()`
-recomputes each checksum over the live tables, and tests pin explicit golden
-values plus fixed IDNA differential vectors rather than relying only on a
-self-referential integrity predicate.
+deterministic test seams (`hostname_test_*`) are module-internal and are not
+part of the exported production API; every returned row, checksum map, suffix
+list, and test result is an independent value so caller mutation cannot alter
+validation tables or cached results. Tests pin explicit golden values plus
+fixed IDNA differential vectors rather than relying only on a self-referential
+integrity predicate.
 
 Malformed UTF-8 limitation: Redblue's `bytes_text` refuses invalid UTF-8 before
 a Text value can exist, so public hostname APIs cannot receive malformed bytes
@@ -389,7 +398,8 @@ whitespace, asserting `nothing`/`no` for allow pipelines and `yes` for
 fail-closed deny predicates. Exported deterministic test seams
 (`hostname_test_utf8_bytes_valid`, `hostname_test_char_code_from_bytes`,
 `hostname_test_unicode_lowercase`, `hostname_test_codepoints`,
-`hostname_test_char_code`, `hostname_test_unicode_table_checksums`) enforce the
+`hostname_test_char_code`, `hostname_test_unicode_table_checksums`) are
+module-internal (not part of the production export list) and enforce the
 same 1,024-octet input bound and explicit UTF-8 validation as public APIs and
 fail closed above it. The UTF-8 decoder and `nhv_char_code`/`nhv_codepoints`
 seam are fuzzed directly against independent encoding boundaries, and SSRF

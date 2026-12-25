@@ -68,16 +68,50 @@ test "adversarial malformed byte payloads fail closed at every public entry poin
         expect net_hostname_validate.hostname_is_ssrf_denied(bad) to be yes
         expect net_hostname_validate.hostname_is_ssrf_denied_with_suffixes(bad, []) to be yes
     end
-    // Empty/root forms are rejected by allow APIs and denied by the SSRF guard.
-    set empty_forms to ["", ".", ".."]
+    // Empty/root and syntactically malformed text forms are rejected by
+    // allow APIs and uniformly classified as denied by every deny predicate.
+    set empty_forms to [
+        "", ".", "..", ".example", "example..", "bad..example",
+        "-bad.example", "bad-.example", "bad_label.example", "bad-.example."
+    ]
     for each bad in empty_forms
         expect net_hostname_validate.hostname_to_ascii(bad) to be nothing
         expect net_hostname_validate.hostname_normalize(bad) to be nothing
         expect net_hostname_validate.hostname_split_labels(bad) to be nothing
         expect net_hostname_validate.hostname_is_valid(bad) to be no
         expect net_hostname_validate.hostname_is_fqdn(bad) to be no
+        expect net_hostname_validate.hostname_is_ip_literal(bad) to be yes
+        expect net_hostname_validate.hostname_is_numeric_host(bad) to be yes
+        expect net_hostname_validate.hostname_is_single_label(bad) to be yes
         expect net_hostname_validate.hostname_is_ssrf_denied(bad) to be yes
+        expect net_hostname_validate.hostname_is_ssrf_denied_with_suffixes(bad, []) to be yes
     end
+end
+
+test "mapped host nesting respects the mapped codepoint bound at the boundary"
+    import net_hostname_validate
+    // 512 mapped code points are at NHV_MAX_MAPPED_CODEPOINTS and remain
+    // processable; 513 are rejected consistently before NFC composition.
+    set at512 to ""
+    set at513 to ""
+    set idx to 0
+    while idx < 513
+        set at513 to at513 + "a"
+        if idx < 512 then
+            set at512 to at512 + "a"
+        end
+        set idx to idx + 1
+    end
+    expect length(at512) to be 512
+    expect length(at513) to be 513
+    expect length(net_hostname_validate.nhv_uts46_map_host_text(at512)) to be 512
+    expect net_hostname_validate.nhv_uts46_map_host_text(at513) to be nothing
+    // The per-label mapping helper retains its stricter 256-code-point
+    // pre-map label cap independently of the 512 mapped/NFD-composition cap.
+    set label256 to text.slice(at512, 0, 256)
+    set label257 to text.slice(at513, 0, 257)
+    expect length(net_hostname_validate.nhv_uts46_map_text(label256)) to be 256
+    expect net_hostname_validate.nhv_uts46_map_text(label257) to be nothing
 end
 
 test "adversarial test seams validate UTF-8, enforce bounds, and return independent values"

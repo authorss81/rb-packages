@@ -56,15 +56,15 @@ end
 test "hostname_is_ip_literal rejects non-text and empty forms"
     import net_hostname_validate to H
     expect H.hostname_is_ip_literal(nothing) to be yes
-    expect H.hostname_is_ip_literal("") to be no
+    expect H.hostname_is_ip_literal("") to be yes
     expect H.hostname_is_ip_literal("999.1.1.1") to be yes
-    expect H.hostname_is_ip_literal("[::1") to be no
+    expect H.hostname_is_ip_literal("[::1") to be yes
 end
 
 test "hostname_is_numeric_host rejects non-text and malformed numeric forms"
     import net_hostname_validate to H
     expect H.hostname_is_numeric_host(nothing) to be yes
-    expect H.hostname_is_numeric_host("") to be no
+    expect H.hostname_is_numeric_host("") to be yes
     expect H.hostname_is_numeric_host("1.2.3.4.5.6") to be yes
     expect H.hostname_is_numeric_host("0x") to be no
 end
@@ -72,9 +72,9 @@ end
 test "hostname_is_single_label rejects non-text and multi-label forms"
     import net_hostname_validate to H
     expect H.hostname_is_single_label(nothing) to be yes
-    expect H.hostname_is_single_label("") to be no
+    expect H.hostname_is_single_label("") to be yes
     expect H.hostname_is_single_label("a.b") to be no
-    expect H.hostname_is_single_label("a..b") to be no
+    expect H.hostname_is_single_label("a..b") to be yes
 end
 
 test "hostname_is_ssrf_denied fails closed on bad inputs and matches default sensitive names"

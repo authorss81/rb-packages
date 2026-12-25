@@ -72,8 +72,8 @@ test "slice2 new edge hostname_is_ip_literal rejects malformed and non-text inpu
     expect net_hostname_validate.hostname_is_ip_literal("::1") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("256.0.0.1") to be yes
     expect net_hostname_validate.hostname_is_ip_literal("01.2.3.4") to be yes
-    expect net_hostname_validate.hostname_is_ip_literal("::1%eth0") to be no
-    expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4:80") to be no
+    expect net_hostname_validate.hostname_is_ip_literal("::1%eth0") to be yes
+    expect net_hostname_validate.hostname_is_ip_literal("1.2.3.4:80") to be yes
     expect net_hostname_validate.hostname_is_ip_literal(nothing) to be yes
     expect net_hostname_validate.hostname_is_ip_literal([]) to be yes
 end
@@ -89,7 +89,7 @@ test "slice2 new edge hostname_is_numeric_host rejects malformed numeric forms"
     expect net_hostname_validate.hostname_is_numeric_host("0x") to be no
     expect net_hostname_validate.hostname_is_numeric_host("0x7f.0x") to be no
     expect net_hostname_validate.hostname_is_numeric_host("1.2.3.0x") to be no
-    expect net_hostname_validate.hostname_is_numeric_host("1..2") to be no
+    expect net_hostname_validate.hostname_is_numeric_host("1..2") to be yes
     expect net_hostname_validate.hostname_is_numeric_host("example.com") to be no
     expect net_hostname_validate.hostname_is_numeric_host(nothing) to be yes
     expect net_hostname_validate.hostname_is_numeric_host([]) to be yes
@@ -102,10 +102,10 @@ test "slice2 new edge hostname_is_single_label rejects malformed and multi-label
     expect net_hostname_validate.hostname_is_single_label("a\u3002") to be yes
     expect net_hostname_validate.hostname_is_single_label("a.b") to be no
     expect net_hostname_validate.hostname_is_single_label("a\u3002b") to be no
-    expect net_hostname_validate.hostname_is_single_label(".") to be no
-    expect net_hostname_validate.hostname_is_single_label("-a") to be no
-    expect net_hostname_validate.hostname_is_single_label("a-") to be no
-    expect net_hostname_validate.hostname_is_single_label("a_b") to be no
+    expect net_hostname_validate.hostname_is_single_label(".") to be yes
+    expect net_hostname_validate.hostname_is_single_label("-a") to be yes
+    expect net_hostname_validate.hostname_is_single_label("a-") to be yes
+    expect net_hostname_validate.hostname_is_single_label("a_b") to be yes
     expect net_hostname_validate.hostname_is_single_label("a\u0000") to be yes
     expect net_hostname_validate.hostname_is_single_label(nothing) to be yes
     expect net_hostname_validate.hostname_is_single_label([]) to be yes

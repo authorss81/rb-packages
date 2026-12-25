@@ -49,8 +49,8 @@ test "ignored-character padding cannot hide fullwidth IP and IPv6 hosts"
     expect net_hostname_validate.hostname_to_ascii(fullwidth_v6) to be nothing
     // Ignored-only input collapses to empty and is not a valid hostname.
     expect net_hostname_validate.hostname_to_ascii(ignored) to be nothing
-    expect net_hostname_validate.hostname_is_ip_literal(ignored) to be no
-    expect net_hostname_validate.hostname_is_numeric_host(ignored) to be no
+    expect net_hostname_validate.hostname_is_ip_literal(ignored) to be yes
+    expect net_hostname_validate.hostname_is_numeric_host(ignored) to be yes
 end
 
 test "over-bound SSRF predicates fail closed while strict APIs reject"

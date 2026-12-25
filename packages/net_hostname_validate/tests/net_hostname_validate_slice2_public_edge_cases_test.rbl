@@ -51,7 +51,7 @@ test "hostname_is_ip_literal rejects malformed and non-text inputs"
     // Fail-closed deny predicate: non-text/malformed inputs are denied.
     expect H.hostname_is_ip_literal(nothing) to be yes
     expect H.hostname_is_ip_literal([]) to be yes
-    expect H.hostname_is_ip_literal("[::1") to be no
+    expect H.hostname_is_ip_literal("[::1") to be yes
     expect H.hostname_is_ip_literal("999.1.1.1") to be yes
 end
 

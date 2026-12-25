@@ -190,12 +190,16 @@ test "final review host-category predicates resist differential SSRF edge forms"
     for each case in ipv6_yes
         expect H.hostname_is_ip_literal(case) to be yes
         expect H.hostname_is_fqdn(case) to be no
-        expect H.hostname_is_numeric_host(case) to be no
+        expect H.hostname_is_numeric_host(case) to be yes
         expect H.hostname_is_single_label(case) to be yes
     end
     set ipv6_no to [":::", "::::", "1:::2", "::1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7::8", "1:2:3:4:5:6:7:8::", "::1.2.3.4:5", "1.2.3.4::", "::ffff:256.0.0.1", "1:2:3:4:5:6:7:1.2.3.4", "[::1", "::1]", "[::1]x", "[::1]..", "fe80::1%eth0", "[fe80::1%25eth0]", "[127.0.0.1]", "[]"]
     for each case in ipv6_no
-        expect H.hostname_is_ip_literal(case) to be no
+        // Syntactically malformed text is uniformly denied by fail-closed
+        // deny-class predicates, while the allow predicate stays no.
+        expect H.hostname_is_ip_literal(case) to be yes
+        expect H.hostname_is_numeric_host(case) to be yes
+        expect H.hostname_is_single_label(case) to be yes
         expect H.hostname_is_fqdn(case) to be no
     end
     // IPv4 dec-octet, legacy leading-zero/octal, mapped-separator and trailing-dot edges.
@@ -206,7 +210,14 @@ test "final review host-category predicates resist differential SSRF edge forms"
         expect H.hostname_is_fqdn(case) to be no
         expect H.hostname_is_single_label(case) to be yes
     end
-    set ipv4_no to ["1.2.3.4..", "1.2.3.4:80", ".1.2.3.4", "example.123", "example.0x7f"]
+    set ipv4_malformed to ["1.2.3.4..", "1.2.3.4:80", ".1.2.3.4"]
+    for each case in ipv4_malformed
+        expect H.hostname_is_ip_literal(case) to be yes
+        expect H.hostname_is_numeric_host(case) to be yes
+        expect H.hostname_is_fqdn(case) to be no
+        expect H.hostname_is_single_label(case) to be yes
+    end
+    set ipv4_no to ["example.123", "example.0x7f"]
     for each case in ipv4_no
         expect H.hostname_is_ip_literal(case) to be no
         expect H.hostname_is_fqdn(case) to be no
@@ -220,7 +231,13 @@ test "final review host-category predicates resist differential SSRF edge forms"
         expect H.hostname_is_fqdn(case) to be no
         expect H.hostname_is_single_label(case) to be yes
     end
-    set numeric_no to ["0x", "0X", "0x.", "0x.1", "1.2.3.0x", "127.0.0.0x", "0xzz", "0x\u00ad", "1..2", ".1", "1.2.3.-4", "example.com", "example.123"]
+    set numeric_malformed to ["1..2", ".1", "1.2.3.-4"]
+    for each case in numeric_malformed
+        expect H.hostname_is_numeric_host(case) to be yes
+        expect H.hostname_is_ip_literal(case) to be yes
+        expect H.hostname_is_single_label(case) to be yes
+    end
+    set numeric_no to ["0x", "0X", "0x.", "0x.1", "1.2.3.0x", "127.0.0.0x", "0xzz", "0x\u00ad", "example.com", "example.123"]
     for each case in numeric_no
         expect H.hostname_is_numeric_host(case) to be no
     end
@@ -241,7 +258,7 @@ test "final review host-category predicates resist differential SSRF edge forms"
     expect H.hostname_is_single_label("LOCALHOST.") to be yes
     expect H.hostname_is_single_label("münchen。") to be yes
     expect H.hostname_is_single_label("a。b") to be no
-    expect H.hostname_is_single_label("\u00ad.") to be no
+    expect H.hostname_is_single_label("\u00ad.") to be yes
     expect H.hostname_is_single_label("[::1]") to be yes
     expect H.hostname_is_single_label(" example.com") to be yes
     expect H.hostname_is_single_label("example.com\u0000") to be yes

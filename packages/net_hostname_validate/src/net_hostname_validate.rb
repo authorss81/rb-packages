@@ -4369,7 +4369,7 @@ module net_hostname_validate
         if umh_codes is nothing then
             give back nothing
         end
-        if length(umh_codes) > NHV_MAX_NFD_CODEPOINTS then
+        if length(umh_codes) > NHV_MAX_MAPPED_CODEPOINTS then
             give back nothing
         end
         set umh_output to []
@@ -4389,7 +4389,7 @@ module net_hostname_validate
                     set umh_output to push(umh_output, umh_code)
                 end
             end
-            if length(umh_output) > NHV_MAX_NFD_CODEPOINTS then
+            if length(umh_output) > NHV_MAX_MAPPED_CODEPOINTS then
                 give back nothing
             end
         end
@@ -4760,6 +4760,12 @@ module net_hostname_validate
                 end
             else
                 if nhv_is_forbidden_code(ulv_code) then
+                    give back no
+                end
+                // Centralize RFC 5892 DISALLOWED/NFKC-instability rejection
+                // here so every caller (U-label and decoded A-label paths)
+                // is fail-closed without duplicating the invariant.
+                if nhv_is_disallowed_code(ulv_code) then
                     give back no
                 end
                 if not nhv_is_idna_pvalid_code(ulv_code) then
@@ -5311,6 +5317,13 @@ module net_hostname_validate
         if nhv_has_host_control_or_whitespace(hcm_name) then
             give back yes
         end
+        // Syntactically malformed or non-canonicalizable textual forms
+        // (empty labels, leading/trailing/double dots, invalid LDH labels,
+        // reserved-hyphen forms, etc.) are malformed for deny-class callers.
+        // hostname_to_ascii() is the canonical syntactic/IDNA validator.
+        if hostname_to_ascii(hcm_name) is nothing then
+            give back yes
+        end
         give back no
     end
 
@@ -5614,6 +5627,76 @@ module net_hostname_validate
         give back no
     end
 
+    to nhv_host_class_form_matches(form, class_kind)
+        if form is nothing then
+            give back no
+        end
+        if not is_text(form) then
+            give back no
+        end
+        set hcf_body to nhv_strip_trailing_dot(form)
+        if class_kind is "ip_literal" then
+            give back nhv_deny_ip_or_numeric_text(hcf_body)
+        end
+        give back nhv_numeric_host_body_ok(hcf_body)
+    end
+
+    to nhv_host_class_map_text(hcm_text)
+        // Apply UTS46 mapping per label so the per-label input complexity
+        // bound is enforced consistently for multi-label hosts whose total
+        // code point count exceeds NHV_MAX_LABEL_INPUT_CODEPOINTS. Mapping
+        // the whole hostname at once would silently skip the mapped-form
+        // classification path for ordinary long multi-label names.
+        if not is_text(hcm_text) then
+            give back nothing
+        end
+        if length(hcm_text) > NHV_MAX_INPUT_OCTETS then
+            give back nothing
+        end
+        if length(bytes_from_text(hcm_text)) > NHV_MAX_INPUT_OCTETS then
+            give back nothing
+        end
+        if not nhv_utf8_valid_text(hcm_text) then
+            give back nothing
+        end
+        set hcm_folded to nhv_fold_uts46_full_stops(hcm_text)
+        set hcm_parts to split(hcm_folded, ".")
+        set hcm_out to []
+        for each hcm_part in hcm_parts
+            if length(hcm_part) is 0 then
+                set hcm_out to push(hcm_out, "")
+            else
+                set hcm_mapped_part to nhv_uts46_map_text(hcm_part)
+                if hcm_mapped_part is nothing then
+                    give back nothing
+                end
+                set hcm_out to push(hcm_out, hcm_mapped_part)
+            end
+        end
+        give back join(hcm_out, ".")
+    end
+
+    to nhv_host_class_matches_any_form(name, class_kind)
+        // Single canonical classification pipeline: inspect raw text, the
+        // per-label UTS46-mapped text (compatibility characters such as
+        // fullwidth digits or brackets fold into ASCII IP/numeric forms), and
+        // the full per-label ASCII conversion for labels beyond the
+        // single-pass bound. Keep raw and mapped checks ordered so cheap
+        // forms short-circuit before the full hostname_to_ascii pipeline runs.
+        if nhv_host_class_form_matches(name, class_kind) then
+            give back yes
+        end
+        set hcm_mapped to nhv_host_class_map_text(name)
+        if nhv_host_class_form_matches(hcm_mapped, class_kind) then
+            give back yes
+        end
+        set hcm_ascii to hostname_to_ascii(name)
+        if nhv_host_class_form_matches(hcm_ascii, class_kind) then
+            give back yes
+        end
+        give back no
+    end
+
     to hostname_is_ip_literal(name)
         if not is_text(name) then
             // Fail-closed deny-class predicate: malformed and non-text inputs
@@ -5626,34 +5709,7 @@ module net_hostname_validate
             // control, or whitespace-padded input cannot be proven safe.
             give back yes
         end
-        set hil_body to nhv_strip_trailing_dot(name)
-        if nhv_deny_ip_or_numeric_text(hil_body) then
-            give back yes
-        end
-        // Also classify the UTS46-mapped Unicode form. Compatibility
-        // characters (for example fullwidth digits or fullwidth brackets)
-        // fold into ordinary ASCII addresses ("１２７.０.０.１" ->
-        // "127.0.0.1", "［::1］" -> "[::1]"), so inspecting only the raw
-        // text would let callers using this predicate as an SSRF blocklist be
-        // bypassed.
-        set hil_mapped to nhv_uts46_map_text(name)
-        if hil_mapped is not nothing then
-            set hil_mapped_body to nhv_strip_trailing_dot(hil_mapped)
-            if nhv_deny_ip_or_numeric_text(hil_mapped_body) then
-                give back yes
-            end
-        end
-        // Also classify the canonical ASCII hostname form so names that only
-        // map under the full per-label pipeline (e.g. longer multi-label
-        // names beyond the single UTS46 map bound) are still detected.
-        set hil_ascii to hostname_to_ascii(name)
-        if hil_ascii is not nothing then
-            set hil_ascii_body to nhv_strip_trailing_dot(hil_ascii)
-            if nhv_deny_ip_or_numeric_text(hil_ascii_body) then
-                give back yes
-            end
-        end
-        give back no
+        give back nhv_host_class_matches_any_form(name, "ip_literal")
     end
 
     to hostname_is_numeric_host(name)
@@ -5666,31 +5722,7 @@ module net_hostname_validate
             // control, or whitespace-padded input cannot be proven non-numeric.
             give back yes
         end
-        set nh_body to nhv_strip_trailing_dot(name)
-        if nhv_numeric_host_body_ok(nh_body) then
-            give back yes
-        end
-        // Compatibility characters can fold to a numeric/hex/octal host in
-        // ASCII form (for example "０ｘ７ｆ.０.０.１" -> "0x7f.0.0.1").
-        // Classify the UTS46-mapped form too so this predicate cannot be
-        // bypassed as an SSRF guard.
-        set nh_mapped to nhv_uts46_map_text(name)
-        if nh_mapped is not nothing then
-            set nh_canon to nhv_strip_trailing_dot(nh_mapped)
-            if nhv_numeric_host_body_ok(nh_canon) then
-                give back yes
-            end
-        end
-        // Also classify the canonical ASCII hostname form for names beyond
-        // the single-pass UTS46 map bound.
-        set nh_ascii to hostname_to_ascii(name)
-        if nh_ascii is not nothing then
-            set nh_canon_ascii to nhv_strip_trailing_dot(nh_ascii)
-            if nhv_numeric_host_body_ok(nh_canon_ascii) then
-                give back yes
-            end
-        end
-        give back no
+        give back nhv_host_class_matches_any_form(name, "numeric_host")
     end
 
     to hostname_is_single_label(name)
@@ -5738,10 +5770,12 @@ module net_hostname_validate
         if nhv_host_class_input_malformed(name) then
             give back no
         end
-        if hostname_is_ip_literal(name) then
+        // Classify exact forms directly instead of composing the fail-closed
+        // deny wrappers (which can only return their named class here).
+        if nhv_host_class_matches_any_form(name, "ip_literal") then
             give back no
         end
-        if hostname_is_numeric_host(name) then
+        if nhv_host_class_matches_any_form(name, "numeric_host") then
             give back no
         end
         set fq_ascii to hostname_to_ascii(name)
@@ -5908,10 +5942,10 @@ module net_hostname_validate
         if not ssrf_suffix_policy.ok then
             give back yes
         end
-        if hostname_is_ip_literal(name) then
+        if nhv_host_class_matches_any_form(name, "ip_literal") then
             give back yes
         end
-        if hostname_is_numeric_host(name) then
+        if nhv_host_class_matches_any_form(name, "numeric_host") then
             give back yes
         end
         if not hostname_is_fqdn(name) then
@@ -5942,6 +5976,13 @@ module net_hostname_validate
 
     to nhv_strict_input_guard(sig_name)
         if not is_text(sig_name) then
+            give back nothing
+        end
+        // Empty input is malformed for every strict predicate: it is neither
+        // a valid IP literal, numeric host, single label, FQDN, nor a
+        // canonicalizable hostname. Return nothing (not yes/no) uniformly so
+        // strict callers can distinguish malformed from class membership.
+        if length(sig_name) is 0 then
             give back nothing
         end
         if not nhv_text_within_octet_limit(sig_name, NHV_MAX_INPUT_OCTETS) then
@@ -6035,7 +6076,15 @@ module net_hostname_validate
         if nhs_guard is nothing then
             give back nothing
         end
-        if hostname_is_numeric_host(name) then
+        // Strict typed classifiers preserve exact class semantics: malformed
+        // hostname syntax is not silently promoted into the numeric class by
+        // the legacy deny wrapper's fail-closed guard.
+        if hostname_to_ascii(name) is nothing then
+            give back no
+        end
+        // Consume the exact class pipeline directly rather than the
+        // fail-closed deny wrapper.
+        if nhv_host_class_matches_any_form(name, "numeric_host") then
             give back yes
         end
         give back no
@@ -6046,10 +6095,27 @@ module net_hostname_validate
         if sls_guard is nothing then
             give back nothing
         end
-        if hostname_is_single_label(name) then
-            give back yes
+        set sls_ascii to hostname_to_ascii(name)
+        if sls_ascii is nothing then
+            give back no
         end
-        give back no
+        // Exact typed single-label classification: IP literals and numeric
+        // hosts are distinct classes, never single-label names, and the
+        // fail-closed deny wrappers must not be consulted here.
+        if nhv_host_class_matches_any_form(name, "ip_literal") then
+            give back no
+        end
+        if nhv_host_class_matches_any_form(name, "numeric_host") then
+            give back no
+        end
+        set sls_body to nhv_strip_trailing_dot(sls_ascii)
+        if length(sls_body) is 0 then
+            give back no
+        end
+        if contains(sls_body, ".") then
+            give back no
+        end
+        give back yes
     end
 
     to hostname_is_fqdn_strict(name)
@@ -6078,6 +6144,8 @@ module net_hostname_validate
         // Immutable provenance metadata for the generated Unicode snapshot.
         give back {
             version: NHV_UNICODE_VERSION,
+            unicode_version: NHV_UNICODE_VERSION,
+            source: NHV_UNICODE_DATA_SOURCE,
             data_source: NHV_UNICODE_DATA_SOURCE,
             lower: NHV_UNICODE_TABLE_COUNTS.nhv_lower,
             cased: NHV_UNICODE_TABLE_COUNTS.nhv_cased,
@@ -6640,6 +6708,8 @@ module net_hostname_validate
         give back nhv_table_checksums_copy(tcs_value)
     end
 
-    // Public production API plus the documented deterministic test seams.
-    export hostname_normalize, hostname_is_valid, hostname_split_labels, hostname_to_ascii, hostname_unicode_version, hostname_unicode_provenance, hostname_is_valid_ip_literal, hostname_is_ipv4_like_syntax, hostname_is_numeric_host_strict, hostname_is_single_label_strict, hostname_is_fqdn_strict, hostname_is_ssrf_denied_strict, hostname_is_fqdn, hostname_is_ip_literal, hostname_is_numeric_host, hostname_is_single_label, hostname_is_ssrf_denied, hostname_is_ssrf_denied_with_suffixes, hostname_ssrf_default_suffixes, hostname_test_unicode_mapping_integrity, hostname_test_utf8_bytes_valid, hostname_test_char_code_from_bytes, hostname_test_unicode_lowercase, hostname_test_char_code, hostname_test_codepoints, hostname_test_unicode_table_checksums, nhv_nfd_row, nhv_uts46_multi_row
+    // Public production API plus deterministic test/review seams used by the
+    // hardening suite. Table-row helpers return independent copies so callers
+    // cannot mutate live Unicode tables.
+    export hostname_normalize, hostname_is_valid, hostname_split_labels, hostname_to_ascii, hostname_unicode_version, hostname_unicode_provenance, hostname_is_valid_ip_literal, hostname_is_ipv4_like_syntax, hostname_is_numeric_host_strict, hostname_is_single_label_strict, hostname_is_fqdn_strict, hostname_is_ssrf_denied_strict, hostname_is_fqdn, hostname_is_ip_literal, hostname_is_numeric_host, hostname_is_single_label, hostname_is_ssrf_denied, hostname_is_ssrf_denied_with_suffixes, hostname_ssrf_default_suffixes, hostname_test_unicode_table_checksums, hostname_test_utf8_bytes_valid, hostname_test_char_code, hostname_test_codepoints, hostname_test_char_code_from_bytes, hostname_test_unicode_lowercase, hostname_test_unicode_mapping_integrity, nhv_uts46_multi_row, nhv_nfd_row
 end

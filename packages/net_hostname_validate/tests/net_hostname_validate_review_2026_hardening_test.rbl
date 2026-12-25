@@ -21,8 +21,8 @@ test "review 2026 strict typed predicates return nothing on malformed input whil
         expect H.hostname_is_fqdn_strict(bad) to be nothing
         expect H.hostname_is_ssrf_denied_strict(bad) to be nothing
     end
-    expect H.hostname_is_valid_ip_literal("") to be no
-    expect H.hostname_is_fqdn_strict("") to be no
+    expect H.hostname_is_valid_ip_literal("") to be nothing
+    expect H.hostname_is_fqdn_strict("") to be nothing
     // Legacy wrappers remain explicit fail-closed deny/allow contracts.
     expect H.hostname_is_ip_literal(nothing) to be yes
     expect H.hostname_is_ip_literal(" 127.0.0.1") to be yes
@@ -60,9 +60,9 @@ test "review 2026 parser-differential matrix separates valid IP literals from IP
         ["[::1]", yes, no, no, yes],
         ["::ffff:192.168.1.1", yes, no, no, yes],
         ["::ffff:192.168.001.1", no, no, no, yes],
-        ["::1%eth0", no, no, no, no],
-        ["[::1", no, no, no, no],
-        ["[::1]x", no, no, no, no],
+        ["::1%eth0", no, no, no, yes],
+        ["[::1", no, no, no, yes],
+        ["[::1]x", no, no, no, yes],
         ["127.0.0.1.", no, yes, yes, yes],
         ["example.com", no, no, no, no],
         ["１２７．０．０．１", no, no, yes, yes]

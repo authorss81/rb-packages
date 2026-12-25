@@ -60,8 +60,8 @@ test "slice9 hostname_is_ip_literal detects mapped separators and rejects bad fo
     expect net_hostname_validate.hostname_is_ip_literal("[ABCD::EF01].") to be yes
     // Leading-zero/legacy IPv4 octets fail closed as IP-like even after mapping.
     expect net_hostname_validate.hostname_is_ip_literal("01。2。3。4") to be yes
-    expect net_hostname_validate.hostname_is_ip_literal("::ffff:256.0.0.0") to be no
-    expect net_hostname_validate.hostname_is_ip_literal("[ABCD::EF01") to be no
+    expect net_hostname_validate.hostname_is_ip_literal("::ffff:256.0.0.0") to be yes
+    expect net_hostname_validate.hostname_is_ip_literal("[ABCD::EF01") to be yes
 end
 
 test "slice9 hostname_is_numeric_host classifies mapped dots and malformed tails"
@@ -86,8 +86,8 @@ test "slice9 hostname_is_single_label handles mapped trailing dots and mapped fa
     expect net_hostname_validate.hostname_is_single_label("münchen。") to be yes
     expect net_hostname_validate.hostname_is_single_label("ẞ.") to be yes
     expect net_hostname_validate.hostname_is_single_label("a。b") to be no
-    expect net_hostname_validate.hostname_is_single_label("\u00AD.") to be no
-    expect net_hostname_validate.hostname_is_single_label("a．\u00AD") to be no
+    expect net_hostname_validate.hostname_is_single_label("\u00AD.") to be yes
+    expect net_hostname_validate.hostname_is_single_label("a．\u00AD") to be yes
 end
 
 test "slice9 hostname_is_fqdn handles mapped separators and numeric tails"

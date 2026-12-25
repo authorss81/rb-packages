@@ -57,16 +57,16 @@ end
 test "hostname_is_ip_literal rejects hostnames and fails closed on malformed inputs"
     import net_hostname_validate as H
     expect H.hostname_is_ip_literal(nothing) to be yes
-    expect H.hostname_is_ip_literal("") to be no
+    expect H.hostname_is_ip_literal("") to be yes
     expect H.hostname_is_ip_literal("example.com") to be no
-    expect H.hostname_is_ip_literal("[::1") to be no
+    expect H.hostname_is_ip_literal("[::1") to be yes
     expect H.hostname_is_ip_literal("999.1.1.1") to be yes
 end
 
 test "hostname_is_numeric_host rejects dns names and fails closed on malformed inputs"
     import net_hostname_validate as H
     expect H.hostname_is_numeric_host(nothing) to be yes
-    expect H.hostname_is_numeric_host("") to be no
+    expect H.hostname_is_numeric_host("") to be yes
     expect H.hostname_is_numeric_host("example.com") to be no
     expect H.hostname_is_numeric_host("0x") to be no
     expect H.hostname_is_numeric_host("1.2.3.4.5") to be yes
@@ -75,9 +75,9 @@ end
 test "hostname_is_single_label rejects fqdn and fails closed on malformed inputs"
     import net_hostname_validate as H
     expect H.hostname_is_single_label(nothing) to be yes
-    expect H.hostname_is_single_label("") to be no
+    expect H.hostname_is_single_label("") to be yes
     expect H.hostname_is_single_label("example.com") to be no
-    expect H.hostname_is_single_label("-bad") to be no
+    expect H.hostname_is_single_label("-bad") to be yes
     expect H.hostname_is_single_label("a.") to be yes
 end
 

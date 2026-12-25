@@ -70,9 +70,9 @@ test "slice8 hostname_is_ip_literal pins uncompressed and weighted-compression e
     expect net_hostname_validate.hostname_is_ip_literal("1:2:3:4:5::1.2.3.4") to be yes
     // Seven explicit groups plus an IPv4 tail (weight two) overflows the eight
     // group address space even with compression.
-    expect net_hostname_validate.hostname_is_ip_literal("1:2:3:4:5:6:7::1.2.3.4") to be no
-    expect net_hostname_validate.hostname_is_ip_literal("[::1]]") to be no
-    expect net_hostname_validate.hostname_is_ip_literal("[127.0.0.1]") to be no
+    expect net_hostname_validate.hostname_is_ip_literal("1:2:3:4:5:6:7::1.2.3.4") to be yes
+    expect net_hostname_validate.hostname_is_ip_literal("[::1]]") to be yes
+    expect net_hostname_validate.hostname_is_ip_literal("[127.0.0.1]") to be yes
 end
 
 test "slice8 hostname_is_numeric_host pins hex edge and over-bound fail-closed"
@@ -97,5 +97,5 @@ test "slice8 hostname_is_single_label pins bracket, trailing-dot, and mapped-nam
     expect net_hostname_validate.hostname_is_single_label("A\u00ADB.") to be yes
     expect net_hostname_validate.hostname_is_single_label("a.b.") to be no
     expect net_hostname_validate.hostname_is_single_label("[::1]") to be yes
-    expect net_hostname_validate.hostname_is_single_label("\u00AD.example") to be no
+    expect net_hostname_validate.hostname_is_single_label("\u00AD.example") to be yes
 end
