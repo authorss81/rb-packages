@@ -28,10 +28,14 @@ offsets. Text and byte-list inputs are both rejected above a documented 1 MiB
 Raw inputs are validated once per call. For high-volume sequential decoding,
 construct a validated immutable view once with `buffer_view(data)` (or its
 alias `validate_buffer(data)`): validation and text-to-UTF-8 conversion happen
-once in O(n), and each subsequent read through the view has O(1) validation
-overhead, so decoding N one-byte VINTs from one view is O(n) total rather than
-O(n²). Raw text is reconverted and raw lists are revalidated on every call, so
-pass a view or a byte list rather than repeating raw text reads.
+once in O(n). Each later read validates constant-size handle metadata plus any
+supplied `data`/`bytes`/`buffer` alias bytes against the canonical snapshot;
+that alias work is linear in the supplied alias bytes but bounded by the
+1 MiB per-alias cap and the 96-alias per-call work budget, so it is not
+claimed O(1) when large aliases are attached. Reads whose presented record
+omits alias fields need only constant-size metadata checks. Raw text is
+reconverted and raw lists are revalidated on every call, so pass a view or a
+byte list rather than repeating raw text reads.
 
 ## How an EBML VINT is laid out
 
@@ -78,69 +82,84 @@ An optional second options record `{scope: "document-a"}` (or
 `{session: "parse-1"}`) namespaces the bounded view registry for one document
 or parse session. `validate_buffer(data, options)` accepts the same options.
 Handle tokens are bearer capabilities used by decode and lifecycle operations,
-derived from required host CSPRNG entropy (`uuid_generate()` version-4 samples).
-Deterministic or entropy-free hosts must supply their own high-entropy
-`{secret: "..."}` in the options record; without either, registration fails
-closed. Caller secrets MUST be generated from a host CSPRNG (for example at
-least 16 random bytes encoded as text) and are validated as 32 to 256
+always derived with fresh host CSPRNG entropy (`uuid_generate()` version-4
+samples). Hosts without a working CSPRNG fail closed. An optional caller
+`{secret: "..."}` in the options record is additional keying combined with
+host entropy, never the sole entropy source, and is validated as 32 to 256
 characters with at least 12 distinct characters, no character exceeding half
 the secret, and no repeated shorter pattern. Keep live handle records
 confidential.
 
 Every decoder and `is_unknown_size` accepts a view in place of its buffer
-argument. Decoders that receive a bound live handle perform O(1) metadata
-validation of scope, token, binding, length, flags, and constant-size
-witnesses, then decode the registry's private canonical snapshot. They never
-hash or scan supplied alias bytes, so repeated reads stay O(1) even when large
-aliases are attached; a same-length forged alias can never override the
-canonical snapshot. `verify_view` performs the deep, bounded iterative
-comparison of every supplied `data`/`bytes`/`buffer` alias against that
-snapshot and rejects forged or contradictory aliases; `detach_view` and
-`redact_view` apply the same deep check before mutating live state. Alias
-validation is iterative and bounded by a per-call work budget (96 alias
-validations) as well as the 8-level nesting cap, preventing exponential work
-amplification. A tokenless view-shaped record is the explicit unvalidated path:
-all supplied aliases, length/size witnesses, scope/session metadata, flags and
-optional binding are validated and must agree. `verify_view` requires a
-view-shaped record and returns `ok: no` for raw text, lists, numbers, or other
-non-handle values. A consistent tokenless record is reported only as a
-content-only result (`ok: no, verified: no, registered: no, content_only: yes,
-content_valid: yes`); only a live registered token can produce
-`ok: yes, verified: yes, registered: yes, content_only: no`. Caller-supplied
-secrets and scope/session labels are validated with bounded UTF-8 byte checks
-and malformed text fails as a package `Runtime` error rather than escaping as
-a host exception.
+argument. Decoders that receive a bound live handle validate constant-size
+metadata (scope, token, binding, length, flags, and any witness fields) and
+then decode the registry's private canonical snapshot. Supplied
+`data`/`bytes`/`buffer` alias fields are strictly revalidated and compared
+against that snapshot on every call; this alias work is linear in the
+supplied alias bytes but bounded by the 1 MiB per-alias input cap and the
+96-alias per-call work budget, and a same-length forged alias can never
+override the canonical snapshot. Repeated reads with large attached aliases
+therefore remain correct and bounded, not O(1); reads without supplied alias
+fields need only constant-size metadata checks. `verify_view` performs the
+deep, bounded iterative comparison of every supplied `data`/`bytes`/`buffer`
+alias against that snapshot and rejects forged or contradictory aliases;
+`detach_view` and `redact_view` apply the same deep check before mutating
+live state. The default record returned by `buffer_view` includes `data`,
+`bytes`, and `buffer` aliases, so each read of that full record performs the
+bounded alias comparison described above; callers should account for that
+work when large buffers are presented as full aliases. Alias validation is
+iterative and bounded by a per-call work budget (96 alias validations) as well
+as the 8-level nesting cap, preventing exponential work amplification. A tokenless view-shaped record is the
+explicit unvalidated path: all supplied aliases, length/size witnesses,
+scope/session metadata, flags and optional binding are validated and must
+agree. `verify_view` requires a view-shaped record and returns `ok: no` for
+raw text, lists, numbers, or other non-handle values. A consistent tokenless
+record is reported only as a content-only result (`ok: no, verified: no,
+registered: no, content_only: yes, content_valid: yes`); only a live
+registered token can produce `ok: yes, verified: yes, registered: yes,
+content_only: no`. Caller-supplied secrets and scope/session labels are
+validated with bounded UTF-8 byte checks and malformed text fails as a
+package `Runtime` error rather than escaping as a host exception. Bound
+views containing arbitrary bytes (including non-VINT bytes at offset 0) are
+valid containers: only records that actually carry VINT witness or cursor
+fields are reconciled as VINT records.
 
 The package keeps a bounded process-local handle cache (at most 64 live
 non-cursor views per scope, 512 entries globally, and 32 MiB total snapshot
 bytes split evenly between 16 MiB view and 16 MiB cursor budgets, with a
 4 MiB per-scope quota for each kind). **Handle tokens are bearer
-capabilities**: they are derived from host CSPRNG entropy or a caller-supplied
-secret, authorize lifecycle and decode operations, and must be kept
-confidential. Scopes and caller secrets are cache/trust partitions: eviction
-only reclaims entries in the requesting scope and secret partition (first the
-scope's oldest non-cursor views for per-scope quotas, then its own oldest
-entries on global pressure). Registration never evicts a live handle from
-another scope or secret partition, even when the global budget is full; it
-fails closed so callers release or clear their own handles instead. Scope
-cleanup is capability-bound: `clear_registry({scope: "...", secret: "..."})`
-(or `session`) or a live same-scope `token`/`capability` from that scope and
-partition is required, and only matching entries are cleared. Bare scope text
-and unauthenticated records are rejected, so one caller cannot clear or probe
-another tenant's handles. Release individual handles with their bearer tokens
-or clear each partition explicitly. `registry_stats(scope)` reports totals
-without mutating anything.
+capabilities**: they are always derived from host CSPRNG entropy (plus
+optional caller-secret keying), authorize lifecycle and decode operations,
+and must be kept confidential. Scopes and caller secrets are cache/trust
+partitions: per-scope quotas evict only the requesting scope and secret
+partition's oldest non-cursor views, while shared global pressure reclaims
+only entries in the requesting scope and secret partition and otherwise
+fails closed when other tenants hold the shared budget. This keeps shared
+budgets bounded without allowing one tenant to destroy another tenant's live
+capability through eviction. Scopes still isolate cleanup and token
+authorization. Scope cleanup is capability-bound:
+`clear_registry({scope: "...", secret: "..."})` (or `session`) or a live
+same-scope `token`/`capability` from that scope and partition is required,
+and only matching entries are cleared. Bare scope text and unauthenticated
+records are rejected, so one caller cannot clear or probe another tenant's
+handles. Release individual handles with their bearer tokens or clear each
+partition explicitly. `registry_stats(scope)` reports totals without
+mutating anything.
 **Concurrency and reentrancy:** pure decode and validation paths are
 stateless and take no module-global guard or shared work budget, so unguarded
 reads cannot block or race each other. Only operations that mutate the
-registry, issuance serial, or cursor state acquire the fail-closed token+epoch
-mutation lease; concurrent or reentrant mutations are rejected with a package
-Runtime error instead of interleaving between preflight and commit. The lease
-is released on success or failure, and a lease cleanup that detects a race
-raises instead of silently reporting success. `debug_guard_probe()` verifies
-that a nested mutation-lease acquisition is rejected. Unknown,
+registry, issuance serial, or cursor state acquire the fail-closed mutation
+lease: a process-unique host atomic O_CREAT|O_EXCL lock file plus token+epoch
+ownership. Concurrent or reentrant mutations are rejected with a package
+Runtime error instead of interleaving between preflight and commit. The lock
+and lease are released on success or failure, contention never removes another
+holder's lock, and a lease cleanup that detects a race raises instead of
+silently reporting success. `debug_guard_probe()` verifies
+that a nested mutation-lease acquisition is rejected, and
+`debug_guard_race_probe()` deterministically exercises the raced-begin path to
+confirm ownership is cleared so later mutations proceed. Unknown,
 evicted, detached, or redacted tokens fail closed on decode, and wrong-scope
-tokens are reported identically to absent tokens. Revocation is physical: `detach_view` (optional `{secret: "..."}` for deterministic hosts), `redact_view`, and
+tokens are reported identically to absent tokens. Revocation is physical: `detach_view` (optional `{secret: "..."}` capability binding), `redact_view`, and
 `release_view(value)` (alias `release_handle`) remove the matching entry and
 free its slot and snapshot bytes immediately instead of retaining tombstones.
 `verify_view` never raises: malformed, non-handle, wrong-scope, detached,
@@ -152,14 +171,17 @@ Sequential cursor handles (`vint_cursor` / `element_id_cursor`) accept the same
 options, defaulting the scope to `"cursor"`.
 Cursor handles are scoped: view-cache pressure never drops a live cursor,
 per-scope cursor quotas stay fail-closed, and global cursor pressure reclaims
-only the requesting scope and secret partition's oldest cursor, never another
-scope's live handles. Cross-scope cursor tokens fail closed and `cursor_next`
-requires a binding that matches the live registry entry. `release_cursor(cursor)` physically removes a cursor so the 128-per-scope
-and 512-global cursor budgets are reusable; releasing an already-removed handle is idempotent and reports
-`released: no`.
+only the requesting scope and secret partition's oldest cursor, failing
+closed when other tenants hold the shared budget. Cross-scope cursor tokens
+fail closed and `cursor_next` requires a binding that matches the live
+registry entry. `release_cursor(cursor)` physically removes a cursor so the
+128-per-scope and 512-global cursor budgets are reusable; releasing an
+already-removed handle is idempotent and reports `released: no`.
 
-Using a view is the way to decode sequentially in O(1) per read after one O(n)
-setup pass:
+Using a view performs the one-time O(n) input validation/UTF-8 conversion up
+front; each later read validates constant-size metadata plus any supplied
+alias bytes against the canonical snapshot (bounded by the input caps and
+work budget, not claimed O(1) when large aliases are attached):
 
 ```redblue
 set bytes to E.write_vint(1) + E.write_vint(2)

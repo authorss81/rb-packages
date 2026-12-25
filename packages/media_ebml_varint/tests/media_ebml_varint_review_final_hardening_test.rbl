@@ -1,6 +1,6 @@
 // Final review hardening regressions for media_ebml_varint:
 // fail-closed verify_view, bounded nested-handle recursion, scoped
-// non-evicting cursors, and isolation of the global view registry cap.
+// non-evicting cursors, and isolated fail-closed global view registry caps.
 
 test "verify_view returns ok: no instead of raising on malformed handles"
     import media_ebml_varint to E
@@ -220,21 +220,23 @@ test "global registry pressure fails closed without evicting other scopes"
         set filler to E.buffer_view([255], {scope: "filler-" + to_text(index % 10), secret: secret})
         set index to index + 1
     end
-    // A new tenant may take the final free slot but global pressure never
-    // evicts a live handle from an unrelated scope.
+    // A new tenant may take the final free slot.
     set protected_view to E.buffer_view([128, 129], {scope: "protected-tenant", secret: secret})
     expect E.verify_view(protected_view).ok to be yes
     expect E.read_vint_at(protected_view, 1).value to be 1
-    set caught_full to no
-    set full_message to ""
+    expect E.registry_stats().total to be 512
+    // At global capacity a fresh tenant must fail closed and preserve the
+    // protected view instead of reclaiming another trust partition's handle.
+    set fresh_caught to no
+    set fresh_message to ""
     try
         set fresh to E.buffer_view([191], {scope: "fresh-tenant-at-cap", secret: secret})
     catch error of Runtime failure
-        set caught_full to yes
-        set full_message to to_text(failure.message)
+        set fresh_caught to yes
+        set fresh_message to to_text(failure.message)
     end
-    expect caught_full to be yes
-    expect contains(full_message, "media_ebml_varint:") to be yes
+    expect fresh_caught to be yes
+    expect contains(fresh_message, "media_ebml_varint:") to be yes
     expect E.verify_view(protected_view).ok to be yes
     // Bare global cleanup is still rejected without mutating live handles.
     set caught_global to no
@@ -250,4 +252,5 @@ test "global registry pressure fails closed without evicting other scopes"
         set ignored_clear_scope to E.clear_registry({scope: clear_scope, secret: secret})
     end
     expect E.verify_view(protected_view).ok to be no
+    expect E.registry_stats().total to be 0
 end

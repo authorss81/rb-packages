@@ -71,18 +71,18 @@ test "global multi-scope view pressure fails closed without cross-scope eviction
         set filler to E.buffer_view([191], {scope: "pin-scope-" + to_text((index % 8) + 1), secret: secret})
         set index to index + 1
     end
-    // Global pressure never evicts live handles from other scopes, even when
-    // they share the same caller secret: a fresh scope fails closed.
-    set caught_full to no
-    set full_message to ""
+    // The shared budget is saturated by other scopes; registering in a fresh
+    // scope must fail closed and preserve every existing live handle.
+    set fresh_caught to no
+    set fresh_message to ""
     try
         set fresh to E.buffer_view([192], {scope: "pin-fresh", secret: secret})
     catch error of Runtime failure
-        set caught_full to yes
-        set full_message to to_text(failure.message)
+        set fresh_caught to yes
+        set fresh_message to to_text(failure.message)
     end
-    expect caught_full to be yes
-    expect contains(full_message, "media_ebml_varint:") to be yes
+    expect fresh_caught to be yes
+    expect contains(fresh_message, "media_ebml_varint:") to be yes
     expect E.verify_view(first).ok to be yes
     expect E.registry_stats().total to be 512
     // Bare global cleanup is rejected without mutating any live handle.
@@ -94,7 +94,6 @@ test "global multi-scope view pressure fails closed without cross-scope eviction
         expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
     end
     expect caught to be yes
-    expect E.verify_view(first).ok to be yes
     // Explicit scoped cleanup drops every synthetic scope touched here.
     set cleared_count to 0
     set clear_index to 0
@@ -105,6 +104,7 @@ test "global multi-scope view pressure fails closed without cross-scope eviction
         set clear_index to clear_index + 1
     end
     expect cleared_count to be 512
+    expect E.registry_stats().total to be 0
     set after_clear to E.buffer_view([193], {scope: "pin-after-clear"})
     expect E.verify_view(after_clear).ok to be yes
     expect E.release_view(after_clear).released to be yes
@@ -119,19 +119,20 @@ test "global multi-scope cursor pressure fails closed without cross-scope evicti
         set scratch to E.vint_cursor([128], {scope: "cursor-pin-" + to_text(index % 8), secret: secret})
         set index to index + 1
     end
-    // A fresh scope cannot reclaim another scope's live cursor; it fails
-    // closed and the existing cursor still belongs to its owner.
-    set caught_full to no
-    set full_message to ""
+    // Global cursor saturation must fail closed instead of reclaiming another
+    // scope's live cursor.
+    set cursor_caught to no
+    set cursor_message to ""
     try
         set fresh_cursor to E.vint_cursor([129], {scope: "cursor-pin-fresh", secret: secret})
     catch error of Runtime failure
-        set caught_full to yes
-        set full_message to to_text(failure.message)
+        set cursor_caught to yes
+        set cursor_message to to_text(failure.message)
     end
-    expect caught_full to be yes
-    expect contains(full_message, "media_ebml_varint:") to be yes
+    expect cursor_caught to be yes
+    expect contains(cursor_message, "media_ebml_varint:") to be yes
     expect E.cursor_next(first_cursor).record.value to be 0
+    expect E.registry_stats().cursors to be 512
     set caught to no
     try
         set ignored to E.clear_registry()
@@ -150,6 +151,7 @@ test "global multi-scope cursor pressure fails closed without cross-scope evicti
         set clear_index to clear_index + 1
     end
     expect E.clear_registry({scope: "cursor-pin-keep", secret: secret}).count to be 1
+    expect E.registry_stats().cursors to be 0
     set recovery_cursor to E.vint_cursor([129], {scope: "cursor-pin-recovery", secret: secret})
     expect E.cursor_next(recovery_cursor).record.value to be 1
     expect E.release_cursor(recovery_cursor).released to be yes

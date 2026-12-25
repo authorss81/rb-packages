@@ -1,6 +1,6 @@
 // Review round-16 hardening regressions:
-// - multi-scope global quota pressure fails closed without evicting live
-//   handles from another scope; cleanup reliably reclaims capacity
+// - multi-scope global quota pressure fails closed without evicting another
+//   tenant's handle; scoped cleanup reliably reclaims capacity
 // - scoped cleanup reclaims every entry and restarts clean accounting
 // - wrong-scope and absent tokens are indistinguishable error oracles
 // - empty-buffer is_unknown_size validates offsets and widths before "no"
@@ -17,18 +17,18 @@ test "multi-scope view pressure fails closed and cleanup restores capacity"
         set index to index + 1
     end
     expect E.registry_stats().total to be 512
-    // Eight synthetic scopes exhausted the global count. A fresh scope fails
-    // closed instead of evicting another scope's live handles.
-    set caught_full to no
-    set full_message to ""
+    // Eight synthetic scopes exhausted the global count. A fresh scope must
+    // fail closed rather than reclaim another scope's live capability.
+    set caught_fresh to no
+    set fresh_message to ""
     try
         set fresh to E.buffer_view([191], {scope: "r16-star-v-fresh", secret: secret})
     catch error of Runtime failure
-        set caught_full to yes
-        set full_message to to_text(failure.message)
+        set caught_fresh to yes
+        set fresh_message to to_text(failure.message)
     end
-    expect caught_full to be yes
-    expect contains(full_message, "media_ebml_varint:") to be yes
+    expect caught_fresh to be yes
+    expect contains(fresh_message, "media_ebml_varint:") to be yes
     expect E.verify_view(first_filler).ok to be yes
     expect E.registry_stats().total to be 512
     // Explicit cleanup of every touched scope reclaims all entries.
@@ -39,10 +39,10 @@ test "multi-scope view pressure fails closed and cleanup restores capacity"
         set clear_index to clear_index + 1
     end
     expect E.registry_stats().total to be 0
-    set fresh to E.buffer_view([191], {scope: "r16-star-v-fresh", secret: secret})
-    expect E.verify_view(fresh).ok to be yes
-    expect E.is_unknown_size(fresh) to be no
-    expect E.read_vint(fresh, 0) to be 63
+    set fresh_after to E.buffer_view([191], {scope: "r16-star-v-fresh", secret: secret})
+    expect E.verify_view(fresh_after).ok to be yes
+    expect E.is_unknown_size(fresh_after) to be no
+    expect E.read_vint(fresh_after, 0) to be 63
     expect E.clear_registry({scope: "r16-star-v-fresh", secret: secret}).count to be 1
 end
 
@@ -56,16 +56,18 @@ test "multi-scope cursor pressure fails closed and cleanup restores capacity"
         set index to index + 1
     end
     expect E.registry_stats().cursors to be 512
-    set caught_full to no
-    set full_message to ""
+    // Global cursor pressure must fail closed instead of evicting another
+    // scope's live cursor capability.
+    set caught_fresh to no
+    set fresh_message to ""
     try
         set fresh_cursor to E.vint_cursor([129], {scope: "r16-star-c-fresh", secret: secret})
     catch error of Runtime failure
-        set caught_full to yes
-        set full_message to to_text(failure.message)
+        set caught_fresh to yes
+        set fresh_message to to_text(failure.message)
     end
-    expect caught_full to be yes
-    expect contains(full_message, "media_ebml_varint:") to be yes
+    expect caught_fresh to be yes
+    expect contains(fresh_message, "media_ebml_varint:") to be yes
     expect E.cursor_next(first_cursor).record.value to be 0
     expect E.registry_stats().cursors to be 512
     set clear_index to 0
@@ -75,8 +77,8 @@ test "multi-scope cursor pressure fails closed and cleanup restores capacity"
         set clear_index to clear_index + 1
     end
     expect E.registry_stats().cursors to be 0
-    set fresh_cursor to E.vint_cursor([129], {scope: "r16-star-c-fresh", secret: secret})
-    expect E.cursor_next(fresh_cursor).record.value to be 1
+    set fresh_cursor_after to E.vint_cursor([129], {scope: "r16-star-c-fresh", secret: secret})
+    expect E.cursor_next(fresh_cursor_after).record.value to be 1
     expect E.clear_registry({scope: "r16-star-c-fresh", secret: secret}).count to be 1
 end
 

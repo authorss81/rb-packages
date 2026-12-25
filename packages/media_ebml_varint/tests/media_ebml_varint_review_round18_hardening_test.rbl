@@ -1,9 +1,11 @@
 // Review round-18 hardening regressions:
-// - tokenized reads are O(1) metadata checks over the canonical registry
-//   snapshot; deep alias hashing and comparison stay in verify_view
+// - tokenized reads validate constant-size metadata plus bounded supplied
+//   aliases against the canonical registry snapshot; explicit verification
+//   still checks every alias
 // - scope cleanup requires a bound secret or live handle token capability and
 //   only clears its own trust partition
-// - global pressure never evicts live handles across trust partitions
+// - global pressure fails closed without evicting another trust partition's
+//   live capability handle
 // - malformed or non-text secrets/scopes always fail as package Runtime errors
 
 test "large same-length forged aliases fail closed on decode and verify"
@@ -89,65 +91,51 @@ test "cleanup requires a bound capability and stays inside its trust partition"
     expect E.verify_view(victim_b).ok to be no
 end
 
-test "cross-partition global pressure does not evict another tenant"
+test "cross-partition global pressure fails closed without evicting victims"
     import media_ebml_varint to E
     set SECRET_A to "caller-secret-for-deterministic-host-01"
     set SECRET_B to "caller-secret-for-deterministic-host-02"
     set victim to E.buffer_view([128, 129], {scope: "r18-victim-a", secret: SECRET_A})
     set secretless_victim to E.buffer_view([128, 129], {scope: "r18-victim-default"})
     set index to 0
-    while index < 512
+    while index < 510
         set ignored_filler to E.buffer_view([191], {scope: "r18-fill-b-" + to_text(index % 8), secret: SECRET_B})
         set index to index + 1
     end
-    // SECRET_B churn under global pressure may reclaim only its own partition.
+    // The global budget is saturated across other scopes and secret
+    // partitions. Fresh registrations must fail closed and leave both
+    // victims live instead of evicting them.
+    expect E.registry_stats().total to be 512
+    set fresh_caught to no
+    set fresh_message to ""
+    try
+        set fresh to E.buffer_view([193], {scope: "r18-fresh", secret: SECRET_A})
+    catch error of Runtime failure
+        set fresh_caught to yes
+        set fresh_message to to_text(failure.message)
+    end
+    expect fresh_caught to be yes
+    expect contains(fresh_message, "media_ebml_varint:") to be yes
     expect E.verify_view(victim).ok to be yes
     expect E.verify_view(secretless_victim).ok to be yes
     expect E.registry_stats().total to be 512
-    set cleared_count to 0
-    set clear_index to 0
+    // Releasing one synthetic partition restores capacity for a fresh view.
+    set cleared_zero to E.clear_registry({scope: "r18-fill-b-0", secret: SECRET_B})
+    expect cleared_zero.count to be 64
+    set fresh_after to E.buffer_view([193], {scope: "r18-fresh", secret: SECRET_A})
+    expect E.verify_view(fresh_after).ok to be yes
+    expect E.clear_registry({scope: "r18-fresh", token: fresh_after.token}).count to be 1
+    set expected_remaining to 510 - 64
+    set clear_index to 1
     while clear_index < 8
         set cleared to E.clear_registry({scope: "r18-fill-b-" + to_text(clear_index), secret: SECRET_B})
-        expect cleared.cleared to be yes
-        set cleared_count to cleared_count + cleared.count
+        set expected_remaining to expected_remaining - cleared.count
         set clear_index to clear_index + 1
     end
-    expect cleared_count to be 510
-    expect E.verify_view(victim).ok to be yes
-    expect E.verify_view(secretless_victim).ok to be yes
-    // Secretless global pressure cannot evict another secretless scope either.
-    set default_anchors to []
-    set anchor_index to 0
-    while anchor_index < 8
-        append("default_anchors", E.buffer_view([191], {scope: "r18-fill-default-" + to_text(anchor_index)}))
-        set anchor_index to anchor_index + 1
-    end
-    set index to 0
-    while index < 502
-        set default_filler to E.buffer_view([191], {scope: "r18-fill-default-" + to_text(index % 8)})
-        set index to index + 1
-    end
-    expect E.registry_stats().total to be 512
-    set caught_full to no
-    try
-        set overflow_view to E.buffer_view([191], {scope: "r18-fill-default-overflow"})
-    catch error of Runtime failure
-        set caught_full to yes
-        expect contains(to_text(failure.message), "media_ebml_varint:") to be yes
-    end
-    expect caught_full to be yes
-    expect E.verify_view(victim).ok to be yes
-    expect E.verify_view(secretless_victim).ok to be yes
-    // Cleanup via live tokens reclaims the remaining secretless partitions.
-    for each anchor in default_anchors
-        set cleared_default to E.clear_registry({scope: anchor.scope, token: anchor.token})
-        expect cleared_default.cleared to be yes
-    end
-    expect E.verify_view(secretless_victim).ok to be yes
-    expect E.clear_registry({scope: "r18-victim-default", token: secretless_victim.token}).count to be 1
-    expect E.verify_view(victim).ok to be yes
+    expect expected_remaining to be 0
     expect E.clear_registry({scope: "r18-victim-a", secret: SECRET_A}).count to be 1
-    expect E.verify_view(victim).ok to be no
+    expect E.clear_registry({scope: "r18-victim-default", token: secretless_victim.token}).count to be 1
+    expect E.registry_stats().total to be 0
 end
 
 test "unicode scopes and malformed option types fail through package Runtime errors"

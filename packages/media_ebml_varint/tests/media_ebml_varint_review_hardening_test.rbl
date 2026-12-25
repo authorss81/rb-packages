@@ -1,10 +1,11 @@
 // Hardening regression tests for the round-8 review findings.
 //
-// Covers O(1) decode over large byte lists, exact position arithmetic around
-// 2^53, UTF-8 byte-bound pre-checks before conversion, forged marker-inclusive
-// Element ID records, and contradictory derived record metadata.
+// Covers sequential decode over large byte lists (bounded metadata/alias
+// validation, not claimed O(1) by input size), exact position arithmetic
+// around 2^53, UTF-8 byte-bound pre-checks before conversion, forged
+// marker-inclusive Element ID records, and contradictory derived metadata.
 
-test "large byte-list views decode in O(1) per read and reject malformed tails"
+test "large byte-list views decode sequentially and reject malformed tails"
     import media_ebml_varint to E
     set count to 8192
     set buffer to []

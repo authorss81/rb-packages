@@ -210,7 +210,7 @@ test "forged cursors without binding are rejected and release frees slots physic
     end
 end
 
-test "global cursor capacity fails closed without cross-scope eviction"
+test "global cursor capacity fails closed without evicting other scopes"
     import media_ebml_varint to E
     set secret to "caller-secret-for-deterministic-host-01"
     set cursors to []
@@ -219,25 +219,27 @@ test "global cursor capacity fails closed without cross-scope eviction"
         append("cursors", E.vint_cursor([128], {scope: "global-cursor-" + to_text(step % 8), secret: secret}))
         set step to step + 1
     end
-    // Global pressure never reclaims another scope's cursor; a fresh scope
-    // fails closed and existing cursors remain live for their owners.
-    set caught_full to no
-    set full_message to ""
+    // The global budget is full of other scopes. Registration must fail
+    // closed rather than reclaim a live capability from another tenant.
+    set overflow_message to ""
+    set overflow_caught to no
     try
-        set replacement to E.vint_cursor([129], {scope: "global-cursor-replacement", secret: secret})
+        set overflow_cursor to E.vint_cursor([129], {scope: "global-cursor-replacement", secret: secret})
     catch error of Runtime failure
-        set caught_full to yes
-        set full_message to to_text(failure.message)
+        set overflow_caught to yes
+        set overflow_message to to_text(failure.message)
     end
-    expect caught_full to be yes
-    expect contains(full_message, "media_ebml_varint:") to be yes
+    expect overflow_caught to be yes
+    expect contains(overflow_message, "media_ebml_varint:") to be yes
     expect E.cursor_next(cursors[0]).record.value to be 0
-    // Explicit scoped cleanup reclaims the remaining synthetic registrations.
+    expect E.cursor_next(cursors[1]).record.value to be 0
+    // Explicit scoped cleanup reclaims the remaining registrations.
     set clear_scope to 0
     while clear_scope < 8
-        expect E.clear_registry({scope: "global-cursor-" + to_text(clear_scope), secret: secret}).cleared to be yes
+        expect E.clear_registry({scope: "global-cursor-" + to_text(clear_scope), secret: secret}).count to be 64
         set clear_scope to clear_scope + 1
     end
+    expect E.registry_stats().cursors to be 0
     set recovery to E.vint_cursor([128], {scope: "global-cursor-recovery", secret: secret})
     expect E.cursor_next(recovery).record.value to be 0
     expect E.release_cursor(recovery).released to be yes
