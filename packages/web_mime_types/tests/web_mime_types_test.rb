@@ -6,6 +6,7 @@ test "from_ext resolves common extensions"
     expect web_mime_types.from_ext("photo.jpeg") to be "image/jpeg"
     expect web_mime_types.from_ext("archive.tar.gz") to be "application/gzip"
     expect web_mime_types.from_ext("/tmp/report.PDF") to be "application/pdf"
+    expect web_mime_types.from_ext("C:\\Users\\report.HTML") to be "text/html"
 end
 
 test "from_ext handles aliases and paths"
@@ -109,30 +110,56 @@ test "parse_header rejects malformed input"
     expect web_mime_types.parse_header(42) to be nothing
 end
 
-test "parse_header ignores empty and nameless parameters"
+test "parse_header ignores empty parameter segments but rejects nameless parameters"
     import web_mime_types
-    set header to web_mime_types.parse_header("text/plain; ; charset=utf-8; =bad")
+    set header to web_mime_types.parse_header("text/plain; ; charset=utf-8;")
     expect length(header.parameters) to be 1
     expect header.parameters[0].name to be "charset"
     expect header.charset to be "utf-8"
+    expect web_mime_types.parse_header("text/plain; ; charset=utf-8; =bad") to be nothing
 end
 
-test "parse_header keeps repeated parameters in order"
+test "parse_header keeps parameters in order"
     import web_mime_types
-    set header to web_mime_types.parse_header("text/plain; charset=utf-8; format=flowed; charset=ascii")
-    expect length(header.parameters) to be 3
+    set header to web_mime_types.parse_header("text/plain; charset=utf-8; format=flowed")
+    expect length(header.parameters) to be 2
     expect header.parameters[0].name to be "charset"
     expect header.parameters[0].value to be "utf-8"
     expect header.parameters[1].name to be "format"
     expect header.parameters[1].value to be "flowed"
-    expect header.parameters[2].value to be "ascii"
     expect header.charset to be "utf-8"
 end
 
-test "parse_header defaults an empty charset parameter"
+test "parse_header rejects empty unquoted parameter values"
     import web_mime_types
-    set header to web_mime_types.parse_header("text/html; charset=")
-    expect header.charset to be "utf-8"
+    expect web_mime_types.parse_header("text/html; charset=") to be nothing
+    expect web_mime_types.parse_header("text/plain; boundary=") to be nothing
+    set header to web_mime_types.parse_header("text/plain; boundary=\"\"")
+    expect header.parameters[0].value to be ""
+end
+
+test "parse_header validates quoted charset without trimming"
+    import web_mime_types
+    expect web_mime_types.parse_header("text/html; charset=\" \"") to be nothing
+    expect web_mime_types.parse_header("text/html; charset=\" utf-8 \"") to be nothing
+    expect web_mime_types.parse_header("text/html; charset=\"ut\\\"f-8\"") to be nothing
+end
+
+test "parse_header rejects malformed and duplicate parameters"
+    import web_mime_types
+    expect web_mime_types.parse_header("text/plain; charset=utf-8; charset=latin1") to be nothing
+    expect web_mime_types.parse_header("text/plain; charset=\"utf-8") to be nothing
+end
+
+test "parse_header rejects oversized headers before conversion"
+    import web_mime_types
+    set huge to "a"
+    set step to 0
+    while step < 14
+        set huge to huge + huge
+        set step to step + 1
+    end
+    expect web_mime_types.parse_header("text/plain; x=" + huge) to be nothing
 end
 
 test "is_text recognises textual media types"
@@ -149,6 +176,10 @@ end
 
 test "is_text rejects binary and invalid media types"
     import web_mime_types
+    expect web_mime_types.is_text("application/+json") to be no
+    expect web_mime_types.is_text("application/+xml") to be no
+    expect web_mime_types.is_text("application/+yaml") to be no
+    expect web_mime_types.is_text("application/+toml") to be no
     expect web_mime_types.is_text("application/octet-stream") to be no
     expect web_mime_types.is_text("image/png") to be no
     expect web_mime_types.is_text("video/mp4") to be no
@@ -163,6 +194,7 @@ test "charset returns explicit and default charsets"
     import web_mime_types
     expect web_mime_types.charset("text/html") to be "utf-8"
     expect web_mime_types.charset("text/plain; charset=ISO-8859-1") to be "iso-8859-1"
+    expect web_mime_types.charset("text/plain; charset=\" utf-8 \"") to be nothing
     expect web_mime_types.charset("application/json") to be "utf-8"
     expect web_mime_types.charset("application/xml; charset=\"UTF-16\"") to be "utf-16"
     expect web_mime_types.charset("image/png") to be nothing

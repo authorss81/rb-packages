@@ -15,8 +15,10 @@ import web_mime_types
 ### `from_ext(value)`
 
 Returns the media type for an extension, filename, or path. The leading dot,
-surrounding whitespace, query string, fragment, and path are ignored. Matching is
-case-insensitive. Unknown extensions return `nothing`.
+surrounding OWS (ASCII space and horizontal tab at the outer edges), query
+string, fragment, and path are ignored. Embedded tabs and other ASCII controls,
+DEL/C1 controls, and non-ASCII text are rejected. Matching is case-insensitive.
+Unknown extensions return `nothing`.
 
 ```redblue
 from_ext("html")             // "text/html"
@@ -61,6 +63,25 @@ header.parameters[0].name    // "boundary"
 header.parameters[0].value   // "----abc;123"
 
 parse_header("not a media type") // nothing
+```
+
+Content-Type parsing is strict: it accepts ASCII only, rejects C0/DEL/C1
+controls, oversized headers, malformed or duplicate parameters, invalid
+charsets, and wildcard media types. Charset names must begin with an ASCII
+letter and contain only letters, digits, `-`, `_`, `.`, or `+`; wildcard,
+punctuation-only, and digit-only values such as `*` or `123` are rejected.
+
+### `parse_media_range(value)`
+
+Parses an HTTP media range such as `text/*` or `*/*` using the same parameter
+and charset rules as `parse_header`, but permits RFC media-range wildcards.
+Other malformed values and partial wildcards such as `*/json` or `te*t/html`
+return `nothing`.
+
+```redblue
+parse_media_range("text/*").media_type // "text/*"
+parse_media_range("*/*").media_type    // "*/*"
+parse_header("text/*")                 // nothing
 ```
 
 ### `is_text(value)`
