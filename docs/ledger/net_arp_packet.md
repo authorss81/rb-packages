@@ -222,3 +222,19 @@ No `[BLOCKED_BY_CORE]` condition was encountered.
 - All pre-existing tracked test files remain unchanged and pass.
   `ops-core/verify.sh net_arp_packet` exits 0 across 66 test files.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Review hardening follow-up (slice 65)
+
+- Boolean/numeric discrimination now uses `type_of(...)`/exact boolean helpers
+  instead of `is yes`/`is no`, so numeric `0`/`1` bytes and pad controls stay
+  numeric on every runtime while booleans remain distinct.
+- The documented malformed IPv4/IPv6 diagnostic carve-out is preserved: default
+  `build_ethernet` still accepts malformed-header negative fixtures, while
+  `allow_malformed` continues to control non-ARP padding/framing checks.
+- `admit_record` is exported from the package boundary and covered by
+  `tests/net_arp_packet_slice65_review_hardening_test.rbl` together with
+  numeric pad controls.
+- `checksum_valid` remains total for malformed record byte containers and
+  expected operands, returning `no` instead of raising for invalid inputs.
+- `ops-core/verify.sh net_arp_packet` exits 0 with all test files passing
+  unchanged from the tracked baseline.

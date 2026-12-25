@@ -108,7 +108,7 @@ module net_arp_packet
     to _npa_whole(value)
         // Booleans must never satisfy numeric field validation, even on
         // runtimes where yes/no compare as numbers.
-        if value is yes or value is no then
+        if type_of(value) is "yes/no" then
             give back no
         end
         if not is_number(value) then
@@ -351,10 +351,10 @@ module net_arp_packet
         // (0), and a whole number in 0..65535 requests that minimum. Keeping
         // one canonical value lets pad and min_length/pad_to agree exactly
         // instead of one silently overriding the other.
-        if value is yes then
-            give back NPA_ETH_MIN_LENGTH
-        end
-        if value is no then
+        if type_of(value) is "yes/no" then
+            if _npa_exact_bool_is(value, yes) then
+                give back NPA_ETH_MIN_LENGTH
+            end
             give back 0
         end
         if not is_number(value) then
@@ -584,7 +584,7 @@ module net_arp_packet
         // Explicit element-by-element fallback validator. Rejects booleans,
         // non-numbers, NaN/infinities, fractions and out-of-range values.
         for each npa_blo_item in value
-            if npa_blo_item is yes or npa_blo_item is no then
+            if type_of(npa_blo_item) is "yes/no" then
                 give back no
             end
             if not is_number(npa_blo_item) then
@@ -642,7 +642,7 @@ module net_arp_packet
         // Explicit canonical fallback validation of every element.
         set npa_b_index to 0
         for each npa_b_item in value
-            if npa_b_item is yes or npa_b_item is no then
+            if type_of(npa_b_item) is "yes/no" then
                 give back _npa_fail(label + " byte at index " + to_text(npa_b_index) + " must be a whole number between 0 and 255")
             end
             if not is_number(npa_b_item) then
@@ -2865,7 +2865,7 @@ module net_arp_packet
         end
         // Validate the caller-supplied offset before any comparison/flooring:
         // non-numbers (including NaN) or fractional values fail closed.
-        if start is yes or start is no then
+        if type_of(start) is "yes/no" then
             give back no
         end
         if not is_number(start) then
@@ -4212,7 +4212,7 @@ module net_arp_packet
             give back {ok: no, budget: budget}
         end
         if npa_racv_lookup.found then
-            if npa_racv_lookup.value is not yes and npa_racv_lookup.value is not no then
+            if not _npa_exact_bool(npa_racv_lookup.value) then
                 give back {ok: no, budget: budget}
             end
         end
@@ -4705,7 +4705,7 @@ module net_arp_packet
                     if npa_amv_rec_rarp_idx >= length(rec_values) then
                         give back {ok: no, budget: budget}
                     end
-                    if rec_values[npa_amv_rec_rarp_idx] is yes then
+                    if _npa_exact_bool_is(rec_values[npa_amv_rec_rarp_idx], yes) then
                         give back {ok: no, budget: budget}
                     end
                 end
@@ -4719,7 +4719,7 @@ module net_arp_packet
                 if npa_amv_rec_rarp_idx >= length(rec_values) then
                     give back {ok: no, budget: budget}
                 end
-                if rec_values[npa_amv_rec_rarp_idx] is no then
+                if _npa_exact_bool_is(rec_values[npa_amv_rec_rarp_idx], no) then
                     give back {ok: no, budget: budget}
                 end
             end
@@ -5376,18 +5376,18 @@ module net_arp_packet
             // request/reply (1/2) plus opaque reserved and unknown opcodes;
             // RARP-only opcodes 3/4 require is_arp: no and contradict
             // is_arp: yes.
-            if npa_amo_is_arp is yes then
+            if _npa_exact_bool_is(npa_amo_is_arp, yes) then
                 if math.floor(opcode) is 3 or math.floor(opcode) is 4 then
                     give back no
                 end
-                if _npa_view_has_field(npa_amo_view, "is_rarp") and _npa_view_field(npa_amo_view, "is_rarp", no) is yes then
+                if _npa_view_has_field(npa_amo_view, "is_rarp") and _npa_exact_bool_is(_npa_view_field(npa_amo_view, "is_rarp", no), yes) then
                     give back no
                 end
             else
                 if math.floor(opcode) is not 3 and math.floor(opcode) is not 4 then
                     give back no
                 end
-                if _npa_view_has_field(npa_amo_view, "is_rarp") and _npa_view_field(npa_amo_view, "is_rarp", no) is no then
+                if _npa_view_has_field(npa_amo_view, "is_rarp") and _npa_exact_bool_is(_npa_view_field(npa_amo_view, "is_rarp", no), no) then
                     give back no
                 end
             end
@@ -5397,7 +5397,7 @@ module net_arp_packet
             if not _npa_exact_bool(npa_amo_is_rarp) then
                 give back no
             end
-            if npa_amo_is_rarp is yes then
+            if _npa_exact_bool_is(npa_amo_is_rarp, yes) then
                 // RARP framing covers opcodes 3/4 plus opaque reserved and
                 // unknown opcodes; ARP request/reply opcodes 1/2 contradict it.
                 if opcode is 1 or opcode is 2 then
@@ -5415,11 +5415,11 @@ module net_arp_packet
                 give back no
             end
             if opcode is 1 then
-                if npa_amo_is_request is not yes then
+                if not _npa_exact_bool_is(npa_amo_is_request, yes) then
                     give back no
                 end
             else
-                if npa_amo_is_request is yes then
+                if _npa_exact_bool_is(npa_amo_is_request, yes) then
                     give back no
                 end
             end
@@ -5430,11 +5430,11 @@ module net_arp_packet
                 give back no
             end
             if opcode is 2 then
-                if npa_amo_is_reply is not yes then
+                if not _npa_exact_bool_is(npa_amo_is_reply, yes) then
                     give back no
                 end
             else
-                if npa_amo_is_reply is yes then
+                if _npa_exact_bool_is(npa_amo_is_reply, yes) then
                     give back no
                 end
             end
@@ -7675,11 +7675,11 @@ module net_arp_packet
                     give back {ok: no, budget: budget}
                 end
                 set npa_eevb_value to npa_eevb_val_state.value
-                if npa_eevb_value is yes then
+                if _npa_exact_bool_is(npa_eevb_value, yes) then
                     if npa_eevb_frame_len >= NPA_ETH_MIN_LENGTH then
                         set npa_eevb_matched to yes
                     end
-                else if npa_eevb_value is no then
+                else if _npa_exact_bool_is(npa_eevb_value, no) then
                     // pad: no does not expand the frame.
                 else
                     if not is_number(npa_eevb_value) then
@@ -7879,7 +7879,7 @@ module net_arp_packet
                         give back {ok: no, budget: budget}
                     end
                     set npa_emvb_declared_value to npa_emvb_declared_state.value
-                    if is_number(npa_emvb_declared_value) and npa_emvb_declared_value is not yes and npa_emvb_declared_value is not no then
+                    if is_number(npa_emvb_declared_value) and type_of(npa_emvb_declared_value) is not "yes/no" then
                         if not _npa_whole(npa_emvb_declared_value) then
                             give back {ok: no, budget: budget}
                         end
@@ -8236,13 +8236,13 @@ module net_arp_packet
             give back {ok: npa_emvb_mac_eq.same, budget: budget}
         end
         if name is "is_arp" or name is "is_rarp" or name is "valid" or name is "protocol_valid" or name is "payload_valid" or name is "truncated" or name is "undersized" or name is "has_padding" then
-            if npa_emvb_left is not yes and npa_emvb_left is not no then
+            if not _npa_exact_bool(npa_emvb_left) then
                 give back {ok: no, budget: budget}
             end
-            if npa_emvb_right is not yes and npa_emvb_right is not no then
+            if not _npa_exact_bool(npa_emvb_right) then
                 give back {ok: no, budget: budget}
             end
-            give back {ok: npa_emvb_left is npa_emvb_right, budget: budget}
+            give back {ok: _npa_exact_bool_is(npa_emvb_left, npa_emvb_right), budget: budget}
         end
         if name is "padding_length" or name is "frame_length" or name is "length" or name is "header_length" or name is "payload_length" then
             if not _npa_whole(npa_emvb_left) or not _npa_whole(npa_emvb_right) then
@@ -8409,7 +8409,7 @@ module net_arp_packet
             if budget.exceeded then
                 give back {ok: no, budget: budget}
             end
-            if npa_ecmb_allow_state.value is not yes and npa_ecmb_allow_state.value is not no then
+            if not _npa_exact_bool(npa_ecmb_allow_state.value) then
                 give back {ok: no, budget: budget}
             end
         end
@@ -9168,12 +9168,13 @@ module net_arp_packet
                     give back _npa_fail("Ethernet record field work budget exceeded")
                 end
                 set npa_be_allow_value to npa_be_allow_field_state.value
-                if npa_be_allow_value is yes then
-                    set npa_be_allow_malformed to yes
-                else if npa_be_allow_value is no then
-                    set npa_be_allow_malformed to no
-                else
+                if not _npa_exact_bool(npa_be_allow_value) then
                     give back _npa_fail("allow_malformed must be yes or no")
+                end
+                if _npa_exact_bool_is(npa_be_allow_value, yes) then
+                    set npa_be_allow_malformed to yes
+                else
+                    set npa_be_allow_malformed to no
                 end
             end
             set npa_be_pad_min to nothing
@@ -10796,5 +10797,5 @@ module net_arp_packet
     end
 
     export parse_ethernet, parse_arp, build_arp, build_ethernet, is_gratuitous_arp, checksum_valid
-    export mac_to_text, ipv4_to_text
+    export mac_to_text, ipv4_to_text, admit_record
 end

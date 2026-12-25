@@ -174,3 +174,75 @@ test "slice65 raw-less ARP record checksum validation uses one aggregate budget"
     expect low_state.ok to be no
     expect low_state.budget.exceeded to be yes
 end
+
+test "slice65 numeric pad controls and bytes stay numeric while booleans stay boolean"
+    import net_arp_packet
+    set mac_s to [0, 1, 2, 3, 8, 0]
+    set mac_t to [6, 7, 8, 9, 10, 11]
+    set ip_s to [10, 0, 0, 2]
+    set ip_t to [10, 0, 0, 1]
+    set arp to net_arp_packet.build_arp({opcode: 1, sender_mac: mac_s, sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
+
+    // Numeric 0/1 remain valid canonical bytes in public byte-list inputs.
+    set numeric_mac to [0, 1, 2, 0, 1, 255]
+    set parsed_arp to net_arp_packet.parse_arp(net_arp_packet.build_arp({opcode: 1, sender_mac: numeric_mac, sender_ip: [0, 1, 0, 1], target_mac: [1, 0, 1, 0, 1, 0], target_ip: [1, 1, 0, 0]}), "bare")
+    expect parsed_arp.sender_mac to be numeric_mac
+    expect parsed_arp.sender_ip to be [0, 1, 0, 1]
+    // Booleans are not numeric bytes.
+    set bool_caught to no
+    try
+        net_arp_packet.build_arp({opcode: 1, sender_mac: [yes, 1, 2, 3, 4, 5], sender_ip: ip_s, target_mac: mac_t, target_ip: ip_t})
+    catch bool_byte_error
+        set bool_caught to yes
+    end
+    expect bool_caught to be yes
+
+    // pad: 1 requests a numeric 1-byte minimum (no expansion), while pad: yes
+    // requests the 60-byte Ethernet minimum. Numeric 1 must not become boolean.
+    set pad_numeric to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, payload: arp, pad: 1})
+    expect length(pad_numeric) to be 42
+    set pad_zero to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, payload: arp, pad: 0})
+    expect length(pad_zero) to be 42
+    set pad_bool_yes to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, payload: arp, pad: yes})
+    expect length(pad_bool_yes) to be 60
+    set pad_bool_no to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, payload: arp, pad: no})
+    expect length(pad_bool_no) to be 42
+    // Mixed pad controls agree only with their exact numeric/boolean meaning.
+    set pad_mismatch_caught to no
+    try
+        net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, payload: arp, pad: 1, min_length: 60})
+    catch pad_mismatch_error
+        set pad_mismatch_caught to yes
+    end
+    expect pad_mismatch_caught to be yes
+    set pad_match to net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, payload: arp, pad: yes, min_length: 60})
+    expect length(pad_match) to be 60
+
+    // allow_malformed numeric 0/1 is not a boolean opt-in.
+    for each bad_allow in [0, 1]
+        set allow_caught to no
+        try
+            net_arp_packet.build_ethernet({destination_mac: mac_t, source_mac: mac_s, ethertype: 2048, payload: [69, 0, 0, 40, 0, 0, 0, 0, 64, 6, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2], allow_malformed: bad_allow})
+        catch allow_error
+            set allow_caught to yes
+        end
+        expect allow_caught to be yes
+    end
+end
+
+test "slice65 admit_record and public helpers are exported at the boundary"
+    import net_arp_packet
+    set record to {opcode: 1, extra: 9}
+    set admitted to net_arp_packet.admit_record(record, ["opcode"])
+    expect is_record(admitted) to be yes
+    expect admitted.names to be ["opcode"]
+    expect admitted.values to be [1]
+    expect net_arp_packet.admit_record(record, ["opcode", "missing"]).names to be ["opcode"]
+    expect net_arp_packet.admit_record(record, ["opcode", "opcode"]).names to be ["opcode", "opcode"]
+    expect net_arp_packet.admit_record(7, ["opcode"]) is nothing to be yes
+    expect net_arp_packet.admit_record(record, 7) is nothing to be yes
+    expect net_arp_packet.admit_record(record, [7]) is nothing to be yes
+    expect net_arp_packet.mac_to_text([0, 1, 2, 3, 8, 0]) to be "00:01:02:03:08:00"
+    expect net_arp_packet.ipv4_to_text([10, 0, 0, 2]) to be "10.0.0.2"
+    expect net_arp_packet.checksum_valid([0, 1, 8, 0, 6, 4, 0, 1, 0, 1, 2, 3, 4, 5, 10, 0, 0, 2, 6, 7, 8, 9, 10, 11, 10, 0, 0, 1], nothing, "bare") to be yes
+end
