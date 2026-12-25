@@ -101,8 +101,15 @@ test "hardening: escape_html keeps non-markup characters byte exact"
     expect H.escape_html(content) to be content
     expect H.escape_html("<>\"'&") to be "&lt;&gt;&quot;&#x27;&amp;"
     expect H.escape_html("x", {quote: no}) to be "x"
-    expect H.escape_html("\"'<&>", {quote: "no"}) to be "\"'&lt;&amp;&gt;"
-    expect H.escape_html("\"'<&>", {quote: "yes"}) to be "&quot;&#x27;&lt;&amp;&gt;"
+    expect H.escape_html("\"'<&>", {quote: no}) to be "\"'&lt;&amp;&gt;"
+    expect H.escape_html("\"'<&>", {quote: yes}) to be "&quot;&#x27;&lt;&amp;&gt;"
+    set hardening_quote_string_caught to no
+    try
+        H.escape_html("x", {quote: "no"})
+    catch hardening_quote_problem
+        set hardening_quote_string_caught to yes
+    end
+    expect hardening_quote_string_caught to be yes
 end
 
 test "hardening: escape_attr encodes every ASCII control and DEL"
@@ -134,7 +141,13 @@ test "hardening: render_tag validates tag names"
         expect hardening_name_caught to be yes
     end
     expect H.render_tag(" div ") to be "<div></div>"
-    expect H.render_tag("my-widget") to be "<my-widget></my-widget>"
+    set hardening_custom_caught to no
+    try
+        H.render_tag("my-widget")
+    catch hardening_custom_problem
+        set hardening_custom_caught to yes
+    end
+    expect hardening_custom_caught to be yes
 end
 
 test "hardening: render_tag handles mixed and malformed attribute entries"
@@ -203,7 +216,14 @@ test "hardening: render_tag options and self-closing combinations"
         set hardening_self_close_caught to yes
     end
     expect hardening_self_close_caught to be yes
-    expect H.render_tag("span", nothing, "1 < 2", {escape_content: "no"}) to be "<span>1 < 2</span>"
+    expect H.render_tag("span", nothing, "1 < 2", {escape_content: no}) to be "<span>1 < 2</span>"
+    set hardening_escape_string_caught to no
+    try
+        H.render_tag("span", nothing, "1 < 2", {escape_content: "no"})
+    catch hardening_escape_problem
+        set hardening_escape_string_caught to yes
+    end
+    expect hardening_escape_string_caught to be yes
 end
 
 test "hardening: strip_tags handles abrupt and malformed comments"
@@ -235,12 +255,19 @@ end
 
 test "hardening: strip_tags preserves literal angle brackets and entities"
     import web_html_escape as H
-    expect H.strip_tags("1 < 2 && 3 > 2") to be "1 < 2 && 3 > 2"
-    expect H.strip_tags("a<<b>>c") to be "a<>c"
-    expect H.strip_tags("a <3 b") to be "a <3 b"
-    expect H.strip_tags("a &amp; b &lt; c") to be "a & b < c"
+    expect H.strip_tags("1 < 2 && 3 > 2") to be "1 &lt; 2 && 3 &gt; 2"
+    expect H.strip_tags("a<<b>>c") to be "a&lt;&gt;c"
+    expect H.strip_tags("a <3 b") to be "a &lt;3 b"
+    expect H.strip_tags("a &amp; b &lt; c") to be "a & b &lt; c"
     expect H.strip_tags("<p>&#x1F600;</p>") to be "😀"
-    expect H.strip_tags("<p>a &amp; b</p>", {decode_entities: "no"}) to be "a &amp; b"
+    expect H.strip_tags("<p>a &amp; b</p>", {decode_entities: no}) to be "a &amp; b"
+    set hardening_decode_string_caught to no
+    try
+        H.strip_tags("<p>a &amp; b</p>", {decode_entities: "no"})
+    catch hardening_decode_problem
+        set hardening_decode_string_caught to yes
+    end
+    expect hardening_decode_string_caught to be yes
 end
 
 test "hardening: strip_tags tokenizes unquoted attribute values like HTML"
@@ -253,8 +280,8 @@ test "hardening: strip_tags tokenizes unquoted attribute values like HTML"
     expect H.strip_tags("<div a= b=c>z</div>") to be "z"
     expect H.strip_tags("<div a= >z") to be "z"
     expect H.strip_tags("<div a=b/>z") to be "z"
-    expect H.strip_tags("<div \"a>b>c") to be "b>c"
-    expect H.strip_tags("<div= \"x>y\">z</div>") to be "y\">z"
+    expect H.strip_tags("<div \"a>b>c") to be "b&gt;c"
+    expect H.strip_tags("<div= \"x>y\">z</div>") to be "y&quot;&gt;z"
     expect H.strip_tags("<div/ x=\">\">z</div>") to be "z"
     expect H.strip_tags("<div/a=\"x>y\">z</div>") to be "z"
     expect H.strip_tags("<div a=\"unclosed>z") to be ""
@@ -262,12 +289,12 @@ end
 
 test "hardening: strip_tags decodes entities per text segment"
     import web_html_escape as H
-    expect H.strip_tags("<b>&lt</b>;script>") to be "<;script>"
+    expect H.strip_tags("<b>&lt</b>;script>") to be "&lt;;script&gt;"
     expect H.strip_tags("<b>&am</b>p;") to be "&amp;"
-    expect H.strip_tags("<b>&lt;</b>&gt;") to be "<>"
+    expect H.strip_tags("<b>&lt;</b>&gt;") to be "&lt;&gt;"
     expect H.strip_tags("a&amp;<b>b</b>&amp;c") to be "a&b&c"
-    expect H.strip_tags("<b>&lt</b>;script>", {decode_entities: no}) to be "&lt;script>"
-    expect H.strip_tags("<textarea>&lt</textarea>;script>") to be "&lt;;script>"
+    expect H.strip_tags("<b>&lt</b>;script>", {decode_entities: no}) to be "&lt;script&gt;"
+    expect H.strip_tags("<textarea>&lt</textarea>;script>") to be "&lt;;script&gt;"
 end
 
 test "hardening: public functions coerce scalars and reject containers"

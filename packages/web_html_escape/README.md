@@ -23,8 +23,9 @@ Escapes `&`, `<`, `>`, `"`, and `'` so text can be placed in element content.
 `&` becomes `&amp;`, `<` becomes `&lt;`, `>` becomes `&gt;`, `"` becomes
 `&quot;`, and `'` becomes `&#x27;`. Text is escaped in one pass, so existing
 entities are escaped again rather than decoded. Numbers and booleans are
-converted with `to_text`, but numbers must be finite (non-finite values raise a
-catchable error); `nothing` becomes an empty string.
+converted with `to_text`, but numbers must be finite (explicit NaN self-identity
+and `value - value is 0` checks reject non-finite values with a catchable
+error); `nothing` becomes an empty string.
 
 Pass `{quote: no}` to leave double and single quotes unchanged while still
 escaping `&`, `<`, and `>`.
@@ -96,28 +97,46 @@ through that explicit options argument, never through the third argument.
 
 Option values are validated strictly: only `yes`/`no` booleans (or the
 equivalent `"yes"`/`"no"` text) are accepted, `nothing` keeps the safe default,
-and malformed values or unknown option keys raise a catchable error.
+and malformed values or unknown option keys raise a catchable error. All
+supplied option values are validated up front, including for void tags and when
+explicit content is supplied. Option records are capped at 64 keys, key names
+at 256 characters, and boolean option text at 256 characters.
 `escape_html` accepts the same strict `{quote: ...}` values. `escape_attr`
 requires `nothing` or `{quote: yes}` and `unescape_html` requires `nothing` or
 an empty record; any other option shape or key raises a catchable error.
 
-Attribute names that match event handlers (`on*`), `srcdoc`, `style`, or invalid
-attribute syntax are dropped, as are URL attributes (`href`, `src`, `action`,
+Attribute names that match event handlers (`on*`), `srcdoc`, `style`, any
+colon-containing or framework-directive name (`x-on:*`, `v-on:*`, `ng-*`,
+`hx-*`, `x-*`, `v-*`, `svelte-*`, `wire:*`, `data-hx-*`, `data-action`,
+`data-controller`, and similar), or invalid attribute syntax are dropped, as
+are URL attributes (`href`, `src`, `action`,
 `formaction`, `poster`, `cite`, `data`, `background`, `xlink:href`, `usemap`,
 `longdesc`, `profile`, `manifest`, `codebase`, `classid`, `dynsrc`, `lowsrc`)
 and URL-list attributes (`srcset`, `imagesrcset`, `ping`, `archive`) whose value
-uses a dangerous scheme such as `javascript:`, `vbscript:`, or `data:` in any
-comma/whitespace-separated URL. Tag-sensitive attributes are also dropped:
-`http-equiv` on `meta` (blocking refresh) and `href`/`target` on `base`. This
-screening applies equally to SVG/MathML foreign-content tags.
+uses any scheme outside the safe allowlist (`http`, `https`, `mailto`, `tel`,
+`ftp`, `ftps`), has an ambiguous/missing scheme, or keeps changing under entity
+decoding past the bounded decode depth. Active and raw-text elements (`script`,
+`style`, `iframe`, `object`, `embed`, `applet`, `frame`, `frameset`, `xmp`,
+`noembed`, `noframes`, `plaintext`, `template`, `portal`, `link`,
+`noscript`, and `foreignObject`) are rejected with a catchable error. Standard
+HTML, SVG and MathML elements are explicitly allowlisted; unknown hyphenated
+HTML custom elements (`my-widget`, `x-card`) and colon-namespaced component
+tags are rejected rather than emitting active custom-element code. Plain
+legacy names without `-` or `:` cannot register a custom-element constructor
+and remain accepted within the tag-name syntax bounds. Tag-sensitive attributes are also dropped:
+`http-equiv` on `meta` (blocking refresh), `href`/`target` on `base`, and SMIL
+animation-driving attributes (`attributeName`, `to`, `from`, `values`, `by`) on
+animation elements. This screening applies equally to SVG/MathML
+foreign-content tags.
 
 Tag names must be 1-128 bytes of ASCII letters, digits, `:`, `_`, or `-`
-starting with a letter. Names that exceed 256 characters are dropped. At most
+starting with a letter; unrecognized names containing `-` or `:` are rejected
+as custom/namespaced elements. Names that exceed 256 characters are dropped. At most
 1,024 attributes may be supplied (checked before enumerating record keys) and
 attribute-value lists are capped at 1,024 items and 200,000 joined characters
 during iteration; overflow raises a catchable error. The total rendered
 attribute bytes are capped at 200,000 and the complete rendered tag at 400,000
-bytes. When duplicate names appear in a list, the first one wins, matching
+bytes; both budgets measure UTF-8 bytes, not characters. When duplicate names appear in a list, the first one wins, matching
 browser parsing. Malformed attribute containers (records without `key`/`name`,
 lists other than `[name, value]`, scalar entries) raise a catchable error;
 non-text attribute names are explicitly dropped.
@@ -133,8 +152,12 @@ web_html_escape.render_tag("div", {id: "x"}, "<b>raw</b>", {raw: yes})
 
 ### `strip_tags(value, options)`
 
-Removes tags, comments (`<!-- ... -->`), CDATA sections, declarations
-(`<!DOCTYPE ...>`), and processing instructions (`<? ... ?>`). HTML5 abrupt
+Removes tags, comments (`<!-- ... -->`), declarations (`<!DOCTYPE ...>`), and
+processing instructions (`<? ... ?>`). In HTML content `<![CDATA[...]]>` is a
+bogus declaration rather than an XML CDATA section, and bogus declarations and
+processing instructions terminate at the first `>` regardless of quotes;
+DOCTYPE public/system quoted identifiers are scanned with their HTML tokenizer
+quote-aware states. HTML5 abrupt
 comment forms (`<!-->` and `<!--->`) and `--!>` comment closes are recognized,
 and unclosed comments still run to the end of the input. Tags are tokenized with
 HTML attribute rules: a quote starts an attribute value only after `=`
@@ -147,19 +170,21 @@ sequences cannot leak script text. Raw text inside `style` and scripting-enabled
 elements `textarea` and `title` keep their contents as literal text with
 character references decoded, while the RAWTEXT elements `xmp`, `iframe`,
 `noembed`, and `noframes` keep their contents as literal text without entity
-decoding; `plaintext` consumes the rest of the input literally. Markup bytes
-inside those raw-text/RCDATA elements are output as escaped text (`<` becomes
-`&lt;` and `>` becomes `&gt;`) so tag stripping cannot re-emit nested markup
-from them. A `<` in ordinary text that does not begin a plausible tag is kept
-as literal text, so expressions such as `a < b` survive. Character references are decoded within each remaining normal
-text segment by default, so removing markup cannot join text into a reference
-that never existed in the source; pass `{decode_entities: no}` to keep them
-encoded.
+decoding; `plaintext` consumes the rest of the input literally. Namespace tracking keeps
+`textarea`/`title` RCDATA semantics in HTML only: inside `<svg>`/`<math>`
+foreign content they are ordinary elements, so nested `<script>` bodies are
+discarded instead of being emitted as escaped text, while foreign integration
+points (`foreignObject`, `desc`, SVG `title`, MathML text elements) return to
+HTML parsing for their children. Markup bytes in every output text segment, including raw-text/RCDATA content and
+literal `<`/`>` in ordinary text, are output as escaped text (`<` becomes `&lt;`
+and `>` becomes `&gt;`), so tag stripping cannot re-emit nested or resurrected
+markup. Expressions such as `a < b` therefore become `a &lt; b`. Character
+references are decoded within each remaining normal text segment by default, so
+removing markup cannot join text into a reference that never existed in the
+source; pass `{decode_entities: no}` to keep them encoded.
 
-`strip_tags` is a text-extraction helper, not an HTML sanitizer. Raw-text and
-RCDATA content is escaped, but ordinary text segments still decode character
-references and keep literal angle brackets. Escape the result with
-`escape_html` before direct insertion into HTML.
+`strip_tags` output contains no literal `<` or `>` bytes, so removed comments
+and tags cannot combine with adjacent text to recreate active markup.
 
 ```redblue
 web_html_escape.strip_tags("<p>Hello <b>world</b></p><!-- note -->")
@@ -179,13 +204,18 @@ Redblue runtime error. Validation failures include an unconditional host guard
 so they still abort if assertions are disabled. Unsafe attribute names and
 dangerous URL schemes are dropped rather than emitted.
 
-Text inputs longer than 200,000 characters are rejected by `escape_html`,
+Text inputs longer than 200,000 UTF-8 bytes are rejected by `escape_html`,
 `escape_attr`, `render_tag`, and `strip_tags` with a catchable error.
-`unescape_html` accepts up to 1,600,000 characters so that the escaped output of
-any accepted value can always be decoded; the worst-case escape expansion is
-8×. Inputs beyond that limit are also rejected. These caps keep every scan
-bounded and linear, including inputs made mostly of entity references,
-comments, tags, or malformed markup.
+`unescape_html` accepts up to 1,600,000 UTF-8 bytes so that the escaped output
+of any accepted value can always be decoded; the worst-case escape expansion is
+8×. Multibyte text is measured by encoded bytes, not code points, so both
+public inputs and attribute-value list totals cannot bypass the byte-oriented
+scanner budgets. Inputs beyond the byte limit are rejected. The entity table
+snapshot is built from persistent Redblue collections, and each lookup returns
+a fresh wrapper record without exposing mutable shared state, so private-helper
+callers cannot poison decoding or stripping for later calls. These caps keep
+every scan bounded and linear, including inputs made mostly of entity
+references, comments, tags, or malformed markup.
 
 ## Attribution
 
@@ -206,10 +236,12 @@ rb test tests/web_html_escape_hardening_test.rbl
 ```
 
 The nominal suite and the canonical `.rbl` hardening suite both pass. The
-hardening suite covers entity longest-match boundaries, malformed references,
+hardening suites cover entity longest-match boundaries, malformed references,
 code-point and control/noncharacter boundaries, attribute control encoding,
-malformed tag and attribute containers, abrupt comments, raw-text closing
-boundaries, input limits, and larger stress payloads.
+malformed tag and attribute containers, abrupt comments, CDATA/declaration
+parser parity, raw-text closing boundaries, input and byte-budget limits,
+option boundaries, SMIL/foreign-content filtering, non-finite guards, and
+larger stress payloads.
 
 ## License
 

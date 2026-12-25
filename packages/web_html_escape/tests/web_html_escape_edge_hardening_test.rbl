@@ -80,7 +80,7 @@ test "edge hardening: strip_tags preserves malformed markup boundaries"
     import web_html_escape as H
     expect H.strip_tags("a<b") to be "a"
     expect H.strip_tags("a</b") to be "a"
-    expect H.strip_tags("a<") to be "a<"
+    expect H.strip_tags("a<") to be "a&lt;"
     expect H.strip_tags("a<!") to be "a"
     expect H.strip_tags("a<?") to be "a"
     expect H.strip_tags("a<textarea>b</textarea") to be "ab&lt;/textarea"

@@ -111,9 +111,25 @@ test "adversarial: option values must be explicit yes or no"
     end
     expect adv_unknown_caught to be yes
 
-    expect H.escape_html("\"'<&>", {quote: "no"}) to be "\"'&lt;&amp;&gt;"
+    expect H.escape_html("\"'<&>", {quote: no}) to be "\"'&lt;&amp;&gt;"
     expect H.escape_html("\"'<&>", {quote: yes}) to be "&quot;&#x27;&lt;&amp;&gt;"
-    expect H.render_tag("div", nothing, "<b>x</b>", {escape_content: "no"}) to be "<div><b>x</b></div>"
+    expect H.render_tag("div", nothing, "<b>x</b>", {escape_content: no}) to be "<div><b>x</b></div>"
+    for each adv_string_flag in ["no", " no ", "yes", " yes "]
+        set adv_string_caught to no
+        try
+            H.escape_html("x", {quote: adv_string_flag})
+        catch adv_string_problem
+            set adv_string_caught to yes
+        end
+        expect adv_string_caught to be yes
+        set adv_string_caught to no
+        try
+            H.render_tag("div", nothing, "<b>x</b>", {escape_content: adv_string_flag})
+        catch adv_string_problem
+            set adv_string_caught to yes
+        end
+        expect adv_string_caught to be yes
+    end
 end
 
 test "adversarial: render_tag rejects non-void self-closing tags"
@@ -137,7 +153,27 @@ test "adversarial: render_tag drops event handlers, srcdoc and dangerous URL sch
     import web_html_escape as H
     expect H.render_tag("div", {onclick: "alert(1)", id: "ok"}) to be "<div id=\"ok\"></div>"
     expect H.render_tag("div", [["onerror", "alert(1)"], ["ONLOAD", "x"], ["id", "ok"]]) to be "<div id=\"ok\"></div>"
-    expect H.render_tag("iframe", {srcdoc: "<script>alert(1)</script>", title: "t"}) to be "<iframe title=\"t\"></iframe>"
+    set adv_iframe_caught to no
+    try
+        H.render_tag("iframe", {srcdoc: "<script>alert(1)</script>", title: "t"})
+    catch adv_iframe_problem
+        set adv_iframe_caught to yes
+    end
+    expect adv_iframe_caught to be yes
+    set adv_script_caught to no
+    try
+        H.render_tag("script", nothing, "alert(1)")
+    catch adv_script_problem
+        set adv_script_caught to yes
+    end
+    expect adv_script_caught to be yes
+    set adv_style_caught to no
+    try
+        H.render_tag("style", nothing, "body{}")
+    catch adv_style_problem
+        set adv_style_caught to yes
+    end
+    expect adv_style_caught to be yes
     expect H.render_tag("a", {href: "javascript:alert(1)", title: "t"}) to be "<a title=\"t\"></a>"
     expect H.render_tag("a", {href: " JaVaScRiPt:alert(1)", title: "t"}) to be "<a title=\"t\"></a>"
     expect H.render_tag("a", {href: "java\tscript:alert(1)", title: "t"}) to be "<a title=\"t\"></a>"

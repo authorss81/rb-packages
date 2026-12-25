@@ -9,14 +9,38 @@ test "review341: dangerous URL-list, style, meta-refresh and base attributes are
     expect H.render_tag("img", {srcset: "a.png 1x, javascript:alert(1) 2x", alt: "x"}) to be "<img alt=\"x\">"
     expect H.render_tag("img", {imagesrcset: "data:image/png;base64,AAAA 1x", alt: "x"}) to be "<img alt=\"x\">"
     expect H.render_tag("a", {ping: "https://ok.example javascript:alert(1)", title: "t"}) to be "<a title=\"t\"></a>"
-    expect H.render_tag("object", {archive: "vbscript:msgbox(1)", id: "o"}) to be "<object id=\"o\"></object>"
+    set review341_object_caught to no
+    try
+        H.render_tag("object", {archive: "vbscript:msgbox(1)", id: "o"})
+    catch review341_object_problem
+        set review341_object_caught to yes
+    end
+    expect review341_object_caught to be yes
     expect H.render_tag("div", {style: "color:red", id: "x"}) to be "<div id=\"x\"></div>"
-    expect H.render_tag("meta", [["http-equiv", "refresh"], ["content", "0;url=javascript:alert(1)"], ["id", "m"]]) to be "<meta content=\"0;url=javascript:alert(1)\" id=\"m\">"
-    expect H.render_tag("base", {href: "https://evil.example/", target: "_blank", id: "b"}) to be "<base id=\"b\">"
+    set review341_meta_caught to no
+    try
+        H.render_tag("meta", [["http-equiv", "refresh"], ["content", "0;url=javascript:alert(1)"], ["id", "m"]])
+    catch review341_meta_problem
+        set review341_meta_caught to yes
+    end
+    expect review341_meta_caught to be yes
+    set review341_base_caught to no
+    try
+        H.render_tag("base", {href: "https://evil.example/", target: "_blank", id: "b"})
+    catch review341_base_problem
+        set review341_base_caught to yes
+    end
+    expect review341_base_caught to be yes
     expect H.render_tag("img", {srcset: "a.png 1x, b.png 2x"}) to be "<img srcset=\"a.png 1x, b.png 2x\">"
     expect H.render_tag("img", {imagesrcset: "a.png 1x"}) to be "<img imagesrcset=\"a.png 1x\">"
     expect H.render_tag("a", {ping: "https://a.example https://b.example"}) to be "<a ping=\"https://a.example https://b.example\"></a>"
-    expect H.render_tag("object", {archive: "https://a.example/x.jar"}) to be "<object archive=\"https://a.example/x.jar\"></object>"
+    set review341_object_safe_caught to no
+    try
+        H.render_tag("object", {archive: "https://a.example/x.jar"})
+    catch review341_object_safe_problem
+        set review341_object_safe_caught to yes
+    end
+    expect review341_object_safe_caught to be yes
 end
 
 test "review341: foreign content and inherited SVG/MathML vectors are filtered"
@@ -212,13 +236,13 @@ end
 
 test "review341: strip_tags escapes raw-text content and handles parser edge cases"
     import web_html_escape as H
-    expect H.strip_tags("a<![CDATA[<b>x</b>]]>b") to be "ab"
+    expect H.strip_tags("a<![CDATA[<b>x</b>]]>b") to be "ax]]&gt;b"
     expect H.strip_tags("a<!-->b") to be "ab"
     expect H.strip_tags("a<!--->b") to be "ab"
     expect H.strip_tags("a<!-- --!>b") to be "ab"
     expect H.strip_tags("a<!-- \"<b>\" -->b") to be "ab"
     expect H.strip_tags("a<!-- \" --> b") to be "a b"
-    expect H.strip_tags("a<! \"x>y\" >b") to be "ab"
+    expect H.strip_tags("a<! \"x>y\" >b") to be "ay&quot; &gt;b"
     expect H.strip_tags("a<?xml version=\"1.0\"?>b") to be "ab"
     expect H.strip_tags("a<svg><script>alert(1)</script></svg>b") to be "ab"
     expect H.strip_tags("a<xmp><b>x</b></xmp>b") to be "a&lt;b&gt;x&lt;/b&gt;b"

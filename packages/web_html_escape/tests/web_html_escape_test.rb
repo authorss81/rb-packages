@@ -267,7 +267,7 @@ test "web_html_escape: strip_tags removes comments and declarations"
     expect H.strip_tags("a<?xml version=\"1.0\"?>b") to be "ab"
     expect H.strip_tags("a<![CDATA[hidden]]>b") to be "ab"
     expect H.strip_tags("<!DOCTYPE html PUBLIC \"a>b\"><p>x</p>") to be "x"
-    expect H.strip_tags("<?xml version=\"1.0 > x\"?><p>y</p>") to be "y"
+    expect H.strip_tags("<?xml version=\"1.0 > x\"?><p>y</p>") to be " x&quot;?&gt;y"
     expect H.strip_tags("<!DOCTYPE html PUBLIC \"unclosed><p>x</p>") to be ""
 end
 
@@ -302,9 +302,9 @@ end
 
 test "web_html_escape: strip_tags keeps literal less-than signs"
     import web_html_escape as H
-    expect H.strip_tags("a < b") to be "a < b"
-    expect H.strip_tags("1 <2 and 3 > 2") to be "1 <2 and 3 > 2"
-    expect H.strip_tags("x</>y") to be "x</>y"
+    expect H.strip_tags("a < b") to be "a &lt; b"
+    expect H.strip_tags("1 <2 and 3 > 2") to be "1 &lt;2 and 3 &gt; 2"
+    expect H.strip_tags("x</>y") to be "x&lt;/&gt;y"
     expect H.strip_tags("a <b") to be "a "
 end
 
@@ -312,7 +312,7 @@ test "web_html_escape: strip_tags can keep entities encoded"
     import web_html_escape as H
     expect H.strip_tags("<p>a &amp; b</p>", {decode_entities: no}) to be "a &amp; b"
     expect H.strip_tags("<p>a &amp; b</p>") to be "a & b"
-    expect H.strip_tags("<p>&lt;tag&gt;</p>") to be "<tag>"
+    expect H.strip_tags("<p>&lt;tag&gt;</p>") to be "&lt;tag&gt;"
 end
 
 test "web_html_escape: escape and unescape survive a larger mixed payload"
