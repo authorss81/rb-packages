@@ -56,7 +56,7 @@ end
 test "slice15: malformed UTF-8 text fails cleanly in priority helpers"
     import sys_syslog_parse to S
     set malformed_samples to []
-    set construction_caught to no
+    set construction_rejected to no
     try
         set bad_short to bytes.text([255])
         set malformed_samples to push(malformed_samples, bad_short)
@@ -69,11 +69,21 @@ test "slice15: malformed UTF-8 text fails cleanly in priority helpers"
         set malformed_samples to push(malformed_samples, bad_long)
         set malformed_samples to push(malformed_samples, "<34>" + bad_long)
     catch problem
-        set construction_caught to yes
+        set construction_rejected to yes
     end
-    if length(malformed_samples) is 0 then
-        expect construction_caught to be yes
+    if construction_rejected then
+        // Explicit runtime contract: text values are valid UTF-8, so
+        // bytes.text must reject malformed byte sequences instead of silently
+        // producing text. Exercise malformed input through byte lists so the
+        // parser failure path is still covered.
+        expect length(malformed_samples) to be 0
+        set malformed_list to [60, 51, 52, 62, 255]
+        expect S.parse_priority(malformed_list).ok to be no
+        expect S.parse_priority(malformed_list).invalid_utf8 to be no
+        expect S.parse_syslog(malformed_list).invalid_utf8 to be yes
+        expect S.parse_syslog(malformed_list).ok to be no
     else
+        expect length(malformed_samples) to be 5
         for each candidate in malformed_samples
             expect S.severity_of(candidate) to be nothing
             expect S.facility_of(candidate) to be nothing

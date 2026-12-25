@@ -11,17 +11,22 @@ test "slice8: structured_data_raw is control-scanned and safely escaped"
     expect parsed.ok to be no
     expect parsed.error is nothing to be no
     expect parsed.has_control to be yes
+    expect parsed.input_has_control to be yes
     expect "structured_data_raw" is in parsed.control_fields to be yes
+    expect "input" is in parsed.control_fields to be no
     expect parsed.structured_data to be nothing
     expect parsed.structured_data_raw is nothing to be yes
-    expect parsed.structured_data_raw_safe is nothing to be no
-    expect parsed.safe_structured_data_raw is nothing to be no
-    expect contains(parsed.structured_data_raw_safe, "\\0") to be yes
-    expect contains(parsed.structured_data_raw_safe, "\\u202e") to be yes
-    expect contains(parsed.structured_data_raw_safe, "\\x85") to be yes
-    expect contains(parsed.structured_data_raw_safe, nul) to be no
-    expect contains(parsed.structured_data_raw_safe, bidi) to be no
-    expect contains(parsed.structured_data_raw_safe, c1) to be no
+    expect parsed.structured_data_raw_safe to be nothing
+    expect parsed.safe_structured_data_raw to be nothing
+    expect parsed.sd to be nothing
+    // Closed-but-malformed SD keeps only the safe structural prefix; the
+    // control-bearing tail is never copied into raw diagnostics.
+    expect parsed.structured_data_diagnostic to be "[a"
+    expect parsed.structured_data_diagnostic_safe to be "[a"
+    expect parsed.safe_structured_data_diagnostic to be "[a"
+    expect contains(parsed.structured_data_diagnostic_safe, nul) to be no
+    expect contains(parsed.structured_data_diagnostic_safe, bidi) to be no
+    expect contains(parsed.structured_data_diagnostic_safe, c1) to be no
     expect parsed.message to be nothing
     expect parsed.raw_message to be nothing
     expect parsed.safe_message to be nothing
@@ -36,10 +41,16 @@ test "slice8: structured_data_raw is control-scanned and safely escaped"
     expect oversized.oversized_structured_data to be yes
     expect oversized.has_control to be yes
     expect "structured_data_raw" is in oversized.control_fields to be yes
-    expect oversized.structured_data_raw_safe is nothing to be no
-    expect contains(oversized.structured_data_raw_safe, "\\0") to be yes
-    expect contains(oversized.structured_data_raw_safe, nul) to be no
-    expect length(bytes.from_text(oversized.structured_data_raw_safe)) <= 150000 to be yes
+    expect oversized.structured_data_raw to be nothing
+    expect oversized.structured_data_raw_safe to be nothing
+    expect oversized.safe_structured_data_raw to be nothing
+    expect oversized.structured_data_diagnostic is nothing to be no
+    expect length(bytes.from_text(oversized.structured_data_diagnostic)) <= 3 to be yes
+    expect contains(oversized.structured_data_diagnostic, "\\0") to be no
+    expect oversized.structured_data_diagnostic_safe is nothing to be no
+    expect contains(oversized.structured_data_diagnostic_safe, "\\0") to be no
+    expect contains(oversized.structured_data_diagnostic_safe, nul) to be no
+    expect length(bytes.from_text(oversized.structured_data_diagnostic_safe)) <= 3 to be yes
 end
 test "slice8: byte-list decoded expansion is capped after UTF-8 replacement"
     import sys_syslog_parse to S

@@ -22,13 +22,16 @@ test "slice10: malformed SD diagnostics stop at the first structural token"
         expect parsed.raw_message to be nothing
         expect parsed.safe_message to be nothing
         expect parsed.safe_raw_message to be nothing
-        expect parsed.structured_data_raw is nothing to be no
-        expect text.starts_with(parsed.structured_data_raw, "[") to be yes
-        expect length(parsed.structured_data_raw) <= 3 to be yes
-        expect contains(parsed.structured_data_raw, "SECRET") to be no
-        expect contains(parsed.structured_data_raw, "TAIL") to be no
-        expect contains(to_text(parsed.structured_data_raw_safe), "SECRET") to be no
-        expect contains(to_text(parsed.structured_data_raw_safe), "TAIL") to be no
+        expect parsed.structured_data_raw to be nothing
+        expect parsed.structured_data_raw_safe to be nothing
+        expect parsed.safe_structured_data_raw to be nothing
+        expect parsed.structured_data_diagnostic is nothing to be no
+        expect text.starts_with(parsed.structured_data_diagnostic, "[") to be yes
+        expect length(parsed.structured_data_diagnostic) <= 3 to be yes
+        expect contains(parsed.structured_data_diagnostic, "SECRET") to be no
+        expect contains(parsed.structured_data_diagnostic, "TAIL") to be no
+        expect contains(to_text(parsed.structured_data_diagnostic_safe), "SECRET") to be no
+        expect contains(to_text(parsed.structured_data_diagnostic_safe), "TAIL") to be no
     end
 end
 test "slice10: controls in discarded framing tokens still fail closed"

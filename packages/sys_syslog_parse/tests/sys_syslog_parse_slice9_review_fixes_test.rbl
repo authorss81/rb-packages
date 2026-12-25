@@ -83,13 +83,16 @@ test "slice9: short malformed SD diagnostic prefix excludes message tails"
         expect parsed.safe_raw_message to be nothing
         expect parsed.confidence_label to be "low"
         expect contains(to_text(parsed.message), "SECRET") to be no
-        if is_text(parsed.structured_data_raw) then
-            expect text.starts_with(parsed.structured_data_raw, "[") to be yes
-            expect contains(parsed.structured_data_raw, "SECRET") to be no
-            expect parsed.structured_data_raw_safe is nothing to be no
-            expect parsed.safe_structured_data_raw is nothing to be no
-            expect contains(parsed.structured_data_raw_safe, "SECRET") to be no
-            expect contains(parsed.safe_structured_data_raw, "SECRET") to be no
+        expect parsed.structured_data_raw to be nothing
+        expect parsed.structured_data_raw_safe to be nothing
+        expect parsed.safe_structured_data_raw to be nothing
+        if is_text(parsed.structured_data_diagnostic) then
+            expect text.starts_with(parsed.structured_data_diagnostic, "[") to be yes
+            expect contains(parsed.structured_data_diagnostic, "SECRET") to be no
+            expect parsed.structured_data_diagnostic_safe is nothing to be no
+            expect parsed.safe_structured_data_diagnostic is nothing to be no
+            expect contains(parsed.structured_data_diagnostic_safe, "SECRET") to be no
+            expect contains(parsed.safe_structured_data_diagnostic, "SECRET") to be no
         end
     end
     // Control characters inside a short malformed prefix are still sanitized.
@@ -97,10 +100,13 @@ test "slice9: short malformed SD diagnostic prefix excludes message tails"
     set dirty to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - [a k=\"" + nul + " SECRET")
     expect dirty.ok to be no
     expect dirty.structured_data to be nothing
-    expect contains(to_text(dirty.structured_data_raw), "SECRET") to be no
-    expect dirty.structured_data_raw_safe is nothing to be no
-    expect contains(dirty.structured_data_raw_safe, "SECRET") to be no
-    expect contains(dirty.structured_data_raw_safe, nul) to be no
+    expect contains(to_text(dirty.structured_data_diagnostic), "SECRET") to be no
+    expect dirty.structured_data_raw to be nothing
+    expect dirty.structured_data_raw_safe to be nothing
+    expect dirty.safe_structured_data_raw to be nothing
+    expect dirty.structured_data_diagnostic_safe is nothing to be no
+    expect contains(dirty.structured_data_diagnostic_safe, "SECRET") to be no
+    expect contains(dirty.structured_data_diagnostic_safe, nul) to be no
 end
 
 test "slice9: malformed RFC 5424 header fields fail closed before message extraction"

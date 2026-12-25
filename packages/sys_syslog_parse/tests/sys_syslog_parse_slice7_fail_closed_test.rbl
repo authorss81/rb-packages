@@ -41,9 +41,12 @@ test "slice7: oversized structured data never synthesizes a message"
     expect parsed.sd_truncated to be yes
     expect parsed.structured_data to be nothing
     expect parsed.structured_data_safe to be nothing
-    expect parsed.structured_data_raw is nothing to be no
-    expect length(bytes.from_text(parsed.structured_data_raw)) <= 65536 to be yes
-    expect contains(parsed.structured_data_raw, "SECRET_TAIL") to be no
+    expect parsed.structured_data_raw to be nothing
+    expect parsed.structured_data_raw_safe to be nothing
+    expect parsed.safe_structured_data_raw to be nothing
+    expect parsed.structured_data_diagnostic is nothing to be no
+    expect length(bytes.from_text(parsed.structured_data_diagnostic)) <= 65536 to be yes
+    expect contains(parsed.structured_data_diagnostic, "SECRET_TAIL") to be no
     expect parsed.message to be nothing
     expect parsed.raw_message to be nothing
     expect parsed.safe_message to be nothing
@@ -57,12 +60,37 @@ test "slice7: oversized structured data never synthesizes a message"
     expect dirty.structured_data to be nothing
     expect dirty.structured_data_safe to be nothing
     expect dirty.structured_data_raw to be nothing
+    expect dirty.structured_data_raw_safe to be nothing
+    expect dirty.safe_structured_data_raw to be nothing
+    expect dirty.structured_data_diagnostic is nothing to be no
+    expect length(dirty.structured_data_diagnostic) <= 3 to be yes
+    expect contains(dirty.structured_data_diagnostic, nul) to be no
+    expect contains(dirty.structured_data_diagnostic, bidi) to be no
     expect dirty.has_control to be yes
     expect "structured_data_raw" is in dirty.control_fields to be yes
-    expect dirty.structured_data_raw_safe is nothing to be no
-    expect dirty.safe_structured_data_raw is nothing to be no
-    expect contains(dirty.structured_data_raw_safe, nul) to be no
-    expect contains(dirty.structured_data_raw_safe, bidi) to be no
+    expect dirty.structured_data_diagnostic_safe is nothing to be no
+    expect dirty.safe_structured_data_diagnostic is nothing to be no
+    expect contains(dirty.structured_data_diagnostic_safe, nul) to be no
+    expect contains(dirty.structured_data_diagnostic_safe, bidi) to be no
+end
+test "slice7: oversized SD with quoted secret in retained prefix is scrubbed"
+    import sys_syslog_parse to S
+    set blob to "x"
+    while length(blob) < 66000
+        set blob to blob + blob
+    end
+    set blob to text.slice(blob, 0, 66000)
+    set parsed to S.parse_rfc5424("<34>1 2024-01-02T03:04:05Z host app - - [a k=\"SECRET_TOKEN_VALUE\" p=\"" + blob + "\"]")
+    expect parsed.ok to be no
+    expect parsed.oversized_structured_data to be yes
+    expect parsed.structured_data to be nothing
+    expect parsed.structured_data_diagnostic is nothing to be no
+    expect parsed.structured_data_diagnostic_safe is nothing to be no
+    expect contains(parsed.structured_data_diagnostic, "SECRET") to be no
+    expect contains(parsed.structured_data_diagnostic_safe, "SECRET") to be no
+    expect contains(to_text(parsed.structured_data_diagnostic), "SECRET") to be no
+    expect contains(to_text(parsed.structured_data_diagnostic_safe), "SECRET") to be no
+    expect length(bytes.from_text(parsed.structured_data_diagnostic)) <= 3 to be yes
 end
 test "slice7: malformed and unterminated SD fail closed without parsed SD or message"
     import sys_syslog_parse to S

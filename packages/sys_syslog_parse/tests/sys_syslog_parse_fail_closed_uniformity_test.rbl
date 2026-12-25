@@ -85,6 +85,13 @@ test "uniform fail-closed: RFC 5424 later header errors clear earlier parsed fie
         expect parsed.raw_message to be nothing
         expect parsed.safe_message to be nothing
         expect parsed.safe_raw_message to be nothing
+        expect parsed.structured_data to be nothing
+        expect parsed.structured_data_verbatim to be nothing
+        expect parsed.structured_data_raw to be nothing
+        expect parsed.structured_data_raw_safe to be nothing
+        expect parsed.safe_structured_data_raw to be nothing
+        expect parsed.structured_data_safe to be nothing
+        expect parsed.sd to be nothing
         set routed to S.parse_syslog(candidate)
         expect routed.ok to be no
         expect routed.hostname to be nothing

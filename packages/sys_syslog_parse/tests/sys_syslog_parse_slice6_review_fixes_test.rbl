@@ -44,8 +44,9 @@ test "slice6: structured-data byte cap is enforced across multibyte boundaries"
     expect over.oversized_structured_data to be yes
     expect over.sd_truncated to be yes
     expect over.structured_data to be nothing
-    expect over.structured_data_raw is nothing to be no
-    expect length(bytes.from_text(over.structured_data_raw)) <= 65536 to be yes
+    expect over.structured_data_raw to be nothing
+    expect over.structured_data_diagnostic is nothing to be no
+    expect length(bytes.from_text(over.structured_data_diagnostic)) <= 65536 to be yes
     expect over.message to be nothing
     expect over.raw_message to be nothing
     expect over.safe_message to be nothing
@@ -59,8 +60,9 @@ test "slice6: structured-data byte cap is enforced across multibyte boundaries"
     expect parsed_big.oversized_structured_data to be yes
     expect parsed_big.sd_truncated to be yes
     expect parsed_big.structured_data to be nothing
-    expect parsed_big.structured_data_raw is nothing to be no
-    expect length(bytes.from_text(parsed_big.structured_data_raw)) <= 65536 to be yes
+    expect parsed_big.structured_data_raw to be nothing
+    expect parsed_big.structured_data_diagnostic is nothing to be no
+    expect length(bytes.from_text(parsed_big.structured_data_diagnostic)) <= 65536 to be yes
     expect parsed_big.message to be nothing
     expect parsed_big.raw_message to be nothing
     expect parsed_big.safe_message to be nothing

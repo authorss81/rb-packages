@@ -10,7 +10,13 @@ test "requeue: parse_priority flags C1 and embedded newline controls"
     expect trailing.valid to be no
     expect trailing.has_control to be yes
     expect "priority" is in trailing.control_fields to be yes
-    expect trailing.priority to be 34
+    expect trailing.priority to be nothing
+    expect trailing.pri to be nothing
+    expect trailing.value to be nothing
+    expect trailing.facility to be nothing
+    expect trailing.severity to be nothing
+    expect trailing.facility_name to be nothing
+    expect trailing.severity_name to be nothing
     expect trailing.confidence_label to be "low"
     set embedded to S.parse_priority("3\n4")
     expect embedded.ok to be no

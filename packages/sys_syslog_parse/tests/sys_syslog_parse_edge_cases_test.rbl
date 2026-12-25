@@ -75,13 +75,21 @@ test "sys_syslog_parse: unterminated structured data is bounded and low confiden
     expect parsed.ok to be no
     expect parsed.error is nothing to be no
     expect parsed.structured_data to be nothing
-    expect parsed.structured_data_raw is nothing to be no
+    expect parsed.structured_data_raw to be nothing
+    expect parsed.structured_data_raw_safe to be nothing
+    expect parsed.safe_structured_data_raw to be nothing
+    expect parsed.structured_data_diagnostic is nothing to be no
     expect parsed.message to be nothing
     expect parsed.raw_message to be nothing
     expect parsed.safe_message to be nothing
     expect parsed.confidence_label to be "low"
-    expect parsed.facility to be 4
-    expect parsed.severity to be 2
+    expect parsed.priority to be nothing
+    expect parsed.pri to be nothing
+    expect parsed.value to be nothing
+    expect parsed.facility to be nothing
+    expect parsed.severity to be nothing
+    expect parsed.facility_name to be nothing
+    expect parsed.severity_name to be nothing
 end
 
 test "sys_syslog_parse: Egyptian Hieroglyph Format Controls U+13430-U+13455 fail closed"
@@ -102,6 +110,13 @@ test "sys_syslog_parse: Egyptian Hieroglyph Format Controls U+13430-U+13455 fail
         set priority to S.parse_priority("<34>" + ch)
         expect priority.ok to be no
         expect priority.valid to be no
+        expect priority.priority to be nothing
+        expect priority.pri to be nothing
+        expect priority.value to be nothing
+        expect priority.facility to be nothing
+        expect priority.severity to be nothing
+        expect priority.facility_name to be nothing
+        expect priority.severity_name to be nothing
         expect S.severity_of("<34>" + ch) to be nothing
         expect S.facility_of("<34>" + ch) to be nothing
     end
@@ -112,4 +127,36 @@ test "sys_syslog_parse: Egyptian Hieroglyph Format Controls U+13430-U+13455 fail
     expect length(clean.control_fields) to be 0
     expect clean.message to be "hi𓑖there"
     expect contains(clean.safe_message, "𓑖") to be yes
+end
+
+test "sys_syslog_parse: failed parse_priority clears numeric and name aliases for controls"
+    import sys_syslog_parse to S
+    set suffixes to [bytes.text([0]), "\u200b", "\u200e", "\u202e", bytes.text([7]), bytes.text([127])]
+    for each suffix in suffixes
+        set parsed to S.parse_priority("<34>" + suffix)
+        expect parsed.ok to be no
+        expect parsed.valid to be no
+        expect parsed.has_control to be yes
+        expect parsed.priority to be nothing
+        expect parsed.pri to be nothing
+        expect parsed.value to be nothing
+        expect parsed.facility to be nothing
+        expect parsed.severity to be nothing
+        expect parsed.facility_name to be nothing
+        expect parsed.severity_name to be nothing
+        expect S.severity_of("<34>" + suffix) to be nothing
+        expect S.facility_of("<34>" + suffix) to be nothing
+    end
+    // Uniform invariant: every failed priority parse leaves no numeric aliases.
+    set failures to [S.parse_priority("<34> "), S.parse_priority("<192>"), S.parse_priority("abc"), S.parse_priority("<34>x") , S.parse_priority(-1), S.parse_priority(1.5)]
+    for each failed in failures
+        expect failed.ok to be no
+        expect failed.priority to be nothing
+        expect failed.pri to be nothing
+        expect failed.value to be nothing
+        expect failed.facility to be nothing
+        expect failed.severity to be nothing
+        expect failed.facility_name to be nothing
+        expect failed.severity_name to be nothing
+    end
 end

@@ -6,6 +6,9 @@ Pure Redblue parser for RFC 5424 and legacy BSD RFC 3164 syslog messages.
 
 - `parse_syslog(input)` detects RFC 5424 or RFC 3164 and returns a structured record.
 - `parse_priority(value)` parses `<PRI>`, bare digits, or a priority number.
+  Text input accepts optional leading ASCII spaces (trimmed before parsing),
+  but rejects trailing whitespace. Message-prefix fallbacks in
+  `severity_of`/`facility_of` only parse canonical whitespace-free prefixes.
 - `parse_rfc5424(input)` parses a versioned RFC 5424 message.
 - `parse_rfc3164(input)` parses a legacy BSD timestamped message.
 - `severity_of(value)` and `facility_of(value)` accept a priority number, text, or parsed record.
