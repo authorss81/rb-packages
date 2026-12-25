@@ -34,7 +34,7 @@ test "target percent escapes reject controls, separators, and traversal dots"
     ]
         expect H.parse_request_line("GET " + target + " HTTP/1.1\r\n").error_code to be "invalid_target"
     end
-    expect H.parse_request_line("GET /a%20b HTTP/1.1\r\n").status to be "complete"
+    expect H.parse_request_line("GET /a%20b HTTP/1.1\r\n").error_code to be "invalid_target"
     expect H.parse_request_line("GET /ok%41 HTTP/1.1\r\n").status to be "complete"
     expect H.parse_request_line("GET /a.b HTTP/1.1\r\n").status to be "complete"
     expect H.parse_request_line("GET /a/b?q=a//b HTTP/1.1\r\n").status to be "complete"

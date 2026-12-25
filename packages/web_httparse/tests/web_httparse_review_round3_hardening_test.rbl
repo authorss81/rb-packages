@@ -11,7 +11,7 @@ test "wide fanout nested DAG fails closed without expanded task explosion"
         set level to []
         set wi to 0
         while wi < 1000
-            set level to push(level, {next: prev})
+            append("level", {next: prev})
             set wi to wi + 1
         end
         set prev to level

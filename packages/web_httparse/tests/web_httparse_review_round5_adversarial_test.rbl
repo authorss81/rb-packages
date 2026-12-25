@@ -24,12 +24,14 @@ test "direct header helpers fail closed on malformed ASCII names"
     expect H.content_length(non_record).error_code to be "malformed_headers"
     expect H.validate_framing_headers(non_record).error_code to be "malformed_headers"
     expect H.lookup_header(non_record, "x").error_code to be "malformed_headers"
-    // Framing helpers reject non-ASCII names; lookup helpers preserve legacy
-    // high-byte names solely to skip unrelated malformed direct records.
+    // Lookup helpers use the bounded ASCII token policy; high-byte names and
+    // lookup queries fail closed rather than being silently skipped.
     set high_name to "X-\u00E9"
     expect H.content_length([{name: high_name, value: "5"}]).error_code to be "malformed_headers"
     expect H.has_transfer_encoding([{name: high_name, value: "chunked"}]) to be yes
-    expect H.find_header([{name: high_name, value: "v"}, {name: "Host", value: "y"}], "host").value to be "y"
+    expect H.find_header([{name: high_name, value: "v"}, {name: "Host", value: "y"}], "host") to be nothing
+    expect H.lookup_header([{name: high_name, value: "v"}], "x").error_code to be "malformed_headers"
+    expect H.find_header([{name: "Host", value: "y"}], high_name) to be nothing
 end
 
 test "transfer-coding parameters follow RFC grammar and chunked rejects parameters"

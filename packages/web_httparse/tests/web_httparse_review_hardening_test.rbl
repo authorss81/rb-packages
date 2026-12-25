@@ -45,7 +45,7 @@ test "parse_headers rejects forged start lines by default and requires explicit 
     expect skipped.headers[1].value to be "y"
     set only to H.parse_headers(message, {skip_start_line: yes, headers_only: yes})
     expect only.status to be "error"
-    expect only.error_code to be "missing_colon"
+    expect only.error_code to be "option_conflict"
     expect H.parse_headers_only(message, {skip_start_line: yes}).error_code to be "missing_colon"
     expect H.parse_headers_strict(message).error_code to be "missing_colon"
     set via_message to H.parse_message_headers(message)

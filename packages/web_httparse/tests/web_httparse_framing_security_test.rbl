@@ -174,8 +174,9 @@ test "narrow compatibility options stay isolated from unrelated strict checks"
     expect H.parse_status_line("HTTP/1.1 999 Done\r\n", {allow_extended_status: yes}).status to be "complete"
     expect H.parse_status_line("HTTP/1.9 200 OK\r\n", {allow_extended_status: yes}).error_code to be "invalid_version"
     expect H.parse_request_line(raw_target, {allow_extended_status: yes}).error_code to be "invalid_target"
-    // Allowing non-ASCII targets must not permit obsolete versions or extended statuses.
-    expect H.parse_request_line(raw_target, {allow_non_ascii_target: yes}).status to be "complete"
+    // Allowing non-ASCII targets must not permit obsolete versions, extended
+    // statuses, or invalid UTF-8 target bytes (raw 0xFF fails closed).
+    expect H.parse_request_line(raw_target, {allow_non_ascii_target: yes}).error_code to be "invalid_target"
     expect H.parse_request_line("GET / HTTP/1.9\r\n", {allow_non_ascii_target: yes}).error_code to be "invalid_version"
     expect H.parse_status_line("HTTP/1.1 999 Done\r\n", {allow_non_ascii_target: yes}).error_code to be "invalid_status_code"
     // Allowing obsolete versions must not permit non-ASCII targets or extended statuses.
@@ -185,7 +186,7 @@ test "narrow compatibility options stay isolated from unrelated strict checks"
     expect H.parse_status_line("HTTP/1.9 200 OK\r\n", {allow_obsolete_version: yes}).status to be "complete"
     // Start-line skipping follows the same isolated flags.
     expect H.parse_headers(non_ascii_message, {skip_start_line: yes, allow_extended_status: yes}).error_code to be "missing_colon"
-    expect H.parse_headers(non_ascii_message, {skip_start_line: yes, allow_non_ascii_target: yes}).status to be "complete"
+    expect H.parse_headers(non_ascii_message, {skip_start_line: yes, allow_non_ascii_target: yes}).error_code to be "missing_colon"
     expect H.parse_headers("GET / HTTP/1.9\r\nHost: x\r\n\r\n", {skip_start_line: yes, allow_non_ascii_target: yes}).error_code to be "missing_colon"
     expect H.parse_headers("GET / HTTP/1.9\r\nHost: x\r\n\r\n", {skip_start_line: yes, allow_obsolete_version: yes}).status to be "complete"
     // Broad aliases still opt into the full compatibility grammar.
@@ -271,7 +272,7 @@ test "header lookups use ASCII-only case folding"
     set unicode_headers to [{name: "X-\u212A", value: "v"}]
     expect H.find_header(unicode_headers, ascii) to be nothing
     expect H.header_values(unicode_headers, ascii) to be []
-    expect H.find_header(unicode_headers, kelvin).value to be "v"
+    expect H.find_header(unicode_headers, kelvin) to be nothing
 end
 
 test "raw bytes and UTF-8 validity are exposed for headers and status reasons"
@@ -469,4 +470,45 @@ test "invalid UTF-8 text lookups report present-invalid instead of absent"
     expect detailed_bad.ok to be no
     expect detailed_bad.present to be yes
     expect detailed_bad.invalid_count to be 1
+end
+
+test "absolute-form scheme bytes follow RFC 3986 ALPHA/DIGIT/+/-/."
+    import web_httparse to H
+    expect H.parse_request_line("GET http://host/path HTTP/1.1\r\n").status to be "complete"
+    expect H.parse_request_line("GET foo+bar-1.0://host/path HTTP/1.1\r\n").status to be "complete"
+    expect H.parse_request_line("GET A1://host/path HTTP/1.1\r\n").status to be "complete"
+    // Underscore and tilde are not valid RFC 3986 scheme characters.
+    expect H.parse_request_line("GET ht_tp://host/ HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET foo~bar://host/ HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET foo_bar://host/ HTTP/1.1\r\n").error_code to be "invalid_target"
+    // Schemes must begin with ALPHA.
+    expect H.parse_request_line("GET 1http://host/ HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET +http://host/ HTTP/1.1\r\n").error_code to be "invalid_target"
+end
+
+test "percent-encoded invalid hex escapes are rejected fail-closed"
+    import web_httparse to H
+    expect H.parse_request_line("GET /a%zzb HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET /a%2gb HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET /a%g2b HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET /a%2 HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET /%zz/../etc HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET /%2e%zz HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET /ok%20path HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET /ok%2fpath HTTP/1.1\r\n").error_code to be "invalid_target"
+end
+
+test "encoded query and delimiter escapes are rejected by default"
+    import web_httparse to H
+    // Encoded query/form/path delimiters are rejected unconditionally to avoid
+    // parser differentials between percent-decoding and query splitting.
+    for each escape in ["%3F", "%3f", "%26", "%3D", "%3B", "%2E", "%2F"]
+        expect H.parse_request_line("GET /a" + escape + "b HTTP/1.1\r\n").error_code to be "invalid_target"
+        expect H.parse_request_line("GET /a" + escape + "b HTTP/1.1\r\n", {strict_target_canonical: yes}).error_code to be "invalid_target"
+    end
+    expect H.parse_request_line("GET http://host/a%3Fb HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET http://host/a%3Bb HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET http://host/a%26b HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET http://host/a%3Db HTTP/1.1\r\n").error_code to be "invalid_target"
+    expect H.parse_request_line("GET /a%20b HTTP/1.1\r\n").error_code to be "invalid_target"
 end

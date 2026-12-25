@@ -63,16 +63,22 @@ and high-byte targets require an explicit compatibility option such as
 `{permissive: yes}` (aliases: `compat`, `legacy`, `legacy_grammar`,
 `allow_legacy`). Narrow options only relax their own invariant:
 `allow_obsolete_version` (or `allow_legacy_versions`) permits HTTP/1.x versions,
-`allow_non_ascii_target` permits high-byte request targets (including
-percent-encoded bytes above `0x7F`), and `allow_extended_status` (or
-`allow_extended_status_codes`) permits status codes above 599.
+`allow_non_ascii_target` permits valid UTF-8 high-byte request targets
+(including percent-encoded UTF-8 sequences), while rejecting raw `0xFF`,
+isolated high/continuation bytes, overlong/surrogate sequences, and dangling
+UTF-8. Isolated legacy percent bytes remain accepted only under an explicit
+broad compatibility option such as `{permissive: yes}`. `allow_extended_status`
+(or `allow_extended_status_codes`) permits status codes above 599.
 `{strict: yes}` (or `{strict_rfc: yes}` / `{strict_lines: yes}`) always
 enforces strict grammar even if a compatibility option is also present.
-Default/strict ASCII mode rejects percent escapes decoding above `0x7F`;
-`{strict_target_canonical: yes}` (aliases `strict_canonical_target`,
-`canonical_target`, `reject_noncanonical_target`) additionally rejects
-non-canonical percent escapes such as encoded unreserved bytes, ambiguous
-delimiters, and lowercase hex.
+Default/strict ASCII mode rejects percent escapes decoding to controls
+(`0x00..0x1F`, `0x7F`) or above `0x7F` (unless `allow_non_ascii_target` is
+enabled), and unconditionally rejects percent-encoded ambiguous delimiter/path
+bytes (`%2E`, `%2F`, `%3A`, `%40`, `%5B`, `%5D`, `%5C`, `%23`, `%25`) as
+smuggling/traversal defenses. `{strict_target_canonical: yes}` (aliases
+`strict_canonical_target`, `canonical_target`, `reject_noncanonical_target`)
+additionally rejects non-canonical percent escapes such as encoded unreserved
+bytes, other percent-encoded punctuation, and lowercase hex.
 Request-target form is coupled to the method: `*` is valid only for `OPTIONS`,
 authority-form (`host:port`) is valid only for `CONNECT`, and `CONNECT` rejects
 origin-form and absolute-form targets. `input` may be text or a byte list; byte
@@ -158,7 +164,9 @@ fractional values, NaN, and out-of-range limits fail closed with
 - Strict framing options (`reject_smuggling: yes` / `strict_framing: yes`) are
   also enforced on committed headers returned with `partial` results; conflicting
   framing fails closed with a structured error instead of exposing partial
-  headers.
+  headers. Explicit denials (`allow_smuggling: no`, `allow_framing_conflicts:
+  no`) always win over permissive aliases, so contradictory option combinations
+  fail closed.
 - Stateful streaming: pass the previous result's `budget` record (or the result
   itself) as `state`, `budget`, or `budget_state` to carry `headers_seen`,
   `continuations_seen`, and `lines_seen` across chunks. Direct counter fields on
@@ -199,16 +207,21 @@ and `error_code`: it distinguishes absent (`present: no`), present-valid,
 present-invalid (`present: yes`, `valid: no`, `error_code:
 "invalid_header_value"`), and malformed/partial/error input (`error_code:
 "malformed_headers"`). Its `header` field is also an independent copy. Lookup
-helpers reject malformed ASCII names (empty, whitespace, controls, separators,
-or non-token characters) with `malformed_headers` / `nothing` / `[]`, while
-retaining legacy matching for pre-existing high-byte or oversized caller names.
+entries and lookup query names use a consistent bounded ASCII token policy
+(maximum `MAX_HEADER_NAME_LENGTH`); high-byte, oversized, empty, whitespace,
+control, or separator names are rejected with `malformed_headers` /
+`invalid_header_name` / `nothing` / `[]`. Result-shaped containers must carry
+consistent completion flags (`status: "complete"` requires `complete: yes`,
+`ok: yes`, and `partial: no`; `complete` must be `yes` whenever present).
 Framing helpers (`content_length`, `has_transfer_encoding`,
 `validate_framing_headers`, `smuggling_conflicts`) additionally fail closed with
 `malformed_headers` on any invalid direct header entry name.
 
 > Security note: these helpers enforce the hard `MAX_HEADER_COUNT` cap and
-> aggregate name/value byte budgets (`MAX_TOTAL_NAME_BYTES`,
-> `MAX_TOTAL_VALUE_BYTES`) fail closed on adversarial inputs. Oversized lists
+> fixed aggregate name/value and graph budgets (`MAX_TOTAL_NAME_BYTES`,
+> `MAX_TOTAL_VALUE_BYTES`, `MAX_TOTAL_GRAPH_NODES`, `MAX_TOTAL_GRAPH_WEIGHT`)
+> fail closed on adversarial inputs; graph caps are never scaled by header
+> count. Oversized lists
 > return `error_code: "too_many_headers"` from `lookup_header` /
 > `header_values_detailed`, and fail closed as `nothing` / `[]` from
 > `find_header` / `header_values`. Partial/error parse results are rejected as
