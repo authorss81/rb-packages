@@ -13,6 +13,20 @@
 // no reflection, no final XOR) over the complete page with the four checksum
 // bytes replaced by zero. There are no host FFI shims and no dependencies.
 module media_ogg_page
+    // Bind every host module namespace explicitly in module lexical scope so
+    // caller-scope bindings/functions with the same names cannot shadow
+    // entropy, hashing, hex decoding, or procfs provenance lookups.
+    import bytes to bytes
+    import collections to collections
+    import decimal to decimal
+    import files to files
+    import hash to hash
+    import hex to hex
+    import math to math
+    import path to path
+    import regex to regex
+    import text to text
+    import uuid to uuid
     constant OGG_CAPTURE_TEXT to "OggS"
     constant OGG_MIN_HEADER_SIZE to 27
     constant OGG_CHECKSUM_OFFSET to 22
@@ -213,10 +227,10 @@ module media_ogg_page
             if not is_text(mop_tscb_pattern) then
                 give back -1
             end
-            if not regex_is_match(value, mop_tscb_pattern) then
+            if not regex.is_match(value, mop_tscb_pattern) then
                 give back -1
             end
-            set mop_tscb_map to regex_replace(value, "[\\s\\S]", "x")
+            set mop_tscb_map to regex.replace(value, "[\\s\\S]", "x")
             if not is_text(mop_tscb_map) then
                 give back -1
             end
@@ -226,7 +240,7 @@ module media_ogg_page
             end
             give back mop_tscb_scalars
         end
-        set mop_tscb_chunks to regex_replace(value, "[\\s\\S]{1,4096}", "x")
+        set mop_tscb_chunks to regex.replace(value, "[\\s\\S]{1,4096}", "x")
         if not is_text(mop_tscb_chunks) then
             give back -1
         end
@@ -237,7 +251,7 @@ module media_ogg_page
         // Once the chunk count proves scalars <= max_chunks * 4096 <=
         // cap + 4095, this full x-map allocation is bounded by the caller's
         // configured cap rather than by the untrusted input size.
-        set mop_tscb_map to regex_replace(value, "[\\s\\S]", "x")
+        set mop_tscb_map to regex.replace(value, "[\\s\\S]", "x")
         if not is_text(mop_tscb_map) then
             give back -1
         end
@@ -258,19 +272,19 @@ module media_ogg_page
             give back no
         end
         try
-            set mop_thov_rest to regex_replace(value, "[\\x00-\\x7F]", "")
+            set mop_thov_rest to regex.replace(value, "[\\x00-\\x7F]", "")
             if not is_text(mop_thov_rest) then
                 give back no
             end
-            set mop_thov_rest to regex_replace(mop_thov_rest, _mop_utf8_2byte_pattern, "")
+            set mop_thov_rest to regex.replace(mop_thov_rest, _mop_utf8_2byte_pattern, "")
             if not is_text(mop_thov_rest) then
                 give back no
             end
-            set mop_thov_rest to regex_replace(mop_thov_rest, _mop_utf8_3byte_pattern, "")
+            set mop_thov_rest to regex.replace(mop_thov_rest, _mop_utf8_3byte_pattern, "")
             if not is_text(mop_thov_rest) then
                 give back no
             end
-            set mop_thov_rest to regex_replace(mop_thov_rest, _mop_utf8_4byte_pattern, "")
+            set mop_thov_rest to regex.replace(mop_thov_rest, _mop_utf8_4byte_pattern, "")
             if not is_text(mop_thov_rest) then
                 give back no
             end
@@ -346,7 +360,7 @@ module media_ogg_page
                 give back -1
             end
             if mop_tbl_cap <= 4096 then
-                if regex_is_match(value, "^[\\x00-\\x7F]{0," + to_text(mop_tbl_cap) + "}$") then
+                if regex.is_match(value, "^[\\x00-\\x7F]{0," + to_text(mop_tbl_cap) + "}$") then
                     set mop_tbl_ascii_bytes to bytes.from_text(value)
                     if not is_list(mop_tbl_ascii_bytes) then
                         give back -2
@@ -358,7 +372,7 @@ module media_ogg_page
                     give back mop_tbl_ascii_len
                 end
             else
-                if regex_is_match(value, "^[\\x00-\\x7F]*$") then
+                if regex.is_match(value, "^[\\x00-\\x7F]*$") then
                     set mop_tbl_ascii_bytes to bytes.from_text(value)
                     if not is_list(mop_tbl_ascii_bytes) then
                         give back -2
@@ -384,15 +398,15 @@ module media_ogg_page
             if _mop_text_has_only_valid_scalars(value) is not yes then
                 give back -2
             end
-            set mop_tbl_no2 to regex_replace(value, _mop_utf8_2byte_pattern, "")
-            set mop_tbl_no3 to regex_replace(value, _mop_utf8_3byte_pattern, "")
-            set mop_tbl_no4 to regex_replace(value, _mop_utf8_4byte_pattern, "")
+            set mop_tbl_no2 to regex.replace(value, _mop_utf8_2byte_pattern, "")
+            set mop_tbl_no3 to regex.replace(value, _mop_utf8_3byte_pattern, "")
+            set mop_tbl_no4 to regex.replace(value, _mop_utf8_4byte_pattern, "")
             if not is_text(mop_tbl_no2) or not is_text(mop_tbl_no3) or not is_text(mop_tbl_no4) then
                 give back -2
             end
-            set mop_tbl_no2_map to regex_replace(mop_tbl_no2, "[\\s\\S]", "x")
-            set mop_tbl_no3_map to regex_replace(mop_tbl_no3, "[\\s\\S]", "x")
-            set mop_tbl_no4_map to regex_replace(mop_tbl_no4, "[\\s\\S]", "x")
+            set mop_tbl_no2_map to regex.replace(mop_tbl_no2, "[\\s\\S]", "x")
+            set mop_tbl_no3_map to regex.replace(mop_tbl_no3, "[\\s\\S]", "x")
+            set mop_tbl_no4_map to regex.replace(mop_tbl_no4, "[\\s\\S]", "x")
             if not is_text(mop_tbl_no2_map) or not is_text(mop_tbl_no3_map) or not is_text(mop_tbl_no4_map) then
                 give back -2
             end
@@ -887,7 +901,7 @@ module media_ogg_page
             if length(value) > OGG_MAX_DECIMAL_TEXT then
                 _mop_fail(label + " numeric text must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters")
             end
-            if not regex_is_match(value, "^[\\x00-\\x7F]{0," + to_text(OGG_MAX_DECIMAL_TEXT) + "}$") then
+            if not regex.is_match(value, "^[\\x00-\\x7F]{0," + to_text(OGG_MAX_DECIMAL_TEXT) + "}$") then
                 if _mop_text_utf8_byte_len_capped(value, OGG_MAX_DECIMAL_TEXT) < 0 then
                     _mop_fail(label + " numeric text must be at most " + to_text(OGG_MAX_DECIMAL_TEXT) + " characters")
                 end
@@ -3341,7 +3355,7 @@ module media_ogg_page
             if _mop_is_strong_uuid(mop_usv_sample) is not yes then
                 give back no
             end
-            set mop_usv_lower to lowercase(mop_usv_sample)
+            set mop_usv_lower to text.lowercase(mop_usv_sample)
             if mop_usv_lower is in mop_usv_seen then
                 give back no
             end
@@ -3430,7 +3444,7 @@ module media_ogg_page
             give back nothing
         end
         set mop_sspi_pid to text.slice(stat, 0, mop_sspi_space)
-        if regex_is_match(mop_sspi_pid, "^[0-9]{1,20}$") is not yes then
+        if regex.is_match(mop_sspi_pid, "^[0-9]{1,20}$") is not yes then
             give back nothing
         end
         if mop_sspi_close + 1 >= length(stat) then
@@ -3449,7 +3463,7 @@ module media_ogg_page
             give back nothing
         end
         set mop_sspi_start to mop_sspi_fields[19]
-        if regex_is_match(mop_sspi_start, "^[0-9]{1,20}$") is not yes then
+        if regex.is_match(mop_sspi_start, "^[0-9]{1,20}$") is not yes then
             give back nothing
         end
         give back mop_sspi_pid + ":" + mop_sspi_start
@@ -3474,13 +3488,13 @@ module media_ogg_page
             catch mop_scp_text_problem
                 set mop_scp_text to ""
             end
-            if is_text(mop_scp_text) and regex_is_match(mop_scp_text, "^[0-9]{1,20}$") is yes then
+            if is_text(mop_scp_text) and regex.is_match(mop_scp_text, "^[0-9]{1,20}$") is yes then
                 give back mop_scp_text
             end
         end
         set mop_scp_stat to nothing
         try
-            set mop_scp_stat to files_read("/proc/self/stat")
+            set mop_scp_stat to files.read("/proc/self/stat")
         catch mop_scp_stat_problem
             set mop_scp_stat to nothing
         end
@@ -3548,7 +3562,7 @@ module media_ogg_page
     while mop_sms_index < OGG_SEAL_UUID_SAMPLES
         set mop_sms_sample to nothing
         try
-            set mop_sms_sample to to_text(uuid_generate())
+            set mop_sms_sample to to_text(uuid.generate())
         catch mop_sms_problem
             set mop_sms_sample to nothing
         end
@@ -3556,13 +3570,13 @@ module media_ogg_page
         set mop_sms_index to mop_sms_index + 1
     end
     if _mopi_stream_uuid_samples_valid(mop_sms_samples) is not yes then
-        _mop_fail("host CSPRNG uuid_generate() is required for stream state seals and must return distinct diverse canonical version-4 UUIDs")
+        _mop_fail("host CSPRNG uuid.generate() is required for stream state seals and must return distinct diverse canonical version-4 UUIDs")
     end
-    set mop_sms_accum to hash_sha256("media_ogg_page|stream-module-secret|v6")
+    set mop_sms_accum to hash.sha256("media_ogg_page|stream-module-secret|v6")
     set mop_sms_index to 0
     while mop_sms_index < OGG_SEAL_UUID_SAMPLES
-        set mop_sms_sample to lowercase(mop_sms_samples[mop_sms_index])
-        set mop_sms_accum to hash_sha256(mop_sms_accum + "|u|" + to_text(mop_sms_index) + "|" + mop_sms_sample)
+        set mop_sms_sample to text.lowercase(mop_sms_samples[mop_sms_index])
+        set mop_sms_accum to hash.sha256(mop_sms_accum + "|u|" + to_text(mop_sms_index) + "|" + mop_sms_sample)
         set mop_sms_index to mop_sms_index + 1
     end
     if _mopi_stream_seal_format_ok(mop_sms_accum) is not yes then
@@ -3622,7 +3636,7 @@ module media_ogg_page
         if not is_text(_mop_stream_module_secret) or length(_mop_stream_module_secret) is not 64 then
             _mop_fail("stream state seal module secret is unavailable")
         end
-        set mop_sssc_accum to hash_sha256("media_ogg_page|stream-seal|v5|" + _mop_stream_module_secret + "|" + process_id)
+        set mop_sssc_accum to hash.sha256("media_ogg_page|stream-seal|v5|" + _mop_stream_module_secret + "|" + process_id)
         set mop_sssc_secret to mop_sssc_accum
         if _mopi_stream_seal_format_ok(mop_sssc_secret) is not yes then
             _mop_fail("stream state seal key derivation failed")
@@ -3668,7 +3682,7 @@ module media_ogg_page
         end
         set mop_spc_stat to nothing
         try
-            set mop_spc_stat to files_read("/proc/self/stat")
+            set mop_spc_stat to files.read("/proc/self/stat")
         catch mop_spc_stat_problem
             set mop_spc_stat to nothing
         end
@@ -3769,7 +3783,7 @@ module media_ogg_page
             append("mop_hs_inner_input", mop_hs_message_bytes[mop_hs_index])
             set mop_hs_index to mop_hs_index + 1
         end
-        set mop_hs_inner_hex to hash_sha256(mop_hs_inner_input)
+        set mop_hs_inner_hex to hash.sha256(mop_hs_inner_input)
         if not is_text(mop_hs_inner_hex) or length(mop_hs_inner_hex) is not 64 then
             _mop_fail("stream state seal HMAC inner digest failed")
         end
@@ -3799,7 +3813,7 @@ module media_ogg_page
             append("mop_hs_outer_input", mop_hs_inner_bytes[mop_hs_index])
             set mop_hs_index to mop_hs_index + 1
         end
-        set mop_hs_result to hash_sha256(mop_hs_outer_input)
+        set mop_hs_result to hash.sha256(mop_hs_outer_input)
         if _mopi_stream_seal_format_ok(mop_hs_result) is not yes then
             _mop_fail("stream state seal HMAC digest failed")
         end
@@ -3933,7 +3947,7 @@ module media_ogg_page
         if length(values) is 0 then
             give back "empty"
         end
-        give back to_text(length(values)) + ":" + hash_sha256(values)
+        give back to_text(length(values)) + ":" + hash.sha256(values)
     end
 
     set _mopi_stream_bool_tag to to (value)
