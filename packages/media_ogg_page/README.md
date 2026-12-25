@@ -31,25 +31,35 @@ expect header.body_length to be 3
 expect header.crc_ok to be yes
 ```
 
-Every function accepts either a text value (encoded as UTF-8 bytes) or a list of
-byte values from `0` to `255`. Byte values must be integral numbers; decimal
-values are rejected, and integral numeric values are coerced to canonical whole
+Every function accepts either text (encoded as UTF-8 bytes) or a list of byte
+values from `0` to `255`. Byte values must be integral numbers; decimal values
+are rejected, and integral numeric values are coerced to canonical whole
 numbers. `parse_page` offsets accept the same numeric forms as the rest of the
 API: whole bare numbers, finite whole `decimal` values, and plain decimal text
 (whitespace is trimmed; fractional, negative, exponential, or non-numeric values
 return `bad_offset`). Parsing and building accept at most `262,144` bytes.
-Larger inputs are rejected before their bytes are parsed or hashed, with text
-checked by UTF-8 byte length (not character count) in bounded chunks; the parser
-returns a structured `too_large` record and builder functions raise a catchable
-`media_ogg_page:` error. `is_ogg_page` returns `yes` only when the input is
-exactly one complete, structurally valid, CRC-valid Ogg page (text is checked
-by byte length before parsing); `OggS` prefixes, truncated pages, corrupt CRCs,
-oversized values, and concatenated pages all return `no`.
+Larger inputs are rejected before their bytes are parsed or hashed. Text is
+accounted by UTF-8 byte length (not host character or code-unit count) with
+scalar-safe validation of the complete bounded scalar stream, never by slicing
+host units that might split a surrogate pair or grapheme cluster.
+
+Invalid UTF-8 and malformed byte elements follow one error contract across the
+API: converter, builder, validator, chunk/stream, and incremental-step entries
+(`compute_crc32`, `build_page`, `lacing_segments`, `page_lacing`,
+`validate_crc`, `validate_single_page`, `validate_crc_chunks`,
+`validate_stream`, `validate_stream_chunks`, and `stream_state_step`) raise a
+catchable `media_ogg_page:` `Runtime` error; `parse_page_header` and
+`parse_page` return structured `bad_type`, `bad_encoding`, or `too_large`
+records; and `is_ogg_page` is total, returning `no`. Builders raise a catchable
+`media_ogg_page:` error for oversized input. `is_ogg_page` returns `yes` only
+when the input is exactly one complete, structurally valid, CRC-valid Ogg page
+(text is byte-checked before parsing); `OggS` prefixes, truncated pages, corrupt
+CRCs, oversized values, malformed text, and concatenated pages all return `no`.
 
 The CRC helpers are deliberately tighter because interpreted CRC hashing is
 linear and relatively expensive. `compute_crc32` and `validate_crc` accept at
-most `65,307` bytes (one maximum-size Ogg page); larger input makes
-`validate_crc` return `no` and makes `compute_crc32` raise a
+most `65,307` bytes (one maximum-size Ogg page); well-typed oversized input
+makes `validate_crc` return `no` and makes `compute_crc32` raise a
 `media_ogg_page:` error. Use `validate_crc_chunks` to validate a larger stream
 as a list of page-aligned buffers, each within that per-call cap.
 
@@ -149,11 +159,12 @@ matching the Ogg CRC-32 computed over that page with the checksum field zeroed.
 Concatenated pages are all validated, and trailing bytes that do not form a
 complete valid page make the function return `no`. Pass `single_page: yes` (or
 call `validate_single_page(page)`) to require the input to be exactly one page
-with no concatenated or trailing data. Malformed, structurally
-invalid, too-short, or over-cap input returns `no` without raising. A top-level
-or list-byte type error raises a catchable `media_ogg_page:` error, matching
-`compute_crc32` and `lacing_segments`. The input is capped at `65,307` bytes (one
-maximum-size page) per call.
+with no concatenated or trailing data. Well-typed structurally invalid,
+too-short, or over-cap input returns `no` without raising. Malformed UTF-8
+text, malformed byte elements, a top-level type error, or an invalid option
+raises a catchable `media_ogg_page:` error, matching `compute_crc32`,
+`lacing_segments`, and the chunk/stream validators. The input is capped at
+`65,307` bytes (one maximum-size page) per call.
 
 ### `validate_crc_chunks(chunks, single_page)`
 
@@ -172,18 +183,18 @@ or a list over either limit returns `no`. A non-list argument or a chunk with a
 bad type raises a catchable `media_ogg_page:` error.
 
 `validate_crc` inherits the same split contract for a single page buffer:
-oversized text or list input returns `no` (no exception), while a non-text,
-non-list argument or a buffer whose entries are not whole bytes raises a
-catchable `media_ogg_page:` error. Size caps are checked before element
-inspection throughout the implementation (page conversion, CRC conversion,
-stream conversion, and chunk pre-validation), so an over-cap list is rejected
-from its known length in constant time even when it contains malformed entries;
-malformed bytes raise only for inputs within the applicable cap. Mixed
-list/text chunks are validated through the same UTF-8/byte checks before any
-byte-budget overflow short-circuits a `validate_crc_chunks` or
-`validate_stream_chunks` call. Callers that must handle arbitrary values should
-catch the error, and callers that only need a boolean for size or checksum
-failures can branch on the return value.
+well-typed oversized text or list input returns `no` (no exception), while a
+non-text, non-list argument, malformed UTF-8 text, or a buffer whose entries
+are not whole bytes raises a catchable `media_ogg_page:` error. Size caps are
+checked before element inspection throughout the implementation (page
+conversion, CRC conversion, stream conversion, and chunk pre-validation), so
+an over-cap list is rejected from its known length in constant time even when
+it contains malformed entries; malformed bytes or text raise for inputs within
+the applicable cap. Mixed list/text chunks are validated through the same
+scalar-safe UTF-8/byte checks before any byte-budget overflow short-circuits a
+`validate_crc_chunks` or `validate_stream_chunks` call. Callers that must
+handle arbitrary values should catch the error, and callers that only need a
+boolean for size or checksum failures can branch on the return value.
 
 ### `validate_stream(data, options)` and `validate_stream_chunks(chunks, options)`
 
@@ -211,21 +222,29 @@ Both stream validators accept at most `1,048,576` UTF-8 bytes (1 MiB) in total;
 text input is accounted by encoded byte length. A stream may track at most 64
 distinct serials; the 65th distinct BOS page is rejected so per-page state
 updates remain strictly bounded even for a maximal 38,836-page input. Internal
-stream state carries a process-local keyed integrity tag derived with a
-lazily generated, module-private random key and SHA-256 over the exact ordered
+stream state carries a process-local keyed integrity tag derived with an
+immutable module-load CSPRNG secret and SHA-256 over the exact ordered
 contents. The key, HMAC, comparison, and state helper functions remain private
 closure state and are unreachable through module imports; the public
 incremental state API exposes only opaque authenticated state records, so there
 is no caller-callable key or tag oracle. Pending body cursors deep-copy
 `body_prefix` on entry and return so caller-owned records, lists, or aliases
-are never mutated. Process identity prefers PID plus process start time from
-`/proc/self/stat`, parsing `comm` safely via the first space and the last `)`
-so legal spaces and parentheses in the command name cannot shift fields; a
-secondary `Pid:` probe from `/proc/self/status` covers sandboxes that expose
-only status. When procfs is unavailable or unreadable, the portable fallback
-derives a fresh ephemeral fork-generation identity from the wall clock and a
-new CSPRNG UUID sample on every call, so a forked child inheriting module state
-can never reuse a parent's cached seal key and the cache fails closed. This tag
+are never mutated. Stream seals are derived deterministically from an
+immutable module-load CSPRNG secret and the live host process identity: the
+PID plus process start time parsed from `/proc/self/stat`. `comm` is parsed
+safely using the first space and last `)`, so legal spaces and parentheses in
+the command name cannot shift fields, and `/proc/self/stat` must match the live
+PID obtained from the host procfs probe. Every seal re-probes the live PID and
+`/proc/self/stat` start time before using or deriving a key: a fork (changed
+PID or start time) derives a distinct deterministic key for the child, while
+the same process reproduces its key bytes. Concurrent callers derive identical
+bytes and converge on one complete published context instead of overwriting it
+with incompatible random keys. There are no portable, PID-only, status-only,
+or host-`length()`-unit fallbacks. Hosts without a usable procfs PID plus
+start-time identity (for example macOS or Windows) fail closed with a catchable
+`media_ogg_page:` error before deriving a key, rather than sharing an inherited
+post-fork key. The context is published only after all checks succeed, so
+failed initialization leaves any previous complete context untouched. This tag
 is process-bound integrity checking, not a portable signature: state and seals
 are not portable across processes, restarts, or replicas. It does not
 authenticate page bytes themselves; callers that need provenance must validate
@@ -238,18 +257,25 @@ bytes do not complete a page.
 
 Incremental streaming validation for callers that receive Ogg bytes in chunks
 without retaining the whole 1 MiB stream. `stream_state_init()` returns the
-empty canonical state. `stream_state_step` consumes one text or byte-list chunk
-(within the 1 MiB per-step cap), validates complete pages, and returns
-`{ok, state, pending}`. Pass the returned `state` and `pending` to the next
-step; `pending` carries either a partial page prefix or an authenticated body
-cursor. Malformed argument shapes, fabricated or tampered non-empty state, and
-tampered pending cursors raise a catchable `media_ogg_page:` error; malformed
-page bytes, CRC failures, and stream invariant violations return `ok: no`.
-Options follow `validate_stream` (`strict_granule` applies per step;
-`require_eos` applies at finish). `stream_state_finish` returns `yes` only when
-no pending bytes remain, at least one page was accepted, and, unless
-`require_eos: no`, every serial ended with `eos`. State seals are process-local
-and not portable across processes or restarts.
+empty canonical state with zero cumulative byte and page accounting.
+`stream_state_step` consumes one text or byte-list chunk (within the 1 MiB
+per-step cap), validates complete pages, and returns `{ok, state, pending}`.
+The sealed state accumulates every accepted page's full wire byte size and
+page count across all steps and enforces the cumulative `1,048,576`-byte and
+`38,836`-page stream budgets; an over-budget step is rejected side-effect-free
+with `ok: no`, preserving the caller's original state and pending cursor.
+Pass the returned `state` and `pending` to the next step; `pending` carries
+either a partial page prefix or an authenticated body cursor. Malformed
+argument shapes, malformed UTF-8 text, fabricated or tampered non-empty state,
+and tampered pending cursors raise a catchable `media_ogg_page:` error; valid
+over-budget chunks, malformed page bytes, CRC failures, and stream invariant
+violations return `ok: no`. Options follow `validate_stream` (`strict_granule`
+applies per step; `require_eos` applies at finish). `stream_state_finish`
+returns `yes` only when no pending bytes remain, at least one page was
+accepted, and, unless `require_eos: no`, every serial ended with `eos`. State
+and cumulative-budget seals are process-local and not portable across processes
+or restarts. No test seam or fault-injection hook is exported from production
+code.
 
 ### `lacing_segments(segment_table, from_page)`
 

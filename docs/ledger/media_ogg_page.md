@@ -64,6 +64,23 @@ Attribution and upstream references live in `rb.toml`.
 - `tests/media_ogg_page_slice2_hardening_test.rbl` — granule sentinel/EOS and
   unsigned monotonicity invariants, unified empty-chunk semantics, pending
   buffer immutability, and independent correctness-checked CRC table views.
+- `tests/media_ogg_page_slice15_hardening_test.rbl` — zero-segment pages,
+  CRC-skipped offset parsing, UTF-8 text lacing, structurally invalid OggS
+  pages with recomputed checksums, interleaved stream serials, and incremental
+  stream-state boundary cases across every exported function.
+- `tests/media_ogg_page_slice16_hardening_test.rbl` — stream seal process
+  identity lifecycle: 192 distinct deterministic state seals, replay-equivalent
+  final seals, pending cursor lineage binding, field-by-field tamper and
+  foreign-lineage rejection, malformed-argument side-effect-free rejection,
+  cumulative 64-page acceptance / 65th-page rejection / tampered accounting
+  rejection, fragmented header/body cursor handling, uncached procfs source
+  invariants, and fail-closed process identity.
+- `tests/media_ogg_page_utf8_byte_authority_test.rbl` — byte-authoritative
+  UTF-8 hardening with exact cap/cap+1 boundaries for 2/3/4-byte scalars and
+  grapheme clusters, 262,144-byte input cap parity, scalar-safe astral text
+  crossing the old 4096-unit boundary, malformed UTF-8 and lone surrogate
+  unified error-contract parity across conversion/builder/validator/chunk/
+  stream/step/parse/is_ogg_page entries, and chunk-validator byte-budget parity.
 
 Acceptance coverage includes the known Ogg fixture, lacing values containing
 `255`, a single flipped body byte failing CRC validation, and structured errors
@@ -72,3 +89,31 @@ for bad capture patterns, nonzero versions, and truncated segment tables.
 `ops-core/verify.sh media_ogg_page` runs all suites and exits 0.
 
 No `[BLOCKED_BY_CORE]` items.
+
+## Slice 16 review fix — stream identity, cumulative budgets, scalar-safe UTF-8
+
+- Removed every portable, PID-only, and `/proc/self/status` fallback. Stream
+  seal identity requires a live procfs PID plus matching `/proc/self/stat`
+  process start time on every seal, failing closed on hosts without procfs so a
+  forked child can never reuse inherited parent keys.
+- Stream seal keys are derived deterministically from an immutable module-load
+  CSPRNG secret and the live process identity, and the complete process/seal
+  context is published only after validation. Concurrent callers converge on
+  identical keys and a validation failure leaves the previous complete context
+  untouched.
+- Added sealed cumulative stream accounting: state carries cumulative wire
+  bytes and page count bound into the `ogg-stream-state-v4|` HMAC, enforcing
+  the 1 MiB byte and 38,836-page budgets across every `stream_state_step` call.
+  Rejected over-budget steps are side-effect-free and preserve state/pending.
+- Replaced host-unit UTF-8 slicing with scalar-safe validation of the complete
+  bounded scalar stream. Unified invalid-UTF-8 and malformed-byte handling:
+  conversion/builder/validator/chunk/stream/step entry points raise catchable
+  `media_ogg_page:` `Runtime` diagnostics; parse entry points return structured
+  `bad_type`/`bad_encoding`/`too_large` records; `is_ogg_page` remains total and
+  returns `no`.
+- Strengthened `tests/media_ogg_page_slice16_hardening_test.rbl` with pairwise
+  distinct per-step seals, deterministic replay, foreign-lineage and
+  field-by-field tamper rejection, side-effect-free failed steps, cumulative
+  budget exhaustion, and fragmented cursor coverage, plus scalar-safe astral
+  boundary and unified invalid-UTF-8 contract parity tests in
+  `tests/media_ogg_page_utf8_byte_authority_test.rbl`.

@@ -258,20 +258,28 @@ test "pending body cursors are authenticated and coarse after 512 bytes"
     end
     expect caught_legacy_list to be yes
 
-    // Tiny continuation chunks after the 512-byte prefix are rejected so a
-    // maximum page cannot be driven quadratically by one-byte continuations.
-    set tiny to [page[header_size + 512]]
-    set caught_tiny to no
-    try
-        set ignored to P.stream_state_step(r1.state, tiny, r1.pending)
-    catch error of Runtime
-        set caught_tiny to yes
-        expect text.contains(to_text(error), "at least 512 body bytes") to be yes
+    // Small continuation chunks after the 512-byte prefix must succeed:
+    // 512 + 44 + 44 completes the 600-byte body across arbitrary boundaries.
+    set small_part_1 to []
+    set small_part_2 to []
+    set index to header_size + 512
+    while index < header_size + 556
+        append("small_part_1", page[index])
+        set index to index + 1
     end
-    expect caught_tiny to be yes
-
-    // A coarse final continuation completes the cursor and sealed state.
-    set r2 to P.stream_state_step(r1.state, rest, r1.pending)
+    while index < length(page)
+        append("small_part_2", page[index])
+        set index to index + 1
+    end
+    expect length(small_part_1) to be 44
+    expect length(small_part_2) to be 44
+    set mid to P.stream_state_step(r1.state, small_part_1, r1.pending)
+    expect mid.ok to be yes
+    expect mid.pending.mode to be "body"
+    expect mid.pending.remaining to be 44
+    expect length(mid.pending.body_prefix) to be 512
+    expect mid.state.seal to be r1.state.seal
+    set r2 to P.stream_state_step(mid.state, small_part_2, mid.pending)
     expect r2.ok to be yes
     expect r2.pending.buf to be []
     expect length(r2.state.seal) to be 64

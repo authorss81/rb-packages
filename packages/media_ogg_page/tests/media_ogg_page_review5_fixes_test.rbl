@@ -744,82 +744,217 @@ test "mixed text and list chunks validate overflow preflight consistently"
     expect P.validate_stream_chunks(big_mixed) to be no
 end
 
-test "source-level invariants for linear slice accounting, fail primitive, decimal bounds, and constant-time seal comparison"
+test "full-width provenance seal comparison rejects every tampered character and malformed tag"
     import media_ogg_page to P
-    set source to ""
-    try
-        set source to files_read("src/media_ogg_page.rbl")
-    catch error of Runtime
-        set source to ""
-    end
-    if not is_text(source) or length(source) is 0 then
-        try
-            set source to files_read("packages/media_ogg_page/src/media_ogg_page.rbl")
-        catch error of Runtime
-            set source to ""
+    set page1 to P.build_page({body: [1, 2, 3], segments: [3], bos: yes, sequence: 0, serial: 91})
+    set page2 to P.build_page({body: [4, 5], segments: [2], eos: yes, sequence: 1, serial: 91})
+    set r1 to P.stream_state_step(P.stream_state_init(), page1, nothing)
+    expect r1.ok to be yes
+    set original to r1.state.seal
+    expect length(original) to be 64
+    set position to 0
+    while position < 64
+        set old_char to text.slice(original, position, 1)
+        set replacement to "0"
+        if old_char is "0" then
+            set replacement to "1"
         end
+        set mutated to text.slice(original, 0, position) + replacement + text.slice(original, position + 1, 64 - position - 1)
+        expect length(mutated) to be 64
+        expect mutated is original to be no
+        set tampered_state to {serials: r1.state.serials, last: r1.state.last, seal: mutated}
+        set caught to no
+        set message to ""
+        try
+            set ignored to P.stream_state_step(tampered_state, page2, nothing)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "provenance seal") to be yes
+        set position to position + 1
     end
-    expect is_text(source) to be yes
-    expect length(source) > 1000 to be yes
 
-    set s1 to text.index_of(source, "set _mop_text_utf8_piece_len to to")
-    set e1 to text.index_of(source, "set _mop_text_utf8_len_capped to to")
-    expect s1 is not nothing to be yes
-    expect e1 is not nothing to be yes
-    set piece_src to text.slice(source, s1, e1 - s1)
-    expect text.contains(piece_src, "_mop_text_utf8_byte_len_capped") to be no
+    // Full-width malformed tags and non-text tags fail closed as well.
+    set malformed_tags to [
+        "A" + text.slice(original, 1, 63),
+        "g" + text.slice(original, 1, 63),
+        " " + text.slice(original, 0, 63),
+        text.slice(original, 0, 63),
+        original + "0",
+        "",
+        nothing,
+        123,
+        [original]
+    ]
+    for each bad_tag in malformed_tags
+        set tampered_state to {serials: r1.state.serials, last: r1.state.last, seal: bad_tag}
+        set caught to no
+        set message to ""
+        try
+            set ignored to P.stream_state_step(tampered_state, page2, nothing)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "provenance seal") to be yes
+    end
 
-    set s2 to text.index_of(source, "set _mop_decimal_is_bounded to to")
-    set e2 to text.index_of(source, "set _mop_decimal_is_finite to to")
-    expect s2 is not nothing to be yes
-    expect e2 is not nothing to be yes
-    set decimal_src to text.slice(source, s2, e2 - s2)
-    expect text.contains(decimal_src, "decimal.to_text") to be no
-    expect text.contains(decimal_src, "% _mop_one") to be yes
+    // The exact live seal still authenticates and completes the stream.
+    set r2 to P.stream_state_step(r1.state, page2, nothing)
+    expect r2.ok to be yes
+    expect P.stream_state_finish(r2.state, r2.pending) to be yes
+end
 
-    set s3 to text.index_of(source, "set _mop_fail to to")
-    set e3 to text.index_of(source, "set _mop_safe_label to to")
-    expect s3 is not nothing to be yes
-    expect e3 is not nothing to be yes
-    set fail_src to text.slice(source, s3, e3 - s3)
-    expect text.contains(fail_src, "assert(no, mop_fail_message)") to be yes
-    expect text.contains(fail_src, "to_number(mop_fail_message)") to be yes
-    expect text.contains(fail_src, "collections.field({}, mop_fail_message)") to be yes
-    expect text.contains(fail_src, "decimal.from_text") to be no
-    expect text.contains(fail_src, "240") to be yes
+test "decimal bounds enforce exact signed and unsigned wire ranges and plain syntax"
+    import media_ogg_page to P
+    set max_u32 to 4294967295
+    set max_signed to decimal.from_text("9223372036854775807")
+    set min_signed to decimal.from_text("-9223372036854775808")
+    set max_unsigned to decimal.from_text("18446744073709551615")
 
-    set s4 to text.index_of(source, "set _mopi_stream_seal_equal to to")
-    set e4 to text.index_of(source, "set _mopi_stream_seal_value to to")
-    expect s4 is not nothing to be yes
-    expect e4 is not nothing to be yes
-    set equal_src to text.slice(source, s4, e4 - s4)
-    expect text.contains(equal_src, "while mop_seq_index < 64") to be yes
-    expect text.contains(equal_src, "mop_seq_diff is 0") to be yes
-    expect text.contains(equal_src, "break") to be no
+    set max_page to P.build_page({
+        body: [1],
+        segments: [1],
+        bos: yes,
+        eos: yes,
+        serial: max_u32,
+        sequence: max_u32,
+        granule_position: max_unsigned,
+        unsigned_granule: yes
+    })
+    set max_header to P.parse_page_header(max_page)
+    expect max_header.ok to be yes
+    expect max_header.serial to be max_u32
+    expect max_header.sequence to be max_u32
+    expect max_header.granule_position to be -1
+    expect max_header.granule_position_unsigned to be max_unsigned
+    set signed_page to P.build_page({body: [1], segments: [1], granule_position: min_signed})
+    expect P.parse_page_header(signed_page).granule_position to be min_signed
+    set signed_max_page to P.build_page({body: [1], segments: [1], granule_position: max_signed})
+    expect P.parse_page_header(signed_max_page).granule_position to be max_signed
 
-    set s5 to text.index_of(source, "set _mop_stream_process_identity to to")
-    set e5 to text.index_of(source, "set _mop_stream_process_identity_source to to")
-    expect s5 is not nothing to be yes
-    expect e5 is not nothing to be yes
-    set identity_src to text.slice(source, s5, e5 - s5)
-    expect text.contains(identity_src, "/proc/self/stat") to be yes
-    expect text.contains(identity_src, "/proc/self/status") to be yes
-    expect text.contains(identity_src, "portable-process-forkprobe") to be yes
-    expect text.contains(identity_src, "uuid_generate()") to be yes
-    expect text.contains(identity_src, "set mop_spi_cached to _mop_stream_portable_identity") to be yes
+    set fifty_digit_string to "11111111111111111111111111111111111111111111111111"
+    expect length(fifty_digit_string) to be 50
+    set rejected_builds to [
+        {label: "serial negative", options: {body: [], segments: [], serial: -1}},
+        {label: "serial overflow", options: {body: [], segments: [], serial: 4294967296}},
+        {label: "serial fractional", options: {body: [], segments: [], serial: 1.5}},
+        {label: "serial exponent text", options: {body: [], segments: [], serial: "1e3"}},
+        {label: "serial oversized text", options: {body: [], segments: [], serial: fifty_digit_string}},
+        {label: "sequence negative", options: {body: [], segments: [], sequence: -1}},
+        {label: "sequence overflow", options: {body: [], segments: [], sequence: decimal.from_text("4294967296")}},
+        {label: "version negative", options: {body: [], segments: [], version: -1}},
+        {label: "version overflow", options: {body: [], segments: [], version: 256}},
+        {label: "version fractional", options: {body: [], segments: [], version: 0.5}},
+        {label: "signed granule high", options: {body: [], segments: [], granule_position: decimal.from_text("9223372036854775808")}},
+        {label: "signed granule low", options: {body: [], segments: [], granule_position: decimal.from_text("-9223372036854775809")}},
+        {label: "unsigned granule negative", options: {body: [], segments: [], granule_position: -1, unsigned_granule: yes}},
+        {label: "unsigned granule overflow", options: {body: [], segments: [], granule_position: decimal.from_text("18446744073709551616"), unsigned_granule: yes}},
+        {label: "granule fraction", options: {body: [], segments: [], granule_position: decimal.from_text("1.25")}}
+    ]
+    for each rejected in rejected_builds
+        set caught to no
+        set message to ""
+        try
+            set ignored to P.build_page(rejected.options)
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_ogg_page") to be yes
+    end
 
-    set s6 to text.index_of(source, "set _mop_validate_crc_chunks_bytes to to")
-    set e6 to text.index_of(source, "to validate_crc_chunks(")
-    expect s6 is not nothing to be yes
-    expect e6 is not nothing to be yes
-    set chunk_src to text.slice(source, s6, e6 - s6)
-    expect text.contains(chunk_src, "else if is_text(mop_vcb_chunk)") to be yes
-    expect text.contains(chunk_src, "bytes.from_text(mop_vcb_chunk)") to be yes
-    expect text.contains(chunk_src, "Ogg stream text must be valid UTF-8") to be yes
+    set valid_page to P.build_page({body: [1], segments: [1], bos: yes, sequence: 0, serial: 9})
+    set valid_bytes to []
+    for each byte in valid_page
+        append("valid_bytes", byte)
+    end
+    set bad_fraction to P.parse_page(valid_bytes, decimal.from_text("1.5"), no)
+    expect bad_fraction.ok to be no
+    expect bad_fraction.error_code to be "bad_offset"
+    set bad_negative to P.parse_page(valid_bytes, -1, no)
+    expect bad_negative.ok to be no
+    expect bad_negative.error_code to be "bad_offset"
+    set bad_exponent to P.parse_page(valid_bytes, "1e1", no)
+    expect bad_exponent.ok to be no
+    expect bad_exponent.error_code to be "bad_offset"
+end
 
-    set export_start to text.index_of(source, "export is_ogg_page")
-    expect export_start is not nothing to be yes
-    set export_src to text.slice(source, export_start, length(source) - export_start)
-    expect text.contains(export_src, "_mop") to be no
-    expect text.contains(export_src, "_mopi") to be no
+test "public export surface exposes documented API while seal internals stay sealed"
+    import media_ogg_page to P
+    expect P.is_ogg_page([79, 103, 103, 83]) to be no
+    expect P.compute_crc32("123456789", no) to be 2309065087
+    set page to P.build_page({body: [1, 2, 3], segments: [3], bos: yes, eos: yes, serial: 12, sequence: 0})
+    expect P.is_ogg_page(page) to be yes
+    expect P.validate_crc(page) to be yes
+    expect P.validate_single_page(page) to be yes
+    expect P.validate_crc_chunks([page]) to be yes
+    expect P.validate_stream([page]) to be yes
+    expect P.validate_stream_chunks([page]) to be yes
+    expect P.validate_stream_invariants([page]) to be yes
+    expect P.validate_page_stream([page]) to be yes
+    set header to P.parse_page_header(page)
+    expect header.ok to be yes
+    expect P.parse_page(page).ok to be yes
+    expect P.lacing_segments([255, 10]).count to be 2
+    expect P.page_lacing(page).from_page to be yes
+    expect P.page_lacing(page).serial to be 12
+    set state to P.stream_state_init()
+    expect state.serials to be []
+    set stepped to P.stream_state_step(state, page, nothing)
+    expect stepped.ok to be yes
+    expect P.stream_state_finish(stepped.state, stepped.pending) to be yes
+
+    // No production test seam/fault-injection hook is exported.
+    set seam_blocked to no
+    try
+        set seam_probe to P.stream_state_test_seam("test-only-non-production-seams", "normal")
+    catch error of Runtime
+        set seam_blocked to yes
+    end
+    expect seam_blocked to be yes
+
+    // Seal key/tag/HMAC/identity internals remain unreachable through the
+    // exported module namespace and cannot serve as caller key or tag oracles.
+    set blocked to 0
+    try
+        set probe to P._mop_stream_seal_secret
+    catch error of Runtime
+        set blocked to blocked + 1
+    end
+    try
+        set probe to P._mop_stream_test_seam_mode
+    catch error of Runtime
+        set blocked to blocked + 1
+    end
+    try
+        set probe to P._mopi_stream_seal_secret_context
+    catch error of Runtime
+        set blocked to blocked + 1
+    end
+    try
+        set probe to P._mopi_stream_seal_value
+    catch error of Runtime
+        set blocked to blocked + 1
+    end
+    try
+        set probe to P._mopi_stream_pending_seal_value
+    catch error of Runtime
+        set blocked to blocked + 1
+    end
+    try
+        set probe to P._mopi_stream_seal_equal
+    catch error of Runtime
+        set blocked to blocked + 1
+    end
+    try
+        set probe to P._mop_stream_process_identity
+    catch error of Runtime
+        set blocked to blocked + 1
+    end
+    expect blocked to be 7
 end
