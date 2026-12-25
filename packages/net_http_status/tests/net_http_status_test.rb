@@ -12,6 +12,7 @@ test "status_reason_phrase resolves common HTTP codes"
     expect net_http_status.status_reason_phrase(403) to be "Forbidden"
     expect net_http_status.status_reason_phrase(404) to be "Not Found"
     expect net_http_status.status_reason_phrase(418) to be "I'm a Teapot"
+    expect net_http_status.status_reason_phrase(429) to be "Too Many Requests"
     expect net_http_status.status_reason_phrase(500) to be "Internal Server Error"
     expect net_http_status.status_reason_phrase(503) to be "Service Unavailable"
 end
@@ -54,6 +55,7 @@ test "is_error_status identifies 4xx and 5xx codes"
     expect net_http_status.is_error_status(400) to be yes
     expect net_http_status.is_error_status(404) to be yes
     expect net_http_status.is_error_status(418) to be yes
+    expect net_http_status.is_error_status(429) to be yes
     expect net_http_status.is_error_status(499) to be yes
     expect net_http_status.is_error_status(500) to be yes
     expect net_http_status.is_error_status(503) to be yes

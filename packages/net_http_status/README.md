@@ -8,6 +8,10 @@ Pure-Redblue HTTP status code utilities.
 
 Returns the standard reason phrase for a known HTTP status code, or `nothing` for unknown/invalid input.
 
+Validation accepts finite integral values in `100..599`, including integral
+floats such as `200.0`; fractional, non-finite, out-of-range, non-numeric, and
+other invalid values fail closed (`no` / `nothing`) without raising.
+
 ```redblue
 import net_http_status
 say net_http_status.status_reason_phrase(200)  # OK
