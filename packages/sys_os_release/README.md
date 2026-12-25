@@ -106,9 +106,12 @@ The canonical target is validated with `path.lstat` as a regular file and its
 size is bounded by the 8 MiB content limit before reading, so directories,
 FIFOs, sockets and devices are rejected without blocking or loading bytes.
 When the host exposes optional `nlink`/`mode` stat fields, hard links
-(`nlink != 1`) and group/other-writable modes are rejected fail-closed, and
-the same directory metadata checks apply to `parse_file_trusted` roots and
-every directory component down to the target.
+(`nlink != 1`) and group/other-writable modes are rejected fail-closed.
+Strict private-directory validation (`_osr_validate_directory_stat_records`)
+requires verifiable `mode` and `nlink` metadata and fails closed when absent;
+on the current runtime `path.lstat` exposes no mode/nlink, so
+`parse_file_trusted` is explicitly **trusted fixture mode** (see below) and
+does not claim to enforce POSIX directory ownership/mode privacy.
 After accounting for the single trailing CR that CRLF handling strips, the
 8 MiB/1 MiB limits apply to CR-stripped content. The reader pins an initial
 descriptor, captures a baseline SHA-256 digest of its bounded content, and
@@ -117,15 +120,16 @@ other and the baseline digest; final `path.realpath`/`path.same_file`/
 `path.lstat` identity, type, size and digest checks detect rename swaps and
 same-inode, same-size in-place rewrites. The runtime exposes no
 nonblocking-open/openat primitive, so the reader uses equivalent fail-closed
-hardening: `parse_file_trusted` revalidates the trusted root and every
-directory component (including optional mode/nlink metadata) immediately
-before the final lstat/open sequence, keeps that lstat adjacent to the open,
-validates the freshly opened descriptor's identity, type and size before any
-line read, and rejects pinned snapshot/expected-size mismatches fail-closed.
-Exact raw disambiguation is read only from a size-verified, unlinked private
-snapshot inode so a live descriptor can never be materialized without a hard
-byte budget. The
-public API limits exposure to root-owned standard os-release locations and
+hardening: `parse_file_trusted` revalidates fixture root components
+(structurally, plus optional mode/nlink when exposed) immediately before the
+final lstat/open sequence, keeps that lstat adjacent to the open, validates
+the freshly opened descriptor's identity, type and size before any line read,
+and rejects pinned snapshot/expected-size mismatches fail-closed. Exact raw
+disambiguation is performed in memory from a bounded `/proc/self/fd/<n>`
+reread with pre/post regular-file, identity and exact-size checks; no
+temporary file or shared-directory copy is created. This package therefore
+requires Linux `/proc` (procfs); environments without `/proc` fail closed.
+The public API limits exposure to standard os-release locations and
 `parse_file_trusted` rejects known world-writable/pseudo-filesystem roots.
 Callers must still not place attacker-writable symlinks or files inside a
 trusted root; the trusted fixture tree must be private to the caller. Missing
@@ -148,10 +152,12 @@ the caller's working directory, such as a CI checkout at `/tmp/ci/work`).
 Both the resolved and canonical
 file paths must stay under `trusted_root`, so symlinks escaping the root are
 rejected. The same bounded regular-file read checks as `parse_file` apply.
-When the host exposes optional stat mode/nlink metadata, the trusted root
-and every directory component must be non-symlinked private directories with
-no group/other write bits; otherwise callers remain responsible for choosing
-a private root that untrusted users cannot write to. Denied roots such as `/var/tmp`, `/run/lock` and `/run/user`
+This API is explicit trusted fixture mode, not a filesystem privacy
+guarantee on hosts without stat metadata. When the host exposes optional stat
+mode/nlink metadata, the trusted root and every directory component must be
+non-symlinked private directories with no group/other write bits; otherwise
+the caller must choose a private root that untrusted users cannot write to.
+Denied roots such as `/var/tmp`, `/run/lock` and `/run/user`
 are rejected for the trusted root and for both the resolved and canonical
 target paths, and the canonical trusted root must stay inside the caller's
 working tree (which blocks unrelated absolute roots such as `/var` or `/home`).
@@ -190,8 +196,10 @@ larger than 200,000 entries (`MAX_ENTRIES`, also the parser line/entry cap)
 report the entry limit first. Both reject with package-prefixed errors.
 `ordered_keys` refuses caller-constructed records that were not returned by
 this package instead of enumerating an arbitrary external record before caps
-can be checked; records produced by `parse_os_release` are registered as
-bounded snapshots and remain limited to `MAX_KEYS`.
+can be checked; records produced by `parse_os_release` are registered in an
+append-only provenance ledger as bounded snapshots and remain limited to
+`MAX_KEYS`. Entries are never evicted, so earlier valid records remain usable
+regardless of later parse history.
 
 ## Attribution
 

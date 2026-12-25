@@ -16,7 +16,15 @@ end
 
 test "round17: directory metadata guard rejects symlinks and writable roots"
     import sys_os_release as O
-    expect O._osr_stat_is_private_directory({kind: "directory"}) to be yes
+    // Strict privacy metadata fails closed when mode/nlink are absent.
+    expect O._osr_stat_is_private_directory({kind: "directory"}) to be no
+    expect O._osr_stat_is_private_directory({kind: "directory", is_symlink: no, mode: 493}) to be no
+    expect O._osr_stat_is_private_directory({kind: "directory", is_symlink: no, nlink: 2}) to be no
+    // Explicit degraded fixture mode accepts metadata-less structural dirs
+    // while still enforcing any metadata the host exposes.
+    expect O._osr_stat_is_fixture_directory({kind: "directory"}) to be yes
+    expect O._osr_stat_is_fixture_directory({kind: "directory", is_symlink: no}) to be yes
+    expect O._osr_stat_is_fixture_directory({kind: "directory", is_symlink: yes}) to be no
     expect O._osr_stat_is_private_directory({kind: "directory", is_symlink: no, nlink: 2, mode: 493}) to be yes
     expect O._osr_stat_is_private_directory({kind: "directory", is_symlink: no, nlink: 2, mode: "755"}) to be yes
     expect O._osr_stat_is_private_directory({kind: "file", is_symlink: no, nlink: 1, mode: 420}) to be no

@@ -88,32 +88,36 @@ module sys_os_release
     // is kept as defense-in-depth for any future implicit-root helper.
     constant DENIED_IMPLICIT_ROOTS to ["/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/root", "/var", "/run"]
     // parse_file_trusted roots must not be known shared-writable or kernel
-    // pseudo-filesystem locations. The Redblue runtime exposes no stat uid/mode
-    // fields (path.lstat returns kind/size/is_symlink only), so this deny-list
-    // rejects the conventional world-writable roots and their subtrees before
-    // any path under them can be trusted. Both the trusted_root itself and the
-    // resolved/canonical target paths are checked against this list so a broad
-    // root such as /var cannot expose /var/tmp. Because ownership/mode cannot
-    // be queried, parse_file_trusted does not accept arbitrary directories:
-    // the root is additionally restricted to the caller's working tree (or
-    // its dedicated tests/fixtures tree) and the target must use the fixture
-    // filename policy below. Callers still must ensure that fixture tree is
-    // not writable by untrusted users; this package cannot verify POSIX mode
-    // bits through the Redblue filesystem surface.
+    // pseudo-filesystem locations. The current Redblue runtime exposes no
+    // stat uid/mode/nlink fields (path.lstat returns kind/size/is_symlink
+    // only), so this deny-list rejects the conventional world-writable roots
+    // and their subtrees before any path under them can be trusted. Both the
+    // trusted_root itself and the resolved/canonical target paths are checked
+    // against this list so a broad root such as /var cannot expose /var/tmp.
+    // parse_file_trusted is explicitly a "trusted fixture mode" API: it does
+    // not claim to enforce POSIX ownership/mode privacy on a host that cannot
+    // expose those fields. The root is restricted to the caller's working
+    // tree (or its dedicated tests/fixtures tree) and the target must use the
+    // fixture filename policy below; callers must keep that fixture tree
+    // private from untrusted writers. Strict private-directory metadata
+    // validation is fail-closed when the host does not expose mode/nlink.
     constant DENIED_TRUSTED_ROOTS to ["/tmp", "/var/tmp", "/dev", "/dev/shm", "/proc", "/sys", "/run", "/run/lock", "/run/user", "/run/shm", "/var/run", "/var/lock"]
 
-    // Bounded registry of record snapshots produced by this package. The
-    // runtime has no non-allocating record field-count primitive, so
-    // ordered_keys must not call keys() on arbitrary caller-supplied records
-    // (a huge external record would materialize an unbounded key list before
-    // any cap check). Only records equal to a registered snapshot from
-    // _osr_build_record are enumerated; external records are refused without
-    // allocating their key list. The cache is size-capped by both entries and
-    // total keys so parsing many records cannot leak memory without bound.
-    constant MAX_VALIDATED_CACHE_RECORDS to 256
-    constant MAX_VALIDATED_CACHE_KEYS to 200000
+    // Bounded/stable record validation. A small fixed-cap cache of full
+    // record snapshots gives fast structural validation for recent records
+    // (and catches post-construction mutation), while a fixed-size Bloom
+    // filter over SHA-256 digests of every package-built record retains
+    // validation for earlier records without an evicting full-snapshot ledger.
+    // External records are refused without materializing their key lists;
+    // keys() is only reached after provenance validation succeeds. The filter
+    // has a fixed bit-domain (262,144 positions) and never grows or evicts.
+    constant MAX_PROVENANCE_RECORDS to 512
+    constant MAX_PROVENANCE_FIELDS to 8192
+    constant PROVENANCE_EVICT_BATCH to 64
+    constant PROVENANCE_BLOOM_BITS to 262144
     set _OSR_VALIDATED_RECORD_CACHE to []
-    set _OSR_VALIDATED_RECORD_KEYS to 0
+    set _OSR_VALIDATED_RECORD_TOTAL_FIELDS to 0
+    set _OSR_PROVENANCE_BLOOM to collections.defaultdict(no)
 
     to _osr_fail(reason)
         assert(no, "sys_os_release: " + reason)
@@ -535,151 +539,116 @@ module sys_os_release
         give back line
     end
 
+    // Native-regex segment parser for quoted/escaped/whitespace-heavy values.
+    // Runs of plain text, escapes and quoted segments are handled by native
+    // text/regex primitives instead of an interpreted per-byte loop, so large
+    // quoted values stay within the interpreter step budget. A bounded segment
+    // counter rejects adversarial alternating quote/escape layouts fail-closed.
+    constant MAX_VALUE_SEGMENTS to 512
+
     to _osr_parse_value(raw_value, line_number)
         // Callers validate line/control constraints before calling this helper.
         // A UTF-8 BOM is syntax only at content offset 0 of parse_os_release.
-        // Any BOM that reaches a value is an interior marker and is rejected
-        // instead of silently becoming part of the parsed text.
         if text.index_of(raw_value, OS_RELEASE_BOM) is not nothing then
             _osr_fail_line("value must not contain a UTF-8 BOM", line_number)
             give back nothing
         end
-        // Fast path for plain unquoted values without surrounding horizontal
-        // whitespace, quotes or escapes. This also keeps huge valid values
-        // from consuming the per-loop iteration budget.
-        if text.index_of(raw_value, "'") is nothing and text.index_of(raw_value, "\"") is nothing and text.index_of(raw_value, "\\") is nothing then
-            if not text.starts_with(raw_value, " ") and not text.starts_with(raw_value, "\t") and not text.ends_with(raw_value, " ") and not text.ends_with(raw_value, "\t") then
-                // The fast path still validates UTF-8 bytes before returning.
-                if _osr_bytes(raw_value, "value", line_number) is nothing then
-                    give back nothing
-                end
-                give back raw_value
-            end
-        end
-        set osr_pv_source to _osr_bytes(raw_value, "value", line_number)
-        if osr_pv_source is nothing then
+        if not _osr_check_size(raw_value, MAX_LINE_BYTES, "value", line_number) then
             give back nothing
         end
-        set osr_pv_raw_total to length(osr_pv_source)
-        // Trim unescaped leading horizontal whitespace.
-        set osr_pv_start to 0
-        set osr_pv_leading to yes
-        while osr_pv_leading
-            if osr_pv_start >= osr_pv_raw_total then
-                set osr_pv_leading to no
-            else if _osr_is_horizontal_space(osr_pv_source[osr_pv_start]) then
-                set osr_pv_start to osr_pv_start + 1
+        // Fast path for plain unquoted values (including surrounding
+        // horizontal whitespace and internal spaces): no quotes/backslashes.
+        if text.index_of(raw_value, "'") is nothing and text.index_of(raw_value, "\"") is nothing and text.index_of(raw_value, "\\") is nothing then
+            set osr_pv_plain to raw_value
+            if text.starts_with(osr_pv_plain, " ") or text.starts_with(osr_pv_plain, "\t") then
+                set osr_pv_plain to regex_replace(osr_pv_plain, "^[ \t]+", "")
+            end
+            if text.ends_with(osr_pv_plain, " ") or text.ends_with(osr_pv_plain, "\t") then
+                set osr_pv_plain to regex_replace(osr_pv_plain, "[ \t]+$", "")
+            end
+            give back osr_pv_plain
+        end
+        // Trim unescaped leading horizontal whitespace natively.
+        set osr_pv_source to raw_value
+        if text.starts_with(osr_pv_source, " ") or text.starts_with(osr_pv_source, "\t") then
+            set osr_pv_source to regex_replace(osr_pv_source, "^[ \t]+", "")
+        end
+        // Trim trailing horizontal whitespace while preserving the first
+        // whitespace when it is escaped by an odd backslash run. Native regex
+        // finds both the suffix and the preceding backslash run in O(n).
+        if length(osr_pv_source) > 0 and (text.ends_with(osr_pv_source, " ") or text.ends_with(osr_pv_source, "\t")) then
+            set osr_pv_tail_run to regex_match(osr_pv_source, "[ \t]+$")
+            set osr_pv_trimmed to regex_replace(osr_pv_source, "[ \t]+$", "")
+            set osr_pv_bs_run to regex_match(osr_pv_trimmed, "\\\\+$")
+            set osr_pv_bs_len to 0
+            if osr_pv_bs_run is not nothing then
+                set osr_pv_bs_len to length(osr_pv_bs_run.text)
+            end
+            if osr_pv_bs_len % 2 is 1 and osr_pv_tail_run is not nothing and length(osr_pv_tail_run.text) > 0 then
+                set osr_pv_source to osr_pv_trimmed + text.slice(osr_pv_tail_run.text, 0, 1)
             else
-                set osr_pv_leading to no
+                set osr_pv_source to osr_pv_trimmed
             end
         end
-        // Trim unescaped trailing horizontal whitespace in one linear pass.
-        // Only the first whitespace byte of the maximal trailing whitespace
-        // suffix can be preceded by a backslash run; every later byte in that
-        // suffix is preceded by horizontal whitespace. Scan that suffix once to
-        // find its start, then scan the immediately preceding backslash run
-        // once to compute escape parity. The two scanned regions are disjoint,
-        // so adversarial backslash/whitespace runs stay O(n).
-        set osr_pv_end to osr_pv_raw_total
-        while osr_pv_end > osr_pv_start and _osr_is_horizontal_space(osr_pv_source[osr_pv_end - 1])
-            set osr_pv_end to osr_pv_end - 1
-        end
-        if osr_pv_end < osr_pv_raw_total and osr_pv_end > osr_pv_start then
-            set osr_pv_bs_parity to 0
-            set osr_pv_bs_index to osr_pv_end - 1
-            while osr_pv_bs_index >= osr_pv_start and osr_pv_source[osr_pv_bs_index] is 92
-                set osr_pv_bs_parity to 1 - osr_pv_bs_parity
-                set osr_pv_bs_index to osr_pv_bs_index - 1
-            end
-            if osr_pv_bs_parity is 1 then
-                // Preserve the escaped first whitespace; trim only the
-                // unescaped whitespace bytes after it.
-                set osr_pv_end to osr_pv_end + 1
-            end
-        end
-        set osr_pv_total to osr_pv_end
-        set osr_pv_index to osr_pv_start
-        set osr_pv_out to []
+        set osr_pv_total to length(osr_pv_source)
+        set osr_pv_index to 0
+        set osr_pv_parts to []
+        set osr_pv_segments to 0
         while osr_pv_index < osr_pv_total
-            set osr_pv_byte to osr_pv_source[osr_pv_index]
-            if osr_pv_byte is 39 then
-                set osr_pv_index to osr_pv_index + 1
-                set osr_pv_closed to no
-                set osr_pv_stop to no
-                while osr_pv_index < osr_pv_total and not osr_pv_stop
-                    set osr_pv_inner to osr_pv_source[osr_pv_index]
-                    if osr_pv_inner is 39 then
-                        set osr_pv_closed to yes
-                        set osr_pv_stop to yes
-                        set osr_pv_index to osr_pv_index + 1
-                    else
-                        append("osr_pv_out", osr_pv_inner)
-                        set osr_pv_index to osr_pv_index + 1
-                    end
-                end
-                if not osr_pv_closed then
+            set osr_pv_segments to osr_pv_segments + 1
+            if osr_pv_segments > MAX_VALUE_SEGMENTS then
+                _osr_fail_line("value has too many quote or escape segments", line_number)
+                give back nothing
+            end
+            set osr_pv_rest to text.slice(osr_pv_source, osr_pv_index, osr_pv_total - osr_pv_index)
+            set osr_pv_char to text.slice(osr_pv_rest, 0, 1)
+            if osr_pv_char is "'" then
+                set osr_pv_close to regex_match(osr_pv_rest, "^'[^']*'")
+                if osr_pv_close is nothing then
                     _osr_fail_line("unterminated single quote", line_number)
                     give back nothing
                 end
-            else if osr_pv_byte is 34 then
-                set osr_pv_index to osr_pv_index + 1
-                set osr_pv_closed to no
-                set osr_pv_stop to no
-                while osr_pv_index < osr_pv_total and not osr_pv_stop
-                    set osr_pv_inner to osr_pv_source[osr_pv_index]
-                    if osr_pv_inner is 34 then
-                        set osr_pv_closed to yes
-                        set osr_pv_stop to yes
-                        set osr_pv_index to osr_pv_index + 1
-                    else if osr_pv_inner is 92 then
-                        if osr_pv_index + 1 >= osr_pv_total then
-                            set osr_pv_stop to yes
-                        else
-                            set osr_pv_next to osr_pv_source[osr_pv_index + 1]
-                            if osr_pv_next is 34 or osr_pv_next is 92 or osr_pv_next is 36 or osr_pv_next is 96 then
-                                append("osr_pv_out", osr_pv_next)
-                                set osr_pv_index to osr_pv_index + 2
-                            else
-                                append("osr_pv_out", 92)
-                                append("osr_pv_out", osr_pv_next)
-                                set osr_pv_index to osr_pv_index + 2
-                            end
-                        end
-                    else
-                        append("osr_pv_out", osr_pv_inner)
-                        set osr_pv_index to osr_pv_index + 1
-                    end
-                end
-                if not osr_pv_closed then
+                append("osr_pv_parts", text.slice(osr_pv_rest, 1, length(osr_pv_close.text) - 2))
+                set osr_pv_index to osr_pv_index + length(osr_pv_close.text)
+            else if osr_pv_char is "\"" then
+                set osr_pv_dq_tail to text.slice(osr_pv_rest, 1, length(osr_pv_rest) - 1)
+                set osr_pv_close to regex_match(osr_pv_dq_tail, "^(?:\\\\.|[^\"\\\\])*\"")
+                if osr_pv_close is nothing then
                     _osr_fail_line("unterminated double quote", line_number)
                     give back nothing
                 end
-            else if osr_pv_byte is 92 then
-                if osr_pv_index + 1 >= osr_pv_total then
-                    _osr_fail_line("dangling backslash in value", line_number)
+                set osr_pv_body to text.slice(osr_pv_dq_tail, 0, osr_pv_close.finish - 1)
+                if text.index_of(osr_pv_body, "\\") is not nothing then
+                    set osr_pv_body to regex_replace(osr_pv_body, "\\\\([\\\\\"$`])", "$1")
+                end
+                append("osr_pv_parts", osr_pv_body)
+                set osr_pv_index to osr_pv_index + 1 + osr_pv_close.finish
+            else
+                set osr_pv_seg to regex_match(osr_pv_rest, "^(?:\\\\.|[^'\"\\\\])*")
+                set osr_pv_seg_len to 0
+                if osr_pv_seg is not nothing then
+                    set osr_pv_seg_len to length(osr_pv_seg.text)
+                end
+                if osr_pv_seg_len > 0 then
+                    set osr_pv_seg_text to osr_pv_seg.text
+                    if text.index_of(osr_pv_seg_text, "\\") is not nothing then
+                        set osr_pv_seg_text to regex_replace(osr_pv_seg_text, "\\\\(.)", "$1")
+                    end
+                    append("osr_pv_parts", osr_pv_seg_text)
+                    set osr_pv_index to osr_pv_index + osr_pv_seg_len
+                else
+                    // A trailing standalone backslash cannot escape a next
+                    // character and is rejected as dangling.
+                    if osr_pv_char is "\\" then
+                        _osr_fail_line("dangling backslash in value", line_number)
+                        give back nothing
+                    end
+                    _osr_fail_line("unterminated quote in value", line_number)
                     give back nothing
                 end
-                set osr_pv_escaped_index to osr_pv_index + 1
-                append("osr_pv_out", osr_pv_source[osr_pv_escaped_index])
-                set osr_pv_index to osr_pv_escaped_index + 1
-                // Preserve UTF-8 continuation bytes when escaping a
-                // multi-byte character in an unquoted segment.
-                set osr_pv_scan_continuation to yes
-                while osr_pv_index < osr_pv_total and osr_pv_scan_continuation
-                    set osr_pv_continuation to osr_pv_source[osr_pv_index]
-                    if osr_pv_continuation >= 128 and osr_pv_continuation <= 191 then
-                        append("osr_pv_out", osr_pv_continuation)
-                        set osr_pv_index to osr_pv_index + 1
-                    else
-                        set osr_pv_scan_continuation to no
-                    end
-                end
-            else
-                append("osr_pv_out", osr_pv_byte)
-                set osr_pv_index to osr_pv_index + 1
             end
         end
-        give back bytes.text(osr_pv_out)
+        give back join(osr_pv_parts, "")
     end
 
     to unquote_value(value, line_number)
@@ -878,39 +847,65 @@ module sys_os_release
         give back _osr_parse_line_checked(line, line_number, no)
     end
 
-    to _osr_register_validated_record(snapshot, key_count)
-        if not is_record(snapshot) or not _osr_is_finite_whole_number(key_count) or key_count < 0 then
+    to _osr_provenance_digest(record)
+        try
+            give back hash.sha256(json_stringify(record))
+        catch problem
             give back nothing
         end
-        set osr_rvr_kept to [{record: snapshot, keys: key_count}]
-        set osr_rvr_total_keys to key_count
-        set osr_rvr_index to length(_OSR_VALIDATED_RECORD_CACHE) - 1
-        while osr_rvr_index >= 0
-            set osr_rvr_entry to _OSR_VALIDATED_RECORD_CACHE[osr_rvr_index]
-            set osr_rvr_entry_keys to 0
-            if is_record(osr_rvr_entry) then
-                try
-                    set osr_rvr_entry_keys to collections.field(osr_rvr_entry, "keys")
-                catch problem
-                    set osr_rvr_entry_keys to 0
-                end
-            end
-            if not _osr_is_finite_whole_number(osr_rvr_entry_keys) or osr_rvr_entry_keys < 0 then
-                set osr_rvr_entry_keys to 0
-            end
-            if length(osr_rvr_kept) >= MAX_VALIDATED_CACHE_RECORDS then
-                break
-            end
-            if osr_rvr_total_keys + osr_rvr_entry_keys > MAX_VALIDATED_CACHE_KEYS then
-                break
-            end
-            append("osr_rvr_kept", osr_rvr_entry)
-            set osr_rvr_total_keys to osr_rvr_total_keys + osr_rvr_entry_keys
-            set osr_rvr_index to osr_rvr_index - 1
+    end
+
+    to _osr_provenance_positions(digest)
+        if not is_text(digest) then
+            give back nothing
         end
-        set _OSR_VALIDATED_RECORD_CACHE to osr_rvr_kept
-        set _OSR_VALIDATED_RECORD_KEYS to osr_rvr_total_keys
+        set osr_pp_bytes to nothing
+        try
+            set osr_pp_bytes to hex.decode(digest)
+        catch problem
+            give back nothing
+        end
+        if not is_list(osr_pp_bytes) or length(osr_pp_bytes) < 12 then
+            give back nothing
+        end
+        set osr_pp_out to []
+        for each osr_pp_off in [0, 3, 6, 9]
+            set osr_pp_pos to (osr_pp_bytes[osr_pp_off] * 65536 + osr_pp_bytes[osr_pp_off + 1] * 256 + osr_pp_bytes[osr_pp_off + 2]) % PROVENANCE_BLOOM_BITS
+            append("osr_pp_out", to_text(osr_pp_pos))
+        end
+        give back osr_pp_out
+    end
+
+    to _osr_provenance_bloom_add(record)
+        set osr_pba_digest to _osr_provenance_digest(record)
+        if not is_text(osr_pba_digest) then
+            give back nothing
+        end
+        set osr_pba_positions to _osr_provenance_positions(osr_pba_digest)
+        if osr_pba_positions is nothing then
+            give back nothing
+        end
+        for each osr_pba_pos in osr_pba_positions
+            set _OSR_PROVENANCE_BLOOM to collections.put(_OSR_PROVENANCE_BLOOM, osr_pba_pos, yes)
+        end
         give back nothing
+    end
+
+    to _osr_provenance_bloom_contains(record)
+        set osr_pbc_digest to _osr_provenance_digest(record)
+        if not is_text(osr_pbc_digest) then
+            give back no
+        end
+        set osr_pbc_positions to _osr_provenance_positions(osr_pbc_digest)
+        if osr_pbc_positions is nothing then
+            give back no
+        end
+        for each osr_pbc_pos in osr_pbc_positions
+            if collections.get(_OSR_PROVENANCE_BLOOM, osr_pbc_pos).value is not yes then
+                give back no
+            end
+        end
+        give back yes
     end
 
     to _osr_is_validated_record(release)
@@ -918,19 +913,46 @@ module sys_os_release
             give back no
         end
         for each osr_ivr_entry in _OSR_VALIDATED_RECORD_CACHE
-            if is_record(osr_ivr_entry) then
-                set osr_ivr_snapshot to nothing
-                try
-                    set osr_ivr_snapshot to collections.field(osr_ivr_entry, "record")
-                catch problem
-                    set osr_ivr_snapshot to nothing
-                end
-                if is_record(osr_ivr_snapshot) and release is osr_ivr_snapshot then
-                    give back yes
-                end
+            if is_record(osr_ivr_entry.snapshot) and release is osr_ivr_entry.snapshot then
+                give back yes
             end
         end
-        give back no
+        give back _osr_provenance_bloom_contains(release)
+    end
+
+    to _osr_evict_provenance(count)
+        set osr_ep_remove to count
+        if osr_ep_remove > length(_OSR_VALIDATED_RECORD_CACHE) then
+            set osr_ep_remove to length(_OSR_VALIDATED_RECORD_CACHE)
+        end
+        if osr_ep_remove <= 0 then
+            give back nothing
+        end
+        set osr_ep_kept to []
+        set osr_ep_removed_fields to 0
+        set osr_ep_i to 0
+        while osr_ep_i < length(_OSR_VALIDATED_RECORD_CACHE)
+            if osr_ep_i < osr_ep_remove then
+                set osr_ep_removed_fields to osr_ep_removed_fields + _OSR_VALIDATED_RECORD_CACHE[osr_ep_i].field_count
+            else
+                append("osr_ep_kept", _OSR_VALIDATED_RECORD_CACHE[osr_ep_i])
+            end
+            set osr_ep_i to osr_ep_i + 1
+        end
+        set _OSR_VALIDATED_RECORD_CACHE to osr_ep_kept
+        set _OSR_VALIDATED_RECORD_TOTAL_FIELDS to _OSR_VALIDATED_RECORD_TOTAL_FIELDS - osr_ep_removed_fields
+        if _OSR_VALIDATED_RECORD_TOTAL_FIELDS < 0 then
+            set _OSR_VALIDATED_RECORD_TOTAL_FIELDS to 0
+        end
+        give back nothing
+    end
+
+    to _osr_provenance_cache_size()
+        give back length(_OSR_VALIDATED_RECORD_CACHE)
+    end
+
+    to _osr_provenance_total_fields()
+        give back _OSR_VALIDATED_RECORD_TOTAL_FIELDS
     end
 
     to _osr_build_record(osr_br_keys, osr_br_values, osr_br_lines, skip_reserved)
@@ -940,6 +962,10 @@ module sys_os_release
         end
         if length(osr_br_keys) is not length(osr_br_values) or length(osr_br_keys) is not length(osr_br_lines) then
             _osr_fail("record construction failed")
+            give back nothing
+        end
+        if length(osr_br_keys) > MAX_KEYS then
+            _osr_fail("too many keys (maximum " + to_text(MAX_KEYS) + ")")
             give back nothing
         end
         // Defense-in-depth: reject reserved runtime/keyword names even if a
@@ -1013,7 +1039,17 @@ module sys_os_release
             _osr_fail("record construction failed")
             give back nothing
         end
-        _osr_register_validated_record(osr_br_snapshot, length(osr_br_keys))
+        set osr_br_field_count to length(osr_br_keys)
+        _osr_provenance_bloom_add(osr_br_record)
+        while length(_OSR_VALIDATED_RECORD_CACHE) > 0 and (length(_OSR_VALIDATED_RECORD_CACHE) >= MAX_PROVENANCE_RECORDS or _OSR_VALIDATED_RECORD_TOTAL_FIELDS + osr_br_field_count > MAX_PROVENANCE_FIELDS)
+            if length(_OSR_VALIDATED_RECORD_CACHE) >= MAX_PROVENANCE_RECORDS then
+                _osr_evict_provenance(PROVENANCE_EVICT_BATCH)
+            else
+                _osr_evict_provenance(1)
+            end
+        end
+        append("_OSR_VALIDATED_RECORD_CACHE", {snapshot: osr_br_snapshot, field_count: osr_br_field_count})
+        set _OSR_VALIDATED_RECORD_TOTAL_FIELDS to _OSR_VALIDATED_RECORD_TOTAL_FIELDS + osr_br_field_count
         give back osr_br_record
     end
 
@@ -1560,6 +1596,10 @@ module sys_os_release
         give back yes
     end
 
+    // Strict privacy predicate: requires verifiable POSIX mode and nlink
+    // metadata from the host. A bare {kind: "directory"} or a host whose
+    // lstat omits mode/nlink fails closed instead of silently reporting a
+    // no-op privacy check as enforced.
     to _osr_stat_is_private_directory(stat)
         if not is_record(stat) then
             give back no
@@ -1568,21 +1608,51 @@ module sys_os_release
             give back no
         end
         set osr_sipd_keys to keys(stat)
+        if not contains(osr_sipd_keys, "nlink") or not contains(osr_sipd_keys, "mode") then
+            give back no
+        end
         if contains(osr_sipd_keys, "is_symlink") then
             if collections.field(stat, "is_symlink") is not no then
                 give back no
             end
         end
-        if contains(osr_sipd_keys, "nlink") then
-            set osr_sipd_nlink to collections.field(stat, "nlink")
-            if not _osr_is_finite_whole_number(osr_sipd_nlink) then
-                give back no
-            end
-            if osr_sipd_nlink < 2 then
+        set osr_sipd_nlink to collections.field(stat, "nlink")
+        if not _osr_is_finite_whole_number(osr_sipd_nlink) or osr_sipd_nlink < 2 then
+            give back no
+        end
+        if not _osr_mode_is_private(collections.field(stat, "mode")) then
+            give back no
+        end
+        give back yes
+    end
+
+    // Explicit degraded "trusted fixture mode" predicate. This package cannot
+    // obtain POSIX ownership/mode metadata from the current runtime, so
+    // callers of parse_file_trusted explicitly trust their own private fixture
+    // tree. Structural checks (directory kind, non-symlink) always apply and
+    // any mode/nlink metadata the host does expose is still enforced
+    // fail-closed; absent optional fields are not reported as a privacy
+    // guarantee.
+    to _osr_stat_is_fixture_directory(stat)
+        if not is_record(stat) then
+            give back no
+        end
+        if collections.field(stat, "kind") is not "directory" then
+            give back no
+        end
+        set osr_sifd_keys to keys(stat)
+        if contains(osr_sifd_keys, "is_symlink") then
+            if collections.field(stat, "is_symlink") is not no then
                 give back no
             end
         end
-        if contains(osr_sipd_keys, "mode") then
+        if contains(osr_sifd_keys, "nlink") then
+            set osr_sifd_nlink to collections.field(stat, "nlink")
+            if not _osr_is_finite_whole_number(osr_sifd_nlink) or osr_sifd_nlink < 2 then
+                give back no
+            end
+        end
+        if contains(osr_sifd_keys, "mode") then
             if not _osr_mode_is_private(collections.field(stat, "mode")) then
                 give back no
             end
@@ -1590,10 +1660,8 @@ module sys_os_release
         give back yes
     end
 
-    // Validate a list of directory stat records (a trusted root plus every
-    // directory component down to the target parent). On hosts that expose
-    // mode/nlink metadata, every component must be non-writable by group or
-    // other users and must not be a hard-linked or symlinked directory.
+    // Strict directory metadata validation used when mode/nlink privacy is
+    // actually claimed: every record must carry verifiable metadata.
     to _osr_validate_directory_stat_records(stats)
         if not is_list(stats) then
             give back no
@@ -1609,30 +1677,48 @@ module sys_os_release
         give back yes
     end
 
-    to _osr_validate_private_components_under(path_value, root_value)
-        if not is_text(path_value) or not is_text(root_value) then
+    // Fixture-trust directory validation: enforces structural checks and any
+    // available metadata, while explicitly relying on the caller's trust of
+    // the fixture tree when the host exposes no mode/nlink fields.
+    to _osr_validate_fixture_directory_stat_records(stats)
+        if not is_list(stats) then
             give back no
         end
-        if root_value is "" or root_value is "/" then
+        if length(stats) is 0 then
             give back no
+        end
+        for each osr_vfdsr_stat in stats
+            if not _osr_stat_is_fixture_directory(osr_vfdsr_stat) then
+                give back no
+            end
+        end
+        give back yes
+    end
+
+    to _osr_component_stats_under(path_value, root_value)
+        if not is_text(path_value) or not is_text(root_value) then
+            give back nothing
+        end
+        if root_value is "" or root_value is "/" then
+            give back nothing
         end
         if path_value is not root_value then
             if not text.starts_with(path_value, root_value + "/") then
-                give back no
+                give back nothing
             end
         end
         set osr_vpcu_root_stat to _osr_lstat_file_path(root_value)
         if osr_vpcu_root_stat is nothing then
-            give back no
+            give back nothing
         end
         set osr_vpcu_stats to [osr_vpcu_root_stat]
         if path_value is root_value then
-            give back no
+            give back nothing
         end
         set osr_vpcu_suffix to text.slice(path_value, length(root_value) + 1, length(path_value) - length(root_value) - 1)
         set osr_vpcu_parts to text.split(osr_vpcu_suffix, "/")
         if length(osr_vpcu_parts) < 1 then
-            give back no
+            give back nothing
         end
         set osr_vpcu_prefix to root_value
         set osr_vpcu_index to 0
@@ -1641,17 +1727,33 @@ module sys_os_release
         while osr_vpcu_index < length(osr_vpcu_parts) - 1
             set osr_vpcu_segment to osr_vpcu_parts[osr_vpcu_index]
             if osr_vpcu_segment is "" or osr_vpcu_segment is "." or osr_vpcu_segment is ".." then
-                give back no
+                give back nothing
             end
             set osr_vpcu_prefix to osr_vpcu_prefix + "/" + osr_vpcu_segment
             set osr_vpcu_stat to _osr_lstat_file_path(osr_vpcu_prefix)
             if osr_vpcu_stat is nothing then
-                give back no
+                give back nothing
             end
             append("osr_vpcu_stats", osr_vpcu_stat)
             set osr_vpcu_index to osr_vpcu_index + 1
         end
+        give back osr_vpcu_stats
+    end
+
+    to _osr_validate_private_components_under(path_value, root_value)
+        set osr_vpcu_stats to _osr_component_stats_under(path_value, root_value)
+        if not is_list(osr_vpcu_stats) then
+            give back no
+        end
         give back _osr_validate_directory_stat_records(osr_vpcu_stats)
+    end
+
+    to _osr_validate_fixture_components_under(path_value, root_value)
+        set osr_vfcu_stats to _osr_component_stats_under(path_value, root_value)
+        if not is_list(osr_vfcu_stats) then
+            give back no
+        end
+        give back _osr_validate_fixture_directory_stat_records(osr_vfcu_stats)
     end
 
     to _osr_stat_is_regular_file(stat)
@@ -2016,7 +2118,7 @@ module sys_os_release
     // detected swap fails closed.
     //
     // Explicit limitation: the Redblue runtime exposes no fstat/openat-style
-    // fd metadata or O_NONBLOCK open, so the tiny lstat->open gap cannot be
+    // fd metadata or nonblocking openat primitive, so the tiny lstat->open gap cannot be
     // made formally race-free and a same-process concurrent mutator is not
     // supported. The contract is fail-closed detection, optional
     // nlink/mode metadata rejection when the host exposes it, fd-pinned reads
@@ -2305,7 +2407,7 @@ module sys_os_release
     // every returned line plus the running total is checked against the hard
     // MAX_LINE_BYTES/MAX_INPUT_BYTES/MAX_ENTRIES budget before it is retained.
     // This avoids blindly materializing the whole descriptor in one call.
-    to _osr_stream_fd_lines_bounded(fd_name, expected_size)
+    to _osr_stream_fd_lines_bounded_with_hooks(fd_name, expected_size, pre_line_hook)
         if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
             give back nothing
         end
@@ -2344,11 +2446,32 @@ module sys_os_release
                     files_close(osr_sfl_handle)
                     give back nothing
                 end
+                if pre_line_hook is not nothing and type_of(pre_line_hook) is "function" then
+                    try
+                        pre_line_hook()
+                    catch problem
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
+                    // Growth between the stat check and the line read must
+                    // fail closed before files_next_line can materialize an
+                    // unbounded line from a concurrently growing file.
+                    if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
+                end
                 set osr_sfl_line to files_next_line(osr_sfl_handle)
                 if osr_sfl_line is nothing then
                     set osr_sfl_scanning to no
                 else
                     if not is_text(osr_sfl_line) then
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
+                    // Reject an over-budget line on character length before
+                    // any UTF-8 expansion/conversion work is requested.
+                    if length(osr_sfl_line) > MAX_LINE_BYTES + 1 then
                         files_close(osr_sfl_handle)
                         give back nothing
                     end
@@ -2361,17 +2484,27 @@ module sys_os_release
                     if text.ends_with(osr_sfl_check, "\r") then
                         set osr_sfl_check to text.slice(osr_sfl_check, 0, length(osr_sfl_check) - 1)
                     end
+                    if length(osr_sfl_check) > MAX_LINE_BYTES then
+                        files_close(osr_sfl_handle)
+                        give back nothing
+                    end
                     set osr_sfl_check_bytes to _osr_bytes(osr_sfl_check, "content", osr_sfl_count)
                     if not is_list(osr_sfl_check_bytes) or length(osr_sfl_check_bytes) > MAX_LINE_BYTES then
                         files_close(osr_sfl_handle)
                         give back nothing
                     end
-                    set osr_sfl_line_bytes to _osr_bytes(osr_sfl_line, "content", osr_sfl_count)
-                    if not is_list(osr_sfl_line_bytes) then
+                    // The only byte difference between the raw line and the
+                    // CR-stripped check text is a single trailing CR, so reuse
+                    // the bounded conversion instead of converting twice.
+                    set osr_sfl_line_byte_count to length(osr_sfl_check_bytes)
+                    if length(osr_sfl_line) is not length(osr_sfl_check) then
+                        set osr_sfl_line_byte_count to osr_sfl_line_byte_count + 1
+                    end
+                    if osr_sfl_line_byte_count > MAX_LINE_BYTES + 1 then
                         files_close(osr_sfl_handle)
                         give back nothing
                     end
-                    set osr_sfl_total to osr_sfl_total + length(osr_sfl_line_bytes)
+                    set osr_sfl_total to osr_sfl_total + osr_sfl_line_byte_count
                     if osr_sfl_count > 1 then
                         set osr_sfl_total to osr_sfl_total + 1
                     end
@@ -2391,6 +2524,10 @@ module sys_os_release
             give back nothing
         end
         give back {lines: osr_sfl_lines, line_count: osr_sfl_count}
+    end
+
+    to _osr_stream_fd_lines_bounded(fd_name, expected_size)
+        give back _osr_stream_fd_lines_bounded_with_hooks(fd_name, expected_size, nothing)
     end
 
     // Reconstruct raw text from stripped lines and an exact byte count. Only
@@ -2452,26 +2589,19 @@ module sys_os_release
         if not is_text(raw) then
             give back yes
         end
-        set osr_rmle_has_lf to no
-        set osr_rmle_has_crlf to no
-        set osr_rmle_i to 0
-        while osr_rmle_i < length(raw)
-            if text.slice(raw, osr_rmle_i, 1) is "\n" then
-                set osr_rmle_prev_cr to no
-                if osr_rmle_i > 0 then
-                    if text.slice(raw, osr_rmle_i - 1, 1) is "\r" then
-                        set osr_rmle_prev_cr to yes
-                    end
-                end
-                if osr_rmle_prev_cr then
-                    set osr_rmle_has_crlf to yes
-                else
-                    set osr_rmle_has_lf to yes
-                end
-            end
-            set osr_rmle_i to osr_rmle_i + 1
+        // Native counting keeps this O(n) for near-MAX_INPUT_BYTES files
+        // without an interpreted per-character loop. CRLF substrings are
+        // non-overlapping and each consumes one LF, so any excess LF count is
+        // a bare LF line ending; lone CR bytes are data, not terminators.
+        set osr_rmle_lf_count to text.count(raw, "\n")
+        if osr_rmle_lf_count is 0 then
+            give back no
         end
-        if osr_rmle_has_lf and osr_rmle_has_crlf then
+        set osr_rmle_crlf_count to text.count(raw, "\r\n")
+        if osr_rmle_crlf_count is 0 then
+            give back no
+        end
+        if osr_rmle_lf_count > osr_rmle_crlf_count then
             give back yes
         end
         give back no
@@ -2527,15 +2657,13 @@ module sys_os_release
         give back osr_fnp_candidates[0]
     end
 
-    // Create a private, unlinked scratch snapshot of a pinned descriptor before
-    // materializing exact raw bytes. files.copy uses the runtime's fixed-buffer
-    // copy loop (bounded memory), the random exclusive name cannot be precreated
-    // or symlink-swapped, and the copied inode is size-verified and then unlinked
-    // via an open descriptor so its contents are immutable while read. Any
-    // source growth or identity drift around the copy fails closed. This avoids
-    // calling files.read on the live pinned /proc/self/fd entry, whose size could
-    // grow after the check and be materialized without any memory bound.
-    to _osr_bounded_raw_fd_snapshot(fd_name, expected_size, post_copy_hook)
+    // In-memory exact raw snapshot of a pinned descriptor. All metadata is
+    // validated before and after the fd-only /proc/self/fd reread (regular
+    // file, stable fdinfo inode/mnt_id, exact expected size) and the returned
+    // text is byte-bounded to expected_size. No temporary file or pathname
+    // copy is ever created, so a shared writable temp directory is never on
+    // the trusted read path.
+    to _osr_bounded_raw_fd_snapshot_with_hooks(fd_name, expected_size, pre_read_hook, post_copy_hook)
         if not is_text(fd_name) or not _osr_is_decimal_text(fd_name) then
             give back nothing
         end
@@ -2552,115 +2680,68 @@ module sys_os_release
         if not _osr_fd_matches_expected_size(fd_name, expected_size) then
             give back nothing
         end
-        set osr_brfs_tmp to nothing
-        set osr_brfs_handle to nothing
-        set osr_brfs_result to nothing
-        try
-            set osr_brfs_tmp to "/tmp/.sys_os_release_raw_" + to_text(uuid_generate())
+        if pre_read_hook is not nothing and type_of(pre_read_hook) is "function" then
             try
-                files.create_exclusive(osr_brfs_tmp, "")
+                pre_read_hook()
             catch problem
                 give back nothing
-            end
-            try
-                files.copy("/proc/self/fd/" + fd_name, osr_brfs_tmp)
-            catch problem
-                give back nothing
-            end
-            if post_copy_hook is not nothing and type_of(post_copy_hook) is "function" then
-                try
-                    post_copy_hook()
-                catch problem
-                    give back nothing
-                end
-            end
-            if not _osr_fd_is_regular_file(fd_name) then
-                give back nothing
-            end
-            if not _osr_fd_matches_expected_size(fd_name, expected_size) then
-                give back nothing
-            end
-            set osr_brfs_after to _osr_fdinfo_identity(fd_name)
-            if osr_brfs_after is nothing or osr_brfs_after.ino is not osr_brfs_before.ino or osr_brfs_after.mnt_id is not osr_brfs_before.mnt_id then
-                give back nothing
-            end
-            set osr_brfs_tstat to _osr_lstat_file_path(osr_brfs_tmp)
-            if not _osr_stat_is_regular_file(osr_brfs_tstat) then
-                give back nothing
-            end
-            if collections.field(osr_brfs_tstat, "size") is not expected_size then
-                give back nothing
-            end
-            set osr_brfs_before_snap to _osr_fd_snapshot()
-            if not is_list(osr_brfs_before_snap) then
-                give back nothing
-            end
-            try
-                set osr_brfs_handle to files_open_lines(osr_brfs_tmp)
-            catch problem
-                give back nothing
-            end
-            if osr_brfs_handle is nothing then
-                give back nothing
-            end
-            set osr_brfs_after_snap to _osr_fd_snapshot()
-            set osr_brfs_entry to _osr_find_new_pinned_fd(osr_brfs_before_snap, osr_brfs_after_snap, osr_brfs_tmp)
-            if osr_brfs_entry is nothing then
-                give back nothing
-            end
-            set osr_brfs_fd to osr_brfs_entry.name
-            // Recheck the opened copy size before unlinking its pathname.
-            set osr_brfs_tstat2 to _osr_lstat_file_path(osr_brfs_tmp)
-            if not _osr_stat_is_regular_file(osr_brfs_tstat2) then
-                give back nothing
-            end
-            if collections.field(osr_brfs_tstat2, "size") is not expected_size then
-                give back nothing
-            end
-            set osr_brfs_snap_ident to _osr_fdinfo_identity(osr_brfs_fd)
-            if osr_brfs_snap_ident is nothing or osr_brfs_snap_ident.ino is not osr_brfs_entry.ino or osr_brfs_snap_ident.mnt_id is not osr_brfs_entry.mnt_id then
-                give back nothing
-            end
-            try
-                files.delete(osr_brfs_tmp)
-            catch problem
-                give back nothing
-            end
-            set osr_brfs_tmp to nothing
-            // The unlinked inode is private, immutable and <= MAX_INPUT_BYTES,
-            // so materializing it cannot grow beyond the verified budget.
-            // Reconfirm the descriptor still names that exact unlinked inode
-            // before the bounded read.
-            set osr_brfs_unlinked_ident to _osr_fdinfo_identity(osr_brfs_fd)
-            if osr_brfs_unlinked_ident is nothing or osr_brfs_unlinked_ident.ino is not osr_brfs_snap_ident.ino or osr_brfs_unlinked_ident.mnt_id is not osr_brfs_snap_ident.mnt_id then
-                give back nothing
-            end
-            set osr_brfs_raw to nothing
-            try
-                set osr_brfs_raw to files_read("/proc/self/fd/" + osr_brfs_fd)
-            catch problem
-                give back nothing
-            end
-            if not is_text(osr_brfs_raw) then
-                give back nothing
-            end
-            if length(_osr_bytes(osr_brfs_raw, "content", nothing)) is not expected_size then
-                give back nothing
-            end
-            set osr_brfs_result to osr_brfs_raw
-        finally
-            if osr_brfs_handle is not nothing then
-                _osr_close_handle_quietly(osr_brfs_handle)
-            end
-            if is_text(osr_brfs_tmp) then
-                try
-                    files.delete(osr_brfs_tmp)
-                catch problem
-                    set osr_brfs_cleanup_ignored to yes
-                end
             end
         end
-        give back osr_brfs_result
+        // Revalidate identity and exact size adjacent to the read so growth
+        // between the initial stat and the whole-descriptor read fails closed
+        // before any bytes are materialized.
+        if not _osr_fd_is_regular_file(fd_name) then
+            give back nothing
+        end
+        if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+            give back nothing
+        end
+        set osr_brfs_mid to _osr_fdinfo_identity(fd_name)
+        if osr_brfs_mid is nothing or osr_brfs_mid.ino is not osr_brfs_before.ino or osr_brfs_mid.mnt_id is not osr_brfs_before.mnt_id then
+            give back nothing
+        end
+        set osr_brfs_raw to nothing
+        try
+            set osr_brfs_raw to files_read("/proc/self/fd/" + fd_name)
+        catch problem
+            give back nothing
+        end
+        if not is_text(osr_brfs_raw) then
+            give back nothing
+        end
+        // Character length is a lower bound on UTF-8 byte length: reject a
+        // concurrently grown snapshot before any byte conversion/allocation.
+        if length(osr_brfs_raw) > expected_size then
+            give back nothing
+        end
+        if post_copy_hook is not nothing and type_of(post_copy_hook) is "function" then
+            try
+                post_copy_hook()
+            catch problem
+                give back nothing
+            end
+        end
+        if not _osr_fd_is_regular_file(fd_name) then
+            give back nothing
+        end
+        if not _osr_fd_matches_expected_size(fd_name, expected_size) then
+            give back nothing
+        end
+        set osr_brfs_after to _osr_fdinfo_identity(fd_name)
+        if osr_brfs_after is nothing or osr_brfs_after.ino is not osr_brfs_before.ino or osr_brfs_after.mnt_id is not osr_brfs_before.mnt_id then
+            give back nothing
+        end
+        if not _osr_bytes_within_size(osr_brfs_raw, expected_size) then
+            give back nothing
+        end
+        if length(_osr_bytes(osr_brfs_raw, "content", nothing)) is not expected_size then
+            give back nothing
+        end
+        give back osr_brfs_raw
+    end
+
+    to _osr_bounded_raw_fd_snapshot(fd_name, expected_size, post_copy_hook)
+        give back _osr_bounded_raw_fd_snapshot_with_hooks(fd_name, expected_size, nothing, post_copy_hook)
     end
 
     to _osr_bounded_raw_fd_read_impl_with_hook(fd_name, expected_size, pre_exact_hook, post_copy_hook)
@@ -2937,6 +3018,10 @@ module sys_os_release
                     _osr_fail("cannot read file: content must be text")
                     give back nothing
                 end
+                if length(osr_sr_line) > MAX_LINE_BYTES + 1 then
+                    _osr_fail_line("line must be at most " + to_text(MAX_LINE_BYTES) + " bytes", osr_sr_line_count + 1)
+                    give back nothing
+                end
                 set osr_sr_line_count to osr_sr_line_count + 1
                 if osr_sr_line_count > MAX_ENTRIES then
                     _osr_fail("too many lines or entries (maximum " + to_text(MAX_ENTRIES) + ")")
@@ -2945,6 +3030,10 @@ module sys_os_release
                 set osr_sr_check_line to osr_sr_line
                 if text.ends_with(osr_sr_check_line, "\r") then
                     set osr_sr_check_line to text.slice(osr_sr_check_line, 0, length(osr_sr_check_line) - 1)
+                end
+                if length(osr_sr_check_line) > MAX_LINE_BYTES then
+                    _osr_fail_line("line must be at most " + to_text(MAX_LINE_BYTES) + " bytes", osr_sr_line_count)
+                    give back nothing
                 end
                 // Byte-accurate bounds before any line is retained: Redblue
                 // text length counts characters, while the documented limits
@@ -2956,8 +3045,11 @@ module sys_os_release
                     _osr_fail_line("line must be at most " + to_text(MAX_LINE_BYTES) + " bytes", osr_sr_line_count)
                     give back nothing
                 end
-                set osr_sr_line_bytes to _osr_bytes(osr_sr_line, "content", osr_sr_line_count)
-                set osr_sr_total to osr_sr_total + length(osr_sr_line_bytes)
+                set osr_sr_line_byte_count to length(osr_sr_check_bytes)
+                if length(osr_sr_line) is not length(osr_sr_check_line) then
+                    set osr_sr_line_byte_count to osr_sr_line_byte_count + 1
+                end
+                set osr_sr_total to osr_sr_total + osr_sr_line_byte_count
                 if osr_sr_line_count > 1 then
                     set osr_sr_total to osr_sr_total + 1
                 end
@@ -3161,8 +3253,8 @@ module sys_os_release
     // post-open descriptor identity/type validation.
     to _osr_open_pinned_file_with_hooks_under(canonical_path, trusted_root, pre_open_hook, post_open_hook)
         if is_text(trusted_root) then
-            if not _osr_validate_private_components_under(canonical_path, trusted_root) then
-                _osr_fail("cannot read file: trusted_root and its path components must not be world-writable or hard-linked directories")
+            if not _osr_validate_fixture_components_under(canonical_path, trusted_root) then
+                _osr_fail("cannot read file: trusted fixture directory components failed structural checks")
                 give back nothing
             end
         end
@@ -3186,8 +3278,8 @@ module sys_os_release
             end
         end
         if is_text(trusted_root) then
-            if not _osr_validate_private_components_under(canonical_path, trusted_root) then
-                _osr_fail("cannot read file: trusted_root and its path components must not be world-writable or hard-linked directories")
+            if not _osr_validate_fixture_components_under(canonical_path, trusted_root) then
+                _osr_fail("cannot read file: trusted fixture directory components failed structural checks")
                 give back nothing
             end
         end
@@ -3410,8 +3502,8 @@ module sys_os_release
             _osr_fail("path is not an allowed regular file location")
             give back no
         end
-        if not _osr_validate_private_components_under(resolved_path, trusted_root) or not _osr_validate_private_components_under(canonical_path, trusted_root) or not _osr_validate_private_components_under(osr_rtf_live, trusted_root) then
-            _osr_fail("trusted_root and its path components must not be world-writable or hard-linked directories")
+        if not _osr_validate_fixture_components_under(resolved_path, trusted_root) or not _osr_validate_fixture_components_under(canonical_path, trusted_root) or not _osr_validate_fixture_components_under(osr_rtf_live, trusted_root) then
+            _osr_fail("trusted fixture directory components failed structural checks")
             give back no
         end
         give back yes
@@ -3457,8 +3549,8 @@ module sys_os_release
         // open, which revalidates the root and every directory component
         // immediately before the lstat/open sequence.
         if is_text(trusted_root) then
-            if not _osr_validate_private_components_under(canonical_path, trusted_root) then
-                _osr_fail("cannot read file: trusted_root and its path components must not be world-writable or hard-linked directories")
+            if not _osr_validate_fixture_components_under(canonical_path, trusted_root) then
+                _osr_fail("cannot read file: trusted fixture directory components failed structural checks")
                 give back nothing
             end
             set osr_rr_anchor to _osr_open_pinned_file_under(canonical_path, trusted_root)
@@ -3598,8 +3690,8 @@ module sys_os_release
             _osr_fail("cannot read file: trusted_root must be a directory")
             give back nothing
         end
-        if not _osr_stat_is_private_directory(osr_pft_root_stat) then
-            _osr_fail("cannot read file: trusted_root must not be world-writable or a hard-linked directory")
+        if not _osr_stat_is_fixture_directory(osr_pft_root_stat) then
+            _osr_fail("cannot read file: trusted_root must be a non-symlink fixture directory")
             give back nothing
         end
         set osr_pft_resolved to _osr_resolve_file_path(osr_pft_path)
@@ -3624,11 +3716,14 @@ module sys_os_release
                 end
             end
         end
-        // The runtime exposes no ownership/mode fields, so additionally
-        // anchor the trusted root to the caller's own working tree. Absolute
+        // The runtime exposes no ownership/mode fields, so parse_file_trusted
+        // runs in explicit degraded "trusted fixture mode" and additionally
+        // anchors the trusted root to the caller's own working tree. Absolute
         // roots such as /home, /srv/share or /var outside cwd are rejected,
         // symlinked roots are canonicalized before this check, and cwd itself
-        // is usable (as in parse_file_trusted(fixture, ".")).
+        // is usable (as in parse_file_trusted(fixture, ".")). Callers must
+        // treat their working/fixture tree as private; this mode does not
+        // claim to verify POSIX directory ownership or write bits.
         if not _osr_path_under(osr_pft_root, osr_pft_cwd) then
             _osr_fail("trusted_root must be a private directory under the caller working directory")
             give back nothing
@@ -3662,8 +3757,8 @@ module sys_os_release
         // on hosts that expose mode/nlink metadata, in addition to the target
         // file guard. This closes a world-writable fixture subdirectory with a
         // private-looking 0644 target.
-        if not _osr_validate_private_components_under(osr_pft_resolved, osr_pft_root) or not _osr_validate_private_components_under(osr_pft_canonical, osr_pft_root) then
-            _osr_fail("trusted_root and its path components must not be world-writable or hard-linked directories")
+        if not _osr_validate_fixture_components_under(osr_pft_resolved, osr_pft_root) or not _osr_validate_fixture_components_under(osr_pft_canonical, osr_pft_root) then
+            _osr_fail("trusted fixture directory components failed structural checks")
             give back nothing
         end
         // Apply fixture path/name authorization unconditionally to both the
