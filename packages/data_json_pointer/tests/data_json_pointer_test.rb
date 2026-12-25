@@ -17,37 +17,53 @@ test "parse_json_pointer refuses malformed pointers"
     import data_json_pointer as pointer
 
     set bad_prefix to no
+    set bad_prefix_message to ""
     try
         pointer.parse_json_pointer("foo/bar")
-    catch problem
+    catch error of Runtime problem
         set bad_prefix to yes
+        set bad_prefix_message to to_text(problem.message)
     end
 
     set bad_escape to no
+    set bad_escape_message to ""
     try
         pointer.parse_json_pointer("/a~2b")
-    catch problem
+    catch error of Runtime problem
         set bad_escape to yes
+        set bad_escape_message to to_text(problem.message)
     end
 
     set trailing_escape to no
+    set trailing_escape_message to ""
     try
         pointer.parse_json_pointer("/a~")
-    catch problem
+    catch error of Runtime problem
         set trailing_escape to yes
+        set trailing_escape_message to to_text(problem.message)
     end
 
     set non_text to no
+    set non_text_message to ""
     try
         pointer.parse_json_pointer(42)
-    catch problem
+    catch error of Runtime problem
         set non_text to yes
+        set non_text_message to to_text(problem.message)
     end
 
     expect bad_prefix to be yes
+    expect contains(bad_prefix_message, "data_json_pointer:") to be yes
+    expect contains(bad_prefix_message, "must be empty or start with") to be yes
     expect bad_escape to be yes
+    expect contains(bad_escape_message, "data_json_pointer:") to be yes
+    expect contains(bad_escape_message, "invalid escape sequence") to be yes
     expect trailing_escape to be yes
+    expect contains(trailing_escape_message, "data_json_pointer:") to be yes
+    expect contains(trailing_escape_message, "invalid escape sequence") to be yes
     expect non_text to be yes
+    expect contains(non_text_message, "data_json_pointer:") to be yes
+    expect contains(non_text_message, "pointer must be text") to be yes
 end
 
 test "escape_pointer_token escapes tilde and slash in the RFC order"
@@ -70,12 +86,16 @@ end
 test "escape_pointer_token refuses a non-text token"
     import data_json_pointer as pointer
     set caught to no
+    set message to ""
     try
         pointer.escape_pointer_token(7)
-    catch problem
+    catch error of Runtime problem
         set caught to yes
+        set message to to_text(problem.message)
     end
     expect caught to be yes
+    expect contains(message, "data_json_pointer:") to be yes
+    expect contains(message, "token must be text") to be yes
 end
 
 test "resolve_json_pointer walks records and arrays"
@@ -111,45 +131,65 @@ test "resolve_json_pointer refuses missing keys and bad array indexes"
     set document to {name: "Ada", tags: ["math", "code"]}
 
     set missing_key to no
+    set missing_key_message to ""
     try
         pointer.resolve_json_pointer(document, "/missing")
-    catch problem
+    catch error of Runtime problem
         set missing_key to yes
+        set missing_key_message to to_text(problem.message)
     end
 
     set out_of_range to no
+    set out_of_range_message to ""
     try
         pointer.resolve_json_pointer(document, "/tags/2")
-    catch problem
+    catch error of Runtime problem
         set out_of_range to yes
+        set out_of_range_message to to_text(problem.message)
     end
 
     set leading_zero to no
+    set leading_zero_message to ""
     try
         pointer.resolve_json_pointer(document, "/tags/01")
-    catch problem
+    catch error of Runtime problem
         set leading_zero to yes
+        set leading_zero_message to to_text(problem.message)
     end
 
     set not_a_number to no
+    set not_a_number_message to ""
     try
         pointer.resolve_json_pointer(document, "/tags/one")
-    catch problem
+    catch error of Runtime problem
         set not_a_number to yes
+        set not_a_number_message to to_text(problem.message)
     end
 
     set dash_index to no
+    set dash_index_message to ""
     try
         pointer.resolve_json_pointer(document, "/tags/-")
-    catch problem
+    catch error of Runtime problem
         set dash_index to yes
+        set dash_index_message to to_text(problem.message)
     end
 
     expect missing_key to be yes
+    expect contains(missing_key_message, "data_json_pointer:") to be yes
+    expect contains(missing_key_message, "record has no key") to be yes
     expect out_of_range to be yes
+    expect contains(out_of_range_message, "data_json_pointer:") to be yes
+    expect contains(out_of_range_message, "is out of range") to be yes
     expect leading_zero to be yes
+    expect contains(leading_zero_message, "data_json_pointer:") to be yes
+    expect contains(leading_zero_message, "is not a valid array index") to be yes
     expect not_a_number to be yes
+    expect contains(not_a_number_message, "data_json_pointer:") to be yes
+    expect contains(not_a_number_message, "is not a valid array index") to be yes
     expect dash_index to be yes
+    expect contains(dash_index_message, "data_json_pointer:") to be yes
+    expect contains(dash_index_message, "does not reference an existing array element") to be yes
 end
 
 test "resolve_json_pointer refuses descent into a scalar and non-text tokens"
@@ -157,27 +197,39 @@ test "resolve_json_pointer refuses descent into a scalar and non-text tokens"
     set document to {name: "Ada"}
 
     set scalar_descent to no
+    set scalar_descent_message to ""
     try
         pointer.resolve_json_pointer(document, "/name/first")
-    catch problem
+    catch error of Runtime problem
         set scalar_descent to yes
+        set scalar_descent_message to to_text(problem.message)
     end
 
     set non_text_token to no
+    set non_text_token_message to ""
     try
         pointer.resolve_json_pointer(document, [1])
-    catch problem
+    catch error of Runtime problem
         set non_text_token to yes
+        set non_text_token_message to to_text(problem.message)
     end
 
     set non_text_pointer to no
+    set non_text_pointer_message to ""
     try
         pointer.resolve_json_pointer(document, 42)
-    catch problem
+    catch error of Runtime problem
         set non_text_pointer to yes
+        set non_text_pointer_message to to_text(problem.message)
     end
 
     expect scalar_descent to be yes
+    expect contains(scalar_descent_message, "data_json_pointer:") to be yes
+    expect contains(scalar_descent_message, "cannot descend into") to be yes
     expect non_text_token to be yes
+    expect contains(non_text_token_message, "data_json_pointer:") to be yes
+    expect contains(non_text_token_message, "must be text") to be yes
     expect non_text_pointer to be yes
+    expect contains(non_text_pointer_message, "data_json_pointer:") to be yes
+    expect contains(non_text_pointer_message, "pointer must be text") to be yes
 end
