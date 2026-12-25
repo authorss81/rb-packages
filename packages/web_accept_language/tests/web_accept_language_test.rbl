@@ -769,7 +769,7 @@ test "rank_languages normalizes whole floats and fixed-width integer keys"
     expect ranked[5].tag to be "tie-b"
 end
 
-test "rank_languages skips deep and budget-exceeding entries with exact results"
+test "rank_languages fails closed on deep and budget-exceeding entries"
     import web_accept_language as L
     // Self-referential assignment snapshots in Redblue are finite values and
     // must copy cleanly without errors or sharing returned state.
@@ -804,20 +804,24 @@ test "rank_languages skips deep and budget-exceeding entries with exact results"
     set dag_entry to {tag: "dag", q: 500, specificity: 1, order: 0, blob: dag}
     set ok_entry to {tag: "ok", q: 500, specificity: 1, order: 0}
 
-    set ranked to L.rank_languages([ok_entry, cyclic, cyclic_list_entry, deep_entry, dag_entry])
-    expect length(ranked) to be 3
-    expect ranked[0].tag to be "ok"
-    expect ranked[1].tag to be "cyclic"
-    expect ranked[2].tag to be "cyc-list"
-    expect ranked[1].self.q to be 500
-    set copied_tags to ranked[2].tags
+    // Valid finite entries still rank and copy cleanly.
+    set ranked_ok to L.rank_languages([ok_entry, cyclic, cyclic_list_entry])
+    expect length(ranked_ok) to be 3
+    expect ranked_ok[0].tag to be "ok"
+    expect ranked_ok[1].tag to be "cyclic"
+    expect ranked_ok[2].tag to be "cyc-list"
+    expect ranked_ok[1].self.q to be 500
+    set copied_tags to ranked_ok[2].tags
     expect copied_tags[1][0] to be "a"
     // Non-aliasing: mutating returned copies must not touch caller records.
-    set returned_self to ranked[1].self
+    set returned_self to ranked_ok[1].self
     set returned_self.q to 1
     expect cyclic.self.q to be 500
     expect deep_entry.extra is nothing to be no
-    // A huge wide record is skipped cleanly rather than exceeding the node budget.
+    // A single failing copy (depth, cycle budget, or node budget) fails closed
+    // instead of returning a silently truncated ranking.
+    expect L.rank_languages([ok_entry, cyclic, cyclic_list_entry, deep_entry, dag_entry]) to be []
+    // A huge wide record is rejected and fails the whole ranking closed.
     set wide to []
     set w to 0
     while w < 4100
@@ -825,12 +829,9 @@ test "rank_languages skips deep and budget-exceeding entries with exact results"
         set w to w + 1
     end
     set wide_entry to {tag: "wide", q: 500, specificity: 1, order: 0, values: wide}
-    set ranked_wide to L.rank_languages([wide_entry, ok_entry])
-    expect length(ranked_wide) to be 1
-    expect ranked_wide[0].tag to be "ok"
+    expect L.rank_languages([wide_entry, ok_entry]) to be []
 end
-
-test "rank_languages enforces one call-wide copy budget across shared DAG entries"
+test "rank_languages enforces one call-wide copy budget and fails closed on overflow"
     import web_accept_language as L
     set blob to []
     set i to 0
@@ -843,18 +844,15 @@ test "rank_languages enforces one call-wide copy budget across shared DAG entrie
     set first to {tag: "hvy-a", q: 500, specificity: 1, order: 1, blob: first_blob}
     set second to {tag: "hvy-b", q: 500, specificity: 1, order: 2, blob: second_blob}
     set ok_entry to {tag: "ok", q: 500, specificity: 1, order: 3}
-    // Each entry alone fits the 4096-node budget, but together they exceed
-    // it; the second entry must be skipped rather than receiving a fresh cap.
-    set ranked to L.rank_languages([first, second, ok_entry])
-    expect length(ranked) to be 2
-    expect ranked[0].tag to be "hvy-a"
-    expect ranked[0].order to be 1
-    // The wide second entry is rejected at its root check after only a few
-    // nodes, leaving enough shared budget for the tiny trailing entry.
-    expect ranked[1].tag to be "ok"
-    expect ranked[1].order to be 3
+    // Fits within one call-wide budget.
+    set fits to L.rank_languages([first, ok_entry])
+    expect length(fits) to be 2
+    expect fits[0].tag to be "hvy-a"
+    expect fits[1].tag to be "ok"
+    // Two large copies exceed the call-wide budget: fail closed rather than
+    // returning a partial ranking where the trailing entry was dropped.
+    expect L.rank_languages([first, second, ok_entry]) to be []
 end
-
 test "rank_languages normalizes tags, skips unsafe tags, and sanitizes output fields"
     import web_accept_language as L
     set entries to [
@@ -884,7 +882,7 @@ test "rank_languages normalizes tags, skips unsafe tags, and sanitizes output fi
     expect entries[0].order to be -1
 end
 
-test "best_match bounds adversarial maximum range and available matrix work"
+test "best_match completes maximum legal matrices without header-controlled fallback"
     import web_accept_language as L
     set prefix to "abc"
     set p to 0
@@ -917,11 +915,28 @@ test "best_match bounds adversarial maximum range and available matrix work"
         set available to push(available, avail_tag)
         set av to av + 1
     end
+    // Maximum-size non-matching matrix is bounded and returns no match.
     expect L.best_match(header, available) to be ""
     expect L.best_match("en", available) to be ""
 
-    // Even when an early available entry matches, exhausting the work budget
-    // must fail closed deterministically instead of returning that partial winner.
+    // Maximum-size matching matrix must complete deterministically instead of
+    // exhausting a header-controlled work budget and forcing fallback.
+    set matching_avail to range_tag + "-a"
+    set ma2 to 0
+    while ma2 < 110
+        set matching_avail to matching_avail + "-a"
+        set ma2 to ma2 + 1
+    end
+    expect length(matching_avail) to be 253
+    set matching_available to []
+    set mv to 0
+    while mv < 256
+        set matching_available to push(matching_available, matching_avail)
+        set mv to mv + 1
+    end
+    expect L.best_match(header, matching_available) to be matching_avail
+
+    // Early legitimate winner remains selected even with a maximum matrix.
     set mixed_header to "en"
     set mh to 0
     while mh < 255
@@ -935,11 +950,9 @@ test "best_match bounds adversarial maximum range and available matrix work"
         set mixed_available to push(mixed_available, avail_tag)
         set ma to ma + 1
     end
-    expect L.best_match(mixed_header, mixed_available) to be ""
-    // Same inputs with only the matching entry succeed normally.
+    expect L.best_match(mixed_header, mixed_available) to be "en"
     expect L.best_match(mixed_header, ["en"]) to be "en"
 end
-
 test "_pad_int validates and caps width and rejects malformed widths"
     import web_accept_language as L
     expect L._pad_int(7, 4) to be "0007"
@@ -1011,7 +1024,7 @@ test "copy exception path charges only consumed nodes and preserves trailing ent
     expect L._copy_value_budget_fault(root, 4096, 1.5).ok to be yes
 end
 
-test "wide records with many fields are skipped without draining later entries"
+test "rank_languages fails closed on wide records with bounded key scans"
     import web_accept_language as L
     set names to []
     set values to []
@@ -1034,11 +1047,145 @@ test "wide records with many fields are skipped without draining later entries"
     set wide_entry to collections.namedtuple(wide_names, wide_values)
     set nested_entry to {tag: "nested", q: 500, specificity: 1, order: 1, extra: wide_root}
     set ok_entry to {tag: "ok", q: 500, specificity: 1, order: 2}
-    set ranked to L.rank_languages([wide_entry, nested_entry, ok_entry])
-    expect length(ranked) to be 1
-    expect ranked[0].tag to be "ok"
-    // Explicit copy of a wide record is rejected with a bounded node charge.
+    expect L.rank_languages([wide_entry, ok_entry]) to be []
+    expect L.rank_languages([nested_entry, ok_entry]) to be []
+    // Direct copies are bounded by a single key scan and fail closed.
     set wide_copy to L._copy_record_budget(wide_root, 1000000000)
     expect wide_copy.ok to be no
+    expect wide_copy.key_scans to be 1
+    expect wide_copy.key_fields to be 600
     expect wide_copy.used <= 4096 to be yes
+    set ok_copy to L._copy_record_budget(ok_entry, 4096)
+    expect ok_copy.ok to be yes
+end
+test "rank_languages bounds distinct wide records and retains no rejection state"
+    import web_accept_language as L
+    set names to []
+    set va to []
+    set vb to []
+    set vc to []
+    set i to 0
+    while i < 600
+        append("names", "f" + to_text(i))
+        append("va", i)
+        append("vb", i + 1)
+        append("vc", i + 2)
+        set i to i + 1
+    end
+    set wide_a to collections.namedtuple(names, va)
+    set wide_b to collections.namedtuple(names, vb)
+    set wide_c to collections.namedtuple(names, vc)
+    set entries to [
+        {tag: "wa", q: 500, specificity: 1, order: 0, extra: wide_a},
+        {tag: "wb", q: 500, specificity: 1, order: 1, extra: wide_b},
+        {tag: "wc", q: 500, specificity: 1, order: 2, extra: wide_c}
+    ]
+    // Fail closed on the first wide copy instead of scanning every distinct record.
+    expect L.rank_languages(entries) to be []
+    // A tree containing multiple distinct wide records stops at the first one:
+    // one key scan and only that record's field count are materialized.
+    set tree to [wide_a, wide_b, wide_c]
+    set tree_copy to L._copy_value_budget(tree, 1000000000)
+    expect tree_copy.ok to be no
+    expect tree_copy.key_scans to be 1
+    expect tree_copy.key_fields to be 600
+    expect tree_copy.key_fields <= 4352 to be yes
+    // No caller data or rejection state is retained between calls.
+    set ok_entry to {tag: "ok", q: 500, specificity: 1, order: 0}
+    set ranked_ok to L.rank_languages([ok_entry])
+    expect length(ranked_ok) to be 1
+    expect ranked_ok[0].tag to be "ok"
+    // A repeated direct copy starts fresh and remains bounded.
+    set repeated to L._copy_record_budget(wide_a, 4096)
+    expect repeated.ok to be no
+    expect repeated.key_scans to be 1
+    expect repeated.key_fields to be 600
+    set ok_direct to L._copy_record_budget(ok_entry, 4096)
+    expect ok_direct.ok to be yes
+end
+
+// Additional edge-case and failure coverage per public function.
+
+test "parse_quality rejects embedded controls with exact OWS trim boundaries"
+    import web_accept_language as L
+    expect L.parse_quality("0.5\n") to be -1
+    expect L.parse_quality("0.5\r") to be -1
+    expect L.parse_quality("0.5\u0000") to be -1
+    expect L.parse_quality("0.5\u007f") to be -1
+    expect L.parse_quality("\u000b0.5") to be -1
+    expect L.parse_quality("\t0.5\t") to be 500
+    expect L.parse_quality("1.000\t") to be 1000
+    expect L.parse_quality("0.5000") to be -1
+end
+
+test "normalize_language_tag rejects controls and primary subtag overflow boundaries"
+    import web_accept_language as L
+    expect L.normalize_language_tag("abcdefgh") to be "abcdefgh"
+    expect L.normalize_language_tag("abcdefghi") to be ""
+    expect L.normalize_language_tag("  *  ") to be "*"
+    expect L.normalize_language_tag(" \t ") to be ""
+    expect L.normalize_language_tag("en\nus") to be ""
+    expect L.normalize_language_tag("en-us\r") to be ""
+    expect L.normalize_language_tag("en\u0000-us") to be ""
+    expect L.normalize_language_tag("en-12345678") to be "en-12345678"
+end
+
+test "matches_language rejects malformed tags and honors trimmed wildcard ranges"
+    import web_accept_language as L
+    expect L.matches_language("  *  ", " EN-us ") to be yes
+    expect L.matches_language("en", "en--US") to be no
+    expect L.matches_language("en-us", "en-US-") to be no
+    expect L.matches_language("i", "i-klingon") to be yes
+    expect L.matches_language("en", "en_US") to be no
+    expect L.matches_language("zh-Hant", "zh-Hant-TW") to be yes
+end
+
+test "parse_accept_language skips semicolon floods per entry and keeps valid siblings"
+    import web_accept_language as L
+    set flood to "en"
+    set i to 0
+    while i < 260
+        set flood to flood + ";q=0.5"
+        set i to i + 1
+    end
+    set parsed to L.parse_accept_language(" , " + flood + ", fr;q=0.25, *;q=0, de;q=1.000, es;q=1.001")
+    expect length(parsed) to be 3
+    expect parsed[0].tag to be "fr"
+    expect parsed[0].q to be 250
+    expect parsed[0].order to be 0
+    expect parsed[1].tag to be "*"
+    expect parsed[1].q to be 0
+    expect parsed[1].specificity to be 0
+    expect parsed[2].tag to be "de"
+    expect parsed[2].q to be 1000
+    expect parsed[2].order to be 2
+    expect L.parse_accept_language(", , \t ,") to be []
+end
+
+test "rank_languages keeps shared-source copies independent and ranks wildcard entries"
+    import web_accept_language as L
+    set shared to {tag: "EN", q: 500, specificity: 1, order: 0, notes: ["a"]}
+    set ranked to L.rank_languages([shared, shared])
+    expect length(ranked) to be 2
+    expect ranked[0].tag to be "en"
+    expect ranked[1].tag to be "en"
+    set first_copy to ranked[0]
+    set first_copy.notes to ["changed"]
+    expect ranked[0].notes[0] to be "a"
+    expect ranked[1].notes[0] to be "a"
+    expect shared.notes[0] to be "a"
+    set wildcard to L.rank_languages([{tag: " * ", q: 900, specificity: 0, order: 3}, {tag: "fr", q: 800, specificity: 1, order: 1}])
+    expect length(wildcard) to be 2
+    expect wildcard[0].tag to be "*"
+    expect wildcard[0].q to be 900
+    expect wildcard[1].tag to be "fr"
+end
+
+test "best_match handles zero-quality wildcard with positive specific range and invalid-only available lists"
+    import web_accept_language as L
+    expect L.best_match("*;q=0, en;q=0.4", ["fr", "en"]) to be "en"
+    expect L.best_match("*;q=0, en;q=0", ["fr", "en"]) to be ""
+    expect L.best_match(" , bad_tag, en;q=0.5, , fr;q=0.5", ["fr", "en"]) to be "en"
+    expect L.best_match("en-US", ["", "bad_tag", nothing]) to be ""
+    expect L.best_match("en", ["en-US", "EN-us"]) to be "en-US"
 end
