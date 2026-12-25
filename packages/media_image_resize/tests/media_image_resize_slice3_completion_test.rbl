@@ -103,8 +103,8 @@ test "slice3 completion: crop_image enforces the exact 256-channel work boundary
         set index to index + 1
     end
     set source to {width: 1, height: 1, pixels: [pixel]}
-    // Validation and source copy = 512, output copy = 256, cumulative total = 768.
-    set exact to R.crop_image(source, 0, 0, 1, 1, {max_pixels: 1, max_samples: 256, max_work: 768})
+    // Validation and source copy = 512, output copy = 256, base = 4, total = 772.
+    set exact to R.crop_image(source, 0, 0, 1, 1, {max_pixels: 1, max_samples: 256, max_work: 772})
     expect exact.width to be 1
     expect exact.height to be 1
     expect length(exact.pixels) to be 1
@@ -114,7 +114,7 @@ test "slice3 completion: crop_image enforces the exact 256-channel work boundary
     set caught to no
     set message to ""
     try
-        R.crop_image(source, 0, 0, 1, 1, {max_pixels: 1, max_samples: 256, max_work: 767})
+        R.crop_image(source, 0, 0, 1, 1, {max_pixels: 1, max_samples: 256, max_work: 771})
     catch error of Runtime
         set caught to yes
         set message to to_text(error)

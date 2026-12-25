@@ -431,13 +431,13 @@ test "rotate_image expanded canvas has exact extents at rational angles"
 end
 test "bilinear work limit is cumulative across validation and operation"
     import media_image_resize to R
-    // Validation = 4, operation = 4 source + 1 target * 4 = 8, total = 12.
+    // Validation = 8, output = 1 target * 12 + 4 base = 16, total = 24.
     set image to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set result to R.resize_bilinear(image, 1, 1, {max_work: 12})
+    set result to R.resize_bilinear(image, 1, 1, {max_work: 24})
     expect result.pixels to be [3]
     set message to ""
     try
-        R.resize_bilinear(image, 1, 1, {max_work: 11})
+        R.resize_bilinear(image, 1, 1, {max_work: 23})
     catch error of Runtime
         set message to to_text(error)
     end
@@ -446,14 +446,14 @@ test "bilinear work limit is cumulative across validation and operation"
 end
 test "free rotation work limit is cumulative across validation and operation"
     import media_image_resize to R
-    // Validation and source copy = 2 * 4 = 8; expanded canvas 3x3 * 5 = 45; total = 53.
+    // Validation and source copy = 2 * 4 = 8; expanded canvas 3x3 * (10 + 12) = 198; total = 206.
     set image to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set result to R.rotate_image(image, 45, yes, 0, {max_work: 53})
+    set result to R.rotate_image(image, 45, yes, 0, {max_work: 206})
     expect result.width to be 3
     expect result.height to be 3
     set message to ""
     try
-        R.rotate_image(image, 45, yes, 0, {max_work: 52})
+        R.rotate_image(image, 45, yes, 0, {max_work: 205})
     catch error of Runtime
         set message to to_text(error)
     end

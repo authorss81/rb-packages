@@ -397,3 +397,33 @@ Addressed the follow-up review findings without changing public signatures:
 - `bash ../ops-core/verify.sh media_image_resize .` from `target-repo` returned
   exit 0 with all 32 `.rbl` test files passing.
 - No `[BLOCKED_BY_CORE]` condition was encountered.
+
+## Slice 3 resume: additional public edge/failure coverage
+
+- Added `tests/media_image_resize_slice3_resume_new_edge_test.rbl` with one new
+  edge/failure test per public function: `resize_nearest` rejects cyclic pixel
+  payloads and tight work budgets with package-prefixed errors;
+  `resize_bilinear` rejects signed-zero targets and low work budgets;
+  `crop_image` rejects cyclic pixels outside the requested crop and accepts
+  whole-float clipped sizes; `rotate_image` rejects cyclic backgrounds and
+  malformed cyclic image records while preserving normal exact rotation.
+- `bash ../ops-core/verify.sh media_image_resize` returned exit 0 with all 44
+  test files passing.
+
+## Slice 3 final resume: manifest restoration and flat-metadata edge coverage
+
+- Restored the package's `redblue.manifest` (`name media_image_resize`, version
+  `0.1.0`, language `0.2.0 to 0.2.0`) so module imports resolve during
+  `rb test` and the review gate; without it the interrupted workspace failed
+  every suite with `Cannot find module 'media_image_resize'`.
+- Added `tests/media_image_resize_slice3_final_resume_test.rbl` with one fresh
+  edge/failure test per public function: `resize_nearest` rejects forged flat
+  `channels`/`all_whole` metadata, accepts matching flat and `data`-alias
+  metadata, and returns detached fractional pixels; `resize_bilinear` rejects
+  forged flat metadata and preserves exact fractional interpolation on valid
+  metadata; `crop_image` accepts validated `data`-alias metadata and clips
+  maximum requested dimensions; `rotate_image` validates flat metadata on both
+  exact and free rotation paths and keeps background/source aliases detached.
+- `bash ../ops-core/verify.sh media_image_resize .` from `target-repo` returned
+  exit 0 with all 48 `.rbl` test files passing (348 tests total).
+- No `[BLOCKED_BY_CORE]` condition was encountered.

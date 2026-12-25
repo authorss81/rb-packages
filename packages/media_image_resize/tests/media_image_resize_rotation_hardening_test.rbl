@@ -11,7 +11,7 @@ test "rotation hardening: free rotation max_work is validation, source copy, and
     import media_image_resize to R
     // 10x10 one-channel source: validation and source copy = 2 * 100 = 200;
     // 45 degrees expanded canvas is ceil(10*cos45 + 10*sin45) = 15 on each
-    // side, so output work is 15 * 15 * 5 = 1125 and the total is 1325.
+    // side, so output work is 15 * 15 * (10 + 12) = 4950 and the total is 5150.
     set pixels to []
     set index to 0
     while index < 100
@@ -19,38 +19,38 @@ test "rotation hardening: free rotation max_work is validation, source copy, and
         set index to index + 1
     end
     set source to {width: 10, height: 10, pixels: pixels}
-    set at_limit to R.rotate_image(source, 45, yes, nothing, {max_work: 1325})
+    set at_limit to R.rotate_image(source, 45, yes, nothing, {max_work: 5150})
     expect at_limit.width to be 15
     expect at_limit.height to be 15
     expect length(at_limit.pixels) to be 225
     // A valid background is validated without adding another image scan.
-    set with_bg to R.rotate_image(source, 45, yes, 7, {max_work: 1325})
+    set with_bg to R.rotate_image(source, 45, yes, 7, {max_work: 5150})
     expect with_bg.width to be 15
     expect with_bg.height to be 15
     set message to ""
     try
-        R.rotate_image(source, 45, yes, nothing, {max_work: 1324})
+        R.rotate_image(source, 45, yes, nothing, {max_work: 5149})
     catch error of Runtime
         set message to to_text(error)
     end
     expect text.contains(message, "media_image_resize:") to be yes
     expect text.contains(message, "configured work limit") to be yes
-    // Without expansion the canvas stays 10x10: 200 + 100 * 5 = 700.
-    set clipped to R.rotate_image(source, 45, no, nothing, {max_work: 700})
+    // Without expansion the canvas stays 10x10: 200 + 100 * 22 = 2400.
+    set clipped to R.rotate_image(source, 45, no, nothing, {max_work: 2400})
     expect clipped.width to be 10
     expect clipped.height to be 10
     set message to ""
     try
-        R.rotate_image(source, 45, no, nothing, {max_work: 699})
+        R.rotate_image(source, 45, no, nothing, {max_work: 2399})
     catch error of Runtime
         set message to to_text(error)
     end
     expect text.contains(message, "configured work limit") to be yes
     // Direct validated helper uses the same single-scan boundary.
-    expect R._mir_rotate_free_validated(source, 45, no, nothing, {max_work: 700}).width to be 10
+    expect R._mir_rotate_free_validated(source, 45, no, nothing, {max_work: 2400}).width to be 10
     set message to ""
     try
-        R._mir_rotate_free_validated(source, 45, no, nothing, {max_work: 699})
+        R._mir_rotate_free_validated(source, 45, no, nothing, {max_work: 2399})
     catch error of Runtime
         set message to to_text(error)
     end

@@ -5,28 +5,28 @@
 test "review hardening: crop charges validation+copy of source plus output"
     import media_image_resize to R
     // 2x2 one-channel source = 4 samples.
-    // Real work = validate+copy source (2*4=8) + output copy (1*1*1=1) = 9.
+    // Real work = validate+copy source (2*4=8) + output copy (1) + base (4) = 13.
     // A 1x source-only undercount would wrongly admit max_work=5.
     set source to {width: 2, height: 2, pixels: [10, 20, 30, 40]}
-    set exact to R.crop_image(source, 1, 1, 1, 1, {max_work: 9})
+    set exact to R.crop_image(source, 1, 1, 1, 1, {max_work: 13})
     expect exact.width to be 1
     expect exact.height to be 1
     expect exact.pixels to be [40]
     set message to ""
     try
-        R.crop_image(source, 1, 1, 1, 1, {max_work: 8})
+        R.crop_image(source, 1, 1, 1, 1, {max_work: 12})
     catch error of Runtime
         set message to to_text(error)
     end
     expect text.contains(message, "media_image_resize:") to be yes
     expect text.contains(message, "configured work limit") to be yes
-    // Source-dominated: 4x1 source cropped to 1x1. 2*4 + 1 = 9.
+    // Source-dominated: 4x1 source cropped to 1x1. 2*4 + 1 + 4 = 13.
     set wide to {width: 4, height: 1, pixels: [1, 2, 3, 4]}
-    set wide_crop to R.crop_image(wide, 2, 0, 1, 1, {max_work: 9})
+    set wide_crop to R.crop_image(wide, 2, 0, 1, 1, {max_work: 13})
     expect wide_crop.pixels to be [3]
     set message to ""
     try
-        R.crop_image(wide, 2, 0, 1, 1, {max_work: 8})
+        R.crop_image(wide, 2, 0, 1, 1, {max_work: 12})
     catch error of Runtime
         set message to to_text(error)
     end
@@ -36,13 +36,13 @@ end
 test "review hardening: crop work scales with channels on source-dominated case"
     import media_image_resize to R
     // 2x1 RGB source = 6 samples. Crop 1x1 output = 3 samples.
-    // Real work = 2*6 + 3 = 15.
+    // Real work = 2*6 + 3 + 4 base = 19.
     set source to {width: 2, height: 1, pixels: [[1, 2, 3], [4, 5, 6]]}
-    set exact to R.crop_image(source, 0, 0, 1, 1, {max_work: 15})
+    set exact to R.crop_image(source, 0, 0, 1, 1, {max_work: 19})
     expect exact.pixels to be [[1, 2, 3]]
     set message to ""
     try
-        R.crop_image(source, 0, 0, 1, 1, {max_work: 14})
+        R.crop_image(source, 0, 0, 1, 1, {max_work: 18})
     catch error of Runtime
         set message to to_text(error)
     end
@@ -81,15 +81,15 @@ end
 test "review hardening: free rotation charges source validation+copy plus output canvas"
     import media_image_resize to R
     // 2x2 one-channel source, 45 degrees expanded => 3x3 canvas.
-    // Real work = 2*4 (validate+copy source) + 9*5 (output) = 53.
+    // Real work = 2*4 (validate+copy source) + 9*(10+12) (output) = 206.
     set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set exact to R.rotate_image(source, 45, yes, nothing, {max_work: 53})
+    set exact to R.rotate_image(source, 45, yes, nothing, {max_work: 206})
     expect exact.width to be 3
     expect exact.height to be 3
     expect length(exact.pixels) to be 9
     set message to ""
     try
-        R.rotate_image(source, 45, yes, nothing, {max_work: 52})
+        R.rotate_image(source, 45, yes, nothing, {max_work: 205})
     catch error of Runtime
         set message to to_text(error)
     end
@@ -99,23 +99,23 @@ end
 test "review hardening: resize_nearest and resize_bilinear charge source validation+copy"
     import media_image_resize to R
     // 2x2 one-channel source = 4 samples, target 1x1 = 1 sample.
-    // nearest: 2*4 + 1 = 9. bilinear: 2*4 + 1*4 = 12.
+    // nearest: 2*4 + 1 + 4 base = 13. bilinear: 2*4 + 1*12 + 4 base = 24.
     set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set nearest to R.resize_nearest(source, 1, 1, {max_work: 9})
+    set nearest to R.resize_nearest(source, 1, 1, {max_work: 13})
     expect nearest.pixels to be [4]
     set message to ""
     try
-        R.resize_nearest(source, 1, 1, {max_work: 8})
+        R.resize_nearest(source, 1, 1, {max_work: 12})
     catch error of Runtime
         set message to to_text(error)
     end
     expect text.contains(message, "configured work limit") to be yes
 
-    set bilinear to R.resize_bilinear(source, 1, 1, {max_work: 12})
+    set bilinear to R.resize_bilinear(source, 1, 1, {max_work: 24})
     expect bilinear.pixels to be [3]
     set message to ""
     try
-        R.resize_bilinear(source, 1, 1, {max_work: 11})
+        R.resize_bilinear(source, 1, 1, {max_work: 23})
     catch error of Runtime
         set message to to_text(error)
     end
@@ -184,10 +184,10 @@ end
 test "review hardening: source-heavy crop budget is not bypassed by small output"
     import media_image_resize to R
     // 4x4 one-channel source = 16 samples. Crop 1x1 = 1 sample.
-    // Real work = 2*16 + 1 = 33. Old 1x-source formula would allow 17.
+    // Real work = 2*16 + 1 + 4 base = 37. Old 1x-source formula would allow 17.
     set pixels to [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     set source to {width: 4, height: 4, pixels: pixels}
-    set ok to R.crop_image(source, 3, 3, 1, 1, {max_work: 33})
+    set ok to R.crop_image(source, 3, 3, 1, 1, {max_work: 37})
     expect ok.pixels to be [16]
     // 32 must fail (would have passed under 1x-source accounting).
     set message to ""

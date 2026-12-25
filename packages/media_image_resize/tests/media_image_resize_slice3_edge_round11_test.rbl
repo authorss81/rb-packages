@@ -6,13 +6,15 @@
 test "slice3 round11: resize_nearest accepts row-list sources at the exact work boundary"
     import media_image_resize to R
     set rows to [[1, 2], [3, 4]]
-    set at_limit to R.resize_nearest(rows, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 9})
+    // Row pre-scan = 2 * height = 4; validation = 4 + 2 * 4 = 12; nearest
+    // output adds one sample plus 4 pixel base => exact boundary 17.
+    set at_limit to R.resize_nearest(rows, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 17})
     expect at_limit.width to be 1
     expect at_limit.height to be 1
     expect at_limit.pixels to be [4]
     set message to ""
     try
-        R.resize_nearest(rows, 1, 1, {max_work: 8})
+        R.resize_nearest(rows, 1, 1, {max_work: 16})
     catch error of Runtime
         set message to to_text(error)
     end
@@ -109,7 +111,7 @@ end
 test "slice3 round11: every public operation accepts the inclusive hard limit ceilings"
     import media_image_resize to R
     set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    set ceilings to {max_pixels: 4000000, max_samples: 16000000, max_work: 112000000}
+    set ceilings to {max_pixels: 4000000, max_samples: 16000000, max_work: 268000000}
     set nearest to R.resize_nearest(source, 2, 2, ceilings)
     expect nearest.pixels to be [1, 2, 3, 4]
     set bilinear to R.resize_bilinear(source, 2, 2, ceilings)

@@ -16,48 +16,74 @@ module media_image_resize
     constant MIR_MAX_CHANNELS to 256
     constant MIR_MAX_SAMPLE_MAGNITUDE to 1e300
     constant MIR_MAX_SAMPLES to 16000000
-    // Rotation/bilinear charge up to 7x samples: validation plus source copy
-    // (2x source) and 5x output for rotation, or 2x source plus 4x target for
-    // bilinear. Hot sampling paths operate directly on normalized images and
-    // perform inline channel math without per-pixel revalidation, so the
-    // per-output multipliers cover the actual work. The hard and default work
-    // ceilings therefore scale with the sample ceilings so every operation
-    // admitted by max_samples can also satisfy max_work.
-    constant MIR_MAX_WORK to 112000000
-    // Normalized images carry five fields (width, height, pixels, channels,
-    // all_whole). Bound metadata scans so attacker-controlled records cannot
-    // force repeated unbounded keys(image) walks.
-    constant MIR_MAX_IMAGE_KEYS to 16
-    constant MIR_MAX_LIMIT_KEYS to 16
-    // Defaults are intentionally lower than the hard ceilings above. Callers
-    // can pass a trailing limits record to lower them further, or raise them
-    // back up to the hard ceilings when larger images are explicitly trusted.
+    constant MIR_MAX_ERROR_REASON_CHARS to 200
+    // Rotation/bilinear charge up to 14x samples: validation plus source copy
+    // (2x source) and 12x output for free rotation or bilinear, with a base
+    // per output pixel for geometry, clamping, and copying. Exact quadrant
+    // rotations charge 5x output, nearest and crop charge 1x. The hard ceiling
+    // covers free rotation at the sample ceiling: 2 * max_samples +
+    // 12 * max_samples + 10 * max_pixels plus both row pre-scans (2 * 2 *
+    // MIR_MAX_DIMENSION = 4,000,000) for record row-form inputs, while
+    // bilinear, nearest, crop, and exact rotation stay below it. At the hard
+    // caps this is 2*16,000,000 + 12*16,000,000 + 10*4,000,000 + 4,000,000 =
+    // 268,000,000.
+    constant MIR_MAX_WORK to 268000000
+    // Normalized images carry the documented image fields plus an internal
+    // validation_work total (channels * width * height * 2 plus any row
+    // pre-scan charge). Exact-shape checks reconstruct the allowed record with
+    // the same fetched field references: record key-count mismatches fail
+    // before values, and matching payload references compare by identity in
+    // O(1), so hostile wide, deep, or cyclic payloads are never traversed.
     constant MIR_DEFAULT_MAX_PIXELS to 1000000
     constant MIR_DEFAULT_MAX_SAMPLES to 4000000
-    constant MIR_DEFAULT_MAX_WORK to 28000000
+    // Default ceiling scales identically: 2*4,000,000 + 12*4,000,000 +
+    // 10*1,000,000 + 2*2*1,000,000 = 70,000,000.
+    constant MIR_DEFAULT_MAX_WORK to 70000000
     // Near-quadrant angles are snapped to exact turns. The geometry helpers
     // use trig, so the extent tolerance below is only safe once angles within
     // the snap window are treated as exact quadrants; a slightly wider snap
     // window absorbs small trig residuals (for example 90.000002 degrees)
     // that would otherwise ceil an integer extent up by one phantom pixel.
     constant MIR_ANGLE_TOLERANCE to 0.000005
-    // Rotation canvas extents are compared against nearby integers with an
-    // absolute tolerance well below one pixel. A relative tolerance would grow
-    // with the image dimension and silently drop a real fractional pixel (for
-    // example 100000 * sin(5.7e-6 degrees) = 0.00995) from the canvas.
-    constant MIR_EXTENT_TOLERANCE to 0.000000001
+    // Conservative upward slack for trig-derived expanded rotation extents.
+    // Host sin/cos and the degree-to-radian conversion can round downward by a
+    // few ULPs; scaling by the source side sum also covers a near-zero trig
+    // residual multiplied by a large side. Exact integer source diagonals are
+    // capped separately at their Cauchy-Schwarz maximum.
+    constant MIR_EXTENT_ROUNDING_SLACK to 0.00000000000001
+    // Free rotation charges a base per output pixel for the channel-independent
+    // geometry, coverage, clamping and sampling path plus a conservative
+    // per-channel cost covering interpolation multiplies/adds, optional
+    // rounding, two magnitude clamps, and output append. This keeps
+    // one-channel canvases from being billed as cheap as channel-heavy ones.
+    constant MIR_FREE_PIXEL_BASE_WORK to 10
+    constant MIR_FREE_PIXEL_CHANNEL_WORK to 12
+    // Shared per-channel interpolation charge for public and direct bilinear
+    // helpers: four neighbor fetches, blend multiplies/adds, optional rounding,
+    // two magnitude clamps, and output append/copy costs.
+    constant MIR_BILINEAR_CHANNEL_WORK to 12
+    // Base charge per output pixel for channel-independent work in nearest,
+    // crop, and bilinear output loops. Bilinear adds MIR_BILINEAR_CHANNEL_WORK
+    // per target sample for interpolation, clamping, and list appends.
+    constant MIR_OUTPUT_PIXEL_BASE_WORK to 4
     to _mir_fail(reason)
         // Direct callers may pass any value as the reason. Keep the package
         // prefix and a text reason even for malformed helper arguments.
         set mir_fail_reason to "validation failed"
         if is_text(reason) then
             set mir_fail_reason to reason
+            if length(mir_fail_reason) > MIR_MAX_ERROR_REASON_CHARS then
+                set mir_fail_reason to text.slice(mir_fail_reason, 0, MIR_MAX_ERROR_REASON_CHARS)
+            end
         end
-        assert(no, "media_image_resize: " + mir_fail_reason)
+        set mir_fail_message to "media_image_resize: " + mir_fail_reason
+        assert(no, mir_fail_message)
         // Defense in depth: if a host disables or strips assertions, still
         // raise an unconditional runtime failure instead of returning a usable
-        // value or continuing with unchecked inputs. Indexing an empty list
-        // aborts in every runtime configuration.
+        // value or continuing with unchecked inputs. Non-numeric conversion is
+        // a language-guaranteed runtime failure (not a removable assertion) and
+        // embeds the package-prefixed message in the host error text.
+        set mir_fail_converted to to_number("x" + mir_fail_message)
         set mir_fail_guard to [][0]
         give back mir_fail_guard
     end
@@ -142,33 +168,48 @@ module media_image_resize
         if not (has_work is yes or has_work is no) then
             give back no
         end
+        // Probe stored presence against caller flags before touching any field.
+        // Direct callers can pass mismatched flags; returning no must never
+        // dereference a missing record field and leak a host error.
+        if _mir_record_has_field(record, "max_pixels") is not has_pixels then
+            give back no
+        end
+        if _mir_record_has_field(record, "max_samples") is not has_samples then
+            give back no
+        end
+        if _mir_record_has_field(record, "max_work") is not has_work then
+            give back no
+        end
         if has_pixels and has_samples and has_work then
-            give back record is {max_pixels: record.max_pixels, max_samples: record.max_samples, max_work: record.max_work}
+            give back record is {max_pixels: collections.field(record, "max_pixels"), max_samples: collections.field(record, "max_samples"), max_work: collections.field(record, "max_work")}
         end
         if has_pixels and has_samples then
-            give back record is {max_pixels: record.max_pixels, max_samples: record.max_samples}
+            give back record is {max_pixels: collections.field(record, "max_pixels"), max_samples: collections.field(record, "max_samples")}
         end
         if has_pixels and has_work then
-            give back record is {max_pixels: record.max_pixels, max_work: record.max_work}
+            give back record is {max_pixels: collections.field(record, "max_pixels"), max_work: collections.field(record, "max_work")}
         end
         if has_samples and has_work then
-            give back record is {max_samples: record.max_samples, max_work: record.max_work}
+            give back record is {max_samples: collections.field(record, "max_samples"), max_work: collections.field(record, "max_work")}
         end
         if has_pixels then
-            give back record is {max_pixels: record.max_pixels}
+            give back record is {max_pixels: collections.field(record, "max_pixels")}
         end
         if has_samples then
-            give back record is {max_samples: record.max_samples}
+            give back record is {max_samples: collections.field(record, "max_samples")}
         end
         if has_work then
-            give back record is {max_work: record.max_work}
+            give back record is {max_work: collections.field(record, "max_work")}
         end
         give back record is {}
     end
     to _mir_image_shape_exact(record, has_pixels, has_data, has_channels, has_all_whole)
         // Exact-shape equality rejects unknown fields and oversized records
         // without ever allocating a keys() list. Width and height are probed
-        // here too so direct helper calls fail closed.
+        // here too so direct helper calls fail closed. Every expected field is
+        // rebuilt from the exact reference fetched from `record`, so equality
+        // checks key count first and then short-circuits matching payload
+        // references by identity without traversing lists or records.
         if not is_record(record) then
             give back no
         end
@@ -196,28 +237,47 @@ module media_image_resize
         if not has_pixels and not has_data then
             give back no
         end
+        // Verify each flag agrees with actual field presence before rebuilding
+        // the canonical record, so mismatched direct calls return no instead
+        // of raising a host missing-field error inside the equality check.
+        if _mir_record_has_field(record, "pixels") is not has_pixels then
+            give back no
+        end
+        if _mir_record_has_field(record, "data") is not has_data then
+            give back no
+        end
+        if _mir_record_has_field(record, "channels") is not has_channels then
+            give back no
+        end
+        if _mir_record_has_field(record, "all_whole") is not has_all_whole then
+            give back no
+        end
+        set mir_ise_width to collections.field(record, "width")
+        set mir_ise_height to collections.field(record, "height")
         if has_pixels then
+            set mir_ise_payload to collections.field(record, "pixels")
             if has_channels and has_all_whole then
-                give back record is {width: record.width, height: record.height, pixels: record.pixels, channels: record.channels, all_whole: record.all_whole}
+                give back record is {width: mir_ise_width, height: mir_ise_height, pixels: mir_ise_payload, channels: collections.field(record, "channels"), all_whole: collections.field(record, "all_whole")}
             end
             if has_channels then
-                give back record is {width: record.width, height: record.height, pixels: record.pixels, channels: record.channels}
+                give back record is {width: mir_ise_width, height: mir_ise_height, pixels: mir_ise_payload, channels: collections.field(record, "channels")}
             end
             if has_all_whole then
-                give back record is {width: record.width, height: record.height, pixels: record.pixels, all_whole: record.all_whole}
+                give back record is {width: mir_ise_width, height: mir_ise_height, pixels: mir_ise_payload, all_whole: collections.field(record, "all_whole")}
             end
-            give back record is {width: record.width, height: record.height, pixels: record.pixels}
+            give back record is {width: mir_ise_width, height: mir_ise_height, pixels: mir_ise_payload}
         end
+        set mir_ise_payload to collections.field(record, "data")
         if has_channels and has_all_whole then
-            give back record is {width: record.width, height: record.height, data: record.data, channels: record.channels, all_whole: record.all_whole}
+            give back record is {width: mir_ise_width, height: mir_ise_height, data: mir_ise_payload, channels: collections.field(record, "channels"), all_whole: collections.field(record, "all_whole")}
         end
         if has_channels then
-            give back record is {width: record.width, height: record.height, data: record.data, channels: record.channels}
+            give back record is {width: mir_ise_width, height: mir_ise_height, data: mir_ise_payload, channels: collections.field(record, "channels")}
         end
         if has_all_whole then
-            give back record is {width: record.width, height: record.height, data: record.data, all_whole: record.all_whole}
+            give back record is {width: mir_ise_width, height: mir_ise_height, data: mir_ise_payload, all_whole: collections.field(record, "all_whole")}
         end
-        give back record is {width: record.width, height: record.height, data: record.data}
+        give back record is {width: mir_ise_width, height: mir_ise_height, data: mir_ise_payload}
     end
     to _mir_parse_limits(limits)
         set mir_pl_max_pixels to MIR_DEFAULT_MAX_PIXELS
@@ -346,7 +406,11 @@ module media_image_resize
         if value > MIR_MAX_DIMENSION then
             give back _mir_fail(label + " must be at most " + to_text(MIR_MAX_DIMENSION))
         end
-        give back math.floor(value)
+        set mir_nni_int to math.floor(value)
+        if mir_nni_int is 0 then
+            give back 0
+        end
+        give back mir_nni_int
     end
     to _mir_pixel_is_valid(pixel)
         if is_number(pixel) then
@@ -416,20 +480,29 @@ module media_image_resize
         give back mir_cp_copy
     end
     to _mir_rows_have_shape_limited(raw, width, height, limits)
+        set mir_rhl_width to _mir_positive_int(width, "image width")
+        set mir_rhl_height to _mir_positive_int(height, "image height")
+        set mir_rhl_limits to _mir_parse_limits(limits)
         if not is_list(raw) then
             give back no
         end
-        if length(raw) is not height then
+        if mir_rhl_width * mir_rhl_height > MIR_MAX_PIXELS then
+            give back _mir_fail("image must contain at most " + to_text(MIR_MAX_PIXELS) + " pixels")
+        end
+        if mir_rhl_width * mir_rhl_height > mir_rhl_limits.max_pixels then
+            give back _mir_fail("image exceeds configured pixel limit of " + to_text(mir_rhl_limits.max_pixels))
+        end
+        if length(raw) is not mir_rhl_height then
             give back no
         end
         // Charge the row-shape pre-scan before walking any row so callers
         // cannot force unbounded validation work with a tiny max_work budget.
-        _mir_enforce_work(length(raw) * 2, limits, "image row validation")
+        _mir_enforce_work(length(raw) * 2, mir_rhl_limits, "image row validation")
         for each mir_rh_row in raw
             if not is_list(mir_rh_row) then
                 give back no
             end
-            if length(mir_rh_row) is not width then
+            if length(mir_rh_row) is not mir_rhl_width then
                 give back no
             end
         end
@@ -438,7 +511,28 @@ module media_image_resize
     to _mir_rows_have_shape(raw, width, height)
         give back _mir_rows_have_shape_limited(raw, width, height, nothing)
     end
-    to _mir_image_from_rows(rows, limits)
+    to _mir_image_from_rows(rows, limits, prior_work)
+        // prior_work carries charges already made by an earlier phase (for
+        // example the row-shape pre-scan on record row-form input). It must be
+        // charged cumulatively before any copying/flattening so two separate
+        // phase checks can never each stay under max_work while their sum does
+        // not.
+        set mir_ir_prior to 0
+        if prior_work is not nothing then
+            if not is_number(prior_work) then
+                give back _mir_fail("image validation prior work must be a number")
+            end
+            if not _mir_is_finite(prior_work) then
+                give back _mir_fail("image validation prior work must be a finite number")
+            end
+            if not _mir_is_whole(prior_work) then
+                give back _mir_fail("image validation prior work must be a whole number")
+            end
+            if prior_work < 0 then
+                give back _mir_fail("image validation prior work must not be negative")
+            end
+            set mir_ir_prior to prior_work
+        end
         if not is_list(rows) then
             give back _mir_fail("image rows must be a list")
         end
@@ -467,6 +561,14 @@ module media_image_resize
         if mir_ir_width * mir_ir_height > mir_ir_limits.max_pixels then
             give back _mir_fail("image exceeds configured pixel limit of " + to_text(mir_ir_limits.max_pixels))
         end
+        // Always derive the row pre-scan charge internally (length(rows) * 2)
+        // before traversing rows so direct callers that omit prior_work cannot
+        // bypass it with a tight budget. A supplied prior_work (for example an
+        // external row-shape pre-scan on record row-form input) is charged
+        // cumulatively on top of this internal row scan, never max-replaced.
+        set mir_ir_row_work to length(rows) * 2
+        set mir_ir_prior to mir_ir_prior + mir_ir_row_work
+        _mir_enforce_work(mir_ir_prior, mir_ir_limits, "image row validation")
         // Validate every row and pixel before constructing the flattened
         // intermediate list. Hostile row inputs therefore fail on the first
         // bad pixel or sample-budget overflow without allocating the payload.
@@ -513,7 +615,7 @@ module media_image_resize
                     if mir_ir_channel_count * mir_ir_width * mir_ir_height > mir_ir_limits.max_samples then
                         give back _mir_fail("image exceeds configured sample limit of " + to_text(mir_ir_limits.max_samples))
                     end
-                    _mir_enforce_work(mir_ir_channel_count * mir_ir_width * mir_ir_height * 2, mir_ir_limits, "image validation")
+                    _mir_enforce_work(mir_ir_prior + mir_ir_channel_count * mir_ir_width * mir_ir_height * 2, mir_ir_limits, "image validation")
                 end
                 set mir_ir_x to mir_ir_x + 1
             end
@@ -530,7 +632,14 @@ module media_image_resize
             end
             set mir_ir_y to mir_ir_y + 1
         end
-        give back {width: mir_ir_width, height: mir_ir_height, pixels: mir_ir_pixels, all_whole: mir_ir_all_whole, channels: mir_ir_channel_count}
+        give back {
+            width: mir_ir_width,
+            height: mir_ir_height,
+            pixels: mir_ir_pixels,
+            all_whole: mir_ir_all_whole,
+            channels: mir_ir_channel_count,
+            validation_work: mir_ir_prior + mir_ir_channel_count * mir_ir_width * mir_ir_height * 2
+        }
     end
     to _mir_helper_validate_image(image, limits, ignore_metadata)
         // Lightweight standalone validation for private helpers that may be
@@ -539,7 +648,7 @@ module media_image_resize
         // Every cap (including defaults) and the validation scan itself are
         // charged so direct helper calls cannot bypass a caller budget.
         if is_list(image) then
-            give back _mir_image_from_rows(image, limits)
+            give back _mir_image_from_rows(image, limits, nothing)
         end
         if not is_record(image) then
             give back _mir_fail("image must be a record with width, height, and pixels, or a list of rows")
@@ -600,7 +709,8 @@ module media_image_resize
         end
         if length(mir_hv_raw) is not mir_hv_width * mir_hv_height then
             if _mir_rows_have_shape_limited(mir_hv_raw, mir_hv_width, mir_hv_height, mir_hv_limits) then
-                set mir_hv_row_image to _mir_image_from_rows(mir_hv_raw, mir_hv_limits)
+                set mir_hv_row_image to _mir_image_from_rows(mir_hv_raw, mir_hv_limits, length(mir_hv_raw) * 2)
+                set mir_hv_row_work to mir_hv_row_image.validation_work
                 if mir_hv_has_all_whole and ignore_metadata is not yes then
                     if mir_hv_declared_whole is not mir_hv_row_image.all_whole then
                         give back _mir_fail("image all_whole flag must match its pixels")
@@ -611,7 +721,14 @@ module media_image_resize
                         give back _mir_fail("image pixels must use a consistent channel count")
                     end
                 end
-                give back mir_hv_row_image
+                give back {
+                    width: mir_hv_row_image.width,
+                    height: mir_hv_row_image.height,
+                    pixels: mir_hv_row_image.pixels,
+                    all_whole: mir_hv_row_image.all_whole,
+                    channels: mir_hv_row_image.channels,
+                    validation_work: mir_hv_row_work
+                }
             end
             give back _mir_fail("image pixels length must equal width times height")
         end
@@ -665,13 +782,22 @@ module media_image_resize
         for each mir_hv_pixel in mir_hv_raw
             append("mir_hv_pixels", _mir_copy_pixel(mir_hv_pixel))
         end
-        give back {width: mir_hv_width, height: mir_hv_height, pixels: mir_hv_pixels, all_whole: mir_hv_all_whole, channels: mir_hv_channels}
+        give back {
+            width: mir_hv_width,
+            height: mir_hv_height,
+            pixels: mir_hv_pixels,
+            all_whole: mir_hv_all_whole,
+            channels: mir_hv_channels,
+            validation_work: mir_hv_channels * mir_hv_width * mir_hv_height * 2
+        }
     end
-    to _mir_guard_normalized_image(image)
+    to _mir_guard_normalized_image(image, limits)
         // Full-verify path for helpers that expect an already-normalized
         // image. Direct callers can forge all_whole, channels, or corrupt
         // samples beyond the first pixel, so verify every pixel and return a
-        // detached record instead of trusting metadata.
+        // detached record instead of trusting metadata. The trailing limits
+        // argument is parsed and charged against the caller's/default work
+        // budget instead of a hard-coded MIR_MAX_WORK bypass.
         if not is_record(image) then
             give back _mir_fail("image must be a normalized record with width, height, pixels, channels, and all_whole")
         end
@@ -692,7 +818,9 @@ module media_image_resize
         // Reconstruct the exact record implied by the present normalized
         // fields and compare with equality. Any extra/unknown field fails
         // here without enumerating keys(), even when another field is also
-        // missing.
+        // missing. Payload fields reuse the same fetched references, so a
+        // matching shape compares them by O(1) identity and never walks the
+        // attacker-controlled pixels list.
         if mir_gn_has_channels and mir_gn_has_all_whole then
             set mir_gn_canonical to {width: image.width, height: image.height, pixels: image.pixels, channels: image.channels, all_whole: image.all_whole}
         else if mir_gn_has_channels then
@@ -711,11 +839,7 @@ module media_image_resize
         if not mir_gn_has_all_whole then
             give back _mir_fail("image is missing normalized field all_whole")
         end
-        set mir_gn_limits to {
-            max_pixels: MIR_MAX_PIXELS,
-            max_samples: MIR_MAX_SAMPLES,
-            max_work: MIR_MAX_WORK
-        }
+        set mir_gn_limits to _mir_parse_limits(limits)
         set mir_gn_checked to _mir_helper_validate_image(image, mir_gn_limits)
         set mir_gn_details to _mir_pixel_details(mir_gn_checked.pixels[0])
         give back {
@@ -724,6 +848,7 @@ module media_image_resize
             pixels: mir_gn_checked.pixels,
             channels: mir_gn_checked.channels,
             all_whole: mir_gn_checked.all_whole,
+            validation_work: mir_gn_checked.validation_work,
             first_is_list: mir_gn_details[0]
         }
     end
@@ -751,11 +876,12 @@ module media_image_resize
         end
         give back _mir_copy_pixel(background)
     end
-    to _mir_background_for_trusted(image, background)
+    to _mir_background_for_trusted(image, background, limits)
         // Direct callers can reach this helper, so guard the record exactly
-        // once, then validate only the background against the derived
-        // channel count. No second full image scan is performed.
-        set mir_bg_guard to _mir_guard_normalized_image(image)
+        // once against the caller/default limits, then validate only the
+        // background against the derived channel count. No second full image
+        // scan is performed and the validation work is charged to limits.
+        set mir_bg_guard to _mir_guard_normalized_image(image, limits)
         give back _mir_background_against_channels(mir_bg_guard.channels, background)
     end
     to _mir_background_for_validated(image, background, limits)
@@ -836,7 +962,14 @@ module media_image_resize
         for each mir_vp_pixel in raw
             append("mir_vp_pixels_copy", _mir_copy_pixel(mir_vp_pixel))
         end
-        give back {width: mir_vp_width, height: mir_vp_height, pixels: mir_vp_pixels_copy, all_whole: mir_vp_all_whole, channels: mir_vp_channel_count}
+        give back {
+            width: mir_vp_width,
+            height: mir_vp_height,
+            pixels: mir_vp_pixels_copy,
+            all_whole: mir_vp_all_whole,
+            channels: mir_vp_channel_count,
+            validation_work: mir_vp_channel_count * mir_vp_width * mir_vp_height * 2
+        }
     end
     to _mir_normalize(image, limits)
         if is_record(image) then
@@ -895,12 +1028,22 @@ module media_image_resize
                 if not _mir_rows_have_shape_limited(mir_nm_raw, mir_nm_width, mir_nm_height, mir_nm_limits) then
                     give back _mir_fail("image pixels length must equal width times height")
                 end
-                set mir_nm_norm_result to _mir_image_from_rows(mir_nm_raw, mir_nm_limits)
+                set mir_nm_row_image to _mir_image_from_rows(mir_nm_raw, mir_nm_limits, length(mir_nm_raw) * 2)
+                set mir_nm_norm_result to {
+                    width: mir_nm_row_image.width,
+                    height: mir_nm_row_image.height,
+                    pixels: mir_nm_row_image.pixels,
+                    all_whole: mir_nm_row_image.all_whole,
+                    channels: mir_nm_row_image.channels,
+                    validation_work: mir_nm_row_image.validation_work
+                }
             else
                 // Flat pixels win deterministically whenever the outer length
-                // matches width * height. For width-one records whose outer
-                // length also matches height this rejects nested row-form shapes
-                // instead of guessing between rows and flat pixels.
+                // matches width * height. Consequently a width-one record whose
+                // outer length also matches height is interpreted as flat
+                // list-pixel data (for example [[7], [8]]) rather than rows;
+                // callers with intended scalar row-form data can pass a top-
+                // level list of rows or a flat scalar pixels list.
                 set mir_nm_norm_result to _mir_validate_pixels(mir_nm_raw, mir_nm_width, mir_nm_height, mir_nm_limits)
             end
             if mir_nm_has_all_whole then
@@ -916,11 +1059,15 @@ module media_image_resize
             give back mir_nm_norm_result
         end
         if is_list(image) then
-            give back _mir_image_from_rows(image, limits)
+            give back _mir_image_from_rows(image, limits, nothing)
         end
         give back _mir_fail("image must be a record with width, height, and pixels, or a list of rows")
         give back nothing
     end
+    // Rotation extents are computed with exact upward ceiling. Quadrant
+    // angles are snapped before trig and use exact sine/cosine assignments, so
+    // no downward tolerance is needed or safe: a representable extent just
+    // above an integer must keep its ceiling to avoid clipping a row/column.
     to _mir_ceil_extent(value)
         if not is_number(value) then
             give back _mir_fail("rotation extent must be a number")
@@ -931,15 +1078,43 @@ module media_image_resize
         if value < 0 then
             give back _mir_fail("rotation extent must not be negative")
         end
-        set mir_ce_nearest to math.round(value)
         set mir_ce_extent to math.ceil(value)
-        if math.abs(value - mir_ce_nearest) <= MIR_EXTENT_TOLERANCE then
-            set mir_ce_extent to mir_ce_nearest
-        end
         if not _mir_is_finite(mir_ce_extent) then
             give back _mir_fail("rotation extent must remain finite")
         end
         give back mir_ce_extent
+    end
+    to _mir_ceil_rotated_extent(width, height, extent)
+        if not _mir_is_finite(width) or not _mir_is_finite(height) then
+            give back _mir_fail("rotation extent source dimensions must be finite numbers")
+        end
+        if width < 1 or height < 1 then
+            give back _mir_fail("rotation extent source dimensions must be positive")
+        end
+        if not is_number(extent) then
+            give back _mir_fail("rotation extent must be a number")
+        end
+        if not _mir_is_finite(extent) then
+            give back _mir_fail("rotation extent must be a finite number")
+        end
+        if extent < 0 then
+            give back _mir_fail("rotation extent must not be negative")
+        end
+        set mir_cre_scale to width + height
+        set mir_cre_bound to extent + mir_cre_scale * MIR_EXTENT_ROUNDING_SLACK
+        // Cauchy-Schwarz bounds every rotated extent by the source diagonal
+        // sqrt(width^2 + height^2). When that diagonal is exactly an integer,
+        // cap the conservative bound there so exact rational angles such as
+        // 3-4-5 and 5-12-13 keep their true integer extents without a phantom
+        // row or column, while all other inputs retain upward rounding slack.
+        set mir_cre_diag_sq to width * width + height * height
+        set mir_cre_diag to math.sqrt(mir_cre_diag_sq)
+        if _mir_is_whole(mir_cre_diag) and mir_cre_diag * mir_cre_diag is mir_cre_diag_sq then
+            if mir_cre_bound > mir_cre_diag then
+                set mir_cre_bound to mir_cre_diag
+            end
+        end
+        give back _mir_ceil_extent(mir_cre_bound)
     end
     to _mir_all_whole(image, limits)
         // Normalize first so malformed direct-helper inputs fail with a
@@ -1099,6 +1274,10 @@ module media_image_resize
         if not (should_round is yes or should_round is no) then
             give back _mir_fail("bilinear rounding flag must be yes or no")
         end
+        // Direct helper callers must also pay the per-output-pixel base and
+        // interpolation/output channel work, not only the source validation
+        // scan, matching the public resize_bilinear charge exactly.
+        _mir_enforce_work(mir_bsv_bp_image.validation_work + MIR_OUTPUT_PIXEL_BASE_WORK + mir_bsv_bp_image.channels * MIR_BILINEAR_CHANNEL_WORK, limits, "bilinear sample")
         set mir_bsv_bp_width to mir_bsv_bp_image.width
         set mir_bsv_bp_height to mir_bsv_bp_image.height
         set mir_bsv_x0 to math.floor(source_x)
@@ -1193,11 +1372,12 @@ module media_image_resize
         end
         give back mir_ba_out
     end
-    to _mir_blank_for_trusted(image, background)
+    to _mir_blank_for_trusted(image, background, limits)
         // The image must already be normalized/validated by the caller. Guard
-        // its metadata exactly once, then derive the blank pixel from that
-        // validated metadata so free rotation performs one full image scan.
-        set mir_bt_guard to _mir_guard_normalized_image(image)
+        // it exactly once against the caller/default limits, then derive the
+        // blank pixel from that validated metadata so free rotation performs
+        // one full image scan charged to the work budget.
+        set mir_bt_guard to _mir_guard_normalized_image(image, limits)
         give back _mir_blank_against_channels(mir_bt_guard.channels, mir_bt_guard.first_is_list, background)
     end
     to _mir_blank_for_validated(image, background, limits)
@@ -1244,7 +1424,7 @@ module media_image_resize
         // background against it without scanning the image again.
         set mir_rx_bg to _mir_background_against_channels(mir_rx_image.channels, background)
         set mir_rx_channels to mir_rx_image.channels
-        set mir_rx_validation_work to mir_rx_channels * mir_rx_image.width * mir_rx_image.height * 2
+        set mir_rx_validation_work to mir_rx_image.validation_work
         set mir_rx_src_width to mir_rx_image.width
         set mir_rx_src_height to mir_rx_image.height
         set mir_rx_dst_width to mir_rx_src_width
@@ -1405,7 +1585,7 @@ module media_image_resize
         // validation scan against the same work budget as the operation.
         set mir_rf_limits to _mir_parse_limits(limits)
         set mir_rf_image to _mir_normalize(image, mir_rf_limits)
-        set mir_rf_validation_work to mir_rf_image.channels * mir_rf_image.width * mir_rf_image.height * 2
+        set mir_rf_validation_work to mir_rf_image.validation_work
         set mir_rf_angle to _mir_snap_quadrant_angle(_mir_normalize_angle(angle))
         if not (expand is yes or expand is no) then
             give back _mir_fail("expand must be yes or no")
@@ -1433,9 +1613,18 @@ module media_image_resize
         set mir_rf_abs_sin to math.abs(mir_rf_sin)
         set mir_rf_dst_width to mir_rf_image.width
         set mir_rf_dst_height to mir_rf_image.height
+        // Exact quadrant angles use integer pixel remapping, including the
+        // expand=no center-crop path, so free-helper callers agree with the
+        // public exact path and never sample half-pixel bilinear blends.
+        set mir_rf_is_quadrant to mir_rf_angle is 0 or mir_rf_angle is 90 or mir_rf_angle is 180 or mir_rf_angle is 270
         if expand then
-            set mir_rf_dst_width to _mir_ceil_extent(mir_rf_image.width * mir_rf_abs_cos + mir_rf_image.height * mir_rf_abs_sin)
-            set mir_rf_dst_height to _mir_ceil_extent(mir_rf_image.width * mir_rf_abs_sin + mir_rf_image.height * mir_rf_abs_cos)
+            if mir_rf_is_quadrant then
+                set mir_rf_dst_width to _mir_ceil_extent(mir_rf_image.width * mir_rf_abs_cos + mir_rf_image.height * mir_rf_abs_sin)
+                set mir_rf_dst_height to _mir_ceil_extent(mir_rf_image.width * mir_rf_abs_sin + mir_rf_image.height * mir_rf_abs_cos)
+            else
+                set mir_rf_dst_width to _mir_ceil_rotated_extent(mir_rf_image.width, mir_rf_image.height, mir_rf_image.width * mir_rf_abs_cos + mir_rf_image.height * mir_rf_abs_sin)
+                set mir_rf_dst_height to _mir_ceil_rotated_extent(mir_rf_image.width, mir_rf_image.height, mir_rf_image.width * mir_rf_abs_sin + mir_rf_image.height * mir_rf_abs_cos)
+            end
         end
         if not _mir_is_finite(mir_rf_dst_width) or not _mir_is_finite(mir_rf_dst_height) then
             give back _mir_fail("rotated image dimensions must be finite")
@@ -1462,11 +1651,12 @@ module media_image_resize
         if mir_rf_channels * mir_rf_dst_width * mir_rf_dst_height > mir_rf_limits.max_samples then
             give back _mir_fail("rotated image exceeds configured sample limit of " + to_text(mir_rf_limits.max_samples))
         end
-        _mir_enforce_work(mir_rf_validation_work + mir_rf_channels * mir_rf_dst_width * mir_rf_dst_height * 5, mir_rf_limits, "rotated image")
-        // Exact quadrant angles use integer pixel remapping, including the
-        // expand=no center-crop path, so free-helper callers agree with the
-        // public exact path and never sample half-pixel bilinear blends.
-        set mir_rf_is_quadrant to mir_rf_angle is 0 or mir_rf_angle is 90 or mir_rf_angle is 180 or mir_rf_angle is 270
+        set mir_rf_output_pixels to mir_rf_dst_width * mir_rf_dst_height
+        if mir_rf_is_quadrant then
+            _mir_enforce_work(mir_rf_validation_work + mir_rf_channels * mir_rf_output_pixels * 5, mir_rf_limits, "rotated image")
+        else
+            _mir_enforce_work(mir_rf_validation_work + mir_rf_output_pixels * (MIR_FREE_PIXEL_BASE_WORK + mir_rf_channels * MIR_FREE_PIXEL_CHANNEL_WORK), mir_rf_limits, "rotated image")
+        end
         if mir_rf_is_quadrant then
             set mir_rf_turns to 0
             if mir_rf_angle is 90 then
@@ -1690,7 +1880,8 @@ module media_image_resize
         end
         set mir_resn_source_samples to mir_resn_channels * mir_resn_image.width * mir_resn_image.height
         set mir_resn_target_samples to mir_resn_channels * mir_resn_width * mir_resn_height
-        _mir_enforce_work(mir_resn_source_samples + mir_resn_source_samples + mir_resn_target_samples, mir_resn_limits, "resize_nearest")
+        set mir_resn_output_pixels to mir_resn_width * mir_resn_height
+        _mir_enforce_work(mir_resn_image.validation_work + mir_resn_output_pixels * MIR_OUTPUT_PIXEL_BASE_WORK + mir_resn_target_samples, mir_resn_limits, "resize_nearest")
         set mir_resn_pixels to []
         set mir_resn_y to 0
         while mir_resn_y < mir_resn_height
@@ -1732,7 +1923,8 @@ module media_image_resize
         end
         set mir_resb_source_samples to mir_resb_channels * mir_resb_image.width * mir_resb_image.height
         set mir_resb_target_samples to mir_resb_channels * mir_resb_width * mir_resb_height
-        _mir_enforce_work(mir_resb_source_samples + mir_resb_source_samples + mir_resb_target_samples * 4, mir_resb_limits, "resize_bilinear")
+        set mir_resb_output_pixels to mir_resb_width * mir_resb_height
+        _mir_enforce_work(mir_resb_image.validation_work + mir_resb_output_pixels * MIR_OUTPUT_PIXEL_BASE_WORK + mir_resb_target_samples * MIR_BILINEAR_CHANNEL_WORK, mir_resb_limits, "resize_bilinear")
         set mir_resb_should_round to mir_resb_image.all_whole
         set mir_resb_first_is_list to is_list(mir_resb_image.pixels[0])
         set mir_resb_pixels to []
@@ -1855,8 +2047,9 @@ module media_image_resize
         set mir_crop_out_width to mir_crop_right - mir_crop_x
         set mir_crop_out_height to mir_crop_bottom - mir_crop_y
         set mir_crop_channels to mir_crop_image.channels
-        set mir_crop_validation_work to mir_crop_channels * mir_crop_image.width * mir_crop_image.height * 2
-        _mir_enforce_work(mir_crop_validation_work + mir_crop_channels * mir_crop_out_width * mir_crop_out_height, mir_crop_limits, "crop_image")
+        set mir_crop_validation_work to mir_crop_image.validation_work
+        set mir_crop_output_pixels to mir_crop_out_width * mir_crop_out_height
+        _mir_enforce_work(mir_crop_validation_work + mir_crop_output_pixels * MIR_OUTPUT_PIXEL_BASE_WORK + mir_crop_channels * mir_crop_output_pixels, mir_crop_limits, "crop_image")
         set mir_crop_pixels to []
         set mir_crop_dy to 0
         while mir_crop_dy < mir_crop_out_height

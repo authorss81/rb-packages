@@ -5,7 +5,8 @@ test "slice3 resume final: resize_nearest rejects oversized channel metadata and
     import media_image_resize to R
     set rows to [[1, 2], [3, 4]]
     // Integral float limits are accepted and behave like integer limits.
-    set float_limits to R.resize_nearest(rows, 1, 1, {max_pixels: 4.0, max_samples: 4.0, max_work: 9.0})
+    // Top-level rows carry the 2-per-row pre-scan: 4 + 8 validation + 1 output + 4 base.
+    set float_limits to R.resize_nearest(rows, 1, 1, {max_pixels: 4.0, max_samples: 4.0, max_work: 17.0})
     expect float_limits.width to be 1
     expect float_limits.height to be 1
     expect float_limits.pixels to be [4]
@@ -110,15 +111,27 @@ test "slice3 resume final: crop_image supports row-shaped data with float limits
             [[5, 6], [7, 8]]
         ]
     }
-    // Validation and source copy = 16 samples; crop output copy = 4 samples; total work = 20.
+    // External row pre-scan = height * 2 = 4; internal row scan = 4;
+    // validation and source copy = 16 samples; crop output copy = 4 samples
+    // plus 2 pixels * 4 base = 8; cumulative total = 4 + 4 + 16 + 8 = 36.
     set cropped to R.crop_image(source, 1.0, 0.0, 1.0, 2.0, {
         max_pixels: 4.0,
         max_samples: 8.0,
-        max_work: 20.0
+        max_work: 36.0
     })
     expect cropped.width to be 1
     expect cropped.height to be 2
     expect cropped.pixels to be [[3, 4], [7, 8]]
+    set caught_short to no
+    set short_message to ""
+    try
+        R.crop_image(source, 1, 0, 1, 2, {max_work: 35})
+    catch error of Runtime
+        set caught_short to yes
+        set short_message to to_text(error)
+    end
+    expect caught_short to be yes
+    expect text.contains(short_message, "configured work limit") to be yes
     set message to ""
     try
         R.crop_image({width: 1, height: 1, pixels: [7], channels: 257}, 0, 0, 1, 1)

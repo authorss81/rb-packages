@@ -9,19 +9,21 @@
 
 test "review round6: work ceilings reconcile with sample multipliers"
     import media_image_resize to R
-    set ceilings to R._mir_parse_limits({max_pixels: 4000000, max_samples: 16000000, max_work: 112000000})
+    // 14x the maximum sample budget plus the pixel base and row pre-scan
+    // fits inside the hard ceiling; the default ceiling scales the same way.
+    set ceilings to R._mir_parse_limits({max_pixels: 4000000, max_samples: 16000000, max_work: 268000000})
     expect ceilings.max_pixels to be 4000000
     expect ceilings.max_samples to be 16000000
-    expect ceilings.max_work to be 112000000
+    expect ceilings.max_work to be 268000000
     set defaults to R._mir_parse_limits(nothing)
     expect defaults.max_pixels to be 1000000
     expect defaults.max_samples to be 4000000
-    expect defaults.max_work to be 28000000
-    // 7x the maximum sample budget is exactly representable.
-    R._mir_enforce_work(112000000, ceilings, "probe")
-    R._mir_enforce_work(28000000, nothing, "probe")
+    expect defaults.max_work to be 70000000
+    // The exact worst-case budgets are accepted.
+    R._mir_enforce_work(268000000, ceilings, "probe")
+    R._mir_enforce_work(70000000, nothing, "probe")
     for each bad in [
-        {max_work: 112000001},
+        {max_work: 268000001},
         {max_samples: 16000001},
         {max_pixels: 4000001}
     ]
@@ -39,7 +41,7 @@ test "review round6: work ceilings reconcile with sample multipliers"
     set caught to no
     set message to ""
     try
-        R._mir_enforce_work(28000001, nothing, "probe")
+        R._mir_enforce_work(70000001, nothing, "probe")
     catch error of Runtime
         set caught to yes
         set message to to_text(error)
@@ -47,13 +49,13 @@ test "review round6: work ceilings reconcile with sample multipliers"
     expect caught to be yes
     expect text.contains(message, "configured work limit") to be yes
     set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    // Bilinear work is 2*4 source + 4*1 target = 12.
-    set exact to R.resize_bilinear(source, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 12})
+    // Bilinear work is 2*4 validation + 12*1 target + 4 base = 24.
+    set exact to R.resize_bilinear(source, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 24})
     expect exact.pixels to be [3]
     set caught to no
     set message to ""
     try
-        R.resize_bilinear(source, 1, 1, {max_work: 11})
+        R.resize_bilinear(source, 1, 1, {max_work: 23})
     catch error of Runtime
         set caught to yes
         set message to to_text(error)
@@ -61,11 +63,11 @@ test "review round6: work ceilings reconcile with sample multipliers"
     expect caught to be yes
     expect text.contains(message, "configured work limit") to be yes
     // Saturation on the sample limit alone: 4 samples accepted, 3 rejected.
-    expect R.resize_bilinear(source, 1, 1, {max_samples: 4, max_work: 12}).pixels to be [3]
+    expect R.resize_bilinear(source, 1, 1, {max_samples: 4, max_work: 24}).pixels to be [3]
     set caught to no
     set message to ""
     try
-        R.resize_bilinear(source, 1, 1, {max_samples: 3, max_work: 12})
+        R.resize_bilinear(source, 1, 1, {max_samples: 3, max_work: 24})
     catch error of Runtime
         set caught to yes
         set message to to_text(error)

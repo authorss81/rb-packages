@@ -899,13 +899,13 @@ test "rotation charges validation and source copy plus canvas work"
         end
     end
     // Free rotation with a valid background still charges validation and source copy.
-    set free_result to R.rotate_image(source, 45, yes, 7, {max_work: 53})
+    set free_result to R.rotate_image(source, 45, yes, 7, {max_work: 206})
     expect free_result.width to be 3
     expect free_result.height to be 3
     set caught to no
     set message to ""
     try
-        R.rotate_image(source, 45, yes, 7, {max_work: 52})
+        R.rotate_image(source, 45, yes, 7, {max_work: 205})
     catch error of Runtime
         set caught to yes
         set message to to_text(error)

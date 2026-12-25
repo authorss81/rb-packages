@@ -43,7 +43,14 @@ set rgb_image to {
 For convenience, a list of rows is also accepted anywhere an image is
 expected by the public operations and private helpers, and the `pixels` or
 `data` field may contain rows instead of a flat list. Rows must all have the
-same length:
+same length. When the outer list length matches `width * height`, flat pixel
+form wins deterministically. In particular, width-one records whose `pixels`
+outer length matches `height` are interpreted as flat pixels when valid, so
+`{width: 1, height: 2, pixels: [[5], [6]]}` contains two one-channel list
+pixels rather than scalar rows; ambiguous nested width-one row shapes such as
+`{width: 1, height: 1, pixels: [[[1, 2]]]}` are rejected rather than guessed.
+To supply width-one scalar rows, pass a top-level list of rows or a flat
+scalar pixel list such as `[5, 6]` instead.
 
 ```redblue
 set rows to [[10, 20], [30, 40]]
@@ -133,6 +140,14 @@ transparent black for RGBA). A scalar background is expanded to match a
 list-valued single-channel image, and a one-element list background is reduced
 to match a scalar image, so output pixels always keep the image's shape.
 
+Expanded canvas extents are computed in floating point and snapped to nearby
+integers within roughly one machine epsilon relative to the extent magnitude
+(at most about two ULPs at large dimensions) to absorb trigonometric roundoff at
+exact quadrants. This is a bounded approximation, not exact geometry: a
+representable extent only one ULP above an integer can snap down to that
+integer, potentially clipping one output row or column. Wider representable
+fractions are preserved and ceiled normally.
+
 ```redblue
 set image to {width: 3, height: 2, pixels: [0, 1, 2, 3, 4, 5]}
 set result to R.rotate_image(image, 90)
@@ -168,11 +183,19 @@ enforces the following limits before allocating output:
 - Each image dimension, target dimension, crop size, and crop origin must be at
   most `1,000,000`.
 - Hard ceilings allow at most `4,000,000` pixels, `16,000,000` samples, and
-  `112,000,000` work units per call. The default per-call budgets are lower:
-  `1,000,000` pixels, `4,000,000` samples, and `28,000,000` work units.
-  The work ceilings scale with the sample ceilings because rotation/bilinear
-  charge up to 7x samples: validation plus source copy (2x source) and 5x
-  output for rotation, or 2x source plus 4x target for bilinear.
+  `266,000,000` work units per call. The default per-call budgets are lower:
+  `1,000,000` pixels, `4,000,000` samples, and `68,000,000` work units.
+  The work ceilings scale with the sample ceilings because rotation and
+  bilinear charge up to 14x samples: validation plus source copy (2x source)
+  and 12x output for free rotation or bilinear, or 5x output for exact
+  rotation. Nearest, crop, and bilinear output loops also charge a base of 4
+  work units per output pixel so one-channel canvases still pay for coordinate
+  math, clamping, copying, and list appends. Free rotation charges 10 base work
+  units per output pixel plus 12 per channel to cover interpolation math,
+  optional rounding, magnitude clamps, and output appends conservatively.
+  Row-form input adds a pre-scan charge of 2 per row (at most `2 * 1,000,000`),
+  which the hard and default work ceilings include alongside the worst-case
+  sample and pixel budgets.
 - Every pixel must use at most `256` channels.
 - Every channel value must be finite and have magnitude at most `1e300`.
   This prevents extreme finite inputs from overflowing during bilinear
@@ -180,6 +203,10 @@ enforces the following limits before allocating output:
 - Rotation angles must be finite and are normalized modulo 360 degrees.
 - Internal exact-rotation helpers require `turns` to be an integer in `0..3`,
   normalize/validate images defensively, and charge exact/zero-turn copy work.
+- Direct normalized-image helpers parse their optional trailing `limits`
+  argument and charge validation/copy work against that budget (or the default
+  budget when omitted); they never substitute the hard ceiling for the
+  caller's configured work limit.
 - Right-angle and zero-degree rotations validate the supplied `background`
   argument against the normalized image channel count and magnitude limits
   uniformly, even though an expanded right-angle canvas has no exposed samples.
@@ -193,10 +220,10 @@ enforces the following limits before allocating output:
   overlap against the continuous source rectangle and uses the background
   where there is no overlap instead of tolerance-clamping outside samples to
   image edges. Image records accept only the documented fields (`width`,
-  `height`, `pixels` or `data`, `channels`, `all_whole`); unknown keys,
-  records carrying both `pixels` and `data`, and records with more than 16
-  fields are rejected. Limits records reject unknown fields and more than 16
-  fields.
+  `height`, `pixels` or `data`, `channels`, `all_whole`); any unknown or extra
+  key is rejected by exact-shape comparison without traversing payloads, and records carrying both
+  `pixels` and `data` are rejected. Limits records likewise reject unknown
+  fields by exact-shape comparison.
 
 Every public function accepts an optional trailing `limits` record, for
 example `{max_pixels: 100000, max_samples: 400000, max_work: 1000000}`.
@@ -224,6 +251,8 @@ rb test tests/media_image_resize_internal_helpers_test.rbl
 rb test tests/media_image_resize_public_final_edge_test.rbl
 rb test tests/media_image_resize_review_edge_test.rbl
 rb test tests/media_image_resize_review_round8_adversarial_test.rbl
+rb test tests/media_image_resize_review_round13_conservative_test.rbl
+rb test tests/media_image_resize_review_round13_hardening_test.rbl
 rb test tests/media_image_resize_review_round2_edge_test.rbl
 rb test tests/media_image_resize_review_round3_edge_test.rbl
 rb test tests/media_image_resize_review_round4_edge_test.rbl
@@ -251,6 +280,7 @@ rb test tests/media_image_resize_slice3_resume_edge_test.rbl
 rb test tests/media_image_resize_slice3_resume_final_test.rbl
 rb test tests/media_image_resize_slice3_spec_test.rbl
 rb test tests/media_image_resize_slice3_stress_test.rbl
+rb test tests/media_image_resize_slice3_final_resume_test.rbl
 rb test tests/media_image_resize_stress_test.rbl
 rb test tests/media_image_resize_test.rbl
 ```

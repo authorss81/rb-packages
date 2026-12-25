@@ -3,8 +3,10 @@
 // Pins the remaining review fixes:
 //   1. Crop and rotation budgets charge both the validation scan and the
 //      source copy pass on source-heavy operations.
-//   2. The hard/default work ceilings scale with the 7x worst-case rotation
-//      work so every operation admitted by max_samples also fits max_work.
+//   2. The hard/default work ceilings scale with the 14x worst-case free
+//      rotation work plus the pixel base and both row pre-scans (4 * max
+//      dimension) so every operation admitted by max_samples/max_pixels and
+//      record row-form inputs also fits max_work.
 //   3. Oversized image and limits records with hundreds of fields are rejected
 //      without unbounded key-list materialization.
 
@@ -17,16 +19,16 @@ test "review round8: source-heavy crop budget charges validation, copy, and outp
         set index to index + 1
     end
     set source to {width: 4000, height: 1, pixels: pixels}
-    // Validation scan (4000) + source copy (4000) + output copy (1) = 8001.
+    // Validation scan (4000) + source copy (4000) + output copy (1) + base (4) = 8005.
     set exact to R.crop_image(source, 0, 0, 1, 1, {
         max_pixels: 4000,
         max_samples: 4000,
-        max_work: 8001
+        max_work: 8005
     })
     expect exact.width to be 1
     expect exact.height to be 1
     expect exact.pixels to be [0]
-    for each budget in [8000, 4001]
+    for each budget in [8004, 4001]
         set caught to no
         set message to ""
         try
@@ -75,12 +77,12 @@ test "review round8: source-heavy rotation budgets charge validation and source 
         set index to index + 1
     end
     set free_source to {width: 20, height: 20, pixels: square}
-    // Expanded 20x20 at 45 degrees is 29x29 = 841 target samples.
-    // Validation/copy 2 * 400 = 800 plus output 841 * 5 = 4205 gives 5005.
-    set free_exact to R.rotate_image(free_source, 45, yes, 0, {max_work: 5005})
+    // Expanded 20x20 at 45 degrees is 29x29 = 841 target pixels.
+    // Validation/copy 2 * 400 = 800 plus output 841 * (10 + 12) = 18502 gives 19302.
+    set free_exact to R.rotate_image(free_source, 45, yes, 0, {max_work: 19302})
     expect free_exact.width to be 29
     expect free_exact.height to be 29
-    for each budget in [5004, 4605]
+    for each budget in [19301, 10892, 5005]
         set caught to no
         set message to ""
         try
@@ -93,11 +95,11 @@ test "review round8: source-heavy rotation budgets charge validation and source 
         expect text.contains(message, "media_image_resize:") to be yes
         expect text.contains(message, "configured work limit") to be yes
     end
-    expect R._mir_rotate_free_validated(free_source, 45, yes, 0, {max_work: 5005}).width to be 29
+    expect R._mir_rotate_free_validated(free_source, 45, yes, 0, {max_work: 19302}).width to be 29
     set caught to no
     set message to ""
     try
-        R._mir_rotate_free_validated(free_source, 45, yes, 0, {max_work: 5004})
+        R._mir_rotate_free_validated(free_source, 45, yes, 0, {max_work: 19301})
     catch error of Runtime
         set caught to yes
         set message to to_text(error)
@@ -108,14 +110,64 @@ end
 
 test "review round8: hard and default work ceilings cover worst-case sample budgets"
     import media_image_resize to R
-    set maximums to R._mir_parse_limits({max_pixels: 4000000, max_samples: 16000000, max_work: 112000000})
-    expect maximums.max_work to be 112000000
-    expect maximums.max_work >= 7 * maximums.max_samples to be yes
-    R._mir_enforce_work(2 * 16000000 + 5 * 16000000, maximums, "probe")
+    set maximums to R._mir_parse_limits({max_pixels: 4000000, max_samples: 16000000, max_work: 268000000})
+    expect maximums.max_work to be 268000000
+    expect maximums.max_work >= 14 * maximums.max_samples + 10 * maximums.max_pixels + 4 * 1000000 to be yes
+    R._mir_enforce_work(2 * 16000000 + 12 * 16000000 + 10 * 4000000 + 4 * 1000000, maximums, "probe")
     set defaults to R._mir_parse_limits(nothing)
-    expect defaults.max_work to be 28000000
-    expect defaults.max_work >= 7 * defaults.max_samples to be yes
-    R._mir_enforce_work(2 * 4000000 + 5 * 4000000, nothing, "probe")
+    expect defaults.max_work to be 70000000
+    expect defaults.max_work >= 14 * defaults.max_samples + 10 * defaults.max_pixels + 4 * 1000000 to be yes
+    R._mir_enforce_work(2 * 4000000 + 12 * 4000000 + 10 * 1000000 + 4 * 1000000, nothing, "probe")
+end
+
+
+test "review round8: record row-form free rotation charges both row scans at its exact boundary"
+    import media_image_resize to R
+    // 4x100 four-channel record rows: external row pre-scan = 2 * height = 200,
+    // internal row scan = 2 * height = 200, and sample validation/copy =
+    // 4 * 100 * 4 * 2 = 3200, so cumulative validation_work = 3600.
+    set row to [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]]
+    set rows to []
+    set index to 0
+    while index < 100
+        set rows to push(rows, row)
+        set index to index + 1
+    end
+    set source to {width: 4, height: 100, pixels: rows}
+    set normalized to R._mir_normalize(source, nothing)
+    expect normalized.validation_work to be 3600
+    // expand=no at 45 degrees keeps 4x100 = 400 output pixels:
+    // 3600 + 400 * (10 + 4 * 12) = 3600 + 23200 = 26800.
+    set exact to R.rotate_image(source, 45, no, [0, 0, 0, 0], {max_pixels: 400, max_samples: 1600, max_work: 26800})
+    expect exact.width to be 4
+    expect exact.height to be 100
+    for each budget in [26799, 23200, 3600, 3599]
+        set caught to no
+        set message to ""
+        try
+            R.rotate_image(source, 45, no, [0, 0, 0, 0], {max_pixels: 400, max_samples: 1600, max_work: budget})
+        catch error of Runtime
+            set caught to yes
+            set message to to_text(error)
+        end
+        expect caught to be yes
+        expect text.contains(message, "media_image_resize:") to be yes
+        expect text.contains(message, "configured work limit") to be yes
+    end
+    // The hard ceiling admits the full worst-case validation and free-rotation
+    // accounting for record row-form input at the public caps.
+    set maximums to R._mir_parse_limits({max_pixels: 4000000, max_samples: 16000000, max_work: 268000000})
+    R._mir_enforce_work(2 * 16000000 + 12 * 16000000 + 10 * 4000000 + 4 * 1000000, maximums, "probe")
+    set caught to no
+    set message to ""
+    try
+        R._mir_enforce_work(2 * 16000000 + 12 * 16000000 + 10 * 4000000 + 4 * 1000000 + 1, maximums, "probe")
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_image_resize:") to be yes
 end
 
 

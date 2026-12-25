@@ -112,6 +112,8 @@ test "review round5: extent helper rejects malformed inputs"
     expect R._mir_ceil_extent(0.5) to be 1
     expect R._mir_ceil_extent(1.9999999995) to be 2
     expect R._mir_ceil_extent(2.00000001) to be 3
+    expect R._mir_ceil_extent(2.0000000005) to be 3
+    expect R._mir_ceil_extent(2.000000000000001) to be 3
 end
 
 test "review round5: fail and limit helpers validate labels, ceilings, and values"
@@ -140,6 +142,27 @@ test "review round5: fail and limit helpers validate labels, ceilings, and value
     expect caught to be yes
     expect text.contains(message, "media_image_resize:") to be yes
     expect text.contains(message, "probe marker") to be yes
+
+    // Direct callers cannot force unbounded error text through _mir_fail.
+    set long_reason to ""
+    set index to 0
+    while index < 400
+        set long_reason to long_reason + "x"
+        set index to index + 1
+    end
+    set long_reason to long_reason + "TAIL_MARKER"
+    set caught to no
+    set message to ""
+    try
+        R._mir_fail(long_reason)
+    catch error of Runtime
+        set caught to yes
+        set message to to_text(error)
+    end
+    expect caught to be yes
+    expect text.contains(message, "media_image_resize:") to be yes
+    expect text.contains(message, "TAIL_MARKER") to be no
+    expect length(message) <= 350 to be yes
 
     expect R._mir_limit_value(5, "max_pixels", 10) to be 5
     expect R._mir_limit_value(5, nothing, 10) to be 5

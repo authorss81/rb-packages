@@ -120,7 +120,7 @@ end
 
 test "review edge: enforce_work parses and validates limits before comparison"
     import media_image_resize to R
-    set bad_limits to [0, "x", yes, [], {max_work: "x"}, {max_work: nothing}, {max_work: 0}, {max_work: 1.5}, {max_work: 112000001}, {unknown: 1}, {max_pixels: "4"}]
+    set bad_limits to [0, "x", yes, [], {max_work: "x"}, {max_work: nothing}, {max_work: 0}, {max_work: 1.5}, {max_work: 268000001}, {unknown: 1}, {max_pixels: "4"}]
     set checks to 0
     set failures to 0
     for each limits in bad_limits

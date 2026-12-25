@@ -154,16 +154,16 @@ end
 test "adversarial hardening: configured limits accept exact boundary and reject one over"
     import media_image_resize to R
     set source to {width: 2, height: 2, pixels: [1, 2, 3, 4]}
-    // Validation = 4, operation = 4 source + 1 target = 5, total = 9.
-    set exact to R.resize_nearest(source, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 9})
+    // Validation = 8, output = 1 target sample + 4 base = 5, total = 13.
+    set exact to R.resize_nearest(source, 1, 1, {max_pixels: 4, max_samples: 4, max_work: 13})
     expect exact.width to be 1
     expect exact.height to be 1
     expect exact.pixels to be [4]
     set pixel_limits to {max_pixels: 3}
     set sample_limits to {max_samples: 3}
-    set work_limits to {max_work: 8}
+    set work_limits to {max_work: 12}
     set target_pixel_limits to {max_pixels: 5}
-    set bad_limits to [0, "x", yes, [], {unknown: 1}, {max_pixels: 0}, {max_pixels: 0 - 1}, {max_pixels: 1.5}, {max_pixels: 4000001}, {max_samples: 16000001}, {max_work: 112000001}, {max_pixels: "4"}]
+    set bad_limits to [0, "x", yes, [], {unknown: 1}, {max_pixels: 0}, {max_pixels: 0 - 1}, {max_pixels: 1.5}, {max_pixels: 4000001}, {max_samples: 16000001}, {max_work: 268000001}, {max_pixels: "4"}]
     set checks to 0
     set failures to 0
     for each limits in [pixel_limits, sample_limits, work_limits]
@@ -206,8 +206,53 @@ test "adversarial hardening: configured limits accept exact boundary and reject 
     set target_ok to R.resize_nearest({width: 1, height: 1, pixels: [7]}, 3, 2, {max_pixels: 6})
     expect target_ok.width to be 3
     expect target_ok.height to be 2
-    set raised to R.resize_nearest(source, 1, 1, {max_pixels: 4000000, max_samples: 16000000, max_work: 112000000})
+    set raised to R.resize_nearest(source, 1, 1, {max_pixels: 4000000, max_samples: 16000000, max_work: 268000000})
     expect raised.width to be 1
+
+    // Direct helper paths must charge the same work as public operations:
+    // 2x2 scalar rows charge 2 rows * 2 (pre-scan) + 4 samples * 2 = 12.
+    set rows to [[1, 2], [3, 4]]
+    set row_message to ""
+    try
+        R._mir_image_from_rows(rows, {max_work: 11})
+    catch error of Runtime
+        set row_message to to_text(error)
+    end
+    expect text.contains(row_message, "media_image_resize:") to be yes
+    expect text.contains(row_message, "configured work limit") to be yes
+    set direct_rows to R._mir_image_from_rows(rows, {max_work: 12})
+    expect direct_rows.validation_work to be 12
+    expect direct_rows.pixels to be [1, 2, 3, 4]
+    // An explicit zero prior_work cannot understate the derived row charge.
+    set understated_message to ""
+    try
+        R._mir_image_from_rows(rows, {max_work: 11}, 0)
+    catch error of Runtime
+        set understated_message to to_text(error)
+    end
+    expect text.contains(understated_message, "configured work limit") to be yes
+
+    // Direct bilinear helpers charge the 4-work output pixel base in addition
+    // to validation and per-channel interpolation: 12 + 4 + 3 * 12 = 52.
+    set bilinear_source to {width: 2, height: 1, pixels: [[10, 20, 30], [40, 50, 60]]}
+    expect R._mir_bilinear_sample_validated(bilinear_source, 0.5, 0, yes, {max_work: 52}) to be [25, 35, 45]
+    expect R._mir_bilinear_sample(bilinear_source, 0.5, 0, yes, {max_work: 52}) to be [25, 35, 45]
+    expect R._mir_bilinear_pixel(bilinear_source, 0.5, 0, yes, {max_work: 52}) to be [25, 35, 45]
+    set bilinear_message to ""
+    try
+        R._mir_bilinear_sample_validated(bilinear_source, 0.5, 0, yes, {max_work: 51})
+    catch error of Runtime
+        set bilinear_message to to_text(error)
+    end
+    expect text.contains(bilinear_message, "media_image_resize:") to be yes
+    expect text.contains(bilinear_message, "configured work limit") to be yes
+    set bilinear_pixel_message to ""
+    try
+        R._mir_bilinear_pixel(bilinear_source, 0.5, 0, yes, {max_work: 51})
+    catch error of Runtime
+        set bilinear_pixel_message to to_text(error)
+    end
+    expect text.contains(bilinear_pixel_message, "configured work limit") to be yes
 end
 
 test "adversarial hardening: hard caps and row inputs fail before flattening"

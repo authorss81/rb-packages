@@ -103,7 +103,7 @@ test "review round7: nested helper calls preserve outer validation state"
     expect vp.width to be 2
     expect vp.height to be 1
     expect vp.channels to be 2
-    expect R._mir_parse_limits(nothing).max_work to be 28000000
+    expect R._mir_parse_limits(nothing).max_work to be 70000000
     expect limits.max_work to be 5000
     set details to R._mir_pixel_details([1.5, 2.5])
     expect details[0] to be yes
