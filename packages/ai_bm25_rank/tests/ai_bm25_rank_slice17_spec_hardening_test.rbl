@@ -11,8 +11,8 @@ test "slice17: format-only tokens are filtered across APIs"
     expect B.tokenize([lrm, lrm, "", mixed], {lowercase: no}) to be [mixed]
     set counts to B.term_freq([lrm, lrm, mixed], {lowercase: no})
     expect length(keys(counts)) to be 1
-    expect collections.field(counts, mixed) to be 1
-    expect collections.field(counts, keys(counts)[0]) to be 1
+    expect keys(counts)[0] to be "x636174e2808e"
+    expect collections.field(counts, "x636174e2808e") to be 1
     expect B.idf(lrm, [lrm, mixed]) to be 0
     expect B.score_doc(lrm, mixed, [mixed, "dog"]) to be 0
     set ranked to B.rank_corpus(lrm, [mixed, "dog"])

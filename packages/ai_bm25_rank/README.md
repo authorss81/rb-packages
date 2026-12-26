@@ -26,9 +26,14 @@ Splits text into lowercase lexical terms on any run of characters that are not
 Unicode letters, numbers, or combining marks. Combining marks stay attached to
 their base letters, so decomposed accents and Indic vowel signs are preserved;
 tokens made only of combining marks are discarded. A list of already-tokenized
-terms is also accepted; each entry is trimmed and treated as one atomic token,
-preserving punctuation such as `snake_case`. Empty and
-punctuation-only inputs return an empty list.
+terms is also accepted; each entry is trimmed and treated as one atomic token
+under the default policy, preserving internal punctuation and whitespace such
+as `snake_case` or `cat dog`. This pre-tokenized-list exception is intentional:
+text is always delimiter-split before filtering, while list entries are only
+re-split when an active filtering policy requires it (`stopwords` configured,
+`keep_numbers: no`, or `min_length` other than `1`) or when Unicode
+compatibility folding synthesizes a delimiter inside an otherwise delimiter-free
+entry. Empty and punctuation-only inputs return an empty list.
 
 ```redblue
 expect B.tokenize("The quick, brown FOX!") to be ["the", "quick", "brown", "fox"]
@@ -189,16 +194,18 @@ resource exhaustion:
   normalization policy composes the documented Latin base+mark subset and
   stably orders marks by combining class, so equivalent decomposed spellings
   with different mark orders collapse to the same token.
-- `term_freq` validates the deduplicated token field names before building its
-  record and unconditionally verifies every record (key order, exact values,
-  stable re-enumeration, post-API re-lookup, and an empty-record prototype-key
-  probe); if a runtime rejects or normalizes attacker-controlled names (for
-  example numeric, punctuation, reserved exports/builtins/Array-prototype
-  names, or NUL-containing tokens), the whole record falls back to a strictly
-  injective ASCII `x`-hex field-name representation. The fallback is
-  input-dependent by design: any unsafe field switches every field in that
-  record to escaped names so the returned schema is never a mix of direct and
-  escaped spellings.
+- `term_freq` caps distinct emitted fields at 4096, validates deduplicated
+  token field names before building its record, and unconditionally verifies
+  every record (key order, exact values, stable re-enumeration, post-API
+  re-lookup, and an empty-record prototype-key probe). Direct field names are
+  whitelisted to tokenizer-safe letters, numbers, combining marks, digits, and
+  ASCII underscore; if any emitted name is unsafe (for example spaces,
+  newlines, quotes, punctuation delimiters, controls, bidi/format marks, NUL,
+  or reserved exports/builtins/Array-prototype names), the whole record falls
+  back to a strictly injective ASCII `x`-hex field-name representation. The
+  fallback is input-dependent by design: any unsafe field switches every field
+  in that record to escaped names so the returned schema is never a mix of
+  direct and escaped spellings.
 - Query token caps are enforced before text-query tokenization, stopword
   scanning, and deduplication. Both the document-frequency and term-frequency
   scans are charged against the work-cell and character budgets using
@@ -211,8 +218,11 @@ resource exhaustion:
   and term-frequency sorting charge each actual comparison against the byte
   comparison budget.
 - Stopwords are parsed, trimmed, lowercased, validated, and deduplicated once
-  per public call. Membership uses a keyed map instead of
-  untrusted record field names, resecanned tokens, or per-document re-parsing.
+  per public call. Every present alias (`stopwords`, `stop_words`, `stop`) is
+  validated while sharing one cumulative input/normalization budget, and the
+  first present canonical alias supplies the stopword set. Membership uses a
+  keyed map instead of untrusted record field names, resecanned tokens, or
+  per-document re-parsing.
 - Corpus raw tokens and characters are budgeted before token filtering and
   regex splitting, so oversized or stopword-only corpora fail fast instead of
   exhausting the VM step budget.
@@ -235,9 +245,11 @@ a catchable package error before expensive work starts:
 
 | Limit | Maximum |
 | --- | --- |
-| characters in one text input or stopword set | 200000 |
-| characters in one token | 4096 |
+| characters in one text input or stopword set, shared cumulatively across `stopwords`/`stop_words`/`stop` aliases | 200000 |
+| raw characters in one token | 4096 |
+| normalized characters in one token (after compatibility/canonical expansion) | 16384 |
 | tokens in one document or token list | 20000 |
+| distinct fields emitted by `term_freq` | 4096 |
 | tokens in a query | 1024 |
 | documents in a corpus | 20000 |
 | raw tokens in a corpus (before stopword filtering) | 200000 |
@@ -314,6 +326,10 @@ rb test tests/ai_bm25_rank_slice26_review_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice27_review_hardening_test.rbl
 rb test tests/ai_bm25_rank_slice28_edge_matrix_test.rbl
 rb test tests/ai_bm25_rank_slice29_edge_completion_test.rbl
+rb test tests/ai_bm25_rank_slice30_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_slice31_review_hardening_test.rbl
+rb test tests/ai_bm25_rank_module_resolution_test.rbl
+rb test tests/ai_bm25_rank_slice32_review_hardening_test.rbl
 ```
 
 ## Attribution
@@ -333,7 +349,9 @@ forms, U+3000 ideographic space, the Latin ligatures U+FB00-U+FB06, KELVIN SIGN
 are compatibility-folded; Unicode lowercase is applied when `lowercase` is
 enabled (with Greek final sigma folded to `σ`, while multi-character expansions
 such as `ß` are intentionally left as-is to match lowercase semantics); and
-base-letter + combining-mark clusters are stably ordered by combining class and
-canonically composed for Latin letters (for example `cafe\u0301` becomes `café`
-and `o\u0302\u0301` becomes `ố`). Standalone combining marks remain filtered as
-mark-only tokens, and non-Latin scripts are preserved.
+combining-mark clusters are stably ordered by combining class and canonically
+composed using the full Unicode 16.0.0 canonical pair table (for example
+`cafe\u0301` becomes `café`, `o\u0302\u0301` becomes `ố`, and `Ḿ` stays `Ḿ`
+rather than expanding to `M\u0301`). Standalone combining marks remain filtered
+as mark-only tokens, and non-Latin scripts are preserved and composed when
+canonically equivalent.

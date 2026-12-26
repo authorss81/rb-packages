@@ -13,10 +13,10 @@ end
 test "function edge: term_freq keeps pre-tokenized list entries atomic"
     import ai_bm25_rank to B
     set counts to B.term_freq(["a b", "a", "b", "a b"])
-    expect keys(counts) to be ["a b", "a", "b"]
-    expect collections.field(counts, "a b") to be 2
-    expect collections.field(counts, "a") to be 1
-    expect collections.field(counts, "b") to be 1
+    expect keys(counts) to be ["x612062", "x61", "x62"]
+    expect collections.field(counts, "x612062") to be 2
+    expect collections.field(counts, "x61") to be 1
+    expect collections.field(counts, "x62") to be 1
     expect length(keys(B.term_freq([" ", "\t"]))) to be 0
 end
 test "function edge: idf_from_counts accepts the ceiling when df equals n"
@@ -71,9 +71,9 @@ end
 test "function edge: term_frequencies treats token-list entries as atomic"
     import ai_bm25_rank to B
     set counts to B.term_frequencies(["a b", "a b", "c"])
-    expect keys(counts) to be ["a b", "c"]
-    expect collections.field(counts, "a b") to be 2
-    expect collections.field(counts, "c") to be 1
+    expect keys(counts) to be ["x612062", "x63"]
+    expect collections.field(counts, "x612062") to be 2
+    expect collections.field(counts, "x63") to be 1
     set caught to no
     try
         B.term_frequencies(["ok", 5])

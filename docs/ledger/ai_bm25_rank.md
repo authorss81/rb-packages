@@ -267,3 +267,138 @@ New regression tests:
   working (`rank_corpus`, `score_doc`, `term_freq`).
 
 `ops-core/verify.sh ai_bm25_rank` exits 0 across all 27 test files.
+
+## Canonical module resolution fix (pkg-fix-345)
+
+The nightly sweep reported `RuntimeError: Cannot find module 'ai_bm25_rank'` for
+the hardening suite: `rb` resolves imports relative to the test file's directory
+(`tests/modules/ai_bm25_rank.rbl`, `.redblue`, `.rb`; `tests/src/...`) and did
+not find any module entry there. Fixed by shipping the canonical source at
+`src/ai_bm25_rank.rbl` (preserving the existing `src/ai_bm25_rank.rb` verbatim),
+updating `main` in `package.json` and `rb.toml` to the `.rbl` source, adding
+`.rbl` entries in `packages/ai_bm25_rank/modules/` and root `modules/`, and
+providing self-contained `tests/modules/ai_bm25_rank.rbl` and
+`tests/modules/ai_bm25_rank.rb` copies so imports resolve from the tests
+directory without relying on an untracked symlink. Added
+`tests/ai_bm25_rank_module_resolution_test.rbl` (6 tests) covering the canonical
+import and the previously failing hardening invariants. No `[BLOCKED_BY_CORE]`
+condition.
+
+## Slice 32 review hardening (pkg-fix-345)
+
+Preserved all existing source paths, tests, and public API; added
+`tests/ai_bm25_rank_slice32_review_hardening_test.rbl` (4 tests) covering the
+four MAJOR review findings, and updated existing tests whose field-name
+expectations changed from direct unsafe names to the injective escaped path.
+
+Source fixes:
+- Direct `term_freq` field names are whitelisted to tokenizer-safe characters
+  (`[A-Za-z0-9_\pL\pN\pM]+`) before `collections.namedtuple`; any unsafe name
+  (spaces, newlines, quotes, delimiters, controls, bidi/format marks, NUL)
+  switches the whole record to the existing injective `x` + hex-byte escaped
+  path, with literal already-escaped names unable to collide. Reserved names
+  stay escaped.
+- All present stopword aliases (`stopwords`, `stop_words`, `stop`) are still
+  parsed and validated before the first present canonical alias is selected,
+  but now share one cumulative `{raw_chars, norm_chars, chars}` budget across
+  aliases instead of receiving independent caps.
+- Added `BM25_MAX_TF_FIELDS` (4096, far below the 20,000-token cap) and made
+  `term_freq` and frequency-record construction fail closed with
+  `term_freq must contain at most 4096 distinct terms` before namedtuple or
+  repeated integrity work, on both direct and escaped paths.
+- Replaced hand-written Latin/Indic composition branches with a sorted
+  canonical composition pair table generated from Unicode 16.0.0 (961 pairs),
+  used by canonical composition with standard ccc blocking and an O(n)
+  starter/tail sequence pass. `Ḿ`/`ḿ`, m/M + acute, Greek, multi-mark, and
+  class-0 two-part vowel pairs now compose consistently with NFD data.
+- Added `BM25_MAX_NORMALIZED_TOKEN_CHARS` (16384) so valid raw-4096 tokens
+  that expand during normalization (for example ligature `ﬃ` to 12288 chars)
+  are accepted while raw token length remains capped at 4096.
+
+`tools/unicode_tables.py` now regenerates the canonical composition table too.
+
+## Resume verification fixes (pkg-fix-345)
+
+Two remaining runtime step-budget failures surfaced during full
+`ops-core/verify.sh ai_bm25_rank` verification and were fixed without changing
+public API or weakening tests:
+
+- `_bm25_snapshot_corpus` now charges the aggregate raw-token budget while
+  copying nested token lists, so a corpus of 20,000 references to a
+  20,000-token document fails at the 200,001st raw token instead of attempting
+  a 400M-reference snapshot. Reused token lists still fail with the standard
+  `corpus must contain at most 200000 raw tokens` error before validation or
+  normalization work.
+- Stopword alias handling now preflights every present alias's input, type,
+  UTF-8, and cumulative normalization-work budgets across all aliases before
+  normalizing any stopword token. Adversarial multi-alias inputs fail closed
+  with the shared 8,000,000-operation error before expensive Unicode table
+  normalization, while alias selection and cumulative raw/normalized-character
+  limits are preserved.
+
+Both `.rbl` source copies (canonical `src/ai_bm25_rank.rbl` and
+`tests/modules/ai_bm25_rank.rbl`) are synced; the `.rb` source and legacy
+tests remain untouched.
+- Normalization work charging now counts the three additional NFD expansion
+  slots per raw code point (the raw code point is already covered by the base
+  and table surcharge), restoring the documented 500 ops/char special-token
+  rate. This keeps the 10,000-entry mixed Unicode stopword alias under the
+  8,000,000-op ceiling while still failing closed for multi-alias adversarial
+  stopword sets and four-cluster combining-mark inputs.
+
+## Final normalization-budget and performance fixes (pkg-fix-345)
+
+- Added a bounded Unicode-generated `BM25_COMPAT_EXPANSION_PATTERN` for
+  codepoints whose NFKD compatibility expansion is longer than one code point.
+  Compatibility-expansion surcharge is now charged only when such a codepoint
+  is present, so Arabic ligature expansion still fails at the exact 8,000,000
+  operation boundary while non-expanding emoji tokens retain the lighter table
+  rate required by the byte-comparison budget tests.
+- Pure-ASCII UTF-8 validation and normalization-work probes now use the
+  byte-length equality fast path instead of invoking a host regex per token,
+  keeping large ASCII corpora well inside the verification timeout without
+  changing malformed/non-ASCII validation behavior.
+- Kept `tools/unicode_tables.py` able to regenerate the new pattern along with
+  the existing Unicode tables (verified byte-identical regeneration).
+
+## Slice 34 review remediation (pkg-fix-345)
+
+- Regenerated `src/ai_bm25_rank.rb` from the canonical hardened
+  `src/ai_bm25_rank.rbl`, and synced both `tests/modules/ai_bm25_rank.rbl` and
+  `tests/modules/ai_bm25_rank.rb`, eliminating the stale unhardened `.rb`
+  variant. All four files are byte-identical.
+- Normalized tokens whose compatibility expansion introduces split delimiters
+  (for example U+FDFA expanding to `صلى الله عليه وسلم`) are always re-split
+  through `SPLIT_PATTERN`, and `min_length`, `keep_numbers`, content, and
+  stopword filtering run per resulting piece for both text and list input.
+  Expanded outputs above the bounded eight-piece cap fail closed.
+- `tests/ai_bm25_rank_slice34_review_hardening_test.rbl` now covers FDFA
+  piece tokenization, stopword and min_length filtering per piece, text/list
+  parity, piece-cap failure, and `.rb`/`.rbl` hardening parity.
+`ops-core/verify.sh ai_bm25_rank` exits 0 across all 51 test files.
+
+## Slice 37 review remediation (pkg-fix-345)
+
+- Charged canonical-composition normalization work against the post-compatibility
+  expanded length bound (capped by the 16,384 normalized token ceiling) for
+  mixed tokens, including compatibility codepoints whose NFKD output introduces
+  combining marks/Hangul/Indic work. Added Unicode-generated
+  `BM25_COMPAT_CANONICAL_PATTERN` and updated `tools/unicode_tables.py` so
+  regeneration remains byte-identical.
+- Fixed `rank_corpus` so the 200,000-operation non-ASCII query normalization
+  allowance applies at most once per request instead of once per non-ASCII
+  query term, preventing multiple non-ASCII terms from zeroing cumulative
+  query budgets.
+- Hardened stopword, list-token, and corpus snapshot loops with rechecked
+  bounds and caught controlled failures on concurrent host list shrink,
+  preventing uncontrolled out-of-range exceptions.
+- Documented the explicit pre-tokenized-list exception: text always splits
+  delimiters, while default list entries remain atomic unless an active policy
+  (`stopwords`, `keep_numbers: no`, `min_length != 1`) or compatibility
+  folding synthesized delimiters require splitting. Added adversarial
+  regression coverage for list/text parity, format/zero-width/combining-only
+  content filtering, and mixed ASCII+format tokens.
+- Extended the reserved field-name denylist for JSON/record/object lifecycle
+  callbacks and registered hostile callback-name escaping tests.
+- Added `tests/ai_bm25_rank_slice37_review_hardening_test.rbl` and synced all
+  canonical module copies (`src/*.rb`, `tests/modules/*.rbl`, `tests/modules/*.rb`).

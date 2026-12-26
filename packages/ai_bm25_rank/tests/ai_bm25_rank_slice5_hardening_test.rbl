@@ -94,7 +94,9 @@ test "slice5: pre-tokenized list entries stay atomic"
     import ai_bm25_rank to B
     expect B.tokenize(["cat dog", "snake_case", "  a  b  "]) to be ["cat dog", "snake_case", "a  b"]
     expect B.tokenize(["Cat Dog"], {stopwords: ["cat dog"]}) to be []
-    expect collections.field(B.term_freq(["cat dog", "cat"]), "cat dog") to be 1
+    set dog_counts to B.term_freq(["cat dog", "cat"])
+    expect keys(dog_counts) to be ["x63617420646f67", "x636174"]
+    expect collections.field(dog_counts, "x63617420646f67") to be 1
     expect B.idf(["cat dog"], [["cat dog"], ["dog"]]) > 0 to be yes
     expect B.rank_corpus(["cat dog"], [["cat dog"], ["dog"]])[0].index to be 0
 end

@@ -41,11 +41,11 @@ test "slice27: canonical decomposition matches precomposed bases with multiple m
     // Precomposed base with additional marks must decompose before reordering.
     expect B.tokenize("ǻ\u0323", {lowercase: no}) to be B.tokenize("a\u0323\u030A\u0301", {lowercase: no})
     expect B.tokenize("ǻ\u0323", {lowercase: no}) to be B.tokenize("ạ\u030A\u0301", {lowercase: no})
-    // Precomposed characters outside the Latin composition table still
-    // decompose to a consistent canonical form.
+    // Complete canonical composition covers non-Latin pairs too, matching
+    // NFC composition while keeping decomposed/precomposed inputs equivalent.
     expect B.tokenize("ǽ", {lowercase: no}) to be B.tokenize("æ\u0301", {lowercase: no})
     expect B.tokenize("ά", {lowercase: no}) to be B.tokenize("α\u0301", {lowercase: no})
-    expect B.tokenize("ά", {lowercase: no}) to be ["α\u0301"]
+    expect B.tokenize("ά", {lowercase: no}) to be ["ά"]
 end
 
 test "slice27: canonical-equivalent tokens match for queries stopwords and scoring"

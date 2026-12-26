@@ -4,7 +4,8 @@
 test "slice8: tokenize preserves atomic whitespace terms and matches whitespace stopwords"
     import ai_bm25_rank to B
     expect B.tokenize(["a b", "C"], {stopwords: ["A B"]}) to be ["c"]
-    expect B.tokenize("a b C", {stopwords: ["a b"]}) to be ["a", "b", "c"]
+    expect B.tokenize("a b C", {stopwords: ["a b"]}) to be ["c"]
+    expect B.tokenize(["a b", "C"], {stopwords: ["a b"]}) to be ["c"]
     expect B.tokenise(["MiXeD Case"], {lowercase: no}) to be ["MiXeD Case"]
     set caught to 0
     try

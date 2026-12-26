@@ -3,19 +3,20 @@
 // queries, expanded Unicode normalization, and reason-specific negative tests.
 test "slice12: term_freq field names are collision-safe for special tokens"
     import ai_bm25_rank to B
-    // Ordinary non-reserved names stay direct fields, including digits, spaces,
-    // punctuation, and non-ASCII letters accepted by the record runtime.
+    // Ordinary non-reserved names stay direct fields when every emitted name
+    // is tokenizer-safe. Any unsafe name forces the whole record through the
+    // injective escaped path so the runtime never sees unsafe field names.
     set tokens to ["123", "456", "123", "a b", "snake_case", "a-b", "dot.case", "世界", "café", "😀", "@@"]
     set counts to B.term_freq(tokens)
     expect is_record(counts) to be yes
-    set expected_keys to ["123", "456", "a b", "snake_case", "a-b", "dot.case", "世界", "café"]
+    set expected_keys to ["x313233", "x343536", "x612062", "x736e616b655f63617365", "x612d62", "x646f742e63617365", "xe4b896e7958c", "x636166c3a9"]
     expect keys(counts) to be expected_keys
     // Punctuation/symbol-only list entries follow the same content policy as
     // text tokenization, so they cannot create representation-only keys.
     expect "😀" is in keys(counts) to be no
     expect "@@" is in keys(counts) to be no
     for each token in expected_keys
-        if token is "123" then
+        if token is "x313233" then
             expect collections.field(counts, token) to be 2
         else
             expect collections.field(counts, token) to be 1
@@ -69,13 +70,19 @@ test "slice12: term_freq field names are collision-safe for special tokens"
     expect nul_key is not nul_token to be yes
     expect is_text(nul_key) to be yes
     expect collections.field(nul_counts, nul_key) to be 2
-    // Case-preserving field names with punctuation and digits stay usable.
+    // Case-preserving safe names with digits stay direct; a space in any
+    // name switches the whole record to injective escaped keys.
+    set direct_raw to B.term_freq(["9", "snake_case", "Cat"], {lowercase: no})
+    expect keys(direct_raw) to be ["9", "snake_case", "Cat"]
+    expect collections.field(direct_raw, "9") to be 1
+    expect collections.field(direct_raw, "snake_case") to be 1
+    expect collections.field(direct_raw, "Cat") to be 1
     set raw to B.term_freq(["A B", "9", "snake_case", "Cat"], {lowercase: no})
-    expect keys(raw) to be ["A B", "9", "snake_case", "Cat"]
-    expect collections.field(raw, "A B") to be 1
-    expect collections.field(raw, "9") to be 1
-    expect collections.field(raw, "snake_case") to be 1
-    expect collections.field(raw, "Cat") to be 1
+    expect keys(raw) to be ["x412042", "x39", "x736e616b655f63617365", "x436174"]
+    expect collections.field(raw, "x412042") to be 1
+    expect collections.field(raw, "x39") to be 1
+    expect collections.field(raw, "x736e616b655f63617365") to be 1
+    expect collections.field(raw, "x436174") to be 1
 end
 test "slice12: stopword ordering uses UTF-8 byte order for astral and BMP terms"
     import ai_bm25_rank to B

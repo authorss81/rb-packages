@@ -101,8 +101,8 @@ test "slice14: list and text inputs use the same token content policy"
     // punctuation, preserving the pre-tokenized API contract.
     expect B.tokenize(["a-b", "Cat Dog", "keep"]) to be ["a-b", "cat dog", "keep"]
     set counts to B.term_freq(["!!!", "@@", "cat", "a-b", "a-b"])
-    expect keys(counts) to be ["cat", "a-b"]
-    expect collections.field(counts, "a-b") to be 2
+    expect keys(counts) to be ["x636174", "x612d62"]
+    expect collections.field(counts, "x612d62") to be 2
     // Corpus list documents apply the same filtering as text documents.
     set ranked to B.rank_corpus("cat", [["!!!", "cat"], ["@@"]])
     expect length(ranked) to be 2

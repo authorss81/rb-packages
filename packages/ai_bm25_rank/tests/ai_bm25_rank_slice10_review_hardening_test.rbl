@@ -120,7 +120,8 @@ test "slice10: stopword binary search matches sorted Unicode and ASCII ordering"
     expect B.tokenize("aa ac az ba caféx zz éé 世界x keep", {stopwords: stops}) to be ["aa", "ac", "az", "ba", "caféx", "zz", "éé", "世界x", "keep"]
     expect B.tokenize("keep", {stopwords: ["a"]}) to be ["keep"]
     expect B.tokenize("a", {stopwords: ["a"]}) to be []
-    expect B.tokenize(["a b", "a", "ab", "b", "keep"], {stopwords: ["a", "a b"]}) to be ["ab", "b", "keep"]
+    expect B.tokenize(["a b", "a", "ab", "b", "keep"], {stopwords: ["a", "a b"]}) to be ["ab", "keep"]
+    expect B.tokenize("a b a ab b keep", {stopwords: ["a", "a b"]}) to be ["ab", "keep"]
 end
 test "slice10: malformed UTF-8 byte sequences are rejected before package calls"
     import ai_bm25_rank to B

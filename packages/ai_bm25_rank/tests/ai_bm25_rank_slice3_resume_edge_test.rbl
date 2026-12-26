@@ -45,10 +45,10 @@ end
 test "resume: term_freq addresses Unicode punctuation and numeric atomic tokens"
     import ai_bm25_rank to B
     set counts to B.term_freq(["世界", "a-b", "1", "世界", " a-b "])
-    expect keys(counts) to be ["世界", "a-b", "1"]
-    expect collections.field(counts, "世界") to be 2
-    expect collections.field(counts, "a-b") to be 2
-    expect collections.field(counts, "1") to be 1
+    expect keys(counts) to be ["xe4b896e7958c", "x612d62", "x31"]
+    expect collections.field(counts, "xe4b896e7958c") to be 2
+    expect collections.field(counts, "x612d62") to be 2
+    expect collections.field(counts, "x31") to be 1
     set filtered to B.term_freq(["a-b", "c", "a-b"], {stopwords: ["a-b"]})
     expect keys(filtered) to be ["c"]
     expect collections.field(filtered, "c") to be 1
