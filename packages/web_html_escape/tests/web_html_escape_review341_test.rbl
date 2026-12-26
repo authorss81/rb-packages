@@ -66,8 +66,27 @@ test "review341: tag names have a strict byte-length bound"
     set review341_name128 to review341_repeat("a", 128)
     set review341_name129 to review341_repeat("a", 129)
     set review341_name300 to review341_repeat("a", 300)
-    expect H.render_tag(review341_name128) to be "<" + review341_name128 + "></" + review341_name128 + ">"
-    for each review341_bad_name in [review341_name129, review341_name300, "dïv", "aé"]
+    // Strict allowlisting rejects unknown plain tags even within the 128-byte
+    // boundary; over-limit names still fail the byte-length cap first.
+    set review341_name128_caught to no
+    try
+        H.render_tag(review341_name128)
+    catch error of Runtime failure
+        if contains(failure.message, "unknown tag") then
+            set review341_name128_caught to yes
+        end
+    end
+    expect review341_name128_caught to be yes
+    set review341_name129_caught to no
+    try
+        H.render_tag(review341_name129)
+    catch error of Runtime failure
+        if contains(failure.message, "tag name exceeds the maximum length") then
+            set review341_name129_caught to yes
+        end
+    end
+    expect review341_name129_caught to be yes
+    for each review341_bad_name in [review341_name300, "dïv", "aé"]
         set review341_tag_caught to no
         try
             H.render_tag(review341_bad_name)
@@ -202,10 +221,34 @@ test "review341: options validation is strict for every public API and aliases"
     expect H.escape_attr("a\"b", {quote: yes}) to be "a&quot;b"
     expect H.unescape_html("&amp;", nothing) to be "&"
     expect H.unescape_html("&amp;", {}) to be "&"
-    expect H.render_tag("div", nothing, "<b>x</b>", {escape_content: no, escape: yes}) to be "<div><b>x</b></div>"
-    expect H.render_tag("div", nothing, "<b>x</b>", {escape: yes, escaped: no}) to be "<div>&lt;b&gt;x&lt;/b&gt;</div>"
+    expect H.render_tag("div", nothing, "<b>x</b>", {escape_content: no}) to be "<div><b>x</b></div>"
+    expect H.render_tag("div", nothing, "<b>x</b>", {escape: no}) to be "<div><b>x</b></div>"
+    expect H.render_tag("div", nothing, "<b>x</b>", {escaped: yes}) to be "<div>&lt;b&gt;x&lt;/b&gt;</div>"
     expect H.render_tag("div", nothing, "<b>x</b>", {raw: yes, escape_content: yes}) to be "<div><b>x</b></div>"
-    expect H.render_tag("br", nothing, nothing, {self_closing: no, void: yes}) to be "<br>"
+    expect H.render_tag("br", nothing, nothing, {self_closing: no}) to be "<br>"
+    expect H.render_tag("br", nothing, nothing, {void: yes}) to be "<br />"
+    set review341_alias_conflicts to [
+        ["render", {escape_content: no, escape: yes}],
+        ["render", {escape: yes, escaped: no}],
+        ["render", {self_closing: no, void: yes}],
+        ["render", {content: "a", body: "b"}],
+        ["render", {body: "a", text: "b"}],
+        ["strip", {decode_entities: no, decode: yes}],
+        ["strip", {html_safe: yes, escape_ampersands: no}]
+    ]
+    for each review341_alias_case in review341_alias_conflicts
+        set review341_alias_caught to no
+        try
+            if review341_alias_case[0] is "strip" then
+                H.strip_tags("<b>&amp;</b>", review341_alias_case[1])
+            else
+                H.render_tag("div", nothing, "x", review341_alias_case[1])
+            end
+        catch review341_alias_problem
+            set review341_alias_caught to yes
+        end
+        expect review341_alias_caught to be yes
+    end
 
     set review341_bad_options to [{bogus: yes}, {quote: no}, "x", 5, []]
     for each review341_option in review341_bad_options

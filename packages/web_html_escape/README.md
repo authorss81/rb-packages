@@ -50,16 +50,34 @@ Decodes HTML5 character references in a single pass:
 - Unknown references are left unchanged.
 
 Decoding is one pass only: `&amp;lt;` becomes `&lt;`, never `<`.
+By default named references are decoded in text context, where legacy
+semicolon-less names match even when followed by letters or `=`. For attribute
+values, pass `{context: "attribute"}` or call `unescape_attr(value, options)`.
+Attribute context enforces the WHATWG rule that a legacy name without `;`
+followed by an ASCII alphanumeric or `=` is not decoded (`&notit;` stays
+`&notit;`), matching browser parsing and avoiding attribute/text mutation
+differentials. Numeric references decode identically in both contexts.
 
-The `options` parameter must be `nothing` or an empty record; any option key or
-non-record value raises a catchable error.
+The `options` parameter must be `nothing` or a record whose only allowed key is
+`context` with value `"text"` or `"attribute"`; any other key, value, or
+non-record shape raises a catchable error.
 
 ```redblue
 web_html_escape.unescape_html("&lt;p&gt;Hello &amp; welcome&lt;/p&gt;")
 // "<p>Hello & welcome</p>"
-web_html_escape.unescape_html("&#x1F600; &copy; &eacute;")
+web_html_escape.unescape_html("&#x1F600; &copy; &eacute;", {context: "text"})
 // "😀 © é"
+web_html_escape.unescape_html("&notit;", {context: "attribute"})
+// "&notit;"
+web_html_escape.unescape_attr("&copy 2020 &notit;")
+// "© 2020 &notit;"
 ```
+
+### `unescape_attr(value, options)`
+
+Convenience wrapper for `unescape_html(value, {context: "attribute"})`.
+`options` must be `nothing` or an empty record; attribute context is mandatory
+and cannot be overridden.
 
 ### `escape_attr(value, options)`
 
@@ -94,16 +112,30 @@ element raises a catchable error rather than emitting invalid HTML. The
 explicit fourth-argument `options` record accepts `content`/`body`/`text`,
 `escape_content`/`escape`/`escaped`, and `raw`. Raw content is opt-in only
 through that explicit options argument, never through the third argument.
+Raw output (from `{raw: yes}` or `{escape_content: no}`) is constrained to
+inert, attribute-free markup: only simple formatting tags (`b`, `i`, `em`,
+`strong`, `span`, paragraphs/lists, headings, `br`/`hr`/`wbr`, and similar
+safe elements) are permitted, every closing tag must match a tag opened in
+the raw content, and attributes, active/raw-text/forbidden/unknown tags,
+declarations, processing instructions, comments, NUL bytes, and C0 controls
+(other than tab/LF/FF/CR) raise a catchable error. This keeps the safe builder
+from being used as an unvalidated markup pass-through; use the default escaped
+content mode for arbitrary text.
 
-Option values are validated strictly: only `yes`/`no` booleans (or the
-equivalent `"yes"`/`"no"` text) are accepted, `nothing` keeps the safe default,
-and malformed values or unknown option keys raise a catchable error. All
-supplied option values are validated up front, including for void tags and when
-explicit content is supplied. Option records are capped at 64 keys, key names
-at 256 characters, and boolean option text at 256 characters.
-`escape_html` accepts the same strict `{quote: ...}` values. `escape_attr`
-requires `nothing` or `{quote: yes}` and `unescape_html` requires `nothing` or
-an empty record; any other option shape or key raises a catchable error.
+Option values are validated strictly: only literal `yes`/`no` booleans are
+accepted (`nothing` keeps the safe default), and malformed values (including
+text such as `"yes"`/`"no"`) or unknown option keys raise a catchable error.
+Conflicting or duplicate aliases with non-`nothing` values (such as both
+`escape_content` and `escape`, both `content` and `body`, or positional content
+plus an option content alias) raise a catchable error instead of resolving by
+order; `nothing` aliases are ignored. The same fail-closed alias rule applies
+to `strip_tags` flags. All supplied option values are validated up front,
+including for void tags and when explicit content is supplied. Option records are capped at 64 keys and key
+names at 256 characters. `escape_html` accepts the same strict `{quote: ...}`
+values. `escape_attr` requires `nothing` or `{quote: yes}`, `unescape_html`
+accepts only `{context: "text" | "attribute"}`, and `unescape_attr` accepts
+only `nothing` or an empty record; any other option shape or key raises a
+catchable error.
 
 Attribute names that match event handlers (`on*`), `srcdoc`, `style`, any
 colon-containing or framework-directive name (`x-on:*`, `v-on:*`, `ng-*`,
@@ -114,8 +146,15 @@ are URL attributes (`href`, `src`, `action`,
 `longdesc`, `profile`, `manifest`, `codebase`, `classid`, `dynsrc`, `lowsrc`)
 and URL-list attributes (`srcset`, `imagesrcset`, `ping`, `archive`) whose value
 uses any scheme outside the safe allowlist (`http`, `https`, `mailto`, `tel`,
-`ftp`, `ftps`), has an ambiguous/missing scheme, or keeps changing under entity
-decoding past the bounded decode depth. Active and raw-text elements (`script`,
+`ftp`, `ftps`), has an ambiguous/missing scheme, is a protocol-relative
+network-path reference (`//host`), uses backslash/backslash-normalized network
+paths (`\\host`, `/\host`, `\/host`), or keeps changing under entity decoding
+past the bounded decode depth. Controls, whitespace, entity encoding, and
+percent-encoding are normalized in a bounded loop before the URL-shape check,
+validating decoded percent chains as UTF-8 and failing closed on truncated,
+malformed, or non-canonical UTF-8 escapes, so encoded protocol-relative and
+backslash forms fail closed too. Active and
+raw-text elements (`script`,
 `style`, `iframe`, `object`, `embed`, `applet`, `frame`, `frameset`, `xmp`,
 `noembed`, `noframes`, `plaintext`, `template`, `portal`, `link`,
 `noscript`, and `foreignObject`) are rejected with a catchable error. Standard
@@ -165,8 +204,13 @@ HTML attribute rules: a quote starts an attribute value only after `=`
 hide the rest of the document, while quoted `>` bytes in attribute values do
 not end the tag. Script contents are removed using the WHATWG script-data
 escaped and double-escaped tokenizer states, so nested `<!--<script>` comment
-sequences cannot leak script text. Raw text inside `style` and scripting-enabled
-`noscript` elements is removed together with the closing tag. The RCDATA
+sequences cannot leak script text. Raw text inside `style` and HTML
+scripting-enabled `noscript` elements is removed together with the closing tag;
+in foreign content (`<svg>`/`<math>`) `noscript` is an ordinary foreign element,
+so its children are parsed and stripped normally instead of being discarded as
+HTML raw text. HTML integration points (`foreignObject`, `desc`, SVG `title`,
+MathML text elements, and HTML-encoded `annotation-xml`) return children to HTML
+mode, where `noscript` raw-text discarding applies again. The RCDATA
 elements `textarea` and `title` keep their contents as literal text with
 character references decoded, while the RAWTEXT elements `xmp`, `iframe`,
 `noembed`, and `noframes` keep their contents as literal text without entity
@@ -183,14 +227,26 @@ references are decoded within each remaining normal text segment by default, so
 removing markup cannot join text into a reference that never existed in the
 source; pass `{decode_entities: no}` to keep them encoded.
 
-`strip_tags` output contains no literal `<` or `>` bytes, so removed comments
-and tags cannot combine with adjacent text to recreate active markup.
+`strip_tags` output always escapes `<`, `>`, `"`, and `'`, so removed comments
+and tags cannot combine with adjacent text to recreate active tags. By default
+`&` is preserved to match the extracted visible text (`a &amp; b` becomes
+`a & b`), which means default output is plain extracted text, not a strict
+HTML-embedding contract: a decoded literal `&lt;` or a trailing `&` can
+recombine with adjacent HTML when the result is inserted directly into markup
+or an attribute and parsed again. Pass `{html_safe: yes}` (alias
+`{escape_ampersands: yes}`) to also escape `&` as `&amp;`; the result is then
+safe to embed directly as element text or inside a quoted attribute value while
+representing the same visible text (`a &amp; b` stays `a &amp; b`,
+`<p>&lt;tag&gt;</p>` stays `&lt;tag&gt;`). Strict `yes`/`no` validation applies
+to the flag just like `decode_entities`; `nothing` keeps the default.
 
 ```redblue
 web_html_escape.strip_tags("<p>Hello <b>world</b></p><!-- note -->")
 // "Hello world"
 web_html_escape.strip_tags("<p title=\"1 > 0\">a &amp; b</p>")
 // "a & b"
+web_html_escape.strip_tags("<p title=\"1 > 0\">a &amp; b</p>", {html_safe: yes})
+// "a &amp; b"
 web_html_escape.strip_tags("<script>alert(1)</script>safe")
 // "safe"
 ```
@@ -199,21 +255,40 @@ web_html_escape.strip_tags("<script>alert(1)</script>safe")
 
 Invalid or oversized tag names, invalid attribute containers, malformed option
 values or non-record options, oversized attribute-value lists or aggregate
-render budgets, non-finite numbers, and unescapable values raise a catchable
-Redblue runtime error. Validation failures include an unconditional host guard
-so they still abort if assertions are disabled. Unsafe attribute names and
-dangerous URL schemes are dropped rather than emitted.
+render budgets, non-finite numbers, unsafe raw content, and unescapable values
+raise a catchable Redblue runtime error. Validation failures include an
+unconditional host guard so they still abort if assertions are disabled.
+
+Attribute drop-versus-raise contract: structural/container problems (malformed
+attribute containers, unknown option keys, oversized aggregate budgets, unsafe
+tag names or raw content) raise a catchable error. Per-attribute policy
+violations (invalid attribute syntax, event handlers, `srcdoc`, `style`,
+framework/namespaced names, tag-sensitive forbidden names, and URL attributes
+with dangerous schemes or ambiguous protocol-relative/backslash shapes) are
+silently dropped, with duplicate list entries keeping the first value; callers
+that need to detect dropped attributes should validate their own configuration
+or rely on the pinned tests in this package.
+
+NUL policy: `escape_attr` writes NUL as `&#xFFFD;` because attribute values must
+not carry raw control bytes. Element-text and parsing APIs (`escape_html`,
+`unescape_html`, and `strip_tags`) preserve literal input bytes including NUL
+and other controls for byte-exact WHATWG-parser parity and because escaping
+still encodes markup delimiters; numeric `&#0;` references decode to U+FFFD per
+the HTML5 replacement rule. `render_tag` raw mode is stricter and rejects NUL
+and disallowed C0 controls entirely.
 
 Text inputs longer than 200,000 UTF-8 bytes are rejected by `escape_html`,
 `escape_attr`, `render_tag`, and `strip_tags` with a catchable error.
 `unescape_html` accepts up to 1,600,000 UTF-8 bytes so that the escaped output
 of any accepted value can always be decoded; the worst-case escape expansion is
-8×. Multibyte text is measured by encoded bytes, not code points, so both
+8×. Named-entity decoding is also bounded by an aggregate depth-weighted trie
+work ceiling that fails closed with a catchable error on adversarial
+near-maximum-depth entity runs. Multibyte text is measured by encoded bytes, not code points, so both
 public inputs and attribute-value list totals cannot bypass the byte-oriented
-scanner budgets. Inputs beyond the byte limit are rejected. The entity table
-snapshot is built from persistent Redblue collections, and each lookup returns
-a fresh wrapper record without exposing mutable shared state, so private-helper
-callers cannot poison decoding or stripping for later calls. These caps keep
+scanner budgets. Inputs beyond the byte limit are rejected. The entity table is
+compiled into static immutable flat trie constants, and every decode returns
+fresh text without exposing a mutable module cache or shared table reference,
+so callers cannot poison decoding or stripping for later calls. These caps keep
 every scan bounded and linear, including inputs made mostly of entity
 references, comments, tags, or malformed markup.
 

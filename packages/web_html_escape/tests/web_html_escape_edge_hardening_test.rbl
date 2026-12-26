@@ -52,7 +52,13 @@ test "edge hardening: render_tag third-argument record requires render options"
         set edge_caught to yes
     end
     expect edge_caught to be yes
-    expect H.render_tag("div", nothing, "<i>", {escape: no}) to be "<div><i></div>"
+    set edge_unclosed_caught to no
+    try
+        H.render_tag("div", nothing, "<i>", {escape: no})
+    catch edge_unclosed_problem
+        set edge_unclosed_caught to yes
+    end
+    expect edge_unclosed_caught to be yes
 end
 
 test "edge hardening: attribute name length boundary is exact"

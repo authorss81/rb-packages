@@ -205,7 +205,13 @@ test "hardening: render_tag options and self-closing combinations"
         set hardening_record_caught to yes
     end
     expect hardening_record_caught to be yes
-    expect H.render_tag("div", {id: "x"}, "<b>", {raw: yes}) to be "<div id=\"x\"><b></div>"
+    set hardening_unclosed_raw_caught to no
+    try
+        H.render_tag("div", {id: "x"}, "<b>", {raw: yes})
+    catch hardening_unclosed_raw_problem
+        set hardening_unclosed_raw_caught to yes
+    end
+    expect hardening_unclosed_raw_caught to be yes
     expect H.render_tag("br", {id: "x"}, "ignored") to be "<br id=\"x\">"
     expect H.render_tag("br", {id: "x"}, nothing, {self_closing: yes}) to be "<br id=\"x\" />"
     expect H.render_tag("span", nothing, "") to be "<span></span>"
@@ -216,7 +222,13 @@ test "hardening: render_tag options and self-closing combinations"
         set hardening_self_close_caught to yes
     end
     expect hardening_self_close_caught to be yes
-    expect H.render_tag("span", nothing, "1 < 2", {escape_content: no}) to be "<span>1 < 2</span>"
+    set hardening_stray_lt_caught to no
+    try
+        H.render_tag("span", nothing, "1 < 2", {escape_content: no})
+    catch hardening_stray_lt_problem
+        set hardening_stray_lt_caught to yes
+    end
+    expect hardening_stray_lt_caught to be yes
     set hardening_escape_string_caught to no
     try
         H.render_tag("span", nothing, "1 < 2", {escape_content: "no"})

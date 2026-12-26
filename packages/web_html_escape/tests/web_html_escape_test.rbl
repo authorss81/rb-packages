@@ -49,8 +49,12 @@ end
 test "web_html_escape: unescape_html accepts legacy names without semicolons"
     import web_html_escape as H
     expect H.unescape_html("&amp &copy 2020 &notit;") to be "& © 2020 ¬it;"
+    expect H.unescape_html("&amp &copy 2020 &notit;", {context: "text"}) to be "& © 2020 ¬it;"
     expect H.unescape_html("&ampx") to be "&x"
     expect H.unescape_html("&AMP; &Aacute;") to be "& Á"
+    // Explicit attribute context keeps WHATWG's semicolon-less guard.
+    expect H.unescape_html("&amp &copy 2020 &notit;", {context: "attribute"}) to be "& © 2020 &notit;"
+    expect H.unescape_attr("&ampx") to be "&ampx"
 end
 
 test "web_html_escape: unescape_html handles multi-codepoint entities"
@@ -211,7 +215,13 @@ test "web_html_escape: render_tag rejects content records and supports explicit 
     end
     expect web_raw_record_caught to be yes
     expect H.render_tag("div", {id: "x"}, "<b>raw</b>", {raw: yes}) to be "<div id=\"x\"><b>raw</b></div>"
-    expect H.render_tag("div", nothing, "1 < 2", {escape_content: no}) to be "<div>1 < 2</div>"
+    set web_raw_stray_lt_caught to no
+    try
+        H.render_tag("div", nothing, "1 < 2", {escape_content: no})
+    catch web_raw_stray_lt_problem
+        set web_raw_stray_lt_caught to yes
+    end
+    expect web_raw_stray_lt_caught to be yes
     expect H.render_tag("div", nothing, "1 < 2", {raw: no}) to be "<div>1 &lt; 2</div>"
 end
 
