@@ -55,6 +55,19 @@ test "finite residual survives alongside an overflowing term group"
     expect math.abs(reverse / 1e8 - 1) < 0.000000001 to be yes
 end
 
+test "overflowing and finite dot terms cancel exactly without false overflow"
+    import ai_cosine_similarity to C
+    set huge to math.pow(2, 1023)
+    set first to [huge, huge, huge, huge, huge]
+    set second to [4, -1, -1, -1, -1]
+    expect C.dot_product(first, second) to be 0
+    expect C.dot_product(second, first) to be 0
+    set residual_left to [huge, huge, huge, huge, huge, 1e-300]
+    set residual_right to [4, -1, -1, -1, -1, 1e308]
+    set mixed to C.dot_product(residual_left, residual_right)
+    expect math.abs(mixed / 1e8 - 1) < 0.000000001 to be yes
+end
+
 test "oversized queries are rejected before any candidate scoring"
     import ai_cosine_similarity to C
     set query to []

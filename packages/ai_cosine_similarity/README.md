@@ -29,11 +29,12 @@ work bound. Component work is charged pre-emptively and explicitly for every
 pass: query components twice (scale and norm), each candidate component three
 times for preparation (scale, norm, and dot, even for candidates later
 discarded by a limit), and each returned result's components once more for the
-normalized output vector. Record field-key scans are materialized once and
-charged to the same budget, as is sort work (two comparator keys per
-comparison). Options key scans are cached once per call. `rank_by_score`
-validates limits and candidate counts before preparing the query, and scales the
-query once before scoring candidates.
+normalized output vector. Candidate, score, and options records are queried
+only for their documented fixed field names instead of materializing every key;
+each fixed-field probe is charged to the same budget, as is sort work (two
+comparator keys per comparison). `rank_by_score` validates limits and candidate
+counts before preparing the query, and scales the query once before scoring
+candidates.
 
 Norm and cosine calculations scale by the largest component magnitude first, so
 very large and very small finite inputs do not overflow or underflow
@@ -150,11 +151,12 @@ prefixed error. In both modes the query/score list is validated before the
 result is computed, so an empty raw score list returns `[]` while an empty
 vector query raises an error.
 
-Ranking work is bounded across vector components, record field-key scans,
-options key scans, and sorting cost. Candidate record and options keys are
-materialized and cached once per record and charged before field scanning to the
+Ranking work is bounded across vector components, fixed-field record probes,
+and sorting cost. Candidate, score, and options records are probed only for
+their documented fixed field names via caught field lookups instead of
+materializing the entire key set, and each probe is charged pre-emptively to the
 same `ACS_MAX_RANK_WORK` budget as vector components and sort work, so
-adversarial records with many fields cannot bypass the limit. Ranking ties use
+adversarial records with many fields cannot exhaust work ahead of enforcement. Ranking ties use
 an explicit composite merge-sort comparator that orders by descending numeric
 score and then ascending numeric original index, so equal scores keep input
 order deterministically without depending on sort stability or stringified
@@ -178,17 +180,21 @@ error:
 - a dot product or norm outside the finite number range
 - a candidate that is neither a vector nor a record with a non-`nothing` vector field
 - a candidate alias present with an invalid (non-list or non-numeric) value
-- more than 131,072 candidates, or ranking work (components, record key scans, and sort work) above 1,048,576 units
+- more than 131,072 candidates, or ranking work (components, fixed-field record probes, and sort work) above 1,048,576 units
 - a candidate vector whose length differs from the query
 - a negative or fractional limit, a non-number/non-finite limit, or an invalid options value
 - a scored candidate without a numeric score
 - `nothing` as `candidates` in `rank_by_score` without an explicit `{mode: "score"}` option
 
-Every validation failure goes through a package failure helper that raises
-through Redblue's assertion path and uses an unconditional runtime index error
-as a defensive guard, so error paths remain fail-closed even if a host compiles
-assertions out. Validation helper results are consumed rather than discarded,
-and error helpers never return a guard value as a successful result.
+All implementation helpers are closure-local inside the exported module rather
+than module-level functions, so callers cannot invoke internal validation or
+abort helpers directly through the import namespace. Every validation failure
+goes through a bounded package failure helper that first raises through
+Redblue's assertion path with the package prefix and then falls through a
+chain of independent fail-closed barriers (text-to-number conversion, division
+by zero, an out-of-domain math call, and bounds-checked list indexing) if a
+host compiles assertions out. The barrier has no recursion or loops, and error
+helpers never return a sentinel as a successful result.
 
 Invalid limit values use distinct messages: non-number/non-finite shapes report
 `limit must be a non-negative finite whole number`, negative numbers report
@@ -221,6 +227,10 @@ rb test tests/ai_cosine_similarity_stress_test.rbl
 rb test tests/ai_cosine_similarity_slice4_hardening_test.rbl
 rb test tests/ai_cosine_similarity_review_hardening_test.rbl
 rb test tests/ai_cosine_similarity_slice5_review_fixes_test.rbl
+rb test tests/ai_cosine_similarity_slice6_requeue_edge_test.rbl
+rb test tests/ai_cosine_similarity_slice7_hostile_runtime_test.rbl
+rb test tests/ai_cosine_similarity_slice8_review_fixes_test.rbl
+rb test tests/ai_cosine_similarity_slice9_review_fixes_test.rbl
 ```
 
 ## Attribution

@@ -106,7 +106,7 @@ test "candidate and score error messages are specific and prefixed"
     catch error of Runtime failure
         set zero_candidate_message to failure.message
     end
-    expect contains(zero_candidate_message, "cannot normalize a zero vector") to be yes
+    expect contains(zero_candidate_message, "cosine similarity is undefined for a zero vector") to be yes
     set zero_query_message to ""
     try
         C.rank_by_score([0, 0], [[1, 0]])
@@ -438,7 +438,7 @@ test "adversarial record key scans are bounded and cached"
     expect small_ranked[0].score to be 1
     set huge to []
     set index to 0
-    while index < 16000
+    while index < 30000
         append("huge", noisy)
         set index to index + 1
     end
@@ -450,6 +450,25 @@ test "adversarial record key scans are bounded and cached"
     end
     expect contains(message, "total work limit of 1048576") to be yes
     expect length(C.rank_by_score([1, 0], [noisy])) to be 1
+    // A single oversized record must not materialize its entire key set: fixed
+    // alias probes stay O(1) and are charged pre-emptively independent of the
+    // record's key count, so a tight remaining budget is still satisfied.
+    set mega_names to []
+    set mega_values to []
+    set index to 0
+    while index < 10000
+        append("mega_names", "k" + to_text(index))
+        append("mega_values", 1)
+        set index to index + 1
+    end
+    append("mega_names", "vector")
+    append("mega_values", [1, 0])
+    set mega_record to collections.namedtuple(mega_names, mega_values)
+    set mega_ranked to C.rank_by_score([1, 0], [mega_record])
+    expect length(mega_ranked) to be 1
+    expect mega_ranked[0].index to be 0
+    expect math.abs(mega_ranked[0].score - 1) < 0.000000001 to be yes
+    expect mega_ranked[0].vector to be [1, 0]
 end
 
 test "score ranking charges record key scans and sort work against the limit"
@@ -457,7 +476,7 @@ test "score ranking charges record key scans and sort work against the limit"
     set noisy_score to {k00: 1, k01: 1, k02: 1, k03: 1, k04: 1, k05: 1, k06: 1, k07: 1, k08: 1, k09: 1, k10: 1, k11: 1, k12: 1, k13: 1, k14: 1, k15: 1, k16: 1, k17: 1, k18: 1, k19: 1, score: 0.5}
     set huge to []
     set index to 0
-    while index < 14000
+    while index < 32000
         append("huge", noisy_score)
         set index to index + 1
     end
@@ -494,13 +513,12 @@ test "exact max-size vector ranking and exact work-limit ranking succeed"
     set single to C.rank_by_score(long, [long], {limit: 1})
     expect length(single) to be 1
     expect math.abs(single[0].score - 1) < 0.000000001 to be yes
-    // Exact weighted work for query (2L), 12 equal-length candidates of 26884
-    // components at 3L prep each, one returned output pass (L), doubled sort
-    // charge for 12 items (2*12*4), and 4 units for the one-key options record:
-    // 4 + 3*26884 + 3*12*26884 + 2*12*4 = 1048576.
+    // Exact weighted work for query (2L), 12 equal-length candidates of 26212
+    // components at 3L prep each, two returned output passes (2L), and doubled
+    // sort charge for 12 items (2*12*4): 2L + 3*12*L + 2L + 96 = 1048576.
     set template to []
     set index to 0
-    while index < 26884
+    while index < 26212
         append("template", 1)
         set index to index + 1
     end
@@ -510,14 +528,14 @@ test "exact max-size vector ranking and exact work-limit ranking succeed"
         append("corpus", template)
         set index to index + 1
     end
-    set ranked to C.rank_by_score(template, corpus, {limit: 1})
-    expect length(ranked) to be 1
+    set ranked to C.rank_by_score(template, corpus, 2)
+    expect length(ranked) to be 2
     expect math.abs(ranked[0].score - 1) < 0.000000001 to be yes
-    expect length(ranked[0].vector) to be 26884
+    expect length(ranked[0].vector) to be 26212
     append("corpus", template)
     set over_message to ""
     try
-        C.rank_by_score(template, corpus, {limit: 1})
+        C.rank_by_score(template, corpus, 2)
     catch error of Runtime failure
         set over_message to failure.message
     end

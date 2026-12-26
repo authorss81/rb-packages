@@ -37,6 +37,22 @@ test "dot_product handles very small finite products"
     expect C.dot_product([1e200, 1e200], [1e-200, 1e-200]) to be 2
 end
 
+test "dot_product preserves representable aggregate sums of underflowed products"
+    import ai_cosine_similarity to C
+    set left to []
+    set right to []
+    set index to 0
+    while index < 131072
+        append("left", 1e-162)
+        append("right", 1e-162)
+        set index to index + 1
+    end
+    set result to C.dot_product(left, right)
+    expect result > 0 to be yes
+    set expected to (131072 * 1e-162) * 1e-162
+    expect math.abs(result - expected) / expected < 0.000000001 to be yes
+end
+
 test "dot_product handles large finite values"
     import ai_cosine_similarity to C
     set result to C.dot_product([1e150, -1e150], [1e150, -1e150])
