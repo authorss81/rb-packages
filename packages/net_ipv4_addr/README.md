@@ -1,17 +1,20 @@
 # net_ipv4_addr
 
 Pure-Redblue IPv4 address utilities for parsing dotted-decimal text, converting
-between addresses and unsigned 32-bit integers, and recognizing private,
-loopback, and link-local ranges.
+between addresses and unsigned 32-bit integers, and recognizing non-global and
+special-use ranges.
 
 ## API
 
 ### `parse_ipv4(address)`
 
-Parses strict dotted-decimal text into a list of four integer octets. Surrounding
-whitespace is trimmed. Each octet must be a decimal number from `0` to `255`
-with no leading zero (except the single digit `0`), and exactly four octets are
-required. Invalid input returns `nothing`.
+Parses strict dotted-decimal text into a list of four integer octets. Only ASCII
+space (`0x20`) padding at the outer edges is accepted; tabs, newlines, other
+control characters, NBSP, BOM, and Unicode whitespace are rejected. Raw input
+longer than 31 characters is rejected before trimming or splitting. Each octet
+must be a decimal number from `0` to `255` with no leading zero (except the
+single digit `0`), and exactly four octets are required. Invalid input returns
+`nothing`.
 
 ```redblue
 say net_ipv4_addr.parse_ipv4("192.168.1.10")
@@ -50,14 +53,23 @@ say net_ipv4_addr.u32_to_ipv4(4294967295)
 
 ### `is_private_ipv4(value)`
 
-Returns `yes` when the address is in an RFC 1918 private range (`10.0.0.0/8`,
-`172.16.0.0/12`, or `192.168.0.0/16`), the loopback range (`127.0.0.0/8`), or
-the link-local range (`169.254.0.0/16`). The input takes the same forms as
-`ipv4_to_u32`. Invalid input returns `no`.
+Returns `yes` when the address is non-global or special-use: RFC 1918 private
+ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), loopback
+(`127.0.0.0/8`), link-local (`169.254.0.0/16`), this-host (`0.0.0.0/8`), CGNAT
+(`100.64.0.0/10`, including `100.100.100.200`), IETF protocol assignments
+(`192.0.0.0/24`), documentation (`192.0.2.0/24`, `198.51.100.0/24`,
+`203.0.113.0/24`), 6to4 relay (`192.88.99.0/24`), benchmarking
+(`198.18.0.0/15`), multicast (`224.0.0.0/4`), and reserved (`240.0.0.0/4`,
+including `255.255.255.255`). The input takes the same forms as `ipv4_to_u32`.
+Returns `nothing` for malformed or unparseable input (distinct from `no`, which
+means a valid globally routable address), so callers must not treat malformed
+input as public. Compare explicitly with `is yes` / `is no` if an allowlist
+decision depends on the result.
 
 ```redblue
 say net_ipv4_addr.is_private_ipv4("10.1.2.3")    // yes
 say net_ipv4_addr.is_private_ipv4("8.8.8.8")     // no
+say net_ipv4_addr.is_private_ipv4("not-an-ip")   // nothing
 say net_ipv4_addr.is_private_ipv4(3232235786)    // yes
 ```
 
