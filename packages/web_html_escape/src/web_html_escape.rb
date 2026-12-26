@@ -2606,6 +2606,10 @@ module web_html_escape
             give back ""
         end
         if is_text(whe_text_bounded_arg_value) then
+            if length(whe_text_bounded_arg_value) > whe_text_bounded_arg_limit then
+                _whe_fail(whe_text_bounded_arg_label + " exceeds the maximum byte length of " + to_text(whe_text_bounded_arg_limit))
+                give back ""
+            end
             if length(bytes.from_text(whe_text_bounded_arg_value)) > whe_text_bounded_arg_limit then
                 _whe_fail(whe_text_bounded_arg_label + " exceeds the maximum byte length of " + to_text(whe_text_bounded_arg_limit))
                 give back ""
@@ -2665,6 +2669,10 @@ module web_html_escape
             give back no
         end
         if is_text(whe_strict_bool_arg_value) then
+            if length(whe_strict_bool_arg_value) > WHE_MAX_OPTION_TEXT then
+                _whe_fail(whe_strict_bool_arg_label + " option text exceeds the maximum byte length of " + to_text(WHE_MAX_OPTION_TEXT))
+                give back no
+            end
             if length(bytes.from_text(whe_strict_bool_arg_value)) > WHE_MAX_OPTION_TEXT then
                 _whe_fail(whe_strict_bool_arg_label + " option text exceeds the maximum byte length of " + to_text(WHE_MAX_OPTION_TEXT))
                 give back no
@@ -2709,6 +2717,10 @@ module web_html_escape
         for each whe_vok_key in whe_vok_keys
             if not is_text(whe_vok_key) then
                 _whe_fail(whe_validate_option_keys_arg_label + " option keys must be text")
+                give back no
+            end
+            if length(whe_vok_key) > WHE_MAX_OPTION_KEY_LENGTH then
+                _whe_fail(whe_validate_option_keys_arg_label + " option key exceeds the maximum byte length of " + to_text(WHE_MAX_OPTION_KEY_LENGTH))
                 give back no
             end
             if length(bytes.from_text(whe_vok_key)) > WHE_MAX_OPTION_KEY_LENGTH then
@@ -3135,6 +3147,15 @@ module web_html_escape
         set whe_unescape_output to []
         set whe_unescape_index to 0
         set whe_unescape_work to 0
+        // Per-call memo for the last complete semicolon-terminated named
+        // entity token. This is local immutable state (no module cache) and
+        // keeps maximum-length repeated entity inputs linear and fast while
+        // preserving exact work accounting.
+        set whe_unescape_last_token to []
+        set whe_unescape_last_value to nothing
+        set whe_unescape_last_work to 0
+        set whe_unescape_last_depth to 0
+        set whe_unescape_last_stop_len to 0
         while whe_unescape_index < whe_unescape_total
             set whe_unescape_byte to whe_unescape_bytes[whe_unescape_index]
             if whe_unescape_byte is not 38 then
@@ -3146,9 +3167,48 @@ module web_html_escape
                     if whe_unescape_bytes[whe_unescape_index + 1] is 35 then
                         set whe_unescape_entity to _whe_numeric_entity(whe_unescape_bytes, whe_unescape_index)
                     else
-                        set whe_unescape_entity to _whe_named_entity(whe_unescape_bytes, whe_unescape_index, whe_unescape_attribute_context)
+                        set whe_unescape_cache_hit to no
+                        if whe_unescape_last_value is not nothing and whe_unescape_last_stop_len > 0 then
+                            if whe_unescape_index + whe_unescape_last_stop_len <= whe_unescape_total then
+                                set whe_unescape_cache_hit to yes
+                                set whe_unescape_cache_pos to 0
+                                while whe_unescape_cache_pos < whe_unescape_last_stop_len
+                                    if whe_unescape_bytes[whe_unescape_index + whe_unescape_cache_pos] is not whe_unescape_last_token[whe_unescape_cache_pos] then
+                                        set whe_unescape_cache_hit to no
+                                        break
+                                    end
+                                    set whe_unescape_cache_pos to whe_unescape_cache_pos + 1
+                                end
+                            end
+                        end
+                        if whe_unescape_cache_hit then
+                            set whe_unescape_entity to {value: whe_unescape_last_value, stop: whe_unescape_index + whe_unescape_last_stop_len, work: whe_unescape_last_work, depth: whe_unescape_last_depth}
+                        else
+                            set whe_unescape_entity to _whe_named_entity(whe_unescape_bytes, whe_unescape_index, whe_unescape_attribute_context)
+                            if whe_unescape_entity.value is not nothing and whe_unescape_entity.stop > whe_unescape_index and whe_unescape_bytes[whe_unescape_entity.stop - 1] is 59 then
+                                set whe_unescape_last_stop_len to whe_unescape_entity.stop - whe_unescape_index
+                                set whe_unescape_last_value to whe_unescape_entity.value
+                                set whe_unescape_last_work to whe_unescape_entity.work
+                                set whe_unescape_last_depth to whe_unescape_entity.depth
+                                set whe_unescape_last_token to []
+                                set whe_unescape_token_pos to 0
+                                while whe_unescape_token_pos < whe_unescape_last_stop_len
+                                    append("whe_unescape_last_token", whe_unescape_bytes[whe_unescape_index + whe_unescape_token_pos])
+                                    set whe_unescape_token_pos to whe_unescape_token_pos + 1
+                                end
+                            end
+                        end
                         set whe_unescape_depth to whe_unescape_entity.depth
-                        set whe_unescape_cost to whe_unescape_entity.work + whe_unescape_depth * whe_unescape_depth * whe_unescape_depth
+                        // Only failed/deep-prefix scans carry the cubic
+                        // penalty; valid decoded entities are charged their
+                        // actual comparisons plus depth so a maximum-length
+                        // input of repeated valid references (for example
+                        // "&fjlig;" at 1.6 MB) always decodes within budget.
+                        set whe_unescape_weight to whe_unescape_depth
+                        if whe_unescape_entity.value is nothing then
+                            set whe_unescape_weight to whe_unescape_depth * whe_unescape_depth * whe_unescape_depth
+                        end
+                        set whe_unescape_cost to whe_unescape_entity.work + whe_unescape_weight
                         set whe_unescape_work to whe_unescape_work + whe_unescape_cost
                         if whe_unescape_work > WHE_MAX_UNESCAPE_WORK then
                             _whe_fail("unescape_html entity decode work exceeds the maximum of " + to_text(WHE_MAX_UNESCAPE_WORK))
@@ -3556,180 +3616,180 @@ module web_html_escape
         // lists end at an unparenthesized comma. Ping/archive use a flat
         // whitespace/comma-separated URL list. Any ambiguous or unsupported
         // shape fails closed.
-        set whe_url_list_bytes to bytes.from_text(whe_dangerous_url_list_tokens_arg_value)
-        set whe_url_list_work to length(whe_url_list_bytes) + 1
-        if whe_url_list_work > whe_dangerous_url_list_tokens_arg_budget then
-            give back {dangerous: yes, work: whe_url_list_work}
+        set whe_url_list_tokens_bytes to bytes.from_text(whe_dangerous_url_list_tokens_arg_value)
+        set whe_url_list_tokens_work to length(whe_url_list_tokens_bytes) + 1
+        if whe_url_list_tokens_work > whe_dangerous_url_list_tokens_arg_budget then
+            give back {dangerous: yes, work: whe_url_list_tokens_work}
         end
-        set whe_url_list_total to length(whe_url_list_bytes)
-        set whe_url_list_index to 0
+        set whe_url_list_tokens_total to length(whe_url_list_tokens_bytes)
+        set whe_url_list_tokens_index to 0
         if not whe_dangerous_url_list_tokens_arg_srcset then
-            set whe_url_list_flat_token to []
-            while whe_url_list_index <= whe_url_list_total
-                set whe_url_list_flat_done to whe_url_list_index >= whe_url_list_total
-                set whe_url_list_flat_sep to yes
-                if not whe_url_list_flat_done then
-                    set whe_url_list_flat_byte to whe_url_list_bytes[whe_url_list_index]
-                    if whe_url_list_flat_byte is 44 or _whe_is_space_byte(whe_url_list_flat_byte) then
-                        set whe_url_list_flat_sep to yes
+            set whe_url_list_tokens_flat_token to []
+            while whe_url_list_tokens_index <= whe_url_list_tokens_total
+                set whe_url_list_tokens_flat_done to whe_url_list_tokens_index >= whe_url_list_tokens_total
+                set whe_url_list_tokens_flat_sep to yes
+                if not whe_url_list_tokens_flat_done then
+                    set whe_url_list_tokens_flat_byte to whe_url_list_tokens_bytes[whe_url_list_tokens_index]
+                    if whe_url_list_tokens_flat_byte is 44 or _whe_is_space_byte(whe_url_list_tokens_flat_byte) then
+                        set whe_url_list_tokens_flat_sep to yes
                     else
-                        set whe_url_list_flat_sep to no
+                        set whe_url_list_tokens_flat_sep to no
                     end
                 end
-                if whe_url_list_flat_sep then
-                    if length(whe_url_list_flat_token) > 0 then
-                        set whe_url_list_remaining to whe_dangerous_url_list_tokens_arg_budget - whe_url_list_work
-                        if whe_url_list_remaining <= 0 then
-                            give back {dangerous: yes, work: whe_url_list_work}
+                if whe_url_list_tokens_flat_sep then
+                    if length(whe_url_list_tokens_flat_token) > 0 then
+                        set whe_url_list_tokens_remaining to whe_dangerous_url_list_tokens_arg_budget - whe_url_list_tokens_work
+                        if whe_url_list_tokens_remaining <= 0 then
+                            give back {dangerous: yes, work: whe_url_list_tokens_work}
                         end
-                        set whe_url_list_result to _whe_url_analyze_scalar(bytes.text(whe_url_list_flat_token), whe_url_list_remaining)
-                        set whe_url_list_work to whe_url_list_work + whe_url_list_result.work
-                        if whe_url_list_result.dangerous or whe_url_list_work > whe_dangerous_url_list_tokens_arg_budget then
-                            give back {dangerous: yes, work: whe_url_list_work}
+                        set whe_url_list_tokens_result to _whe_url_analyze_scalar(bytes.text(whe_url_list_tokens_flat_token), whe_url_list_tokens_remaining)
+                        set whe_url_list_tokens_work to whe_url_list_tokens_work + whe_url_list_tokens_result.work
+                        if whe_url_list_tokens_result.dangerous or whe_url_list_tokens_work > whe_dangerous_url_list_tokens_arg_budget then
+                            give back {dangerous: yes, work: whe_url_list_tokens_work}
                         end
-                        set whe_url_list_flat_token to []
+                        set whe_url_list_tokens_flat_token to []
                     end
                 else
-                    append("whe_url_list_flat_token", whe_url_list_flat_byte)
+                    append("whe_url_list_tokens_flat_token", whe_url_list_tokens_flat_byte)
                 end
-                set whe_url_list_index to whe_url_list_index + 1
+                set whe_url_list_tokens_index to whe_url_list_tokens_index + 1
             end
-            give back {dangerous: no, work: whe_url_list_work}
+            give back {dangerous: no, work: whe_url_list_tokens_work}
         end
-        while whe_url_list_index < whe_url_list_total
-            set whe_url_list_byte to whe_url_list_bytes[whe_url_list_index]
-            if _whe_is_space_byte(whe_url_list_byte) or whe_url_list_byte is 44 then
-                set whe_url_list_index to whe_url_list_index + 1
+        while whe_url_list_tokens_index < whe_url_list_tokens_total
+            set whe_url_list_tokens_byte to whe_url_list_tokens_bytes[whe_url_list_tokens_index]
+            if _whe_is_space_byte(whe_url_list_tokens_byte) or whe_url_list_tokens_byte is 44 then
+                set whe_url_list_tokens_index to whe_url_list_tokens_index + 1
             else
-                set whe_url_list_token to []
-                set whe_url_list_token_bad to no
-                set whe_url_list_token_done to no
-                while not whe_url_list_token_done
-                    if whe_url_list_index >= whe_url_list_total then
-                        set whe_url_list_token_done to yes
-                    else if _whe_is_space_byte(whe_url_list_bytes[whe_url_list_index]) then
-                        set whe_url_list_token_done to yes
+                set whe_url_list_tokens_token to []
+                set whe_url_list_tokens_token_bad to no
+                set whe_url_list_tokens_token_done to no
+                while not whe_url_list_tokens_token_done
+                    if whe_url_list_tokens_index >= whe_url_list_tokens_total then
+                        set whe_url_list_tokens_token_done to yes
+                    else if _whe_is_space_byte(whe_url_list_tokens_bytes[whe_url_list_tokens_index]) then
+                        set whe_url_list_tokens_token_done to yes
                     else
-                        set whe_url_list_token_byte to whe_url_list_bytes[whe_url_list_index]
-                        if whe_url_list_token_byte < 32 or whe_url_list_token_byte is 127 then
-                            set whe_url_list_token_bad to yes
+                        set whe_url_list_tokens_token_byte to whe_url_list_tokens_bytes[whe_url_list_tokens_index]
+                        if whe_url_list_tokens_token_byte < 32 or whe_url_list_tokens_token_byte is 127 then
+                            set whe_url_list_tokens_token_bad to yes
                         end
-                        append("whe_url_list_token", whe_url_list_token_byte)
-                        set whe_url_list_index to whe_url_list_index + 1
+                        append("whe_url_list_tokens_token", whe_url_list_tokens_token_byte)
+                        set whe_url_list_tokens_index to whe_url_list_tokens_index + 1
                     end
                 end
-                set whe_url_list_url_len to length(whe_url_list_token)
-                set whe_url_list_had_comma to no
-                while whe_url_list_url_len > 0 and whe_url_list_token[whe_url_list_url_len - 1] is 44
-                    set whe_url_list_url_len to whe_url_list_url_len - 1
-                    set whe_url_list_had_comma to yes
+                set whe_url_list_tokens_url_len to length(whe_url_list_tokens_token)
+                set whe_url_list_tokens_had_comma to no
+                while whe_url_list_tokens_url_len > 0 and whe_url_list_tokens_token[whe_url_list_tokens_url_len - 1] is 44
+                    set whe_url_list_tokens_url_len to whe_url_list_tokens_url_len - 1
+                    set whe_url_list_tokens_had_comma to yes
                 end
-                if whe_url_list_token_bad then
-                    give back {dangerous: yes, work: whe_url_list_work}
+                if whe_url_list_tokens_token_bad then
+                    give back {dangerous: yes, work: whe_url_list_tokens_work}
                 end
-                if whe_url_list_url_len > 0 then
-                    set whe_url_list_url_bytes to []
-                    set whe_url_list_copy_index to 0
-                    while whe_url_list_copy_index < whe_url_list_url_len
-                        append("whe_url_list_url_bytes", whe_url_list_token[whe_url_list_copy_index])
-                        set whe_url_list_copy_index to whe_url_list_copy_index + 1
+                if whe_url_list_tokens_url_len > 0 then
+                    set whe_url_list_tokens_url_bytes to []
+                    set whe_url_list_tokens_copy_index to 0
+                    while whe_url_list_tokens_copy_index < whe_url_list_tokens_url_len
+                        append("whe_url_list_tokens_url_bytes", whe_url_list_tokens_token[whe_url_list_tokens_copy_index])
+                        set whe_url_list_tokens_copy_index to whe_url_list_tokens_copy_index + 1
                     end
-                    set whe_url_list_remaining to whe_dangerous_url_list_tokens_arg_budget - whe_url_list_work
-                    if whe_url_list_remaining <= 0 then
-                        give back {dangerous: yes, work: whe_url_list_work}
+                    set whe_url_list_tokens_remaining to whe_dangerous_url_list_tokens_arg_budget - whe_url_list_tokens_work
+                    if whe_url_list_tokens_remaining <= 0 then
+                        give back {dangerous: yes, work: whe_url_list_tokens_work}
                     end
-                    set whe_url_list_result to _whe_url_analyze_scalar(bytes.text(whe_url_list_url_bytes), whe_url_list_remaining)
-                    set whe_url_list_work to whe_url_list_work + whe_url_list_result.work
-                    if whe_url_list_result.dangerous or whe_url_list_work > whe_dangerous_url_list_tokens_arg_budget then
-                        give back {dangerous: yes, work: whe_url_list_work}
+                    set whe_url_list_tokens_result to _whe_url_analyze_scalar(bytes.text(whe_url_list_tokens_url_bytes), whe_url_list_tokens_remaining)
+                    set whe_url_list_tokens_work to whe_url_list_tokens_work + whe_url_list_tokens_result.work
+                    if whe_url_list_tokens_result.dangerous or whe_url_list_tokens_work > whe_dangerous_url_list_tokens_arg_budget then
+                        give back {dangerous: yes, work: whe_url_list_tokens_work}
                     end
                     // Commas are legal inside srcset URLs, but validators and
                     // older parsers disagree about them. Fail closed if any
                     // comma-delimited segment looks dangerous or ambiguous.
-                    set whe_url_list_seg_start to 0
-                    set whe_url_list_has_comma to no
-                    set whe_url_list_scan to 0
-                    while whe_url_list_scan <= whe_url_list_url_len
-                        set whe_url_list_scan_end to whe_url_list_scan >= whe_url_list_url_len
-                        set whe_url_list_scan_sep to whe_url_list_scan_end
-                        if not whe_url_list_scan_end then
-                            if whe_url_list_url_bytes[whe_url_list_scan] is 44 then
-                                set whe_url_list_scan_sep to yes
+                    set whe_url_list_tokens_seg_start to 0
+                    set whe_url_list_tokens_has_comma to no
+                    set whe_url_list_tokens_scan to 0
+                    while whe_url_list_tokens_scan <= whe_url_list_tokens_url_len
+                        set whe_url_list_tokens_scan_end to whe_url_list_tokens_scan >= whe_url_list_tokens_url_len
+                        set whe_url_list_tokens_scan_sep to whe_url_list_tokens_scan_end
+                        if not whe_url_list_tokens_scan_end then
+                            if whe_url_list_tokens_url_bytes[whe_url_list_tokens_scan] is 44 then
+                                set whe_url_list_tokens_scan_sep to yes
                             end
                         end
-                        if whe_url_list_scan_sep then
-                            set whe_url_list_has_comma to yes
-                            if whe_url_list_scan > whe_url_list_seg_start then
-                                set whe_url_list_seg to []
-                                set whe_url_list_seg_index to whe_url_list_seg_start
-                                while whe_url_list_seg_index < whe_url_list_scan
-                                    append("whe_url_list_seg", whe_url_list_url_bytes[whe_url_list_seg_index])
-                                    set whe_url_list_seg_index to whe_url_list_seg_index + 1
+                        if whe_url_list_tokens_scan_sep then
+                            set whe_url_list_tokens_has_comma to yes
+                            if whe_url_list_tokens_scan > whe_url_list_tokens_seg_start then
+                                set whe_url_list_tokens_seg to []
+                                set whe_url_list_tokens_seg_index to whe_url_list_tokens_seg_start
+                                while whe_url_list_tokens_seg_index < whe_url_list_tokens_scan
+                                    append("whe_url_list_tokens_seg", whe_url_list_tokens_url_bytes[whe_url_list_tokens_seg_index])
+                                    set whe_url_list_tokens_seg_index to whe_url_list_tokens_seg_index + 1
                                 end
-                                set whe_url_list_remaining to whe_dangerous_url_list_tokens_arg_budget - whe_url_list_work
-                                if whe_url_list_remaining <= 0 then
-                                    give back {dangerous: yes, work: whe_url_list_work}
+                                set whe_url_list_tokens_remaining to whe_dangerous_url_list_tokens_arg_budget - whe_url_list_tokens_work
+                                if whe_url_list_tokens_remaining <= 0 then
+                                    give back {dangerous: yes, work: whe_url_list_tokens_work}
                                 end
-                                set whe_url_list_seg_result to _whe_url_analyze_scalar(bytes.text(whe_url_list_seg), whe_url_list_remaining)
-                                set whe_url_list_work to whe_url_list_work + whe_url_list_seg_result.work
-                                if whe_url_list_seg_result.dangerous or whe_url_list_work > whe_dangerous_url_list_tokens_arg_budget then
-                                    give back {dangerous: yes, work: whe_url_list_work}
+                                set whe_url_list_tokens_seg_result to _whe_url_analyze_scalar(bytes.text(whe_url_list_tokens_seg), whe_url_list_tokens_remaining)
+                                set whe_url_list_tokens_work to whe_url_list_tokens_work + whe_url_list_tokens_seg_result.work
+                                if whe_url_list_tokens_seg_result.dangerous or whe_url_list_tokens_work > whe_dangerous_url_list_tokens_arg_budget then
+                                    give back {dangerous: yes, work: whe_url_list_tokens_work}
                                 end
                             end
-                            set whe_url_list_seg_start to whe_url_list_scan + 1
+                            set whe_url_list_tokens_seg_start to whe_url_list_tokens_scan + 1
                         end
-                        set whe_url_list_scan to whe_url_list_scan + 1
+                        set whe_url_list_tokens_scan to whe_url_list_tokens_scan + 1
                     end
                 end
-                if not whe_url_list_had_comma then
-                    set whe_url_list_parens to 0
-                    set whe_url_list_desc_bad to no
-                    set whe_url_list_desc_done to no
-                    while whe_url_list_index < whe_url_list_total and not whe_url_list_desc_done and not whe_url_list_desc_bad
-                        set whe_url_list_desc_byte to whe_url_list_bytes[whe_url_list_index]
-                        if whe_url_list_desc_byte is 44 and whe_url_list_parens is 0 then
-                            set whe_url_list_index to whe_url_list_index + 1
-                            set whe_url_list_desc_done to yes
-                        else if whe_url_list_desc_byte is 40 then
-                            set whe_url_list_parens to whe_url_list_parens + 1
-                            set whe_url_list_index to whe_url_list_index + 1
-                        else if whe_url_list_desc_byte is 41 then
-                            if whe_url_list_parens is 0 then
-                                set whe_url_list_desc_bad to yes
+                if not whe_url_list_tokens_had_comma then
+                    set whe_url_list_tokens_parens to 0
+                    set whe_url_list_tokens_desc_bad to no
+                    set whe_url_list_tokens_desc_done to no
+                    while whe_url_list_tokens_index < whe_url_list_tokens_total and not whe_url_list_tokens_desc_done and not whe_url_list_tokens_desc_bad
+                        set whe_url_list_tokens_desc_byte to whe_url_list_tokens_bytes[whe_url_list_tokens_index]
+                        if whe_url_list_tokens_desc_byte is 44 and whe_url_list_tokens_parens is 0 then
+                            set whe_url_list_tokens_index to whe_url_list_tokens_index + 1
+                            set whe_url_list_tokens_desc_done to yes
+                        else if whe_url_list_tokens_desc_byte is 40 then
+                            set whe_url_list_tokens_parens to whe_url_list_tokens_parens + 1
+                            set whe_url_list_tokens_index to whe_url_list_tokens_index + 1
+                        else if whe_url_list_tokens_desc_byte is 41 then
+                            if whe_url_list_tokens_parens is 0 then
+                                set whe_url_list_tokens_desc_bad to yes
                             else
-                                set whe_url_list_parens to whe_url_list_parens - 1
-                                set whe_url_list_index to whe_url_list_index + 1
+                                set whe_url_list_tokens_parens to whe_url_list_tokens_parens - 1
+                                set whe_url_list_tokens_index to whe_url_list_tokens_index + 1
                             end
-                        else if whe_url_list_desc_byte is 44 then
-                            set whe_url_list_index to whe_url_list_index + 1
+                        else if whe_url_list_tokens_desc_byte is 44 then
+                            set whe_url_list_tokens_index to whe_url_list_tokens_index + 1
                         else
-                            set whe_url_list_desc_valid to no
-                            if whe_url_list_desc_byte >= 48 and whe_url_list_desc_byte <= 57 then
-                                set whe_url_list_desc_valid to yes
-                            else if whe_url_list_desc_byte >= 65 and whe_url_list_desc_byte <= 90 then
-                                set whe_url_list_desc_valid to yes
-                            else if whe_url_list_desc_byte >= 97 and whe_url_list_desc_byte <= 122 then
-                                set whe_url_list_desc_valid to yes
-                            else if whe_url_list_desc_byte is 43 or whe_url_list_desc_byte is 45 or whe_url_list_desc_byte is 46 or whe_url_list_desc_byte is 32 or whe_url_list_desc_byte is 9 or whe_url_list_desc_byte is 10 or whe_url_list_desc_byte is 12 or whe_url_list_desc_byte is 13 then
-                                set whe_url_list_desc_valid to yes
+                            set whe_url_list_tokens_desc_valid to no
+                            if whe_url_list_tokens_desc_byte >= 48 and whe_url_list_tokens_desc_byte <= 57 then
+                                set whe_url_list_tokens_desc_valid to yes
+                            else if whe_url_list_tokens_desc_byte >= 65 and whe_url_list_tokens_desc_byte <= 90 then
+                                set whe_url_list_tokens_desc_valid to yes
+                            else if whe_url_list_tokens_desc_byte >= 97 and whe_url_list_tokens_desc_byte <= 122 then
+                                set whe_url_list_tokens_desc_valid to yes
+                            else if whe_url_list_tokens_desc_byte is 43 or whe_url_list_tokens_desc_byte is 45 or whe_url_list_tokens_desc_byte is 46 or whe_url_list_tokens_desc_byte is 32 or whe_url_list_tokens_desc_byte is 9 or whe_url_list_tokens_desc_byte is 10 or whe_url_list_tokens_desc_byte is 12 or whe_url_list_tokens_desc_byte is 13 then
+                                set whe_url_list_tokens_desc_valid to yes
                             end
-                            if not whe_url_list_desc_valid then
-                                set whe_url_list_desc_bad to yes
+                            if not whe_url_list_tokens_desc_valid then
+                                set whe_url_list_tokens_desc_bad to yes
                             else
-                                set whe_url_list_index to whe_url_list_index + 1
+                                set whe_url_list_tokens_index to whe_url_list_tokens_index + 1
                             end
                         end
                     end
-                    if whe_url_list_desc_bad or whe_url_list_parens is not 0 then
-                        give back {dangerous: yes, work: whe_url_list_work}
+                    if whe_url_list_tokens_desc_bad or whe_url_list_tokens_parens is not 0 then
+                        give back {dangerous: yes, work: whe_url_list_tokens_work}
                     end
                 end
             end
         end
-        if whe_url_list_work > whe_dangerous_url_list_tokens_arg_budget then
-            give back {dangerous: yes, work: whe_url_list_work}
+        if whe_url_list_tokens_work > whe_dangerous_url_list_tokens_arg_budget then
+            give back {dangerous: yes, work: whe_url_list_tokens_work}
         end
-        give back {dangerous: no, work: whe_url_list_work}
+        give back {dangerous: no, work: whe_url_list_tokens_work}
     end
 
     to _whe_dangerous_url_list_value(whe_dangerous_url_list_value_arg_value, whe_dangerous_url_list_value_arg_srcset)
@@ -4216,10 +4276,16 @@ module web_html_escape
         if _whe_tag_forbidden_attr(whe_attr_text_arg_tag_lower, whe_attr_lower_name) then
             give back ""
         end
+        set whe_attr_is_url_list to _whe_is_url_list_attr(whe_attr_lower_name)
+        set whe_attr_is_url to _whe_is_url_attr(whe_attr_lower_name)
+        set whe_attr_is_url_ref to _whe_is_url_reference_attr(whe_attr_lower_name)
         if whe_attr_text_arg_value is nothing or whe_attr_text_arg_value is no then
             give back ""
         end
         if whe_attr_text_arg_value is yes then
+            if whe_attr_is_url_list or whe_attr_is_url or whe_attr_is_url_ref then
+                give back ""
+            end
             give back " " + whe_attr_name
         end
         if is_list(whe_attr_text_arg_value) then
@@ -4247,16 +4313,16 @@ module web_html_escape
         else
             set whe_attr_value to _whe_text(whe_attr_text_arg_value, "attribute value")
         end
-        if _whe_is_url_list_attr(whe_attr_lower_name) then
+        if whe_attr_is_url_list then
             set whe_attr_srcset to whe_attr_lower_name is "srcset" or whe_attr_lower_name is "imagesrcset"
             if _whe_dangerous_url_list_value(whe_attr_value, whe_attr_srcset) then
                 give back ""
             end
-        else if _whe_is_url_attr(whe_attr_lower_name) then
+        else if whe_attr_is_url then
             if _whe_dangerous_url_value(whe_attr_value) then
                 give back ""
             end
-        else if _whe_is_url_reference_attr(whe_attr_lower_name) then
+        else if whe_attr_is_url_ref then
             if _whe_dangerous_url_reference_value(whe_attr_value) then
                 give back ""
             end
@@ -4427,8 +4493,15 @@ module web_html_escape
                 if whe_end_byte is 62 then
                     give back whe_end_index
                 else
+                    // Re-evaluate this byte in state 0 without rewinding onto
+                    // a slash (which would re-enter state 7 forever on runs
+                    // such as "<a/x>" or "<div / >").
                     set whe_end_state to 0
-                    set whe_end_index to whe_end_index - 1
+                    if whe_end_byte is 47 then
+                        set whe_end_state to 7
+                    else if not _whe_is_space_byte(whe_end_byte) then
+                        set whe_end_state to 1
+                    end
                 end
             else if whe_end_state is 0 then
                 if whe_end_byte is 62 then

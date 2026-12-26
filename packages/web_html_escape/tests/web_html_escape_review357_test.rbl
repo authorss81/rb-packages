@@ -450,3 +450,52 @@ test "review357: URL attributes fail closed on deep encodings and unknown scheme
     expect H.render_tag("a", {href: "mailto:user@example.com", id: "ok"}) to be "<a href=\"mailto:user@example.com\" id=\"ok\"></a>"
     expect H.render_tag("a", {href: "/relative:path", id: "ok"}) to be "<a href=\"/relative:path\" id=\"ok\"></a>"
 end
+
+test "review357: pre-conversion character bounds and boolean URL attributes"
+    import web_html_escape as H
+    set review357_char_ok to "a"
+    repeat 17 times
+        set review357_char_ok to review357_char_ok + review357_char_ok
+    end
+    // 2^17 = 131072 characters; double-ish once more for a 262144-char input.
+    set review357_char_over to review357_char_ok + review357_char_ok
+    expect length(review357_char_over) to be 262144
+    set review357_char_caught to no
+    try
+        H.escape_attr(review357_char_over)
+    catch error of Runtime failure
+        if contains(failure.message, "escape input exceeds the maximum byte length of 200000") then
+            set review357_char_caught to yes
+        end
+    end
+    expect review357_char_caught to be yes
+    set review357_option_over to "y"
+    repeat 8 times
+        set review357_option_over to review357_option_over + review357_option_over
+    end
+    // 2^8 = 256 chars is at the limit and still must be literal yes/no.
+    set review357_option_256_caught to no
+    try
+        H.escape_html("x", {quote: review357_option_over})
+    catch error of Runtime failure
+        if contains(failure.message, "must be literal yes or no") then
+            set review357_option_256_caught to yes
+        end
+    end
+    expect review357_option_256_caught to be yes
+    set review357_option_257 to review357_option_over + "y"
+    set review357_option_257_caught to no
+    try
+        H.escape_html("x", {quote: review357_option_257})
+    catch error of Runtime failure
+        if contains(failure.message, "option text exceeds the maximum byte length of 256") then
+            set review357_option_257_caught to yes
+        end
+    end
+    expect review357_option_257_caught to be yes
+    expect H.render_tag("a", {href: yes}) to be "<a></a>"
+    expect H.render_tag("img", {src: yes}) to be "<img>"
+    expect H.render_tag("img", {srcset: yes}) to be "<img>"
+    expect H.render_tag("a", {ping: yes}) to be "<a></a>"
+    expect H.render_tag("div", {hidden: yes}) to be "<div hidden></div>"
+end

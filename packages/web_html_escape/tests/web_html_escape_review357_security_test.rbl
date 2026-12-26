@@ -234,3 +234,94 @@ test "review357h: strip_tags honors self-closing only for void and foreign-conte
     expect H.strip_tags("<svg><foreignObject/><title><b>x</b></title></svg>") to be "x"
     expect H.strip_tags("<svg><foreignObject><title><b>x</b></title></foreignObject></svg>") to be "&lt;b&gt;x&lt;/b&gt;"
 end
+
+test "review357p: oversized inputs reject by character count before UTF-8 conversion"
+    import web_html_escape as H
+    to review357p_repeat(chunk, count)
+        if count <= 0 then
+            give back ""
+        end
+        if count is 1 then
+            give back chunk
+        end
+        set review357p_half to review357p_repeat(chunk, math.floor(count / 2))
+        set review357p_doubled to review357p_half + review357p_half
+        if count % 2 is 1 then
+            give back review357p_doubled + chunk
+        end
+        give back review357p_doubled
+    end
+    set review357p_ascii_ok to review357p_repeat("a", 200000)
+    set review357p_ascii_over to review357p_repeat("a", 200001)
+    expect H.escape_html(review357p_ascii_ok) to be review357p_ascii_ok
+    set review357p_escape_caught to no
+    try
+        H.escape_html(review357p_ascii_over)
+    catch error of Runtime failure
+        if contains(failure.message, "escape input exceeds the maximum byte length of 200000") then
+            set review357p_escape_caught to yes
+        end
+    end
+    expect review357p_escape_caught to be yes
+    set review357p_attr_caught to no
+    try
+        H.render_tag("div", {title: review357p_ascii_over})
+    catch error of Runtime failure
+        if contains(failure.message, "attribute value exceeds the maximum byte length of 200000") then
+            set review357p_attr_caught to yes
+        end
+    end
+    expect review357p_attr_caught to be yes
+    set review357p_key_over to review357p_repeat("k", 257)
+    set review357p_key_record to collections.namedtuple([review357p_key_over], [yes])
+    set review357p_key_caught to no
+    try
+        H.escape_html("x", review357p_key_record)
+    catch error of Runtime failure
+        if contains(failure.message, "option key exceeds the maximum byte length of 256") then
+            set review357p_key_caught to yes
+        end
+    end
+    expect review357p_key_caught to be yes
+    set review357p_option_over to review357p_repeat("x", 257)
+    set review357p_option_caught to no
+    try
+        H.escape_html("x", {quote: review357p_option_over})
+    catch error of Runtime failure
+        if contains(failure.message, "option text exceeds the maximum byte length of 256") then
+            set review357p_option_caught to yes
+        end
+    end
+    expect review357p_option_caught to be yes
+end
+
+test "review357p: multi-layer URL-list decode work accumulates against one budget"
+    import web_html_escape as H
+    to review357p_repeat(chunk, count)
+        if count <= 0 then
+            give back ""
+        end
+        if count is 1 then
+            give back chunk
+        end
+        set review357p_half to review357p_repeat(chunk, math.floor(count / 2))
+        set review357p_doubled to review357p_half + review357p_half
+        if count % 2 is 1 then
+            give back review357p_doubled + chunk
+        end
+        give back review357p_doubled
+    end
+    set review357p_deep_safe to review357p_repeat("&amp;", 12) + "https://ok.example/"
+    expect H.render_tag("a", {href: review357p_deep_safe, id: "ok"}) to be "<a id=\"ok\"></a>"
+    expect H.render_tag("img", {srcset: review357p_deep_safe}) to be "<img>"
+    expect H.render_tag("a", {href: "https://ok.example/"}) to be "<a href=\"https://ok.example/\"></a>"
+end
+
+test "review357p: boolean URL attributes are dropped rather than emitted unvalidated"
+    import web_html_escape as H
+    expect H.render_tag("a", {href: yes}) to be "<a></a>"
+    expect H.render_tag("img", {src: yes}) to be "<img>"
+    expect H.render_tag("img", {srcset: yes}) to be "<img>"
+    expect H.render_tag("a", {ping: yes}) to be "<a></a>"
+    expect H.render_tag("div", {hidden: yes}) to be "<div hidden></div>"
+end
