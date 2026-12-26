@@ -4,7 +4,7 @@
   "description": "Pure Redblue HTTP route matcher with static, parameter, optional and catch-all segments, method negotiation and path parameters.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/web_router.rb",
+  "main": "src/web_router.rbl",
   "concept_id": "web.http.router",
   "keywords": [
     "redblue",

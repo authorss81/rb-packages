@@ -77,9 +77,10 @@ test "web_router slice3: encoded separators stay within optional and catch-all c
     set router to R.add_route(router, "GET", "/o/:v?", "opt")
     set router to R.add_route(router, "GET", "/w/*rest", "wild")
 
-    expect R.match_route(router, "GET", "/o/a%2Fb").params.v to be "a/b"
+    expect R.match_route(router, "GET", "/o/a%2Fb").params.v to be "a%2Fb"
     expect R.match_route(router, "GET", "/o/a/b").matched to be no
-    expect R.match_route(router, "GET", "/w/a%2Fb/c%2Fd").params.rest to be "a/b/c/d"
+    expect R.match_route(router, "GET", "/w/a%2Fb/c%2Fd").params.rest to be "a%2Fb/c%2Fd"
+    expect R.match_route(router, "GET", "/w/a%2Fb/c%2Fd").raw_params.rest to be "a%2Fb/c%2Fd"
     expect R.match_route(router, "GET", "/w/a/b/c/d").params.rest to be "a/b/c/d"
 end
 

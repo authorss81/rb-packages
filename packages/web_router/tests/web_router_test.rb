@@ -64,11 +64,20 @@ test "web_router: add_route accepts a list of methods"
     expect router.routes[0].methods to be ["GET", "HEAD"]
 end
 
-test "web_router: add_route accepts an ANY method"
+test "web_router: add_route preserves ANY and ALL as ordinary methods"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "any", "/anything", "ok")
-    expect router.routes[0].methods to be ["*"]
+    expect router.routes[0].methods to be ["ANY"]
+    expect R.match_route(router, "ANY", "/anything").handler to be "ok"
+    expect R.match_route(router, "GET", "/anything").status to be 405
+    expect R.allowed_methods(router, "/anything") to be ["ANY"]
+
+    set router to R.add_route(router, "ALL", "/all", "all")
+    expect router.routes[1].methods to be ["ALL"]
+    expect R.match_route(router, "ALL", "/all").handler to be "all"
+    expect R.match_route(router, "DELETE", "/all").status to be 405
+    expect R.allowed_methods(router, "/all") to be ["ALL"]
 end
 
 test "web_router: add_route defaults to GET with the short form"
@@ -312,10 +321,24 @@ test "web_router: split_segments normalizes empty and repeated separators"
     expect R.split_segments("/a//b///c") to be ["a", "b", "c"]
 end
 
-test "web_router: split_segments preserves dots and encoded text"
+test "web_router: split_segments rejects dot segments and preserves encoded text"
     import web_router as R
-    expect R.split_segments("/a/./b/../c") to be ["a", ".", "b", "..", "c"]
     expect R.split_segments("/a%2Fb/c") to be ["a%2Fb", "c"]
+    expect R.split_segments("/a%5Cb/c") to be ["a%5Cb", "c"]
+
+    to wr_split_dot_rejected(value)
+        try
+            R.split_segments(value)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_split_dot_rejected("/a/./b/../c") to be yes
+    expect wr_split_dot_rejected("/a/%2E%2E/b") to be yes
+    expect wr_split_dot_rejected("/a/%252E%252E/b") to be yes
+    expect wr_split_dot_rejected("/a b/c") to be yes
+    expect wr_split_dot_rejected("/a\\b/c") to be yes
 end
 
 test "web_router: split_segments rejects malformed paths"
@@ -412,12 +435,13 @@ test "web_router: match_route allows an empty catch-all"
     expect result.params.path to be ""
 end
 
-test "web_router: match_route decodes each catch-all segment"
+test "web_router: match_route decodes each catch-all segment safely"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/files/*path", "file")
     set result to R.match_route(router, "GET", "/files/a%2Fb/c%20d")
-    expect result.params.path to be "a/b/c d"
+    expect result.params.path to be "a%2Fb/c d"
+    expect result.raw_params.path to be "a%2Fb/c%20d"
 end
 
 test "web_router: match_route handles optional trailing parameters"
@@ -807,7 +831,7 @@ end
 test "web_router: wildcard method routes allow arbitrary methods"
     import web_router as R
     set router to R.new_router()
-    set router to R.add_route(router, "ANY", "/open", "open")
+    set router to R.add_route(router, "*", "/open", "open")
     expect R.method_allowed(router, "BREW", "/open") to be yes
     expect R.allowed_methods(router, "/open") to be ["*"]
 end
@@ -901,12 +925,20 @@ test "web_router: static segments match percent-encoded request targets"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/café", "cafe")
-    set router to R.add_route(router, "GET", "/a b", "space")
+    set router to R.add_route(router, "GET", "/a%20b", "space")
     set router to R.add_route(router, "GET", "/a/b", "split")
     expect R.match_route(router, "GET", "/caf%C3%A9").handler to be "cafe"
     expect R.match_route(router, "GET", "/a%20b").handler to be "space"
     expect R.match_route(router, "GET", "/a%2Fb").matched to be no
     expect R.match_route(router, "GET", "/a/b").handler to be "split"
+
+    set raw_rejected to no
+    try
+        R.add_route(R.new_router(), "GET", "/a b", "raw")
+    catch problem
+        set raw_rejected to yes
+    end
+    expect raw_rejected to be yes
 end
 
 test "web_router: static pattern segments are percent-decoded for matching"

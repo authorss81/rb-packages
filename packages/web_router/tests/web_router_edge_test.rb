@@ -158,7 +158,7 @@ test "web_router edge: percent escapes decode at every boundary position"
     expect R.match_route(router, "GET", "/f/%%").params.v to be "%%"
     expect R.match_route(router, "GET", "/f/%41%").params.v to be "A%"
     expect R.match_route(router, "GET", "/f/%G1").params.v to be "%G1"
-    expect R.match_route(router, "GET", "/f/%2F").params.v to be "/"
+    expect R.match_route(router, "GET", "/f/%2F").params.v to be "%2F"
 end
 
 test "web_router edge: encoded slash and backslash stay inside one parameter"
@@ -166,21 +166,54 @@ test "web_router edge: encoded slash and backslash stay inside one parameter"
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/f/:v", "f")
 
-    expect R.match_route(router, "GET", "/f/a%2Fb").params.v to be "a/b"
-    expect R.match_route(router, "GET", "/f/a%5Cb").params.v to be "a\\b"
+    expect R.match_route(router, "GET", "/f/a%2Fb").params.v to be "a%2Fb"
+    expect R.match_route(router, "GET", "/f/a%5Cb").params.v to be "a%5Cb"
+    expect R.match_route(router, "GET", "/f/a%2fb").params.v to be "a%2Fb"
+    expect R.match_route(router, "GET", "/f/a%2Fb").raw_params.v to be "a%2Fb"
+    expect R.match_route(router, "GET", "/f/a%2fb").raw_params.v to be "a%2fb"
     expect R.match_route(router, "GET", "/f/a/b").matched to be no
+
+    set explicit to R.new_router({decode_separators: yes})
+    set explicit to R.add_route(explicit, "GET", "/f/:v", "f")
+    expect R.match_route(explicit, "GET", "/f/a%2Fb").params.v to be "a/b"
+    expect R.match_route(explicit, "GET", "/f/a%5Cb").params.v to be "a\\b"
+    expect R.match_route(explicit, "GET", "/f/a%2Fb").raw_params.v to be "a%2Fb"
 end
 
-test "web_router edge: dot segments are preserved and never traversed"
+test "web_router edge: dot segments are rejected before routing"
     import web_router as R
     set router to R.new_router()
     set router to R.add_route(router, "GET", "/a/:x/b", "dotted")
     set router to R.add_route(router, "GET", "/static", "static")
 
-    expect R.match_route(router, "GET", "/a/../b").params.x to be ".."
-    expect R.match_route(router, "GET", "/a/./b").params.x to be "."
-    expect R.match_route(router, "GET", "/static/..").status to be 404
-    expect R.match_route(router, "GET", "/a/%2E%2E/b").params.x to be ".."
+    to wr_edge_reject_match(value)
+        try
+            R.match_route(router, "GET", value)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_edge_reject_match("/a/../b") to be yes
+    expect wr_edge_reject_match("/a/./b") to be yes
+    expect wr_edge_reject_match("/static/..") to be yes
+    expect wr_edge_reject_match("/a/%2E%2E/b") to be yes
+    expect wr_edge_reject_match("/a/%2e%2e/b") to be yes
+    expect wr_edge_reject_match("/a/%252E%252E/b") to be yes
+    expect wr_edge_reject_match("/a/%2F../b") to be yes
+
+    to wr_edge_reject_pattern(value)
+        try
+            R.add_route(R.new_router(), "GET", value, "h")
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_edge_reject_pattern("/a/../b") to be yes
+    expect wr_edge_reject_pattern("/a/%2E%2E/b") to be yes
+    expect wr_edge_reject_pattern("/a b") to be yes
+    expect wr_edge_reject_pattern("/a\\b") to be yes
 end
 
 test "web_router edge: parameter names allow underscores, digits and hyphens"

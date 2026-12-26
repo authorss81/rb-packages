@@ -6,8 +6,8 @@ license = "MIT"
 authors = ["authorss81"]
 concept_id = 'web.http.router'
 language = "0.4"
-entry = "src/web_router.rb"
-main = "src/web_router.rb"
+entry = "src/web_router.rbl"
+main = "src/web_router.rbl"
 attribution = "Route pattern semantics modeled on Express/path-to-regexp (MIT), Go net/http ServeMux and chi (BSD-3-Clause/MIT), and RFC 9110 HTTP Semantics. The implementation is original pure Redblue with no FFI or host calls."
 
 [package.metadata]

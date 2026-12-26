@@ -239,7 +239,9 @@ test "web_router hardening: catch-all captures zero or many decoded segments"
     expect R.match_route(router, "GET", "/files").params.path to be ""
     expect R.match_route(router, "GET", "/files/").params.path to be ""
     expect R.match_route(router, "GET", "/files/a").params.path to be "a"
-    expect R.match_route(router, "GET", "/files/a%2Fb/c%20d").params.path to be "a/b/c d"
+    set encoded to R.match_route(router, "GET", "/files/a%2Fb/c%20d")
+    expect encoded.params.path to be "a%2Fb/c d"
+    expect encoded.raw_params.path to be "a%2Fb/c%20d"
     expect R.match_route(router, "GET", "/files/a//b///c").params.path to be "a/b/c"
     expect R.match_route(router, "GET", "/").params.rest to be ""
 end
@@ -353,10 +355,19 @@ test "web_router hardening: result paths are canonical slash-normalized"
     expect root.status to be 404
     expect root.path to be "/"
 
-    set dotted to R.match_route(router, "GET", "/a/../b")
-    expect dotted.matched to be yes
-    expect dotted.path to be "/a/../b"
-    expect dotted.params.x to be ".."
+    to wr_h_reject_dotted(value)
+        try
+            R.match_route(router, "GET", value)
+        catch problem
+            give back yes
+        end
+        give back no
+    end
+    expect wr_h_reject_dotted("/a/../b") to be yes
+    expect wr_h_reject_dotted("/a/%2E%2E/b") to be yes
+    expect wr_h_reject_dotted("/a/./b") to be yes
+    expect wr_h_reject_dotted("/a b") to be yes
+    expect wr_h_reject_dotted("/a\\b") to be yes
 
     expect R.match_route(router, "//admin//secret/").path to be "/admin/secret"
 end
@@ -442,9 +453,11 @@ test "web_router hardening: releasing a fake router does not disturb the registr
         end
         give back no
     end
-    expect wr_h_reject_release({routes: []}) to be no
-    expect wr_h_reject_release({id: 999999, generation: 1, routes: []}) to be no
+    expect wr_h_reject_release({routes: []}) to be yes
+    expect wr_h_reject_release({id: 999999, generation: 1, routes: []}) to be yes
     expect wr_h_reject_release({routes: "not-a-list"}) to be yes
+    expect wr_h_reject_release({id: router.id, generation: router.generation, routes: []}) to be yes
+    expect wr_h_reject_release({id: router.id, generation: router.generation, routes: [], capability: "wr1|1|1|1|deadbeef"}) to be yes
 
     expect R.route_count(router) to be 1
     expect R.match_route(router, "GET", "/kept").matched to be yes

@@ -187,11 +187,21 @@ test "web_router review: hash-containing method tokens stay methods"
     expect R.method_allowed(router, "/x", "X#Y") to be yes
 
     set short to R.new_router()
-    set short to R.add_route(short, "X#Y", "/short")
-    expect short.routes[0].methods to be ["X#Y"]
-    expect short.routes[0].pattern to be "/short"
-    expect short.routes[0].handler is nothing to be yes
-    expect R.match_route(short, "X#Y", "/short").matched to be yes
+    set short_rejected to no
+    try
+        R.add_route(short, "X#Y", "/short")
+    catch problem
+        set short_rejected to yes
+    end
+    expect short_rejected to be yes
+    expect R.route_count(short) to be 0
+
+    set valid_short to R.new_router()
+    set valid_short to R.add_route(valid_short, "/short", "short-handler")
+    expect valid_short.routes[0].methods to be ["GET"]
+    expect valid_short.routes[0].pattern to be "/short"
+    expect valid_short.routes[0].handler to be "short-handler"
+    expect R.match_route(valid_short, "GET", "/short").handler to be "short-handler"
 
     set plain to R.new_router()
     set plain to R.add_route(plain, "GET", "/plain", "plain")
