@@ -12,7 +12,7 @@ Concept id: `ai_ai_ngram`
 import ai_ngram to N
 ```
 
-The package ships `modules/ai_ngram.rb`, which resolves `import ai_ngram` when
+The package ships `modules/ai_ngram.rbl` (and its `.rb` alias), which resolves `import ai_ngram` when
 tests or programs run from the package root.
 
 ## API
@@ -91,7 +91,10 @@ appearance.
   cluster instead.
 - For list input with `n = 1`, each item must be non-empty text and is counted
   directly. With `n > 1`, non-empty token items form word n-grams joined by the
-  selected separator and those n-grams are counted.
+  selected separator and those n-grams are counted. Explicit character mode
+  (`"char"`, `chars`, `characters`, `mode: "char"`, `by: "char"`) requires text
+  input and is rejected with a typed `InvalidInputError` for list input; `auto`
+  and word/token modes keep the list token behavior.
 - Precomputed n-gram lists (for example from `char_ngrams`) are counted directly
   when `n` is omitted or `1`.
 
@@ -123,8 +126,9 @@ attacker-controlled n-grams safe as record field names:
 
 - Keys beginning with `~` or `_`, reserved namedtuple metadata
   (`index`, `count`, `_fields`, `_asdict`, `_replace`, `_make`), and keys
-  containing control or format characters (including NUL and bidi/joiner
-  controls) are encoded as `~e` followed by the UTF-8 hex bytes.
+  containing control or format characters (including NUL, U+061C Arabic letter
+  mark, U+200B–U+200F zero-width/bidi controls, and other bidi/joiner controls)
+  are encoded as `~e` followed by the UTF-8 hex bytes.
 - In token n-grams with a normal separator, any token beginning with `~` or `_`,
   containing unsafe characters, or containing the active separator is encoded
   as `~e` plus its UTF-8 hex bytes before joining tokens with the separator.
@@ -149,6 +153,11 @@ All limits are enforced before expensive work or large allocation:
 | Output joined characters | 2000000 |
 | Separator characters | 1024 |
 | Text options characters | 1024 |
+
+Lowercasing is re-validated after expansion: per-token and total token
+character caps, `char_ngrams` input caps, and encoded output-key budgets are
+enforced again so Unicode lowercase expansions (for example `İ` or `ﬃ`) cannot
+bypass input/output bounds.
 
 ## Error behavior
 

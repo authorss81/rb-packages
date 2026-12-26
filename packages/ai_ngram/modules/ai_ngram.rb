@@ -1,1 +1,1 @@
-../src/ai_ngram.rb
+../src/ai_ngram.rbl

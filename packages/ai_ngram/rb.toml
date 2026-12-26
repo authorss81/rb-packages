@@ -5,5 +5,6 @@ description = "Pure Redblue N-gram tokenizer with character n-grams, word n-gram
 license = "MIT"
 concept_id = 'ai_ai_ngram'
 authors = ["authorss81"]
-main = "src/ai_ngram.rb"
+main = "src/ai_ngram.rbl"
+entry = "src/ai_ngram.rbl"
 attribution = "N-gram semantics follow NLTK (Apache-2.0) and Python itertools recipes."

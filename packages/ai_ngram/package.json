@@ -4,7 +4,7 @@
   "description": "Pure Redblue N-gram tokenizer with character n-grams, word n-grams, and frequency counting.",
   "author": "authorss81",
   "license": "MIT",
-  "main": "src/ai_ngram.rb",
+  "main": "src/ai_ngram.rbl",
   "concept_id": "ai_ai_ngram",
   "keywords": [
     "redblue",
