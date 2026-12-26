@@ -2353,12 +2353,24 @@ module crypto_argon2_non_production
     end
 
     to _a2_selector_name(value, label, fail_kind, detail)
-        // Validate selector text as well-formed, bounded UTF-8 before any
-        // trim/case-folding so ill-formed text or lone surrogates fail closed
-        // with a stable structured error instead of an unstructured host abort.
-        set a2_sn_status to _a2_text_bytes_status(value, label, _a2_max_selector_length, "bad_type", no)
+        // Validate selector text as strict printable ASCII (bounded) before any
+        // trim/case-folding so ill-formed, control/NUL, non-ASCII, or oversized
+        // selectors never reach host Unicode case-mapping helpers.
+        set a2_sn_status to _a2_text_bytes_status(value, label, _a2_max_selector_length, "bad_type", yes)
         if a2_sn_status.ok is not yes then
             give back _a2_fail(fail_kind, detail)
+        end
+        set a2_sn_bytes to a2_sn_status.bytes
+        set a2_sn_i to 0
+        while a2_sn_i < length(a2_sn_bytes)
+            if not _a2_is_byte(a2_sn_bytes[a2_sn_i]) then
+                give back _a2_fail(fail_kind, detail)
+            end
+            set a2_sn_byte to math.floor(a2_sn_bytes[a2_sn_i]) + 0
+            if a2_sn_byte < 32 or a2_sn_byte > 126 then
+                give back _a2_fail(fail_kind, detail)
+            end
+            set a2_sn_i to a2_sn_i + 1
         end
         set a2_sn_name to nothing
         try
