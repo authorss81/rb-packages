@@ -157,12 +157,16 @@ end
 test "hamming rejects text of different lengths"
     import ai_edit_distance to D
     set caught to no
+    set message to ""
     try
         D.hamming("abc", "ab")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "ai_edit_distance:") to be yes
+    expect contains(message, "hamming distance requires equal-length text") to be yes
 end
 
 test "normalized_distance defaults to normalized levenshtein"
@@ -222,40 +226,56 @@ test "normalized_distance rejects non-text text arguments"
     import ai_edit_distance to D
     set first_caught to no
     set second_caught to no
+    set first_message to ""
+    set second_message to ""
     try
         D.normalized_distance(1, "b")
-    catch problem
+    catch error of Runtime failure
         set first_caught to yes
+        set first_message to failure.message
     end
     try
         D.normalized_distance("a", nothing)
-    catch problem
+    catch error of Runtime failure
         set second_caught to yes
+        set second_message to failure.message
     end
     expect first_caught to be yes
     expect second_caught to be yes
+    expect contains(first_message, "ai_edit_distance:") to be yes
+    expect contains(first_message, "first must be text") to be yes
+    expect contains(second_message, "ai_edit_distance:") to be yes
+    expect contains(second_message, "second must be text") to be yes
 end
 
 test "normalized_distance rejects an unknown metric"
     import ai_edit_distance to D
     set caught to no
+    set message to ""
     try
         D.normalized_distance("a", "b", "soundex")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "ai_edit_distance:") to be yes
+    expect contains(message, "unknown distance metric: soundex") to be yes
 end
 
 test "normalized_distance rejects hamming on unequal lengths"
     import ai_edit_distance to D
     set caught to no
+    set message to ""
     try
         D.normalized_distance("abc", "ab", "hamming")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "ai_edit_distance:") to be yes
+    expect contains(message, "hamming distance requires equal-length text") to be yes
 end
 
 test "all metrics reject non-text arguments"
@@ -265,47 +285,71 @@ test "all metrics reject non-text arguments"
     set jw_caught to no
     set ham_caught to no
     set norm_caught to no
+    set lev_message to ""
+    set dl_message to ""
+    set jw_message to ""
+    set ham_message to ""
+    set norm_message to ""
     try
         D.levenshtein(1, "a")
-    catch problem
+    catch error of Runtime failure
         set lev_caught to yes
+        set lev_message to failure.message
     end
     try
         D.damerau_levenshtein("a", nothing)
-    catch problem
+    catch error of Runtime failure
         set dl_caught to yes
+        set dl_message to failure.message
     end
     try
         D.jaro_winkler([], "a")
-    catch problem
+    catch error of Runtime failure
         set jw_caught to yes
+        set jw_message to failure.message
     end
     try
         D.hamming("a", {x: 1})
-    catch problem
+    catch error of Runtime failure
         set ham_caught to yes
+        set ham_message to failure.message
     end
     try
         D.normalized_distance("a", "b", 5)
-    catch problem
+    catch error of Runtime failure
         set norm_caught to yes
+        set norm_message to failure.message
     end
     expect lev_caught to be yes
     expect dl_caught to be yes
     expect jw_caught to be yes
     expect ham_caught to be yes
     expect norm_caught to be yes
+    expect contains(lev_message, "ai_edit_distance:") to be yes
+    expect contains(lev_message, "first must be text") to be yes
+    expect contains(dl_message, "ai_edit_distance:") to be yes
+    expect contains(dl_message, "second must be text") to be yes
+    expect contains(jw_message, "ai_edit_distance:") to be yes
+    expect contains(jw_message, "first must be text") to be yes
+    expect contains(ham_message, "ai_edit_distance:") to be yes
+    expect contains(ham_message, "second must be text") to be yes
+    expect contains(norm_message, "ai_edit_distance:") to be yes
+    expect contains(norm_message, "metric must be text") to be yes
 end
 
 test "a failed call leaves the module usable"
     import ai_edit_distance to D
     set caught to no
+    set message to ""
     try
         D.hamming("abc", "ab")
-    catch problem
+    catch error of Runtime failure
         set caught to yes
+        set message to failure.message
     end
     expect caught to be yes
+    expect contains(message, "ai_edit_distance:") to be yes
+    expect contains(message, "hamming distance requires equal-length text") to be yes
     expect D.levenshtein("kitten", "sitting") to be 3
     expect D.damerau_levenshtein("ca", "ac") to be 1
     expect math.abs(D.jaro_winkler("MARTHA", "MARHTA") - 0.9611111111111111) < 0.000000001 to be yes
@@ -421,11 +465,44 @@ end
 
 test "jaro_winkler symmetry holds across varied pairs"
     import ai_edit_distance to D
-    set aed_jw_sym_pairs to [["DWAYNE", "DUANE"], ["CRATE", "TRACE"], ["a b", "ab"], ["", "abc"], ["😀😁", "😁😀"], ["prefixlong", "prefixXXXX"]]
+    set aed_jw_sym_pairs to [["DWAYNE", "DUANE"], ["CRATE", "TRACE"], ["a b", "ab"], ["", "abc"], ["😀😁", "😁😀"], ["prefixlong", "prefixXXXX"], ["abca", "aabc"], ["aabc", "abca"], ["abcabc", "aabbcc"], ["aab", "aba"], ["aabb", "abab"], ["aaab", "baaa"], ["abcd", "dcba"], ["aabca", "abaca"]]
     for each aed_jw_sym_pair in aed_jw_sym_pairs
         set aed_jw_forward to D.jaro_winkler(aed_jw_sym_pair[0], aed_jw_sym_pair[1])
         set aed_jw_reverse to D.jaro_winkler(aed_jw_sym_pair[1], aed_jw_sym_pair[0])
         expect math.abs(aed_jw_forward - aed_jw_reverse) < 0.000000001 to be yes
+        expect aed_jw_forward >= 0 to be yes
+        expect aed_jw_forward <= 1 to be yes
+        set aed_jw_norm_forward to D.normalized_distance(aed_jw_sym_pair[0], aed_jw_sym_pair[1], "jaro_winkler")
+        set aed_jw_norm_reverse to D.normalized_distance(aed_jw_sym_pair[1], aed_jw_sym_pair[0], "jaro_winkler")
+        expect math.abs(aed_jw_norm_forward - aed_jw_norm_reverse) < 0.000000001 to be yes
+        expect aed_jw_norm_forward >= 0 to be yes
+        expect aed_jw_norm_forward <= 1 to be yes
+        expect math.abs(aed_jw_norm_forward - (1 - aed_jw_forward)) < 0.000000001 to be yes
+    end
+end
+
+test "jaro_winkler repeated-window permutations are symmetric and in range"
+    import ai_edit_distance to D
+    set aed_jw_perm_chars to ["a", "b", "c"]
+    set aed_jw_perm_pairs to []
+    for each aed_jw_pc_a in aed_jw_perm_chars
+        for each aed_jw_pc_b in aed_jw_perm_chars
+            for each aed_jw_pc_c in aed_jw_perm_chars
+                set aed_jw_perm_pairs to push(aed_jw_perm_pairs, [aed_jw_pc_a + aed_jw_pc_b + aed_jw_pc_c + aed_jw_pc_a, aed_jw_pc_a + aed_jw_pc_a + aed_jw_pc_b + aed_jw_pc_c])
+            end
+        end
+    end
+    for each aed_jw_perm_pair in aed_jw_perm_pairs
+        set aed_jw_perm_forward to D.jaro_winkler(aed_jw_perm_pair[0], aed_jw_perm_pair[1])
+        set aed_jw_perm_reverse to D.jaro_winkler(aed_jw_perm_pair[1], aed_jw_perm_pair[0])
+        expect math.abs(aed_jw_perm_forward - aed_jw_perm_reverse) < 0.000000001 to be yes
+        expect aed_jw_perm_forward >= 0 to be yes
+        expect aed_jw_perm_forward <= 1 to be yes
+        set aed_jw_perm_norm_a to D.normalized_distance(aed_jw_perm_pair[0], aed_jw_perm_pair[1], "jaro_winkler")
+        set aed_jw_perm_norm_b to D.normalized_distance(aed_jw_perm_pair[1], aed_jw_perm_pair[0], "jaro_winkler")
+        expect math.abs(aed_jw_perm_norm_a - aed_jw_perm_norm_b) < 0.000000001 to be yes
+        expect aed_jw_perm_norm_a >= 0 to be yes
+        expect aed_jw_perm_norm_a <= 1 to be yes
     end
 end
 
@@ -436,17 +513,17 @@ test "hamming rejects unequal lengths in both directions"
     set aed_h_empty_caught to no
     try
         D.hamming("abc", "ab")
-    catch problem
+    catch error of Runtime failure
         set aed_h_short_caught to yes
     end
     try
         D.hamming("ab", "abc")
-    catch problem
+    catch error of Runtime failure
         set aed_h_long_caught to yes
     end
     try
         D.hamming("", "a")
-    catch problem
+    catch error of Runtime failure
         set aed_h_empty_caught to yes
     end
     expect aed_h_short_caught to be yes
@@ -470,17 +547,17 @@ test "normalized hamming rejects unequal lengths and supports emoji"
     set aed_nh_empty_caught to no
     try
         D.normalized_distance("abc", "ab", "hamming")
-    catch problem
+    catch error of Runtime failure
         set aed_nh_short_caught to yes
     end
     try
         D.normalized_distance("ab", "abc", "hamming")
-    catch problem
+    catch error of Runtime failure
         set aed_nh_long_caught to yes
     end
     try
         D.normalized_distance("", "a", "hamming")
-    catch problem
+    catch error of Runtime failure
         set aed_nh_empty_caught to yes
     end
     expect aed_nh_short_caught to be yes
@@ -518,7 +595,7 @@ test "normalized_distance rejects blank and padded metric names"
         set aed_bad_metric_caught to no
         try
             D.normalized_distance("a", "b", aed_bad_metric)
-        catch problem
+        catch error of Runtime failure
             set aed_bad_metric_caught to yes
         end
         expect aed_bad_metric_caught to be yes
@@ -532,7 +609,7 @@ test "normalized_distance rejects every malformed metric value"
         set aed_bad_metric_value_caught to no
         try
             D.normalized_distance("a", "b", aed_bad_metric_value)
-        catch problem
+        catch error of Runtime failure
             set aed_bad_metric_value_caught to yes
         end
         expect aed_bad_metric_value_caught to be yes
@@ -550,27 +627,27 @@ test "all metrics reject malformed first arguments"
         set aed_bad_first_norm to no
         try
             D.levenshtein(aed_bad_first, "a")
-        catch problem
+        catch error of Runtime failure
             set aed_bad_first_lev to yes
         end
         try
             D.damerau_levenshtein(aed_bad_first, "a")
-        catch problem
+        catch error of Runtime failure
             set aed_bad_first_dl to yes
         end
         try
             D.jaro_winkler(aed_bad_first, "a")
-        catch problem
+        catch error of Runtime failure
             set aed_bad_first_jw to yes
         end
         try
             D.hamming(aed_bad_first, "a")
-        catch problem
+        catch error of Runtime failure
             set aed_bad_first_ham to yes
         end
         try
             D.normalized_distance(aed_bad_first, "a")
-        catch problem
+        catch error of Runtime failure
             set aed_bad_first_norm to yes
         end
         expect aed_bad_first_lev to be yes
@@ -592,27 +669,27 @@ test "all metrics reject malformed second arguments"
         set aed_bad_second_norm to no
         try
             D.levenshtein("a", aed_bad_second)
-        catch problem
+        catch error of Runtime failure
             set aed_bad_second_lev to yes
         end
         try
             D.damerau_levenshtein("a", aed_bad_second)
-        catch problem
+        catch error of Runtime failure
             set aed_bad_second_dl to yes
         end
         try
             D.jaro_winkler("a", aed_bad_second)
-        catch problem
+        catch error of Runtime failure
             set aed_bad_second_jw to yes
         end
         try
             D.hamming("a", aed_bad_second)
-        catch problem
+        catch error of Runtime failure
             set aed_bad_second_ham to yes
         end
         try
             D.normalized_distance("a", aed_bad_second)
-        catch problem
+        catch error of Runtime failure
             set aed_bad_second_norm to yes
         end
         expect aed_bad_second_lev to be yes
@@ -632,27 +709,27 @@ test "missing second argument raises catchable errors"
     set aed_missing_norm to no
     try
         D.levenshtein("a")
-    catch problem
+    catch error of Runtime failure
         set aed_missing_lev to yes
     end
     try
         D.damerau_levenshtein("a")
-    catch problem
+    catch error of Runtime failure
         set aed_missing_dl to yes
     end
     try
         D.jaro_winkler("a")
-    catch problem
+    catch error of Runtime failure
         set aed_missing_jw to yes
     end
     try
         D.hamming("a")
-    catch problem
+    catch error of Runtime failure
         set aed_missing_ham to yes
     end
     try
         D.normalized_distance("a")
-    catch problem
+    catch error of Runtime failure
         set aed_missing_norm to yes
     end
     expect aed_missing_lev to be yes
@@ -782,12 +859,16 @@ test "levenshtein rejects over-limit input with a catchable error"
     end
     set aed_lev_limit_b to text.slice(aed_lev_limit_a, 0, 1999) + "b"
     set aed_lev_limit_caught to no
+    set aed_lev_limit_message to ""
     try
         D.levenshtein(aed_lev_limit_a, aed_lev_limit_b)
-    catch problem
+    catch error of Runtime failure
         set aed_lev_limit_caught to yes
+        set aed_lev_limit_message to failure.message
     end
     expect aed_lev_limit_caught to be yes
+    expect contains(aed_lev_limit_message, "ai_edit_distance:") to be yes
+    expect contains(aed_lev_limit_message, "levenshtein input must be at most 1024 codepoints") to be yes
 end
 
 test "damerau_levenshtein rejects over-limit input with a catchable error"
@@ -800,12 +881,16 @@ test "damerau_levenshtein rejects over-limit input with a catchable error"
     end
     set aed_dl_limit_b to text.slice(aed_dl_limit_a, 0, 1999) + "b"
     set aed_dl_limit_caught to no
+    set aed_dl_limit_message to ""
     try
         D.damerau_levenshtein(aed_dl_limit_a, aed_dl_limit_b)
-    catch problem
+    catch error of Runtime failure
         set aed_dl_limit_caught to yes
+        set aed_dl_limit_message to failure.message
     end
     expect aed_dl_limit_caught to be yes
+    expect contains(aed_dl_limit_message, "ai_edit_distance:") to be yes
+    expect contains(aed_dl_limit_message, "damerau_levenshtein input must be at most 1024 codepoints") to be yes
 end
 
 test "jaro_winkler rejects over-limit input with a catchable error"
@@ -819,18 +904,26 @@ test "jaro_winkler rejects over-limit input with a catchable error"
     set aed_jw_limit_b to text.slice(aed_jw_limit_a, 0, 1999) + "b"
     set aed_jw_limit_direct to no
     set aed_jw_limit_normalized to no
+    set aed_jw_limit_direct_message to ""
+    set aed_jw_limit_normalized_message to ""
     try
         D.jaro_winkler(aed_jw_limit_a, aed_jw_limit_b)
-    catch problem
+    catch error of Runtime failure
         set aed_jw_limit_direct to yes
+        set aed_jw_limit_direct_message to failure.message
     end
     try
         D.normalized_distance(aed_jw_limit_a, aed_jw_limit_b, "jaro_winkler")
-    catch problem
+    catch error of Runtime failure
         set aed_jw_limit_normalized to yes
+        set aed_jw_limit_normalized_message to failure.message
     end
     expect aed_jw_limit_direct to be yes
     expect aed_jw_limit_normalized to be yes
+    expect contains(aed_jw_limit_direct_message, "ai_edit_distance:") to be yes
+    expect contains(aed_jw_limit_direct_message, "jaro_winkler input must be at most 1024 codepoints") to be yes
+    expect contains(aed_jw_limit_normalized_message, "ai_edit_distance:") to be yes
+    expect contains(aed_jw_limit_normalized_message, "jaro_winkler input must be at most 1024 codepoints") to be yes
 end
 
 test "levenshtein and damerau reject over-limit work budgets"
@@ -846,24 +939,36 @@ test "levenshtein and damerau reject over-limit work budgets"
     set aed_cell_limit_lev to no
     set aed_cell_limit_dl to no
     set aed_cell_limit_norm to no
+    set aed_cell_limit_lev_message to ""
+    set aed_cell_limit_dl_message to ""
+    set aed_cell_limit_norm_message to ""
     try
         D.levenshtein(aed_cell_limit_a, aed_cell_limit_b)
-    catch problem
+    catch error of Runtime failure
         set aed_cell_limit_lev to yes
+        set aed_cell_limit_lev_message to failure.message
     end
     try
         D.damerau_levenshtein(aed_cell_limit_a, aed_cell_limit_b)
-    catch problem
+    catch error of Runtime failure
         set aed_cell_limit_dl to yes
+        set aed_cell_limit_dl_message to failure.message
     end
     try
         D.normalized_distance(aed_cell_limit_a, aed_cell_limit_b, "damerau")
-    catch problem
+    catch error of Runtime failure
         set aed_cell_limit_norm to yes
+        set aed_cell_limit_norm_message to failure.message
     end
     expect aed_cell_limit_lev to be yes
     expect aed_cell_limit_dl to be yes
     expect aed_cell_limit_norm to be yes
+    expect contains(aed_cell_limit_lev_message, "ai_edit_distance:") to be yes
+    expect contains(aed_cell_limit_lev_message, "levenshtein input requires more than 250000 comparison cells") to be yes
+    expect contains(aed_cell_limit_dl_message, "ai_edit_distance:") to be yes
+    expect contains(aed_cell_limit_dl_message, "damerau_levenshtein input requires more than 250000 comparison cells") to be yes
+    expect contains(aed_cell_limit_norm_message, "ai_edit_distance:") to be yes
+    expect contains(aed_cell_limit_norm_message, "damerau_levenshtein input requires more than 250000 comparison cells") to be yes
 end
 
 test "normalized_distance rejects metrics containing control characters"
@@ -871,11 +976,20 @@ test "normalized_distance rejects metrics containing control characters"
     set aed_control_metrics to ["levenshtein\nforged", "damerau\rforged", "jaro\twinkler", "bad\u0000metric", "bad\u001bmetric"]
     for each aed_control_metric in aed_control_metrics
         set aed_control_metric_caught to no
+        set aed_control_metric_message to ""
         try
             D.normalized_distance("a", "b", aed_control_metric)
-        catch problem
+        catch error of Runtime failure
             set aed_control_metric_caught to yes
+            set aed_control_metric_message to failure.message
         end
         expect aed_control_metric_caught to be yes
+        expect contains(aed_control_metric_message, "ai_edit_distance:") to be yes
+        expect contains(aed_control_metric_message, "unknown distance metric") to be yes
+        expect contains(aed_control_metric_message, "\n") to be no
+        expect contains(aed_control_metric_message, "\r") to be no
+        expect contains(aed_control_metric_message, "\t") to be no
+        expect contains(aed_control_metric_message, "\u0000") to be no
+        expect contains(aed_control_metric_message, "\u001b") to be no
     end
 end

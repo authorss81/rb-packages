@@ -80,3 +80,89 @@ test "slice3 gap: explicit nothing metric defaults to levenshtein for hamming-in
     expect D.normalized_distance(aed_s3g_pair_a, aed_s3g_pair_b, nothing) to be D.normalized_distance(aed_s3g_pair_a, aed_s3g_pair_b)
     expect D.normalized_distance(aed_s3g_pair_a, aed_s3g_pair_b, nothing) to be D.normalized_distance(aed_s3g_pair_a, aed_s3g_pair_b, "levenshtein")
 end
+
+test "slice3 gap: hamming reports unequal lengths before the length guard"
+    import ai_edit_distance to D
+    set aed_s3g_big to ""
+    set aed_s3g_index to 0
+    while aed_s3g_index < 4097
+        set aed_s3g_big to aed_s3g_big + "a"
+        set aed_s3g_index to aed_s3g_index + 1
+    end
+    set aed_s3g_caught to no
+    set aed_s3g_message to ""
+    try
+        D.hamming(aed_s3g_big, "a")
+    catch error of Runtime failure
+        set aed_s3g_caught to yes
+        set aed_s3g_message to failure.message
+    end
+    expect aed_s3g_caught to be yes
+    expect contains(aed_s3g_message, "ai_edit_distance:") to be yes
+    expect contains(aed_s3g_message, "equal-length text") to be yes
+    expect contains(aed_s3g_message, "4096") to be no
+end
+test "slice3 gap: normalized_distance hamming reports unequal lengths before the length guard"
+    import ai_edit_distance to D
+    set aed_s3g_big to ""
+    set aed_s3g_index to 0
+    while aed_s3g_index < 4097
+        set aed_s3g_big to aed_s3g_big + "a"
+        set aed_s3g_index to aed_s3g_index + 1
+    end
+    set aed_s3g_caught to no
+    set aed_s3g_message to ""
+    try
+        D.normalized_distance(aed_s3g_big, "a", "hamming")
+    catch error of Runtime failure
+        set aed_s3g_caught to yes
+        set aed_s3g_message to failure.message
+    end
+    expect aed_s3g_caught to be yes
+    expect contains(aed_s3g_message, "ai_edit_distance:") to be yes
+    expect contains(aed_s3g_message, "equal-length text") to be yes
+    expect contains(aed_s3g_message, "4096") to be no
+end
+test "slice3 gap: normalized_distance hamming reports equal over-limit text with the cap"
+    import ai_edit_distance to D
+    set aed_s3g_big to ""
+    set aed_s3g_other to ""
+    set aed_s3g_index to 0
+    while aed_s3g_index < 4097
+        set aed_s3g_big to aed_s3g_big + "a"
+        set aed_s3g_other to aed_s3g_other + "b"
+        set aed_s3g_index to aed_s3g_index + 1
+    end
+    set aed_s3g_caught to no
+    set aed_s3g_message to ""
+    try
+        D.normalized_distance(aed_s3g_big, aed_s3g_other, "hamming")
+    catch error of Runtime failure
+        set aed_s3g_caught to yes
+        set aed_s3g_message to failure.message
+    end
+    expect aed_s3g_caught to be yes
+    expect contains(aed_s3g_message, "ai_edit_distance:") to be yes
+    expect contains(aed_s3g_message, "4096 codepoints") to be yes
+    expect contains(aed_s3g_message, "equal-length text") to be no
+end
+test "slice3 gap: normalized_distance validates text arguments before hamming length guards"
+    import ai_edit_distance to D
+    set aed_s3g_big to ""
+    set aed_s3g_index to 0
+    while aed_s3g_index < 4097
+        set aed_s3g_big to aed_s3g_big + "a"
+        set aed_s3g_index to aed_s3g_index + 1
+    end
+    set aed_s3g_caught to no
+    set aed_s3g_message to ""
+    try
+        D.normalized_distance(nothing, aed_s3g_big, "hamming")
+    catch error of Runtime failure
+        set aed_s3g_caught to yes
+        set aed_s3g_message to failure.message
+    end
+    expect aed_s3g_caught to be yes
+    expect contains(aed_s3g_message, "first must be text") to be yes
+    expect contains(aed_s3g_message, "4096") to be no
+end

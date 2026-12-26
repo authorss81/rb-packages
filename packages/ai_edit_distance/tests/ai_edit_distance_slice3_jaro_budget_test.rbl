@@ -130,3 +130,28 @@ test "slice3 jaro budget: added invisible format characters sanitize to question
         set aed_s3j_position to aed_s3j_position + 1
     end
 end
+test "slice3 jaro budget: Unicode noncharacters sanitize to question marks"
+    import ai_edit_distance to D
+    set aed_s3j_nonchars to "﷐﷑﷒﷓﷔﷕﷖﷗﷘﷙﷚﷛﷜﷝﷞﷟﷠﷡﷢﷣﷤﷥﷦﷧﷨﷩﷪﷫﷬﷭﷮﷯￾￿🿾🿿𯿾𯿿𿿾𿿿񏿾񏿿񟿾񟿿񯿾񯿿񿿾񿿿򏿾򏿿򟿾򟿿򯿾򯿿򿿾򿿿󏿾󏿿󟿾󟿿󯿾󯿿󿿾󿿿􏿾􏿿"
+    expect length(aed_s3j_nonchars) to be 66
+    set aed_s3j_position to 0
+    while aed_s3j_position < length(aed_s3j_nonchars)
+        set aed_s3j_char to text.slice(aed_s3j_nonchars, aed_s3j_position, 1)
+        set aed_s3j_metric to "x" + aed_s3j_char + "y"
+        set aed_s3j_caught to no
+        set aed_s3j_message to ""
+        try
+            D.normalized_distance("a", "b", aed_s3j_metric)
+        catch error of Runtime failure
+            set aed_s3j_caught to yes
+            set aed_s3j_message to failure.message
+        end
+        expect aed_s3j_caught to be yes
+        expect contains(aed_s3j_message, "ai_edit_distance:") to be yes
+        expect contains(aed_s3j_message, "unknown distance metric") to be yes
+        expect contains(aed_s3j_message, "x?y") to be yes
+        expect contains(aed_s3j_message, aed_s3j_char) to be no
+        expect length(aed_s3j_message) < 200 to be yes
+        set aed_s3j_position to aed_s3j_position + 1
+    end
+end

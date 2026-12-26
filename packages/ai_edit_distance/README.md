@@ -96,17 +96,20 @@ The following conditions raise a catchable Redblue runtime error:
 - a `levenshtein` or `damerau_levenshtein` pair whose code-point product
   exceeds 250000 comparison cells
 
-Identical inputs are detected before the size checks, so comparing a long
-text with itself remains a constant-space identity check. The length limits
-are also applied when one side is empty, so a non-identical empty-versus-long
-pair cannot bypass them. The limits keep untrusted input from exhausting CPU
-or retaining an unbounded Damerau-Levenshtein matrix. Use `try`/`catch` when
-input is untrusted.
+All size limits are checked before the identity check, so even identical inputs
+longer than a limit raise a catchable error. The length limits are also applied
+when one side is empty, so a non-identical empty-versus-long pair cannot bypass
+them. The limits keep untrusted input from exhausting CPU or retaining an
+unbounded Damerau-Levenshtein matrix. Use `try`/`catch` when input is
+untrusted.
 
 Unknown-metric errors render the rejected name with quotes and backslashes
-escaped, control characters replaced, over-long names truncated, and C1,
-line-separator, and bidi override characters neutralized so hostile names
-cannot forge or visually reorder log lines. Text arguments are never rewritten
+escaped, control characters and Unicode noncharacters replaced, over-long
+names truncated, and C1, line-separator, and bidi override characters
+neutralized so hostile names cannot forge or visually reorder log lines.
+Validation failures always raise catchable `Runtime failure` errors carrying
+the `ai_edit_distance:` prefix through independent fail-closed paths, not only
+through assertion checks. Text arguments are never rewritten
 or normalized: NUL, control, combining, and astral code points are compared
 as ordinary code points.
 

@@ -94,3 +94,29 @@ test "slice3 display: complete format and bidi controls sanitize to question mar
         set aed_s3d_control_index to aed_s3d_control_index + 1
     end
 end
+test "slice3 display: worst-case escaping expansion is bounded and exact"
+    import ai_edit_distance to D
+    set aed_s3d_chars to ["\\", "\""]
+    for each aed_s3d_char in aed_s3d_chars
+        set aed_s3d_metric to ""
+        set aed_s3d_i to 0
+        while aed_s3d_i < 41
+            set aed_s3d_metric to aed_s3d_metric + aed_s3d_char
+            set aed_s3d_i to aed_s3d_i + 1
+        end
+        set aed_s3d_caught to no
+        set aed_s3d_message to ""
+        try
+            D.normalized_distance("a", "b", aed_s3d_metric)
+        catch error of Runtime failure
+            set aed_s3d_caught to yes
+            set aed_s3d_message to failure.message
+        end
+        expect aed_s3d_caught to be yes
+        // 40 truncated chars each double to 2 chars, plus the "..." marker;
+        // the runtime wraps assertion text into failure.message (248 total).
+        expect length(aed_s3d_message) to be 248
+        expect length(aed_s3d_message) < 300 to be yes
+        expect contains(aed_s3d_message, "...") to be yes
+    end
+end

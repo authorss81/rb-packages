@@ -5,16 +5,25 @@ module ai_edit_distance
     constant AED_MAX_HAMMING_LENGTH to 4096
     constant AED_MAX_DISPLAY_LENGTH to 40
     constant AED_MAX_METRIC_LENGTH to 64
-    constant AED_CONTROL_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f\u00ad\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2060\u2061\u2062\u2063\u2064\u2065\u2066\u2067\u2068\u2069\u206a\u206b\u206c\u206d\u206e\u206f\ufeff\ufff9\ufffa\ufffb𑂽𑃍𓐰𓐱𓐲𓐳𓐴𓐵𓐶𓐷𓐸𓐹𓐺𓐻𓐼𓐽𓐾𓐿𛲠𛲡𛲢𛲣𝅳𝅴𝅵𝅶𝅷𝅸𝅹𝅺󠀀󠀁󠀂󠀃󠀄󠀅󠀆󠀇󠀈󠀉󠀊󠀋󠀌󠀍󠀎󠀏󠀐󠀑󠀒󠀓󠀔󠀕󠀖󠀗󠀘󠀙󠀚󠀛󠀜󠀝󠀞󠀟󠀠󠀡󠀢󠀣󠀤󠀥󠀦󠀧󠀨󠀩󠀪󠀫󠀬󠀭󠀮󠀯󠀰󠀱󠀲󠀳󠀴󠀵󠀶󠀷󠀸󠀹󠀺󠀻󠀼󠀽󠀾󠀿󠁀󠁁󠁂󠁃󠁄󠁅󠁆󠁇󠁈󠁉󠁊󠁋󠁌󠁍󠁎󠁏󠁐󠁑󠁒󠁓󠁔󠁕󠁖󠁗󠁘󠁙󠁚󠁛󠁜󠁝󠁞󠁟󠁠󠁡󠁢󠁣󠁤󠁥󠁦󠁧󠁨󠁩󠁪󠁫󠁬󠁭󠁮󠁯󠁰󠁱󠁲󠁳󠁴󠁵󠁶󠁷󠁸󠁹󠁺󠁻󠁼󠁽󠁾󠁿᠋᠌᠍͏ᅟᅠㅤﾠ󠄀󠄁󠄂󠄃󠄄󠄅󠄆󠄇󠄈󠄉󠄊󠄋󠄌󠄍󠄎󠄏󠄐󠄑󠄒󠄓󠄔󠄕󠄖󠄗󠄘󠄙󠄚󠄛󠄜󠄝󠄞󠄟󠄠󠄡󠄢󠄣󠄤󠄥󠄦󠄧󠄨󠄩󠄪󠄫󠄬󠄭󠄮󠄯󠄰󠄱󠄲󠄳󠄴󠄵󠄶󠄷󠄸󠄹󠄺󠄻󠄼󠄽󠄾󠄿󠅀󠅁󠅂󠅃󠅄󠅅󠅆󠅇󠅈󠅉󠅊󠅋󠅌󠅍󠅎󠅏󠅐󠅑󠅒󠅓󠅔󠅕󠅖󠅗󠅘󠅙󠅚󠅛󠅜󠅝󠅞󠅟󠅠󠅡󠅢󠅣󠅤󠅥󠅦󠅧󠅨󠅩󠅪󠅫󠅬󠅭󠅮󠅯󠅰󠅱󠅲󠅳󠅴󠅵󠅶󠅷󠅸󠅹󠅺󠅻󠅼󠅽󠅾󠅿󠆀󠆁󠆂󠆃󠆄󠆅󠆆󠆇󠆈󠆉󠆊󠆋󠆌󠆍󠆎󠆏󠆐󠆑󠆒󠆓󠆔󠆕󠆖󠆗󠆘󠆙󠆚󠆛󠆜󠆝󠆞󠆟󠆠󠆡󠆢󠆣󠆤󠆥󠆦󠆧󠆨󠆩󠆪󠆫󠆬󠆭󠆮󠆯󠆰󠆱󠆲󠆳󠆴󠆵󠆶󠆷󠆸󠆹󠆺󠆻󠆼󠆽󠆾󠆿󠇀󠇁󠇂󠇃󠇄󠇅󠇆󠇇󠇈󠇉󠇊󠇋󠇌󠇍󠇎󠇏󠇐󠇑󠇒󠇓󠇔󠇕󠇖󠇗󠇘󠇙󠇚󠇛󠇜󠇝󠇞󠇟󠇠󠇡󠇢󠇣󠇤󠇥󠇦󠇧󠇨󠇩󠇪󠇫󠇬󠇭󠇮󠇯"
+    constant AED_CONTROL_CHARS to "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f\u00ad\u061c\u180e\u200b\u200c\u200d\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2060\u2061\u2062\u2063\u2064\u2065\u2066\u2067\u2068\u2069\u206a\u206b\u206c\u206d\u206e\u206f\ufeff\ufff9\ufffa\ufffb𑂽𑃍𓐰𓐱𓐲𓐳𓐴𓐵𓐶𓐷𓐸𓐹𓐺𓐻𓐼𓐽𓐾𓐿𛲠𛲡𛲢𛲣𝅳𝅴𝅵𝅶𝅷𝅸𝅹𝅺󠀀󠀁󠀂󠀃󠀄󠀅󠀆󠀇󠀈󠀉󠀊󠀋󠀌󠀍󠀎󠀏󠀐󠀑󠀒󠀓󠀔󠀕󠀖󠀗󠀘󠀙󠀚󠀛󠀜󠀝󠀞󠀟󠀠󠀡󠀢󠀣󠀤󠀥󠀦󠀧󠀨󠀩󠀪󠀫󠀬󠀭󠀮󠀯󠀰󠀱󠀲󠀳󠀴󠀵󠀶󠀷󠀸󠀹󠀺󠀻󠀼󠀽󠀾󠀿󠁀󠁁󠁂󠁃󠁄󠁅󠁆󠁇󠁈󠁉󠁊󠁋󠁌󠁍󠁎󠁏󠁐󠁑󠁒󠁓󠁔󠁕󠁖󠁗󠁘󠁙󠁚󠁛󠁜󠁝󠁞󠁟󠁠󠁡󠁢󠁣󠁤󠁥󠁦󠁧󠁨󠁩󠁪󠁫󠁬󠁭󠁮󠁯󠁰󠁱󠁲󠁳󠁴󠁵󠁶󠁷󠁸󠁹󠁺󠁻󠁼󠁽󠁾󠁿᠋᠌᠍͏ᅟᅠㅤﾠ󠄀󠄁󠄂󠄃󠄄󠄅󠄆󠄇󠄈󠄉󠄊󠄋󠄌󠄍󠄎󠄏󠄐󠄑󠄒󠄓󠄔󠄕󠄖󠄗󠄘󠄙󠄚󠄛󠄜󠄝󠄞󠄟󠄠󠄡󠄢󠄣󠄤󠄥󠄦󠄧󠄨󠄩󠄪󠄫󠄬󠄭󠄮󠄯󠄰󠄱󠄲󠄳󠄴󠄵󠄶󠄷󠄸󠄹󠄺󠄻󠄼󠄽󠄾󠄿󠅀󠅁󠅂󠅃󠅄󠅅󠅆󠅇󠅈󠅉󠅊󠅋󠅌󠅍󠅎󠅏󠅐󠅑󠅒󠅓󠅔󠅕󠅖󠅗󠅘󠅙󠅚󠅛󠅜󠅝󠅞󠅟󠅠󠅡󠅢󠅣󠅤󠅥󠅦󠅧󠅨󠅩󠅪󠅫󠅬󠅭󠅮󠅯󠅰󠅱󠅲󠅳󠅴󠅵󠅶󠅷󠅸󠅹󠅺󠅻󠅼󠅽󠅾󠅿󠆀󠆁󠆂󠆃󠆄󠆅󠆆󠆇󠆈󠆉󠆊󠆋󠆌󠆍󠆎󠆏󠆐󠆑󠆒󠆓󠆔󠆕󠆖󠆗󠆘󠆙󠆚󠆛󠆜󠆝󠆞󠆟󠆠󠆡󠆢󠆣󠆤󠆥󠆦󠆧󠆨󠆩󠆪󠆫󠆬󠆭󠆮󠆯󠆰󠆱󠆲󠆳󠆴󠆵󠆶󠆷󠆸󠆹󠆺󠆻󠆼󠆽󠆾󠆿󠇀󠇁󠇂󠇃󠇄󠇅󠇆󠇇󠇈󠇉󠇊󠇋󠇌󠇍󠇎󠇏󠇐󠇑󠇒󠇓󠇔󠇕󠇖󠇗󠇘󠇙󠇚󠇛󠇜󠇝󠇞󠇟󠇠󠇡󠇢󠇣󠇤󠇥󠇦󠇧󠇨󠇩󠇪󠇫󠇬󠇭󠇮󠇯﷐﷑﷒﷓﷔﷕﷖﷗﷘﷙﷚﷛﷜﷝﷞﷟﷠﷡﷢﷣﷤﷥﷦﷧﷨﷩﷪﷫﷬﷭﷮﷯￾￿🿾🿿𯿾𯿿𿿾𿿿񏿾񏿿񟿾񟿿񯿾񯿿񿿾񿿿򏿾򏿿򟿾򟿿򯿾򯿿򿿾򿿿󏿾󏿿󟿾󟿿󯿾󯿿󿿾󿿿􏿾􏿿"
 
     to _aed_fail(reason)
-        assert(no, "ai_edit_distance: " + reason)
-        give back nothing
+        set aed_fail_message to "ai_edit_distance: " + reason
+        // Fail-closed Runtime failure contract: assert(no, ...) is the normal
+        // catchable error, while the non-numeric conversion, missing record
+        // field, and out-of-bounds access below are independent guaranteed
+        // Runtime failures so a host that disables assertions cannot continue.
+        assert(no, aed_fail_message)
+        set aed_fail_number to to_number(aed_fail_message)
+        set aed_fail_field to collections.field({}, aed_fail_message)
+        set aed_fail_empty to []
+        set aed_fail_guard to aed_fail_empty[length(aed_fail_empty) + 1]
+        give back aed_fail_guard
     end
 
     to _aed_text(value, label)
         if not is_text(value) then
-            _aed_fail(label + " must be text")
+            give back _aed_fail(label + " must be text")
         end
         give back value
     end
@@ -56,7 +65,7 @@ module ai_edit_distance
 
     to _aed_guard_length(first, second, operation)
         if length(first) > AED_MAX_TEXT_LENGTH or length(second) > AED_MAX_TEXT_LENGTH then
-            _aed_fail(operation + " input must be at most " + to_text(AED_MAX_TEXT_LENGTH) + " codepoints")
+            give back _aed_fail(operation + " input must be at most " + to_text(AED_MAX_TEXT_LENGTH) + " codepoints")
         end
         give back nothing
     end
@@ -64,7 +73,7 @@ module ai_edit_distance
     to _aed_guard_work(first, second, operation)
         _aed_guard_length(first, second, operation)
         if length(first) * length(second) > AED_MAX_WORK_CELLS then
-            _aed_fail(operation + " input requires more than " + to_text(AED_MAX_WORK_CELLS) + " comparison cells")
+            give back _aed_fail(operation + " input requires more than " + to_text(AED_MAX_WORK_CELLS) + " comparison cells")
         end
         give back nothing
     end
@@ -75,7 +84,7 @@ module ai_edit_distance
             set aed_ghl_span to length(second)
         end
         if aed_ghl_span > AED_MAX_HAMMING_LENGTH then
-            _aed_fail("hamming input must be at most " + to_text(AED_MAX_HAMMING_LENGTH) + " codepoints")
+            give back _aed_fail("hamming input must be at most " + to_text(AED_MAX_HAMMING_LENGTH) + " codepoints")
         end
         give back nothing
     end
@@ -217,7 +226,7 @@ module ai_edit_distance
         give back aed_dl_rows[aed_dl_la + 1][aed_dl_lb + 1]
     end
 
-    to _aed_jaro(first, second)
+    to _aed_jaro_direction(first, second)
         set aed_j_la to length(first)
         set aed_j_lb to length(second)
         _aed_guard_length(first, second, "jaro_winkler")
@@ -273,7 +282,7 @@ module ai_edit_distance
                 while aed_j_cursor < length(aed_j_list) and aed_j_searching is yes
                     set aed_j_work to aed_j_work + 1
                     if aed_j_work > AED_MAX_WORK_CELLS then
-                        _aed_fail("jaro_winkler input requires more than " + to_text(AED_MAX_WORK_CELLS) + " comparison cells")
+                        give back _aed_fail("jaro_winkler input requires more than " + to_text(AED_MAX_WORK_CELLS) + " comparison cells")
                     end
                     set aed_j_other to aed_j_list[aed_j_cursor]
                     if aed_j_other < aed_j_start then
@@ -346,6 +355,13 @@ module ai_edit_distance
         give back aed_j_winkler
     end
 
+    to _aed_jaro(first, second)
+        _aed_guard_length(first, second, "jaro_winkler")
+        set aed_j_sym_forward to _aed_jaro_direction(first, second)
+        set aed_j_sym_reverse to _aed_jaro_direction(second, first)
+        give back (aed_j_sym_forward + aed_j_sym_reverse) / 2
+    end
+
     to jaro_winkler(first, second)
         set aed_jw_a to _aed_text(first, "first")
         set aed_jw_b to _aed_text(second, "second")
@@ -356,7 +372,7 @@ module ai_edit_distance
         set aed_h_a to _aed_text(first, "first")
         set aed_h_b to _aed_text(second, "second")
         if length(aed_h_a) is not length(aed_h_b) then
-            _aed_fail("hamming distance requires equal-length text")
+            give back _aed_fail("hamming distance requires equal-length text")
         end
         _aed_guard_hamming_length(aed_h_a, aed_h_b)
         if aed_h_a is aed_h_b then
@@ -378,10 +394,10 @@ module ai_edit_distance
             give back "levenshtein"
         end
         if not is_text(metric) then
-            _aed_fail("metric must be text")
+            give back _aed_fail("metric must be text")
         end
         if length(metric) > AED_MAX_METRIC_LENGTH then
-            _aed_fail("unknown distance metric: " + _aed_display(metric))
+            give back _aed_fail("unknown distance metric: " + _aed_display(metric))
         end
         set aed_m_name to lowercase(metric)
         if aed_m_name is "levenshtein" or aed_m_name is "edit" then
@@ -396,8 +412,7 @@ module ai_edit_distance
         if aed_m_name is "jaro_winkler" or aed_m_name is "jaro-winkler" or aed_m_name is "jaro" then
             give back "jaro_winkler"
         end
-        _aed_fail("unknown distance metric: " + _aed_display(metric))
-        give back "levenshtein"
+        give back _aed_fail("unknown distance metric: " + _aed_display(metric))
     end
 
     to normalized_distance(first, second, metric)
@@ -408,7 +423,7 @@ module ai_edit_distance
             _aed_guard_length(aed_nd_a, aed_nd_b, "jaro_winkler")
         else if aed_nd_metric is "hamming" then
             if length(aed_nd_a) is not length(aed_nd_b) then
-                _aed_fail("hamming distance requires equal-length text")
+                give back _aed_fail("hamming distance requires equal-length text")
             end
             _aed_guard_hamming_length(aed_nd_a, aed_nd_b)
         else if aed_nd_metric is "damerau" then
@@ -433,7 +448,7 @@ module ai_edit_distance
 
         if aed_nd_metric is "hamming" then
             if length(aed_nd_a) is not length(aed_nd_b) then
-                _aed_fail("hamming distance requires equal-length text")
+                give back _aed_fail("hamming distance requires equal-length text")
             end
             if length(aed_nd_a) is 0 then
                 give back 0.0
