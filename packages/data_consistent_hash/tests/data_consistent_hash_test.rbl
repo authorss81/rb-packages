@@ -19,3 +19,34 @@ test "consistent hash routes deterministically and selects distinct physical rep
     expect length(ch.get_replicas(r, "k", 10)) to be 3
     expect ch.get_node(ch.create_ring(4), "k") to be nothing
 end
+
+test "adversarial: rejects empty/duplicate node_id and nothing ring"
+    import data_consistent_hash as ch
+    set r to ch.add_node(ch.create_ring(4), "n1").ring
+    expect ch.add_node(r, "n1").ok to be no
+    expect ch.add_node(r, "").ok to be no
+    expect ch.add_node(r, nothing).ok to be no
+    expect length(ch.get_replicas(nothing, "k", 2)) to be 0
+end
+test "adversarial: remove_node of last node leaves empty ring"
+    import data_consistent_hash as ch
+    set r to ch.add_node(ch.create_ring(4), "n1").ring
+    set r to ch.remove_node(r, "n1").ring
+    expect ch.get_node(r, "k") to be nothing
+end
+test "adversarial: get_replicas with count 0 returns empty"
+    import data_consistent_hash as ch
+    set r to ch.add_node(ch.create_ring(4), "n1").ring
+    expect length(ch.get_replicas(r, "k", 0)) to be 0
+end
+test "adversarial: removing non-existent node is a no-op"
+    import data_consistent_hash as ch
+    set r to ch.add_node(ch.create_ring(4), "n1").ring
+    set r2 to ch.remove_node(r, "ghost").ring
+    expect length(r2.nodes) to be 1
+end
+test "adversarial: numeric key hashes cleanly"
+    import data_consistent_hash as ch
+    set r to ch.add_node(ch.create_ring(4), "n1").ring
+    expect ch.get_node(r, 12345) to be "n1"
+end

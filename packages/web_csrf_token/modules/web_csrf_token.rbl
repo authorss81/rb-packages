@@ -67,7 +67,10 @@ module web_csrf_token
     end
 
     to issue_token(session_id, secret, issued_at)
-        if session_id is nothing or session_id is "" or secret is nothing or length(secret) < 8 then
+        if session_id is nothing or session_id is "" or secret is nothing then
+            give back {ok: no, error: "invalid session_id or secret"}
+        end
+        if length(secret) < 8 then
             give back {ok: no, error: "invalid session_id or secret"}
         end
         set msg to session_id + ":" + to_text(issued_at)

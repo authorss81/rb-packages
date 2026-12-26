@@ -32,3 +32,41 @@ test "round1: key rotation multiple v1 signatures and malformed header refusal"
     end
     expect bad_hdr to be yes
 end
+
+test "adversarial: rejects expired timestamp outside tolerance"
+    import net_webhook_sig as wh
+    set hdr to wh.sign_header("sec", 1000, "{\"ev\":\"ping\"}")
+    expect wh.verify_webhook(hdr, "{\"ev\":\"ping\"}", "sec", 1500, 60, {}).valid to be no
+end
+test "adversarial: rejects future timestamp beyond tolerance"
+    import net_webhook_sig as wh
+    set hdr to wh.sign_header("sec", 2000, "{}")
+    expect wh.verify_webhook(hdr, "{}", "sec", 1000, 60, {}).valid to be no
+end
+test "adversarial: detects replay attack when nonce in seen_nonces"
+    import net_webhook_sig as wh
+    set hdr to wh.sign_header("sec", 1000, "{}")
+    set r1 to wh.verify_webhook(hdr, "{}", "sec", 1010, 60, {})
+    expect r1.valid to be yes
+    set r2 to wh.verify_webhook(hdr, "{}", "sec", 1010, 60, r1.seen_nonces)
+    expect r2.valid to be no
+end
+test "adversarial: key rotation succeeds when second v1 signature matches"
+    import net_webhook_sig as wh
+    set hdr to wh.sign_header("new-sec", 1000, "body")
+    set parts to split(hdr, ",")
+    set rotated to parts[0] + ",v1=deadbeefdeadbeef," + parts[1]
+    expect wh.verify_webhook(rotated, "body", "new-sec", 1005, 60, {}).valid to be yes
+end
+test "adversarial: rejects tampered payload or malformed header"
+    import net_webhook_sig as wh
+    set hdr to wh.sign_header("sec", 1000, "orig")
+    expect wh.verify_webhook(hdr, "tampered", "sec", 1005, 60, {}).valid to be no
+    set raised to no
+    try
+        wh.verify_webhook("bad_header", "orig", "sec", 1005, 60, {})
+    catch error of Runtime err
+        set raised to yes
+    end
+    expect raised to be yes
+end

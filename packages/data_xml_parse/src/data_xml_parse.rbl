@@ -100,7 +100,13 @@ module data_xml_parse
                 end
                 set px_i to px_i + px_lt
                 // Comment <!-- ... -->
-                if px_i + 4 <= px_n and text.slice(src, px_i, 4) is "<!--" then
+                set px_is_comment to no
+                if px_i + 4 <= px_n then
+                    if text.slice(src, px_i, 4) is "<!--" then
+                        set px_is_comment to yes
+                    end
+                end
+                if px_is_comment then
                     set px_cend to text.index_of(text.slice(src, px_i + 4, px_n - px_i - 4), "-->")
                     if px_cend is nothing then
                         give back {ok: no, error: "unclosed XML comment"}
@@ -108,13 +114,22 @@ module data_xml_parse
                     set px_i to px_i + 4 + px_cend + 3
                 else
                     // Processing instruction <?...?>
-                    if px_i + 2 <= px_n and text.slice(src, px_i, 2) is "<?" then
+                    set px_is_pi to no
+                    if px_i + 2 <= px_n then
+                        if text.slice(src, px_i, 2) is "<?" then
+                            set px_is_pi to yes
+                        end
+                    end
+                    if px_is_pi then
                         set px_pend to text.index_of(text.slice(src, px_i + 2, px_n - px_i - 2), "?>")
                         if px_pend is nothing then
                             give back {ok: no, error: "unclosed processing instruction"}
                         end
                         set px_i to px_i + 2 + px_pend + 2
                     else
+                        if px_i + 1 >= px_n then
+                            give back {ok: no, error: "unclosed '<' tag"}
+                        end
                         set px_gt to text.index_of(text.slice(src, px_i + 1, px_n - px_i - 1), ">")
                         if px_gt is nothing then
                             give back {ok: no, error: "unclosed '<' tag"}

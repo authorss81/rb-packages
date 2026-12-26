@@ -139,7 +139,10 @@ module data_trie_index
     end
 
     to search(trie, word)
-        if word is nothing or length(word) is 0 then
+        if word is nothing then
+            give back no
+        end
+        if length(word) is 0 then
             give back no
         end
         set sr_id to _walk_prefix(trie, word)
@@ -157,7 +160,10 @@ module data_trie_index
     end
 
     to delete(trie, word)
-        if trie is nothing or word is nothing or length(word) is 0 then
+        if trie is nothing or word is nothing then
+            give back {ok: no, removed: no, trie: trie}
+        end
+        if length(word) is 0 then
             give back {ok: no, removed: no, trie: trie}
         end
         set dl_id to _walk_prefix(trie, word)
@@ -271,7 +277,10 @@ module data_trie_index
     end
 
     to longest_common_prefix(trie)
-        if trie is nothing or trie.count is 0 then
+        if trie is nothing then
+            give back ""
+        end
+        if trie.count is 0 then
             give back ""
         end
         set lcp_cur to 0

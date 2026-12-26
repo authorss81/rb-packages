@@ -134,7 +134,10 @@ module data_consistent_hash
     end
 
     to get_replicas(ring, key, count)
-        if ring is nothing or length(ring.points) is 0 then
+        if ring is nothing then
+            give back []
+        end
+        if length(ring.points) is 0 then
             give back []
         end
         set kh to _hash32(to_text(key))

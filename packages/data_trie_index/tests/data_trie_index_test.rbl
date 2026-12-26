@@ -49,3 +49,38 @@ test "trie longest_common_prefix and empty-word guard"
     set bad to tr.insert(t, "", 1)
     expect bad.ok to be no
 end
+
+test "adversarial: search and delete on nothing/empty return safe defaults"
+    import data_trie_index as tr
+    set t to tr.create_trie()
+    expect tr.search(t, nothing) to be no
+    expect tr.search(t, "") to be no
+    expect tr.delete(t, nothing).ok to be no
+    expect tr.starts_with(t, nothing) to be no
+    expect tr.longest_common_prefix(nothing) to be ""
+end
+test "adversarial: reinserting existing word updates weight without incrementing count"
+    import data_trie_index as tr
+    set t to tr.insert(tr.create_trie(), "key", 10).trie
+    set t to tr.insert(t, "key", 99).trie
+    expect t.count to be 1
+    expect tr.autocomplete(t, "k", 1)[0] to be "key"
+end
+test "adversarial: deleting non-existent word leaves count unchanged"
+    import data_trie_index as tr
+    set t to tr.insert(tr.create_trie(), "abc", 1).trie
+    set d to tr.delete(t, "ab")
+    expect d.removed to be no
+    expect d.trie.count to be 1
+end
+test "adversarial: autocomplete with limit 0 returns empty list"
+    import data_trie_index as tr
+    set t to tr.insert(tr.create_trie(), "abc", 1).trie
+    expect length(tr.autocomplete(t, "a", 0)) to be 0
+end
+test "adversarial: empty prefix autocomplete returns all words"
+    import data_trie_index as tr
+    set t to tr.insert(tr.create_trie(), "x", 1).trie
+    set t to tr.insert(t, "y", 2).trie
+    expect length(tr.autocomplete(t, "", 10)) to be 2
+end

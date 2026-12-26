@@ -16,3 +16,28 @@ test "LZ77 rejects corrupt back-reference offsets"
     set empty_c to lz.compress("", 32, 8)
     expect lz.decompress(empty_c.tokens).text to be ""
 end
+
+test "adversarial: rejects nothing and non-text compress inputs"
+    import data_lz77_codec as lz
+    expect lz.compress(nothing, 64, 16).ok to be no
+    expect lz.compress(123, 64, 16).ok to be no
+end
+test "adversarial: rejects nothing and non-list decompress inputs"
+    import data_lz77_codec as lz
+    expect lz.decompress(nothing).ok to be no
+    expect lz.decompress("bad").ok to be no
+end
+test "adversarial: round-trips single character and 2-char strings"
+    import data_lz77_codec as lz
+    expect lz.decompress(lz.compress("x", 32, 8).tokens).text to be "x"
+    expect lz.decompress(lz.compress("xy", 32, 8).tokens).text to be "xy"
+end
+test "adversarial: rejects zero offset with positive length"
+    import data_lz77_codec as lz
+    expect lz.decompress([{off: 0, len: 2, lit: "a"}]).ok to be no
+end
+test "adversarial: round-trips non-repeating random-like text"
+    import data_lz77_codec as lz
+    set s to "abcdefghij0123456789!@#$%"
+    expect lz.decompress(lz.compress(s, 32, 8).tokens).text to be s
+end

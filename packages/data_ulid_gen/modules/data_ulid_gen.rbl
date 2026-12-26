@@ -98,7 +98,10 @@ module data_ulid_gen
         if ts_ms < 0 or ts_ms > 281474976710655 then
             give back {ok: no, error: "timestamp out of 48-bit range"}
         end
-        if rand16 is nothing or not is_list(rand16) or length(rand16) is not 16 then
+        if rand16 is nothing or not is_list(rand16) then
+            give back {ok: no, error: "rand16 must be a list of 16 5-bit ints"}
+        end
+        if length(rand16) is not 16 then
             give back {ok: no, error: "rand16 must be a list of 16 5-bit ints"}
         end
         set eu_t to floor(ts_ms)

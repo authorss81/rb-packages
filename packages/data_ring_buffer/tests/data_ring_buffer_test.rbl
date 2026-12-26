@@ -26,3 +26,40 @@ test "ring buffer handles wrap-around and drop_oldest / error policies"
     expect r_dn.dropped to be 1
     expect rb.peek(r_dn).value to be "x"
 end
+
+test "adversarial: rejects invalid capacity and invalid policy"
+    import data_ring_buffer as rb
+    expect rb.create_ring(0, "drop_oldest").ok to be no
+    expect rb.create_ring(-1, "drop_oldest").ok to be no
+    expect rb.create_ring(3, "bad_pol").ok to be no
+end
+test "adversarial: pop and peek on empty ring fail cleanly"
+    import data_ring_buffer as rb
+    set r to rb.create_ring(3, "drop_oldest").ring
+    expect rb.pop(r).ok to be no
+    expect rb.peek(r).ok to be no
+end
+test "adversarial: multiple wrap-around cycles preserve FIFO order"
+    import data_ring_buffer as rb
+    set r to rb.create_ring(3, "drop_oldest").ring
+    set r to rb.push(r, 1).ring
+    set r to rb.push(r, 2).ring
+    set r to rb.pop(r).ring
+    set r to rb.push(r, 3).ring
+    set r to rb.push(r, 4).ring
+    set lst to rb.to_list(r)
+    expect length(lst) to be 3
+    expect lst[0] to be 2
+    expect lst[2] to be 4
+end
+test "adversarial: capacity 1 ring works cleanly"
+    import data_ring_buffer as rb
+    set r to rb.create_ring(1, "drop_oldest").ring
+    set r to rb.push(r, "a").ring
+    set r to rb.push(r, "b").ring
+    expect rb.peek(r).value to be "b"
+end
+test "adversarial: to_list on empty ring returns empty list"
+    import data_ring_buffer as rb
+    expect length(rb.to_list(rb.create_ring(2, "error").ring)) to be 0
+end

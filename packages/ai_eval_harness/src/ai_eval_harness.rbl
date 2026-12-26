@@ -105,7 +105,9 @@ module ai_eval_harness
 
         if _has_key(spec, "max_latency_ms") then
             set checks_total to checks_total + 1
-            if not is_number(latency_ms) or latency_ms < 0 then
+            if not is_number(latency_ms) then
+                append("reasons", "missing or invalid latency_ms")
+            else if latency_ms < 0 then
                 append("reasons", "missing or invalid latency_ms")
             else if latency_ms <= spec.max_latency_ms then
                 set checks_passed to checks_passed + 1

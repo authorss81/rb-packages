@@ -21,3 +21,29 @@ test "MessagePack rejects truncated and empty buffers"
     expect length(mp.decode(mp.encode([])).value) to be 0
     expect length(keys(mp.decode(mp.encode({})).value)) to be 0
 end
+
+test "adversarial: round-trips uint8 (200) and uint16 (50000)"
+    import data_msgpack_codec as mp
+    expect mp.decode(mp.encode(200)).value to be 200
+    expect mp.decode(mp.encode(50000)).value to be 50000
+end
+test "adversarial: round-trips negative fixint (-1, -32) and int32 (-50000)"
+    import data_msgpack_codec as mp
+    expect mp.decode(mp.encode(-1)).value to be -1
+    expect mp.decode(mp.encode(-32)).value to be -32
+    expect mp.decode(mp.encode(-50000)).value to be -50000
+end
+test "adversarial: rejects nothing and non-list decode inputs"
+    import data_msgpack_codec as mp
+    expect mp.decode(nothing).ok to be no
+    expect mp.decode("abc").ok to be no
+end
+test "adversarial: rejects trailing bytes after root value"
+    import data_msgpack_codec as mp
+    expect mp.decode([1, 2]).ok to be no
+end
+test "adversarial: round-trips str8 (>31 chars)"
+    import data_msgpack_codec as mp
+    set s to "abcdefghijklmnopqrstuvwxyz0123456789"
+    expect mp.decode(mp.encode(s)).value to be s
+end

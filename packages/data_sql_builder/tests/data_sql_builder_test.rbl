@@ -54,3 +54,29 @@ test "sql_builder blocks SQL injection identifiers and unguarded mutations"
     set star_where to sq.build_select({table: "users", where: [{col: "*", op: "=", val: 1}]})
     expect star_where.ok to be no
 end
+
+test "adversarial: rejects negative limit and offset"
+    import data_sql_builder as sq
+    expect sq.build_select({table: "users", limit: -1}).ok to be no
+    expect sq.build_select({table: "users", offset: -5}).ok to be no
+end
+test "adversarial: rejects unsupported join kind and sort direction"
+    import data_sql_builder as sq
+    expect sq.build_select({table: "u", joins: [{kind: "CROSS", table: "o", left: "u.id", right: "o.id"}]}).ok to be no
+    expect sq.build_select({table: "u", order_by: [{col: "id", dir: "DROP"}]}).ok to be no
+end
+test "adversarial: rejects empty IN list"
+    import data_sql_builder as sq
+    expect sq.build_select({table: "u", where: [{col: "id", op: "IN", val: []}]}).ok to be no
+end
+test "adversarial: rejects empty insert and update records"
+    import data_sql_builder as sq
+    expect sq.build_insert("u", {}, "postgres").ok to be no
+    expect sq.build_update("u", {}, [{col: "id", op: "=", val: 1}], "postgres").ok to be no
+end
+test "adversarial: rejects dotted traversal or double-dot identifiers"
+    import data_sql_builder as sq
+    expect sq.is_safe_ident("a..b") to be no
+    expect sq.is_safe_ident(".users") to be no
+    expect sq.is_safe_ident("users.") to be no
+end

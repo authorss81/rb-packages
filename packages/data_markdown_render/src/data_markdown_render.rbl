@@ -78,7 +78,13 @@ module data_markdown_render
                     if ri_two is "**" then
                         set ri_after_b to text.slice(ri_s, ri_i + 2, ri_n - ri_i - 2)
                         set ri_bend to text.index_of(ri_after_b, "**")
-                        if ri_bend is not nothing and ri_bend > 0 then
+                        set ri_has_bend to no
+                        if ri_bend is not nothing then
+                            if ri_bend > 0 then
+                                set ri_has_bend to yes
+                            end
+                        end
+                        if ri_has_bend then
                             set ri_btxt to text.slice(ri_after_b, 0, ri_bend)
                             set ri_out to ri_out + "<strong>" + escape_html(ri_btxt) + "</strong>"
                             set ri_i to ri_i + 2 + ri_bend + 2
@@ -90,7 +96,13 @@ module data_markdown_render
                         if ri_ch is "*" then
                             set ri_after_em to text.slice(ri_s, ri_i + 1, ri_n - ri_i - 1)
                             set ri_eend to text.index_of(ri_after_em, "*")
-                            if ri_eend is not nothing and ri_eend > 0 then
+                            set ri_has_eend to no
+                            if ri_eend is not nothing then
+                                if ri_eend > 0 then
+                                    set ri_has_eend to yes
+                                end
+                            end
+                            if ri_has_eend then
                                 set ri_etxt to text.slice(ri_after_em, 0, ri_eend)
                                 set ri_out to ri_out + "<em>" + escape_html(ri_etxt) + "</em>"
                                 set ri_i to ri_i + 1 + ri_eend + 1

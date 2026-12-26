@@ -3,7 +3,10 @@ import text
 
 module sys_trace_span
     to _is_hex(s)
-        if s is nothing or length(s) is 0 then
+        if s is nothing then
+            give back no
+        end
+        if length(s) is 0 then
             give back no
         end
         set i to 0

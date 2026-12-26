@@ -36,7 +36,10 @@ module web_session_store
     end
 
     to create_store(secret, idle_ttl_s, abs_ttl_s)
-        if secret is nothing or length(secret) < 8 then
+        if secret is nothing or not is_text(secret) then
+            give back {ok: no, error: "session secret must be >= 8 chars"}
+        end
+        if length(secret) < 8 then
             give back {ok: no, error: "session secret must be >= 8 chars"}
         end
         give back {ok: yes, store: {secret: secret, idle_ttl: idle_ttl_s, abs_ttl: abs_ttl_s, sessions: [], seq: 1}}

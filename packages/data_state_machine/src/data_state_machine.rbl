@@ -4,7 +4,10 @@ import json
 
 module data_state_machine
     to create_machine(def)
-        if def is nothing or def.initial is nothing or def.states is nothing then
+        if def is nothing then
+            give back {ok: no, error: "machine requires initial and states"}
+        end
+        if def.initial is nothing or def.states is nothing then
             give back {ok: no, error: "machine requires initial and states"}
         end
         if length(def.states) is 0 then

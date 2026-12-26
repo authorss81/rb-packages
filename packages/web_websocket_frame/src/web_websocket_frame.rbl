@@ -96,7 +96,10 @@ module web_websocket_frame
     end
 
     to decode_frame(bytes, require_mask)
-        if bytes is nothing or not is_list(bytes) or length(bytes) < 2 then
+        if bytes is nothing or not is_list(bytes) then
+            give back {ok: no, error: "truncated WebSocket frame header"}
+        end
+        if length(bytes) < 2 then
             give back {ok: no, error: "truncated WebSocket frame header"}
         end
         set df_n to length(bytes)

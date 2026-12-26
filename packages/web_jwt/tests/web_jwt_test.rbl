@@ -52,3 +52,31 @@ test "round1: empty string base64url and malformed JWT refusal"
     set bad_exp to jwt.encode_jwt({exp: "not-a-number"}, "sec")
     expect jwt.verify_jwt(bad_exp, "sec", {now: 10}).valid to be no
 end
+
+test "adversarial: reject malformed token with fewer or more than 3 segments"
+    import web_jwt as jwt
+    expect jwt.verify_jwt("only.two", "secret", {now: 100}).valid to be no
+    expect jwt.verify_jwt("a.b.c.d", "secret", {now: 100}).valid to be no
+    expect jwt.verify_jwt("", "secret", {now: 100}).valid to be no
+end
+test "adversarial: reject nbf (not before) token before validity window"
+    import web_jwt as jwt
+    set tok to jwt.encode_jwt({sub: "u1", nbf: 5000, exp: 9000}, "sec")
+    expect jwt.verify_jwt(tok, "sec", {now: 4000, leeway: 0}).valid to be no
+end
+test "adversarial: leeway allows slightly expired token within window"
+    import web_jwt as jwt
+    set tok to jwt.encode_jwt({sub: "u1", exp: 1000}, "sec")
+    expect jwt.verify_jwt(tok, "sec", {now: 1004, leeway: 5}).valid to be yes
+    expect jwt.verify_jwt(tok, "sec", {now: 1006, leeway: 5}).valid to be no
+end
+test "adversarial: base64url round-trip handles padding boundaries 0, 1, 2"
+    import web_jwt as jwt
+    expect jwt.base64url_decode(jwt.base64url_encode("a")) to be "a"
+    expect jwt.base64url_decode(jwt.base64url_encode("ab")) to be "ab"
+    expect jwt.base64url_decode(jwt.base64url_encode("abc")) to be "abc"
+end
+test "adversarial: nothing token fails closed"
+    import web_jwt as jwt
+    expect jwt.verify_jwt(nothing, "sec", {now: 100}).valid to be no
+end

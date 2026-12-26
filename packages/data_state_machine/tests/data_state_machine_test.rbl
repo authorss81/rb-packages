@@ -42,3 +42,35 @@ test "state machine validator catches unreachable and unknown states"
     expect v.ok to be no
     expect length(v.errors) to be 2
 end
+
+test "adversarial: nothing machine or empty states rejected safely"
+    import data_state_machine as fsm
+    expect fsm.create_machine(nothing).ok to be no
+    expect fsm.create_machine({initial: "a", states: []}).ok to be no
+    expect fsm.send_event(nothing, "go", nothing).ok to be no
+    expect fsm.can_send(nothing, "go", nothing) to be no
+end
+test "adversarial: initial state missing from states list rejected"
+    import data_state_machine as fsm
+    expect fsm.create_machine({initial: "ghost", states: ["idle"]}).ok to be no
+end
+test "adversarial: empty event rejected without mutating state"
+    import data_state_machine as fsm
+    set m to fsm.create_machine({initial: "idle", states: ["idle"], transitions: []}).machine
+    expect fsm.send_event(m, "", nothing).ok to be no
+    expect fsm.send_event(m, nothing, nothing).ok to be no
+end
+test "adversarial: can_send respects guard payload"
+    import data_state_machine as fsm
+    set m to fsm.create_machine({initial: "a", states: ["a", "b"], transitions: [{src: "a", event: "go", dst: "b", guard_key: "ok", guard_val: yes}]}).machine
+    expect fsm.can_send(m, "go", {ok: no}) to be no
+    expect fsm.can_send(m, "go", {ok: yes}) to be yes
+end
+test "adversarial: self-transition does not emit exit/enter effects"
+    import data_state_machine as fsm
+    set m to fsm.create_machine({initial: "a", states: ["a"], transitions: [{src: "a", event: "ping", dst: "a", action: "beat"}]}).machine
+    set r to fsm.send_event(m, "ping", nothing)
+    expect r.ok to be yes
+    expect length(r.machine.effects) to be 1
+    expect r.machine.effects[0] to be "action:beat"
+end

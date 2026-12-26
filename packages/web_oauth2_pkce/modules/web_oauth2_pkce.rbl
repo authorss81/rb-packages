@@ -72,7 +72,10 @@ module web_oauth2_pkce
     end
 
     to generate_challenge(verifier, method)
-        if verifier is nothing or length(verifier) < 43 or length(verifier) > 128 then
+        if verifier is nothing or not is_text(verifier) then
+            give back {ok: no, error: "PKCE code_verifier must be 43..128 chars"}
+        end
+        if length(verifier) < 43 or length(verifier) > 128 then
             give back {ok: no, error: "PKCE code_verifier must be 43..128 chars"}
         end
         set m to "S256"

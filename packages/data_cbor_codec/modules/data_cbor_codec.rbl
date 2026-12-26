@@ -225,7 +225,10 @@ module data_cbor_codec
     end
 
     to decode(bytes)
-        if bytes is nothing or not is_list(bytes) or length(bytes) is 0 then
+        if bytes is nothing or not is_list(bytes) then
+            give back {ok: no, error: "empty or invalid CBOR input", value: nothing}
+        end
+        if length(bytes) is 0 then
             give back {ok: no, error: "empty or invalid CBOR input", value: nothing}
         end
         set dc_pos to 0

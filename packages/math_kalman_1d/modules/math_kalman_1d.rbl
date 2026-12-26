@@ -18,10 +18,12 @@ module math_kalman_1d
     to update(kf, measurement, max_sigma)
         set innov to measurement - kf.x
         set s to kf.p + kf.r
-        if max_sigma is not nothing and max_sigma > 0 then
+        if max_sigma is not nothing then
+            if max_sigma > 0 then
             set nis to (innov * innov) / s
             if nis > (max_sigma * max_sigma) then
                 give back {ok: no, gated: yes, innovation: innov, kf: kf}
+            end
             end
         end
         set k_gain to kf.p / s

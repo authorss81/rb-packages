@@ -30,7 +30,10 @@ module web_proxy_headers
             // Untrusted direct peer: ignore X-Forwarded-For to prevent IP spoofing!
             give back {ok: yes, client_ip: rc_rem, hops: [rc_rem], trusted: no}
         end
-        if xff_header is nothing or text.trim(xff_header) is "" then
+        if xff_header is nothing then
+            give back {ok: yes, client_ip: rc_rem, hops: [rc_rem], trusted: yes}
+        end
+        if text.trim(xff_header) is "" then
             give back {ok: yes, client_ip: rc_rem, hops: [rc_rem], trusted: yes}
         end
         set rc_parts to text.split(xff_header, ",")

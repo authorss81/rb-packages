@@ -38,3 +38,42 @@ test "round1: strict mode, escape=no, and unclosed tag refusal"
     end
     expect unclosed to be yes
 end
+
+test "adversarial: escapes XSS script tags in standard interpolation"
+    import data_template_engine as te
+    import text
+    set L2 to "{" + "{"
+    set R2 to "}" + "}"
+    set tpl to "<p>" + L2 + "msg" + R2 + "</p>"
+    set out to te.render(tpl, {msg: "<script>xss()</script>"}, {})
+    expect text.contains(out, "<script>") to be no
+    expect text.contains(out, "&lt;script&gt;") to be yes
+end
+test "adversarial: dotted nested lookup resolves deep keys"
+    import data_template_engine as te
+    set L2 to "{" + "{"
+    set R2 to "}" + "}"
+    set tpl to "Hi " + L2 + "user.profile.name" + R2
+    expect te.render(tpl, {user: {profile: {name: "Alice"}}}, {}) to be "Hi Alice"
+end
+test "adversarial: missing variable in non-strict mode renders empty"
+    import data_template_engine as te
+    set L2 to "{" + "{"
+    set R2 to "}" + "}"
+    set tpl to "x=" + L2 + "missing" + R2
+    expect te.render(tpl, {}, {strict: no}) to be "x="
+end
+test "adversarial: each block handles empty list cleanly"
+    import data_template_engine as te
+    set L2 to "{" + "{"
+    set R2 to "}" + "}"
+    set tpl to "<ul>" + L2 + "#each items" + R2 + "<li>" + L2 + "this" + R2 + "</li>" + L2 + "/each" + R2 + "</ul>"
+    expect te.render(tpl, {items: []}, {}) to be "<ul></ul>"
+end
+test "adversarial: if-else selects false branch on false"
+    import data_template_engine as te
+    set L2 to "{" + "{"
+    set R2 to "}" + "}"
+    set tpl to L2 + "#if ok" + R2 + "Y" + L2 + "else" + R2 + "N" + L2 + "/if" + R2
+    expect te.render(tpl, {ok: no}, {}) to be "N"
+end

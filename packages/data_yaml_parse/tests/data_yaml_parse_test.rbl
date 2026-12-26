@@ -44,3 +44,40 @@ test "dump_yaml round-trips and parse_yaml rejects malformed input"
     expect empty_res.ok to be yes
     expect empty_res.value to be nothing
 end
+
+test "adversarial: parse_yaml handles negative ints, floats, and single-quoted escapes"
+    import data_yaml_parse as y
+    set r to y.parse_yaml("a: -42\nb: -0.25\nc: 'it''s ok'\n")
+    expect r.ok to be yes
+    expect r.value.a to be -42
+    expect r.value.b to be -0.25
+    expect r.value.c to be "it's ok"
+end
+test "adversarial: parse_yaml handles empty flow list and map"
+    import data_yaml_parse as y
+    set r to y.parse_yaml("arr: []\nobj: {}\n")
+    expect r.ok to be yes
+    expect length(r.value.arr) to be 0
+    expect length(keys(r.value.obj)) to be 0
+end
+test "adversarial: parse_yaml handles CRLF line endings"
+    import data_yaml_parse as y
+    set r to y.parse_yaml("k1: v1\r\nk2: v2\r\n")
+    expect r.ok to be yes
+    expect r.value.k2 to be "v2"
+end
+test "adversarial: parse_yaml handles folded block scalar >"
+    import data_yaml_parse as y
+    set r to y.parse_yaml("summary: >\n  hello\n  world\n")
+    expect r.ok to be yes
+    expect r.value.summary to be "hello world"
+end
+test "adversarial: dump_yaml serializes nil and booleans cleanly"
+    import data_yaml_parse as y
+    set out to y.dump_yaml({a: nothing, b: yes, c: no})
+    set r to y.parse_yaml(out)
+    expect r.ok to be yes
+    expect r.value.a to be nothing
+    expect r.value.b to be yes
+    expect r.value.c to be no
+end

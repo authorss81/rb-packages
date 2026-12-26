@@ -27,3 +27,35 @@ test "SSE ignores comments and invalid retry values"
     expect res.events[0].data to be "hello"
     expect res.events[0].retry to be nothing
 end
+
+test "adversarial: feed_chunk handles nothing parser or chunk safely"
+    import web_sse_codec as sse
+    expect length(sse.feed_chunk(nothing, "data: x\n\n").events) to be 0
+    set p to sse.create_parser()
+    expect length(sse.feed_chunk(p, nothing).events) to be 0
+end
+test "adversarial: empty data block without data: lines does not dispatch"
+    import web_sse_codec as sse
+    set res to sse.feed_chunk(sse.create_parser(), "event: ping\n\n")
+    expect length(res.events) to be 0
+end
+test "adversarial: preserves Last-Event-ID across subsequent events"
+    import web_sse_codec as sse
+    set res to sse.feed_chunk(sse.create_parser(), "id: 99\ndata: one\n\ndata: two\n\n")
+    expect length(res.events) to be 2
+    expect res.events[0].id to be "99"
+    expect res.events[1].id to be "99"
+end
+test "adversarial: CRLF and CR line endings parsed identically"
+    import web_sse_codec as sse
+    set res to sse.feed_chunk(sse.create_parser(), "data: a\r\ndata: b\r\n\r\n")
+    expect length(res.events) to be 1
+    expect res.events[0].data to be "a\nb"
+end
+test "adversarial: encode_event strips newlines from id and event fields"
+    import web_sse_codec as sse
+    import text
+    set wire to sse.encode_event({id: "1\n2", event: "ev\r\nX", data: "ok"})
+    expect text.contains(wire, "id: 12") to be yes
+    expect text.contains(wire, "event: evX") to be yes
+end

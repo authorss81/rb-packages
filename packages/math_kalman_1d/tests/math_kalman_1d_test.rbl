@@ -17,3 +17,32 @@ test "Kalman 1D converges toward true signal and gates outlier spikes"
     expect out.kf.x to be st.x
     expect kf.create_kalman(0.0, 0.0, 0.1, 1.0).ok to be no
 end
+
+test "adversarial: rejects invalid noise/covariance parameters"
+    import math_kalman_1d as kf
+    expect kf.create_kalman(0, -1, 0.1, 1.0).ok to be no
+    expect kf.create_kalman(0, 1, -0.1, 1.0).ok to be no
+    expect kf.create_kalman(0, 1, 0.1, 0.0).ok to be no
+end
+test "adversarial: predict with velocity_delta shifts state x"
+    import math_kalman_1d as kf
+    set st to kf.predict(kf.create_kalman(5.0, 1.0, 0.5, 1.0).kf, 2.5)
+    expect st.x to be 7.5
+    expect st.p to be 1.5
+end
+test "adversarial: update reduces covariance p"
+    import math_kalman_1d as kf
+    set st to kf.create_kalman(0.0, 10.0, 0.1, 1.0).kf
+    set u to kf.update(st, 5.0, nothing)
+    expect u.kf.p < st.p to be yes
+end
+test "adversarial: zero innovation leaves x unchanged"
+    import math_kalman_1d as kf
+    set st to kf.create_kalman(10.0, 2.0, 0.1, 1.0).kf
+    expect kf.update(st, 10.0, 3.0).kf.x to be 10.0
+end
+test "adversarial: predict with nothing velocity_delta uses 0"
+    import math_kalman_1d as kf
+    set st to kf.predict(kf.create_kalman(3.0, 1.0, 0.2, 1.0).kf, nothing)
+    expect st.x to be 3.0
+end

@@ -28,3 +28,34 @@ test "ULID monotonic_next increments entropy within same ms and catches overflow
     set ovf to ul.monotonic_next(u_max, 1700000000000, r16)
     expect ovf.ok to be no
 end
+
+test "adversarial: rejects invalid length and invalid characters"
+    import data_ulid_gen as ul
+    expect ul.is_valid_ulid(nothing) to be no
+    expect ul.is_valid_ulid("short") to be no
+    expect ul.is_valid_ulid("80000000000000000000000000") to be no
+end
+test "adversarial: rejects out-of-range timestamp or rand16"
+    import data_ulid_gen as ul
+    set r16 to [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    expect ul.encode_ulid(-1, r16).ok to be no
+    expect ul.encode_ulid(100, nothing).ok to be no
+    expect ul.encode_ulid(100, [0, 1]).ok to be no
+    expect ul.encode_ulid(100, [32,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]).ok to be no
+end
+test "adversarial: Crockford decode normalizes lowercase and i/l/o"
+    import data_ulid_gen as ul
+    expect ul.is_valid_ulid("01arz3ndektsv4rrffq69g5fav") to be yes
+end
+test "adversarial: monotonic_next advances to new timestamp when ts_ms increases"
+    import data_ulid_gen as ul
+    set r16 to [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
+    set u1 to ul.encode_ulid(1000, r16).ulid
+    set u2 to ul.monotonic_next(u1, 2000, r16)
+    expect u2.ok to be yes
+    expect ul.decode_ulid(u2.ulid).timestamp_ms to be 2000
+end
+test "adversarial: decode_ulid rejects invalid ULID"
+    import data_ulid_gen as ul
+    expect ul.decode_ulid("bad").ok to be no
+end

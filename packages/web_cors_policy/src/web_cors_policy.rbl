@@ -3,7 +3,10 @@ import text
 
 module web_cors_policy
     to _origin_matches(allowed_list, origin)
-        if allowed_list is nothing or length(allowed_list) is 0 then
+        if allowed_list is nothing then
+            give back no
+        end
+        if length(allowed_list) is 0 then
             give back no
         end
         set om_i to 0
@@ -56,7 +59,10 @@ module web_cors_policy
     end
 
     to validate_policy(policy)
-        if policy is nothing or policy.origins is nothing then
+        if policy is nothing then
+            give back {ok: no, error: "policy requires origins list"}
+        end
+        if policy.origins is nothing then
             give back {ok: no, error: "policy requires origins list"}
         end
         if policy.allow_credentials is yes and _has_wildcard(policy.origins) then
@@ -70,7 +76,10 @@ module web_cors_policy
         if not vp.ok then
             give back {ok: no, allowed: no, status: 500, error: vp.error, headers: []}
         end
-        if req is nothing or req.origin is nothing or req.origin is "" then
+        if req is nothing then
+            give back {ok: yes, allowed: no, status: 200, headers: []}
+        end
+        if req.origin is nothing or req.origin is "" then
             give back {ok: yes, allowed: no, status: 200, headers: []}
         end
         if not _origin_matches(policy.origins, req.origin) then
@@ -103,25 +112,31 @@ module web_cors_policy
                 give back {ok: yes, allowed: no, status: 403, error: "method not allowed in preflight", headers: ec_hdrs}
             end
             append("ec_hdrs", ["Access-Control-Allow-Methods", text.join(ec_methods, ", ")])
-            if policy.headers is not nothing and length(policy.headers) > 0 then
-                if req.request_headers is not nothing and length(req.request_headers) > 0 then
-                    set ec_rhi to 0
-                    while ec_rhi < length(req.request_headers)
-                        if not _in_list_ci(policy.headers, req.request_headers[ec_rhi]) then
-                            give back {ok: yes, allowed: no, status: 403, error: "header not allowed: " + req.request_headers[ec_rhi], headers: ec_hdrs}
+            if policy.headers is not nothing then
+                if length(policy.headers) > 0 then
+                    if req.request_headers is not nothing then
+                        if length(req.request_headers) > 0 then
+                            set ec_rhi to 0
+                            while ec_rhi < length(req.request_headers)
+                                if not _in_list_ci(policy.headers, req.request_headers[ec_rhi]) then
+                                    give back {ok: yes, allowed: no, status: 403, error: "header not allowed: " + req.request_headers[ec_rhi], headers: ec_hdrs}
+                                end
+                                set ec_rhi to ec_rhi + 1
+                            end
                         end
-                        set ec_rhi to ec_rhi + 1
                     end
+                    append("ec_hdrs", ["Access-Control-Allow-Headers", text.join(policy.headers, ", ")])
                 end
-                append("ec_hdrs", ["Access-Control-Allow-Headers", text.join(policy.headers, ", ")])
             end
             if policy.max_age is not nothing then
                 append("ec_hdrs", ["Access-Control-Max-Age", to_text(policy.max_age)])
             end
             give back {ok: yes, allowed: yes, status: 204, headers: ec_hdrs}
         end
-        if policy.expose_headers is not nothing and length(policy.expose_headers) > 0 then
-            append("ec_hdrs", ["Access-Control-Expose-Headers", text.join(policy.expose_headers, ", ")])
+        if policy.expose_headers is not nothing then
+            if length(policy.expose_headers) > 0 then
+                append("ec_hdrs", ["Access-Control-Expose-Headers", text.join(policy.expose_headers, ", ")])
+            end
         end
         give back {ok: yes, allowed: yes, status: 200, headers: ec_hdrs}
     end

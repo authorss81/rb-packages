@@ -24,3 +24,33 @@ test "format_unified returns empty string for identical texts"
     expect st2.added to be 2
     expect st2.removed to be 0
 end
+
+test "adversarial: diff handles non-empty to empty"
+    import cli_diff_pretty as df
+    set st to df.diff_stats(df.diff_lines("a\nb\nc", ""))
+    expect st.removed to be 3
+    expect st.added to be 0
+end
+test "adversarial: diff handles nothing inputs safely"
+    import cli_diff_pretty as df
+    set st to df.diff_stats(df.diff_lines(nothing, nothing))
+    expect st.unchanged to be 0
+end
+test "adversarial: unified diff with 0 context omits unchanged lines"
+    import cli_diff_pretty as df
+    import text
+    set u to df.format_unified("a", "b", "1\n2\n3", "1\n2x\n3", 0)
+    expect text.contains(u, "-2") to be yes
+    expect text.contains(u, "+2x") to be yes
+    expect text.contains(u, " 1") to be no
+end
+test "adversarial: CRLF normalized in diff_lines"
+    import cli_diff_pretty as df
+    expect df.format_unified("a", "b", "x\r\ny", "x\ny", 1) to be ""
+end
+test "adversarial: pure insertion generates unified hunk"
+    import cli_diff_pretty as df
+    import text
+    set u to df.format_unified("a", "b", "", "new_line", 1)
+    expect text.contains(u, "+new_line") to be yes
+end

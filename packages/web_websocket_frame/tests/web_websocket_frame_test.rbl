@@ -27,3 +27,33 @@ test "WebSocket frame encodes and decodes masked client and unmasked server fram
     expect length(big_dec.payload) to be 150
     expect ws.decode_frame([145, 0], no).ok to be no
 end
+
+test "adversarial: rejects invalid opcode and invalid mask_key length"
+    import web_websocket_frame as ws
+    expect ws.encode_frame(16, "hi", yes, nothing).ok to be no
+    expect ws.encode_frame(-1, "hi", yes, nothing).ok to be no
+    expect ws.encode_frame(1, "hi", yes, [1, 2]).ok to be no
+end
+test "adversarial: rejects nothing, non-list, and truncated frames"
+    import web_websocket_frame as ws
+    expect ws.decode_frame(nothing, no).ok to be no
+    expect ws.decode_frame([129], no).ok to be no
+    expect ws.decode_frame([129, 5, 65], no).ok to be no
+end
+test "adversarial: rejects 64-bit extended payload tag 127"
+    import web_websocket_frame as ws
+    expect ws.decode_frame([129, 127, 0,0,0,0,0,0,0,1], no).ok to be no
+end
+test "adversarial: supports ping (9) and pong (10) empty payload frames"
+    import web_websocket_frame as ws
+    set p to ws.encode_frame(9, "", yes, nothing)
+    set d to ws.decode_frame(p.bytes, no)
+    expect d.ok to be yes
+    expect d.opcode to be 9
+    expect d.payload to be ""
+end
+test "adversarial: fin=no fragmentation flag preserved"
+    import web_websocket_frame as ws
+    set f to ws.encode_frame(1, "part1", no, nothing).bytes
+    expect ws.decode_frame(f, no).fin to be no
+end

@@ -40,3 +40,36 @@ test "openapi router returns 405 with Allow header, 404, and exports OpenAPI pat
     expect oa[0].path to be "/items/" + "{" + "item_id}"
     expect oa[0].method to be "get"
 end
+
+test "adversarial: root path '/' matches cleanly"
+    import web_openapi_router as rt
+    set r to rt.add_route(rt.create_router(), "GET", "/", "root", "Root").router
+    set m to rt.match_route(r, "GET", "/")
+    expect m.status to be 200
+    expect m.handler to be "root"
+end
+test "adversarial: 405 lists multiple allowed methods"
+    import web_openapi_router as rt
+    import text
+    set r to rt.add_route(rt.create_router(), "GET", "/x", "g", "G").router
+    set r to rt.add_route(r, "POST", "/x", "p", "P").router
+    set m to rt.match_route(r, "PUT", "/x")
+    expect m.status to be 405
+    expect text.contains(m.allow, "GET") to be yes
+    expect text.contains(m.allow, "POST") to be yes
+end
+test "adversarial: rejects nothing method or pattern"
+    import web_openapi_router as rt
+    expect rt.add_route(rt.create_router(), nothing, "/a", "h", "s").ok to be no
+end
+test "adversarial: trailing slash and double slash normalize cleanly"
+    import web_openapi_router as rt
+    set r to rt.add_route(rt.create_router(), "GET", "/users/:id", "u", "U").router
+    expect rt.match_route(r, "GET", "//users/7/").status to be 200
+end
+test "adversarial: missing param returns nothing"
+    import web_openapi_router as rt
+    set r to rt.add_route(rt.create_router(), "GET", "/a", "a", "A").router
+    set m to rt.match_route(r, "GET", "/a")
+    expect rt.param(m, "missing") to be nothing
+end

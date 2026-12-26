@@ -33,7 +33,10 @@ module cli_table_render
     end
 
     to render_table(headers, rows, aligns, max_col_w)
-        if headers is nothing or length(headers) is 0 then
+        if headers is nothing then
+            give back ""
+        end
+        if length(headers) is 0 then
             give back ""
         end
         set ncols to length(headers)

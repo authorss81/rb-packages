@@ -52,3 +52,37 @@ test "round2: steps after select still execute without loop index collision"
     expect res.answers.confirm to be yes
     expect res.answers.tag to be "v1"
 end
+
+test "adversarial: conditional step skipped when condition does not match"
+    import cli_prompt_wizard as pw
+    set steps to [
+        {id: "use_tls", kind: "yes_no", prompt: "TLS?"},
+        {id: "cert", kind: "text", prompt: "Cert path", when_key: "use_tls", when_val: no}
+    ]
+    set res to pw.run_wizard(steps, {use_tls: yes, cert: "/bad"})
+    expect res.ok to be yes
+    expect contains(keys(res.answers), "cert") to be no
+end
+test "adversarial: number step enforces min and max bounds"
+    import cli_prompt_wizard as pw
+    set steps to [{id: "workers", kind: "number", prompt: "Workers", min: 1, max: 16}]
+    expect pw.run_wizard(steps, {workers: 0}).ok to be no
+    expect pw.run_wizard(steps, {workers: 32}).ok to be no
+    expect pw.run_wizard(steps, {workers: 8}).ok to be yes
+end
+test "adversarial: select step rejects invalid option"
+    import cli_prompt_wizard as pw
+    set steps to [{id: "env", kind: "select", prompt: "Env", choices: ["dev", "prod"]}]
+    expect pw.run_wizard(steps, {env: "staging"}).ok to be no
+    expect pw.run_wizard(steps, {env: "prod"}).ok to be yes
+end
+test "adversarial: yes_no accepts string boolean representations"
+    import cli_prompt_wizard as pw
+    set steps to [{id: "ok", kind: "yes_no", prompt: "Continue?"}]
+    expect pw.run_wizard(steps, {ok: "yes"}).answers.ok to be yes
+    expect pw.run_wizard(steps, {ok: "no"}).answers.ok to be no
+end
+test "adversarial: empty wizard steps list succeeds cleanly"
+    import cli_prompt_wizard as pw
+    expect pw.run_wizard([], {}).ok to be yes
+end

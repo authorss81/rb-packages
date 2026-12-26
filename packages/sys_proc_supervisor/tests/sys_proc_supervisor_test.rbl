@@ -30,3 +30,33 @@ test "supervisor enters backing_off and transitions to fatal on crash loop"
     set r3 to sup.report_exit(p, 1)
     expect r3.proc.state to be "fatal"
 end
+
+test "adversarial: rejects empty name and invalid restart policy"
+    import sys_proc_supervisor as sup
+    expect sup.create_proc("", "always", 1, 1, 100).ok to be no
+    expect sup.create_proc("p", "invalid_pol", 1, 1, 100).ok to be no
+end
+test "adversarial: never policy stays stopped even on non-zero exit"
+    import sys_proc_supervisor as sup
+    set p to sup.create_proc("job", "never", 1, 3, 100).proc
+    set p to sup.start_proc(p, 5).proc
+    expect sup.report_exit(p, 1).proc.state to be "stopped"
+end
+test "adversarial: cannot start already running or starting process"
+    import sys_proc_supervisor as sup
+    set p to sup.start_proc(sup.create_proc("p", "always", 1, 1, 100).proc, 1).proc
+    expect sup.start_proc(p, 2).ok to be no
+end
+test "adversarial: stop_proc resets pid and uptime"
+    import sys_proc_supervisor as sup
+    set p to sup.start_proc(sup.create_proc("p", "always", 1, 1, 100).proc, 99).proc
+    set stp to sup.stop_proc(p)
+    expect stp.ok to be yes
+    expect stp.proc.state to be "stopped"
+    expect stp.proc.pid to be 0
+end
+test "adversarial: negative tick elapsed_s rejected"
+    import sys_proc_supervisor as sup
+    set p to sup.create_proc("p", "always", 1, 1, 100).proc
+    expect sup.tick_proc(p, -5).ok to be no
+end

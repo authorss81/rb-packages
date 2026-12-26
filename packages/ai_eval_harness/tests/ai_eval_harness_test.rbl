@@ -34,3 +34,30 @@ test "round2: invalid JSON output and forbidden keyword both fail scoring"
     expect sc.checks_passed to be 0
     expect sc.checks_total to be 2
 end
+
+test "adversarial: missing latency_ms fails closed when max_latency_ms is set"
+    import ai_eval_harness as ev
+    set res to ev.score_case({id: "c1", must_contain: ["ok"], max_latency_ms: 500}, "ok", nothing)
+    expect res.passed to be no
+end
+test "adversarial: must_not_contain catches forbidden substring"
+    import ai_eval_harness as ev
+    set res to ev.score_case({id: "c2", must_not_contain: ["123"]}, "Password is 123", 10)
+    expect res.passed to be no
+end
+test "adversarial: json_keys checks required keys in JSON output"
+    import ai_eval_harness as ev
+    expect ev.score_case({id: "j1", json_keys: ["answer", "confidence"]}, "{\"answer\":42,\"confidence\":0.9}", 10).passed to be yes
+    expect ev.score_case({id: "j2", json_keys: ["answer", "confidence"]}, "{\"answer\":42}", 10).passed to be no
+end
+test "adversarial: exact match trims whitespace and rejects different text"
+    import ai_eval_harness as ev
+    expect ev.score_case({id: "e1", exact: "yes"}, "yes ", 10).passed to be yes
+    expect ev.score_case({id: "e2", exact: "yes"}, "no", 10).passed to be no
+end
+test "adversarial: empty suite returns 0 total and 0 failed cleanly"
+    import ai_eval_harness as ev
+    set res to ev.evaluate_suite([], {})
+    expect res.total to be 0
+    expect res.failed to be 0
+end

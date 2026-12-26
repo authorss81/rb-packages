@@ -33,3 +33,30 @@ KEEP=$UNBRACED
     end
     expect bad_line to be yes
 end
+
+test "adversarial: ignores comments, blank lines, and handles export prefix"
+    import sys_dotenv as de
+    set parsed to de.parse_dotenv("# comment\n\nexport PORT=9090\nHOST=127.0.0.1\n")
+    expect parsed.PORT to be "9090"
+    expect parsed.HOST to be "127.0.0.1"
+end
+test "adversarial: preserves '=' inside quoted values"
+    import sys_dotenv as de
+    set parsed to de.parse_dotenv("TOKEN=\"abc=def==\"\n")
+    expect parsed.TOKEN to be "abc=def=="
+end
+test "adversarial: interpolates ${VAR:-default} when unset"
+    import sys_dotenv as de
+    set env to de.parse_dotenv("URL=http://$" + "{" + "HOST:-localhost}:8080\n")
+    expect env.URL to be "http://localhost:8080"
+end
+test "adversarial: serialize_dotenv quotes values with spaces"
+    import sys_dotenv as de
+    import text
+    set out to de.serialize_dotenv({MSG: "hello world"})
+    expect text.contains(out, "MSG=\"hello world\"") to be yes
+end
+test "adversarial: empty input yields empty record"
+    import sys_dotenv as de
+    expect length(keys(de.parse_dotenv(""))) to be 0
+end

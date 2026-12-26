@@ -25,3 +25,30 @@ test "graphql enforces max_depth DoS limit and catches malformed syntax"
     set bad to gql.parse_gql("query { user { id ", 8)
     expect bad.ok to be no
 end
+
+test "adversarial: rejects empty or non-text GraphQL"
+    import web_graphql_parse as gql
+    expect gql.parse_gql("", 8).ok to be no
+    expect gql.parse_gql(nothing, 8).ok to be no
+end
+test "adversarial: rejects unclosed variable list or argument list"
+    import web_graphql_parse as gql
+    expect gql.parse_gql("query Q($id: ID! { user " + "{" + " id }" + " }", 8).ok to be no
+    expect gql.parse_gql("{ user(id: 1 " + "{" + " id }" + " }", 8).ok to be no
+end
+test "adversarial: supports mutation operation"
+    import web_graphql_parse as gql
+    set res to gql.parse_gql("mutation Create($n: String!) { createUser(name: $n) " + "{" + " id }" + " }", 8)
+    expect res.ok to be yes
+    expect res.operation to be "mutation"
+end
+test "adversarial: rejects unterminated string literal"
+    import web_graphql_parse as gql
+    expect gql.parse_gql("{ user(name: \"abc) " + "{" + " id }" + " }", 8).ok to be no
+end
+test "adversarial: ignores GraphQL # comments"
+    import web_graphql_parse as gql
+    set res to gql.parse_gql("# header\n{ user { id # inline\n name } }", 8)
+    expect res.ok to be yes
+    expect length(res.selections[0].selections) to be 2
+end

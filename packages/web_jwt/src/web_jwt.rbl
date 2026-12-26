@@ -254,6 +254,12 @@ module web_jwt
     end
 
     to verify_jwt(token, secret, opts)
+        if token is nothing or not is_text(token) then
+            give back {valid: no, reason: "invalid token"}
+        end
+        if length(text.split(token, ".")) is not 3 then
+            give back {valid: no, reason: "malformed JWT segments"}
+        end
         set now_sec to 0
         set leeway_sec to 0
         set check_time to no

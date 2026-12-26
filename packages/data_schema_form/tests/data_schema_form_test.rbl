@@ -38,3 +38,37 @@ test "round1: yes_no, list, record, min_len on empty text, and bad type refusal"
     set r2 to sf.validate_form({flag: no, tags: [], meta: {}, nick: "ab"}, schema)
     expect r2.valid to be yes
 end
+
+test "adversarial: missing required field reports structured error"
+    import data_schema_form as sf
+    set sc to {email: {type: "text", required: yes}}
+    set res to sf.validate_form({}, sc)
+    expect res.valid to be no
+    expect length(res.errors) > 0 to be yes
+end
+test "adversarial: default value populates missing optional field"
+    import data_schema_form as sf
+    set sc to {role: {type: "text", required: no, default: "viewer"}}
+    set res to sf.validate_form({}, sc)
+    expect res.valid to be yes
+    expect res.value.role to be "viewer"
+end
+test "adversarial: number min/max bounds enforced"
+    import data_schema_form as sf
+    set sc to {age: {type: "number", required: yes, min: 18, max: 99}}
+    expect sf.validate_form({age: 17}, sc).valid to be no
+    expect sf.validate_form({age: 100}, sc).valid to be no
+    expect sf.validate_form({age: 25}, sc).valid to be yes
+end
+test "adversarial: text min_len/max_len enforced"
+    import data_schema_form as sf
+    set sc to {code: {type: "text", required: yes, min_len: 3, max_len: 5}}
+    expect sf.validate_form({code: "ab"}, sc).valid to be no
+    expect sf.validate_form({code: "abcdef"}, sc).valid to be no
+    expect sf.validate_form({code: "abcd"}, sc).valid to be yes
+end
+test "adversarial: wrong type fails validation"
+    import data_schema_form as sf
+    set sc to {count: {type: "number", required: yes}}
+    expect sf.validate_form({count: "not_a_num"}, sc).valid to be no
+end
