@@ -669,3 +669,59 @@ test "malformed cache field types fail closed with package errors"
         expect contains(got_message, "media_svg_builder: canvas cache state is invalid") to be yes
     end
 end
+
+test "cache lookup scans every retained slot and compares the full MAC"
+    import media_svg_builder to S
+    set canvases to []
+    set index to 0
+    while index < 40
+        set item to S.rect(S.new_canvas(10, 10, {title: "scene-" + to_text(index), attributes: {role: "img", id: "id-" + to_text(index)}}), 0, 0, 1, 1, {fill: "red"})
+        append("canvases", item)
+        set index to index + 1
+    end
+    // The last 32 retained slots must each resolve to their own metadata,
+    // proving lookup compares all slots without returning the wrong entry.
+    set index to 8
+    while index < 40
+        set replay to S.rect(canvases[index], 0, 0, 2, 2)
+        expect length(replay.shapes) to be 2
+        expect replay.title to be "scene-" + to_text(index)
+        expect replay.attributes.id to be "id-" + to_text(index)
+        set svg to S.to_svg(replay)
+        expect contains(svg, "<title>scene-" + to_text(index) + "</title>") to be yes
+        expect contains(svg, "id=\"id-" + to_text(index) + "\"") to be yes
+        set index to index + 1
+    end
+    // Tampering with any of the 64 MAC hex positions must reject regardless
+    // of where the first differing byte is located.
+    set target to canvases[39]
+    set cache to target._mvs_cache
+    set token_hex to cache.token
+    set position to 0
+    while position < 64
+        set original_char to text.slice(token_hex, position, 1)
+        set replacement to "0"
+        if original_char is "0" then
+            set replacement to "1"
+        end
+        set prefix_text to text.slice(token_hex, 0, position)
+        set suffix_text to text.slice(token_hex, position + 1, length(token_hex) - position - 1)
+        set tampered_token to prefix_text + replacement + suffix_text
+        expect tampered_token is not token_hex to be yes
+        set forged_cache to {attributes: cache.attributes, nonce: cache.nonce, scene_bytes: cache.scene_bytes, token: tampered_token, shapes_fp: cache.shapes_fp, shapes_text_fp: cache.shapes_text_fp}
+        set forged to {width: target.width, height: target.height, shapes: target.shapes, elements: target.elements, viewBox: target.viewBox, view_box: target.view_box, attributes: target.attributes, title: target.title, _mvs_cache: forged_cache}
+        set caught to no
+        try
+            set bad to S.rect(forged, 0, 0, 2, 2)
+        catch error of Runtime failure
+            expect contains(failure.message, "canvas cache state is stale or forged") to be yes
+            set caught to yes
+        end
+        expect caught to be yes
+        set position to position + 1
+    end
+    // A genuine retained token still authenticates after all tamper probes.
+    set genuine_next to S.rect(target, 0, 0, 2, 2)
+    expect length(genuine_next.shapes) to be 2
+    expect genuine_next.title to be "scene-39"
+end
