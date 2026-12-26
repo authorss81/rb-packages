@@ -27,23 +27,31 @@ test "char_ngrams rejects bad text and bad window sizes"
     set text_n_caught to no
     try
         N.char_ngrams(42, 2)
-    catch problem
-        set text_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set text_caught to yes
+        end
     end
     try
         N.char_ngrams("abc", 0)
-    catch problem
-        set zero_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set zero_caught to yes
+        end
     end
     try
         N.char_ngrams("abc", 1.5)
-    catch problem
-        set fractional_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set fractional_caught to yes
+        end
     end
     try
         N.char_ngrams("abc", "two")
-    catch problem
-        set text_n_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set text_n_caught to yes
+        end
     end
     expect text_caught to be yes
     expect zero_caught to be yes
@@ -85,18 +93,24 @@ test "word_ngrams rejects bad text, tokens, and window sizes"
     set size_caught to no
     try
         N.word_ngrams(7, 2)
-    catch problem
-        set value_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set value_caught to yes
+        end
     end
     try
         N.word_ngrams("a b", -1)
-    catch problem
-        set size_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set size_caught to yes
+        end
     end
     try
         N.word_ngrams("a b", 1.25)
-    catch problem
-        set token_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set token_caught to yes
+        end
     end
     expect value_caught to be yes
     expect size_caught to be yes
@@ -165,18 +179,24 @@ test "ngram_frequencies rejects invalid input"
     set separator_caught to no
     try
         N.ngram_frequencies(nothing, 1)
-    catch problem
-        set value_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set value_caught to yes
+        end
     end
     try
         N.ngram_frequencies("a b", 0)
-    catch problem
-        set size_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set size_caught to yes
+        end
     end
     try
         N.ngram_frequencies("a b", 2, {separator: 5})
-    catch problem
-        set separator_caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set separator_caught to yes
+        end
     end
     expect value_caught to be yes
     expect size_caught to be yes
@@ -188,8 +208,10 @@ test "a failed call leaves the module usable"
     set caught to no
     try
         N.char_ngrams("abc", 0)
-    catch problem
-        set caught to yes
+    catch error of Runtime failure
+        if contains(failure.message, "ai_ngram: InvalidInputError:") then
+            set caught to yes
+        end
     end
     expect caught to be yes
     expect N.char_ngrams("abc", 2) to be ["ab", "bc"]
