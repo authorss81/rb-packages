@@ -42,26 +42,33 @@ end
 
 test "assertion-independent fallback carries namespaced reasons"
     import sys_semver_parse to S
-    // The caller-controlled error-forging helper and all internal fail-closed
-    // helpers are private closure values, not reachable module properties.
-    set closed_caught to no
-    set closed_message to ""
-    try
-        S._ssp_fail_closed()
-    catch error of Runtime failure
-        set closed_caught to yes
-        set closed_message to failure.message
-    end
-    expect closed_caught to be yes
-    expect text.index_of(closed_message, "Division by zero") is nothing to be yes
-    set fallback_caught to no
-    set fallback_message to ""
+    // Public fail-closed validation paths must surface namespaced reasons
+    // rather than relying on calling private closure helpers directly.
+    set messages to []
     try
         S.semver_bump("1.2.3", "unknown-part")
     catch error of Runtime failure
-        set fallback_caught to yes
-        set fallback_message to failure.message
+        set messages to push(messages, failure.message)
     end
-    expect fallback_caught to be yes
-    expect text.index_of(fallback_message, "sys_semver_parse: unknown bump part") is not nothing to be yes
+    try
+        S.semver_parse("1.2.")
+    catch error of Runtime failure
+        set messages to push(messages, failure.message)
+    end
+    try
+        S.semver_parse_strict("v1.2.3")
+    catch error of Runtime failure
+        set messages to push(messages, failure.message)
+    end
+    try
+        S.semver_satisfies("1.2.3", "==")
+    catch error of Runtime failure
+        set messages to push(messages, failure.message)
+    end
+    expect length(messages) to be 4
+    expect text.index_of(messages[0], "sys_semver_parse: unknown bump part") is not nothing to be yes
+    for each failure_message in messages
+        expect text.index_of(failure_message, "sys_semver_parse:") is not nothing to be yes
+        expect text.index_of(failure_message, "Division by zero") is nothing to be yes
+    end
 end

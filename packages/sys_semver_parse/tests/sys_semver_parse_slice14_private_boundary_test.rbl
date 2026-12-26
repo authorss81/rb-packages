@@ -744,75 +744,85 @@ test "every internal _ssp helper is closure-private and not a module property"
     expect text.index_of(message, "sys_semver_parse:") is nothing to be yes
 end
 
-test "private helper label and partial-input exploitation attempts are unreachable"
+test "public adversarial inputs exercise sanitizer and fail-closed paths"
     import sys_semver_parse to S
-    set forged to "\nforged sys_semver_parse: evil"
+    // Unknown bump parts flow through the internal error-token sanitizer. The
+    // raw forged namespace and punctuation must never survive into the message.
+    set forged_part to "evil'\"%<>&`;sys_semver_parse: hacked"
     set caught to no
     set message to ""
     try
-        S._ssp_parse_partial("bad", forged, no)
+        S.semver_bump("1.2.3", forged_part)
     catch error of Runtime failure
         set caught to yes
         set message to failure.message
     end
     expect caught to be yes
-    expect text.index_of(message, "forged") is nothing to be yes
-    expect text.index_of(message, "sys_semver_parse: evil") is nothing to be yes
+    expect text.index_of(message, "sys_semver_parse: unknown bump part 'evil?") is not nothing to be yes
+    expect text.index_of(message, forged_part) is nothing to be yes
+    expect text.index_of(message, "sys_semver_parse: hacked") is nothing to be yes
+    expect text.index_of(message, "%") is nothing to be yes
+    expect text.index_of(message, "`") is nothing to be yes
+    // Overlong error tokens are bounded and end with an ellipsis.
+    set long_part to "start"
+    while length(long_part) < 200
+        set long_part to long_part + "z"
+    end
     set caught to no
     set message to ""
     try
-        S._ssp_precheck_bytes("bad", forged, yes)
+        S.semver_bump("1.2.3", long_part)
     catch error of Runtime failure
         set caught to yes
         set message to failure.message
     end
     expect caught to be yes
-    expect text.index_of(message, "forged") is nothing to be yes
-    expect text.index_of(message, "sys_semver_parse: evil") is nothing to be yes
+    expect text.index_of(message, "sys_semver_parse: unknown bump part") is not nothing to be yes
+    expect text.index_of(message, "...") is not nothing to be yes
+    expect text.index_of(message, long_part) is nothing to be yes
+    expect length(message) < 200 to be yes
+    // Range '==' diagnostics also sanitize embedded control and namespace text.
+    set forged_range to "==1.2.3\nforged sys_semver_parse: hacked"
     set caught to no
     set message to ""
     try
-        S._ssp_validate_identifier("bad id", forged)
+        S.semver_satisfies("1.2.3", forged_range)
     catch error of Runtime failure
         set caught to yes
         set message to failure.message
     end
     expect caught to be yes
-    expect text.index_of(message, "forged") is nothing to be yes
-    expect text.index_of(message, "sys_semver_parse: evil") is nothing to be yes
-    set caught to no
-    set message to ""
+    expect text.index_of(message, "sys_semver_parse: range must not use the '==' operator") is not nothing to be yes
+    expect text.index_of(message, "??1.2.3?forged?sys_semver_parse??hacked") is not nothing to be yes
+    expect text.index_of(message, "forged sys_semver_parse:") is nothing to be yes
+    // Public fail-closed validation paths carry namespaced reasons, never a
+    // raw arithmetic fallback reason such as "Division by zero".
+    set public_failures to []
     try
-        S._ssp_require_whole("x", forged)
+        S.semver_parse("1.2.")
     catch error of Runtime failure
-        set caught to yes
-        set message to failure.message
+        set public_failures to push(public_failures, failure.message)
     end
-    expect caught to be yes
-    expect text.index_of(message, "forged") is nothing to be yes
-    expect text.index_of(message, "sys_semver_parse: evil") is nothing to be yes
-    set caught to no
-    set message to ""
     try
-        S._ssp_next_safe(9007199254740991, forged)
+        S.semver_parse_strict("v1.2.3")
     catch error of Runtime failure
-        set caught to yes
-        set message to failure.message
+        set public_failures to push(public_failures, failure.message)
     end
-    expect caught to be yes
-    expect text.index_of(message, "forged") is nothing to be yes
-    expect text.index_of(message, "sys_semver_parse: evil") is nothing to be yes
-    set caught to no
-    set message to ""
     try
-        S._ssp_full_version(1, 2, 3, forged)
+        S.semver_bump("1.2.3", "unknown-part")
     catch error of Runtime failure
-        set caught to yes
-        set message to failure.message
+        set public_failures to push(public_failures, failure.message)
     end
-    expect caught to be yes
-    expect text.index_of(message, "forged") is nothing to be yes
-    expect text.index_of(message, "sys_semver_parse: evil") is nothing to be yes
+    try
+        S.semver_compare({major: 1, minor: 2, patch: 3, original: "v1.2.3"}, "1.2.3")
+    catch error of Runtime failure
+        set public_failures to push(public_failures, failure.message)
+    end
+    expect length(public_failures) to be 4
+    for each failure_message in public_failures
+        expect text.index_of(failure_message, "sys_semver_parse:") is not nothing to be yes
+        expect text.index_of(failure_message, "Division by zero") is nothing to be yes
+    end
 end
 
 test "public validation errors remain clean and cannot be forged by malicious input"

@@ -118,8 +118,33 @@ test "strict records validate prerelease_ids and original integrity"
     expect S.semver_parse_strict({text: "1.2.3-1", prerelease_ids: [1]}).text to be "1.2.3-1"
     expect S.semver_parse_strict({text: "1.2.3-9007199254740992", prerelease_ids: ["9007199254740992"]}).text to be "1.2.3-9007199254740992"
     expect S.semver_parse_strict({text: "1.2.3", original: "1.2.3"}).text to be "1.2.3"
-    expect S.semver_parse_strict({text: "1.2.3", original: "v1.2.3"}).text to be "1.2.3"
-    expect S.semver_parse_strict({text: "1.2.3", original: " 1.2.3 "}).text to be "1.2.3"
+    // Strict record agreement requires canonical original text, matching strict
+    // parsing everywhere else (no v/= prefixes and no surrounding whitespace).
+    expect_integrity_rejected({text: "1.2.3", original: "v1.2.3"}, "original")
+    expect_integrity_rejected({text: "1.2.3", original: "V1.2.3"}, "original")
+    expect_integrity_rejected({text: "1.2.3", original: "=1.2.3"}, "original")
+    expect_integrity_rejected({text: "1.2.3", original: " 1.2.3 "}, "original")
+    expect_integrity_rejected({text: "1.2.3", original: "\t1.2.3\n"}, "original")
+    expect_integrity_rejected({text: "1.2.3", original: "01.2.3"}, "original")
+    expect_integrity_rejected({major: 1, minor: 2, patch: 3, original: "v1.2.3"}, "original")
+    expect_integrity_rejected({text: "1.2.3", original: "1.2.3\t"}, "original")
+    // Source metadata is validated for text type, length, and safe ASCII bytes
+    // even though it may retain lax raw form such as prefixes or padding.
+    expect S.semver_parse_strict({text: "1.2.3", source: "v1.2.3"}).text to be "1.2.3"
+    expect S.semver_parse_strict({text: "1.2.3", source: "  1.2.3  "}).text to be "1.2.3"
+    expect S.semver_parse_strict({text: "1.2.3", source: ""}).text to be "1.2.3"
+    expect_integrity_rejected({text: "1.2.3", source: 42}, "version source must be text")
+    expect_integrity_rejected({text: "1.2.3", source: nothing}, "version source must be text")
+    expect_integrity_rejected({text: "1.2.3", source: ["1.2.3"]}, "version source must be text")
+    set source_control to bytes.text([7])
+    expect_integrity_rejected({text: "1.2.3", source: "1.2.3" + source_control + "forged"}, "version source contains invalid control byte")
+    expect_integrity_rejected({text: "1.2.3", source: "1.2.3é"}, "version source contains invalid byte")
+    expect S.semver_parse_strict({text: "1.2.3", source: " 1.2.3\t\n"}).text to be "1.2.3"
+    set oversized_source to "1.2.3"
+    while length(oversized_source) <= 4096
+        set oversized_source to oversized_source + " "
+    end
+    expect_integrity_rejected({text: "1.2.3", source: oversized_source}, "version source must not exceed 4096 characters")
     expect S.semver_parse_strict({major: 1, minor: 2, patch: 3, original: "1.2.3"}).text to be "1.2.3"
     expect S.semver_parse_strict({text: "1.2.3-alpha", major: 1, minor: 2, patch: 3, prerelease: ["alpha"], prerelease_ids: ["alpha"], original: "1.2.3-alpha", version: "1.2.3-alpha"}).text to be "1.2.3-alpha"
     // Lax record mode retains legacy tolerance for conflicting metadata.

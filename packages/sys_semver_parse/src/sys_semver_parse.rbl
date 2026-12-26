@@ -1448,11 +1448,27 @@ module sys_semver_parse
         end
         if "original" is in ssp_agree_fields then
             set ssp_agree_original to _ssp_require_text(value.original, "version original")
-            set ssp_agree_original_parsed to _ssp_parse_text(ssp_agree_original)
+            if length(ssp_agree_original) > SSP_MAX_VERSION_LENGTH then
+                assert(no, "sys_semver_parse: " + "version original must not exceed 4096 characters")
+                _ssp_fail_closed()
+            end
+            if ssp_agree_original is not parsed.text then
+                assert(no, "sys_semver_parse: " + "version record text conflicts with original field")
+                _ssp_fail_closed()
+            end
+            set ssp_agree_original_parsed to _ssp_parse_text_strict(ssp_agree_original)
             if ssp_agree_original_parsed.text is not parsed.text then
                 assert(no, "sys_semver_parse: " + "version record text conflicts with original field")
                 _ssp_fail_closed()
             end
+        end
+        if "source" is in ssp_agree_fields then
+            set ssp_agree_source to _ssp_require_text(value.source, "version source")
+            if length(ssp_agree_source) > SSP_MAX_VERSION_LENGTH then
+                assert(no, "sys_semver_parse: " + "version source must not exceed 4096 characters")
+                _ssp_fail_closed()
+            end
+            _ssp_precheck_bytes(ssp_agree_source, "version source", yes)
         end
     end
     set _ssp_record_to_version_mode to to (value, strict)
