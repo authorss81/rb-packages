@@ -4,28 +4,21 @@
 
 test "review13: constant-time base64/base64url digits map slash and underscore to 63"
     import crypto_base_codec to C
-    expect C._cbc_constant_symbol_digit(47, "b64") to be 63
-    expect C._cbc_constant_symbol_digit(95, "b64url") to be 63
-    expect C._cbc_constant_symbol_digit(43, "b64") to be 62
-    expect C._cbc_constant_symbol_digit(45, "b64url") to be 62
-    expect C._cbc_constant_symbol_digit(65, "b64") to be 0
-    expect C._cbc_constant_symbol_digit(122, "b64") to be 51
-    expect C._cbc_constant_symbol_digit(48, "b64") to be 52
-    expect C._cbc_constant_symbol_digit(57, "b64") to be 61
-    expect C._cbc_constant_symbol_digit(65, "b64url") to be 0
-    expect C._cbc_constant_symbol_digit(122, "b64url") to be 51
-    expect C._cbc_constant_symbol_digit(48, "b64url") to be 52
-    expect C._cbc_constant_symbol_digit(57, "b64url") to be 61
-    expect C._cbc_constant_symbol_digit(47, "b64url") to be 0
-    expect C._cbc_constant_symbol_digit(95, "b64") to be 0
-    // End-to-end validators exercise trailing-bit checks involving both
-    // symbols: a final 63 digit has non-zero trailing bits in a 2-symbol group.
+    // End-to-end public validators exercise digit mapping and trailing-bit
+    // checks involving '/' and '_' without exposing internal helpers.
     expect C.constant_time_is_valid_b64([65, 65]) to be yes
     expect C.constant_time_is_valid_b64([65, 47]) to be no
     expect C.constant_time_is_valid_b64([47, 47, 47, 47]) to be yes
+    expect C.constant_time_is_valid_b64([43, 43, 43, 43]) to be yes
+    expect C.constant_time_is_valid_b64([48, 48, 48, 48]) to be yes
+    expect C.constant_time_is_valid_b64([57, 57, 57, 57]) to be yes
+    expect C.constant_time_is_valid_b64([122, 65]) to be yes
+    expect C.constant_time_is_valid_b64([95, 95, 95, 95]) to be no
     expect C.constant_time_is_valid_b64url([65, 65]) to be yes
     expect C.constant_time_is_valid_b64url([65, 95]) to be no
     expect C.constant_time_is_valid_b64url([95, 95, 95, 95]) to be yes
+    expect C.constant_time_is_valid_b64url([45, 45, 45, 45]) to be yes
+    expect C.constant_time_is_valid_b64url([47, 47, 47, 47]) to be no
 end
 
 test "review13: push/pop scope mutators are not reachable through module handle"

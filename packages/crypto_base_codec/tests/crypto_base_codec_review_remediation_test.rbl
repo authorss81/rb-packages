@@ -189,17 +189,28 @@ end
 
 test "remediation: UTF-8 diagnostics count characters instead of bytes"
     import crypto_base_codec to C
-    set two_byte_codes to bytes.from_text("éa")
-    expect length(two_byte_codes) to be 3
-    expect C._cbc_char_offset(two_byte_codes, 0) to be 0
-    expect C._cbc_char_offset(two_byte_codes, 1) to be 0
-    expect C._cbc_char_offset(two_byte_codes, 2) to be 1
-    expect C._cbc_char_offset(two_byte_codes, 3) to be 2
-    set astral_codes to bytes.from_text("😀x")
-    expect length(astral_codes) to be 5
-    expect C._cbc_char_offset(astral_codes, 0) to be 0
-    expect C._cbc_char_offset(astral_codes, 1) to be 0
-    expect C._cbc_char_offset(astral_codes, 4) to be 1
-    expect C._cbc_char_offset(astral_codes, 5) to be 2
-    expect C._cbc_char_offset(bytes.from_text(""), 0) to be 0
+    to cbc_rm_error(action)
+        try
+            action()
+        catch error of Runtime failure
+            give back failure.message
+        end
+        give back ""
+    end
+    // Invalid character positions are reported in characters, not UTF-8 bytes.
+    expect contains(cbc_rm_error(to
+        C.decode_b64("é")
+    end), "invalid character at position 0") to be yes
+    expect contains(cbc_rm_error(to
+        C.decode_b64("Aé")
+    end), "invalid character at position 1") to be yes
+    expect contains(cbc_rm_error(to
+        C.decode_b64("😀x")
+    end), "invalid character at position 0") to be yes
+    expect contains(cbc_rm_error(to
+        C.decode_b64("AAé")
+    end), "invalid character at position 2") to be yes
+    expect contains(cbc_rm_error(to
+        C.decode_hex("00é")
+    end), "invalid digit at position 2") to be yes
 end

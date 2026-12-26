@@ -6,9 +6,11 @@ native extensions, FFI bindings, or external processes.
 
 ## Install and import
 
-The package publishes its module from `src/crypto_base_codec.rb`;
-`modules/crypto_base_codec.rb` is the import path used by `rb test` and
-`rb run` from the package directory.
+The package publishes its canonical module from
+`src/crypto_base_codec.rbl`; `modules/crypto_base_codec.rbl` is the import path
+used by `rb test` and `rb run` from the package directory. A byte-identical
+`src/crypto_base_codec.rb` compatibility mirror and `modules/*.rb` symlinks
+remain available for legacy `.rb` consumers.
 
 ```redblue
 import crypto_base_codec to C

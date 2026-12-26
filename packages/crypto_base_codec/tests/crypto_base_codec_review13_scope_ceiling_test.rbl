@@ -13,8 +13,20 @@ test "review13 repair: explicit policies and nested scopes cannot bypass active 
         give back ""
     end
     to cbc_rc_raises(action)
+        // Security-sensitive rejections must carry the exact structured
+        // category and reason, never any arbitrary package-prefixed failure
+        // (malformed input, padding, canonical-case, option parsing, etc.).
         set message to cbc_rc_error(action)
-        if contains(message, "crypto_base_codec:") then
+        if contains(message, "crypto_base_codec:") is no then
+            give back no
+        end
+        if contains(message, "invalid encoded input") then
+            give back no
+        end
+        if contains(message, "[cbc_code=config]") and contains(message, "widen the active policy") then
+            give back yes
+        end
+        if contains(message, "[cbc_code=limit]") and contains(message, "must be at most") then
             give back yes
         end
         give back no
@@ -30,7 +42,7 @@ test "review13 repair: explicit policies and nested scopes cannot bypass active 
             C.encode_hex("abcd", nothing, direct_wide)
         end) to be yes
         expect cbc_rc_raises(to
-            C.decode_hex("6162", "bytes", direct_wide)
+            C.decode_hex("6162", "bytes", nothing, direct_wide)
         end) to be yes
         expect cbc_rc_raises(to
             C.constant_time_is_valid_hex([48, 48], no, direct_wide)
@@ -98,11 +110,16 @@ test "review13 repair: field-specific active ceilings reject wider explicit cont
             C.encode_b64("ab", no, partial)
         end)
         expect contains(partial_message, "crypto_base_codec:") to be yes
+        expect contains(partial_message, "[cbc_code=config]") to be yes
         expect contains(partial_message, "widen the active policy") to be yes
+        expect contains(partial_message, "[cbc_code=limit]") to be no
+        expect contains(partial_message, "invalid encoded input") to be no
         set default_message to cbc_rc_error(to
             C.encode_b64("ab", nothing, partial)
         end)
+        expect contains(default_message, "[cbc_code=config]") to be yes
         expect contains(default_message, "widen the active policy") to be yes
+        expect contains(default_message, "invalid encoded input") to be no
         give back 1
     end)
     expect scoped to be 1
@@ -133,6 +150,7 @@ test "review13 repair: wide strict and limit records reject with bounded shape e
         C.decode_b64("Zg==", "bytes", wide_strict)
     end)
     expect contains(strict_message, "crypto_base_codec:") to be yes
+    expect contains(strict_message, "[cbc_code=config]") to be yes
     expect contains(strict_message, "exceeds maximum of 64 keys") to be yes
     expect contains(strict_message, "hidden_") to be no
     set wide_limit to wide_strict
@@ -140,6 +158,7 @@ test "review13 repair: wide strict and limit records reject with bounded shape e
         C.limit_context(wide_limit)
     end)
     expect contains(limit_message, "crypto_base_codec:") to be yes
+    expect contains(limit_message, "[cbc_code=config]") to be yes
     expect contains(limit_message, "exceeds maximum of 64 keys") to be yes
     expect contains(limit_message, "hidden_") to be no
     // Normal small records remain accepted unaffected by the bounded probe.
@@ -159,8 +178,20 @@ test "review13 repair: nested scope ceilings survive failures and cover aliases"
         give back ""
     end
     to cbc_rc_raises(action)
+        // Security-sensitive rejections must carry the exact structured
+        // category and reason, never any arbitrary package-prefixed failure
+        // (malformed input, padding, canonical-case, option parsing, etc.).
         set message to cbc_rc_error(action)
-        if contains(message, "crypto_base_codec:") then
+        if contains(message, "crypto_base_codec:") is no then
+            give back no
+        end
+        if contains(message, "invalid encoded input") then
+            give back no
+        end
+        if contains(message, "[cbc_code=config]") and contains(message, "widen the active policy") then
+            give back yes
+        end
+        if contains(message, "[cbc_code=limit]") and contains(message, "must be at most") then
             give back yes
         end
         give back no
@@ -207,6 +238,9 @@ test "review13 repair: nested scope ceilings survive failures and cover aliases"
             end)
         end)
         expect contains(nested_error, "crypto_base_codec:") to be yes
+        expect contains(nested_error, "[cbc_code=limit]") to be yes
+        expect contains(nested_error, "must be at most 2 bytes") to be yes
+        expect contains(nested_error, "invalid encoded input") to be no
         expect C.get_limits().max_encode_bytes to be 3
         expect C.get_limits().max_encoded to be 6
         expect C.get_limits().max_decoded to be 3
@@ -222,6 +256,9 @@ test "review13 repair: nested scope ceilings survive failures and cover aliases"
             end)
         end)
         expect contains(nested_context_error, "crypto_base_codec:") to be yes
+        expect contains(nested_context_error, "[cbc_code=limit]") to be yes
+        expect contains(nested_context_error, "must be at most 1 bytes") to be yes
+        expect contains(nested_context_error, "invalid encoded input") to be no
         expect C.get_limits().max_encode_bytes to be 3
         expect cbc_rc_raises(to
             C.with_limit_context({max_encode_bytes: 4, max_encoded: 6, max_decoded: 3}, to (inner)
@@ -259,43 +296,51 @@ test "review13 repair: multi-thousand-key records reject through every policy pa
         C.decode_b64("Zg==", "bytes", huge)
     end)
     expect contains(strict_msg, "crypto_base_codec:") to be yes
+    expect contains(strict_msg, "[cbc_code=config]") to be yes
     expect contains(strict_msg, "exceeds maximum of 64 keys") to be yes
     expect contains(strict_msg, "attacker_field_") to be no
     set encode_msg to cbc_rc_error(to
         C.encode_b64("ab", no, huge)
     end)
+    expect contains(encode_msg, "[cbc_code=config]") to be yes
     expect contains(encode_msg, "exceeds maximum of 64 keys") to be yes
     expect contains(encode_msg, "attacker_field_") to be no
     set limit_msg to cbc_rc_error(to
         C.limit_context(huge)
     end)
+    expect contains(limit_msg, "[cbc_code=config]") to be yes
     expect contains(limit_msg, "exceeds maximum of 64 keys") to be yes
     expect contains(limit_msg, "attacker_field_") to be no
     set set_msg to cbc_rc_error(to
         C.set_limits(huge)
     end)
+    expect contains(set_msg, "[cbc_code=config]") to be yes
     expect contains(set_msg, "exceeds maximum of 64 keys") to be yes
     set with_limits_msg to cbc_rc_error(to
         C.with_limits(huge, to (ctx)
             give back 1
         end)
     end)
+    expect contains(with_limits_msg, "[cbc_code=config]") to be yes
     expect contains(with_limits_msg, "exceeds maximum of 64 keys") to be yes
     set with_context_msg to cbc_rc_error(to
         C.with_limit_context(huge, to (ctx)
             give back 1
         end)
     end)
+    expect contains(with_context_msg, "[cbc_code=config]") to be yes
     expect contains(with_context_msg, "exceeds maximum of 64 keys") to be yes
     set with_policy_msg to cbc_rc_error(to
         C.with_limit_policy(huge, to (ctx)
             give back 1
         end)
     end)
+    expect contains(with_policy_msg, "[cbc_code=config]") to be yes
     expect contains(with_policy_msg, "exceeds maximum of 64 keys") to be yes
     set compare_msg to cbc_rc_error(to
         C.constant_time_eq([1], [1], huge)
     end)
+    expect contains(compare_msg, "[cbc_code=config]") to be yes
     expect contains(compare_msg, "exceeds maximum of 64 keys") to be yes
     expect C.get_limits() to be baseline
 end
@@ -311,8 +356,20 @@ test "review13 repair: legacy with_limits and scoped_limits enforce active ceili
         give back ""
     end
     to cbc_rc_raises(action)
+        // Security-sensitive rejections must carry the exact structured
+        // category and reason, never any arbitrary package-prefixed failure
+        // (malformed input, padding, canonical-case, option parsing, etc.).
         set message to cbc_rc_error(action)
-        if contains(message, "crypto_base_codec:") then
+        if contains(message, "crypto_base_codec:") is no then
+            give back no
+        end
+        if contains(message, "invalid encoded input") then
+            give back no
+        end
+        if contains(message, "[cbc_code=config]") and contains(message, "widen the active policy") then
+            give back yes
+        end
+        if contains(message, "[cbc_code=limit]") and contains(message, "must be at most") then
             give back yes
         end
         give back no
@@ -327,7 +384,7 @@ test "review13 repair: legacy with_limits and scoped_limits enforce active ceili
             C.encode_hex("abcd", nothing, wide)
         end) to be yes
         expect cbc_rc_raises(to
-            C.decode_hex("6162", "bytes", wide)
+            C.decode_hex("6162", "bytes", nothing, wide)
         end) to be yes
         expect cbc_rc_raises(to
             C.constant_time_is_valid_hex([48, 48], no, wide)

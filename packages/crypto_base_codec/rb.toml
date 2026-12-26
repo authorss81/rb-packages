@@ -5,8 +5,8 @@ description = "RFC 4648 base64url, base64, base32, base32hex, and hexadecimal en
 license = "MIT"
 concept_id = 'crypto.primitives.base_codec'
 authors = ["authorss81"]
-entry = "src/crypto_base_codec.rb"
-main = "src/crypto_base_codec.rb"
+entry = "src/crypto_base_codec.rbl"
+main = "src/crypto_base_codec.rbl"
 attribution = "RFC 4648 (Base16, Base32, Base32hex, Base64, and Base64url); API modeled on Go encoding/base64 and encoding/base32 (BSD-3-Clause), Python base64 (PSF-2.0), and the Rust base64 crate (MIT/Apache-2.0). Implementation is original pure Redblue."
 
 [package.metadata.upstream]
